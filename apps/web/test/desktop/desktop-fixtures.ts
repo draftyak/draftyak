@@ -8,6 +8,7 @@ import type {
 	DesktopOperation,
 	DesktopReply,
 	DesktopReview,
+	KnownPage,
 } from "../../src/desktop/desktop-bridge.ts";
 import {
 	createDesktopController,
@@ -126,10 +127,12 @@ export interface NativeStream {
 export interface FakeBridge extends DesktopBridge {
 	readonly calls: NativeCall[];
 	readonly reviews: DesktopReview[];
+	readonly pages: KnownPage[];
 	readonly streams: NativeStream[];
 	closes: number;
 	answer: (call: DesktopCall, signal: AbortSignal) => DesktopReply | Promise<DesktopReply>;
 	review: (review: DesktopReview, signal: AbortSignal) => string | Promise<string>;
+	page: (page: KnownPage, signal: AbortSignal) => string | Promise<string>;
 }
 export function fakeBridge(
 	answer: FakeBridge["answer"] = () => reply({ code: "UNAVAILABLE" }, 503),
@@ -137,10 +140,12 @@ export function fakeBridge(
 	const bridge: FakeBridge = {
 		calls: [],
 		reviews: [],
+		pages: [],
 		streams: [],
 		closes: 0,
 		answer,
 		review: () => "opened",
+		page: () => "opened",
 		async request(call, signal) {
 			bridge.calls.push({ call, signal });
 			return bridge.answer(call, signal);
@@ -159,6 +164,10 @@ export function fakeBridge(
 		async openReview(review, signal) {
 			bridge.reviews.push(review);
 			return bridge.review(review, signal);
+		},
+		async openPage(page, signal) {
+			bridge.pages.push(page);
+			return bridge.page(page, signal);
 		},
 		async close() {
 			bridge.closes += 1;

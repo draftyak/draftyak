@@ -40,6 +40,9 @@ export type DesktopReview =
 			readonly ids: readonly [instance: string];
 	  };
 
+/** A web page that the app knows by name. The native side owns its address. */
+export type KnownPage = "manage-usage";
+
 /**
  * What the native app gives this page. Each promise covers the whole call: it settles only after
  * the native work and its cleanup end, also once its signal has aborted.
@@ -54,5 +57,10 @@ export interface DesktopBridge {
 	): Promise<void>;
 	/** Creates the pending operation and opens it; "opened" or a device API error code. */
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<string>;
+	/**
+	 * Asks the owner in the trusted window, then opens the page in the system's browser; "opened",
+	 * "declined" or an error code.
+	 */
+	openPage(page: KnownPage, signal: AbortSignal): Promise<string>;
 	close(): Promise<void>;
 }

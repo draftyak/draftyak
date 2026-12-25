@@ -8,7 +8,7 @@ import { AI_HTTP_PROFILES } from "@draftyak/protocol/manifest/ai-http";
 import { boundedText, Sha256Hex, Ulid, UtcMs } from "@draftyak/protocol/scalars";
 import * as z from "zod";
 import { addedPlugins, aiModes } from "../features/ai-mode-store.ts";
-import type { DesktopReview } from "./desktop-bridge.ts";
+import type { DesktopReview, KnownPage } from "./desktop-bridge.ts";
 
 // The device API's own schemas need Node, so these are its browser copies; a test compares them.
 
@@ -331,3 +331,6 @@ export const DesktopReviewRequest: z.ZodType<DesktopReview> = z.discriminatedUni
 		ids: z.tuple([Ulid]),
 	}),
 ]);
+
+/** A page outside this list can't be asked for, and an address never can. */
+export const KnownPageRequest: z.ZodType<KnownPage> = z.enum(["manage-usage"]);

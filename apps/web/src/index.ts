@@ -49,6 +49,7 @@ export type {
 	DesktopOperation,
 	DesktopReply,
 	DesktopReview,
+	KnownPage,
 } from "./desktop/desktop-bridge.ts";
 export {
 	createDesktopController,

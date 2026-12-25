@@ -10,6 +10,7 @@ import type {
 	DesktopOperation,
 	DesktopReply,
 	DesktopReview,
+	KnownPage,
 } from "./desktop-bridge.ts";
 import {
 	AuditPage,
@@ -18,6 +19,7 @@ import {
 	DeviceStatusReply,
 	EventCursor,
 	EventFrameReply,
+	KnownPageRequest,
 	PluginList,
 	SchedulingReply,
 } from "./desktop-records.ts";
@@ -54,7 +56,10 @@ export interface DesktopHub {
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<DesktopReviewResult>;
 }
 
-export interface DesktopPlatform extends SpaPlatform, DesktopHub {}
+export interface DesktopPlatform extends SpaPlatform, DesktopHub {
+	/** Also resolves when the owner says no to the page; rejects when it may not have opened. */
+	openPage(page: KnownPage, signal: AbortSignal): Promise<void>;
+}
 
 type Target = Pick<DesktopCall, "operation" | "id">;
 interface OwnedReply extends DesktopReply {
@@ -213,6 +218,13 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 				if (!request.success) return refuse("INVALID_REQUEST");
 				const result: unknown = await bridge.openReview(Object.freeze(request.data), active);
 				return REVIEW_RESULTS.get(result) ?? "UNAVAILABLE";
+			}),
+		openPage: (page: KnownPage, signal: AbortSignal) =>
+			own(signal, async (active) => {
+				const request = KnownPageRequest.safeParse(page);
+				if (!request.success) return refuse("INVALID_REQUEST");
+				const result: unknown = await bridge.openPage(request.data, active);
+				if (result !== "opened" && result !== "declined") return refuse("UNAVAILABLE");
 			}),
 		fetch: (request: Request) =>
 			own(request.signal, async (active) => {

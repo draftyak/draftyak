@@ -2,7 +2,7 @@
 import { createApiClient } from "@draftyak/client";
 import type { EventFrame } from "@draftyak/protocol/device-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DesktopReply, DesktopReview } from "../../src/desktop/desktop-bridge.ts";
+import type { DesktopReply, DesktopReview, KnownPage } from "../../src/desktop/desktop-bridge.ts";
 import {
 	createDesktopPlatform,
 	DESKTOP_API_ORIGIN,
@@ -340,6 +340,54 @@ describe("opening a review in the trusted window", () => {
 	});
 });
 
+describe("opening a page in the system's browser", () => {
+	it.each(["opened", "declined"])(
+		"passes on the page's name and takes %s for an answer",
+		async (native) => {
+			const bridge = fakeBridge();
+			bridge.page = () => native;
+			const platform = createDesktopPlatform(bridge);
+			expect(await failure(platform.openPage("manage-usage", signal()))).toBe("resolved");
+			expect(bridge.pages).toEqual(["manage-usage"]);
+			expect(bridge.calls).toEqual([]);
+			await platform.close();
+		},
+	);
+
+	it.each([
+		["an address", "https://dytest.example.invalid/usage"],
+		["a page the app doesn't know", "dytest-page"],
+		["a name with more to it", "manage-usage?to=dytest"],
+		["a list", ["manage-usage"]],
+		["nothing", undefined],
+	])("refuses %s without a native call", async (_name, value) => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.openPage(value as KnownPage, signal()))).toBe("INVALID_REQUEST");
+		expect(bridge.pages).toEqual([]);
+		await platform.close();
+	});
+
+	it.each<[string, () => unknown]>([
+		["an error code", () => "EXTERNAL_OPEN_FAILED"],
+		["an unknown answer", () => "DYTEST-private"],
+		["no answer", () => undefined],
+		[
+			"a native failure",
+			() => {
+				throw new Error("DYTEST-private");
+			},
+		],
+	])("reports %s with its fixed error", async (_name, native) => {
+		const bridge = fakeBridge();
+		bridge.page = () => native() as string;
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.openPage("manage-usage", signal()))).toBe("UNAVAILABLE");
+		expect(bridge.pages).toEqual(["manage-usage"]);
+		await platform.close();
+	});
+});
+
 describe("desktop event frames", () => {
 	function open(after: string | null = null) {
 		const bridge = fakeBridge();
@@ -432,8 +480,10 @@ describe("closing the desktop platform", () => {
 		expect(
 			await failure(platform.openReview({ kind: "plugin.install", ids: [id(1), id(2)] }, signal())),
 		).toBe("UNAVAILABLE");
+		expect(await failure(platform.openPage("manage-usage", signal()))).toBe("UNAVAILABLE");
 		expect(bridge.calls).toHaveLength(1);
 		expect(bridge.reviews).toEqual([]);
+		expect(bridge.pages).toEqual([]);
 	});
 
 	it("reports a native close failure with its fixed error", async () => {
