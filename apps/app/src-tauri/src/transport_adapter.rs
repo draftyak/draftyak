@@ -284,6 +284,19 @@ impl fmt::Debug for HubEvents {
     }
 }
 impl HubEvents {
+    /// Runs `work` beside the stream. The end of the trust in its hub ends both.
+    pub(crate) async fn during<T>(&mut self, work: impl Future<Output = T>) -> Result<T, HubError> {
+        let admission = self.0.as_ref().map(|(_, admission)| admission);
+        let result = match admission {
+            Some(admission) => admission.run(work).await,
+            None => return Ok(work.await),
+        };
+        if result.is_err() {
+            self.0 = None;
+        }
+        result.map_err(HubError::Trust)
+    }
+
     /// The next event, or `None` once the hub has ended the stream. Cancelling it ends the
     /// stream too.
     pub async fn next(&mut self) -> Result<Option<DeviceEvent>, HubError> {

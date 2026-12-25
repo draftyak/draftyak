@@ -71,5 +71,5 @@ export function mayReview(access: DeviceStatus | null, review: DesktopReview): b
 	const held = access?.capabilities ?? [];
 	return review.kind === "pair-confirm"
 		? DESKTOP_CAPABILITIES.every((capability) => held.includes(capability))
-		: held.includes("admin");
+		: held.includes(review.kind === "send" ? "approve" : "admin");
 }

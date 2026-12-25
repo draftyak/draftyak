@@ -1,0 +1,398 @@
+[
+	{
+		"contract": "device-api",
+		"id": "status",
+		"method": "GET",
+		"path": "/device/v1/status",
+		"capability": null,
+		"confirmation": "known",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "bootstrap",
+		"method": "POST",
+		"path": "/device/v1/bootstrap",
+		"capability": null,
+		"confirmation": "sidecar-bootstrap",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "pairing-window",
+		"method": "POST",
+		"path": "/device/v1/pairing/windows",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "send-review",
+		"method": "GET",
+		"path": "/device/v1/outbox/<id>/snapshot",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "new-operation",
+		"method": "POST",
+		"path": "/device/v1/operations",
+		"capability": "requiredCapability",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "operation-review",
+		"method": "GET",
+		"path": "/device/v1/operations/<id>",
+		"capability": "requiredCapability",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "challenge",
+		"method": "POST",
+		"path": "/device/v1/challenges",
+		"capability": "requiredCapability",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "send-approval",
+		"method": "POST",
+		"path": "/device/v1/approval/send",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "pair-confirmation",
+		"method": "POST",
+		"path": "/device/v1/pair-confirmations",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "login",
+		"method": "POST",
+		"path": "/device/v1/login",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "postponed"
+	},
+	{
+		"contract": "device-api",
+		"id": "consent",
+		"method": "POST",
+		"path": "/device/v1/consents",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "postponed"
+	},
+	{
+		"contract": "device-api",
+		"id": "agent-session",
+		"method": "POST",
+		"path": "/device/v1/agent-sessions",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "postponed"
+	},
+	{
+		"contract": "device-api",
+		"id": "admin",
+		"method": "POST",
+		"path": "/device/v1/admin",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "sync-pause",
+		"method": "POST",
+		"path": "/device/v1/sync/pause",
+		"capability": "organize",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "device-api",
+		"id": "events",
+		"method": "GET",
+		"path": "/device/v1/events",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "hub-runtime",
+		"id": "scheduling",
+		"method": "GET",
+		"path": "/device/v1/scheduling",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "hub-runtime",
+		"id": "scheduling-outbox",
+		"method": "GET",
+		"path": "/device/v1/scheduling/outbox",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served"
+	},
+	{
+		"contract": "oauth-relay",
+		"id": "client",
+		"method": "POST",
+		"path": "/device/v1/accounts/gmail/flow/client",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "oauth-relay",
+		"id": "authorize",
+		"method": "POST",
+		"path": "/device/v1/accounts/gmail/flow/authorize",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "oauth-relay",
+		"id": "relay",
+		"method": "POST",
+		"path": "/device/v1/accounts/gmail/flow/relay",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "pairing",
+		"id": "claim",
+		"method": "POST",
+		"path": "/pair/v1/claim",
+		"capability": null,
+		"confirmation": "unpaired",
+		"state": "served"
+	},
+	{
+		"contract": "pairing",
+		"id": "reveal",
+		"method": "POST",
+		"path": "/pair/v1/reveal",
+		"capability": null,
+		"confirmation": "unpaired",
+		"state": "served"
+	},
+	{
+		"contract": "product-api",
+		"id": "getOwnerSettings",
+		"method": "GET",
+		"path": "/api/v1/settings",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/settings"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "putOwnerSettings",
+		"method": "PUT",
+		"path": "/api/v1/settings",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 4096,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/settings"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageConversations",
+		"method": "GET",
+		"path": "/api/v1/conversations",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "accountId",
+				"in": "query",
+				"required": true,
+				"form": "id"
+			},
+			{
+				"name": "before",
+				"in": "query",
+				"required": false,
+				"form": "cursor"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/accountId",
+		"targets": [
+			"/api/v1/conversations?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+			"/api/v1/conversations?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH&before=1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageMessages",
+		"method": "GET",
+		"path": "/api/v1/conversations/{conversationId}/messages",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "conversationId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			},
+			{
+				"name": "before",
+				"in": "query",
+				"required": false,
+				"form": "cursor"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/conversationId",
+		"targets": [
+			"/api/v1/conversations/01JAZ3W3B6Q8M2V0G5T9K4X7RH/messages",
+			"/api/v1/conversations/01JAZ3W3B6Q8M2V0G5T9K4X7RH/messages?before=1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getMessageBody",
+		"method": "GET",
+		"path": "/api/v1/messages/{messageId}/body",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "messageId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/messageId",
+		"targets": [
+			"/api/v1/messages/01JAZ3W3B6Q8M2V0G5T9K4X7RH/body"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageAccounts",
+		"method": "GET",
+		"path": "/api/v1/accounts",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "afterId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": null,
+		"targets": [
+			"/api/v1/accounts",
+			"/api/v1/accounts?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getAccount",
+		"method": "GET",
+		"path": "/api/v1/accounts/{accountId}",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "accountId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/account/id",
+		"targets": [
+			"/api/v1/accounts/01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getSchedulingNotice",
+		"method": "GET",
+		"path": "/api/v1/scheduling/notice",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "acknowledgeSchedulingNotice",
+		"method": "PUT",
+		"path": "/api/v1/scheduling/notice",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "pageScheduledSends",
+		"method": "GET",
+		"path": "/api/v1/scheduling/outbox",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "cancelOutboxItem",
+		"method": "POST",
+		"path": "/api/v1/scheduling/outbox/{outboxId}/cancel",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	}
+]

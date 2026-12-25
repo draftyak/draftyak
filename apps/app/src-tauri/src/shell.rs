@@ -6,11 +6,12 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
     async_runtime::{self, JoinHandle},
     ipc::Channel,
-    webview::{DownloadEvent, NewWindowResponse},
+    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent},
 };
 
 use crate::{
     approval::{desk::Desk, time::Clock},
+    hub_api::{self, HubApi},
     hub_host::{Device, HubHost, HubPhase},
     trust::HubStanding,
     window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_SCHEME},
@@ -146,8 +147,12 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
         .manage(OpeningMain::default())
         .manage(Watch::default())
         .manage(Desk::default())
+        .manage(HubApi::default())
         .manage(review::Asked::default())
         .invoke_handler(tauri::generate_handler![
+            hub_api::hub_events,
+            hub_api::hub_events_stop,
+            hub_api::hub_request,
             panels::panel_close,
             panels::panel_press,
             review::review_open,
@@ -186,16 +191,27 @@ fn confined_window<'a, R: Runtime>(
         .on_download(refuse_download)
 }
 
+/// The main window's page was loaded again, or the window is gone.
+fn main_page_ended<R: Runtime>(app: &AppHandle<R>) {
+    app.state::<HubApi>().page_ended();
+    app.state::<Watch>().replace(None);
+}
+
 pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let directory = app.path().app_local_data_dir()?.join("webview/main");
     let window = confined_window(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
         .title("DraftYak")
         .data_directory(directory)
+        .on_page_load(|window, load| {
+            if matches!(load.event(), PageLoadEvent::Started) {
+                main_page_ended(window.app_handle());
+            }
+        })
         .build()?;
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            handle.state::<Watch>().replace(None);
+            main_page_ended(&handle);
         }
     });
     Ok(window)

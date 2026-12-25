@@ -3,6 +3,9 @@ fn main() {
     {
         let attributes = tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
+                "hub_events",
+                "hub_events_stop",
+                "hub_request",
                 "panel_close",
                 "panel_press",
                 "review_open",

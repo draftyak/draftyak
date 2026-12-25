@@ -291,4 +291,8 @@ export const DesktopReviewRequest: z.ZodType<DesktopReview> = z.discriminatedUni
 		kind: z.enum(["plugin.install", "plugin.upgrade"]),
 		ids: z.tuple([Ulid, Ulid]).refine(distinct),
 	}),
+	z.strictObject({
+		kind: z.literal("send"),
+		ids: z.tuple([Ulid]),
+	}),
 ]);

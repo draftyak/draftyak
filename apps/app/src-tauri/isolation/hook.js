@@ -20,12 +20,24 @@
 		);
 	};
 	const matches = (value, form) => typeof value === "string" && form.test(value);
+	const isNullOr = (value, form) => value === null || matches(value, form);
 	const isSerial = (value) => Number.isSafeInteger(value) && value >= 0;
 	const isText = (value) => typeof value === "string" && value.length <= 4096;
 	const isBoolean = (value) => typeof value === "boolean";
 
 	// What each document may ask of the app. Native code checks the window and all of it again.
 	const MAIN = {
+		hub_events: (body) =>
+			has(body, "after", "channel") &&
+			isNullOr(body.after, /^\p{ASCII}{0,512}$/u) &&
+			matches(body.channel, CHANNEL),
+		hub_events_stop: (body) => has(body),
+		hub_request: (body) =>
+			has(body, "before", "body", "id", "operation") &&
+			isNullOr(body.before, /^\d{1,16}\.[0-7][0-9A-HJKMNP-TV-Z]{25}$/) &&
+			(body.body === null || isText(body.body)) &&
+			isNullOr(body.id, ID) &&
+			matches(body.operation, /^[A-Za-z-]{1,64}$/),
 		review_open: (body) =>
 			has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
 		shell_open_setup: (body) => has(body),

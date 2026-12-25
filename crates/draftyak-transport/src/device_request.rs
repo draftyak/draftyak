@@ -28,6 +28,8 @@ const MAX_HEAD_BYTES: usize = 16_384;
 const MAX_HEADERS: usize = 32;
 const MAX_REFUSAL_BYTES: usize = 1024;
 const PARAMETER: &str = "<id>";
+const SETTINGS_BYTES: usize = 4096;
+const RECORDS_BYTES: usize = 1_048_576;
 /// The hub keeps this answer's connection open and ends the pairing window with it.
 const HELD_ROUTE: &str = "pairing-window";
 /// Read through [`crate::device_events`], never as a request.
@@ -98,10 +100,186 @@ impl fmt::Display for ExchangeError {
 }
 impl std::error::Error for ExchangeError {}
 
+/// What a parameter of a product route may hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParameterForm {
+    /// A record's id.
+    Id,
+    /// Where an older page starts, as the hub named it.
+    Cursor,
+}
+impl ParameterForm {
+    fn admits(self, value: &str) -> bool {
+        match self {
+            Self::Id => common::id(value),
+            Self::Cursor => value.split_once('.').is_some_and(|(time, id)| {
+                (1..=16).contains(&time.len())
+                    && time.bytes().all(|byte| byte.is_ascii_digit())
+                    && (time == "0" || !time.starts_with('0'))
+                    && common::id(id)
+            }),
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Parameter {
+    pub name: &'static str,
+    pub form: ParameterForm,
+    /// Fills `{name}` in the path. Every other parameter goes into the query, in this order.
+    pub in_path: bool,
+    pub required: bool,
+}
+impl Parameter {
+    const fn path(name: &'static str) -> Self {
+        Self {
+            name,
+            form: ParameterForm::Id,
+            in_path: true,
+            required: true,
+        }
+    }
+    const fn query(name: &'static str, form: ParameterForm, required: bool) -> Self {
+        Self {
+            name,
+            form,
+            in_path: false,
+            required,
+        }
+    }
+}
+
+/// A route of the hub's product API that a paired device may use. A request has at most one
+/// parameter of each form.
+#[derive(Clone, Copy, Debug)]
+pub struct ProductRoute {
+    pub id: &'static str,
+    pub method: &'static str,
+    pub path: &'static str,
+    pub parameters: &'static [Parameter],
+    pub request_bytes: usize,
+    pub response_bytes: usize,
+    /// Where an answer about one item names it: a JSON pointer.
+    pub item: Option<&'static str>,
+}
+impl ProductRoute {
+    const fn read(
+        id: &'static str,
+        path: &'static str,
+        parameters: &'static [Parameter],
+        response_bytes: usize,
+        item: Option<&'static str>,
+    ) -> Self {
+        Self {
+            id,
+            method: "GET",
+            path,
+            parameters,
+            request_bytes: 0,
+            response_bytes,
+            item,
+        }
+    }
+    /// The path and query for `id` and `before`, unless one of them is missing, malformed or
+    /// without a place here.
+    fn target(&self, id: Option<&str>, before: Option<&str>) -> Option<String> {
+        let mut path = self.path.to_owned();
+        let mut query = String::new();
+        let (mut id, mut before) = (id, before);
+        for parameter in self.parameters {
+            let value = match parameter.form {
+                ParameterForm::Id => id.take(),
+                ParameterForm::Cursor => before.take(),
+            };
+            let Some(value) = value else {
+                if parameter.required {
+                    return None;
+                }
+                continue;
+            };
+            if !parameter.form.admits(value) {
+                return None;
+            }
+            if parameter.in_path {
+                path = path.replace(&format!("{{{}}}", parameter.name), value);
+            } else {
+                query.push(if query.is_empty() { '?' } else { '&' });
+                query.push_str(parameter.name);
+                query.push('=');
+                query.push_str(value);
+            }
+        }
+        (id.is_none() && before.is_none()).then(|| path + &query)
+    }
+}
+/// Compared with the hub's own descriptors through `tests/fixtures/device-routes.json`.
+pub const PRODUCT_ROUTES: &[ProductRoute] = &[
+    ProductRoute::read(
+        "getAccount",
+        "/api/v1/accounts/{accountId}",
+        &[Parameter::path("accountId")],
+        RECORDS_BYTES,
+        Some("/account/id"),
+    ),
+    ProductRoute::read(
+        "getMessageBody",
+        "/api/v1/messages/{messageId}/body",
+        &[Parameter::path("messageId")],
+        RECORDS_BYTES,
+        Some("/messageId"),
+    ),
+    ProductRoute::read(
+        "getOwnerSettings",
+        "/api/v1/settings",
+        &[],
+        SETTINGS_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "pageAccounts",
+        "/api/v1/accounts",
+        &[Parameter::query("afterId", ParameterForm::Id, false)],
+        RECORDS_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "pageConversations",
+        "/api/v1/conversations",
+        &[
+            Parameter::query("accountId", ParameterForm::Id, true),
+            Parameter::query("before", ParameterForm::Cursor, false),
+        ],
+        RECORDS_BYTES,
+        Some("/accountId"),
+    ),
+    ProductRoute::read(
+        "pageMessages",
+        "/api/v1/conversations/{conversationId}/messages",
+        &[
+            Parameter::path("conversationId"),
+            Parameter::query("before", ParameterForm::Cursor, false),
+        ],
+        RECORDS_BYTES,
+        Some("/conversationId"),
+    ),
+    ProductRoute {
+        id: "putOwnerSettings",
+        method: "PUT",
+        path: "/api/v1/settings",
+        parameters: &[],
+        request_bytes: SETTINGS_BYTES,
+        response_bytes: SETTINGS_BYTES,
+        item: None,
+    },
+];
+fn is_object(bytes: &[u8]) -> bool {
+    jcs::parse_strict(bytes).is_ok_and(|value| value.is_object())
+}
+
 #[derive(Clone, Copy)]
 enum Catalogue {
     Device,
     Runtime,
+    Product { request_bytes: usize },
 }
 #[derive(Clone, Copy)]
 struct Route {
@@ -136,12 +314,17 @@ impl Route {
         match self.catalogue {
             Catalogue::Device => device_api::check_route_request_bytes(self.id, body),
             Catalogue::Runtime => hub_runtime::check_route_request_bytes(self.id, body),
+            Catalogue::Product { request_bytes } => match body {
+                None => request_bytes == 0,
+                Some(body) => body.len() <= request_bytes && is_object(body),
+            },
         }
     }
     fn answers(self, body: &[u8]) -> bool {
         match self.catalogue {
             Catalogue::Device => device_api::check_route_response_bytes(self.id, body),
             Catalogue::Runtime => hub_runtime::check_route_response_bytes(self.id, body),
+            Catalogue::Product { .. } => is_object(body),
         }
     }
 }
@@ -150,7 +333,9 @@ impl Route {
 #[derive(Clone)]
 pub struct DeviceRequest {
     route: Route,
-    id: Option<String>,
+    target: String,
+    /// The one item it is about, and where the answer names it.
+    item: Option<(&'static str, String)>,
     body: Option<Zeroizing<Vec<u8>>>,
 }
 impl fmt::Debug for DeviceRequest {
@@ -173,7 +358,44 @@ impl DeviceRequest {
         }
         Ok(Self {
             route,
-            id: id.map(str::to_owned),
+            target: id.map_or_else(
+                || route.path.to_owned(),
+                |id| route.path.replace(PARAMETER, id),
+            ),
+            item: id.map(|id| ("/id", id.to_owned())),
+            body: body.map(|bytes| Zeroizing::new(bytes.to_vec())),
+        })
+    }
+    /// `operation` is a name in [`PRODUCT_ROUTES`]. `id` is the record to read or to list from, or
+    /// the last one of the page before; `before` is where an older page starts. Each is refused
+    /// where the route has no place for it.
+    pub fn product(
+        operation: &str,
+        id: Option<&str>,
+        before: Option<&str>,
+        body: Option<&[u8]>,
+    ) -> Result<Self, ExchangeError> {
+        let product = PRODUCT_ROUTES
+            .iter()
+            .find(|route| route.id == operation)
+            .ok_or(ExchangeError::InvalidRequest)?;
+        let route = Route {
+            catalogue: Catalogue::Product {
+                request_bytes: product.request_bytes,
+            },
+            id: product.id,
+            method: product.method,
+            path: product.path,
+            response_bytes: product.response_bytes,
+        };
+        let target = product
+            .target(id, before)
+            .filter(|_| route.takes(body))
+            .ok_or(ExchangeError::InvalidRequest)?;
+        Ok(Self {
+            route,
+            target,
+            item: product.item.zip(id.map(str::to_owned)),
             body: body.map(|bytes| Zeroizing::new(bytes.to_vec())),
         })
     }
@@ -184,13 +406,9 @@ impl DeviceRequest {
     /// Sends the request once and returns the answer only when it keeps the route's contract.
     pub async fn send(&self, connection: PinnedConnection) -> Result<DeviceAnswer, ExchangeError> {
         let (stream, authority) = connection.into_stream();
-        let target = match &self.id {
-            Some(id) => self.route.path.replace(PARAMETER, id),
-            None => self.route.path.to_owned(),
-        };
         let mut request = Request::builder()
             .method(self.route.method)
-            .uri(target)
+            .uri(self.target.as_str())
             .header("host", authority);
         let mut body = Bytes::new();
         if let Some(bytes) = &self.body {
@@ -269,10 +487,13 @@ impl DeviceRequest {
                 .map_or(ExchangeError::InvalidAnswer, ExchangeError::Refused));
         }
         // An answer about another item must not pass for the one that was asked about.
-        let same_item = self
-            .id
-            .as_ref()
-            .is_none_or(|id| jcs::parse_strict(body).is_ok_and(|value| value["id"] == id.as_str()));
+        let same_item = self.item.as_ref().is_none_or(|(place, id)| {
+            jcs::parse_strict(body).is_ok_and(|value| {
+                value
+                    .pointer(place)
+                    .is_some_and(|named| named == id.as_str())
+            })
+        });
         if !self.route.answers(body) || !same_item {
             return Err(ExchangeError::InvalidAnswer);
         }

@@ -14,7 +14,9 @@ use draftyak_protocol::{
 };
 use draftyak_transport::{
     device_events::{DeviceEvent, DeviceEvents, EventsError, ResetReason},
-    device_request::{DeviceRequest, DeviceStatus, ExchangeError},
+    device_request::{
+        DeviceRequest, DeviceStatus, ExchangeError, PRODUCT_ROUTES, ParameterForm, ProductRoute,
+    },
     tls::{Identity, PinnedConnection},
 };
 use hub::{Hub, HubKey, Seen};
@@ -23,7 +25,12 @@ use watched_memory::left_behind;
 
 const DEVICE_VECTORS: &str = include_str!("../../../spec/vectors/device-api/cases.json");
 const RUNTIME_VECTORS: &str = include_str!("../../../spec/vectors/hub-runtime/routes.json");
+/// Written by the hub's own test of its route list.
+const HUB_ROUTES: &str = include_str!("fixtures/device-routes.json");
 const ITEM: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
+/// The values in the targets of [`HUB_ROUTES`].
+const RECORD: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+const OLDER: &str = "1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 
 struct Client {
     identity: Identity,
@@ -709,4 +716,332 @@ async fn a_quiet_hub_is_probed_and_only_a_silent_one_ends_the_stream() {
     for hub in [answering, mute] {
         hub.event("ping");
     }
+}
+
+fn hub_routes() -> Vec<Value> {
+    serde_json::from_str(HUB_ROUTES).unwrap()
+}
+/// An answer that names `RECORD` where the route has to.
+fn product_answer(route: &ProductRoute) -> Value {
+    let names = route.item.unwrap_or_default().split('/').skip(1);
+    let named = names.collect::<Vec<_>>().into_iter().rev();
+    let named = named.fold(json!(RECORD), |value, name| json!({ name: value }));
+    if route.item.is_some() {
+        named
+    } else {
+        json!({ "synthetic": true })
+    }
+}
+fn product_body(route: &ProductRoute) -> Option<&'static [u8]> {
+    (route.request_bytes > 0).then_some(br#"{"synthetic":true}"#.as_slice())
+}
+fn conversations() -> DeviceRequest {
+    DeviceRequest::product("pageConversations", Some(RECORD), None, None).unwrap()
+}
+
+#[test]
+fn the_catalogues_are_the_hubs_own_routes() {
+    let hub = hub_routes();
+    let of = |contract: &str| -> Vec<&Value> {
+        let rows = hub.iter().filter(|row| row["contract"] == contract);
+        rows.collect()
+    };
+    let line = |id: &Value, method: &Value, path: &Value| format!("{id} {method} {path}");
+    for (contract, ours) in [
+        (
+            "device-api",
+            DEVICE_API_ROUTES
+                .iter()
+                .map(|route| line(&json!(route.id), &json!(route.method), &json!(route.path)))
+                .collect::<Vec<_>>(),
+        ),
+        (
+            "hub-runtime",
+            HUB_RUNTIME_ROUTES
+                .iter()
+                .map(|route| line(&json!(route.id), &json!(route.method), &json!(route.path)))
+                .collect(),
+        ),
+    ] {
+        let theirs: Vec<_> = of(contract)
+            .iter()
+            .map(|row| line(&row["id"], &row["method"], &row["path"]))
+            .collect();
+        assert_eq!(ours, theirs, "{contract}");
+    }
+    let mut served: Vec<_> = of("product-api")
+        .into_iter()
+        .filter(|row| row["state"] == "served")
+        .map(|row| {
+            assert_eq!(row["confirmation"], "confirmed");
+            json!({ "id": row["id"], "method": row["method"], "path": row["path"],
+                "parameters": row["parameters"], "requestBytes": row["requestBytes"],
+                "responseBytes": row["responseBytes"], "item": row["item"] })
+        })
+        .collect();
+    served.sort_by_key(|row| row["id"].as_str().unwrap().to_owned());
+    let ours: Vec<_> = PRODUCT_ROUTES
+        .iter()
+        .map(|route| {
+            let parameters = route.parameters.iter().map(|parameter| {
+                json!({
+                    "name": parameter.name,
+                    "in": if parameter.in_path { "path" } else { "query" },
+                    "required": parameter.required,
+                    "form": match parameter.form {
+                        ParameterForm::Id => "id",
+                        ParameterForm::Cursor => "cursor",
+                    },
+                })
+            });
+            json!({ "id": route.id, "method": route.method, "path": route.path,
+                "parameters": parameters.collect::<Vec<_>>(),
+                "requestBytes": route.request_bytes, "responseBytes": route.response_bytes,
+                "item": route.item })
+        })
+        .collect();
+    assert_eq!(ours, served);
+}
+
+#[tokio::test]
+async fn every_product_route_carries_its_own_requests_and_answers() {
+    let hub = hub_routes();
+    let mut exchanges = Vec::new();
+    for route in PRODUCT_ROUTES {
+        let row = hub.iter().find(|row| row["id"] == route.id).unwrap();
+        let mut targets: Vec<_> = row["targets"].as_array().unwrap().iter().collect();
+        let takes = |form| route.parameters.iter().find(|each| each.form == form);
+        for (id, before) in [
+            (None, None),
+            (Some(RECORD), None),
+            (Some(RECORD), Some(OLDER)),
+        ] {
+            let request = DeviceRequest::product(route.id, id, before, product_body(route));
+            let wanted = |value: Option<&str>, form| match takes(form) {
+                Some(parameter) => value.is_some() || !parameter.required,
+                None => value.is_none(),
+            };
+            assert_eq!(
+                request.is_ok(),
+                wanted(id, ParameterForm::Id) && wanted(before, ParameterForm::Cursor),
+                "{} {id:?} {before:?}",
+                route.id
+            );
+            if let Ok(request) = request {
+                exchanges.push((route, request, targets.remove(0).clone()));
+            }
+        }
+        assert!(targets.is_empty(), "{}: {targets:?}", route.id);
+    }
+    let script: Vec<Value> = exchanges
+        .iter()
+        .map(|(route, ..)| json!({ "text": product_answer(route).to_string() }))
+        .collect();
+    let expected = u64::try_from(script.len()).unwrap();
+    let (hub, client) = started(json!(script));
+    for (route, request, target) in &exchanges {
+        assert_eq!(request.route(), route.id);
+        let received = request.send(client.connect(&hub).await).await.unwrap();
+        assert!(received.body() == product_answer(route).to_string().as_bytes());
+        let seen = hub.event("request");
+        assert_eq!(seen["method"], route.method, "{}", route.id);
+        assert_eq!(seen["path"], *target, "{}", route.id);
+        let body = product_body(route);
+        assert_eq!(seen["type"], json!(body.map(|_| "application/json")));
+        assert_eq!(
+            seen["body"].as_str().unwrap().as_bytes(),
+            body.unwrap_or(b"")
+        );
+    }
+    assert_eq!(
+        hub.stop(),
+        Seen {
+            accepted: expected,
+            rejected: 0,
+            requests: expected,
+            unexpected: 0
+        }
+    );
+}
+
+#[test]
+fn product_requests_outside_the_contract_are_refused_before_any_connection() {
+    for operation in [
+        "",
+        "status",
+        "admin",
+        "events",
+        "getSchedulingNotice",
+        "getowner settings",
+        "GetOwnerSettings",
+        "/api/v1/settings",
+        "getOwnerSettings?afterId=",
+    ] {
+        assert!(DeviceRequest::product(operation, None, None, None).is_err());
+        assert!(DeviceRequest::new(operation, Some(RECORD), Some(b"{}")).is_err());
+    }
+    for route in PRODUCT_ROUTES {
+        assert!(DeviceRequest::new(route.id, None, product_body(route)).is_err());
+    }
+    for id in [
+        "",
+        "..",
+        "../settings",
+        "01jaz3w3b6q8m2v0g5t9k4x7rh",
+        "81JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7R",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RH&",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RI",
+        "%30%31",
+        OLDER,
+    ] {
+        for operation in ["getAccount", "pageAccounts", "pageConversations"] {
+            let request = DeviceRequest::product(operation, Some(id), None, None);
+            assert_eq!(request.unwrap_err(), ExchangeError::InvalidRequest, "{id}");
+        }
+    }
+    let cursors = [
+        "",
+        ".",
+        RECORD,
+        "01.01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "-1.01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "+1.01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        ".01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "1..01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "17000000000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "1700000000000.01jaz3w3b6q8m2v0g5t9k4x7rh",
+        "1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH&limit=1000",
+        "1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH#",
+    ];
+    for before in cursors {
+        for operation in ["pageConversations", "pageMessages"] {
+            let request = DeviceRequest::product(operation, Some(RECORD), Some(before), None);
+            assert!(request.is_err(), "{before}");
+        }
+    }
+    for before in [
+        "0.01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "9999999999999999.7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
+    ] {
+        assert!(DeviceRequest::product("pageMessages", Some(RECORD), Some(before), None).is_ok());
+    }
+    let settings =
+        |body: Option<&[u8]>| DeviceRequest::product("putOwnerSettings", None, None, body);
+    let padded = |length: usize| {
+        let mut body = br#"{"synthetic":true}"#.to_vec();
+        body.resize(length, b' ');
+        body
+    };
+    assert!(settings(Some(&padded(4096))).is_ok());
+    for body in [
+        None,
+        Some(b"".to_vec()),
+        Some(b"{".to_vec()),
+        Some(b"[]".to_vec()),
+        Some(b"null".to_vec()),
+        Some(br#"{"a":1,"a":1}"#.to_vec()),
+        Some(b"{\"a\":\"\xff\"}".to_vec()),
+        Some(padded(4097)),
+    ] {
+        assert!(settings(body.as_deref()).is_err());
+    }
+    for (operation, id) in [
+        ("getOwnerSettings", None),
+        ("getAccount", Some(RECORD)),
+        ("pageConversations", Some(RECORD)),
+    ] {
+        assert!(DeviceRequest::product(operation, id, None, None).is_ok());
+        assert!(DeviceRequest::product(operation, id, None, Some(b"{}")).is_err());
+    }
+    assert_eq!(
+        format!("{:?}", conversations()),
+        "DeviceRequest { route: \"pageConversations\", .. }"
+    );
+}
+
+#[tokio::test]
+async fn a_product_answer_is_bounded_strict_and_about_the_requested_item() {
+    let sized = |length: usize| {
+        let mut body = format!(r#"{{"accountId":"{RECORD}"}}"#).into_bytes();
+        body.resize(length, b' ');
+        json!({ "body": base64url_encode(&body) })
+    };
+    let text = |text: &str| json!({ "text": text });
+    let refusal = |status: u16, code: &str| json!({ "status": status, "text": json!({ "code": code }).to_string() });
+    let cases = [
+        ("the largest answer", sized(1_048_576), None),
+        (
+            "an answer one byte too long",
+            sized(1_048_577),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        (
+            "another account",
+            text(&format!(r#"{{"accountId":"{ITEM}"}}"#)),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        (
+            "no account",
+            text(&format!(r#"{{"id":"{RECORD}"}}"#)),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        (
+            "the account twice",
+            text(&format!(
+                r#"{{"accountId":"{ITEM}","accountId":"{RECORD}"}}"#
+            )),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        ("a list", text("[]"), Some("HUB_ANSWER_INVALID")),
+        ("nothing", text(""), Some("HUB_ANSWER_INVALID")),
+        (
+            "a redirect",
+            json!({ "status": 307, "headers": ["location: /api/v1/settings"] }),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        (
+            "a refused query",
+            refusal(400, "INVALID_REQUEST"),
+            Some("INVALID_REQUEST"),
+        ),
+        (
+            "a revoked device",
+            refusal(403, "FORBIDDEN"),
+            Some("FORBIDDEN"),
+        ),
+        (
+            "an unknown account",
+            refusal(404, "NOT_FOUND"),
+            Some("NOT_FOUND"),
+        ),
+        (
+            "a busy hub",
+            refusal(503, "UNAVAILABLE"),
+            Some("UNAVAILABLE"),
+        ),
+        (
+            "a refusal with another status",
+            refusal(404, "FORBIDDEN"),
+            Some("HUB_ANSWER_INVALID"),
+        ),
+        (
+            "a cut answer",
+            json!({ "drop": true }),
+            Some("HUB_UNANSWERED"),
+        ),
+    ];
+    let script: Vec<&Value> = cases.iter().map(|(_, step, _)| step).collect();
+    let (hub, client) = started(json!(script));
+    let request = conversations();
+    for (name, _, expected) in &cases {
+        let result = request.send(client.connect(&hub).await).await;
+        assert_eq!(result.err().map(ExchangeError::code), *expected, "{name}");
+    }
+    let seen = hub.stop();
+    assert_eq!(
+        (seen.requests, seen.unexpected),
+        (u64::try_from(cases.len()).unwrap(), 0),
+        "an answer was followed or a request repeated"
+    );
 }
