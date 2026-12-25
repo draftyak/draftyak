@@ -67,6 +67,19 @@ async fn store(panel: &mut AdminPanel, key: &str, pin: &str) -> Form {
     pressed(panel, filled(&[(KEY, key)], pin)).await
 }
 
+/// The form for a key, the same once the hub has the key, and the form for a new PIN.
+pub(crate) async fn examples() -> [(&'static str, Box<dyn Panel>); 3] {
+    let (_, key) = opened(Kind::ToolSecretSet).await;
+    let (_, mut held) = opened(Kind::ToolSecretSet).await;
+    store(&mut held, VALUE, "135790").await;
+    let (_, pin) = opened(Kind::PinChange).await;
+    [
+        ("providerKey", Box::new(key)),
+        ("providerKeyHeld", Box::new(held)),
+        ("pinChange", Box::new(pin)),
+    ]
+}
+
 /// No part of the value may be in anything that is shown or printed.
 #[track_caller]
 fn assert_hidden(text: &str) {

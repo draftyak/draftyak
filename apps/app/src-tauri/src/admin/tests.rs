@@ -6,16 +6,23 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use serde_json::{Map, Value, json};
 use tauri::{Manager, test::mock_app};
 
-use super::{Reach, has_to_wait, install, open, open_slack_tokens, panel::tests::actions};
+use super::{
+    Reach, has_to_wait, install, open, open_slack_tokens, panel::tests::actions, secrets,
+    slack_tokens,
+};
 use crate::{
     approval::{
+        admin_confirm::tests::START,
+        desk::Desk,
         operation::{
             Asked, Kind,
             tests::{asked, named},
         },
         panel::{Block, Button, Form, Panel, Style},
+        time::Clock,
     },
     clipboard::{Clipboard, tests::Board},
     pairing_hub::{self, PairingHub, tests::Pairing},
@@ -119,6 +126,26 @@ fn a_form_for_a_secret_takes_no_place_and_gives_none() {
     for shown in [None, Some(&pin), Some(&running), Some(&asking), Some(&over)] {
         assert!(!has_to_wait(&pin, shown));
     }
+}
+
+/// The browser test of the window's page draws these forms, each as the window answers it.
+#[tokio::test]
+async fn the_browser_test_loads_the_forms_for_secrets() {
+    let (desk, clock) = (Desk::default(), Clock::new(START, Some("America/New_York")));
+    let page = |path: &str| -> Value {
+        let (_, body) = desk.page(path, &clock).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    };
+    let slack = slack_tokens::tests::examples().await;
+    let mut forms = Map::new();
+    for (name, panel) in slack.into_iter().chain(secrets::tests::examples().await) {
+        desk.open(panel);
+        let form = json!({"review": page("/review.json"), "clock": page("/clock.json")});
+        forms.insert(name.to_owned(), form);
+    }
+    let forms = Value::Object(forms);
+    let expected: Value = serde_json::from_str(include_str!("fixtures/secret-forms.json")).unwrap();
+    assert!(forms == expected, "FIXTURE {forms}");
 }
 
 #[tokio::test]
