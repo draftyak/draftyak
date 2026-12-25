@@ -14,12 +14,17 @@
     {
       "file": "apps/hub-siwc/test/compose.test.ts",
       "tier": "unit",
-      "minPassed": 36
+      "minPassed": 38
     },
     {
       "file": "apps/hub-siwc/test/credential.test.ts",
       "tier": "unit",
       "minPassed": 194
+    },
+    {
+      "file": "apps/hub-siwc/test/disconnect-window.test.ts",
+      "tier": "unit",
+      "minPassed": 4
     },
     {
       "file": "apps/hub-siwc/test/discovery.test.ts",
@@ -81,6 +86,11 @@
       "file": "apps/hub-siwc/test/session.test.ts",
       "tier": "unit",
       "minPassed": 2
+    },
+    {
+      "file": "apps/hub-siwc/test/signin-window.test.ts",
+      "tier": "unit",
+      "minPassed": 12
     },
     {
       "file": "apps/hub-siwc/test/signin.test.ts",
