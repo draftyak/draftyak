@@ -237,7 +237,7 @@ describe("the built hub as the desktop app runs it", () => {
 		] as const) {
 			const hub = start({ folder });
 			hub.send(initial(key, undefined, sent));
-			if (refused) await hub.refused("RECOVERY_CODE_REFUSED");
+			if (refused) await hub.refusedOpening("RECOVERY_CODE_REFUSED");
 			else {
 				await hub.ready();
 				hub.end();
