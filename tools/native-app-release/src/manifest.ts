@@ -256,11 +256,17 @@ export function nativeAppReleaseBytes(input: unknown): Uint8Array {
 	}
 }
 
+const signingPrefix = Buffer.from("DraftYak native application release v1\0");
+
 export function nativeAppReleaseSigningBytes(input: unknown): Uint8Array {
 	const body = nativeAppReleaseBytes(input);
-	const prefix = new TextEncoder().encode("DraftYak native application release v1\0");
-	const result = new Uint8Array(prefix.length + body.length);
-	result.set(prefix);
-	result.set(body, prefix.length);
+	const result = new Uint8Array(signingPrefix.length + body.length);
+	result.set(signingPrefix);
+	result.set(body, signingPrefix.length);
 	return result;
+}
+
+export function parseNativeAppReleaseSigningBytes(input: Buffer): NativeAppReleaseManifest {
+	if (!input.subarray(0, signingPrefix.length).equals(signingPrefix)) refuse("manifest");
+	return parseNativeAppRelease(input.subarray(signingPrefix.length));
 }

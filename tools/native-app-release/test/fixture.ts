@@ -12,6 +12,14 @@ export const IDS = [
 	"ai-responses-api",
 	"ai-chat-completions",
 ] as const;
+type PluginId = (typeof IDS)[number];
+const PROFILES: Readonly<Record<PluginId, string>> = {
+	"channel-gmail": "gmail-v1",
+	"channel-slack": "slack-v1",
+	"ai-messages-api": "messages-api-v1",
+	"ai-responses-api": "responses-api-v1",
+	"ai-chat-completions": "chat-completions-v1",
+};
 export interface Descriptor {
 	version: string;
 	platform: "linux" | "win32" | "darwin";
@@ -19,23 +27,51 @@ export interface Descriptor {
 	executable: string;
 	entry: string;
 	bundles: {
-		id: (typeof IDS)[number];
+		id: PluginId;
 		package: { name: string; version: string; integrity: string; entry: string };
 		archive: string;
 	}[];
 }
 
-/** A small valid USTAR npm-style package; its contents are synthetic DATA and never loaded. */
-function packageArchive(name: string, version: string): Buffer {
-	const members = [
-		["package/package.json", JSON.stringify({ name, version, type: "module" })],
-		["package/dist/index.mjs", "export const synthetic = true;\n"],
-	] as const;
+/** The files of a plugin that the hub accepts. They are synthetic DATA and never loaded. */
+function pluginFiles(id: PluginId, version: string): Readonly<Record<string, string>> {
+	const channel = id.startsWith("channel-");
+	const gmail = id === "channel-gmail";
+	const kind = channel ? "channel" : "ai-provider";
+	const manifest = {
+		id,
+		version,
+		kind,
+		contract: { extension: `io.github.draftyak/${kind}`, version: 1 },
+		sdk: "1.0.0",
+		runtime: "node",
+		isolation: "standard",
+		auth: { kind: channel ? "token-paste" : "api-key", scopes: [], requiredGrantedScopes: [] },
+		credentials: { mode: "brokered", urlSecrets: [] },
+		permissions: {},
+		dataClasses: [channel ? `${gmail ? "gmail" : "slack"}.content` : "draft.content"],
+		license: "Apache-2.0",
+		egress: { profile: PROFILES[id] },
+		...(channel ? { send: { render: gmail ? "gmail-rfc5322" : "slack-postmessage" } } : {}),
+	};
+	return {
+		"package.json": JSON.stringify({ name: `@draftyak/${id}`, version, type: "module" }),
+		"draftyak.plugin.json": JSON.stringify(manifest),
+		"dist/index.mjs": "export const synthetic = true;\n",
+	};
+}
+
+/** A small valid USTAR npm-style package of one plugin. */
+export function pluginArchive(
+	id: PluginId,
+	version: string,
+	changes: Readonly<Record<string, string>> = {},
+): Buffer {
 	const blocks: Buffer[] = [];
-	for (const [member, text] of members) {
+	for (const [file, text] of Object.entries({ ...pluginFiles(id, version), ...changes })) {
 		const data = Buffer.from(text, "utf8");
 		const header = Buffer.alloc(512);
-		header.write(member, 0, 100, "utf8");
+		header.write(`package/${file}`, 0, 100, "utf8");
 		const octal = (offset: number, width: number, value: number): void => {
 			header.write(`${value.toString(8).padStart(width - 1, "0")}\0`, offset, width, "ascii");
 		};
@@ -54,6 +90,9 @@ function packageArchive(name: string, version: string): Buffer {
 	}
 	return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]));
 }
+
+export const integrityOf = (data: Uint8Array): string =>
+	`sha512-${createHash("sha512").update(data).digest("base64")}`;
 
 export interface Fixture {
 	readonly container: string;
@@ -87,18 +126,17 @@ export async function releaseFixture(): Promise<Fixture> {
 		await put("assets/notice.txt", "Synthetic release fixture.\n");
 		const bundles: Descriptor["bundles"] = [];
 		for (const [index, id] of IDS.entries()) {
-			const name = `@draftyak/${id}`;
 			const version = `1.${index + 1}.0`;
 			const archive = `plugins/${id}.tgz`;
-			const data = packageArchive(name, version);
+			const data = pluginArchive(id, version);
 			await put(archive, data);
 			bundles.push({
 				id,
 				archive,
 				package: {
-					name,
+					name: `@draftyak/${id}`,
 					version,
-					integrity: `sha512-${createHash("sha512").update(data).digest("base64")}`,
+					integrity: integrityOf(data),
 					entry: "dist/index.mjs",
 				},
 			});

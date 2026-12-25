@@ -797,6 +797,9 @@ importers:
       '@draftyak/bundle-hub':
         specifier: workspace:*
         version: link:../bundle-hub
+      '@draftyak/native-app-release':
+        specifier: workspace:*
+        version: link:../native-app-release
     devDependencies:
       '@draftyak/release-guard':
         specifier: workspace:*

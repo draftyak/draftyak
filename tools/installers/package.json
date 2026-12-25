@@ -3,13 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "installers:prepare": "node src/prepare.ts",
     "installers:build": "node src/build.ts",
     "build": "tsc -b",
     "typecheck": "tsc -b",
     "test": "vitest run"
   },
   "dependencies": {
-    "@draftyak/bundle-hub": "workspace:*"
+    "@draftyak/bundle-hub": "workspace:*",
+    "@draftyak/native-app-release": "workspace:*"
   },
   "devDependencies": {
     "@draftyak/release-guard": "workspace:*",
