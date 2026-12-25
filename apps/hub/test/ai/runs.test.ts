@@ -27,6 +27,8 @@ const PROMPT = "a".repeat(64),
 const NOTES: DraftNotes = {
 	ownerNotes: "DYTEST-note: the price is a guess",
 	needsOwnerInput: ["DYTEST-question: which day?"],
+	omittedMessages: 3,
+	truncatedCharacters: 1_200,
 };
 const RUN: DraftRunStart = {
 	id: testId(10),
@@ -355,9 +357,11 @@ it("refuses notes outside the contract without running their code", () => {
 		{ ...NOTES, ownerNotes: "\ud800" },
 		{ ...NOTES, needsOwnerInput: Array(6).fill("why?") },
 		{ ...NOTES, needsOwnerInput: ["x".repeat(301)] },
+		{ ...NOTES, omittedMessages: -1 },
+		{ ...NOTES, truncatedCharacters: 0.5 },
 		{ ...NOTES, prompt: "DYTEST-more" },
-		{ ownerNotes: "only half" },
-		Object.defineProperty({ needsOwnerInput: [] }, "ownerNotes", { enumerable: true, get: trap }),
+		{ ownerNotes: "only half", needsOwnerInput: [] },
+		Object.defineProperty({ ...NOTES }, "ownerNotes", { enumerable: true, get: trap }),
 		new Proxy({ ...NOTES }, { get: trap, ownKeys: () => [trap()] }),
 		{ ...NOTES, toJSON: trap },
 	]) {
@@ -391,7 +395,12 @@ it("refuses a start that isn't fully named", () => {
 it("refuses a damaged row", () => {
 	const run = start();
 	f.database.write((scope) => runs.succeed(scope, run, DONE));
-	for (const notes of ["{", '{"ownerNotes":"x"}', '{"needsOwnerInput":[1],"ownerNotes":"x"}']) {
+	for (const notes of [
+		"{",
+		'{"ownerNotes":"x"}',
+		JSON.stringify({ ...NOTES, needsOwnerInput: [1] }),
+		JSON.stringify({ ...NOTES, omittedMessages: "3" }),
+	]) {
 		f.store.write((sql) => sql.run("UPDATE main.draft_runs SET notes=?", [notes]));
 		expect(refusal(() => read()).message).toBe("DRAFT_UNAVAILABLE");
 	}

@@ -136,6 +136,8 @@ describe("an answer", () => {
 			revision: after,
 			ownerNotes: REPLY.ownerNotes,
 			needsOwnerInput: REPLY.needsOwnerInput,
+			omittedMessages: 0,
+			truncatedCharacters: 0,
 		});
 		expect(after.revision).toMatchObject({
 			rev: 2,
@@ -159,6 +161,26 @@ describe("an answer", () => {
 			draftRev: 2,
 			notes: { ownerNotes: REPLY.ownerNotes, needsOwnerInput: REPLY.needsOwnerInput },
 		});
+	});
+
+	it("is kept with what its model wasn't shown of a long thread", async () => {
+		const notes = async (...words: readonly number[]) => {
+			const threadId = `DYTEST-${newId()}`;
+			const [mail] = await f.mail(
+				...words.map((count) => ({ threadId, text: "padding ".repeat(count) })),
+			);
+			const binding = f.draft({ conversationId: mail?.conversationId ?? "" });
+			const run = begin([reply()], { binding, selection: { threadId } });
+			await run.result;
+			return f.run(run.runId).notes;
+		};
+		expect(await notes(2_200, 2_200, 2_200)).toMatchObject({
+			omittedMessages: 1,
+			truncatedCharacters: 0,
+		});
+		const cut = await notes(6_000);
+		expect(cut?.omittedMessages).toBe(0);
+		expect(cut?.truncatedCharacters).toBeGreaterThan(8_000);
 	});
 
 	it("changes nothing but the body when the model obeys the mail", async () => {
