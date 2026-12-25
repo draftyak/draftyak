@@ -495,7 +495,7 @@ describe("thread coverage", () => {
 		db.prepare("INSERT INTO chatcontent_threads VALUES(?,?,1,?,?,?,1)").run(
 			...[newId(), newId(), newId(), CHANNEL, ts(0)],
 		);
-		migrate("0002_coverage.sql");
+		migrate("0003_coverage.sql");
 		const rows = db.prepare("SELECT coverage_json FROM chatcontent_threads").all();
 		db.close();
 		expect(rows).toEqual([{ coverage_json: null }]);
