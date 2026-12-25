@@ -5,7 +5,10 @@ export type DraftingCode =
 	| "DRAFT_BUSY"
 	| "DRAFT_CHANGED"
 	| "DRAFT_CANCELLED"
-	| "THREAD_INCOMPLETE";
+	/** A model would see the thread only in part: it is too long, or a text is still to come. */
+	| "THREAD_INCOMPLETE"
+	/** A message of the thread can't be read, however long one waits. */
+	| "THREAD_UNREADABLE";
 
 /** Fixed codes only. A run that ended without a draft also names its reason. */
 export class DraftingError extends Error {

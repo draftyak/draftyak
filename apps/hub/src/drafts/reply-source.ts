@@ -12,6 +12,7 @@ import {
 	MAX_PARSED_JSON_BYTES,
 	type NativeParsedRecord,
 	NativeParsedStore,
+	TEXT_FAILED,
 } from "../sync/parsed.ts";
 import {
 	CREATED_LINK_SQL,
@@ -76,7 +77,7 @@ const WAITING_SQL = `SELECT 1 FROM main.content_messages m
  JOIN main.accounts a ON a.id=m.account_id AND a.generation=m.generation
  WHERE m.id=? AND m.conversation_id=?
  AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=m.id)
- AND (SELECT state FROM main.jobs WHERE kind='sync' AND ref_id=m.id ORDER BY seq DESC LIMIT 1) IS NOT 'FAILED'`;
+ AND NOT (${TEXT_FAILED})`;
 // The account's present generation has the thread, or all mail since before this one, but not the
 // mail: it was deleted at the provider, or moved, while the account was paused.
 const GONE_SQL = `SELECT 1 FROM main.content_messages old JOIN main.accounts a ON a.id=old.account_id
@@ -463,6 +464,16 @@ export class NativeReplySourceStore {
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
 		return this.#answered(tx, input)?.mail;
+	}
+	/** The id of the message this draft answers, stored or not. Refused without an intact link. */
+	answeredIdInTransaction(tx: SqlTransaction, input: DraftBinding): string {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			return this.#linked(tx, emailBinding(input)).stored.source.messageId;
+		} catch {
+			throw new ReplySourceError();
+		}
 	}
 	/** Whether that mail is stored and still waits for its parser. Refused without an intact link. */
 	mailWaitsInTransaction(tx: SqlTransaction, input: DraftBinding): boolean {

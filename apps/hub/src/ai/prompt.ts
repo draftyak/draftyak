@@ -5,6 +5,7 @@ import { jcsSha256 } from "@draftyak/protocol/hash";
 import { NativeAccounts } from "../accounts/records.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import { NativeReplySourceStore } from "../drafts/reply-source.ts";
 import {
 	captureDraftBinding,
 	captureDraftData,
@@ -15,6 +16,7 @@ import {
 } from "../drafts/revisions.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { fields, integer } from "../jobs/values.ts";
+import type { SqlTransaction } from "../store/store.ts";
 import { NativeChatStore } from "../sync/chat-store.ts";
 import type { NativeParsedRecord } from "../sync/parsed.ts";
 import { NativeThreadReader } from "../sync/thread.ts";
@@ -63,7 +65,7 @@ interface Captured {
 	readonly binding: DraftBinding;
 	readonly expectedRev: number;
 	readonly selection:
-		| { readonly channel: "email"; readonly threadId: string }
+		| { readonly channel: "email"; readonly threadId: string; readonly answeredId: string }
 		| { readonly channel: "chat"; readonly channelId: string; readonly threadTs: string };
 	readonly deviceId: string;
 	readonly ownerId: string;
@@ -78,7 +80,9 @@ const current = NativeDraftRevisions.prototype.currentInTransaction;
 const accountFor = NativeAccounts.prototype.get;
 const accountInTransaction = NativeAccounts.prototype.getInTransaction;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
+const answeredFor = NativeReplySourceStore.prototype.answeredIdInTransaction;
 const threadFor = NativeThreadReader.prototype.read;
+const gapFor = NativeThreadReader.prototype.gap;
 const chatFor = NativeChatStore.prototype.readThread;
 
 /** Oldest first: the prompt drops the oldest messages of a long thread, not the first ones stored. */
@@ -116,7 +120,13 @@ export class NativeDraftPrompts {
 		if (database !== this.#database) throw new DraftingError();
 	}
 
-	#read(scope: WorkScope, peer: NativeDevicePeer, binding: DraftBinding, threadId: string) {
+	#read(
+		scope: WorkScope,
+		peer: NativeDevicePeer,
+		binding: DraftBinding,
+		threadId: string,
+		answered: (sql: SqlTransaction) => string,
+	) {
 		if (!this.#threads) throw new DraftingError();
 		const sql = sqlFor.call(this.#database, scope);
 		const grant = requirePeer.call(this.#authorizer, sql, peer, "draft");
@@ -131,6 +141,7 @@ export class NativeDraftPrompts {
 			throw new DraftingError();
 		const revision = current.call(this.#revisions, sql, binding);
 		if (revision.draft.state !== "open" || revision.lockId !== null) throw new DraftingError();
+		const answeredId = answered(sql);
 		const thread = threadFor.call(
 			this.#threads,
 			scope,
@@ -142,20 +153,27 @@ export class NativeDraftPrompts {
 				mode: record.account.mode,
 			},
 			threadId,
+			null,
+			undefined,
+			answeredId,
 		);
 		// A bounded page is not proof of complete provider history. Refuse a truncated local
 		// projection rather than silently drafting from the first page of a different context.
 		if (thread.nextAfterId !== null) throw new DraftingError("THREAD_INCOMPLETE");
+		if (thread.messages.some((message) => message.conversationId !== binding.conversationId))
+			throw new DraftingError();
+		// A stored message without a text would be missing just as silently.
+		const gap = gapFor.call(this.#threads, scope, thread, binding.conversationId, answeredId);
+		if (gap === "unreadable" || thread.messages.some(({ mail }) => mail.bodyRefusal))
+			throw new DraftingError("THREAD_UNREADABLE");
+		if (gap === "waiting") throw new DraftingError("THREAD_INCOMPLETE");
 		if (thread.messages.length === 0) throw new DraftingError();
-		for (const message of thread.messages) {
-			if (message.conversationId !== binding.conversationId || message.mail.bodyRefusal)
-				throw new DraftingError();
-		}
 		return {
 			grant,
 			record,
 			revision,
 			thread,
+			answeredId,
 			fingerprint: jcsSha256({
 				account: record,
 				thread,
@@ -256,10 +274,12 @@ export class NativeDraftPrompts {
 		};
 	}
 
+	/** Mail in the trash or marked as spam stays out, except for the message that the draft answers. */
 	capture(
 		scope: WorkScope,
 		peer: NativeDevicePeer,
 		input: DraftPromptSelection,
+		replies: NativeReplySourceStore,
 	): DraftPromptCapture {
 		try {
 			const value = fields(
@@ -272,7 +292,10 @@ export class NativeDraftPrompts {
 			const expectedRev = integer(value.expectedRev, 1, 10_000);
 			if (typeof value.threadId !== "string" || typeof value.model !== "string")
 				throw new DraftingError();
-			const observed = this.#read(scope, peer, binding, value.threadId);
+			const { threadId } = value;
+			const observed = this.#read(scope, peer, binding, threadId, (sql) =>
+				answeredFor.call(replies, sql, binding),
+			);
 			if (observed.revision.draft.rev !== expectedRev) throw new DraftingError("DRAFT_CHANGED");
 			const prepared = immutableDraftData(
 				buildDraftRequest({
@@ -298,7 +321,11 @@ export class NativeDraftPrompts {
 				peer,
 				binding,
 				expectedRev,
-				selection: Object.freeze({ channel: "email", threadId: value.threadId }),
+				selection: Object.freeze({
+					channel: "email",
+					threadId,
+					answeredId: observed.answeredId,
+				}),
 				deviceId: observed.grant.deviceId,
 				ownerId: observed.grant.ownerUserId,
 				epoch: observed.grant.epoch,
@@ -409,7 +436,13 @@ export class NativeDraftPrompts {
 							selected.channelId,
 							selected.threadTs,
 						)
-					: this.#read(scope, captured.peer, captured.binding, selected.threadId);
+					: this.#read(
+							scope,
+							captured.peer,
+							captured.binding,
+							selected.threadId,
+							() => selected.answeredId,
+						);
 			if (
 				observed.grant.deviceId !== captured.deviceId ||
 				observed.grant.ownerUserId !== captured.ownerId ||

@@ -2,7 +2,8 @@ import { Buffer } from "node:buffer";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
-import { type NativeParsedRecord, NativeParsedStore } from "./parsed.ts";
+import { OUTSIDE_TRASH_AND_SPAM } from "./listing.ts";
+import { type NativeParsedRecord, NativeParsedStore, TEXT_FAILED } from "./parsed.ts";
 
 export const MAX_THREAD_PROJECTION_BYTES = 4_194_304;
 export const MAX_THREAD_PROJECTION_ROWS = 100;
@@ -20,6 +21,9 @@ export interface NativeThreadProjection {
 	};
 }
 
+/** "waiting": a text is missing that can still come. "unreadable": one is missing for good. */
+export type NativeThreadGap = "waiting" | "unreadable";
+
 export class NativeThreadError extends Error {
 	readonly code = "THREAD_UNAVAILABLE";
 	constructor() {
@@ -33,6 +37,11 @@ const abort = WorkDatabase.prototype.abort;
 const checkpointFor = NativeMetadataStore.prototype.checkpoint;
 const parsedForThread = NativeParsedStore.prototype.forThread;
 const REF_FIELDS = ["accountId", "generation", "pluginInstanceId", "ownerEpoch", "mode"];
+const GAP = `SELECT max(${TEXT_FAILED}) AS failed FROM main.content_conversations c
+ JOIN main.content_messages m
+ ON m.conversation_id=c.id AND m.account_id=c.account_id AND m.generation=c.generation
+ WHERE c.id=? AND c.account_id=? AND c.generation=? AND c.provider_id=?
+ AND m.id NOT IN (SELECT value FROM json_each(?)) AND (m.id=? OR ${OUTSIDE_TRASH_AND_SPAM})`;
 
 function reference(input: MetadataAccountRef): MetadataAccountRef {
 	const value = fields(input, REF_FIELDS);
@@ -169,5 +178,30 @@ export class NativeThreadReader {
 			}
 			throw new NativeThreadError();
 		}
+	}
+
+	/**
+	 * Whether the conversation has stored mail that its complete projection leaves out for want of a
+	 * text. Mail in the trash or marked as spam doesn't count, except for the message being answered.
+	 */
+	gap(
+		scope: WorkScope,
+		{ account, threadId, messages }: NativeThreadProjection,
+		conversationId: string,
+		answeredId: string,
+	): NativeThreadGap | null {
+		const shown = JSON.stringify(messages.map(({ messageId }) => messageId));
+		const failed = sqlFor
+			.call(this.#database, scope)
+			.get<{ failed: number | null }>(GAP, [
+				conversationId,
+				account.accountId,
+				account.generation,
+				threadId,
+				shown,
+				answeredId,
+			])?.failed;
+		if (failed === undefined || failed === null) return null;
+		return failed === 1 ? "unreadable" : "waiting";
 	}
 }
