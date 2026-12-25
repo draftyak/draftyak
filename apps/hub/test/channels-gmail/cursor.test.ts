@@ -39,6 +39,9 @@ describe("a page's mailbox position", () => {
 		expect(
 			gmailPagePosition(page("gh1.c.100.120.dG9r", [mail(1)], true), delta("gh1.p.100"), "100"),
 		).toBeNull();
+		expect(
+			gmailPagePosition(page("gh1.n.110", [mail(1)], true), delta("gh1.p.100"), "100"),
+		).toBeNull();
 	});
 
 	it.each([
@@ -50,6 +53,8 @@ describe("a page's mailbox position", () => {
 		["an unfinished pass that names a final position", page("gh1.p.120", [], true)],
 		["an unfinished pass that repeats its request", page("gh1.p.100", [], true)],
 		["a broken page of history", page("gh1.c.100.dG9r", [], true)],
+		["a page of history after no exact change", page("gh1.n.0110", [], true)],
+		["a finished pass with more history to come", page("gh1.n.120")],
 		[
 			"another channel's change",
 			page("gh1.p.120", [{ kind: "chat.deleted", channelId: "C1", ts: "1.2" }]),
@@ -75,6 +80,10 @@ describe("a page's mailbox position", () => {
 		expect(fault(page("gh1.c.100.99.dG9r", [], true), delta("gh1.p.100"), "100")).toBe(
 			"HISTORY_REGRESSED",
 		);
+		expect(fault(page("gh1.n.99", [], true), delta("gh1.p.100"), "100")).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.n.109", [], true), delta("gh1.n.110"), "100")).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.p.109"), delta("gh1.n.110"), "100")).toBe("HISTORY_REGRESSED");
+		expect(fault(page("gh1.p.110"), delta("gh1.n.110"), "100")).toBe("accepted");
 	});
 
 	it("takes deletions and label changes from the history, never from a listing", () => {

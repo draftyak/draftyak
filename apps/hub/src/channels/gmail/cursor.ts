@@ -41,8 +41,9 @@ const MAX_HISTORY_ID = 18_446_744_073_709_551_615n;
 const HISTORY_ID = "(0|[1-9][0-9]{0,19})";
 const DECIMAL = new RegExp(`^${HISTORY_ID}$`);
 const POSITION = new RegExp(`^gh1\\.p\\.${HISTORY_ID}$`);
-const HISTORY_PAGE = new RegExp(`^gh1\\.c\\.${HISTORY_ID}\\.${HISTORY_ID}\\.[A-Za-z0-9_-]+$`);
-const HISTORY_PAGE_PREFIX = "gh1.c.";
+const HISTORY_PAGE = new RegExp(
+	`^gh1\\.(?:n\\.${HISTORY_ID}|c\\.${HISTORY_ID}\\.${HISTORY_ID}\\.[A-Za-z0-9_-]+)$`,
+);
 const EMPTY: GmailSyncState = Object.freeze({ historyId: null, syncedAt: null, stopCode: null });
 
 function invalid(): never {
@@ -57,10 +58,15 @@ function historyId(text: string | undefined): bigint {
 	return value;
 }
 
+/** Whether a cursor asks for changes that follow the ones already read. */
+export function gmailChangesFollow(cursor: string): boolean {
+	return cursor.startsWith("gh1.n.") || cursor.startsWith("gh1.c.");
+}
+
 function historyPage(cursor: string): { start: bigint; reached: bigint } | undefined {
-	if (!cursor.startsWith(HISTORY_PAGE_PREFIX)) return undefined;
-	const match = HISTORY_PAGE.exec(cursor) ?? invalid();
-	return { start: historyId(match[1]), reached: historyId(match[2]) };
+	if (!gmailChangesFollow(cursor)) return undefined;
+	const [, last, start = last, reached = last] = HISTORY_PAGE.exec(cursor) ?? invalid();
+	return { start: historyId(start), reached: historyId(reached) };
 }
 
 /** The lowest history ID a delta request may legitimately answer with. */

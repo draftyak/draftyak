@@ -1,7 +1,5 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
-import { NativeAccounts } from "../../accounts/records.ts";
-import { JOB_MAX_ATTEMPTS, type JobLease, JobQueue } from "../../jobs/queue.ts";
-import { integer } from "../../jobs/values.ts";
+import { JOB_MAX_ATTEMPTS, type JobLease } from "../../jobs/queue.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
@@ -9,11 +7,11 @@ import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "../../sync/c
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
 import { recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
-import { GMAIL_HISTORY_DAYS } from "./connection/flow-values.ts";
 import {
 	advanceGmailSyncState,
 	GmailPageError,
 	type GmailSyncPosition,
+	gmailChangesFollow,
 	gmailPagePosition,
 	readGmailSyncState,
 } from "./cursor.ts";
@@ -44,13 +42,10 @@ interface OpenScan {
 	readonly reached: string | null;
 }
 
-const getAccount = NativeAccounts.prototype.get;
-const enqueueJob = JobQueue.prototype.enqueue;
 const current = NativeSyncCursors.prototype.current;
-const activeScan = NativeSyncCursors.prototype.active;
-const createScan = NativeSyncCursors.prototype.create;
 const checkScan = NativeSyncCursors.prototype.check;
 const retireStranded = NativeSyncCursors.prototype.retireStranded;
+const enqueueScan = NativeSyncEngine.prototype.enqueue;
 const claimPage = NativeSyncEngine.prototype.claim;
 const preparePage = NativeSyncEngine.prototype.preparePage;
 const renewPage = NativeSyncEngine.prototype.renew;
@@ -59,14 +54,16 @@ const cancelScan = NativeSyncEngine.prototype.cancel;
 const resyncScan = NativeSyncEngine.prototype.resync;
 const recordPage = NativeSyncPages.prototype.record;
 
-const DAY_MS = 86_400_000;
 const CALL_DEADLINE_MS = 120_000;
 const BUSY_MS = 1_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
 const QUIET_ATTEMPTS = 15;
-const HISTORY_UNITS = GMAIL_READ_UNITS.history + GMAIL_READ_UNITS.metadata;
-const LISTING_UNITS =
-	GMAIL_READ_UNITS.profile + GMAIL_READ_UNITS.list + 7 * GMAIL_READ_UNITS.metadata;
+const POLL_UNITS = GMAIL_READ_UNITS.history + GMAIL_READ_UNITS.metadata;
+/** What the plugin reads at most for a page of a listing, and for a page of changes. */
+export const GMAIL_LISTING_UNITS: number =
+	GMAIL_READ_UNITS.profile + 8 * GMAIL_READ_UNITS.list + 55 * GMAIL_READ_UNITS.metadata;
+export const GMAIL_CHANGES_UNITS: number =
+	GMAIL_READ_UNITS.history + 50 * GMAIL_READ_UNITS.metadata;
 
 const RESCAN: GmailSyncStep = Object.freeze({ kind: "rescan" });
 const STALE: GmailSyncStep = Object.freeze({ kind: "stale" });
@@ -75,6 +72,21 @@ const TRANSIENT: GmailChannelError = Object.freeze({ code: "TRANSIENT" });
 const wait = (waitMs: number): GmailSyncStep => Object.freeze({ kind: "wait", waitMs });
 const paged = (more: boolean, changes: number): GmailSyncStep =>
 	Object.freeze({ kind: "page", more, changes });
+
+function pageUnits({ cursor, requestMode }: SyncScan): number {
+	if (requestMode !== "delta") return GMAIL_LISTING_UNITS;
+	return cursor !== null && gmailChangesFollow(cursor) ? GMAIL_CHANGES_UNITS : POLL_UNITS;
+}
+
+/** Mail from before the scan's days isn't taken in; what is stored of it still gets its labels. */
+function limited(page: SyncPage, since: number): SyncPage {
+	const changes = page.changes.map((change) => {
+		if (change.kind !== "email.message" || change.internalDate >= since) return change;
+		const { labelIds, providerId, threadId } = change;
+		return { kind: "email.labels" as const, providerId, threadId, labelIds };
+	});
+	return { ...page, changes };
+}
 
 /**
  * Advances one account's mailbox by one plugin page at a time. The account's single running job
@@ -89,34 +101,15 @@ export class GmailSync {
 
 	/** The scan to go on with, or a new one from the stored checkpoint. */
 	#open(ref: MetadataAccountRef): OpenScan {
-		const { accounts, clock, cursors, database, jobs } = this.#services;
-		return transact(database, (scope, sql) => {
+		const { cursors, database, engine } = this.#services;
+		const position = transact(database, (scope, sql) => {
 			retireStranded.call(cursors, scope, ref);
-			const { ownerId, checkpoint } = current.call(cursors, scope, ref);
+			const { ownerId } = current.call(cursors, scope, ref);
 			const key = { accountId: ref.accountId, userId: ownerId, generation: ref.generation };
-			const reached = readGmailSyncState(sql, key).historyId;
-			const active = activeScan.call(cursors, scope, ref);
-			if (active) return { scan: active, key, reached };
-			const account = getAccount.call(accounts, scope, ownerId, ref.accountId)?.account;
-			const days = Math.min(integer(account?.historyLimitDays, 1), GMAIL_HISTORY_DAYS.max);
-			const scanId = newId();
-			const jobId = newId();
-			enqueueJob.call(jobs, scope, {
-				id: jobId,
-				accountId: ref.accountId,
-				ownerId,
-				kind: "sync",
-				refId: scanId,
-				maxAttempts: JOB_MAX_ATTEMPTS,
-			});
-			const scan = createScan.call(cursors, scope, ref, {
-				scanId,
-				jobId,
-				requestMode: checkpoint.cursor === null ? "initial" : "delta",
-				since: Math.max(0, integer(clock.wallMs()) - days * DAY_MS),
-			});
-			return { scan, key, reached };
+			return { key, reached: readGmailSyncState(sql, key).historyId };
 		});
+		const created = { scanId: newId(), jobId: newId(), maxAttempts: JOB_MAX_ATTEMPTS };
+		return { ...position, scan: enqueueScan.call(engine, ref, created) };
 	}
 
 	async step(ref: MetadataAccountRef, signal: AbortSignal): Promise<GmailSyncStep> {
@@ -129,7 +122,7 @@ export class GmailSync {
 			return STALE;
 		}
 		const scanRef: SyncScanRef = { ...ref, scanId: open.scan.scanId };
-		const units = open.scan.requestMode === "delta" ? HISTORY_UNITS : LISTING_UNITS;
+		const units = pageUnits(open.scan);
 		const reservation = budget.reserve(ref.accountId, "sync", units);
 		if (!reservation) return wait(budget.waitMs(ref.accountId, "sync", units));
 		let prepared: PreparedSyncPage;
@@ -206,7 +199,8 @@ export class GmailSync {
 		}
 		try {
 			return transact(database, (scope, sql) => {
-				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, page);
+				const stored = limited(page, scan.since ?? 0);
+				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, stored);
 				advance(sql);
 				if (!page.more)
 					recordGmailRescan(sql, {

@@ -1,6 +1,10 @@
 import type { NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { afterEach, describe, expect, it } from "vitest";
-import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import {
+	GMAIL_CHANGES_UNITS,
+	GMAIL_LISTING_UNITS,
+	GmailSync,
+} from "../../src/channels/gmail/sync.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
@@ -33,17 +37,35 @@ async function setup(options?: { historyLimitDays?: number }) {
 }
 
 describe("a pass over the mailbox", () => {
-	it.each([
-		[30, 30],
-		[7, 7],
-		[3, 3],
-		[365, 90],
-	])("starts %i configured days back, at most ninety", async (historyLimitDays, days) => {
+	it.each([7, 30, 90])("starts the configured %i days back", async (historyLimitDays) => {
 		const { box, step } = await setup({ historyLimitDays });
 		box.answers.push(reply(page("gh1.p.100")));
 		expect(await step()).toEqual(DONE(0));
-		expect(box.calls[0]?.request).toEqual({ mode: "initial", since: NOW - days * DAY_MS });
+		expect(box.calls[0]?.request).toEqual({
+			mode: "initial",
+			since: NOW - historyLimitDays * DAY_MS,
+		});
 		expect(box.calls[0]?.account).toEqual(box.ref());
+	});
+
+	it("takes in no mail from before these days, but labels what it has of it", async () => {
+		const { box, step } = await setup({ historyLimitDays: 7 });
+		const past = (id: number, labelIds: string[]) =>
+			mail(id, { internalDate: NOW - 7 * DAY_MS - 1, labelIds });
+		box.answers.push(
+			reply(page("gi1.w.one", [mail(1), past(2, ["INBOX"])], true)),
+			reply(page("gh1.p.100", [mail(3, { internalDate: NOW - 7 * DAY_MS })])),
+			reply(page("gh1.p.110", [past(2, ["INBOX"]), past(3, ["INBOX", "STARRED"])])),
+		);
+		for (let pages = 3; pages > 0; pages--) await step();
+		expect(box.messages()).toMatchObject([
+			{ providerId: "DYTEST-m1" },
+			{ providerId: "DYTEST-m3", labelIds: ["INBOX", "STARRED"] },
+		]);
+		expect(box.rows("SELECT internal_date AS at FROM content_messages ORDER BY id")).toEqual([
+			{ at: NOW - 60_000 },
+			{ at: NOW - 7 * DAY_MS },
+		]);
 	});
 
 	it("stores each page with its position and moves the mailbox position at the end", async () => {
@@ -486,6 +508,28 @@ describe("quota and provider refusals", () => {
 		expect(await step()).toEqual(DONE(0));
 		expect(box.services.budget.waitMs(box.f.account.id, "sync", 1_401)).toBe(60_000);
 		expect(box.services.budget.waitMs(box.f.account.id, "sync", 1_400)).toBe(0);
+	});
+
+	it("asks for a page only once the minute has room for all that it may cost", async () => {
+		const { box, step } = await setup();
+		const { budget } = box.services;
+		const accountId = box.f.account.id;
+		const more = (cursor: string) => reply(page(cursor, [], true), 0);
+		/** The units that may be used already when the next page is asked for. */
+		const room = async (units: number, answer: ReturnType<typeof reply>) => {
+			const used = budget.reserve(accountId, "sync", 2_400 - units + 1);
+			expect((await step()).kind).toBe("wait");
+			used?.settle(2_400 - units);
+			box.answers.push(answer);
+			expect((await step()).kind).toBe("page");
+			box.clock.advance(60_000);
+		};
+		await room(GMAIL_LISTING_UNITS, more("gi1.w.one"));
+		await room(GMAIL_LISTING_UNITS, reply(page("gh1.p.100"), 0));
+		await room(22, more("gh1.n.105"));
+		await room(GMAIL_CHANGES_UNITS, more("gh1.c.105.110.dG9r"));
+		await room(GMAIL_CHANGES_UNITS, more("gh1.s.DYTEST.DYTEST.7"));
+		await room(22, reply(page("gh1.p.110"), 0));
 	});
 
 	it("reports a refusal, keeps what is stored and hands the page back", async () => {

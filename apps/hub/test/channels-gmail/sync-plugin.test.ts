@@ -1,5 +1,11 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import type { GmailBudget } from "@draftyak/fakes";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GmailPolling } from "../../src/channels/gmail/job.ts";
+import {
+	GMAIL_CHANGES_UNITS,
+	GMAIL_LISTING_UNITS,
+	GmailSync,
+} from "../../src/channels/gmail/sync.ts";
 import {
 	createGmailSyncService,
 	type GmailSyncService,
@@ -12,14 +18,25 @@ import { bodyStores, DAY_MS, gmailBodies, mailbox, NOW } from "./sync-fixture.ts
 
 const opened: NativeApplyFixture[] = [];
 const running: GmailSyncService[] = [];
+beforeEach(() => {
+	// The plugin has the machine's own clock.
+	vi.useFakeTimers({ toFake: ["Date"], now: NOW });
+});
 afterEach(async () => {
+	vi.useRealTimers();
 	for (const { workers } of running.splice(0)) await workers.stop();
 	for (const f of opened.splice(0)) await f.cleanup();
 });
 
-async function setup(providerNow?: number) {
+/** The most units that the calls of any sixty seconds cost together. */
+function busiestMinute({ spent }: PluginChannel): number {
+	const minute = (end: number) => spent.filter(({ at }) => at <= end && at > end - 60_000);
+	return Math.max(...spent.map(({ at }) => minute(at).reduce((sum, { units }) => sum + units, 0)));
+}
+
+async function setup(readBudget?: GmailBudget) {
 	const box = await mailbox(opened, { bodies: true });
-	const channel = new PluginChannel(() => providerNow ?? box.clock.wallMs());
+	const channel = new PluginChannel(() => box.clock.wallMs(), readBudget);
 	box.services = { ...box.services, channel };
 	const { fake } = channel;
 	const stop = new AbortController();
@@ -35,7 +52,7 @@ async function setup(providerNow?: number) {
 	/** Runs steps until a pass ends, waiting out the read budget. */
 	const pass = async (): Promise<string[]> => {
 		const kinds: string[] = [];
-		for (let calls = 0; calls < 20; calls++) {
+		for (let calls = 0; calls < 200; calls++) {
 			const done = await step();
 			if (done.kind === "wait") {
 				box.clock.advance(done.waitMs);
@@ -48,7 +65,9 @@ async function setup(providerNow?: number) {
 		throw new Error("The pass did not end");
 	};
 	const ids = () => box.messages().map(({ providerId }) => providerId);
-	return { box, channel, fake, add, step, pass, ids };
+	const stored = () =>
+		box.rows<{ id: string }>("SELECT provider_id AS id FROM content_messages").map(({ id }) => id);
+	return { box, channel, fake, add, step, pass, ids, stored };
 }
 
 describe("a mailbox behind the real plugin", () => {
@@ -77,20 +96,62 @@ describe("a mailbox behind the real plugin", () => {
 		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "delta"]);
 	});
 
-	it("takes a mailbox of several pages without passing the read budget", async () => {
-		// The fake's page tokens last one minute of its clock, less than the wait for the budget.
-		const { box, channel, add, pass, ids } = await setup(NOW);
-		for (let id = 0; id < 520; id++) add(`m${id}`, id * 60_000);
-		expect(await pass()).toEqual(["page", "page"]);
-		expect(ids()).toHaveLength(100);
-		expect(box.rows("SELECT id FROM content_messages")).toHaveLength(520);
-		expect(channel.requests).toHaveLength(2);
-		// 520 metadata reads alone are 10,400 units; the second page waited for their minutes.
-		expect(box.clock.wallMs() - NOW).toBeGreaterThanOrEqual(180_000);
+	it("takes a large mailbox in pages that fit into the minute's reads", async () => {
+		const { channel, add, pass, stored } = await setup();
+		for (let id = 0; id < 1_000; id++) add(`m${id}`, id * 2_000_000);
+		const pages = await pass();
+		expect(stored()).toHaveLength(1_000);
+		expect(new Set(pages)).toEqual(new Set(["page"]));
+		expect(pages.length).toBeLessThanOrEqual(21);
+		const costs = channel.spent.map(({ units }) => units);
+		expect(Math.max(...costs)).toBeGreaterThan(1_100);
+		expect(Math.max(...costs)).toBeLessThanOrEqual(GMAIL_LISTING_UNITS);
+		expect(busiestMinute(channel)).toBeLessThanOrEqual(2_400);
+		expect(channel.reads.filter((path) => path === "messages/m999")).toHaveLength(1);
 	});
 
-	it("lists a page again when mail on it was deleted before it was read", async () => {
-		const { channel, fake, add, step, pass, ids } = await setup();
+	it("goes on after a restart in the middle of the first listing", async () => {
+		const { box, channel, fake, add, step, pass, stored } = await setup();
+		for (let id = 0; id < 130; id++) add(`m${id}`, id * 60_000);
+		expect(await step()).toEqual({ kind: "page", more: true, changes: 55 });
+		await box.restart();
+		box.services = { ...box.services, channel };
+		add("new", 0);
+		fake.deleteMessage("m99");
+		box.clock.advance(DAY_MS);
+		expect(await pass()).toEqual(["page", "page"]);
+		expect(stored()).toHaveLength(130);
+		expect(new Set(channel.requests.map(({ mode }) => mode))).toEqual(new Set(["initial"]));
+		// Nothing was read a second time, not even the position to go on from.
+		expect(new Set(channel.reads).size).toBe(channel.reads.length - 2);
+		expect(await pass()).toEqual(["page"]);
+		expect(stored()).toHaveLength(130);
+		expect(stored()).toContain("new");
+		expect(stored()).not.toContain("m99");
+	});
+
+	it("keeps its place when Gmail says that the quota is used up", async () => {
+		// One page alone needs more than these 40 reads a minute.
+		const { box, channel, add, stored } = await setup({ units: 40, windowMs: 60_000 });
+		for (let id = 0; id < 100; id++) add(`m${id}`, id * 60_000);
+		const polling = new GmailPolling(box.services);
+		const { signal } = new AbortController();
+		for (let turn = 0; turn < 40 && box.state().syncedAt === null; turn++) {
+			const { waitMs, worked } = await polling.step(box.ref(), signal);
+			if (worked) continue;
+			box.clock.advance(waitMs);
+			await settle();
+		}
+		expect(stored()).toHaveLength(100);
+		expect(box.state().stopCode).toBeNull();
+		expect(channel.spent.filter(({ code }) => code === "RATE_LIMITED")).not.toEqual([]);
+		const read = channel.reads.filter((path) => path.startsWith("messages/m"));
+		// Only the reads that were refused had to be made again.
+		expect(read.length - 100).toBeLessThanOrEqual(4);
+	});
+
+	it("leaves out mail that was deleted before it was read", async () => {
+		const { channel, fake, add, pass, ids } = await setup();
 		add("deleted", DAY_MS);
 		add("kept", DAY_MS);
 		channel.onRead = (path) => {
@@ -98,9 +159,47 @@ describe("a mailbox behind the real plugin", () => {
 			channel.onRead = undefined;
 			fake.deleteMessage("deleted");
 		};
-		expect(await step()).toEqual({ kind: "failed", error: { code: "TRANSIENT" } });
 		expect(await pass()).toEqual(["page"]);
 		expect(ids()).toEqual(["kept"]);
+		expect(await pass()).toEqual(["page"]);
+		expect(ids()).toEqual(["kept"]);
+	});
+
+	it("removes what went away between a listing that broke off and the next one", async () => {
+		const { box, channel, fake, add, step, pass, stored } = await setup();
+		for (let id = 0; id < 60; id++) add(`m${id}`, id * 60_000);
+		expect(await step()).toEqual({ kind: "page", more: true, changes: 55 });
+		channel.revoked = true;
+		for (let attempt = 0; attempt < 20; attempt++) {
+			expect(await step()).toEqual({ kind: "failed", error: { code: "AUTH_EXPIRED" } });
+			box.clock.advance(60_000);
+		}
+		channel.revoked = false;
+		expect(stored()).toContain("m9");
+		fake.deleteMessage("m9");
+		await pass();
+		expect(box.state().historyId).toBe(fake.historyId);
+		expect(stored()).toHaveLength(60);
+		const check = new GmailRescanCheck(box.services);
+		const { signal } = new AbortController();
+		for (let left = 2; left > 0; left--)
+			expect((await check.step(box.ref(), signal)).worked).toBe(true);
+		expect((await check.step(box.ref(), signal)).worked).toBe(false);
+		expect(stored()).toHaveLength(59);
+		expect(stored()).not.toContain("m9");
+	});
+
+	it("catches up with many changes in pages that fit as well", async () => {
+		const { box, channel, fake, add, pass, stored } = await setup();
+		add("first", DAY_MS);
+		await pass();
+		channel.spent.length = 0;
+		for (let id = 0; id < 300; id++) add(`m${id}`, id * 60_000);
+		await pass();
+		expect(stored()).toHaveLength(301);
+		expect(box.state().historyId).toBe(fake.historyId);
+		expect(Math.max(...channel.spent.map(({ units }) => units))).toBe(GMAIL_CHANGES_UNITS);
+		expect(busiestMinute(channel)).toBeLessThanOrEqual(2_400);
 	});
 
 	it("takes a long list of changes in the plugin's own slices", async () => {

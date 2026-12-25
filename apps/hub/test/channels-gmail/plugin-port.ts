@@ -1,7 +1,12 @@
 import { syncGmailInitial } from "@draftyak/channel-gmail/history/initial";
 import { fetchGmailBody } from "@draftyak/channel-gmail/read";
 import { syncGmailHistory } from "@draftyak/channel-gmail/sync-history";
-import { createGmailFake, GMAIL_READONLY_SCOPE, type GmailFake } from "@draftyak/fakes";
+import {
+	createGmailFake,
+	GMAIL_READONLY_SCOPE,
+	type GmailBudget,
+	type GmailFake,
+} from "@draftyak/fakes";
 import type { SyncRequest } from "@draftyak/protocol/channel-v1";
 import { HostFetchParams } from "@draftyak/protocol/host-channel";
 import {
@@ -36,13 +41,19 @@ export class PluginChannel implements GmailChannelPort {
 	readonly requests: SyncRequest[] = [];
 	/** Every provider read, by its path below the mailbox. */
 	readonly reads: string[] = [];
+	/** What every call cost, when, and the code it was refused with. */
+	readonly spent: { readonly at: number; readonly units: number; readonly code: string | null }[] =
+		[];
 	/** Changes the mailbox after a read, while the plugin is still at work. */
 	onRead: ((path: string) => void) | undefined;
 	revoked = false;
 	readonly #kv = new Map<string, unknown>();
-	constructor(now: () => number) {
+	readonly #now: () => number;
+	constructor(now: () => number, readBudget?: GmailBudget) {
+		this.#now = now;
 		this.fake = createGmailFake({
 			clock: { now },
+			...(readBudget === undefined ? {} : { readBudget }),
 			accessGrant: (token) =>
 				token === TOKEN && !this.revoked
 					? { scopes: [GMAIL_READONLY_SCOPE], expiresAt: Number.MAX_SAFE_INTEGER }
@@ -110,10 +121,12 @@ export class PluginChannel implements GmailChannelPort {
 			const value = await tool(
 				createPluginContext({ plugin: "@draftyak/channel-gmail" }, host, signal),
 			);
+			this.spent.push({ at: this.#now(), units, code: null });
 			return { kind: "result", value, units };
 		} catch (error) {
 			if (!(error instanceof PluginError)) throw error;
 			const { code, retryAfterMs } = error.result;
+			this.spent.push({ at: this.#now(), units, code });
 			return {
 				kind: "error",
 				error: { code, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) },
