@@ -1,5 +1,6 @@
-//! One catalogued device request as the only exchange of one pinned connection. The hub closes
-//! a connection after its answer, so nothing here is pooled, redirected or sent twice.
+//! One device request as the only exchange of one pinned connection: a catalogued one, or a
+//! [`DeviceRead`] for native code. The hub closes a connection after its answer, so nothing here
+//! is pooled, redirected or sent twice.
 
 use std::{fmt, time::Duration};
 
@@ -16,6 +17,8 @@ use hyper::{
     client::conn::http1::{Builder, SendRequest},
 };
 use serde::Deserialize;
+use tokio::net::TcpStream;
+use tokio_rustls::client::TlsStream;
 use zeroize::Zeroizing;
 
 use crate::{
@@ -27,6 +30,10 @@ const DEADLINE: Duration = Duration::from_secs(15);
 const MAX_HEAD_BYTES: usize = 16_384;
 const MAX_HEADERS: usize = 32;
 const MAX_REFUSAL_BYTES: usize = 1024;
+/// The most that a [`DeviceRead`] may take in.
+pub const MAX_READ_BYTES: usize = 16_384;
+const MAX_READ_PATH: usize = 256;
+const DEVICE_API: &str = "/device/v1/";
 const PARAMETER: &str = "<id>";
 const SETTINGS_BYTES: usize = 4096;
 const RECORDS_BYTES: usize = 1_048_576;
@@ -329,6 +336,74 @@ impl Route {
     }
 }
 
+/// An answer as it was received, before anything in it is checked.
+struct Received {
+    status: u16,
+    body: Zeroizing<Vec<u8>>,
+    sender: SendRequest<Full<Bytes>>,
+    driver: Driver,
+}
+
+/// Sends `request` as the only one of its connection. A 200 may hold `limit` bytes, any other
+/// answer only what a refusal needs.
+async fn exchange(
+    stream: TlsStream<TcpStream>,
+    request: Request<Full<Bytes>>,
+    limit: usize,
+) -> Result<Received, ExchangeError> {
+    let mut driver = Driver::idle();
+    let result = tokio::time::timeout(DEADLINE, async {
+        let (mut sender, connection) = Builder::new()
+            .max_buf_size(MAX_HEAD_BYTES)
+            .max_headers(MAX_HEADERS)
+            .handshake(hyper_util::rt::TokioIo::new(stream))
+            .await
+            .map_err(|_| ExchangeError::Unanswered)?;
+        driver.run(async move {
+            let _ = connection.await;
+        });
+        let response = sender.send_request(request).await.map_err(|error| {
+            if error.is_parse() {
+                ExchangeError::InvalidAnswer
+            } else {
+                ExchangeError::Unanswered
+            }
+        })?;
+        let status = response.status().as_u16();
+        let limit = if status == 200 {
+            limit
+        } else {
+            MAX_REFUSAL_BYTES
+        };
+        let bytes = Limited::new(response.into_body(), limit)
+            .collect()
+            .await
+            .map_err(|error| {
+                if error.is::<LengthLimitError>() {
+                    ExchangeError::InvalidAnswer
+                } else {
+                    ExchangeError::Unanswered
+                }
+            })?
+            .to_bytes();
+        Ok((status, Zeroizing::new(bytes.to_vec()), sender))
+    })
+    .await
+    .unwrap_or(Err(ExchangeError::TimedOut));
+    match result {
+        Ok((status, body, sender)) => Ok(Received {
+            status,
+            body,
+            sender,
+            driver,
+        }),
+        Err(error) => {
+            driver.close().await;
+            Err(error)
+        }
+    }
+}
+
 /// A request that the device contract admits, ready to send once or again on a new connection.
 #[derive(Clone)]
 pub struct DeviceRequest {
@@ -418,67 +493,27 @@ impl DeviceRequest {
         let request = request
             .body(Full::new(body))
             .map_err(|_| ExchangeError::InvalidRequest)?;
-        let mut driver = Driver::idle();
-        let result = tokio::time::timeout(DEADLINE, async {
-            let (mut sender, connection) = Builder::new()
-                .max_buf_size(MAX_HEAD_BYTES)
-                .max_headers(MAX_HEADERS)
-                .handshake(hyper_util::rt::TokioIo::new(stream))
-                .await
-                .map_err(|_| ExchangeError::Unanswered)?;
-            driver.run(async move {
-                let _ = connection.await;
-            });
-            let response = sender.send_request(request).await.map_err(|error| {
-                if error.is_parse() {
-                    ExchangeError::InvalidAnswer
-                } else {
-                    ExchangeError::Unanswered
-                }
-            })?;
-            let status = response.status().as_u16();
-            let limit = if status == 200 {
-                self.route.response_bytes
-            } else {
-                MAX_REFUSAL_BYTES
-            };
-            let bytes = Limited::new(response.into_body(), limit)
-                .collect()
-                .await
-                .map_err(|error| {
-                    if error.is::<LengthLimitError>() {
-                        ExchangeError::InvalidAnswer
-                    } else {
-                        ExchangeError::Unanswered
-                    }
-                })?
-                .to_bytes();
-            let body = Zeroizing::new(bytes.to_vec());
-            self.accept(status, &body)?;
-            Ok((sender, body))
-        })
-        .await
-        .unwrap_or(Err(ExchangeError::TimedOut));
-        match result {
-            Ok((sender, body)) if self.route.id == HELD_ROUTE => Ok(DeviceAnswer {
+        let Received {
+            status,
+            body,
+            sender,
+            mut driver,
+        } = exchange(stream, request, self.route.response_bytes).await?;
+        let accepted = self.accept(status, &body);
+        if accepted.is_ok() && self.route.id == HELD_ROUTE {
+            return Ok(DeviceAnswer {
                 body,
                 connection: Some(HeldConnection {
                     _sender: sender,
                     driver,
                 }),
-            }),
-            Ok((_, body)) => {
-                driver.close().await;
-                Ok(DeviceAnswer {
-                    body,
-                    connection: None,
-                })
-            }
-            Err(error) => {
-                driver.close().await;
-                Err(error)
-            }
+            });
         }
+        driver.close().await;
+        accepted.map(|()| DeviceAnswer {
+            body,
+            connection: None,
+        })
     }
 
     fn accept(&self, status: u16, body: &[u8]) -> Result<(), ExchangeError> {
@@ -540,6 +575,75 @@ impl DeviceAnswer {
     /// Only a `pairing-window` answer has one. It closes with the answer unless it is taken.
     pub fn take_connection(&mut self) -> Option<HeldConnection> {
         self.connection.take()
+    }
+}
+
+/// One GET of a device path, for a route that the catalogues don't have. It is for native code
+/// alone: a path that a page sent must never come here. A [`DeviceRequest`] takes a catalogue's
+/// name instead of a path, so it can't become one.
+#[derive(Clone)]
+pub struct DeviceRead {
+    path: String,
+    limit: usize,
+}
+impl fmt::Debug for DeviceRead {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceRead")
+            .field("limit", &self.limit)
+            .finish_non_exhaustive()
+    }
+}
+impl DeviceRead {
+    /// `path` is below `/device/v1/` and made of letters, digits, `-`, `_` and single slashes, so
+    /// it holds no query, escape or step upwards. An answer over `limit` bytes is refused, like
+    /// any refusal over 1 KiB; `limit` itself is at most [`MAX_READ_BYTES`].
+    pub fn new(path: &str, limit: usize) -> Result<Self, ExchangeError> {
+        let plain = |part: &str| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        };
+        let below = path
+            .strip_prefix(DEVICE_API)
+            .is_some_and(|rest| rest.split('/').all(plain));
+        if !below || path.len() > MAX_READ_PATH || limit > MAX_READ_BYTES {
+            return Err(ExchangeError::InvalidRequest);
+        }
+        Ok(Self {
+            path: path.to_owned(),
+            limit,
+        })
+    }
+
+    /// Sends the request once. A refusal is an answer here, because the catalogue may lack its
+    /// code. A redirect isn't one, and nothing follows it.
+    pub async fn send(&self, connection: PinnedConnection) -> Result<RawAnswer, ExchangeError> {
+        let (stream, authority) = connection.into_stream();
+        let request = Request::get(self.path.as_str())
+            .header("host", authority)
+            .body(Full::default())
+            .map_err(|_| ExchangeError::InvalidRequest)?;
+        let mut received = exchange(stream, request, self.limit).await?;
+        received.driver.close().await;
+        let Received { status, body, .. } = received;
+        if !matches!(status, 200..=299 | 400..=599) || body.len() > self.limit {
+            return Err(ExchangeError::InvalidAnswer);
+        }
+        Ok(RawAnswer { status, body })
+    }
+}
+
+/// What the hub answered to a [`DeviceRead`]. Nothing in it is checked: its reader does that.
+pub struct RawAnswer {
+    pub status: u16,
+    pub body: Zeroizing<Vec<u8>>,
+}
+impl fmt::Debug for RawAnswer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RawAnswer")
+            .field("status", &self.status)
+            .finish_non_exhaustive()
     }
 }
 
