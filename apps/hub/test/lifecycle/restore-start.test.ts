@@ -246,17 +246,22 @@ describe("a refused start from a backup file", () => {
 		await refused({ folder: foreign }, "RESTORE_FOLDER_NOT_EMPTY");
 	});
 
-	it("names a full disk", async () => {
+	it.each([
+		["created", "open"],
+		["written", "write"],
+	])("leaves nothing on a disk that is full as the copy is %s", async (_, syscall) => {
 		const { open } = fs;
+		const full = Object.assign(new Error("DYTEST full"), { code: "ENOSPC", syscall });
 		vi.spyOn(fs, "open").mockImplementation(async (...args) => {
+			const copy = path.basename(String(args[0])) === "image.db";
+			if (copy && syscall === "open") throw full;
 			const handle = await open(...args);
-			if (path.basename(String(args[0])) === "image.db")
-				vi.spyOn(handle, "write").mockRejectedValue(
-					Object.assign(new Error("DYTEST full"), { code: "ENOSPC", syscall: "write" }),
-				);
+			if (copy) vi.spyOn(handle, "write").mockRejectedValue(full);
 			return handle;
 		});
-		await refused({}, "RESTORE_NO_SPACE");
+		const folder = await refused({}, "RESTORE_NO_SPACE");
+		vi.restoreAllMocks();
+		await usualStart(folder);
 	});
 
 	it("leaves nothing on a disk that is full as the copy is opened", async () => {
