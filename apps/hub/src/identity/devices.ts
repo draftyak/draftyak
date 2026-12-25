@@ -40,6 +40,7 @@ import {
 	deviceConflict,
 	insertCandidate,
 	readAuthority,
+	readDeviceList,
 	readDevicePage,
 	readFacts,
 	readSetup,
@@ -103,6 +104,11 @@ export interface DeviceFactsPage {
 	readonly epoch: number;
 	readonly devices: readonly DeviceFacts[];
 	/** More devices follow the last one. */
+	readonly more: boolean;
+}
+export interface DeviceFactsList {
+	readonly devices: readonly DeviceFacts[];
+	/** The owner has more devices than these. */
 	readonly more: boolean;
 }
 export interface DeviceGrant {
@@ -295,6 +301,13 @@ export class DeviceRegistry {
 		return guard(() => {
 			this.#reader(db);
 			return readDevicePage(db, afterId);
+		});
+	}
+	/** The owner's devices: revoked ones last, those that can approve first, then the newest. */
+	list(db: SqlReader): DeviceFactsList {
+		return guard(() => {
+			this.#reader(db);
+			return readDeviceList(db);
 		});
 	}
 	/** The id a device keeps when it pairs again with the same keys before anyone confirmed it. */

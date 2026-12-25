@@ -9,11 +9,13 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
-import type { AuthorityState, DeviceFacts, DeviceFactsPage } from "./devices.ts";
+import type { AuthorityState, DeviceFacts, DeviceFactsList, DeviceFactsPage } from "./devices.ts";
 
 export type ConfirmedVia = "bootstrap" | "approver" | "cli" | "recovery";
 
 const DEVICE_PAGE_SIZE = 50;
+/** As many as fit in one answer of the control channel, whatever their names. */
+const LIST_SIZE = 32;
 const MAX = "9007199254740991";
 const text = (column: string, bounds: string, nullable = false): string =>
 	`CASE WHEN ${nullable ? `${column} IS NULL OR ` : ""}(typeof(${column})='text' AND length(CAST(${column} AS BLOB)) ${bounds}) THEN ${column} ELSE '!' END`;
@@ -50,6 +52,8 @@ const AUTHORITY_SQL = `SELECT ${AUTHORITY_COLUMNS} FROM main.device_authority AS
 const BY_ID_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.id=? WHERE a.singleton=1`;
 const BY_TRANSPORT_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.spki_sha256=? WHERE a.singleton=1`;
 const PAGE_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id AND d.id>? WHERE a.singleton=1 ORDER BY d.id LIMIT ?`;
+const LIST_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id WHERE a.singleton=1
+ ORDER BY d.revoked_at IS NOT NULL,(d.confirmed_epoch IS a.epoch AND (d.capabilities & ${CAPABILITY_BITS.approve})<>0) DESC,d.id DESC LIMIT ${LIST_SIZE + 1}`;
 
 interface AuthorityColumns {
 	epoch: unknown;
@@ -218,6 +222,17 @@ export function readDevicePage(db: SqlReader, afterId: string | null): DeviceFac
 		epoch: state.epoch,
 		devices: Object.freeze(devices.slice(0, DEVICE_PAGE_SIZE)),
 		more: devices.length > DEVICE_PAGE_SIZE,
+	});
+}
+
+/** A claim made before the hub had an owner belongs to nobody, so it isn't listed. */
+export function readDeviceList(db: SqlReader): DeviceFactsList {
+	const rows = db.all<DeviceColumns>(LIST_SQL);
+	const state = authority(rows[0]);
+	const devices = rows.flatMap((row) => device(row, state) ?? []);
+	return Object.freeze({
+		devices: Object.freeze(devices.slice(0, LIST_SIZE)),
+		more: devices.length > LIST_SIZE,
 	});
 }
 
