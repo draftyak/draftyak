@@ -38,7 +38,8 @@ type HubNamespace =
 	| "replysources"
 	| "contacts"
 	| "draftruns"
-	| "providerconsents";
+	| "providerconsents"
+	| "hubkeys";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -68,6 +69,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	contacts: bundled("contacts/migrations"),
 	draftruns: bundled("ai/run-migrations"),
 	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
+	hubkeys: bundled("identity/hub-key-rotation/migrations"),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -127,6 +129,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["draftruns", "0001_native_draft_runs.sql"],
 	["providerconsents", "0001_native_provider_consents.sql"],
 	["providerconsents", "0002_policy_approvals.sql"],
+	["hubkeys", "0001_rotations.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],

@@ -163,6 +163,7 @@ const folders = [
 	["drafts/reply-source-migrations", "drafts/reply-source-migrations"],
 	["contacts/migrations", "contacts/migrations"],
 	["ai/run-migrations", "ai/run-migrations"],
+	["identity/hub-key-rotation/migrations", "identity/hub-key-rotation/migrations"],
 	["sync/migrations", "sync/migrations"],
 	["sync/raw-migrations", "sync/raw-migrations"],
 	["sync/chat-migrations", "chat-migrations"],

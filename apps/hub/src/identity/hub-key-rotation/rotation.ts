@@ -1,5 +1,4 @@
 import { createHash, createPublicKey, generateKeyPairSync, X509Certificate } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid, UtcMs } from "@draftyak/protocol/scalars";
@@ -22,9 +21,6 @@ import {
 	wrapIdentityKey,
 } from "../hub-key.ts";
 
-export const HUB_KEY_ROTATION_MIGRATIONS: string = fileURLToPath(
-	new URL("./migrations/", import.meta.url),
-);
 export interface RotationClock {
 	wallMs(): number;
 }
