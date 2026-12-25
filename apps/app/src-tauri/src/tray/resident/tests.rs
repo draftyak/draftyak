@@ -6,8 +6,8 @@ use super::{Resident, System};
 use crate::power::{PowerFailure, PowerLayer};
 use crate::quit::QuitScreen;
 use crate::quit::flow::Page;
-use crate::tray::hub::{HubEvents, HubState, NoHub};
-use crate::tray::tests::{FakeHub, Menu, answer, blocked, item, log};
+use crate::tray::hub::{HubEvents, HubState};
+use crate::tray::tests::{FakeHub, Menu, NoHub, answer, blocked, item, log};
 use crate::tray::view::View;
 
 const WAIT: Duration = Duration::from_secs(10);

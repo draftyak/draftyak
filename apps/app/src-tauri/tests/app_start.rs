@@ -26,6 +26,9 @@ fn malformed_arguments_end_the_start_with_a_fixed_code() {
         &[LINK, LINK],
         &[LINK, "--profile", "dytest"],
         &["--minimized", "--shutdown-hub"],
+        &["--minimized", "--minimized"],
+        &["--minimized", "draftyak://pair#DYTEST-secret"],
+        &["--shutdown-hub", "draftyak://pair#DYTEST-secret"],
         &["--profile", "--minimized"],
     ] {
         let refused = run(arguments);
@@ -39,23 +42,22 @@ fn malformed_arguments_end_the_start_with_a_fixed_code() {
     }
 }
 
-#[test]
-fn a_shutdown_that_cannot_reach_the_running_app_says_so() {
-    let refused = run(&["--shutdown-hub"]);
-    assert_eq!(refused.status.code(), Some(1));
-    assert_eq!(refused.stderr.trim_ascii(), b"SHUTDOWN_FORWARD_UNAVAILABLE");
-}
-
 #[cfg(windows)]
 mod windows {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
     use std::process::{Child, Stdio};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use draftyak_native_profile_resource::NativeProfileOwner;
+
     const PATIENCE: Duration = Duration::from_secs(60);
+
+    static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
     fn wait_until(what: &str, mut happened: impl FnMut() -> bool) {
         let deadline = Instant::now() + PATIENCE;
@@ -73,7 +75,8 @@ mod windows {
 
     impl Profile {
         fn new() -> Self {
-            let name = format!("dytest-{}", std::process::id());
+            let number = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let name = format!("dytest-{}-{number}", std::process::id());
             let local = std::env::var_os("LOCALAPPDATA").expect("local data folder of the user");
             let folder = PathBuf::from(local).join(format!("draftyak-{name}"));
             assert!(!folder.exists(), "the test profile already exists");
@@ -142,6 +145,46 @@ mod windows {
     }
 
     #[test]
+    fn a_shutdown_without_a_running_app_succeeds_and_creates_no_profile() {
+        let profile = Profile::new();
+        let named = ["--profile", &profile.name];
+        for arguments in [
+            [&named[..], &["--shutdown-hub"]].concat(),
+            [&["--shutdown-hub"][..], &named, &[LINK]].concat(),
+        ] {
+            let ended = run(&arguments);
+            assert_eq!(ended.status.code(), Some(0), "{ended:?}");
+            assert!(ended.stderr.is_empty(), "{ended:?}");
+            assert!(!profile.folder.exists());
+        }
+    }
+
+    #[test]
+    fn a_shutdown_waits_until_the_running_app_has_let_go() {
+        // This process stands in for the running app.
+        let mut profile = Profile::new();
+        let identifier = format!("com.draftyak.client.{}", profile.name);
+        let mut owner =
+            NativeProfileOwner::acquire(&profile.folder, &identifier).expect("hold the profile");
+        let (asked, requests) = mpsc::channel();
+        let address = owner.instance_address().expect("address of the profile");
+        let listener = address
+            .listen(move |message| asked.send(message.to_vec()).is_ok())
+            .expect("listen for further starts");
+        let asking = app(&["--profile", &profile.name, "--shutdown-hub"])
+            .spawn()
+            .expect("start the app");
+        profile.running.push(asking);
+        assert_eq!(requests.recv_timeout(PATIENCE), Ok(vec![1, 3]));
+        thread::sleep(Duration::from_secs(1));
+        assert!(profile.runs(0));
+        drop(listener);
+        owner.dispose().expect("release the profile");
+        let ended = profile.running[0].wait().expect("ask for the exit status");
+        assert!(ended.success(), "{ended:?}");
+    }
+
+    #[test]
     #[ignore = "opens the app's window and its tray icon"]
     fn a_further_start_reaches_the_app_until_it_ends() {
         let mut profile = Profile::new();
@@ -160,8 +203,10 @@ mod windows {
             thread::sleep(Duration::from_millis(500));
             !profile.shows_window(first)
         });
+        hand_over(&["--profile", &name, "--minimized"]);
         thread::sleep(Duration::from_secs(1));
         assert!(profile.runs(first), "the app stays in the tray");
+        assert!(!profile.shows_window(first), "a quiet start opens nothing");
         hand_over(&["--profile", &name]);
         wait_until("the window comes back", || profile.shows_window(first));
 
@@ -169,6 +214,7 @@ mod windows {
         profile.kill(first);
         let next = profile.open();
         wait_until("the next app's window", || profile.shows_window(next));
-        assert!(profile.runs(next));
+        hand_over(&["--profile", &name, "--shutdown-hub"]);
+        assert!(!profile.runs(next), "the shutdown waits for its end");
     }
 }

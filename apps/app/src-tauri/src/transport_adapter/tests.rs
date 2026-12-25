@@ -17,7 +17,7 @@ use tokio::time::{Instant, timeout};
 use super::{EXCHANGES, HubClient, HubError, PAIRING_WINDOW};
 use crate::{
     device_store::DeviceStore,
-    trust::{HubStanding, HubTrust, TrustError},
+    trust::{DeviceReport, HubStanding, HubTrust, TrustError},
 };
 
 pub(crate) const PROFILE: &str = "dytest-client";
@@ -42,7 +42,7 @@ pub(crate) async fn paired(
     trust.complete_pairing(attempted, pairing).await.unwrap();
     (hub, certificate)
 }
-fn status(device: &str, epoch: u64) -> Value {
+pub(crate) fn status(device: &str, epoch: u64) -> Value {
     let body = format!(
         r#"{{"capabilities":["read","approve"],"confirmed":true,"deviceId":"{device}","epoch":{epoch},"testUpstreams":false}}"#
     );
@@ -88,6 +88,43 @@ async fn a_restarted_profile_reaches_its_hub_and_keeps_the_epoch_it_learned() {
     assert_eq!(answer.body(), br#"{"paused":true}"#);
     let seen = hub.stop();
     assert_eq!((seen.requests, seen.unexpected), (5, 0));
+}
+
+#[tokio::test]
+async fn the_trust_keeps_what_its_hub_last_said_about_this_device() {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let script = json!([
+        status(DEVICE, 3),
+        status("01JAZ3W3B6Q8M2V0G5T9K4X7RJ", 3),
+        status(DEVICE, 3),
+        { "drop": true },
+        status(DEVICE, 2),
+    ]);
+    let (hub, _) = paired(&records, PROFILE, &key, script).await;
+    let client = HubClient::new(opened(&records, PROFILE).await);
+    let trust = client.trust().clone();
+    let mut changes = trust.changes();
+    assert_eq!(trust.device(), None);
+    for expected in [
+        DeviceReport::Confirmed,
+        DeviceReport::Changed,
+        DeviceReport::Confirmed,
+        DeviceReport::Confirmed,
+        DeviceReport::Changed,
+    ] {
+        let known = trust.device() == Some(expected);
+        let _ = client.status().await;
+        assert_eq!(trust.device(), Some(expected));
+        assert_eq!(changes.has_changed().unwrap(), !known);
+        changes.borrow_and_update();
+    }
+    assert_eq!(hub.stop().unexpected, 0);
+
+    let at = trust.admit().unwrap().at();
+    trust.forget().await.unwrap();
+    assert_eq!(trust.device(), None);
+    trust.learn(at, DeviceReport::Confirmed);
+    assert_eq!(trust.device(), None, "that hub is forgotten");
 }
 
 #[tokio::test]

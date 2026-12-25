@@ -5,15 +5,30 @@ function isMode(value: unknown): value is ShellMode {
 	return value === "hub" || value === "connect";
 }
 
+const HUB_PHASES: readonly unknown[] = ["off", "starting", "opening", "ready", "waiting", "failed"];
+const DEVICE_STATES: readonly unknown[] = ["none", "unconfirmed", "confirmed", "locked", "changed"];
+
+function isCode(value: unknown): boolean {
+	return typeof value === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(value);
+}
+
+/** Checks the whole answer, of which the first screen needs only the mode. */
 function shellState(answer: unknown): ShellState {
 	if (
 		answer !== null &&
 		typeof answer === "object" &&
 		!Array.isArray(answer) &&
-		Object.keys(answer).length === 1
+		Object.keys(answer).length === 4
 	) {
-		const { mode } = answer as { readonly mode?: unknown };
-		if (mode === null || isMode(mode)) return Object.freeze({ mode });
+		const { mode, hub, code, device } = answer as Readonly<Record<string, unknown>>;
+		if (
+			(mode === null || isMode(mode)) &&
+			HUB_PHASES.includes(hub) &&
+			(code === null || isCode(code)) &&
+			DEVICE_STATES.includes(device)
+		) {
+			return Object.freeze({ mode });
+		}
 	}
 	throw new Error("Shell state unavailable");
 }

@@ -8,8 +8,6 @@ pub const PROFILE: &str = "--profile";
 pub const MINIMIZED: &str = "--minimized";
 /// Ask the running app of this profile to close, and wait until it has.
 pub const SHUTDOWN_HUB: &str = "--shutdown-hub";
-/// This build can't reach the running app of a profile, so it says so instead of claiming it closed.
-pub const SHUTDOWN_FORWARD_UNAVAILABLE: &str = "SHUTDOWN_FORWARD_UNAVAILABLE";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum How {

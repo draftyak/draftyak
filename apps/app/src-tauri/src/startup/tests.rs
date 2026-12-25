@@ -1,6 +1,5 @@
 use super::{start, when_ready};
 use crate::{
-    autostart::launch::How,
     profile::{ProfileChoice, ProfileName, context::configure_context},
     shell::{self, OpeningMain},
     window_security::{MAIN_LABEL, prepare_context},
@@ -28,13 +27,13 @@ fn start_held(
     builder: Builder<MockRuntime>,
     configured: &ProfileChoice,
     choice: &ProfileChoice,
-    how: How,
+    quiet: bool,
     hold: impl FnOnce(&App<MockRuntime>) -> Result<bool, &'static str>,
 ) -> Result<Option<App<MockRuntime>>, &'static str> {
     let mut context = compiled_context(configured);
     let isolation = prepare_context(&mut context).expect("DYTEST compiled isolation refused");
     let builder = shell::configure(builder, isolation);
-    start(builder, context, choice, how, hold)
+    start(builder, context, choice, quiet, hold)
 }
 
 fn start_configured(
@@ -42,7 +41,7 @@ fn start_configured(
     configured: &ProfileChoice,
     choice: &ProfileChoice,
 ) -> Result<App<MockRuntime>, &'static str> {
-    start_held(builder, configured, choice, How::Normally, |_| Ok(true))
+    start_held(builder, configured, choice, false, |_| Ok(true))
         .map(|app| app.expect("DYTEST held profile without an app"))
 }
 
@@ -96,7 +95,7 @@ fn a_started_app_has_opened_its_main_window() {
 fn a_main_window_that_is_there_already_is_not_opened_again() {
     let choice = named("dytest-startup-once");
     let _folder = ProfileFolder::of(&choice);
-    let started = start_held(mock_builder(), &choice, &choice, How::Normally, |app| {
+    let started = start_held(mock_builder(), &choice, &choice, false, |app| {
         shell::open_main(app.handle()).expect("DYTEST window refused");
         Ok(true)
     });
@@ -108,9 +107,7 @@ fn a_main_window_that_is_there_already_is_not_opened_again() {
 fn a_main_window_that_another_thread_is_opening_is_left_to_it() {
     let choice = named("dytest-startup-opening");
     let _folder = ProfileFolder::of(&choice);
-    let started = start_held(mock_builder(), &choice, &choice, How::Minimized, |_| {
-        Ok(true)
-    });
+    let started = start_held(mock_builder(), &choice, &choice, true, |_| Ok(true));
     let app = started.expect("DYTEST start refused").expect("an app");
     let opening = app.state::<OpeningMain>();
     let held = opening.0.lock().expect("DYTEST lock refused");
@@ -125,9 +122,7 @@ fn a_main_window_that_another_thread_is_opening_is_left_to_it() {
 fn a_quiet_start_opens_no_window() {
     let choice = named("dytest-startup-quiet");
     let folder = ProfileFolder::of(&choice);
-    let started = start_held(mock_builder(), &choice, &choice, How::Minimized, |_| {
-        Ok(true)
-    });
+    let started = start_held(mock_builder(), &choice, &choice, true, |_| Ok(true));
     let app = started.expect("DYTEST start refused").expect("an app");
     assert!(app.webview_windows().is_empty());
     assert!(!folder.0.exists());
@@ -138,7 +133,7 @@ fn a_profile_that_another_app_has_opens_no_window() {
     let choice = named("dytest-startup-held");
     let folder = ProfileFolder::of(&choice);
     for answer in [Ok(false), Err("DYTEST_IN_USE")] {
-        let started = start_held(mock_builder(), &choice, &choice, How::Normally, |app| {
+        let started = start_held(mock_builder(), &choice, &choice, false, |app| {
             assert!(app.webview_windows().is_empty());
             answer
         });

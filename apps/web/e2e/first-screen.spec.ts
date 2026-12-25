@@ -40,22 +40,23 @@ const test = guarded.extend<{ native: boolean; view: Page }>({
 	view: async ({ page, native }, use) => {
 		await page.addInitScript((present) => {
 			if (!present) return;
-			// Only the two commands that the native app allows this page to call.
+			// Only the commands that this page calls.
 			const fixture: NativeFixture = { calls: [], mode: null };
+			const answer = () => ({ mode: fixture.mode, hub: "off", code: null, device: "none" });
 			window.firstScreenNativeForTest = fixture;
 			Object.assign(window, {
 				isTauri: true,
 				__TAURI_INTERNALS__: {
 					invoke(command: string, args: NativeCall["args"]): Promise<unknown> {
 						fixture.calls.push({ command, args });
-						if (command === "shell_state") return Promise.resolve({ mode: fixture.mode });
+						if (command === "shell_state") return Promise.resolve(answer());
 						if (command !== "shell_select_mode") return Promise.reject(new Error("DYTEST"));
 						return new Promise((resolve, reject) => {
 							fixture.settle = (outcome) => {
 								delete fixture.settle;
 								if (outcome === "refuse") return reject(new Error("DYTEST"));
 								fixture.mode = args.mode ?? null;
-								resolve({ mode: fixture.mode });
+								resolve(answer());
 							};
 						});
 					},

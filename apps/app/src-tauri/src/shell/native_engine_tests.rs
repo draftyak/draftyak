@@ -1,4 +1,5 @@
-use super::{Mode, ShellState, configure, open_main, open_trusted};
+use super::{Mode, configure, open_main, open_trusted};
+use crate::hub_host::{HubHost, HubPhase, tests::idle};
 use crate::window_security;
 use serde_json::Value;
 use std::{
@@ -43,11 +44,22 @@ struct Loaded {
 }
 
 fn native_mode(handle: &AppHandle<Wry>) -> Result<Option<Mode>, &'static str> {
-    let state = handle
-        .try_state::<ShellState>()
+    let host = handle
+        .try_state::<Arc<HubHost>>()
         .ok_or("NATIVE_STATE_MISSING")?;
-    let snapshot = state.0.lock().map_err(|_| "NATIVE_STATE_LOCK")?;
-    Ok(snapshot.mode)
+    Ok(host.state().mode)
+}
+
+// The choice can change once the first one led to nothing, and this host starts no hub.
+fn wait_failed(handle: &AppHandle<Wry>, deadline: Instant) -> Result<(), &'static str> {
+    while !matches!(
+        handle.state::<Arc<HubHost>>().state().hub,
+        HubPhase::Failed(_)
+    ) {
+        remaining(deadline)?;
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 fn remaining(deadline: Instant) -> Result<Duration, &'static str> {
@@ -157,6 +169,7 @@ fn drive_modes(
     if native_mode(handle)? != Some(Mode::Hub) {
         return Err("NATIVE_HUB_ACK");
     }
+    wait_failed(handle, deadline)?;
 
     click(
         &main,
@@ -227,6 +240,7 @@ fn windows_engine_saves_both_modes_and_shows_the_review_page() {
     let observe = loaded.clone();
     let setup_profile = expected_profile.clone();
     let app = configure(tauri::Builder::<Wry>::default().any_thread(), isolation)
+        .manage(Arc::new(idle()))
         .on_page_load(move |webview, payload| {
             let page = if webview.label() == window_security::MAIN_LABEL {
                 &observe.main

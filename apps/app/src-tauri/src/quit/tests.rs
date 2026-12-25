@@ -9,8 +9,8 @@ use super::page::html;
 use super::site::{Choice, Go, LABEL, Site};
 use super::{Quit, QuitScreen};
 use crate::shutdown::{DRAIN, Ending, SESSION_DRAIN, tests::power};
-use crate::tray::hub::{HUB_UNAVAILABLE, HubState, NoHub};
-use crate::tray::tests::{FakeHub, answer, item, summary};
+use crate::tray::hub::{HUB_UNAVAILABLE, HubState};
+use crate::tray::tests::{FakeHub, NoHub, answer, item, summary};
 
 const WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(200);

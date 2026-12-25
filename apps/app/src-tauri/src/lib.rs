@@ -33,14 +33,11 @@ pub mod window_security;
 
 #[cfg(feature = "desktop")]
 pub fn run() -> Result<(), &'static str> {
-    use autostart::launch::{How, SHUTDOWN_FORWARD_UNAVAILABLE, split};
-
     const REFUSED: &str = "DESKTOP_ARGUMENTS_REFUSED";
-    let (how, arguments) = split(std::env::args_os().skip(1)).map_err(|_| REFUSED)?;
-    let launch = instance::Launch::from_arguments(arguments).map_err(|_| REFUSED)?;
-    if how == How::ShutdownHub {
-        return Err(SHUTDOWN_FORWARD_UNAVAILABLE);
-    }
+    let arguments = std::env::args_os().skip(1);
+    let (how, arguments) = autostart::launch::split(arguments).map_err(|_| REFUSED)?;
+    let launch = instance::Launch::from_arguments(how, arguments).map_err(|_| REFUSED)?;
+    let quiet = launch.is_quiet();
     let choice = launch.profile;
     let mut context = tauri::generate_context!();
     profile::context::configure_context(&mut context, &choice)
@@ -49,7 +46,7 @@ pub fn run() -> Result<(), &'static str> {
     let site = std::sync::Arc::new(quit::site::Site::default());
     let builder = quit::native::serve(tauri::Builder::default(), &isolation, site.clone());
     let builder = shell::configure(builder, isolation);
-    let app = startup::start(builder, context, &choice, how, |app| {
+    let app = startup::start(builder, context, &choice, quiet, |app| {
         let held = native_profile::desktop::hold(app, choice.clone(), launch.request)?;
         if held {
             hub_host::desktop::manage(app.handle(), &choice)?;
@@ -59,7 +56,9 @@ pub fn run() -> Result<(), &'static str> {
     if let Some(app) = app {
         app.run(move |app, event| {
             startup::when_ready(app, &event, || {
-                hub_host::desktop::begin(app, &choice, site.clone())
+                hub_host::desktop::begin(app, &choice, site.clone())?;
+                native_profile::desktop::listen(app);
+                Ok(())
             });
             shutdown::native::on_event(app, &event);
             instance::desktop::on_event(app, &event);

@@ -33,7 +33,7 @@ it("passes on every call that the page itself makes", async () => {
 				const message = call(cmd, payload);
 				expect(hook(message)).toBe(message);
 				passed.push({ cmd, payload });
-				return { mode: payload.mode ?? null };
+				return { mode: payload.mode ?? null, hub: "off", code: null, device: "none" };
 			},
 		},
 	});
@@ -47,6 +47,13 @@ it("passes on every call that the page itself makes", async () => {
 		{ cmd: "shell_select_mode", payload: { mode: "connect" } },
 	]);
 });
+
+it.each([call("shell_retry", {}), call("shell_watch", { channel: "__CHANNEL__:4294967295" })])(
+	"passes on the call %j",
+	(message) => {
+		expect(hook(message)).toBe(message);
+	},
+);
 
 it.each([
 	call("plugin:app|version", {}),
@@ -80,6 +87,15 @@ it.each([
 	call("shell_select_mode", { mode: "hub", approved: true }),
 	call("shell_select_mode", { value: "hub" }),
 	call("shell_select_mode", ["hub"]),
+	call("shell_retry", { mode: "hub" }),
+	call("shell_retry", null),
+	call("shell_watch", {}),
+	call("shell_watch", { channel: 1 }),
+	call("shell_watch", { channel: "1" }),
+	call("shell_watch", { channel: "__CHANNEL__:" }),
+	call("shell_watch", { channel: "__CHANNEL__:1\n" }),
+	call("shell_watch", { channel: ["__CHANNEL__:1"] }),
+	call("shell_watch", { channel: "__CHANNEL__:1", mode: "hub" }),
 	null,
 	"shell_state",
 	["shell_state"],

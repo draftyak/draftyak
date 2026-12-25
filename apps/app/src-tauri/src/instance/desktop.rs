@@ -8,24 +8,25 @@ use tauri::{AppHandle, Manager, RunEvent, Runtime};
 #[cfg(target_os = "macos")]
 use super::PairingLink;
 use super::{LaunchRequest, PendingLink};
-use crate::tray::native::open_main;
+use crate::shutdown::DRAIN;
+use crate::tray::native::{open_main, resident};
 
 struct Listener(Mutex<Option<InstanceListener>>);
 
-/// Keeps this start's own request and listens for the requests of further starts.
-pub(crate) fn listen<R: Runtime>(
-    app: &AppHandle<R>,
-    owner: &NativeProfileOwner,
-    request: LaunchRequest,
-) {
+/// Keeps the link that this start came with.
+pub(crate) fn keep<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) {
     let pending = PendingLink::default();
     if let LaunchRequest::Pair(link) = request {
         pending.put(link);
     }
     app.manage(pending);
+}
+
+/// Takes the requests of further starts from now on. Until then those wait and ask again.
+pub(crate) fn listen<R: Runtime>(app: &AppHandle<R>, owner: &NativeProfileOwner) {
     let handle = app.clone();
     let accept = move |message: &[u8]| {
-        LaunchRequest::decode(message).is_ok_and(|request| open(&handle, request))
+        LaunchRequest::decode(message).is_ok_and(|request| serve(&handle, request))
     };
     // Without a listener this app still works. A further start then reports the profile in use.
     let listener = owner
@@ -46,11 +47,19 @@ pub(crate) fn stop_listening<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-fn open<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
-    if let LaunchRequest::Pair(link) = request {
-        app.state::<PendingLink>().put(link);
+/// Answers at once, because the further start waits only briefly.
+fn serve<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
+    match request {
+        LaunchRequest::Show => open_main(app),
+        LaunchRequest::Pair(link) => {
+            app.state::<PendingLink>().put(link);
+            open_main(app)
+        }
+        LaunchRequest::Quiet => true,
+        LaunchRequest::Close => resident(app)
+            .inspect(|resident| resident.quit.end(DRAIN))
+            .is_some(),
     }
-    open_main(app)
 }
 
 pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
@@ -62,10 +71,14 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
                 .iter()
                 .filter_map(|url| PairingLink::parse(url.as_str()).ok())
             {
-                open(app, LaunchRequest::Pair(link));
+                serve(app, LaunchRequest::Pair(link));
             }
         }
         RunEvent::Exit => stop_listening(app),
         _ => {}
     }
 }
+
+#[cfg(all(test, feature = "desktop-tests"))]
+#[path = "desktop/tests.rs"]
+mod tests;

@@ -34,6 +34,7 @@ fn host() -> Arc<HubHost> {
         launch: Box::new(|| Err("DYTEST_NO_HUB")),
         refusal: Box::new(|| None),
         policy: Policy::default(),
+        ask_again: Duration::from_secs(3600),
     };
     let material = || Err(StartMaterialUnavailable);
     let on_ready = Box::new(|_, _| -> Preparation { Box::pin(async { Ok(()) }) });

@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::Log;
 use super::desk::{Desk, TrayMenu};
-use super::hub::{HUB_UNAVAILABLE, HubLink, HubState, NoHub};
+use super::hub::{HUB_UNAVAILABLE, HubLink, HubState};
 use super::send::{When, address, when};
 use super::view::{Awake, Facts, Pause, View, view};
 use crate::autostart::tests::{Fake, Folder, autostart};
@@ -301,6 +301,31 @@ fn a_send_shows_its_instant_and_the_approved_time_where_the_two_differ() {
     );
 }
 
+/// An app that runs no hub.
+pub(crate) struct NoHub;
+
+impl HubLink for NoHub {
+    fn state(&self) -> HubState {
+        HubState::Elsewhere
+    }
+
+    fn scheduled_summary(&self) -> Result<Vec<u8>, &'static str> {
+        Err(HUB_UNAVAILABLE)
+    }
+
+    fn pause_sync(&self, _paused: bool) -> Result<(), &'static str> {
+        Err(HUB_UNAVAILABLE)
+    }
+
+    fn resumed(&self) -> Result<(), &'static str> {
+        Err(HUB_UNAVAILABLE)
+    }
+
+    fn stop(&self, _drain: Duration) -> Result<(), &'static str> {
+        Ok(())
+    }
+}
+
 /// A hub that answers what the test puts in and writes down what it was asked.
 pub(crate) struct FakeHub {
     pub state: Mutex<HubState>,
@@ -482,15 +507,6 @@ fn the_tray_reads_again_by_itself() {
     assert_eq!(next().approvals, "Nothing waits for your approval");
     hub.answer(&answer('b', &[], 0, 1));
     assert_eq!(next().approvals, "1 draft waits for your approval");
-}
-
-#[test]
-fn an_app_without_a_hub_refuses_every_call() {
-    assert_eq!(NoHub.state(), HubState::Elsewhere);
-    assert_eq!(NoHub.scheduled_summary(), Err(HUB_UNAVAILABLE));
-    assert_eq!(NoHub.pause_sync(true), Err(HUB_UNAVAILABLE));
-    assert_eq!(NoHub.resumed(), Err(HUB_UNAVAILABLE));
-    assert_eq!(NoHub.stop(Duration::ZERO), Ok(()), "nothing to stop");
 }
 
 #[test]
