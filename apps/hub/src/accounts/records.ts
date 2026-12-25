@@ -113,7 +113,10 @@ export class NativeAccounts {
 	readonly #audit: AuditChain;
 	readonly #now: () => number;
 	readonly #endSends: EndAccountSends;
-	/** Whoever can restrict or retire an account has to pass `endSends`. A refusal undoes the change. */
+	/**
+	 * Whoever can restrict or retire an account has to pass `endSends`, or its messages could still go
+	 * out once it may send again. A refusal undoes the change.
+	 */
 	constructor(
 		database: WorkDatabase,
 		events: EventLog,

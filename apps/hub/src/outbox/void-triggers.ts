@@ -35,7 +35,7 @@ const ACCOUNT_ENDING = `(SELECT CASE
 const NO_CREDENTIAL = `NOT EXISTS (SELECT 1 FROM main.credentials AS c
  WHERE c.owner_kind='account' AND c.owner_id=main.outbox.account_id
  AND c.kind IN ('gmail-oauth','slack-token') AND c.status IN ('active','refreshing'))`;
-/** Open items that a cause has left without their ground, for the scheduler's sweep. */
+/** Open items without their ground, such as one proposed after it was gone. The sweep ends them. */
 export const GROUNDLESS: string = `${OPEN} AND (${ACCOUNT_ENDING} IS NOT NULL OR ${NO_CREDENTIAL})`;
 const GROUNDLESS_ITEM = `SELECT ${ACCOUNT_ENDING} AS ending FROM main.outbox WHERE id=? AND ${GROUNDLESS}`;
 const itemsOf = (owner: string): string => `SELECT
@@ -67,7 +67,7 @@ function endPage(
 	sql: string,
 	owner: string,
 	cause: NativeOutboxVoidReason,
-	after = "",
+	after: string,
 ): string | null {
 	const rows = tx.all<Candidate>(sql, [owner, after]);
 	let last = after;
@@ -79,18 +79,33 @@ function endPage(
 	return rows.length > OUTBOX_WITHDRAW_PAGE_SIZE && last !== after ? last : null;
 }
 
+/** Goes through all pages twice, because a read that failed only once looks like damage. */
+function eachPage(end: (after: string) => string | null): void {
+	for (let round = 0; round < 2; round++)
+		for (let next: string | null = ""; next !== null; ) next = end(next);
+}
+
 /**
- * The port of the accounts and of the credential vault. It ends one page in their write. No claim
- * accepts the items behind it, because the account or its credential is gone for the claim too, and
- * the scheduler's sweep ends them, also after a restart.
+ * Ends all of an owner's items in the write of their cause. Nothing would find one that is left over
+ * once the cause is taken back, by a new sign-in for example, and it could go out with its old
+ * approval. An account never has very many: at most 100 scheduled items, and a proposal that nobody
+ * approves is over after a day.
  */
+function endAll(
+	target: unknown,
+	tx: SqlTransaction,
+	sql: string,
+	owner: string,
+	cause: NativeOutboxVoidReason,
+): void {
+	joinNativeOutboxTarget(target, tx, (joined, scope) =>
+		eachPage((after) => endPage(target, joined, scope, sql, owner, cause, after)),
+	);
+}
+
+/** The port of the accounts and of the credential vault. */
 export function endNativeAccountSends(target: unknown): EndAccountSends {
-	return (tx, accountId) => {
-		const owner = id(accountId);
-		joinNativeOutboxTarget(target, tx, (joined, scope) => {
-			endPage(target, joined, scope, OF_ACCOUNT, owner, "credential_lost");
-		});
-	};
+	return (tx, accountId) => endAll(target, tx, OF_ACCOUNT, id(accountId), "credential_lost");
 }
 
 /** The port of the plugin service, for the items of all accounts of a plugin's instance. */
@@ -99,23 +114,14 @@ export function endNativePluginSends(target: unknown): PluginSendsEnd {
 	return Object.freeze({
 		switchedOff: ({ pluginInstanceId }: { readonly pluginInstanceId: string }): void => {
 			const owner = id(pluginInstanceId);
-			// A read that fails looks like damage. The second round ends what only failed once.
-			for (let round = 0; round < 2; round++)
-				for (let next: string | null = ""; next !== null; ) {
-					const after: string = next;
-					next = writeNativeOutboxTarget(target, (tx, scope) =>
-						endPage(target, tx, scope, OF_PLUGIN, owner, cause, after),
-					);
-				}
+			eachPage((after) =>
+				writeNativeOutboxTarget(target, (tx, scope) =>
+					endPage(target, tx, scope, OF_PLUGIN, owner, cause, after),
+				),
+			);
 		},
-		surfaceReplaced: (tx: SqlTransaction, pluginInstanceId: string): void => {
-			const owner = id(pluginInstanceId);
-			// The new version is on as soon as this write commits, so all pages have to end in it.
-			joinNativeOutboxTarget(target, tx, (joined, scope) => {
-				for (let next: string | null = ""; next !== null; )
-					next = endPage(target, joined, scope, OF_PLUGIN, owner, cause, next);
-			});
-		},
+		surfaceReplaced: (tx: SqlTransaction, pluginInstanceId: string): void =>
+			endAll(target, tx, OF_PLUGIN, id(pluginInstanceId), cause),
 	});
 }
 
