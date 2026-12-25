@@ -229,6 +229,10 @@ fn before_the_first_choice_no_hub_runs_and_every_call_is_refused() {
     assert_eq!(host.resumed(), Err(HUB_UNAVAILABLE));
     assert_eq!(host.restart(), Err(HUB_NOT_STARTED));
     assert_eq!(host.retry(), Ok(()), "nothing failed");
+    let changes = host.watch();
+    assert!(!changes.has_changed().unwrap());
+    host.announce();
+    assert!(changes.has_changed().unwrap());
     assert_eq!(host.stop(DRAIN), Ok(()), "nothing to stop");
     assert_eq!(host.start(Mode::Hub), Err(HUB_ENDING));
     assert_eq!(scene.count("started"), 0);
@@ -430,11 +434,12 @@ fn a_profile_whose_keys_cannot_be_opened_says_why_and_can_try_again() {
     host.start(Mode::Hub).unwrap();
     failed(&host, "STORE_UNAVAILABLE");
     assert_eq!(host.device(), Device::Locked);
+    assert_eq!(host.refusal(), Some(StoreError::Unavailable));
     assert!(host.client().is_none());
     broken.lock().unwrap().take();
     host.retry().unwrap();
     failed(&host, "DYTEST_NO_HUB");
-    assert_eq!(host.device(), Device::None);
+    assert_eq!((host.device(), host.refusal()), (Device::None, None));
     host.start(Mode::Connect).unwrap();
     reached(&host, &HubPhase::Off);
     assert_eq!(host.state().mode, Some(Mode::Connect));

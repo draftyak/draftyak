@@ -87,6 +87,12 @@ pub(crate) fn require_main<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), 
     }
 }
 
+fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<ShellSnapshot, &'static str> {
+    app.try_state::<Arc<HubHost>>()
+        .map(|host| ShellSnapshot::of(&host))
+        .ok_or("SHELL_UNAVAILABLE")
+}
+
 #[tauri::command]
 fn shell_retry<R: Runtime>(
     window: WebviewWindow<R>,
@@ -94,7 +100,7 @@ fn shell_retry<R: Runtime>(
 ) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
     host.retry()?;
-    Ok(ShellSnapshot::of(&host))
+    snapshot(window.app_handle())
 }
 
 /// Takes the first choice. The same one again changes nothing.
@@ -108,16 +114,13 @@ fn shell_select_mode<R: Runtime>(
     if host.state().mode != Some(mode) {
         host.start(mode)?;
     }
-    Ok(ShellSnapshot::of(&host))
+    snapshot(window.app_handle())
 }
 
 #[tauri::command]
-fn shell_state<R: Runtime>(
-    window: WebviewWindow<R>,
-    host: State<'_, Arc<HubHost>>,
-) -> Result<ShellSnapshot, &'static str> {
+fn shell_state<R: Runtime>(window: WebviewWindow<R>) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
-    Ok(ShellSnapshot::of(&host))
+    snapshot(window.app_handle())
 }
 
 /// Sends an empty message after each change that follows this answer.
@@ -133,7 +136,7 @@ fn shell_watch<R: Runtime>(
     watch.replace(Some(async_runtime::spawn(async move {
         while changes.changed().await.is_ok() && channel.send(()).is_ok() {}
     })));
-    Ok(ShellSnapshot::of(&host))
+    snapshot(window.app_handle())
 }
 
 /// Registers the main window's commands. They answer once the app manages its [`HubHost`].
