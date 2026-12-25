@@ -69,6 +69,7 @@ import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
+import { fetchMissingText } from "./missing-text.ts";
 import {
 	captureNativeOutboxFooterPolicy,
 	createNativeOutboxReadContext,
@@ -524,18 +525,26 @@ function dispatch(
 function dispatchApi(
 	owner: Owner,
 	peer: NativeDevicePeer,
+	socket: TLSSocket,
 	request: NativeHttpOperation,
 	publish: (response: NativeHttpResponse) => void,
 	deadline: number,
 ): Promise<void> {
+	const { method, path, body } = request;
+	const answer = (): NativeHttpResponse => {
+		admitted(owner);
+		if (performance.now() >= deadline) return unavailable();
+		return (owner.api ?? unavailable()).dispatch(peer, method, path, body);
+	};
 	admitted(owner);
 	return track(
 		owner,
 		Promise.resolve().then(() => {
-			admitted(owner);
-			if (performance.now() >= deadline) return unavailable();
-			const api = owner.api ?? unavailable();
-			publish(api.dispatch(peer, request.method, request.path, request.body));
+			const first = answer();
+			const { status } = first;
+			const fetched = fetchMissingText(owner.services, { path, status }, socket, deadline);
+			// After the wait the device's rights and the text are read anew.
+			return fetched ? fetched.then(() => publish(answer())) : publish(first);
 		}),
 	);
 }
@@ -740,7 +749,7 @@ async function openContext(
 						},
 						(method, target) => (owner.gate ?? unavailable())(peer, method, target),
 						(operation, publish, deadline) =>
-							dispatchApi(owner, peer, operation, publish, deadline),
+							dispatchApi(owner, peer, socket, operation, publish, deadline),
 						(host) => namesDeviceListener(session, peer, host),
 					);
 					return;

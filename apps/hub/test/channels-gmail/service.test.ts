@@ -58,6 +58,7 @@ const [
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
 const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 const name = (n: number): string => `DYTEST-m${n}`;
 const names = (...numbers: number[]): string[] => numbers.map(name);
 
@@ -467,6 +468,78 @@ describe("the mailboxes of a hub", () => {
 			expect.objectContaining({ code: "CHANNEL_SERVICES_NO_OWNER" }),
 		);
 		expect([create.mock.calls, gmail.calls]).toEqual([[], []]);
+	});
+});
+
+describe("a text that isn't stored yet", () => {
+	/** A mailbox whose one message is too old to be fetched ahead. */
+	async function listed() {
+		const h = await harness();
+		h.connect();
+		const old = { ...h.mail(1), internalDate: h.clock.wall - 10 * DAY };
+		h.gmail.pages.push(page("gh1.p.100", [old]));
+		const services = h.start();
+		await h.until(() => expect(h.messages()).toEqual(names(1)));
+		await h.idle();
+		expect(h.texts()).toEqual([]);
+		const [message] = h.all<{ id: string }>("SELECT id FROM main.content_messages");
+		const id = message?.id ?? expect.unreachable();
+		const open = async (signal = new AbortController().signal, messageId = id) => {
+			const opened = services.open?.(messageId, signal) ?? expect.unreachable();
+			await h.idle();
+			return opened;
+		};
+		return { ...h, services, id, open };
+	}
+
+	it("is fetched when somebody opens it, also while syncing is paused", async () => {
+		const h = await listed();
+		h.pause(true);
+		expect(await h.open()).toBe(true);
+		expect(h.texts()).toEqual(names(1));
+		const calls = h.gmail.calls.length;
+		expect([await h.open(), h.gmail.calls.length]).toEqual([true, calls]);
+	});
+
+	it("isn't waited for when nobody can fetch it", async () => {
+		const h = await listed();
+		const calls = h.gmail.calls.length;
+		expect(await h.open(undefined, newId())).toBe(false);
+		const maintenance = await h.lifecycle.enterMaintenance();
+		expect(await h.open()).toBe(false);
+		maintenance.release();
+		h.session.store.write((sql) =>
+			sql.run("UPDATE main.plugin_generations SET state='disabled',generation=generation+1"),
+		);
+		expect(await h.open()).toBe(false);
+		expect(h.gmail.calls).toHaveLength(calls);
+	});
+
+	it.each([
+		["Gmail refuses it", refused("NOT_FOUND")],
+		["Gmail refuses the hub", refused("PERMISSION_DENIED")],
+	])("isn't there when %s", async (_why, answer) => {
+		const h = await listed();
+		h.gmail.texts.push(answer);
+		expect(await h.open()).toBe(false);
+		expect(h.texts()).toEqual([]);
+	});
+
+	it.each(["the request", "the service"])("is no longer waited for after %s ended", async (end) => {
+		const h = await listed();
+		const text = held(h.gmail.text);
+		h.gmail.texts.push(text.answer);
+		const request = new AbortController();
+		const opened = h.services.open?.(h.id, request.signal);
+		await h.until(() => expect(text.signals).toHaveLength(1));
+		if (end === "the request") request.abort();
+		else await h.services.close();
+		expect(await opened).toBe(false);
+		// The fetch itself goes on for the next one who asks, unless the service has ended.
+		const goesOn = end === "the request";
+		expect(text.signals.map(({ aborted }) => aborted)).toEqual([!goesOn]);
+		text.give();
+		await h.until(() => expect(h.texts()).toEqual(goesOn ? names(1) : []));
 	});
 });
 

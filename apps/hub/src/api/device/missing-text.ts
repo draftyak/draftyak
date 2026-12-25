@@ -1,0 +1,27 @@
+import type { TLSSocket } from "node:tls";
+import type { ChannelServices } from "../../lifecycle/channel-services.ts";
+import { requestedMessageBody } from "../mail-routes.ts";
+
+/** What stays of a request's time to answer it once its text was waited for. */
+const ANSWER_MS = 1_000;
+
+/**
+ * Lets the message's channel fetch a text that wasn't found, for as long as the device waits for
+ * the answer. Undefined when there is nothing to wait for.
+ */
+export function fetchMissingText(
+	services: ChannelServices | undefined,
+	{ path, status }: { readonly path: string; readonly status: number },
+	socket: TLSSocket,
+	deadline: number,
+): Promise<unknown> | undefined {
+	const messageId = status === 404 ? requestedMessageBody(path) : undefined;
+	if (messageId === undefined || !services?.open) return undefined;
+	const gone = new AbortController();
+	const leave = (): void => gone.abort();
+	socket.once("close", leave);
+	if (socket.destroyed) leave();
+	const left = Math.max(0, Math.floor(deadline - performance.now() - ANSWER_MS));
+	const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(left)]);
+	return services.open(messageId, signal).finally(() => socket.off("close", leave));
+}

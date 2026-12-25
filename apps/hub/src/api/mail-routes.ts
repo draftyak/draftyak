@@ -58,6 +58,8 @@ const CONVERSATIONS =
 const MESSAGES =
 	/^\/api\/v1\/conversations\/([0-9A-Z]{26})\/messages(?:\?before=([0-9A-Z.]{1,43}))?$/;
 const BODY = /^\/api\/v1\/messages\/([0-9A-Z]{26})\/body$/;
+/** The message whose text the path asks for, if it is such a path. */
+export const requestedMessageBody = (path: string): string | undefined => BODY.exec(path)?.[1];
 const encoder = new TextEncoder();
 const statuses = Object.freeze({
 	INVALID_REQUEST: 400,

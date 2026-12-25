@@ -80,6 +80,11 @@ export interface ChannelService {
 	 * or gone. The hub wakes a service after its start, too, and often there is nothing to do.
 	 */
 	wake(accountId?: string): void;
+	/**
+	 * Fetches the text of one of the channel's messages that isn't stored yet, and says whether it is
+	 * now. It waits no longer than the signal and the service last.
+	 */
+	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
 	/** Idempotent: starts nothing any more, cuts what runs and resolves once all of it has ended. */
 	stop(): void | Promise<void>;
 }
@@ -144,6 +149,8 @@ export interface ChannelServices {
 	 * are then woken if an account was connected, changed or removed in between.
 	 */
 	watch(): () => void;
+	/** Lets the message's channel fetch its text, and says whether it is stored now. Never rejects. */
+	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
 	/**
 	 * Starts nothing any more, cuts what runs and waits until all of it has ended. A token exchange
 	 * gets some seconds of its own before it is cut. Call it as soon as the lifecycle stops. Its stop
@@ -409,5 +416,13 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			wake();
 		};
 	}
-	return Object.freeze({ wake, watch, close });
+	async function open(messageId: string, signal: AbortSignal): Promise<boolean> {
+		for (const { service } of services) {
+			if (ending || signal.aborted) return false;
+			const asked = Promise.try(() => service.open?.(messageId, signal));
+			if ((await asked.catch(() => false)) === true) return true;
+		}
+		return false;
+	}
+	return Object.freeze({ wake, watch, open, close });
 }

@@ -164,8 +164,15 @@ export class GmailBodies implements GmailAccountTask {
 		this.#keepMs = integer(options.keepDays ?? GMAIL_BODY_KEEP_DAYS, 1, 365) * DAY_MS;
 	}
 
-	/** Returns a stored body at once, or waits for the account's worker to fetch it. */
-	async open(account: MetadataAccountRef, messageId: string): Promise<GmailBodyResult> {
+	/**
+	 * Returns a stored body at once, or waits for the account's worker to fetch it. Once the signal
+	 * aborts, nobody waits for it here any longer.
+	 */
+	async open(
+		account: MetadataAccountRef,
+		messageId: string,
+		signal?: AbortSignal,
+	): Promise<GmailBodyResult> {
 		const { services, wake } = this.#options;
 		let cached: Cached;
 		try {
@@ -200,8 +207,8 @@ export class GmailBodies implements GmailAccountTask {
 		request.waiting++;
 		wake?.(accountId);
 		try {
-			for (let turn = 0; turn < REQUEST_TURNS; turn++) {
-				const done = await withDeadline(services.clock, MAX_WAIT_MS, () => result);
+			for (let turn = 0; turn < REQUEST_TURNS && !signal?.aborted; turn++) {
+				const done = await withDeadline(services.clock, MAX_WAIT_MS, () => result, signal);
 				if (done.ok) return done.value;
 			}
 			return unavailable("late");

@@ -1,4 +1,5 @@
 import type { ChannelService, ChannelServiceFactory } from "../../lifecycle/channel-services.ts";
+import { activePluginInstance } from "../../plugins/activation/instances.ts";
 import { GmailAccountClients } from "./connection/account-clients.ts";
 import { createGmailPluginChannel, type GmailPluginChannelOptions } from "./plugin-channel.ts";
 import { sharedGmailReadBudget } from "./sync-budget.ts";
@@ -12,6 +13,7 @@ export interface GmailPlugins {
 	readonly attach: GmailPluginChannelOptions["attach"];
 }
 
+const MESSAGE = "SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=?";
 // Also true while the plugin is off: its calls are refused then, and go on once it is on again.
 const GMAIL_INSTANCE =
 	"SELECT 1 FROM main.plugin_instances WHERE id=? AND plugin_id='channel-gmail'";
@@ -36,7 +38,7 @@ export function gmailChannelService(plugins: GmailPlugins): ChannelServiceFactor
 			refresh,
 			onChanged,
 		});
-		const { polling, workers } = createGmailSyncService({
+		const { bodies, polling, workers } = createGmailSyncService({
 			...mail,
 			scans: { cursors, engine, pages },
 			budget: sharedGmailReadBudget(store, clock),
@@ -49,6 +51,7 @@ export function gmailChannelService(plugins: GmailPlugins): ChannelServiceFactor
 			served: ({ pluginInstanceId }, sql) =>
 				sql.get(GMAIL_INSTANCE, [pluginInstanceId]) !== undefined,
 		});
+		const ended = new AbortController();
 		let stopping: Promise<void> | undefined;
 
 		function onChanged(accountId: string): void {
@@ -58,7 +61,25 @@ export function gmailChannelService(plugins: GmailPlugins): ChannelServiceFactor
 			if (polling.status(account).stopCode === null) polling.resume(account);
 			workers.wake(accountId);
 		}
+		async function open(messageId: string, signal: AbortSignal): Promise<boolean> {
+			if (gate.state() !== "running") return false;
+			const message = store.read(
+				(sql) =>
+					activePluginInstance(sql, "channel-gmail") &&
+					sql.get<{ accountId: string; generation: number }>(MESSAGE, [messageId]),
+			);
+			const account = workers
+				.running()
+				.find(
+					({ accountId, generation }) =>
+						accountId === message?.accountId && generation === message.generation,
+				);
+			if (!account) return false;
+			const waiting = AbortSignal.any([signal, ended.signal]);
+			return (await bodies.open(account, messageId, waiting)).kind === "ready";
+		}
 		async function stop(): Promise<void> {
+			ended.abort();
 			try {
 				await workers.stop();
 			} finally {
@@ -73,6 +94,7 @@ export function gmailChannelService(plugins: GmailPlugins): ChannelServiceFactor
 				if (accountId !== undefined) return;
 				for (const account of workers.running()) workers.wake(account.accountId);
 			},
+			open,
 			stop(): Promise<void> {
 				stopping ??= stop();
 				return stopping;
