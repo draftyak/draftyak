@@ -74,6 +74,7 @@ function screens(mode = MODE) {
 		<>
 			<AiRoutingScreen
 				providers={[hostedProvider(drafts.id, mode)]}
+				removed={[]}
 				accounts={[]}
 				can={EVERYTHING}
 				intents={REFUSING}

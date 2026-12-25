@@ -2,6 +2,7 @@ import { type ApiAccountPage, ApiClientError } from "@draftyak/client";
 import { Account } from "@draftyak/protocol/entities/account";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { addAiMode } from "../ai-modes.ts";
+import type { AiRoutingIntents } from "./AiRoutingScreen.tsx";
 import type {
 	AccountRouting,
 	NewProvider,
@@ -9,6 +10,7 @@ import type {
 	ProviderChoiceAnswer,
 	ProviderInstance,
 	ProviderPort,
+	RemovalAnswer,
 } from "./provider-port.ts";
 import {
 	createProvidersController,
@@ -174,6 +176,21 @@ function ready(controller: ProvidersController): ReadyProviders {
 	if (snapshot.status !== "ready") throw new Error(`DYTEST not ready: ${snapshot.status}`);
 	return snapshot;
 }
+const gone = (value: number, notices: readonly string[] = []) => ({
+	id: id(value),
+	name: `DYTEST provider ${value}`,
+	notices,
+});
+/** One action of the owner on provider 11 for each call of the hub. */
+const ACTIONS = {
+	change: ({ changeProvider }: AiRoutingIntents) =>
+		changeProvider(id(11), { configurationRevision: 1, model: "dytest-next" }),
+	remove: ({ removeProvider }: AiRoutingIntents) => removeProvider(id(11)),
+	enterKey: ({ enterKey }: AiRoutingIntents) => enterKey(id(11)),
+	allow: ({ requestPermission }: AiRoutingIntents) => requestPermission(id(2), id(11)),
+	stop: ({ withdrawPermission }: AiRoutingIntents) => withdrawPermission(id(1), id(11)),
+	choose: ({ chooseProvider }: AiRoutingIntents) => chooseProvider(id(2), id(11)),
+};
 const names = (controller: ProvidersController): string[] =>
 	ready(controller).providers.map(({ name }) => name);
 const allowedBy = (controller: ProvidersController, account = 0): readonly unknown[] | null =>
@@ -456,9 +473,9 @@ describe("a version without a call", () => {
 				intents.addProvider(KEYED),
 				intents.addProvider(KEYLESS),
 				intents.changeProvider(id(11), { configurationRevision: 1, model: "dytest-next" }),
+				intents.removeProvider(id(11)),
 			]),
-		).toEqual(Array.from({ length: 7 }, () => "unavailable"));
-		expect(await intents.removeProvider(id(11))).toEqual({ answer: "unavailable", notices: [] });
+		).toEqual(Array.from({ length: 8 }, () => "unavailable"));
 		expect(listAiInstances).toHaveBeenCalledOnce();
 		expect(can).toEqual({
 			approvalWindow: false,
@@ -833,18 +850,18 @@ describe("adding, changing and removing", () => {
 		expect(ready(controller).providers[0]).toMatchObject({ revision: 3, model: "dytest-theirs" });
 	});
 
-	it("removes a provider with its permissions and passes on the notices", async () => {
+	it("removes a provider with its permissions and shows the notices", async () => {
 		const { calls, held } = hub();
 		calls.removeAiInstance.mockResolvedValue({ outcome: "removed", notices: ["DYTEST_NOTICE"] });
 		const controller = await opened(calls);
 		held.instances = [];
 		held.routing = [routing(1, { refusal: "provider" }), routing(2)];
-		const removal = controller.intents.removeProvider(id(11));
-		expect(await removal).toEqual({ answer: "done", notices: ["DYTEST_NOTICE"] });
+		expect(await controller.intents.removeProvider(id(11))).toBe("done");
 		expect(calls.removeAiInstance).toHaveBeenCalledExactlyOnceWith(id(11), SIGNAL);
 		expect(names(controller)).toEqual([]);
 		expect(allowedBy(controller)).toEqual([]);
 		expect(chosenBy(controller)).toBeNull();
+		expect(ready(controller).removed).toEqual([gone(11, ["DYTEST_NOTICE"])]);
 	});
 
 	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void, string]>([
@@ -862,7 +879,74 @@ describe("adding, changing and removing", () => {
 		const { calls } = hub();
 		fail(calls);
 		const controller = await opened(calls);
-		expect(await controller.intents.removeProvider(id(11))).toEqual({ answer, notices: [] });
+		expect(await controller.intents.removeProvider(id(11))).toBe(answer);
+		await settle();
 		expect(names(controller)).toEqual(["DYTEST provider 11"]);
+		expect(ready(controller).removed).toEqual([]);
+	});
+});
+
+describe("a provider that is gone", () => {
+	const missing = new ApiClientError("NOT_FOUND");
+
+	it.each<[string, (calls: ReturnType<typeof hub>["calls"]) => void, keyof typeof ACTIONS]>([
+		[
+			"a stale change",
+			(calls) => calls.changeAiInstance.mockResolvedValue({ outcome: "stale" }),
+			"change",
+		],
+		["a change", (calls) => calls.changeAiInstance.mockRejectedValue(missing), "change"],
+		[
+			"a stale removal",
+			(calls) => calls.removeAiInstance.mockResolvedValue({ outcome: "stale" }),
+			"remove",
+		],
+		["a removal", (calls) => calls.removeAiInstance.mockRejectedValue(missing), "remove"],
+		["a key", () => {}, "enterKey"],
+		["a permission", () => {}, "allow"],
+		["a stop", (calls) => calls.withdrawProvider.mockRejectedValue(missing), "stop"],
+		["a choice", (calls) => calls.chooseAccountProvider.mockRejectedValue(missing), "choose"],
+	])("is named after %s that didn't find it", async (_case, fail, action) => {
+		const { calls, held } = hub();
+		fail(calls);
+		const controller = await opened(calls);
+		held.instances = [instance(12)];
+		expect(await ACTIONS[action](controller.intents)).toBe("changed");
+		await settle();
+		expect(names(controller)).toEqual(["DYTEST provider 12"]);
+		expect(ready(controller).removed).toEqual([gone(11)]);
+	});
+
+	it("is named once when it leaves the list before the removal is answered", async () => {
+		const { calls, held } = hub();
+		const answer = Promise.withResolvers<RemovalAnswer>();
+		calls.removeAiInstance.mockReturnValue(answer.promise);
+		const controller = await opened(calls);
+		const removal = controller.intents.removeProvider(id(11));
+		held.instances = [];
+		await controller.refetch(new AbortController().signal);
+		expect(ready(controller).removed).toEqual([gone(11)]);
+		answer.resolve({ outcome: "removed", notices: ["DYTEST_NOTICE"] });
+		expect(await removal).toBe("done");
+		expect(ready(controller).removed).toEqual([gone(11, ["DYTEST_NOTICE"])]);
+	});
+
+	it("stays named until the next action, or until the owner hides what the hub couldn't confirm", async () => {
+		const { calls, held } = hub();
+		held.instances = [instance(11), instance(12), instance(13)];
+		calls.removeAiInstance.mockResolvedValue({ outcome: "removed", notices: ["DYTEST_NOTICE"] });
+		const controller = await opened(calls);
+		held.instances = [instance(12), instance(13)];
+		await controller.intents.removeProvider(id(11));
+		held.instances = [instance(13)];
+		await controller.refetch(new AbortController().signal);
+		expect(ready(controller).removed).toEqual([gone(11, ["DYTEST_NOTICE"]), gone(12)]);
+		await controller.intents.withdrawPermission(id(1), id(13));
+		await settle();
+		expect(ready(controller).removed).toEqual([gone(11, ["DYTEST_NOTICE"])]);
+		controller.intents.hideRemoved();
+		expect(ready(controller)).toMatchObject({ removed: [], stale: false });
+		await controller.refetch(new AbortController().signal);
+		expect(ready(controller).removed).toEqual([]);
 	});
 });

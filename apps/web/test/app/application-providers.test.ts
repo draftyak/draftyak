@@ -230,6 +230,47 @@ describe("the providers in the mounted application", () => {
 		expect(screen.getByText("No AI provider is set up.")).toBeTruthy();
 	});
 
+	it("tell what the hub couldn't confirm about a removal, also after the owner was elsewhere", async () => {
+		const { calls } = scriptedProviders();
+		const { removeAiInstance } = calls;
+		const answered = Promise.withResolvers<void>();
+		calls.removeAiInstance = async (instanceId) => {
+			await answered.promise;
+			return removeAiInstance(instanceId);
+		};
+		await mount(calls);
+		await add("DYTEST cloud");
+		await press("Remove DYTEST cloud");
+		await press("Remove DYTEST cloud now");
+		await visit("Inbox");
+		answered.resolve();
+		await settle();
+		await visit("AI providers");
+		const text =
+			"DYTEST cloud was removed. The hub couldn't confirm that everything ended at the provider " +
+			"(DYTEST_SESSION_OPEN). Check your account there.";
+		expect(section("AI providers").textContent).toContain(text);
+		await press("Hide this note");
+		await visit("Inbox");
+		await visit("AI providers");
+		expect(section("AI providers").textContent).not.toContain("was removed");
+	});
+
+	it("say that a provider is gone when a change comes too late", async () => {
+		const hub = scriptedProviders();
+		await mount(hub.calls);
+		await add("DYTEST cloud");
+		await press("Change DYTEST cloud");
+		fireEvent.change(screen.getByRole("textbox", { name: /^Model/ }), {
+			target: { value: "dytest-other" },
+		});
+		hub.remove("DYTEST cloud");
+		screen.getByRole("button", { name: "Save" }).focus();
+		await press("Save");
+		expect(document.activeElement?.textContent).toBe("DYTEST cloud was removed.");
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
 	it("take the optional module's provider from new to allowed and chosen", async () => {
 		const hub = scriptedProviders();
 		const request = { plugin: "dytest-ai", mode: "dytest-plan" };

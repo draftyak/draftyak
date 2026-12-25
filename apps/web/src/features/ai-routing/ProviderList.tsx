@@ -1,6 +1,7 @@
 import type { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import {
 	type FormEvent,
+	Fragment,
 	type ReactElement,
 	type RefObject,
 	useEffect,
@@ -334,18 +335,12 @@ function RemovePanel({
 	opener,
 	heir,
 	close,
-	removed,
 }: Omit<RowProps, "can"> &
 	PanelProps & {
 		readonly heir: RefObject<HTMLElement | null>;
-		readonly removed: (name: string, notices: readonly string[]) => void;
 	}): ReactElement {
 	const name = <bdi>{provider.name}</bdi>;
-	const [sent, send] = useOwnerAction<null>(async () => {
-		const { answer, notices } = await intents.removeProvider(provider.id);
-		if (answer === "done") removed(provider.name, notices);
-		return answer;
-	});
+	const [sent, send] = useOwnerAction<null>(() => intents.removeProvider(provider.id));
 	const status = sent?.status;
 	return (
 		<Panel title={<>Remove {name}</>} opener={opener} heir={heir} close={close}>
@@ -382,8 +377,7 @@ function ProviderRow({
 	can,
 	intents,
 	heir,
-	removed,
-}: RowProps & Pick<Parameters<typeof RemovePanel>[0], "heir" | "removed">): ReactElement {
+}: RowProps & Pick<Parameters<typeof RemovePanel>[0], "heir">): ReactElement {
 	const [opened, setOpened] = useState<Opened | null>(null);
 	const [asked, ask] = useOwnerAction<null>(() => intents.enterKey(provider.id));
 	const [sent, send, setSent] = useOwnerAction<
@@ -489,26 +483,21 @@ function ProviderRow({
 					opener={opened.opener}
 					heir={heir}
 					close={close}
-					removed={removed}
 				/>
 			)}
 		</li>
 	);
 }
 
-interface Removed {
-	readonly name: string;
-	readonly notices: readonly string[];
-}
-
 export function ProviderList({
 	providers,
+	removed,
 	can,
 	intents,
-}: Pick<AiRoutingScreenProps, "can" | "providers" | "intents">): ReactElement {
+}: Omit<AiRoutingScreenProps, "accounts">): ReactElement {
 	const id = useId();
 	const [adding, setAdding] = useState<Adding | null>(null);
-	const [removed, setRemoved] = useState<Removed | null>(null);
+	const heading = useRef<HTMLHeadingElement>(null);
 	const status = useRef<HTMLParagraphElement>(null);
 	// A mode that comes later brings its choice.
 	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);
@@ -528,21 +517,35 @@ export function ProviderList({
 	);
 	return (
 		<section aria-labelledby={id}>
-			<h3 id={id}>AI providers</h3>
+			<h3 id={id} ref={heading} tabIndex={-1}>
+				AI providers
+			</h3>
 			<p role="status" ref={status} tabIndex={-1}>
-				{removed !== null && (
-					<>
-						<bdi>{removed.name}</bdi> was removed.
-						{removed.notices.length > 0 && (
+				{removed.map(({ id: gone, name, notices }, index) => (
+					<Fragment key={gone}>
+						{index > 0 && " "}
+						<bdi>{name}</bdi> was removed.
+						{notices.length > 0 && (
 							<>
 								{" "}
 								The hub couldn't confirm that everything ended at the provider (
-								<code>{removed.notices.join(", ")}</code>). Check your account there.
+								<code>{notices.join(", ")}</code>). Check your account there.
 							</>
 						)}
-					</>
-				)}
+					</Fragment>
+				))}
 			</p>
+			{removed.length > 0 && (
+				<button
+					type="button"
+					onClick={() => {
+						heading.current?.focus();
+						intents.hideRemoved();
+					}}
+				>
+					Hide this note
+				</button>
+			)}
 			{providers.length === 0 ? (
 				<p>No AI provider is set up.</p>
 			) : (
@@ -556,7 +559,6 @@ export function ProviderList({
 						can={can}
 						intents={intents}
 						heir={status}
-						removed={(name, notices) => setRemoved({ name, notices })}
 					/>
 				))}
 			</ul>

@@ -39,6 +39,7 @@ export function ApplicationProviders({ providers }: ApplicationViewProps): React
 					)}
 					<AiRoutingScreen
 						providers={snapshot.providers}
+						removed={snapshot.removed}
 						accounts={snapshot.accounts}
 						can={can}
 						intents={intents}

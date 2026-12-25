@@ -17,6 +17,8 @@ export interface ScriptedProviders {
 	confirm(): void;
 	/** Another device changes the model of a provider. */
 	changeModel(name: string, model: string): void;
+	/** Another device removes a provider. */
+	remove(name: string): void;
 }
 
 const HOSTED = {
@@ -86,6 +88,20 @@ export function scriptedProviders(): ScriptedProviders {
 		return next;
 	}
 
+	function named(name: string): ProviderInstance {
+		const instance = [...instances.values()].find((known) => known.name === name);
+		if (instance === undefined) throw new Error("DYTEST unknown provider");
+		return instance;
+	}
+	function remove(instanceId: string): void {
+		instances.delete(instanceId);
+		for (const accountId of accounts.keys())
+			permit(accountId, (entry) => ({
+				...unchosen(entry, instanceId, "provider"),
+				permissions: entry.permissions.filter(({ providerId }) => providerId !== instanceId),
+			}));
+	}
+
 	return {
 		reviews,
 		confirm() {
@@ -100,9 +116,10 @@ export function scriptedProviders(): ScriptedProviders {
 			}));
 		},
 		changeModel(name, model) {
-			const instance = [...instances.values()].find((known) => known.name === name);
-			if (instance === undefined) throw new Error("DYTEST unknown provider");
-			change(instance, { model });
+			change(named(name), { model });
+		},
+		remove(name) {
+			remove(named(name).id);
 		},
 		calls: {
 			listAiInstances: async () => ({ instances: [...instances.values()] }),
@@ -145,12 +162,7 @@ export function scriptedProviders(): ScriptedProviders {
 				return { outcome: "saved", instance: change(instance, { ...asked, ...moved }) };
 			},
 			async removeAiInstance(instanceId) {
-				instances.delete(instanceId);
-				for (const accountId of accounts.keys())
-					permit(accountId, (entry) => ({
-						...unchosen(entry, instanceId, "provider"),
-						permissions: entry.permissions.filter(({ providerId }) => providerId !== instanceId),
-					}));
+				remove(instanceId);
 				return { outcome: "removed", notices: ["DYTEST_SESSION_OPEN"] };
 			},
 			async openReview(review) {
