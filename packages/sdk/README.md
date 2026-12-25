@@ -99,6 +99,10 @@ Windows, and output cleanup on child exit with a bounded nonblocking drain.
 Do not infer parent descriptor isolation from synthetic child-adapter tests.
 Process-mode conformance remains dependent on that shared module and the testkit.
 
+`stdioHost` reads the process's standard input unless `input` names another stream.
+Once its channel has closed, that input no longer keeps the process running, so a
+plugin with nothing else to do ends even if the host leaves its side open.
+
 `defineChannelPlugin({manifest, describe, probe, sync, fetchBody, send,
 reconcileSend, fetchAttachment?, mutate?, listen?})` captures exactly the supplied
 channel handlers. `defineAiProviderPlugin({manifest, describe, listModels, probe,
