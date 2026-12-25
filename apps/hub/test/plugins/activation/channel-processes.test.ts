@@ -233,7 +233,7 @@ describe("the processes that channels start for their accounts", { concurrent: f
 		expect(processes.bindingFor(from(process))).toBeUndefined();
 	});
 
-	it("lose it when the plugin is approved anew, switched off or misused, and when they end", async () => {
+	it("lose it when the plugin is approved anew or switched off, and when they end", async () => {
 		const { world, processes, entry } = await connected();
 		const started = async () => {
 			const process = (await world.service.start(gmail.id)).instance(ulid());
@@ -245,13 +245,9 @@ describe("the processes that channels start for their accounts", { concurrent: f
 		await world.switchOn(newer, "plugin.upgrade");
 		expect(processes.bindingFor(from(before))).toBeUndefined();
 
-		const [ended, dropped] = [await started(), await started()];
+		const ended = await started();
 		await ended.retire();
 		expect(processes.processFor(from(ended))).toBeUndefined();
-		processes.drop(slack.id);
-		expect(processes.processFor(from(dropped))).toBe(dropped);
-		processes.drop(gmail.id);
-		expect(processes.processFor(from(dropped))).toBeUndefined();
 
 		const last = await started();
 		world.switchOff("quarantine", gmail, 2);

@@ -47,8 +47,6 @@ export interface ChannelProcesses {
 	 * starts a process again. A process never works for a second account, as it may remember the first.
 	 */
 	add(entry: ChannelProcess): () => void;
-	/** Ends all entries of a plugin. */
-	drop(pluginId: string): void;
 	processFor(context: PluginHostRequestContext): SupervisedProcess | undefined;
 	/** Asks the channel whether an allowed read may go out, and throws if it may not. */
 	admit(params: HostFetchParams, context: PluginHostRequestContext): void;
@@ -182,10 +180,6 @@ export function createChannelProcesses(parts: ChannelProcessParts): ChannelProce
 			};
 			const listening = addAbortListener(process.signal, end);
 			return end;
-		},
-		drop(pluginId: string): void {
-			for (const [instanceId, entry] of entries)
-				if (entry.pluginId === pluginId) entries.delete(instanceId);
 		},
 		processFor: (context: PluginHostRequestContext) => currentEntry(context)?.process,
 		admit(params: HostFetchParams, context: PluginHostRequestContext): void {

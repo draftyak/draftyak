@@ -747,6 +747,7 @@ function session(
 			owner.closePromise = Promise.resolve();
 			return owner.closePromise;
 		}
+		owner.pluginRuntime?.save();
 		owner.phase = "closing";
 		const { promise: closing, resolve, reject } = Promise.withResolvers<void>();
 		owner.closePromise = closing;

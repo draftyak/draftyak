@@ -11,7 +11,6 @@ import { createChannelHostFetch } from "../broker/host-fetch.ts";
 import type { EgressPolicy } from "../broker/network/index.ts";
 import { createProductionProviderBroker } from "../broker/provider-production.ts";
 import { type ChannelProcesses, createChannelProcesses } from "./channel-processes.ts";
-import { bundledPlugin } from "./instances.ts";
 import { type NativePluginActivationsOptions, openNativePluginActivations } from "./native.ts";
 import type { PluginActivations } from "./service.ts";
 
@@ -28,6 +27,8 @@ export interface NativePluginRuntime {
 	 */
 	activations(): Promise<PluginActivations>;
 	channels(): NativeChannelHost;
+	/** For the last moment before the session closes, as the plugin list can't be written after it. */
+	save(): void;
 }
 interface Composed {
 	readonly options: NativePluginActivationsOptions;
@@ -83,18 +84,8 @@ export function createNativePluginRuntime(
 			serves: processes.serves,
 			// The channel's own store has its own limit.
 			blobWriter: (_binding, _maxBytes, context) => processes.openRaw(context),
-			onMisuse({ pluginId, generation }) {
-				// Its accounts are out of reach at once, also when the switch can't save it now.
-				processes.drop(pluginId);
-				const current = service;
-				try {
-					current?.write((scope) =>
-						current.quarantine(scope, bundledPlugin(pluginId), Number(generation)),
-					);
-				} catch {
-					/* That generation is over already, or no process of it has an account any more. */
-				}
-			},
+			// Its processes end in this same turn, and each loses its account with that.
+			onMisuse: ({ pluginId, generation }) => service?.misused(pluginId, generation),
 		});
 		const host = createPluginHostHandler({
 			processFor: processes.processFor,
@@ -129,5 +120,8 @@ export function createNativePluginRuntime(
 			return opening;
 		},
 		channels: () => parts().channels,
+		save(): void {
+			service?.save();
+		},
 	});
 }

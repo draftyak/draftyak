@@ -11,10 +11,11 @@ import type { WorkScope } from "../../../src/jobs/database.ts";
 import { newId } from "../../../src/kernel/ids.ts";
 import type { PluginActivations } from "../../../src/plugins/activation/index.ts";
 import { recordInstance } from "../../../src/plugins/activation/instances.ts";
-import { CHECK_TTL_MS } from "../../../src/plugins/activation/service.ts";
+import { CHECK_TTL_MS, SAVE_RETRY_MS } from "../../../src/plugins/activation/service.ts";
 import { BUNDLED_PLUGIN_IDS } from "../../../src/plugins/installer/index.ts";
 import { END_BOUND_MS } from "../../../src/plugins/supervisor/policy.ts";
 import { auditActions, idOf, PIN } from "../../authz/native-fixture.ts";
+import { settle } from "../../kernel/fake-clock.ts";
 import { removeUnpacked } from "../installer-fixtures.ts";
 import { isAlive, ulid, until } from "../supervisor-helpers.ts";
 import {
@@ -1133,6 +1134,69 @@ describe("running a plugin", { concurrent: false }, () => {
 		world.switchOff("disable", gmail, 1);
 		expect(await settled(world.service.start(gmail.id))).toEqual({ code: "inactive" });
 		expect(world.registry.get(gmail.id)).toMatchObject({ generation: 2, state: "disabled" });
+	});
+
+	it("ends a plugin that misused its access, and saves that later when it can't now", async () => {
+		const world = await open();
+		const { clock, service } = world;
+		const stored = () => world.registry.get(gmail.id);
+		await world.switchOn(gmail);
+		const activation = await service.start(gmail.id);
+		const { pid } = await ask(activation, gmail, { do: "facts" });
+		const review = await world.review(newer, "plugin.upgrade");
+		world.current.clock.failed = true;
+		service.misused(gmail.id, activation.generation);
+		expect(activation.revoked).toBe(true);
+		await until(() => !isAlive(pid as number));
+		expect(stored()).toMatchObject({ generation: 1, state: "staged" });
+		expect(await settled(service.start(gmail.id))).toEqual({ code: "unavailable" });
+		expect(outcome(() => service.review(world.owner.peer, review.id))).toEqual({
+			code: "not_found",
+		});
+		expect(service.save()).toBe(false);
+
+		// From here on nobody asks for the plugin.
+		clock.advance(SAVE_RETRY_MS);
+		await settle();
+		expect(stored()).toMatchObject({ generation: 1, state: "staged" });
+		expect(world.told).toEqual([]);
+		world.current.clock.failed = false;
+		clock.advance(SAVE_RETRY_MS);
+		await settle();
+		expect(stored()).toMatchObject({ generation: 2, state: "quarantined" });
+		expect(world.told).toMatchObject([{ pluginId: gmail.id, state: "quarantined" }]);
+		expect(service.save()).toBe(true);
+		const waits = clock.waits.length;
+		clock.advance(SAVE_RETRY_MS);
+		await settle();
+		expect(clock.waits).toHaveLength(waits);
+	});
+
+	it("doesn't blame a version for what an earlier one did", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const before = await world.service.start(gmail.id);
+		await world.switchOn(newer, "plugin.upgrade");
+		const activation = await world.service.start(gmail.id);
+		const review = await world.review(gmail, "plugin.upgrade");
+		const stored = world.stored();
+		for (const id of [gmail.id, slack.id, "DYTEST unknown"])
+			world.service.misused(id, before.generation);
+		expect(activation.revoked).toBe(false);
+		expect(world.stored()).toEqual(stored);
+		expect(world.service.review(world.owner.peer, review.id).id).toBe(review.id);
+	});
+
+	it("stops waiting to save a switch-off when the hub closes", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const activation = await world.service.start(gmail.id);
+		world.current.clock.failed = true;
+		world.service.misused(gmail.id, activation.generation);
+		expect(world.clock.pending().map(({ ms }) => ms)).toContain(SAVE_RETRY_MS);
+		await world.lifetime.close();
+		await settle();
+		expect(world.clock.pending()).toEqual([]);
 	});
 
 	it("serves a plugin's requests only while its generation is the approved one", async () => {
