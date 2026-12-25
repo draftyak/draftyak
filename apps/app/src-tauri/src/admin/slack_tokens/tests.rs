@@ -23,13 +23,10 @@ use super::{APP, SEND, SlackTokens, USER};
 use crate::{
     admin::panel::{
         CLOSE,
-        tests::{actions, fields, timer, words},
+        tests::{actions, dump, fields, timer, words},
     },
     approval::{
-        admin_confirm::{
-            Answer, Approver, Failure, Names,
-            tests::{FakeHub, START},
-        },
+        admin_confirm::{Answer, Approver, Failure, Names, tests::FakeHub},
         desk::{After, Desk},
         panel::{Form, Next, Panel, Press},
         time::Clock,
@@ -500,21 +497,6 @@ async fn an_answer_that_is_not_known_here_shows_nothing_of_it() {
         assert!(words(&form).contains("The hub has both tokens."));
         assert_hidden(&words(&form));
     }
-}
-
-/// What the page of the window gets right now, and what a failed check would print.
-fn dump(desk: &Desk) -> String {
-    let clock = Clock::new(START, None);
-    let page = |path: &str| {
-        let (_, body) = desk.page(path, &clock).unwrap();
-        String::from_utf8(body.into_owned()).unwrap()
-    };
-    format!(
-        "{}{}{:?}",
-        page("/review.json"),
-        page("/clock.json"),
-        desk.shown()
-    )
 }
 
 #[tokio::test]

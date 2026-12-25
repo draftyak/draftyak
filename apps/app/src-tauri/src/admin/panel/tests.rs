@@ -1,5 +1,6 @@
 use std::{sync::Arc, time::Duration};
 
+use draftyak_protocol::sign::base64url_encode;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -72,6 +73,27 @@ pub(crate) fn ticked(form: &Form) -> Vec<&'static str> {
     boxes.collect()
 }
 
+/// What the page of the window gets right now, and what a failed check would print.
+pub(crate) fn dump(desk: &Desk) -> String {
+    let clock = Clock::new(START, None);
+    let page = |path: &str| {
+        let (_, body) = desk.page(path, &clock).unwrap();
+        String::from_utf8(body.into_owned()).unwrap()
+    };
+    let (form, moment) = (page("/review.json"), page("/clock.json"));
+    format!("{form}{moment}{:?}", desk.shown())
+}
+
+/// The step of a hub on the wire that writes `body` as its answer twice in a row.
+pub(crate) fn twice(body: &Value) -> Value {
+    let body = body.to_string();
+    let answer = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    json!({"raw": base64url_encode(answer.repeat(2).as_bytes())})
+}
+
 async fn open(hub: &FakeHub, asked: Asked) -> Result<AdminPanel, &'static str> {
     let differing = Differing::default();
     AdminPanel::open(Arc::new(hub.clone()), timer(hub), differing, asked).await
@@ -90,7 +112,10 @@ async fn again(panel: &mut AdminPanel, action: &str, pin: Option<&str>) -> Form 
 
 #[tokio::test]
 async fn each_kind_is_shown_confirmed_with_the_pin_and_done() {
-    for kind in Kind::ALL.into_iter().filter(|kind| kind.confirmable()) {
+    let kinds = Kind::ALL
+        .into_iter()
+        .filter(|kind| kind.confirmable() && !kind.takes_secret());
+    for kind in kinds {
         let (hub, mut panel) = opened(kind).await;
         if kind == Kind::PairConfirm {
             again(&mut panel, MATCH, None).await;

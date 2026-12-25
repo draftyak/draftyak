@@ -24,6 +24,7 @@ mod export;
 pub(crate) mod network;
 mod policy;
 mod record;
+mod secrets;
 pub mod wanted;
 
 /// The kinds that have a layout. Every other kind is refused before the hub is asked.
@@ -42,10 +43,11 @@ pub enum Kind {
     DataBackup,
     PluginInstall,
     PluginUpgrade,
+    ToolSecretSet,
 }
 
 impl Kind {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::PairConfirm,
         Self::AccountConnect,
         Self::AccountDisconnect,
@@ -59,6 +61,7 @@ impl Kind {
         Self::DataBackup,
         Self::PluginInstall,
         Self::PluginUpgrade,
+        Self::ToolSecretSet,
     ];
 
     pub fn find(name: &str) -> Option<Self> {
@@ -80,6 +83,7 @@ impl Kind {
             Self::DataBackup => "data.backup",
             Self::PluginInstall => "plugin.install",
             Self::PluginUpgrade => "plugin.upgrade",
+            Self::ToolSecretSet => "tool.secret-set",
         }
     }
 
@@ -105,6 +109,11 @@ impl Kind {
         !matches!(self, Self::PluginInstall | Self::PluginUpgrade)
     }
 
+    /// Whether the hub needs a secret for this kind before it gives out the challenge.
+    pub fn takes_secret(self) -> bool {
+        self == Self::ToolSecretSet
+    }
+
     pub fn title(self) -> &'static str {
         match self {
             Self::PairConfirm => "Confirm a new device",
@@ -120,6 +129,7 @@ impl Kind {
             Self::DataBackup => "Back up this hub",
             Self::PluginInstall => "Install a plugin",
             Self::PluginUpgrade => "Update a plugin",
+            Self::ToolSecretSet => "Store a provider's key",
         }
     }
 
@@ -138,6 +148,7 @@ impl Kind {
             Self::DataBackup => "Back up",
             Self::PluginInstall => "Install",
             Self::PluginUpgrade => "Update",
+            Self::ToolSecretSet => "Store this key",
         }
     }
 
@@ -166,6 +177,7 @@ impl Kind {
             Self::DataExport => "The hub accepted this and prepares the two files.",
             Self::DataBackup => "The hub accepted this and makes the backup.",
             Self::PluginInstall | Self::PluginUpgrade => "The hub accepted this.",
+            Self::ToolSecretSet => "The hub stored the key, encrypted.",
         }
     }
 }
@@ -309,6 +321,7 @@ impl Asked {
             Kind::PluginInstall | Kind::PluginUpgrade => {
                 vec![&subject["registryId"], &subject["to"]["versionId"]]
             }
+            Kind::ToolSecretSet => vec![&subject["instanceId"]],
         };
         self.ids.len() == ids.len()
             && self
@@ -479,6 +492,7 @@ impl Operation {
             }],
             Kind::DataBackup => return None,
             Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject)?,
+            Kind::ToolSecretSet => return Some(secrets::provider_key(self.subject())),
         };
         subject.was_read_in_full().then_some(blocks)
     }
