@@ -83,7 +83,13 @@ export interface Receipt {
 		readonly baseSha: string | null;
 		readonly testedSha: string;
 	};
-	readonly coverage: "docs" | "draft" | "linux" | "linux-and-windows" | "native-three-platforms";
+	readonly coverage:
+		| "docs"
+		| "draft"
+		| "linux"
+		| "linux-and-windows"
+		| "desktop-three-platforms"
+		| "native-three-platforms";
 	readonly selection: Selection | null;
 	readonly jobResults: Readonly<
 		Record<
@@ -94,6 +100,8 @@ export interface Receipt {
 				readonly source: Source | null;
 				readonly nativeRequired: boolean;
 				readonly nativeTransport: "passed" | null;
+				readonly desktopRequired: boolean;
+				readonly desktopApp: JobResult | null;
 			}
 		>
 	>;
@@ -117,6 +125,8 @@ function text(value: unknown, pattern: RegExp, name: string): string {
 }
 
 const sha = (value: unknown): string => text(value, /^[a-f0-9]{40}$/, "commit or tree SHA");
+const outcome = (value: unknown, name: string): JobResult =>
+	text(value, /^(success|failure|cancelled|skipped)$/, name) as JobResult;
 
 function parseJson(value: string, name: string): unknown {
 	try {
@@ -262,6 +272,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 	const selection = changes.result === "success" ? parseSelection(changesOutputs) : null;
 	const full = !docsOnly && (event !== "pull_request" || !input.draft);
 	const native = full && selection?.nativeTransport === true;
+	const desktop = full && selection?.areas.includes("rust:crates") === true;
 	const windows =
 		native ||
 		(!docsOnly && (input.ref === "refs/heads/main" || (event === "pull_request" && !input.draft)));
@@ -274,10 +285,10 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		full,
 		spikes: full && (selection?.spikes.length ?? 0) > 0,
 		heavy: full && (selection?.ordinaryHeavy.length ?? 0) > 0,
-		windows,
+		windows: windows || desktop,
 		"windows-tests": windows,
 		"windows-hub-tests": windows,
-		macos: native,
+		macos: native || desktop,
 		reserved: !docsOnly && reservedRequired,
 		"reserved-windows": windows && reservedRequired,
 		"reserved-heavy": full && reservedRequired,
@@ -286,11 +297,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 	let advisory = false;
 	const entries = jobNames.map((name) => {
 		const job = object(needs[name]);
-		const result = text(
-			job.result,
-			/^(success|failure|cancelled|skipped)$/,
-			"job result",
-		) as JobResult;
+		const result = outcome(job.result, "job result");
 		const outputs = object(job.outputs ?? {});
 		const source = parseSource(outputs.source);
 		if (name === "spikes" || name === "heavy") {
@@ -324,6 +331,15 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 			problems.push(`${name}: missing native transport completion`);
 		if (!nativeRequired && nativeTransport !== null)
 			problems.push(`${name}: unexpected native transport completion`);
+		// GitHub's own outcome of the step: a job stays successful when its step is skipped.
+		const desktopRequired = desktop && nativeJob;
+		const step = nativeJob ? outputs["desktop-app"] : undefined;
+		const desktopApp =
+			step === undefined || step === "" ? null : outcome(step, "desktop app outcome");
+		if (desktopRequired && desktopApp !== "success")
+			problems.push(`${name}: missing desktop app completion`);
+		if (!desktopRequired && desktopApp === "success")
+			problems.push(`${name}: unexpected desktop app completion`);
 		const failed = result === "failure" || result === "cancelled";
 		if (failed && !reservedRequired && reservedJobs.has(name)) advisory = true;
 		else if ((required[name] && result !== "success") || failed) {
@@ -350,7 +366,15 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		}
 		return [
 			name,
-			{ result, required: required[name], source, nativeRequired, nativeTransport },
+			{
+				result,
+				required: required[name],
+				source,
+				nativeRequired,
+				nativeTransport,
+				desktopRequired,
+				desktopApp,
+			},
 		] as const;
 	});
 	const jobResults = Object.fromEntries(entries) as Receipt["jobResults"];
@@ -373,13 +397,15 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		source: { headSha, baseSha, testedSha },
 		coverage: native
 			? "native-three-platforms"
-			: docsOnly
-				? "docs"
-				: !full
-					? "draft"
-					: windows
-						? "linux-and-windows"
-						: "linux",
+			: desktop
+				? "desktop-three-platforms"
+				: docsOnly
+					? "docs"
+					: !full
+						? "draft"
+						: windows
+							? "linux-and-windows"
+							: "linux",
 		selection,
 		jobResults,
 		passed: problems.length === 0,
@@ -392,6 +418,24 @@ export function renderSummary(receipt: Receipt): string {
 	const selection = receipt.selection;
 	const selected = (values: readonly string[]): string =>
 		values.length === 0 ? "none" : values.map((value) => `\`${value}\``).join(", ");
+	const completions = (
+		title: string,
+		required: "nativeRequired" | "desktopRequired",
+		completion: "nativeTransport" | "desktopApp",
+	): string[] => [
+		`| ${title} | Required | Completion | Actual runner |`,
+		"| --- | --- | --- | --- |",
+		...(["full", "windows", "macos"] as const).map((name) => {
+			const job = receipt.jobResults[name];
+			const absentRunner = job.result === "skipped" ? "not run" : "not reported";
+			const runner =
+				job.source === null ? absentRunner : `${job.source.platform}/${job.source.architecture}`;
+			const absentCompletion =
+				job[required] && job.result !== "skipped" ? "not reported" : "not executed";
+			return `| ${name} | ${job[required] ? "yes" : "no"} | ${job[completion] ?? absentCompletion} | ${runner} |`;
+		}),
+		"",
+	];
 	return [
 		`### CI verification: ${receipt.passed ? "passed" : "failed"} (${receipt.coverage})`,
 		"",
@@ -407,18 +451,8 @@ export function renderSummary(receipt: Receipt): string {
 				`| ${name} | ${receipt.jobResults[name].result} | ${receipt.jobResults[name].required ? "yes" : "no"} |`,
 		),
 		"",
-		"| Native transport | Required | Completion | Actual runner |",
-		"| --- | --- | --- | --- |",
-		...["full", "windows", "macos"].map((name) => {
-			const job = receipt.jobResults[name as JobName];
-			const absentRunner = job.result === "skipped" ? "not run" : "not reported";
-			const runner =
-				job.source === null ? absentRunner : `${job.source.platform}/${job.source.architecture}`;
-			const absentCompletion =
-				job.nativeRequired && job.result !== "skipped" ? "not reported" : "not executed";
-			return `| ${name} | ${job.nativeRequired ? "yes" : "no"} | ${job.nativeTransport ?? absentCompletion} | ${runner} |`;
-		}),
-		"",
+		...completions("Native transport", "nativeRequired", "nativeTransport"),
+		...completions("Desktop app", "desktopRequired", "desktopApp"),
 		...(selection === null
 			? ["Selection unavailable: changes job did not succeed."]
 			: [

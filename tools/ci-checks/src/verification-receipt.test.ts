@@ -115,6 +115,14 @@ const completeSelectedGroups = (jobs: Needs): void => {
 	jobs.heavy = heavy.length
 		? { ...job(), outputs: { ...job().outputs, completed: JSON.stringify(heavy) } }
 		: { result: "skipped", outputs: {} };
+	if (String(jobs.changes.outputs.areas).includes('"rust:crates"')) {
+		jobs.macos = {
+			result: "success",
+			outputs: { source: JSON.stringify(source({ platform: "darwin", architecture: "arm64" })) },
+		};
+		for (const name of ["full", "windows", "macos"] as const)
+			jobs[name].outputs["desktop-app"] = "success";
+	}
 };
 const changeSource = (jobs: Needs, name: JobName, extra: Record<string, unknown>): void => {
 	jobs[name].outputs.source = JSON.stringify({
@@ -828,15 +836,7 @@ describe("selected three-platform native transport receipts", () => {
 			"ordinary-heavy": "./packages/protocol",
 		});
 		completeSelectedGroups(jobs);
-		jobs.full.outputs["native-transport"] = "passed";
-		jobs.windows.outputs["native-transport"] = "passed";
-		jobs.macos = {
-			result: "success",
-			outputs: {
-				source: JSON.stringify(source({ platform: "darwin", architecture: "arm64" })),
-				"native-transport": "passed",
-			},
-		};
+		for (const name of nativeNames) jobs[name].outputs["native-transport"] = "passed";
 		return jobs;
 	};
 	it("requires actual Linux, Windows and Apple-silicon completion with unchanged source bindings", () => {
@@ -1070,6 +1070,106 @@ describe("verification receipts without each part of the required-job rule", () 
 			]);
 		},
 	);
+});
+
+describe("selected desktop app receipts", () => {
+	const legs = ["full", "windows", "macos"] as const;
+	const desktopNeeds = (): Needs => {
+		const jobs = needs();
+		Object.assign(jobs.changes.outputs, { areas: '["ts","rust:crates"]', rust: "crates" });
+		completeSelectedGroups(jobs);
+		return jobs;
+	};
+	const missing = (name: string): string => `${name}: missing desktop app completion`;
+
+	it("requires the app's checks on Linux, Windows and Apple silicon", () => {
+		const receipt = buildReceipt(input({}, desktopNeeds()));
+		expect(receipt.problems).toEqual([]);
+		expect(receipt.passed).toBe(true);
+		expect(receipt.coverage).toBe("desktop-three-platforms");
+		for (const name of jobNames) {
+			const leg = (legs as readonly string[]).includes(name);
+			expect(receipt.jobResults[name]).toMatchObject({
+				nativeRequired: false,
+				desktopRequired: leg,
+				desktopApp: leg ? "success" : null,
+			});
+			if (leg) expect(receipt.jobResults[name].required).toBe(true);
+		}
+		const summary = renderSummary(receipt);
+		expect(summary).toContain("| Desktop app | Required | Completion | Actual runner |");
+		expect(summary).toContain("| macos | yes | success | darwin/arm64 |");
+	});
+
+	it.each(legs)("refuses a skipped, failed or cancelled %s job", (name) => {
+		for (const result of ["skipped", "failure", "cancelled"]) {
+			const jobs = desktopNeeds();
+			jobs[name] = { result, outputs: {} };
+			const receipt = buildReceipt(input({}, jobs));
+			expect(receipt.passed).toBe(false);
+			expect(receipt.problems).toContain(`${name}: ${result}`);
+			expect(receipt.problems).toContain(missing(name));
+		}
+	});
+
+	it.each(legs)("refuses a successful %s job whose own step didn't succeed", (name) => {
+		for (const outcome of ["skipped", "failure", "cancelled", "", undefined]) {
+			const jobs = desktopNeeds();
+			jobs[name].outputs["desktop-app"] = outcome;
+			jobs["windows-tests"].outputs["desktop-app"] = "success";
+			const receipt = buildReceipt(input({}, jobs));
+			expect(receipt.jobResults[name].result).toBe("success");
+			expect(receipt.problems).toEqual([missing(name)]);
+			expect(receipt.passed).toBe(false);
+			expect(renderSummary(receipt)).toContain(`| ${name} | yes | ${outcome || "not reported"} |`);
+		}
+	});
+
+	it.each(["passed", "true", "success\n", 1, null])("refuses an invented outcome %j", (value) => {
+		const jobs = desktopNeeds();
+		jobs.macos.outputs["desktop-app"] = value;
+		expect(() => buildReceipt(input({}, jobs))).toThrow(UsageError);
+	});
+
+	it("expects a skipped step, and no other, when the app isn't selected", () => {
+		const jobs = needs();
+		jobs.windows.outputs["desktop-app"] = "skipped";
+		expect(buildReceipt(input({}, jobs))).toMatchObject({
+			passed: true,
+			coverage: "linux-and-windows",
+		});
+		jobs.windows.outputs["desktop-app"] = "success";
+		expect(buildReceipt(input({}, jobs)).problems).toEqual([
+			"windows: unexpected desktop app completion",
+		]);
+	});
+
+	it("requires the Windows and macOS jobs, not the Windows unit tests, on an item dispatch", () => {
+		const extra = { event: "workflow_dispatch", ref: "refs/heads/m4", baseSha: null };
+		const dispatched = desktopNeeds();
+		skip(dispatched, "windows-tests");
+		skip(dispatched, "windows-hub-tests");
+		expect(buildReceipt(input(extra, dispatched)).problems).toEqual([]);
+		for (const name of ["windows", "macos"] as const) {
+			const jobs = structuredClone(dispatched);
+			skip(jobs, name);
+			expect(buildReceipt(input(extra, jobs)).problems).toEqual([
+				missing(name),
+				`${name}: skipped`,
+			]);
+		}
+	});
+
+	it.each(["docs", "draft"] as const)("claims nothing about the app for a %s run", (scope) => {
+		const jobs = desktopNeeds();
+		jobs.changes.outputs["docs-only"] = String(scope === "docs");
+		for (const name of [...legs, "windows-tests", "windows-hub-tests"] as const) skip(jobs, name);
+		const receipt = buildReceipt(input({ draft: scope === "draft" }, jobs));
+		expect(receipt.passed).toBe(true);
+		expect(receipt.coverage).toBe(scope);
+		for (const name of legs)
+			expect(receipt.jobResults[name]).toMatchObject({ desktopRequired: false, desktopApp: null });
+	});
 });
 
 describe("verification receipt selection metadata", () => {

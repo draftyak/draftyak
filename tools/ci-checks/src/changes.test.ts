@@ -1625,6 +1625,36 @@ describe("files that decide the dependency check", () => {
 	});
 });
 
+describe("pages the desktop app embeds", () => {
+	const select = (file: string) => classify([file], m1Root, () => m1Manifests);
+
+	it.each([
+		"apps/app/package.json",
+		"apps/app/quit/index.html",
+		"apps/web/desktop/index.html",
+		"apps/web/package.json",
+		"apps/web/src/desktop/main.tsx",
+		"apps/web/turbo.json",
+		"apps/web/vite.desktop.config.ts",
+	])("run the app's checks for %s", (file) => {
+		const areas = select(file);
+		expect(areaNames(areas)).toEqual(["ts", "rust:crates"]);
+		expect(untestedRust(areas)).toEqual([]);
+	});
+
+	it("leave the browser's pages and the docs alone", () => {
+		for (const file of [
+			"apps/application/src/a.ts",
+			"apps/web/src/app/router.tsx",
+			"apps/web/src/desktop-scheduling/send-times.ts",
+			"apps/web/test/desktop/desktop-build.test.ts",
+			"apps/web/vite.config.ts",
+		])
+			expect(areaNames(select(file))).toEqual(["ts"]);
+		expect(areaNames(select("apps/app/README.md"))).toEqual(["docs-only"]);
+	});
+});
+
 describe("heavy selection for full", () => {
 	const select = (files: string[]) => classify(files, m1Root, () => m1Manifests);
 

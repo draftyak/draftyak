@@ -18,7 +18,7 @@ fn named(name: &str) -> ProfileChoice {
 }
 
 fn compiled_context(choice: &ProfileChoice) -> Context<MockRuntime> {
-    let mut context = tauri::generate_context!();
+    let mut context = tauri::generate_context!(test = true);
     configure_context(&mut context, choice).expect("DYTEST compiled context refused");
     context
 }

@@ -47,6 +47,10 @@ const dependencyCheckFiles = new Set([
 	"tools/verify/steps/rust.ts",
 	"tools/ci-checks/src/changes.ts",
 ]);
+// The desktop app embeds pages from outside its crate: those in apps/app, and the one apps/web
+// builds for it. Its package.json and turbo.json decide whether that page is built and restored.
+const appPages =
+	/^apps\/(?:app\/(?!src-tauri\/)|web\/(?:src\/)?desktop\/|web\/(?:package|turbo)\.json$|web\/vite\.desktop\.config\.ts$)/;
 // Every heavy suite depends on these; so does pnpm-lock.yaml when no package.json changed.
 const globalFiles = new Set([
 	".node-version",
@@ -692,7 +696,7 @@ export function classify(
 			alone.add(requiredTransportTests(root));
 			rust.add("crates");
 		}
-		if (dependencyCheckFiles.has(file)) addWorkspace("crates/Cargo.toml");
+		if (dependencyCheckFiles.has(file) || appPages.test(file)) addWorkspace("crates/Cargo.toml");
 		shared ||= sharedSpikeFile(file);
 		if (file.startsWith(".github/")) workflows = true;
 		else if (toolchainFiles.has(file)) {

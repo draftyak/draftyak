@@ -9,7 +9,7 @@ use tauri::{
 };
 
 fn app() -> App<MockRuntime> {
-    let mut context: Context<MockRuntime> = tauri::generate_context!();
+    let mut context: Context<MockRuntime> = tauri::generate_context!(test = true);
     context.config_mut().identifier = "com.draftyak.tests.shell".into();
     let isolation = window_security::prepare_context(&mut context).unwrap();
     shell::configure(mock_builder(), isolation)

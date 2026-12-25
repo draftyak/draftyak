@@ -15,6 +15,7 @@ const hub =
 const nonDocs = "needs.changes.outputs.docs-only != 'true'";
 const ready = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
 const native = "needs.changes.outputs.native-transport == 'true'";
+const crates = "contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')";
 const selected = `${nonDocs} && ${ready} && ${hub}`;
 const run = (...files: readonly string[]) =>
 	[
@@ -103,10 +104,15 @@ describe("selected Hub store process-crash coverage", () => {
 
 	it("admits selected Hub work without weakening draft or documentation conditions", () => {
 		expect(definition("windows").if).toBe(
+			`${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${native} || ${crates} || ${hub})))`,
+		);
+		expect(definition("macos").if).toBe(
+			`${nonDocs} && ${ready} && (${native} || ${crates} || ${hub})`,
+		);
+		// The reserved suites hold nothing of the app's.
+		expect(definition("reserved-windows").if).toBe(
 			`${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${native} || ${hub})))`,
 		);
-		expect(definition("macos").if).toBe(`${nonDocs} && ${ready} && (${native} || ${hub})`);
-		expect(definition("reserved-windows").if).toBe(definition("windows").if);
 	});
 
 	it.each([
@@ -153,16 +159,17 @@ describe("selected Hub store process-crash coverage", () => {
 
 	it("keeps Mac native work conditional when only the Hub suite is selected", () => {
 		const all = steps("macos");
-		for (const predicate of [
-			(step: Record<string, Yaml>) =>
-				step.run === "node tools/ci-checks/src/native-transport.ts platform",
-			(step: Record<string, Yaml>) => String(step.uses).startsWith("dtolnay/rust-toolchain@"),
-			(step: Record<string, Yaml>) => String(step.uses).startsWith("Swatinem/rust-cache@"),
-			(step: Record<string, Yaml>) => step.id === "native",
-		]) {
+		const conditions: readonly [string, (step: Record<string, Yaml>) => boolean][] = [
+			[native, (step) => step.run === "node tools/ci-checks/src/native-transport.ts platform"],
+			[`${native} || ${crates}`, (step) => String(step.uses).startsWith("dtolnay/rust-toolchain@")],
+			[`${native} || ${crates}`, (step) => String(step.uses).startsWith("Swatinem/rust-cache@")],
+			[crates, (step) => step.id === "desktop-app"],
+			[native, (step) => step.id === "native"],
+		];
+		for (const [condition, predicate] of conditions) {
 			const matching = all.filter(predicate);
 			expect(matching).toHaveLength(1);
-			expect(matching[0]?.if).toBe(native);
+			expect(matching[0]?.if).toBe(condition);
 		}
 	});
 

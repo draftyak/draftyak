@@ -12,7 +12,7 @@ use tauri::{
 };
 
 fn context() -> Context<MockRuntime> {
-    tauri::generate_context!()
+    tauri::generate_context!(test = true)
 }
 
 fn isolation() -> IsolationOrigin {

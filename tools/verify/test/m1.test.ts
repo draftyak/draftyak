@@ -116,7 +116,7 @@ const steps = await loadSteps(path.join(here, "steps"));
 const lock = path.join(tmp, "bench.lock");
 
 describe("verify:m1", () => {
-	it("lists rust in the default, m1 and rust profiles, and only rust in the rust profile", async () => {
+	it("lists rust in the default and m1 profiles, and only rust in the rust and desktop-app profiles", async () => {
 		const profiles = await loadProfiles(path.join(here, "profiles"));
 		const names = (profile: string): string[] =>
 			(profiles.find((each) => each.name === profile)?.select(steps) ?? []).map((s) => s.name);
@@ -125,6 +125,7 @@ describe("verify:m1", () => {
 			true,
 		]);
 		expect(names("rust")).toEqual(["rust"]);
+		expect(names("desktop-app")).toEqual(["rust"]);
 	});
 
 	it("checks prerequisites, waits for the bench lock, then the default steps, heavy tests and adr", () => {
@@ -325,14 +326,38 @@ describe("rust step", () => {
 		"crates/draftyak-protocol/Cargo.toml": "[package]\nname = 'draftyak-protocol'\n",
 	};
 	const withProfile = (ctx: StepContext, profile: string): StepContext => ({ ...ctx, profile });
+	// A test target in a member's folder, as cargo metadata lists it.
+	const target = (file: string, extra: object = {}) => ({
+		name: path.basename(file, ".rs"),
+		kind: ["test"],
+		src_path: file,
+		test: true,
+		...extra,
+	});
+	type Targets = Readonly<Record<string, readonly ReturnType<typeof target>[]>>;
 	// cargo metadata --no-deps for a workspace with these members, rooted at crates/ by default.
-	const metadata = (root: string, members: readonly string[], at = "crates"): string =>
+	const metadata = (
+		root: string,
+		members: readonly string[],
+		at = "crates",
+		targets: Targets = {},
+	): string =>
 		JSON.stringify({
 			workspace_root: path.join(root, at),
-			packages: members.map((dir) => ({ manifest_path: path.join(root, dir, "Cargo.toml") })),
+			packages: members.map((dir) => ({
+				manifest_path: path.join(root, dir, "Cargo.toml"),
+				targets: (targets[dir] ?? []).map((each) => ({
+					...each,
+					src_path: path.join(root, dir, each.src_path),
+				})),
+			})),
 		});
-	const answers = (root: string, members = ["crates/draftyak-protocol"]) => ({
-		"cargo metadata": metadata(root, members),
+	const answers = (
+		root: string,
+		members = ["crates/draftyak-protocol"],
+		targets: Targets = {},
+	) => ({
+		"cargo metadata": metadata(root, members, "crates", targets),
 		"cargo-deny": "cargo-deny 0.20.2",
 	});
 	const cargoCalls = (root: string): Call[] =>
@@ -387,6 +412,42 @@ describe("rust step", () => {
 		const reason = "no crates/Cargo.toml, the workspace root, for crates/a/Cargo.toml";
 		expect(outcomes).toEqual(outcomes.map(() => ({ status: "failed", reason })));
 		expect(calls).toEqual([]);
+	});
+
+	it("fails on a test file that cargo test would leave out", async () => {
+		const crate = "crates/draftyak-protocol";
+		const root = fakeRoot({
+			...workspace,
+			[`${crate}/tests/found.rs`]: "",
+			[`${crate}/tests/folder/main.rs`]: "",
+			[`${crate}/tests/support/mod.rs`]: "",
+			[`${crate}/tests/data.json`]: "",
+		});
+		const env = { PATH: fakeBin("bin-untested", ["cargo"]) };
+		const found = target("tests/found.rs");
+		const folder = target("tests/folder/main.rs", { name: "folder" });
+		const outcome = async (...targets: ReturnType<typeof target>[]) => {
+			const { ctx, calls } = context(root, env, answers(root, [crate], { [crate]: targets }));
+			const { result } = await quietly(() => rust.run(ctx));
+			return { result, calls: calls.length };
+		};
+		const passed = { result: { status: "passed" }, calls: 3 };
+		expect(await outcome(found, folder)).toEqual(passed);
+		const library = target("src/lib.rs", { name: "protocol", kind: ["lib"], test: false });
+		expect(await outcome(found, folder, library)).toEqual(passed);
+		const left = (...files: string[]) => ({
+			result: {
+				status: "failed",
+				reason: `no check runs these test files: ${files.map((file) => `${crate}/${file}`).join(", ")}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`,
+			},
+			calls: 0,
+		});
+		expect(await outcome(found)).toEqual(left("tests/folder/main.rs"));
+		expect(await outcome({ ...found, test: false }, folder)).toEqual(left("tests/found.rs"));
+		const gated = { ...found, "required-features": ["slow"] };
+		expect(await outcome(gated, folder)).toEqual(left("tests/found.rs"));
+		const elsewhere = target("checks/other.rs", { test: false });
+		expect(await outcome(found, folder, elsewhere)).toEqual(left("checks/other.rs"));
 	});
 
 	it("fails on a Cargo.toml under crates/ that isn't a member, or a root above crates/", async () => {
@@ -521,6 +582,14 @@ describe("rust step", () => {
 			`cargo test ${app} desktop-tests --lib --test shell_acl --test window_security`,
 			`cargo build ${app} desktop --bin draftyak-desktop`,
 		];
+		const native = [
+			"cargo fetch --locked",
+			"cargo test --workspace --exclude draftyak-protocol --locked --offline",
+			...shell.filter((command) => !command.startsWith("cargo clippy ")),
+		];
+		const listed = ["shell_acl", "window_security"].map((name) =>
+			target(`tests/${name}.rs`, { "required-features": ["desktop-tests"] }),
+		);
 		let fixtures = 0;
 		// Runs the step and lists its commands; the one named by `failing` exits with 9.
 		async function checked(
@@ -529,13 +598,20 @@ describe("rust step", () => {
 				readonly env?: NodeJS.ProcessEnv;
 				readonly members?: readonly string[];
 				readonly failing?: string;
+				readonly targets?: readonly ReturnType<typeof target>[];
+				readonly files?: Record<string, string>;
 			} = {},
 		) {
-			const root = fakeRoot({ ...workspace, [manifest]: "[package]\nname = 'draftyak-desktop'\n" });
+			const root = fakeRoot({
+				...workspace,
+				[manifest]: "[package]\nname = 'draftyak-desktop'\n",
+				...options.files,
+			});
 			const bin = fakeBin(`bin-app-${++fixtures}`, ["cargo", "cargo-deny"]);
 			const env = { PATH: bin, ...options.env };
 			const members = options.members ?? ["crates/draftyak-protocol", "apps/app/src-tauri"];
-			const { ctx } = context(root, env, answers(root, [...members]));
+			const targets = { "apps/app/src-tauri": options.targets ?? listed };
+			const { ctx } = context(root, env, answers(root, [...members], targets));
 			const commands: string[] = [];
 			const passed: NodeJS.ProcessEnv[] = [];
 			const record =
@@ -550,7 +626,9 @@ describe("rust step", () => {
 					commands.push(shown);
 					if (tool === "node") passed.push({ ...env, ...given?.env });
 					expect(given?.cwd ?? root).toBe(
-						/ --workspace | --all --check$/.test(shown) ? path.join(root, "crates") : root,
+						/ --workspace | --all --check$|^cargo fetch /.test(shown)
+							? path.join(root, "crates")
+							: root,
 					);
 					return shown === options.failing ? 9 : 0;
 				};
@@ -586,6 +664,54 @@ describe("rust step", () => {
 			});
 			expect(commands.at(-1)).toBe(failing);
 		});
+
+		it("runs the crates' tests and the app on macOS and Windows as Linux does, without its lints", async () => {
+			const { result, commands } = await checked({ profile: "desktop-app" });
+			expect(result).toEqual({ status: "passed" });
+			expect(commands).toEqual(native);
+		});
+
+		it.each(native)("stops the desktop-app profile when %s fails", async (failing) => {
+			const { result, commands } = await checked({ profile: "desktop-app", failing });
+			expect(result).toMatchObject({ status: "failed" });
+			expect(commands.at(-1)).toBe(failing);
+		});
+
+		it("never passes the desktop-app profile without the app, the workspace or cargo", async () => {
+			const run = async (files: Record<string, string>) =>
+				rust.run(withProfile(context(fakeRoot(files), {}).ctx, "desktop-app"));
+			for (const files of [{}, workspace]) {
+				expect(await run(files)).toEqual({ status: "failed", reason: `no ${manifest}` });
+			}
+			expect(await run({ [manifest]: "[package]\n" })).toEqual({
+				status: "failed",
+				reason: `no crates/Cargo.toml, the workspace root, for ${manifest}`,
+			});
+			expect(await run({ ...workspace, [manifest]: "[package]\n" })).toEqual({
+				status: "failed",
+				reason: expect.stringContaining("cargo not found on PATH"),
+			});
+		});
+
+		it.each(["default", "m1", "rust", "desktop-app"])(
+			"fails in the %s profile on a test file of the app that no run lists",
+			async (profile) => {
+				const reason = (file: string): string =>
+					`no check runs these test files: apps/app/src-tauri/tests/${file}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`;
+				const known = await checked({
+					profile,
+					targets: [...listed, target("tests/unlisted.rs", { "required-features": ["desktop"] })],
+				});
+				expect(known.result).toEqual({ status: "failed", reason: reason("unlisted.rs") });
+				expect(known.commands).toEqual([]);
+				const unknown = await checked({
+					profile,
+					files: { "apps/app/src-tauri/tests/unnamed.rs": "" },
+				});
+				expect(unknown.result).toEqual({ status: "failed", reason: reason("unnamed.rs") });
+				expect(unknown.commands).toEqual([]);
+			},
+		);
 
 		it("gives the dependency check the selected tools and nothing else it inherited", async () => {
 			const home = path.join(tmp, "cargo-home");
