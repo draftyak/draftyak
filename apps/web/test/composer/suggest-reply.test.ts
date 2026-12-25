@@ -294,11 +294,13 @@ describe("how a run can end", () => {
 		expect(h.openCalls()).toEqual([]);
 	});
 
-	it("reads the reply again when a change of it ended the run", async () => {
+	it("reads the reply again when a change of what the run began with ended it", async () => {
 		const h = await shown();
 		await started(h);
 		await looked(h, failed("DRAFT_CHANGED"));
-		expect(problem()).toContain("The reply changed while the suggestion was being written");
+		expect(problem()).toBe(
+			"The reply, its conversation or its account changed while the suggestion was being written, so the suggestion was dropped. No other AI provider was tried.",
+		);
 		await answered(h, { current: current(3, "Their text") });
 		expect(body().value).toBe("Their text");
 	});
@@ -394,7 +396,11 @@ describe("stopping a run", () => {
 
 describe("when nothing is started", () => {
 	it.each([
-		["busy", null, "Your hub is already writing a suggestion for this reply."],
+		[
+			"busy",
+			null,
+			"Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
+		],
 		["incomplete", null, "Your hub doesn't have this whole conversation"],
 		["refused", "NOT_CHOSEN", "no AI provider was chosen for this account"],
 		["refused", "NOT_ALLOWED", "this account wasn't allowed to use its AI provider"],

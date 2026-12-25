@@ -182,7 +182,9 @@ export function scriptedMail(): ScriptedMail {
 			const { draftId, expectedRev } = (await request.json()) as ApiDraftAsk;
 			const draft = replies.get(Number(draftId) - 400)?.draft;
 			if (draft === undefined) return undefined;
-			if (run?.state === "RUNNING") return { outcome: "busy", refusal: null, run };
+			// A run for another reply holds this one up too, but the hub names only one for this reply.
+			if (run?.state === "RUNNING")
+				return { outcome: "busy", refusal: null, run: run.draftId === draft.id ? run : null };
 			if (draft.rev !== expectedRev) return { outcome: "conflict", refusal: null, run: null };
 			run = startedRun(run === undefined ? 901 : Number(run.id) + 1, draft);
 			return { outcome: "started", refusal: null, run };

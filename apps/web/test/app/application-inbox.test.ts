@@ -557,6 +557,26 @@ describe("a suggested reply", () => {
 		expect(field().value).toBe("A suggested reply");
 		expect(asks()).toEqual([`POST ${RUNS}`]);
 	});
+
+	it("isn't started while the hub writes one for another reply, and the page says so", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		await press(/^Subject 12Email/, "Conversations");
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([
+			expect.stringContaining("so nothing was started for this reply. Ask again"),
+		]);
+		expect(screen.queryByRole("button", { name: "Stop the suggestion" })).toBeNull();
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("Reply 12");
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+		expect(hub.saves).toMatchObject([11, 12, 12].map((value) => ({ draftId: id(400 + value) })));
+	});
 });
 
 describe("leaving a reply with text that isn't saved", () => {

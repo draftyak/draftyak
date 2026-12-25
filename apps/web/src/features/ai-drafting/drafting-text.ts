@@ -27,7 +27,7 @@ const DRAFT_FAILURES = {
 	UNAVAILABLE: "The AI provider couldn't be reached or had a problem.",
 	ROUTE_REFUSED: "This account's messages weren't allowed to go to the AI provider.",
 	DRAFT_CHANGED:
-		"The reply changed while the suggestion was being written, so the suggestion was dropped.",
+		"The reply, its conversation or its account changed while the suggestion was being written, so the suggestion was dropped.",
 	INVALID_OUTPUT: "The AI provider's answer couldn't be used as a reply.",
 	REFUSED: "The AI provider refused to write this reply.",
 	TRUNCATED: "The AI provider stopped before the reply was complete.",
@@ -43,7 +43,8 @@ const ASK_REFUSALS = {
 	conflict:
 		"The reply has a newer revision, so nothing was started. Look at it before you ask again.",
 	locked: "An approved send holds this reply, so nothing was started.",
-	busy: "Your hub is already writing a suggestion for this reply. Ask again in a moment.",
+	// The hub does one job at a time for an account. A run for this very reply comes with the answer.
+	busy: "Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
 	incomplete: "Your hub doesn't have this whole conversation, so it can't suggest a reply to it.",
 	// The owner can change these on another page or device, so they're told as past.
 	NOT_CHOSEN: "When you asked, no AI provider was chosen for this account.",

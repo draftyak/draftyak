@@ -165,7 +165,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 			return;
 		}
 		put(draftId, { attempt: { status: "ended", run } });
-		// Either way the draft has a revision that may not be on the screen yet.
+		// Either way the draft can have a revision that isn't on the screen yet.
 		if (run.state === "SUCCEEDED" || run.reason === "DRAFT_CHANGED") reread(draftId);
 	}
 
