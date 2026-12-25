@@ -1,7 +1,8 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CredentialRefresh, CredentialValue } from "../../src/credentials/vault.ts";
-import type { JobKind } from "../../src/jobs/queue.ts";
+import type { Job, JobInput, JobKind } from "../../src/jobs/queue.ts";
+import type { JobAnswer, JobHandlers, JobReference } from "../../src/jobs/runner.ts";
 import type {
 	ChannelService,
 	ChannelServiceParts,
@@ -121,11 +122,38 @@ async function harness() {
 	const all = <T>(sql: string): readonly T[] => hub.session.store.read((db) => db.all<T>(sql));
 	const count = (from: string): number =>
 		all<{ n: number }>(`SELECT count(*) AS n FROM main.${from}`)[0]?.n ?? -1;
-	const add = (kind: JobKind): void => {
+	const add = (kind: JobKind, more: Partial<JobInput> = {}): string => {
 		const { database, jobs } = nativeMailServices(hub.session);
 		const { accountId } = account;
-		const job = { id: newId(), accountId, ownerId: hub.ownerId, kind, refId: newId() };
-		database.write((scope) => jobs.enqueue(scope, job));
+		const job = { id: newId(), accountId, ownerId: hub.ownerId, kind, refId: newId(), ...more };
+		return database.write((scope) => jobs.enqueue(scope, job)).id;
+	};
+	const job = (id: string): Job => {
+		const { database, jobs } = nativeMailServices(hub.session);
+		return database.write((scope) => jobs.get(scope, id)) ?? expect.unreachable();
+	};
+	const retire = (accountId: string): void => {
+		const { database, accounts } = nativeMailServices(hub.session);
+		database.write((scope) => {
+			const { account, generation } =
+				accounts.get(scope, hub.ownerId, accountId) ?? expect.unreachable();
+			accounts.replace(scope, { ...account, status: "disconnecting" }, generation);
+			accounts.retire(scope, hub.ownerId, accountId, generation + 1);
+		});
+	};
+	/** Handlers that note who got which job, and end it. One that claims for itself cancels it. */
+	const noting = (lease: "runner" | "handler") => {
+		const got: [who: string, jobId: string][] = [];
+		const by = (who: string) => {
+			const run = ({ id }: JobReference): JobAnswer => {
+				got.push([who, id]);
+				const { database, jobs } = nativeMailServices(hub.session);
+				if (lease === "handler") database.write((scope) => jobs.cancel(scope, id));
+				return "done";
+			};
+			return { lease, run } as NonNullable<JobHandlers[JobKind]>;
+		};
+		return { got, by };
 	};
 	const pause = (paused: boolean): void => {
 		hub.session.store.write((db) =>
@@ -165,6 +193,9 @@ async function harness() {
 		until,
 		launch,
 		add,
+		job,
+		retire,
+		noting,
 		pause,
 		count,
 		mails: () =>
@@ -314,7 +345,7 @@ describe("the hub's one job runner", () => {
 
 	const run = vi.fn();
 	it.each<[string, object]>([
-		["a second handler for one kind of job", { sync: { lease: "handler", run } }],
+		["a handler that has its jobs claimed in another way", { sync: { lease: "runner", run } }],
 		["a handler that the runner can't use", { draft: { lease: "later", run } }],
 		["a kind of job that doesn't exist", { DYTEST: { lease: "handler", run } }],
 	])("refuses %s, and only the service that brings it", async (_, jobs) => {
@@ -341,6 +372,231 @@ describe("the hub's one job runner", () => {
 		expect(closed).toBe(false);
 		ended.resolve();
 		await closing;
+	});
+});
+
+describe("a kind of job with several handlers", () => {
+	const LEASES = ["runner", "handler"] as const;
+
+	it.each(LEASES)("goes to the one of the account's channel (lease: %s)", async (lease) => {
+		const h = await harness();
+		const { got, by } = h.noting(lease);
+		const { start } = await h.launch();
+		const { accountId } = h.hub.workspace();
+		const [mail, chat] = [h.add("sync"), h.add("sync", { accountId })];
+		start({
+			channels: {
+				email: fakeService({ jobs: { sync: by("email") } }).create,
+				chat: fakeService({ jobs: { sync: by("chat") } }).create,
+			},
+		});
+		await h.idle();
+		expect(got).toEqual([
+			["email", mail],
+			["chat", chat],
+		]);
+		const state = lease === "runner" ? "SUCCEEDED" : "CANCELLED";
+		expect([h.job(mail).state, h.job(chat).state]).toEqual([state, state]);
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("goes to the hub's own where the channel has none", async () => {
+		const h = await harness();
+		const { got, by } = h.noting("runner");
+		const { start } = await h.launch();
+		const { accountId } = h.hub.workspace();
+		const [mail, chat] = [h.add("retention"), h.add("retention", { accountId })];
+		start({
+			jobs: () => ({ retention: by("hub") }),
+			channels: {
+				email: fakeService({ jobs: { retention: by("email") } }).create,
+				chat: fakeService().create,
+			},
+		});
+		await h.idle();
+		expect(got).toEqual([
+			["email", mail],
+			["hub", chat],
+		]);
+		expect(h.troubles).toEqual([]);
+	});
+
+	it.each([
+		["the hub's own", ["hub", "email", "chat"]],
+		["the mail channel's", ["email", "chat"]],
+		["the chat's", ["chat"]],
+	])("goes to %s when the account is gone or somebody else's", async (_, [first, ...others]) => {
+		const h = await harness();
+		const { got, by } = h.noting("runner");
+		const { start } = await h.launch();
+		const { accountId } = h.hub.workspace();
+		const gone = h.hub.workspace();
+		h.retire(gone.accountId);
+		const jobs = [
+			h.add("sync", { accountId: gone.accountId }),
+			h.add("sync", { accountId: newId() }),
+			h.add("sync", { accountId, ownerId: newId() }),
+		];
+		const handlers = (who: string): JobHandlers =>
+			[first, ...others].includes(who) ? { sync: by(who) } : {};
+		start({
+			jobs: () => handlers("hub"),
+			channels: {
+				email: fakeService({ jobs: handlers("email") }).create,
+				chat: fakeService({ jobs: handlers("chat") }).create,
+			},
+		});
+		await h.idle();
+		expect(got).toEqual(jobs.map((job) => [first, job]));
+		expect(h.troubles).toEqual([]);
+	});
+
+	it("lets the mail sync run beside the chat's, and clear away what a gone account left", async () => {
+		const h = await harness();
+		const email = fakePort();
+		email.pages.push(() => ({ changes: [h.mail(1)] }));
+		const { got, by } = h.noting("handler");
+		const { start } = await h.launch();
+		const [chat, gone] = [h.hub.workspace(), h.hub.workspace()];
+		h.retire(gone.accountId);
+		const own = h.add("sync", { accountId: chat.accountId });
+		const left = h.add("sync", { accountId: gone.accountId });
+		start({
+			channels: {
+				email: ({ syncMail }) => syncMail(email.port),
+				chat: fakeService({ jobs: { sync: by("chat") } }).create,
+			},
+		});
+		await h.until(() => expect(h.mails()).toEqual(names(1)));
+		expect(got).toEqual([["chat", own]]);
+		expect(h.job(left).state).toBe("CANCELLED");
+		expect(h.troubles).toEqual([]);
+	});
+
+	it.each(LEASES)("never goes to the other channel's (lease: %s)", async (lease) => {
+		const h = await harness();
+		const { got, by } = h.noting(lease);
+		const { session, start } = await h.launch();
+		const look = vi.spyOn(nativeMailServices(session).accounts, "getInTransaction");
+		const { accountId } = h.hub.workspace();
+		const [stray, first] = [h.add("sync", { accountId }), h.add("sync")];
+		start({
+			channels: {
+				email: fakeService({ jobs: { sync: by("email") } }).create,
+				chat: fakeService().create,
+			},
+		});
+		await h.idle();
+		expect(h.troubles).toEqual(["JOBS_HANDLER"]);
+		const later = h.add("sync");
+		await h.pass(5 * MINUTE);
+		expect(got).toEqual([
+			["email", first],
+			["email", later],
+		]);
+		// The runner asked again each time. Only a claim of its own uses up the job's attempts.
+		const asked = look.mock.calls.filter(([, , id]) => id === accountId).length;
+		const { state, attempts } = h.job(stray);
+		if (lease === "runner") expect([asked, state, attempts]).toEqual([5, "FAILED", 5]);
+		else expect([asked > 5, state, attempts]).toEqual([true, "PENDING", 0]);
+	});
+
+	it("goes to nobody while the account can't be read, unless only the hub does it", async () => {
+		const h = await harness();
+		const { got, by } = h.noting("runner");
+		const { session, start } = await h.launch();
+		const [sync, draft] = [h.add("sync"), h.add("draft")];
+		const damage = (from: string, to: string): void => {
+			session.store.write((db) =>
+				db.run("UPDATE main.accounts SET account_json=replace(account_json,?,?)", [from, to]),
+			);
+		};
+		damage('"channel":"email"', '"channel":"fax"');
+		start({
+			jobs: () => ({ sync: by("hub"), draft: by("hub") }),
+			channels: {
+				email: fakeService({ jobs: { sync: by("email") } }).create,
+				chat: fakeService({ jobs: { sync: by("chat") } }).create,
+			},
+		});
+		await h.idle();
+		expect(got).toEqual([["hub", draft]]);
+		expect(h.troubles).toEqual(["JOBS_HANDLER"]);
+		damage('"channel":"fax"', '"channel":"email"');
+		await h.pass(15_000);
+		expect(got).toEqual([
+			["hub", draft],
+			["email", sync],
+		]);
+	});
+
+	it("keeps the handlers as they were brought, their answers, faults and signals", async () => {
+		const h = await harness();
+		const signals: AbortSignal[] = [];
+		const answers: ((signal: AbortSignal) => JobAnswer | Promise<JobAnswer>)[] = [
+			() => ({ retryInMs: 7_000 }),
+			() => {
+				throw new Error(CANARY);
+			},
+			() => Promise.reject(new Error(CANARY)),
+			(signal) => {
+				signals.push(signal);
+				return new Promise((resolve) => {
+					signal.addEventListener("abort", () => resolve({ retryInMs: 0 }));
+				});
+			},
+		];
+		const run = vi.fn(
+			(_job: Job, signal: AbortSignal) => answers.shift()?.(signal) ?? expect.unreachable(),
+		);
+		const other = vi.fn(() => "done" as const);
+		const sync = { lease: "runner" as const, run };
+		const { start } = await h.launch();
+		const services = start({
+			channels: { email: fakeService({ jobs: { sync } }).create },
+		});
+		Object.assign(sync, { lease: "handler", run: other });
+		const id = h.add("sync");
+		services.wake();
+		await h.idle();
+		expect(run.mock.calls[0]?.[0]).toEqual({
+			...h.job(id),
+			state: "RUNNING",
+			nextAt: h.clock.wall,
+			leaseUntil: h.clock.wall + 30_000,
+		});
+		for (const [attempts, wait] of [7_000, 30_000, 60_000].entries()) {
+			expect(h.job(id)).toMatchObject({
+				state: "PENDING",
+				attempts: attempts + 1,
+				nextAt: h.clock.wall + wait,
+			});
+			expect(h.troubles).toEqual(attempts === 0 ? [] : ["JOBS_HANDLER"]);
+			await h.pass(wait);
+		}
+		expect(signals.map(({ aborted }) => aborted)).toEqual([false]);
+		await services.close();
+		expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+		// Cut off by the stop, so it is as before.
+		expect(h.job(id)).toMatchObject({ state: "PENDING", attempts: 3 });
+		expect(run).toHaveBeenCalledTimes(4);
+		expect(other).not.toHaveBeenCalled();
+	});
+
+	it("keeps nothing of a refused service, not even a kind that nobody else does", async () => {
+		const h = await harness();
+		const { got, by } = h.noting("runner");
+		const claiming = h.noting("handler");
+		const { start } = await h.launch();
+		const { accountId } = h.hub.workspace();
+		const [draft, retention] = [h.add("draft", { accountId }), h.add("retention", { accountId })];
+		const chat = fakeService({ jobs: { draft: by("chat"), retention: claiming.by("chat") } });
+		start({ jobs: () => ({ retention: by("hub") }), channels: { chat: chat.create } });
+		await h.pass(MINUTE);
+		expect(got).toEqual([["hub", retention]]);
+		expect(claiming.got).toEqual([]);
+		expect(h.job(draft)).toMatchObject({ state: "PENDING", attempts: 0 });
+		expect(h.troubles).toEqual(["CHANNEL_SERVICE_UNAVAILABLE", "JOBS_KIND"]);
 	});
 });
 
@@ -411,18 +667,20 @@ describe("a wake", () => {
 describe("trouble with one channel", () => {
 	it("leaves the other one alone when it can't be built", async () => {
 		const h = await harness();
-		const chat = fakePort();
-		chat.pages.push(() => ({ changes: [h.mail(1)] }));
+		const { got, by } = h.noting("runner");
 		const { start } = await h.launch();
+		const { accountId } = h.hub.workspace();
+		const job = h.add("sync", { accountId });
 		const services = start({
 			channels: {
 				email: () => {
 					throw new Error(CANARY);
 				},
-				chat: ({ syncMail }) => syncMail(chat.port),
+				chat: fakeService({ jobs: { sync: by("chat") } }).create,
 			},
 		});
-		await h.until(() => expect(h.mails()).toEqual(names(1)));
+		await h.idle();
+		expect(got).toEqual([["chat", job]]);
 		services.wake();
 		await h.pass(MINUTE);
 		expect(h.troubles).toEqual(["CHANNEL_SERVICE_UNAVAILABLE"]);
