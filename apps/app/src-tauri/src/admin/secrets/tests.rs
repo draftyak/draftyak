@@ -297,7 +297,7 @@ async fn closing_while_the_key_is_on_its_way_confirms_nothing() {
     let serial = desk.open(Box::new(panel));
     let press = || desk.press(serial, filled(&[(KEY, VALUE)], PIN), &Clock::system());
     let running = tokio::spawn(press().unwrap().run());
-    while hub.state().late.is_some() {
+    while hub.state().late.is_some() && !running.is_finished() {
         tokio::task::yield_now().await;
     }
     assert_eq!(press().err(), Some("PANEL_BUSY"));
