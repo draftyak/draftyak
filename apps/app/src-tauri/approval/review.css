@@ -184,6 +184,13 @@ main > ol,
 .field label {
 	font-weight: 600;
 }
+/* The engine's own button that shows what is hidden. */
+::-ms-reveal {
+	display: none;
+}
+.fault {
+	color: #7a3714;
+}
 input[type="password"],
 input[type="text"] {
 	width: 100%;

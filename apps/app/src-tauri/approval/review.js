@@ -5,6 +5,9 @@
 	const SOON_MS = 1000;
 	// A press that the app refuses outright gets no answer at all.
 	const UNANSWERED_MS = 10_000;
+	// Keys are copied from another window, so they stay while this one is left for that. Slack's
+	// second token first has to be made there, which takes some minutes.
+	const AWAY_MS = 300_000;
 	const main = document.querySelector("main");
 	// The number of the form on show: undefined at first, null after a failure.
 	let serial;
@@ -215,8 +218,32 @@
 		call("panel_close", { serial }).catch(refresh);
 	});
 
-	const forget = () => {
-		for (const { control, secret } of typed.values()) if (secret) control.value = "";
+	const forget = (matches = () => true) => {
+		for (const field of typed.values()) {
+			if (field.secret && matches(field)) field.control.value = "";
+		}
+	};
+	let left;
+	let leaving;
+	const expire = () => {
+		const some = [...typed.values()].some(({ control, secret }) => secret && control.value);
+		forget();
+		if (some) {
+			refused.replaceChildren(
+				problem("Nobody used this window for five minutes. The hidden fields were cleared."),
+			);
+		}
+	};
+	const leave = () => {
+		if (left !== undefined) return;
+		left = Date.now();
+		leaving = setTimeout(expire, AWAY_MS);
+	};
+	const comeBack = () => {
+		clearTimeout(leaving);
+		// A timer stands still while the computer sleeps.
+		if (left !== undefined && Date.now() - left >= AWAY_MS) expire();
+		left = undefined;
 	};
 	const arrange = () => {
 		const waits = pressing || busy;
@@ -255,6 +282,22 @@
 		control.setAttribute("autocorrect", "off");
 		return control;
 	};
+	// The field itself would drop line breaks and cut what is too long, without a word.
+	const pasted = (control, max) => {
+		const fault = withRole("alert", make("p", "fault"));
+		control.addEventListener("input", () => fault.replaceChildren());
+		control.addEventListener("paste", ({ clipboardData }) => {
+			const text = clipboardData?.getData("text/plain") ?? "";
+			const why = /\p{Cc}/u.test(text)
+				? "It has more than one line, or a character that can't be seen."
+				: text.length > max
+					? "It is too long."
+					: "";
+			control.value = why ? "" : text;
+			fault.replaceChildren(why ? `Nothing was pasted. ${why} Copy it again.` : "");
+		});
+		return fault;
+	};
 	const button = ({ action, enabled, label, style }) => {
 		const control = make("button", style, label);
 		control.type = "button";
@@ -284,19 +327,22 @@
 		},
 		secret: ({ digits, hint, label, max, name }) => {
 			const control = textControl("password", max);
+			for (const way of ["copy", "cut", "dragstart", "drop", "paste"]) {
+				control.addEventListener(way, (event) => event.preventDefault());
+			}
+			typed.set(name, { control, digits, secret: true });
+			const field = labelled(control, label, hint);
+			// A PIN is typed by the person in front of the window, not taken from another program.
 			if (digits) {
 				control.inputMode = "numeric";
 				control.addEventListener("input", () => {
 					const only = control.value.replace(/[^0-9]/g, "");
 					if (only !== control.value) control.value = only;
 				});
+			} else {
+				field.append(pasted(control, max));
 			}
-			// It is typed by the person in front of the window, not taken from another program.
-			for (const way of ["paste", "drop"]) {
-				control.addEventListener(way, (event) => event.preventDefault());
-			}
-			typed.set(name, { control, secret: true });
-			return [labelled(control, label, hint)];
+			return [field];
 		},
 		entry: ({ hint, label, max, name }) => {
 			const control = textControl("text", max);
@@ -347,6 +393,7 @@
 				if (control === document.activeElement) active = name;
 			}
 		}
+		forget();
 		form = next;
 		typed.clear();
 		ticks.clear();
@@ -418,6 +465,7 @@
 			if (serial !== null) {
 				serial = null;
 				form = undefined;
+				forget();
 				typed.clear();
 				ticks.clear();
 				buttons = [];
@@ -441,8 +489,15 @@
 		if (chief && !chief.control.disabled) press(chief.action);
 	});
 	document.addEventListener("visibilitychange", () => {
-		if (document.hidden) forget();
+		if (document.hidden) {
+			forget(({ digits }) => digits);
+			leave();
+		} else if (document.hasFocus()) {
+			comeBack();
+		}
 		refresh();
 	});
+	window.addEventListener("blur", leave);
+	window.addEventListener("focus", comeBack);
 	refresh();
 }

@@ -355,6 +355,22 @@ it.each([
 	expect(() => approvalHook(message)).toThrow("SHELL_IPC_FORBIDDEN");
 });
 
+it("takes a key at its own limit, and no other text of that length", () => {
+	const pressed = (typed: object) => call("panel_press", { ...PRESS, typed });
+	const longest = pressed({ key: "k".repeat(8192), pin: "123456" });
+	expect(approvalHook(longest)).toBe(longest);
+	for (const typed of [
+		{ key: "k".repeat(8193) },
+		{ key: ["k"] },
+		{ Key: "k".repeat(4097) },
+		{ "app-token": "k".repeat(4097) },
+	])
+		expect(() => approvalHook(pressed(typed))).toThrow("SHELL_IPC_FORBIDDEN");
+	expect(() => hook(longest)).toThrow("SHELL_IPC_FORBIDDEN");
+	const request = { operation: "status", id: null, before: null, key: "k" };
+	expect(() => hook(call("hub_request", request))).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
 it("takes the most that a form can hold", () => {
 	const message = call("panel_press", {
 		...PRESS,

@@ -452,6 +452,135 @@ it("takes pasted text for an entry only, and only digits for a PIN", async () =>
 	expect(await entered()).toEqual(["", "1234"]);
 });
 
+const KEY = "DYTEST-key-0123456789";
+/** The sample form with a hidden field for a copied key in place of its entry. */
+function keyForm(): State {
+	const key = { kind: "secret", name: "key", label: "Key", digits: false, max: KEY.length };
+	const blocks = states.form.review.form?.blocks ?? [];
+	return again(states.form, {
+		blocks: blocks.map((block) => (block.kind === "entry" ? key : block)),
+	});
+}
+const keyField = () => page.getByLabel("Key", { exact: true });
+const fieldFault = () => page.locator(".fault");
+const paste = (text: string) =>
+	keyField().evaluate((input, data) => {
+		const clipboardData = new DataTransfer();
+		clipboardData.setData("text/plain", data);
+		input.dispatchEvent(new ClipboardEvent("paste", { cancelable: true, clipboardData }));
+	}, text);
+
+it("takes a copied key whole or not at all, and never shows it", async () => {
+	await open(keyForm());
+	const attributes = ["type", "autocomplete", "autocapitalize", "autocorrect", "spellcheck"];
+	const own = await keyField().evaluate(
+		(input, names) => names.map((name) => input.getAttribute(name)),
+		attributes,
+	);
+	expect(own).toEqual(["password", "off", "none", "off", "false"]);
+
+	await paste("DYTEST-before");
+	await paste(KEY);
+	await browserExpect(keyField()).toHaveValue(KEY);
+	await browserExpect(fieldFault()).toHaveText("");
+	for (const [text, why] of [
+		[`${KEY.slice(1)}\n`, "It has more than one line, or a character that can't be seen."],
+		[
+			`DYTEST-\u0007${KEY.slice(8)}`,
+			"It has more than one line, or a character that can't be seen.",
+		],
+		[`${KEY}9`, "It is too long."],
+	] as const) {
+		await paste(KEY);
+		await paste(text);
+		await browserExpect(keyField()).toHaveValue("");
+		await browserExpect(
+			page.getByRole("alert").filter({ hasText: "Nothing was pasted" }),
+		).toHaveText(`Nothing was pasted. ${why} Copy it again.`);
+	}
+	await keyField().pressSequentially("D");
+	await browserExpect(fieldFault()).toHaveText("");
+
+	await paste(KEY);
+	const taken = await keyField().evaluate((input) =>
+		["copy", "cut", "dragstart", "drop"].filter((way) =>
+			input.dispatchEvent(new Event(way, { bubbles: true, cancelable: true })),
+		),
+	);
+	expect(taken).toEqual([]);
+	expect(`${await page.content()}${await text()}`).not.toContain(KEY.slice(7));
+});
+
+it("sends a copied key once and keeps nothing of it", async () => {
+	await open(keyForm());
+	await paste(KEY);
+	await page.getByRole("checkbox", { name: /^I have checked it/ }).check();
+	await page.getByLabel("PIN", { exact: true }).fill("123456");
+	await keyField().press("Enter");
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]?.body).toMatchObject({ typed: { key: KEY, pin: "123456" } });
+	await browserExpect(keyField()).toHaveValue("");
+	state = again(keyForm(), { problem: "The key has a space in it." });
+	asked[0]?.answer();
+	await browserExpect(page.getByText("The key has a space in it.")).toBeVisible();
+	await browserExpect(keyField()).toHaveValue("");
+	expect(asked).toHaveLength(1);
+});
+
+it("clears a copied key when its form gives way or can't be read any more", async () => {
+	for (const next of [states.chat, undefined]) {
+		await open(keyForm());
+		await paste(KEY);
+		const field = await keyField().elementHandle();
+		await update(next);
+		await browserExpect(keyField()).toHaveCount(0);
+		expect(await field?.evaluate((input) => (input as HTMLInputElement).value)).toBe("");
+	}
+});
+
+it("keeps a copied key for five minutes away from the window, and a PIN for none", async () => {
+	await page.clock.install();
+	await open(keyForm());
+	const pin = page.getByLabel("PIN", { exact: true });
+	const cleared = page.getByText("Nobody used this window for five minutes.");
+	const move = (type: "blur" | "focus") =>
+		page.evaluate((name) => window.dispatchEvent(new Event(name)), type);
+	const hide = () =>
+		page.evaluate(() => {
+			Object.defineProperty(document, "hidden", { configurable: true, value: true });
+			document.dispatchEvent(new Event("visibilitychange"));
+			Object.defineProperty(document, "hidden", { configurable: true, value: false });
+		});
+	await paste(KEY);
+	await pin.fill("123456");
+	await move("blur");
+	await page.clock.fastForward(200_000);
+	await browserExpect(pin).toHaveValue("123456");
+	await hide();
+	await browserExpect(pin).toHaveValue("");
+	await browserExpect(keyField()).toHaveValue(KEY);
+	await move("focus");
+	await page.clock.fastForward(200_000);
+	await browserExpect(keyField()).toHaveValue(KEY);
+
+	await hide();
+	await page.clock.fastForward(299_000);
+	await browserExpect(keyField()).toHaveValue(KEY);
+	await move("blur");
+	await page.clock.fastForward(1_000);
+	await browserExpect(keyField()).toHaveValue("");
+	await browserExpect(cleared).toBeVisible();
+	await move("focus");
+
+	// The computer slept, so no timer ran.
+	await paste(KEY);
+	await move("blur");
+	await page.clock.setSystemTime(Date.now() + 3_600_000);
+	await browserExpect(keyField()).toHaveValue(KEY);
+	await move("focus");
+	await browserExpect(keyField()).toHaveValue("");
+});
+
 it("switches the main button off when the clock says so", async () => {
 	await open(states.form);
 	await fillForm();

@@ -18,13 +18,16 @@
 		if (!isObject(values)) return false;
 		const entries = Object.entries(values);
 		return (
-			entries.length <= limit && entries.every(([name, value]) => NAME.test(name) && accepts(value))
+			entries.length <= limit &&
+			entries.every(([name, value]) => NAME.test(name) && accepts(value, name))
 		);
 	};
 	const matches = (value, form) => typeof value === "string" && form.test(value);
 	const isNullOr = (value, form) => value === null || matches(value, form);
 	const isSerial = (value) => Number.isSafeInteger(value) && value >= 0;
 	const isText = (value, limit = 4096) => typeof value === "string" && value.length <= limit;
+	// A model provider's key is the one typed text that may be longer.
+	const isTyped = (value, name) => isText(value, name === "key" ? 8192 : 4096);
 	const isBoolean = (value) => typeof value === "boolean";
 
 	// What each document may ask of the app. Native code checks the window and all of it again.
@@ -71,7 +74,7 @@
 			has(body, "action", "checks", "serial", "typed") &&
 			isSerial(body.serial) &&
 			matches(body.action, NAME) &&
-			holds(body.typed, 8, isText) &&
+			holds(body.typed, 8, isTyped) &&
 			holds(body.checks, 64, isBoolean),
 	};
 	// The document around this frame, which can't be changed by anything that it sends.
