@@ -87,6 +87,8 @@ function reviewText({ status, code }: DesktopReviewState): string {
 
 const REVIEW_NEEDS: Readonly<Record<DesktopReview["kind"], string>> = {
 	"pair-confirm": "Confirm it on a device that holds every right.",
+	"device-revocation":
+		"To remove a device, use one that may approve sends and change hub settings.",
 	"plugin.install": "Review it on a device that may change hub settings.",
 	"plugin.upgrade": "Review it on a device that may change hub settings.",
 	send: "Review it on a device that may approve mail.",

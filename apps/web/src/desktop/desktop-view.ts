@@ -69,6 +69,8 @@ export function sameReview(left: DesktopReview, right: DesktopReview | null): bo
 /** Hides a review the hub would refuse; the hub still decides. No device confirms beyond itself. */
 export function mayReview(access: DeviceStatus | null, review: DesktopReview): boolean {
 	const held = access?.capabilities ?? [];
+	if (review.kind === "device-revocation")
+		return held.includes("approve") && held.includes("admin");
 	return review.kind === "pair-confirm"
 		? DESKTOP_CAPABILITIES.every((capability) => held.includes(capability))
 		: held.includes(review.kind === "send" ? "approve" : "admin");

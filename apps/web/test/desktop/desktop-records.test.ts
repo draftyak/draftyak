@@ -143,6 +143,13 @@ describe("browser copies of the device API contracts", () => {
 		])
 			expect(DesktopReviewRequest.safeParse(refused).success).toBe(false);
 	});
+
+	it("names a device to remove by its id and nothing else", () => {
+		const removal = { kind: "device-revocation", ids: [id(2)] };
+		expect(DesktopReviewRequest.safeParse(removal).data).toEqual(removal);
+		for (const change of [{ ids: [] }, { ids: ["dytest"] }, { ids: [id(2), id(3)] }, { pin: "1" }])
+			expect(DesktopReviewRequest.safeParse({ ...removal, ...change }).success).toBe(false);
+	});
 });
 
 it("types the lists as the hub's API description does", () => {

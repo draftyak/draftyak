@@ -52,6 +52,10 @@ export type DesktopReview =
 			readonly preset: "desktop";
 	  }
 	| {
+			readonly kind: "device-revocation";
+			readonly ids: readonly [device: string];
+	  }
+	| {
 			readonly kind: "plugin.install" | "plugin.upgrade";
 			readonly ids: readonly [plugin: string, version: string];
 	  }

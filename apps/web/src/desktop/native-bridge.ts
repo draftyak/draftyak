@@ -75,7 +75,9 @@ function reviewCommand(review: DesktopReview): [command: string, args: Record<st
 	const request = DesktopReviewRequest.safeParse(review);
 	if (!request.success) throw new NativeCallError("HUB_REQUEST_INVALID");
 	const { kind, ids } = request.data;
-	return kind === "send" ? ["review_open", { kind, id: ids[0] }] : ["admin_open", request.data];
+	if (kind === "send") return ["review_open", { kind, id: ids[0] }];
+	if (kind === "device-revocation") return ["device_removal_open", { id: ids[0] }];
+	return ["admin_open", request.data];
 }
 
 function createNativeBridge(): DesktopBridge {
