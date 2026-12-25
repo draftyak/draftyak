@@ -1,11 +1,13 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
 	DesktopBridge,
 	DesktopCall,
 	DesktopReview,
 } from "../../src/desktop/desktop-bridge.ts";
+import { createDesktopPlatform } from "../../src/desktop/desktop-platform.ts";
 import { NativeCallError, nativeBridge } from "../../src/desktop/native-bridge.ts";
+import { createEventSession } from "../../src/platform/event-session.ts";
 import { id } from "./desktop-fixtures.ts";
 
 const native = vi.hoisted(() => ({
@@ -119,9 +121,15 @@ describe("requests", () => {
 		await expect(reply).resolves.toEqual({ status, body: bytes(JSON.stringify({ code })) });
 	});
 
+	it("report an operation that the native app doesn't know as one that the hub doesn't have", async () => {
+		const platform = createDesktopPlatform(bridge());
+		const list = platform.listPlugins(live());
+		last("hub_request").refuse("HUB_OPERATION_FORBIDDEN");
+		await expect(list).rejects.toMatchObject({ code: "NOT_FOUND" });
+	});
+
 	it("keep the fixed code of any other failure and nothing else of it", async () => {
 		for (const [reason, code] of [
-			["HUB_OPERATION_FORBIDDEN", "HUB_OPERATION_FORBIDDEN"],
 			["HUB_UNANSWERED", "HUB_UNANSWERED"],
 			["HUB_TOO_MANY_CALLS", "HUB_TOO_MANY_CALLS"],
 			["invalid args `body` for command `hub_request`: DYTEST", "NATIVE_CALL_FAILED"],
@@ -234,6 +242,30 @@ describe("events", () => {
 		expect(receive).not.toHaveBeenCalled();
 	});
 
+	it.each<[reason: string, ask: (native: DesktopBridge, events: Asked) => unknown]>([
+		["a frame arrives", (_, events) => frames(events)(READY)],
+		["another stream is wanted", (native) => native.subscribe(null, live(), () => {})],
+	])("stop again when %s before the first stop is answered", async (_, ask) => {
+		const controller = new AbortController();
+		const receive = vi.fn();
+		const native = bridge();
+		const stream = native.subscribe(null, controller.signal, receive);
+		const events = last("hub_events");
+		controller.abort();
+		const early = last("hub_events_stop");
+		ask(native, events);
+		expect(asked).toHaveLength(2);
+		early.answer(null);
+		expect(await stateOf(stream)).toBe("pending");
+		expect(asked).toHaveLength(3);
+		const late = last("hub_events_stop");
+		events.answer(1);
+		expect(await stateOf(stream)).toBe("pending");
+		late.answer(null);
+		await expect(stream).resolves.toBeUndefined();
+		expect(receive).not.toHaveBeenCalled();
+	});
+
 	it("give way to a newer stream, which opens only after them", async () => {
 		const native = bridge();
 		const receive = vi.fn();
@@ -275,6 +307,104 @@ describe("events", () => {
 			});
 		expect(asked).toEqual([]);
 	});
+});
+
+describe("live updates", () => {
+	const ready = (cursor: string): string => JSON.stringify({ type: "ready", cursor });
+	const event = (cursor: string, kind: string): string =>
+		JSON.stringify({ type: "event", cursor, kind, ids: [id(2)] });
+	const pass = (milliseconds: number): Promise<unknown> =>
+		vi.advanceTimersByTimeAsync(milliseconds);
+
+	/** The session of an open page, which has read everything up to the cursor "1". */
+	async function follow() {
+		const platform = createDesktopPlatform(bridge());
+		const refetch = vi.fn(async () => {});
+		const session = createEventSession({ platform, refetch });
+		session.start();
+		const events = last("hub_events");
+		expect(events.args).toMatchObject({ after: null });
+		frames(events)(ready("1"));
+		await pass(0);
+		expect(refetch).toHaveBeenCalledTimes(1);
+		return { events, refetch, session, platform };
+	}
+	async function end({ session, platform }: Awaited<ReturnType<typeof follow>>, events: Asked) {
+		const closed = session.close();
+		last("hub_events_stop").answer(null);
+		events.answer(0);
+		await closed;
+		await platform.close();
+	}
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("read again for a new message, a waiting send and a changed account", async () => {
+		const page = await follow();
+		for (const [index, kind] of [
+			"messages.changed",
+			"outbox.changed",
+			"accounts.changed",
+		].entries()) {
+			const cursor = String(index + 2);
+			frames(page.events)(event(cursor, kind));
+			await pass(0);
+			expect(page.refetch).toHaveBeenCalledTimes(index + 2);
+			expect(page.session.getState().refresh).toEqual({ status: "current", cursor });
+		}
+		await end(page, page.events);
+	});
+
+	it.each<[loss: string, lose: (events: Asked) => void]>([
+		["the hub is gone", (events) => events.refuse("HUB_DISCONNECTED")],
+		["the page was too slow", (events) => events.refuse("HUB_EVENTS_TOO_SLOW")],
+		["the hub has closed it", (events) => events.answer(2)],
+	])("go on from what was read when %s", async (_, lose) => {
+		const page = await follow();
+		frames(page.events)(event("2", "messages.changed"));
+		await pass(0);
+		lose(page.events);
+		await pass(250);
+		const events = last("hub_events");
+		expect(events).not.toBe(page.events);
+		expect(events.args).toMatchObject({ after: "2" });
+		frames(events)(ready("2"));
+		await pass(0);
+		expect(page.refetch).toHaveBeenCalledTimes(3);
+		expect(page.session.getState()).toMatchObject({
+			connection: { status: "streaming" },
+			refresh: { status: "current" },
+		});
+		await end(page, events);
+	});
+
+	it.each(["cursor_expired", "epoch_changed", "resync_required"])(
+		"start afresh when the hub answers a cursor with %s",
+		async (reason) => {
+			const page = await follow();
+			page.events.refuse("HUB_DISCONNECTED");
+			await pass(250);
+			const old = last("hub_events");
+			expect(old.args).toMatchObject({ after: "1" });
+			frames(old)(JSON.stringify({ type: "reset", reason }));
+			last("hub_events_stop").answer(null);
+			old.answer(1);
+			await pass(500);
+			const events = last("hub_events");
+			expect(events.args).toMatchObject({ after: null });
+			expect(page.refetch).toHaveBeenCalledTimes(1);
+			frames(events)(ready("9"));
+			await pass(0);
+			expect(page.refetch).toHaveBeenCalledTimes(2);
+			expect(page.session.getState().refresh).toEqual({ status: "current", cursor: "9" });
+			await end(page, events);
+		},
+	);
 });
 
 describe("reviews", () => {

@@ -23,6 +23,8 @@ const REFUSALS: ReadonlyMap<string, number> = new Map([
 	["NOT_FOUND", 404],
 	["UNAVAILABLE", 503],
 ]);
+/** The native app knows every operation that a hub has for this page, so no hub has any other. */
+const UNKNOWN_OPERATION = "HUB_OPERATION_FORBIDDEN";
 
 function codeOf(reason: unknown): string {
 	return typeof reason === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(reason)
@@ -89,9 +91,16 @@ function createNativeBridge(): DesktopBridge {
 		if (closing !== undefined || signal.aborted) throw new NativeCallError("NATIVE_CALL_ENDED");
 	}
 
-	/** Ends whichever stream the native app has open. */
-	function stopEvents(): void {
-		stopping ??= call("hub_events_stop")
+	/**
+	 * Ends whichever stream the native app has open. The app may see a stop before the stream that it
+	 * was meant for, so a further one is asked for `again` once the one under way is answered.
+	 */
+	function stopEvents(again: () => void): void {
+		if (stopping !== undefined) {
+			void stopping.then(again);
+			return;
+		}
+		stopping = call("hub_events_stop")
 			.catch(() => {})
 			.finally(() => {
 				stopping = undefined;
@@ -105,7 +114,8 @@ function createNativeBridge(): DesktopBridge {
 				const answer = await call("hub_request", requestArguments(request));
 				return { status: 200, body: answerBytes(answer) };
 			} catch (error) {
-				const code = error instanceof NativeCallError ? error.code : "";
+				const refusal = error instanceof NativeCallError ? error.code : "";
+				const code = refusal === UNKNOWN_OPERATION ? "NOT_FOUND" : refusal;
 				const status = REFUSALS.get(code);
 				if (status === undefined) throw error;
 				return { status, body: new TextEncoder().encode(JSON.stringify({ code })) };
@@ -133,7 +143,7 @@ function createNativeBridge(): DesktopBridge {
 			let arrived = (): void => {};
 			const stop = (): void => {
 				wanted = false;
-				if (running) stopEvents();
+				if (running) stopEvents(stop);
 				arrived();
 			};
 			const channel = new Channel<unknown>((frame) => {
@@ -144,7 +154,6 @@ function createNativeBridge(): DesktopBridge {
 					failed = true;
 					wanted = false;
 				}
-				// The native app may also see the stop before the stream that it was meant for.
 				if (!wanted) stop();
 				arrived();
 			});
