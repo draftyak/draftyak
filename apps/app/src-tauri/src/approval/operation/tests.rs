@@ -1,0 +1,500 @@
+use draftyak_protocol::{
+    device_api::admin::ADMIN_REVIEW_KINDS,
+    hash::jcs_sha256,
+    statements::{admin::ADMIN_KINDS, pair_confirm::DeviceCapability},
+};
+use draftyak_transport::statements::RETAINED_ADMIN_KINDS;
+use serde_json::{Value, json};
+
+use super::{Asked, Kind, Operation, Refusal};
+use crate::approval::{panel::Block, time::Clock};
+
+pub(crate) const ACCOUNT: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RD";
+pub(crate) const OWNER: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RF";
+pub(crate) const CANDIDATE: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RM";
+const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
+const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
+const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
+
+/// A record of each kind, as the hub would write it.
+pub(crate) fn subject(kind: Kind) -> Value {
+    let hash = |digit: &str| digit.repeat(64);
+    match kind {
+        Kind::PairConfirm => json!({
+            "candidate": CANDIDATE, "name": "Test device", "role": "device",
+            "transportSpkiSha256": hash("b"), "signingKey": SIGNING_KEY,
+            "preset": "desktop", "capabilities": EVERY_RIGHT, "sas": "004917",
+        }),
+        Kind::AccountConnect => json!({
+            "v": 1, "channel": "email", "account": ACCOUNT, "ownerUserId": OWNER,
+            "alias": "gmail-1", "mode": "read_only", "historyLimitDays": 30,
+            "disclosureVersion": 7, "pluginInstanceId": CANDIDATE,
+            "address": "owner@example.test",
+        }),
+        Kind::AccountDisconnect | Kind::AccountModeFull => json!({
+            "channel": "email", "account": ACCOUNT, "alias": "gmail-1",
+            "address": "owner@example.test", "createdAt": 1_792_342_800_000_u64,
+        }),
+        Kind::DeviceCapabilities => json!({
+            "device": CANDIDATE, "name": "Test device", "transportSpkiSha256": hash("b"),
+            "signingKey": SIGNING_KEY, "pairedAt": 1_792_342_800_000_u64,
+            "current": ["read"], "capabilities": ["read", "draft"],
+        }),
+        Kind::DataBackup => json!({"scope": "backup"}),
+        Kind::PluginInstall | Kind::PluginUpgrade => {
+            let upgrade = kind == Kind::PluginUpgrade;
+            json!({
+                "v": 1, "intent": if upgrade { "upgrade" } else { "install" },
+                "registryId": ACCOUNT, "pluginId": "channel-gmail", "ownerUserId": OWNER,
+                "epoch": 3,
+                "from": if upgrade {
+                    json!({"versionId": OWNER, "version": "1.0.0", "registryGeneration": 1,
+                        "state": "staged"})
+                } else {
+                    Value::Null
+                },
+                "to": {
+                    "versionId": CANDIDATE, "version": "1.1.0",
+                    "registryGeneration": if upgrade { 2 } else { 1 }, "appVersion": "2.0.0",
+                    "inventoryDigest": hash("1"), "manifestDigest": hash("2"),
+                    "egressDigest": hash("3"), "sendDigest": hash("4"),
+                    "surfaceDigest": hash("5"),
+                },
+            })
+        }
+    }
+}
+
+pub(crate) fn asked(kind: Kind) -> Asked {
+    let subject = subject(kind);
+    let id = |value: &Value| value.as_str().unwrap().to_owned();
+    let ids = match kind {
+        Kind::PairConfirm => vec![id(&subject["candidate"])],
+        Kind::DeviceCapabilities => vec![id(&subject["device"])],
+        Kind::DataBackup => Vec::new(),
+        Kind::PluginInstall | Kind::PluginUpgrade => {
+            vec![id(&subject["registryId"]), id(&subject["to"]["versionId"])]
+        }
+        _ => vec![id(&subject["account"])],
+    };
+    let preset = (kind == Kind::PairConfirm).then_some("desktop");
+    Asked::new(kind.name(), &ids, preset).unwrap()
+}
+
+fn review(kind: Kind, subject: &Value) -> Value {
+    json!({
+        "id": OPERATION, "kind": kind.name(), "digest": jcs_sha256(subject).unwrap(),
+        "subject": subject, "expiresAt": 1_792_342_920_000_u64, "remainingMs": 90_000,
+    })
+}
+
+fn read(asked: &Asked, review: &Value) -> Result<Operation, Refusal> {
+    Operation::read(asked, OPERATION, review.to_string().as_bytes())
+}
+
+/// The form's words, without its structure.
+fn shown(blocks: &[Block]) -> String {
+    serde_json::to_string(blocks).unwrap()
+}
+
+fn layout(kind: Kind, subject: &Value) -> Vec<Block> {
+    let clock = Clock::new(1_792_342_800_000, Some("America/Chicago"));
+    read(&asked(kind), &review(kind, subject))
+        .unwrap()
+        .blocks(&clock)
+}
+
+fn facts(blocks: &[Block]) -> Value {
+    let facts = blocks
+        .iter()
+        .find(|block| matches!(block, Block::Facts { .. }));
+    serde_json::to_value(facts.unwrap()).unwrap()["facts"].clone()
+}
+
+fn fact<'a>(facts: &'a Value, label: &str) -> &'a Value {
+    let found: Vec<&Value> = facts
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|fact| fact["label"] == label)
+        .collect();
+    assert_eq!(found.len(), 1, "{label} in {facts}");
+    found[0]
+}
+
+#[test]
+fn only_reviewed_kinds_can_be_asked_for() {
+    let named: Vec<&str> = Kind::ALL.iter().map(|kind| kind.name()).collect();
+    for kind in ADMIN_REVIEW_KINDS {
+        assert!(named.contains(kind), "{kind} has no layout");
+    }
+    assert_eq!(named.len(), ADMIN_REVIEW_KINDS.len() + 1);
+    let others = [
+        "agent-session",
+        "login",
+        "consent",
+        "admin.v1",
+        "pair-confirm.v1",
+        "",
+        "x",
+    ];
+    for kind in ADMIN_KINDS.iter().copied().chain(others) {
+        let ids = [ACCOUNT.to_owned()];
+        if !named.contains(&kind) {
+            assert_eq!(Asked::new(kind, &ids, None), Err(Refusal::Kind), "{kind}");
+            assert_eq!(Asked::new(kind, &[], None), Err(Refusal::Kind), "{kind}");
+        }
+    }
+}
+
+#[test]
+fn only_a_kind_that_the_keys_sign_and_the_window_shows_in_full_can_be_confirmed() {
+    for kind in Kind::ALL {
+        let signs = kind == Kind::PairConfirm || RETAINED_ADMIN_KINDS.contains(&kind.name());
+        assert_eq!(kind.confirmable(), signs, "{kind:?}");
+    }
+}
+
+#[test]
+fn a_request_takes_exactly_the_ids_and_the_preset_of_its_kind() {
+    for kind in Kind::ALL {
+        let request = asked(kind).request();
+        assert_eq!(request["kind"], kind.name());
+        let ids: Vec<String> = serde_json::from_value(request["ids"].clone()).unwrap();
+        let preset = request["preset"].as_str();
+        assert_eq!(preset.is_some(), kind == Kind::PairConfirm);
+        let refused = |ids: &[String], preset: Option<&str>| {
+            assert_eq!(
+                Asked::new(kind.name(), ids, preset),
+                Err(Refusal::Request),
+                "{kind:?} {ids:?} {preset:?}"
+            );
+        };
+        let mut more = ids.clone();
+        more.push(OPERATION.to_owned());
+        refused(&more, preset);
+        if let Some((_, fewer)) = ids.split_first() {
+            refused(fewer, preset);
+            let mut other = ids.clone();
+            for bad in [
+                "",
+                "not-an-id",
+                "01jaz3w3b6q8m2v0g5t9k4x7rd",
+                "../../v1/status",
+            ] {
+                other[0] = bad.to_owned();
+                refused(&other, preset);
+            }
+        }
+        match preset {
+            Some(_) => {
+                refused(&ids, None);
+                refused(&ids, Some("Desktop"));
+                refused(&ids, Some("owner"));
+            }
+            None => refused(&ids, Some("desktop")),
+        }
+    }
+    let twice = [ACCOUNT.to_owned(), ACCOUNT.to_owned()];
+    assert_eq!(
+        Asked::new("plugin.install", &twice, None),
+        Err(Refusal::Request)
+    );
+}
+
+#[test]
+fn a_record_has_to_be_the_one_that_was_asked_for() {
+    for kind in Kind::ALL {
+        let good = review(kind, &subject(kind));
+        let operation = read(&asked(kind), &good).unwrap();
+        assert_eq!((operation.kind(), operation.id()), (kind, OPERATION));
+        assert_eq!(operation.remaining().as_millis(), 90_000);
+
+        let mut other = good.clone();
+        other["id"] = json!(CANDIDATE);
+        assert_eq!(read(&asked(kind), &other).unwrap_err(), Refusal::Mismatch);
+        let mut wrong_digest = good.clone();
+        wrong_digest["digest"] = json!("0".repeat(64));
+        assert_eq!(
+            read(&asked(kind), &wrong_digest).unwrap_err(),
+            Refusal::Digest
+        );
+        for broken in [
+            json!({"kind": "agent-session"}),
+            json!({"kind": "access.token-mint"}),
+            json!({"remainingMs": 120_001}),
+            json!({"more": true}),
+        ] {
+            let mut bad = good.clone();
+            for (member, value) in broken.as_object().unwrap() {
+                bad[member] = value.clone();
+            }
+            assert_eq!(read(&asked(kind), &bad).unwrap_err(), Refusal::Invalid);
+        }
+        let twice = good
+            .to_string()
+            .replacen('{', &format!("{{\"id\":\"{OPERATION}\","), 1);
+        assert_eq!(
+            Operation::read(&asked(kind), OPERATION, twice.as_bytes()).unwrap_err(),
+            Refusal::Invalid
+        );
+    }
+}
+
+#[test]
+fn a_record_about_another_item_or_preset_is_refused() {
+    let other = "01JAZ3W3B6Q8M2V0G5T9K4X7RQ";
+    for (kind, member) in [
+        (Kind::PairConfirm, "candidate"),
+        (Kind::AccountConnect, "account"),
+        (Kind::AccountDisconnect, "account"),
+        (Kind::AccountModeFull, "account"),
+        (Kind::DeviceCapabilities, "device"),
+        (Kind::PluginInstall, "registryId"),
+    ] {
+        let mut changed = subject(kind);
+        changed[member] = json!(other);
+        assert_eq!(
+            read(&asked(kind), &review(kind, &changed)).unwrap_err(),
+            Refusal::Mismatch,
+            "{kind:?}"
+        );
+    }
+    let mut version = subject(Kind::PluginInstall);
+    version["to"]["versionId"] = json!(other);
+    let fewer = json!(["read", "draft", "organize"]);
+    let mut preset = subject(Kind::PairConfirm);
+    preset["preset"] = json!("mobile");
+    preset["capabilities"] = fewer;
+    for (kind, changed) in [(Kind::PluginInstall, version), (Kind::PairConfirm, preset)] {
+        assert_eq!(
+            read(&asked(kind), &review(kind, &changed)).unwrap_err(),
+            Refusal::Mismatch
+        );
+    }
+    // Two kinds share one form of record, so the kind itself has to be compared.
+    let full = review(Kind::AccountModeFull, &subject(Kind::AccountModeFull));
+    assert_eq!(
+        read(&asked(Kind::AccountDisconnect), &full).unwrap_err(),
+        Refusal::Mismatch
+    );
+}
+
+#[test]
+fn a_change_of_any_member_makes_it_another_operation() {
+    for kind in Kind::ALL {
+        let first = read(&asked(kind), &review(kind, &subject(kind))).unwrap();
+        let mut later = review(kind, &subject(kind));
+        later["remainingMs"] = json!(1);
+        assert!(first.is(&read(&asked(kind), &later).unwrap()));
+        later["expiresAt"] = json!(1_792_342_920_001_u64);
+        let later = read(&asked(kind), &later).unwrap();
+        assert!(!first.is(&later));
+        assert!(first.asks_the_same_as(&later));
+    }
+    let kind = Kind::PairConfirm;
+    let first = read(&asked(kind), &review(kind, &subject(kind))).unwrap();
+    for (member, value) in [("name", "Other device"), ("sas", "004918")] {
+        let mut changed = subject(kind);
+        changed[member] = json!(value);
+        let changed = read(&asked(kind), &review(kind, &changed)).unwrap();
+        assert!(!first.is(&changed) && !first.asks_the_same_as(&changed));
+    }
+}
+
+#[test]
+fn a_device_never_asks_for_more_than_it_has() {
+    use DeviceCapability::{Admin, Approve, Draft, Organize, Read};
+    let all = [Read, Draft, Organize, Approve, Admin];
+    let pair = asked(Kind::PairConfirm);
+    let disconnect = asked(Kind::AccountDisconnect);
+    assert_eq!(pair.check_device(true, &all), Ok(()));
+    assert_eq!(disconnect.check_device(true, &all), Ok(()));
+    assert_eq!(pair.check_device(false, &all), Err(Refusal::Unconfirmed));
+    for held in [&all[..4], &all[..3], &[]] {
+        assert_eq!(pair.check_device(true, held), Err(Refusal::Capability));
+        assert_eq!(
+            disconnect.check_device(true, held),
+            Err(Refusal::Capability)
+        );
+    }
+
+    let kind = Kind::DeviceCapabilities;
+    let grant = read(&asked(kind), &review(kind, &subject(kind))).unwrap();
+    assert_eq!(grant.check_grant(OWNER, &all), Ok(()));
+    assert_eq!(
+        grant.check_grant(CANDIDATE, &all),
+        Err(Refusal::Capability),
+        "its own rights"
+    );
+    assert_eq!(
+        grant.check_grant(OWNER, &[Read, Admin]),
+        Err(Refusal::Capability),
+        "a right that it doesn't hold"
+    );
+    let own = read(
+        &pair,
+        &review(Kind::PairConfirm, &subject(Kind::PairConfirm)),
+    )
+    .unwrap();
+    assert_eq!(own.check_grant(CANDIDATE, &all), Err(Refusal::Capability));
+}
+
+#[test]
+fn the_digits_stand_alone_and_no_name_passes_for_them() {
+    let mut hostile = subject(Kind::PairConfirm);
+    hostile["name"] = json!("998 877");
+    let blocks = layout(Kind::PairConfirm, &hostile);
+    let codes: Vec<&Vec<String>> = blocks
+        .iter()
+        .filter_map(|block| match block {
+            Block::Code { groups, .. } => Some(groups),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(codes, [&vec!["004".to_owned(), "917".to_owned()]]);
+    let facts = facts(&blocks);
+    let name = fact(&facts, "Name");
+    assert_eq!(name["value"], json!(["998 877"]));
+    assert_eq!(
+        name["note"],
+        "The device chose this name. It proves nothing."
+    );
+    assert_eq!(shown(&blocks).matches("998 877").count(), 1);
+    let connection = &fact(&facts, "Fingerprint of its connection key")["value"][0];
+    assert_eq!(connection, &json!(["bbbb"; 16].join(" ")));
+    let approval = fact(&facts, "Fingerprint of its approval key")["value"][0]
+        .as_str()
+        .unwrap();
+    assert_eq!(approval.split(' ').count(), 16);
+    assert_ne!(approval, connection.as_str().unwrap());
+    assert_eq!(
+        fact(&facts, "It may then")["value"],
+        json!([
+            "read mail and messages, write drafts, sort and archive, approve sending and new \
+             devices, change accounts, devices and settings"
+        ])
+    );
+}
+
+#[test]
+fn a_new_account_says_what_is_read_and_sent() {
+    let mut connect = subject(Kind::AccountConnect);
+    for (mode, days, effect, allowed, past) in [
+        (
+            "read_only",
+            30,
+            "Nothing can be sent from it.",
+            "Read only",
+            "The last 30 days",
+        ),
+        (
+            "full",
+            1,
+            "messages can be sent from it.",
+            "Read and send",
+            "The last day",
+        ),
+    ] {
+        connect["mode"] = json!(mode);
+        connect["historyLimitDays"] = json!(days);
+        let blocks = layout(Kind::AccountConnect, &connect);
+        assert!(shown(&blocks).contains(effect), "{mode}");
+        let facts = facts(&blocks);
+        assert_eq!(fact(&facts, "Mode")["value"], json!([allowed]));
+        assert_eq!(fact(&facts, "Past messages")["value"], json!([past]));
+    }
+}
+
+#[test]
+fn every_member_of_a_record_is_on_the_screen() {
+    fn leaves(value: &Value, found: &mut Vec<String>) {
+        match value {
+            Value::Object(map) => map.values().for_each(|value| leaves(value, found)),
+            Value::Array(list) => list.iter().for_each(|value| leaves(value, found)),
+            Value::String(text) => found.push(text.clone()),
+            Value::Number(number) => found.push(number.to_string()),
+            Value::Null | Value::Bool(_) => {}
+        }
+    }
+    for kind in Kind::ALL {
+        let subject = subject(kind);
+        let text = shown(&layout(kind, &subject)).replace(' ', "");
+        let mut members = Vec::new();
+        leaves(&subject, &mut members);
+        for member in members {
+            // Said in words, or shown as a hash or a time.
+            let said = match member.as_str() {
+                "email" => "Email".to_owned(),
+                "read_only" => "Readonly".to_owned(),
+                "004917" => r#"["004","917"]"#.to_owned(),
+                "device" | "desktop" | "backup" | "install" | "upgrade" | "1792342800000"
+                | SIGNING_KEY => continue,
+                right if EVERY_RIGHT.contains(&right) => continue,
+                other => other.replace(' ', ""),
+            };
+            assert!(text.contains(&said), "{kind:?} leaves out {member}: {text}");
+        }
+    }
+}
+
+#[test]
+fn hostile_text_in_any_field_is_marked_and_can_not_look_like_the_form() {
+    let mut connect = subject(Kind::AccountConnect);
+    connect["address"] = json!("оwner@xn--80ak6aa92e.com");
+    let blocks = layout(Kind::AccountConnect, &connect);
+    let facts = facts(&blocks);
+    let note = fact(&facts, "Address")["note"].as_str().unwrap().to_owned();
+    assert!(note.contains("International name"), "{note}");
+    assert!(note.contains("Unusual letters: U+043E"), "{note}");
+    assert!(shown(&blocks).contains("Address as it displays"));
+
+    let mut chat = subject(Kind::AccountConnect);
+    let map = chat.as_object_mut().unwrap();
+    map.remove("address");
+    map.insert("channel".into(), json!("chat"));
+    map.insert("teamId".into(), Value::Null);
+    map.insert("selfUserId".into(), json!("\"}],\"title\":\"x"));
+    map.insert("mode".into(), json!("full"));
+    let blocks = layout(Kind::AccountConnect, &chat);
+    let facts = self::facts(&blocks);
+    assert_eq!(fact(&facts, "Service")["value"], json!(["Chat"]));
+    assert_eq!(fact(&facts, "Workspace")["value"], json!(["None"]));
+    assert_eq!(fact(&facts, "User")["value"], json!(["\"}],\"title\":\"x"]));
+    assert_eq!(fact(&facts, "Mode")["value"], json!(["Read and send"]));
+
+    // The contract refuses a name with invisible letters. Wide gaps and look-alikes stay visible.
+    let mut device = subject(Kind::DeviceCapabilities);
+    device["name"] = json!("Confirm\u{200b}ed");
+    assert_eq!(
+        read(
+            &asked(Kind::DeviceCapabilities),
+            &review(Kind::DeviceCapabilities, &device)
+        )
+        .unwrap_err(),
+        Refusal::Invalid
+    );
+    device["name"] = json!("Laptop          004917");
+    let blocks = layout(Kind::DeviceCapabilities, &device);
+    let facts = self::facts(&blocks);
+    assert_eq!(
+        fact(&facts, "Name")["value"],
+        json!(["Laptop", {"mark": "U+0020", "times": 10}, "004917"])
+    );
+    assert_eq!(fact(&facts, "New rights")["value"], json!(["write drafts"]));
+
+    let mut plugin = subject(Kind::PluginInstall);
+    plugin["pluginId"] = json!("gmail\u{202e}live");
+    let blocks = layout(Kind::PluginInstall, &plugin);
+    assert_eq!(
+        fact(&self::facts(&blocks), "Plugin")["value"],
+        json!(["gmail", {"mark": "U+202E", "times": 1}, "live"])
+    );
+}
+
+#[test]
+fn a_debug_print_holds_nothing_of_the_record() {
+    let kind = Kind::PairConfirm;
+    let operation = read(&asked(kind), &review(kind, &subject(kind))).unwrap();
+    assert_eq!(format!("{operation:?}"), "Operation(pair-confirm)");
+}
