@@ -88,8 +88,9 @@ impl WantedPanel {
             ),
             Kind::AdvertisedAddressesSet => (
                 "A pairing code tells a new device where the hub is. Enter the addresses in the \
-                 order in which a device should try them, with spaces between them. Leave the \
-                 field empty to name none of them.",
+                 order in which a device should try them, with spaces between them. They take the \
+                 place of the whole list so far, so keep the names in it that your devices use. \
+                 Leave the field empty to name none of them.",
                 vec![entry(
                     "Addresses with their ports",
                     "For example 192.168.1.20:7443 hub.example.com:7443",

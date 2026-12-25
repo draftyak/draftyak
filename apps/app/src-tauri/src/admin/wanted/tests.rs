@@ -9,7 +9,7 @@ use crate::{
     admin::{
         differing::Differing,
         panel::{
-            AGAIN,
+            AGAIN, PIN as FIELD,
             tests::{actions, fields, press, ticked, timer, words},
         },
     },
@@ -161,6 +161,19 @@ async fn a_typed_value_is_signed_in_the_contracts_spelling() {
         assert_eq!(state.effects.len(), 1, "{kind:?} {text}");
         assert_eq!(state.effects[0]["digest"], jcs_sha256(&record).unwrap());
     }
+}
+
+#[tokio::test]
+async fn a_name_that_was_left_out_is_named_before_the_pin() {
+    let (hub, mut panel) = opened(Kind::AdvertisedAddressesSet).await;
+    assert!(words(&panel.form()).contains("They take the place of the whole list so far"));
+    let (name, number) = ("hub.example.test:7443", "192.168.1.20:7443");
+    let record = json!({"current": [name, number], "addresses": [number]});
+    hub.state().subject = Some(record);
+    let entered = typed(&panel, number);
+    let form = next(&mut panel, entered).await.form();
+    assert!(words(&form).contains("The hub stops answering to a name that leaves the list."));
+    assert_eq!(fields(&form), [FIELD]);
 }
 
 #[tokio::test]

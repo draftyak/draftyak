@@ -115,8 +115,19 @@ fn place(label: &'static str, address: &str) -> Vec<Fact> {
     facts
 }
 
+/// The names that stop working once `addresses` take the place of `current`. The hub answers to a
+/// name only while it is in this list, and to an IP address for as long as it listens there.
+fn leaving<'a>(current: &'a [Value], addresses: &[Value]) -> Vec<&'a str> {
+    current
+        .iter()
+        .filter(|address| !addresses.contains(address))
+        .filter_map(Value::as_str)
+        .filter(|address| ip(address).is_none())
+        .collect()
+}
+
 pub(super) fn code_addresses(subject: &Record) -> Option<Vec<Block>> {
-    let addresses = subject.list("addresses");
+    let (current, addresses) = (subject.list("current"), subject.list("addresses"));
     let mut facts = Vec::new();
     for (at, address) in addresses.iter().enumerate() {
         facts.extend(place(ORDER.get(at)?, address.as_str()?));
@@ -124,7 +135,23 @@ pub(super) fn code_addresses(subject: &Record) -> Option<Vec<Block>> {
     if addresses.is_empty() {
         facts.push(fact("From now on", "None"));
     }
-    facts.extend(listed("So far", subject.list("current"))?);
+    facts.extend(listed("So far", current)?);
+    let leaving = leaving(current, addresses);
+    facts.extend(leaving.iter().flat_map(|name| place("Stops working", name)));
+    let (effect_tone, effect) = if leaving.is_empty() {
+        (
+            Tone::Info,
+            "Codes that were made before and devices that are already paired stay as they are.",
+        )
+    } else {
+        (
+            Tone::Warning,
+            "The hub stops answering to a name that leaves the list. Devices that use it can't \
+             connect any more, and this computer may be one of them. They have to be paired again \
+             with a new code, unless a device that still connects puts the name back. A code that \
+             was made before and names it first doesn't work either.",
+        )
+    };
     let (text, tone, note) = if addresses.is_empty() {
         (
             "New pairing codes name none of these addresses any more.",
@@ -136,13 +163,16 @@ pub(super) fn code_addresses(subject: &Record) -> Option<Vec<Block>> {
         (
             "New pairing codes name these addresses. A device tries them in this order.",
             Tone::Info,
-            "Codes that were made before and devices that are already paired stay as they are. An \
-             address in a code lets nobody in without pairing.",
+            "An address in a code lets nobody in without pairing.",
         )
     };
     Some(vec![
         Block::Text { text: text.into() },
         Block::Facts { facts },
+        Block::Notice {
+            tone: effect_tone,
+            text: effect.into(),
+        },
         Block::Notice {
             tone,
             text: note.into(),
