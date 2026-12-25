@@ -68,7 +68,11 @@ export function createDeviceRevocation(
 			readonly inProgress: (db: SqlReader) => boolean;
 		};
 	},
-): NativeDeviceRevocation {
+): {
+	readonly facade: NativeDeviceRevocation;
+	/** On the hub's own surface, in one transaction with `first`, which runs before it. */
+	readonly revokeAfter: (first: (tx: SqlTransaction) => void, device: string) => RevokedDevice;
+} {
 	const { store, masterKey, clock, recovery } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
@@ -101,7 +105,10 @@ export function createDeviceRevocation(
 	const decide = (
 		device: string,
 		by: (tx: SqlTransaction) => RevocationActor,
-		answering?: NativeDevicePeer,
+		{
+			answering,
+			first,
+		}: { answering?: NativeDevicePeer; first?: (tx: SqlTransaction) => void } = {},
 	): RevokedDevice => {
 		try {
 			const session = lifetime.active();
@@ -141,7 +148,11 @@ export function createDeviceRevocation(
 				return { key: facts.spkiSha256, result: Object.freeze({ revoked, reapproval }) };
 			};
 			const { key, result } = withOutbox(session, (outbox) =>
-				database.write((work: WorkScope) => change(database.sql(work), outbox)),
+				database.write((work: WorkScope) => {
+					const tx = database.sql(work);
+					first?.(tx);
+					return change(tx, outbox);
+				}),
 			);
 			closeNativeDeviceConnections(devices, key, answering);
 			return result;
@@ -162,12 +173,14 @@ export function createDeviceRevocation(
 		const { userId } = read.call(store, approver) as DeviceGrant;
 		const proof = await verifyPin.call(pins, userId, pin, scope);
 		try {
-			return decide(device, (tx) => ({ kind: "device", id: approver(tx).deviceId, proof }), peer);
+			return decide(device, (tx) => ({ kind: "device", id: approver(tx).deviceId, proof }), {
+				answering: peer,
+			});
 		} finally {
 			discardPin.call(pins, proof);
 		}
 	};
-	return Object.freeze({
+	const facade: NativeDeviceRevocation = Object.freeze({
 		revoke: (peer: NativeDevicePeer, input: unknown): Promise<RevokedDevice> =>
 			lifetime.track(async () => revoke(peer, input)),
 		revokeFromCli: (device: unknown): RevokedDevice => {
@@ -175,4 +188,8 @@ export function createDeviceRevocation(
 			return decide(device, () => ({ kind: "cli" }));
 		},
 	});
+	return {
+		facade,
+		revokeAfter: (first, device) => decide(device, () => ({ kind: "cli" }), { first }),
+	};
 }
