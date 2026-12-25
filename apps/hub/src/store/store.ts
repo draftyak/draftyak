@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { types } from "node:util";
 import Database from "better-sqlite3-multiple-ciphers";
 import { auditHeadTag } from "../audit/head.ts";
@@ -21,7 +22,7 @@ import {
 	releaseFailedOpen,
 	type SqliteDatabase,
 } from "./open.ts";
-import { bindReadStamp, releaseReadStamp } from "./read-stamp.ts";
+import { bindReadStamp, type ReadStamp, releaseReadStamp } from "./read-stamp.ts";
 import { SCHEMA_REFUSED, StoreSchema } from "./schema.ts";
 import {
 	expirePreMigrationSnapshots,
@@ -99,6 +100,36 @@ export function assertStoreTransaction(store: HubStore, transaction: SqlTransact
 		throw new Error("Database transaction unavailable");
 }
 
+/** What a store can say about the file behind its live scope. Nothing else can issue one. */
+export interface StoreProof extends ReadStamp {
+	/**
+	 * Counts the changes to the database file or its WAL that no write of the store made; a migration
+	 * and a checkpoint count too. It goes by the files' times: one in the same clock step as the
+	 * store's last write doesn't show.
+	 */
+	readonly foreign: number;
+}
+interface Scope {
+	readonly prove: () => StoreProof;
+	readonly refresh: () => boolean;
+	readonly committed: (() => void)[];
+}
+const scopes = new WeakMap<SqlReader, Scope>();
+export const isStoreReader = (reader: SqlReader): boolean => scopes.has(reader);
+/** Undefined for a reader that no store issued and for one whose scope has ended. */
+export const storeProof = (reader: SqlReader): StoreProof | undefined =>
+	scopes.get(reader)?.prove();
+/**
+ * After a foreign change, makes SQLite forget the pages that it may still have from before, and
+ * returns true.
+ */
+export const dropStalePages = (reader: SqlReader): boolean =>
+	scopes.get(reader)?.refresh() ?? false;
+/** Runs the work after the scope has ended, but never if its write was undone. It must not throw. */
+export const afterCommit = (reader: SqlReader, work: () => void): void => {
+	scopes.get(reader)?.committed.push(work);
+};
+
 export class HubStore {
 	readonly #keyIdentity = createEncryptedKeyIdentity();
 	readonly #db: SqliteDatabase;
@@ -106,6 +137,14 @@ export class HubStore {
 	readonly #genesisTag: string;
 	readonly #readOwner: object = Object.freeze(Object.create(null));
 	readonly #migrations: ReadonlyMap<string, string>;
+	readonly #files: readonly string[];
+	/** Which files this connection has open, whatever their names lead to later. */
+	#opened: string | undefined;
+	/** The files as this connection last left them; undefined if that isn't known. */
+	#left: string | undefined;
+	#foreign = 0;
+	/** Whether SQLite can have pages in its memory from before a foreign change. */
+	#stale = false;
 	#snapshots: SnapshotSettings | undefined;
 	#upgrade: Upgrade | undefined;
 	#revision = 0;
@@ -128,6 +167,8 @@ export class HubStore {
 				create: options.create,
 			};
 			db = openEncrypted(opening, masterKey, "db", this.#keyIdentity);
+			this.#files = [opening.filename, `${opening.filename}-wal`];
+			this.#left = this.#onDisk();
 			this.#newAuditStorage = consumeCreatedEncryptedFile(this.#keyIdentity);
 			// No read, write or migration can reach the file before its schema is accepted.
 			this.#schema = StoreSchema.accept(db, opening.nativeBinding, this.#migrations);
@@ -149,6 +190,32 @@ export class HubStore {
 			destroyEncryptedKeyIdentity(this.#keyIdentity);
 			throw new Error(SCHEMA_REFUSED);
 		}
+	}
+	/** Undefined if the files can't be seen or aren't the ones that this connection has open. */
+	#onDisk(): string | undefined {
+		try {
+			const files = this.#files.map((file) => statSync(file, { bigint: true })),
+				opened = files.map(({ dev, ino }) => `${dev}:${ino}`).join();
+			this.#opened ??= opened;
+			if (opened !== this.#opened) return undefined;
+			return files.map(({ size, mtimeNs, ctimeNs }) => `${size}:${mtimeNs}:${ctimeNs}`).join();
+		} catch {
+			return undefined;
+		}
+	}
+	/** SQLite tells of other connections, but not of bytes that something writes past it. */
+	#noticeForeign(): void {
+		const now = this.#onDisk();
+		if (now !== undefined && now === this.#left) return;
+		this.#left = now;
+		this.#foreign++;
+		this.#stale = true;
+	}
+	#refresh(): boolean {
+		const stale = this.#stale;
+		if (stale) this.#db.pragma("shrink_memory");
+		this.#stale = false;
+		return stale;
 	}
 	#scope<T>(write: boolean, work: (db: SqlTransaction) => T): T {
 		if (this.#closed || this.#busy || (write && this.#upgrade))
@@ -183,14 +250,27 @@ export class HubStore {
 		};
 		Object.freeze(handle);
 		if (write) this.#revision++;
-		bindReadStamp(handle, () => ({
+		const stamp = (): ReadStamp => ({
 			owner: this.#readOwner,
 			revision: this.#revision,
 			dataVersion: this.#db.pragma("data_version", { simple: true }) as number,
 			totalChanges: (this.#db.prepare("SELECT total_changes() AS n").get() as { n: number }).n,
 			schemaVersion: this.#db.pragma("schema_version", { simple: true }) as number,
-		}));
+		});
+		bindReadStamp(handle, stamp);
+		const after: (() => void)[] = [];
+		scopes.set(handle, {
+			prove: () => {
+				this.#noticeForeign();
+				return { ...stamp(), foreign: this.#foreign };
+			},
+			refresh: () => this.#refresh(),
+			committed: after,
+		});
 		this.#busy = true;
+		// A read sees only committed rows, however it ends.
+		let begun = false,
+			committed = !write;
 		if (write)
 			transactionOwners.set(handle, {
 				store: this,
@@ -203,15 +283,31 @@ export class HubStore {
 				if (isThenable(result)) throw new Error("Database callbacks must be synchronous");
 				return result;
 			};
-			return write ? this.#db.transaction(invoke).immediate() : invoke();
+			if (!write) return invoke();
+			const result = this.#db
+				.transaction(() => {
+					begun = true;
+					try {
+						return invoke();
+					} finally {
+						// The last moment at which another's change can be told from this commit.
+						this.#noticeForeign();
+					}
+				})
+				.immediate();
+			committed = true;
+			return result;
 		} finally {
 			try {
 				if (!write) this.#db.pragma("query_only = OFF");
 			} finally {
 				transactionOwners.delete(handle);
 				releaseReadStamp(handle);
+				scopes.delete(handle);
 				active = false;
 				this.#busy = false;
+				if (begun) this.#left = this.#onDisk();
+				if (committed) for (const work of after) work();
 			}
 		}
 	}

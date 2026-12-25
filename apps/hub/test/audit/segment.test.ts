@@ -14,6 +14,7 @@ import {
 	appendForgedRow,
 	type AuditRow as Row,
 	rolledBackAppend,
+	settle,
 	watchChainReads,
 } from "./segment-fixture.ts";
 
@@ -22,6 +23,7 @@ let key: Buffer;
 let audit: AuditChain;
 beforeEach(async () => {
 	f = await fixture();
+	settle(f.store);
 	key = f.key.derive("audit");
 	audit = new AuditChain(key);
 });
@@ -109,7 +111,7 @@ const relink = (rows: Row[], from: number): Row[] => {
 	return rows;
 };
 const segment = (from: number): void => f.store.read((db) => audit.verifySegment(db, from));
-const full = (): void => f.store.read((db) => audit.verify(db));
+const full = (): void => f.store.read((db) => audit.verifyWhole(db));
 
 describe("audit segment verification", () => {
 	it("authenticates rows from a start through the tagged head and refuses impossible starts", () => {
@@ -352,7 +354,7 @@ describe("audit scope verification", () => {
 			[newId(), "cd".repeat(32)],
 		);
 
-	it("reads each row once per live scope and every row again in the next scope", () => {
+	it("reads each row once per live scope and only the last one again in the next scope", () => {
 		const seeded = AUDIT_VERIFY_BATCH_SIZE * 2 + 10;
 		seed(seeded);
 		const reads = watchChainReads();
@@ -369,7 +371,7 @@ describe("audit scope verification", () => {
 			expect(reads).toEqual([]);
 		});
 		scope();
-		expect(reads).toEqual(rows(seeded + 2));
+		expect(reads).toEqual([seeded + 2]);
 	});
 	it("reads only the earlier rows after a narrower segment in the same scope", () => {
 		seed(10);
@@ -471,7 +473,7 @@ describe("audit scope verification", () => {
 				expect(() => tx.run(sql), sql).toThrow("Audit is append only");
 			for (const sql of ["DROP TRIGGER audit_no_update", "PRAGMA recursive_triggers=OFF"])
 				expect(() => tx.run(sql), sql).toThrow("reserved to the store");
-			audit.verify(tx);
+			audit.verifyWhole(tx);
 		});
 	});
 	it("catches in the next scope a row its own scope changed without the triggers", () => {
