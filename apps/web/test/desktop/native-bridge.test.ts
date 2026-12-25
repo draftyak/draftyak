@@ -433,6 +433,7 @@ describe("live updates", () => {
 describe("reviews", () => {
 	const reviews: readonly [DesktopReview, string, Record<string, unknown>][] = [
 		[{ kind: "send", ids: [id(5)] }, "review_open", { kind: "send", id: id(5) }],
+		[{ kind: "device-revocation", ids: [id(2)] }, "device_removal_open", { id: id(2) }],
 		[
 			{ kind: "pair-confirm", ids: [id(2)], preset: "desktop" },
 			"admin_open",
@@ -463,8 +464,13 @@ describe("reviews", () => {
 		last("review_open").answer("approved");
 		await expect(opened).resolves.toBe("UNAVAILABLE");
 		const calls = asked.length;
-		const malformed = { kind: "send", ids: [id(5)], statement: "DYTEST" } as DesktopReview;
-		await expect(bridge().openReview(malformed, live())).resolves.toBe("HUB_REQUEST_INVALID");
+		for (const malformed of [
+			{ kind: "send", ids: [id(5)], statement: "DYTEST" },
+			{ kind: "device-revocation", ids: [id(2)], pin: "123456" },
+			{ kind: "device-revocation", ids: [id(2), id(3)] },
+			{ kind: "device-revocation", ids: ["01jaz3w3b6q8m2v0g5t9k4x7rh"] },
+		] as unknown as DesktopReview[])
+			await expect(bridge().openReview(malformed, live())).resolves.toBe("HUB_REQUEST_INVALID");
 		expect(asked).toHaveLength(calls);
 	});
 });
