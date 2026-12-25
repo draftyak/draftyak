@@ -2,6 +2,7 @@ import {
 	type BlobRef,
 	type Bytes,
 	type HostStreamChunk as Chunk,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
@@ -13,6 +14,7 @@ import {
 	type LookupPermit,
 } from "@draftyak/protocol/host-channel";
 import { MAX_INLINE_BYTES } from "@draftyak/protocol/normalized-change";
+import { type Deadline, type DraftCall, startDeadline } from "./deadline.ts";
 import { type HostChannel, HostError } from "./host.ts";
 
 export interface HostFetchInit extends Omit<RequestInit, "body"> {
@@ -176,6 +178,7 @@ export function hostFetch(
 	defaultSignal?: AbortSignal,
 	// Internal per-call binding, not a public fetch option or native authorization.
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
+	draft?: DraftCall,
 ): HostFetch {
 	const scoped = lookupScope !== undefined;
 	const lookupPermit = lookupScope?.lookupPermit;
@@ -216,11 +219,11 @@ export function hostFetch(
 		let sequence = 0;
 		let finished = false;
 		let failure: HostError | undefined;
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		let deadline: Deadline | undefined;
 		let lease: StreamLease | undefined;
 		const requestAbort = new AbortController();
 		const dispose = (): void => {
-			clearTimeout(timer);
+			deadline?.clear();
 			lease?.release();
 			signal.removeEventListener("abort", onAbort);
 		};
@@ -244,6 +247,7 @@ export function hostFetch(
 				dispose();
 				return;
 			}
+			deadline?.restart();
 			if (data.length) controller?.enqueue(data);
 			if (chunk.done) {
 				finished = true;
@@ -257,9 +261,14 @@ export function hostFetch(
 			if (signal.aborted) abort();
 			if (finished || signal.aborted) throw failure ?? new HostError("DENIED");
 			// Header latency consumes the same request budget as the streamed body.
-			timer = setTimeout(() => abort("TIMEOUT"), HOST_REQUEST_TIMEOUT_MS);
+			const expire = (): void => abort("TIMEOUT");
+			const streamed = stream === true ? draft : undefined;
+			deadline = streamed
+				? streamed.request(expire, HOST_DRAFT_TOTAL_TIMEOUT_MS)
+				: startDeadline(expire, HOST_REQUEST_TIMEOUT_MS);
 			const result = await host.request("host/fetch", params, {
 				signal: AbortSignal.any([signal, requestAbort.signal]),
+				...(streamed ? { draft: streamed } : {}),
 			});
 			if (finished || signal.aborted) throw failure ?? new HostError("DENIED");
 			if (typeof saveAs === "object") {

@@ -104,7 +104,7 @@ fn visible_ascii(text: &str) -> bool {
     text.bytes().all(|b| (0x21..=0x7e).contains(&b))
 }
 
-fn visible(text: &str, max: usize) -> bool {
+pub(crate) fn visible(text: &str, max: usize) -> bool {
     !text.is_empty() && text.len() <= max && visible_ascii(text)
 }
 
@@ -149,7 +149,7 @@ fn split_url(text: &str) -> Option<UrlParts<'_>> {
     })
 }
 
-fn check_port(port: &str) -> bool {
+pub(crate) fn check_port(port: &str) -> bool {
     if port.is_empty() || port.len() > 5 || !port.bytes().all(|b| b.is_ascii_digit()) {
         return false;
     }

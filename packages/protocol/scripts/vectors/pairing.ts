@@ -204,7 +204,7 @@ function proofs({ base, window, ekm, device, nd, otherNd, nh }: Fixture): Vector
 	return { path: "pairing/proofs.json", content: { ...content, hubIds, sidecar } };
 }
 
-const badAddresses: readonly [string, string][] = [
+export const badAddresses: readonly [string, string][] = [
 	["scheme", "https://127.0.0.1:47614"],
 	["no-port", "127.0.0.1"],
 	["port-zero", "127.0.0.1:0"],

@@ -1,9 +1,9 @@
 # Device API v1
 
 This is the L2 contract consumed by the desktop's native code. It covers the
-catalogue, pending/confirmed device status, reviews, challenges, signed envelopes
-and ID-only events. It does not replace the hub's current authorization, PIN
-locking, challenge consumption or trusted-window checks.
+catalogue, pending/confirmed device status, reviews, challenges, signed envelopes,
+device operations and ID-only events. It does not replace the hub's current
+authorization, PIN locking, challenge consumption or trusted-window checks.
 
 JSON request/response objects reject unknown members. ULIDs, hashes, instants,
 canonical JSON, statement signatures and base64url follow [Encodings](README.md).
@@ -20,9 +20,10 @@ JSON length as a convenience when received bytes are unavailable.
 
 ## Route catalogue
 
-`DEVICE_API_ROUTES` gives the same table in TypeScript and Rust. `known` means
-known and non-revoked with role `device`; confirmation means confirmed in the
-current hub epoch and non-revoked. A pending device holds no effective capability.
+`DEVICE_API_ROUTES` gives the same table in TypeScript and Rust, followed by the
+device operations below. `known` means known and non-revoked with role `device`;
+confirmation means confirmed in the current hub epoch and non-revoked. A pending
+device holds no effective capability.
 `requiredCapability(kind)` is `admin` for `admin.v1` and its admin kinds, otherwise
 `approve` for the listed device statement/record kinds; unknown kinds are refused.
 
@@ -63,15 +64,57 @@ scheduling summaries, code relay and hub-key delivery retain their own contracts
   and bootstrap-secret derivation are reused, not defined again here.
 - OperationRequest is `{kind,ids}` for a registered admin kind, or
   `{kind:'pair-confirm',ids:[candidate],preset}`. A kind in `ADMIN_REVIEW_KINDS`
-  names exactly the IDs its admin record needs (below); every other admin kind
-  takes at most 100 distinct ULIDs. The hub creates login, consent and session
-  records itself; devices cannot create those kinds.
+  names exactly the IDs its admin record needs, and beside them a wanted value
+  that the hub can't know (below); every other admin kind takes at most 100
+  distinct ULIDs. The hub creates login, consent and session records itself;
+  devices cannot create those kinds.
 - OperationCreated is `{id}`. SyncPause is `{paused:boolean}`. Accepted is
   `{kind,id}`, with the signed route's statement type and accepted record id.
+- OperationSecret is `{secret}`: 1–8,192 visible ASCII characters, U+0021 to
+  U+007E, so one byte each. A space, a line break, another control or a
+  non-ASCII character is refused, never trimmed. OperationSecretHeld is `{id}`,
+  the operation's id.
 - Every PIN body holds 6–64 ASCII digits, with no final CR, LF or Unicode line
   separator. Confirmation's caller must hold approve and every granted preset
   capability. The server checks this at operation creation, challenge and signed
   confirmation. Desktop/mobile/CLI presets fit role device only.
+
+## Operation secrets
+
+An operation may need a secret that the owner types or pastes into the trusted
+window. The device sends it once, with the `operation-secret` route of
+[Device operations](#device-operations), before the operation's challenge. The
+body never says what the secret is for; the operation's own record does.
+
+Each secret's contract says when it comes. So far there are two, and both come
+after the review: an AI provider's API key on `tool.secret-set`, whose review
+shows where the key will go, and the new PIN on `security.pin-change`. A Slack
+token or a tool's URL secret will have to come before the review, because the
+hub learns what that review must show only by trying the secret: the workspace
+and user, or the URL's answer. The contract that adds one also says what the
+review answers until then, and names the facts it may show.
+
+- An operation that the hub doesn't know, that another device created or that
+  takes no secret is `NOT_FOUND`. One that has ended is `STALE`, and so is one
+  that already holds its secret: the first secret stays.
+- Until an operation that takes a secret holds it, its challenge is `STALE`.
+- A device asks for that challenge only after its own call was answered with
+  OperationSecretHeld. If no answer arrives, it can't know which secret the hub
+  holds, if any, so it doesn't guess: it lets the operation expire and creates a
+  new one.
+- Until the signed statement is accepted, the hub holds the secret in memory
+  only. The transaction that accepts it stores the secret encrypted, or of a new
+  PIN only its Argon2 hash, for what the review named and nothing else.
+- An operation ends when its statement is accepted, when it expires, and when
+  the hub locks or restarts, the epoch changes or the device is revoked. The hub
+  then drops its copy in memory but keeps the operation's record for at least a
+  day, so a late call is `STALE`, not `NOT_FOUND`. A device that the route is no
+  longer open to gets `FORBIDDEN` first.
+- No answer, error, event, log line, review, digest or statement carries the
+  secret, a part of it, its length or its hash. The one exception is a fact that
+  a contract lets the review show, such as the host of a URL secret.
+- Only the desktop's native code calls this route. The main window's page never
+  receives the secret.
 
 ## Reviews and challenges
 
@@ -151,17 +194,32 @@ when its contract exists. Catalogue literals do not create
 those subjects or allow an unknown statement body. Unavailable types fail closed.
 
 Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
-`plugin.upgrade`, `account.disconnect`, `account.mode-full`,
-`security.device-capabilities`, `data.backup`, `ai.credential-connect` and
-`ai.credential-disconnect`. Each is an
+`plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
+`policy.routing-loosen`, `policy.auto-draft-enable`, `tool.secret-set`,
+`access.bind-address-add`, `access.advertised-addresses-set`,
+`security.device-capabilities`, `security.pin-change`, `data.export`,
+`data.backup`, `ai.credential-connect` and `ai.credential-disconnect`. Each is an
 OperationReview member of that kind with the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
-`[account]` for the account kinds, `[device]` for
-`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for
-`data.backup`. OperationRequest refuses any other count for these kinds, so the
-hub answers `INVALID_REQUEST`.
+`[account]` for the account kinds and `data.export`, `[account,instance]` for
+the policy kinds, `[instanceId]` for `tool.secret-set`, `[device]` for
+`security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
+address kinds, `security.pin-change` and `data.backup`. Four kinds also carry
+the wanted value, while the hub reads everything else from its own records:
+`access.bind-address-add` an `address`, `access.advertised-addresses-set` its
+`addresses` and `data.export` its `recipient`, in their subject's form, and
+`security.device-capabilities` its `capabilities`, the whole set the device
+should hold, nonempty, unique and in read/draft/organize/approve/admin order.
+OperationRequest refuses any other count, a missing wanted value and every other
+member for these kinds, so the hub answers `INVALID_REQUEST`.
+
+An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
+still make no valid subject from the hub's current records: an address that was
+added before or would be the ninth, an unchanged list, a set the device can't be
+widened to, a key for an instance whose endpoint isn't `https`, or an export of a
+chat account. The hub then creates nothing and answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -191,11 +249,107 @@ hub answers `INVALID_REQUEST`.
   candidate/surface provenance, owner/current-state checks and accepted-operation
   transaction remain obligations of the original producer. Parsing this DATA
   supplies none of them and adds no plugin.enable kind or running authority.
-- Account kinds: `{channel:'email',account,alias,address,createdAt}` or
+- `account.connect`: `{v:1,channel,account,ownerUserId,alias,mode,
+  historyLimitDays,disclosureVersion,pluginInstanceId}`, with `address` for an
+  email account or `teamId` and `selfUserId` for a chat one. `account` is the
+  ULID reserved for the new account. Mode, history (1–365 days) and disclosure
+  version are the owner's choices, and the provider's own answer gives the
+  address, team and user. The record holds no credential, and the issuer checks
+  the credentials, plugin version and disclosure again at acceptance.
+- `account.disconnect` and `account.mode-full`:
+  `{channel:'email',account,alias,address,createdAt}` or
   `{channel:'chat',account,alias,teamId,selfUserId,createdAt}`, copied from the
   account; a chat `teamId` is null when the account has none. The owner can
   rename the alias; only the provider sets the address, team and user. Both
   kinds use these subjects, so kind alone tells their statements apart.
+- `tool.secret-set`: `{v:1,intent,instanceId,configurationRevision,pluginId,
+  providerName,endpoint,profile}`, the AI provider instance an API key is
+  entered for. `intent` is `set` when the instance has no key and `replace` when
+  it has one. `configurationRevision`, a positive safe integer, is the revision
+  of the instance's settings that the review shows. `pluginId` has the
+  manifest's id form, in at most 64 characters, and `providerName` is a
+  [display name](pairing-v1.md#2-the-payload). `profile` is `messages-api-v1`,
+  `responses-api-v1` or `chat-completions-v1`. `endpoint` is the full address,
+  not the provider's base address, that the profile's draft requests go to with
+  the key. It has at most 2,048 characters in one form: `https`, a host as the
+  address kinds below write it, a port only if it isn't 443, and a path of ASCII
+  letters, digits and ``-._~!$&'()*+,;=:@/`` with no `.` or `..` segment. User
+  information, an escape, a query and a fragment are refused, and so is `http`,
+  on the owner's own machine and network too, because anyone on the way could
+  read the key. The form can't tell a key in the path from a path, and the review
+  shows the path as it is, so the settings screen warns against putting a key
+  there. At the challenge and at acceptance every member must still match the
+  instance, or the hub answers `STALE`.
+
+  The hub sends the stored key only to `endpoint` and, for the profile's other
+  calls such as a model list, to the same scheme, host and port. When the
+  instance's plugin, profile or endpoint changes, the hub deletes the key, and
+  the owner enters it again in a new operation. Any other change, such as the
+  model, keeps it. Removing a key is never an admin operation. Any other secret
+  this kind may take, such as a tool's URL secret, needs its own subject.
+- `policy.routing-loosen`: that account subject with `{instance,providerName,
+  profile,endpoint,destination,training:'no-train',disclosureVersion,
+  acknowledgements}`: one account's mail or messages may also go to this one AI
+  provider instance. `destination` is `local-network`, `cloud-no-train`, `cloud`
+  or `cloud-consumer-plan`, as the hub itself classifies the instance.
+  `responses-plan-v1`, a provider that the owner signs in to, is taken only with
+  `cloud-consumer-plan`. Outside a consumer plan, `cloud-no-train` is only a
+  provider's own fixed address that the hub knows for the profile, together with
+  the owner's declaration in `training`; every other public address is `cloud`,
+  whatever the owner declared. `training` is the owner's declaration that the
+  provider doesn't train on what it gets; one that may train is refused.
+  `acknowledgements` lists what the owner confirms by signing, in this order and
+  only what is needed: `training-off` for a chat account and for
+  `cloud-consumer-plan`, that training on this content is turned off, and
+  `provider-named` for a chat account, that the window named the provider. For a
+  mail account outside a consumer plan, the signed `training:'no-train'` is the
+  training confirmation that the hub stores. It isn't listed among the
+  acknowledgements, so that each record has one form. `local` is the default and
+  needs no consent, so it is refused, as are `mcp-client` and `cloud-tool`, which
+  need their own subjects.
+- `policy.auto-draft-enable`: that account subject with `{instance,providerName,
+  profile,endpoint,destination,disclosureVersion}`: what is new in the account
+  gets a suggested draft without the owner asking each time, so its content goes
+  to this provider by itself. It never sends anything. `destination` is only
+  `local` or `cloud-no-train`, and `profile` is never `responses-plan-v1`, because
+  automatic drafting doesn't use a provider that the owner signs in to. With
+  `cloud-no-train` the owner's routing consent for the same account and instance
+  must be in force as well, when the operation is created, at the challenge and at
+  acceptance, or the hub answers `STALE`. Taking that consent back ends automatic
+  drafts there. Another provider for the same account needs a new operation and
+  takes the place of the one before.
+- Both policy kinds name two different IDs, the account and then the instance; a
+  subject whose `instance` is its `account` is refused too. `providerName` is a
+  [display name](pairing-v1.md#2-the-payload), `profile` is a profile of the
+  manifest's `ai-http` providers and `disclosureVersion`, from 1, is the version
+  of the disclosure text that the trusted window shows. `endpoint` is where the
+  content will go, in the one form `tool.secret-set` has above. For `local` and
+  `local-network` it may also start with `http`, whose own port is 80; a cloud
+  destination needs `https`. Turning automatic drafts off, or taking a routing
+  consent back, is a tightening and never an admin operation.
+- `access.bind-address-add`: `{current,address}`: one more address where devices
+  may connect to the hub, and the at most seven that an admin added before it,
+  without the hub's own loopback address. Each is one IP address with a port from
+  1,024, never a name, and never `0.0.0.0` or `[::]`, which would open every
+  interface.
+- `access.advertised-addresses-set`: `{current,addresses}`: the whole
+  `advertisedAddresses` setting before and after, each at most eight addresses in
+  the order that devices try them. Pairing codes carry them, so they decide where
+  a new device looks for the hub. An empty list means that nothing is set, and
+  the two lists differ.
+- Both address kinds write `host:port` in pairing-v1's grammar (section 2), but
+  IPv6 only in RFC 5952's form and, except for `::1`, never from the reserved
+  `::/8`, which holds `::`, the IPv4-mapped and IPv4-compatible addresses and
+  NAT64's well-known prefix. So an address has one spelling, and no list repeats
+  one. Neither record lets a device in without pairing.
+- Before it creates either operation, and so before anyone types a PIN, the hub
+  checks the wanted addresses against its own rules and answers `INVALID_REQUEST`
+  when one in the form above breaks them. It never listens at a link-local address
+  or at one set aside for a special use, such as documentation or a cloud's
+  metadata service. It advertises an IP address only if an admin added it with
+  that port, and a name only if an added address has its port, so never port 443,
+  because the added ones start at 1,024. All advertised addresses together must
+  fit into one pairing code of at most 1,000 characters.
 - `security.device-capabilities`: `{device,name,transportSpkiSha256,signingKey,
   pairedAt,current,capabilities}`: the target's ULID, name, transport pin,
   approval key and pairing time, the set it holds and the set it will hold. Both
@@ -207,6 +361,24 @@ hub answers `INVALID_REQUEST`.
   without `approve`, such as every mobile device in the MVP, can gain only read,
   draft or organize. The new set is the owner's stored request for that
   device, which grants nothing by itself.
+- `security.pin-change`: `{scope:'pin',ownerUserId,pinVersion}`: whose PIN
+  changes, and the version of it, from 1 through MAX_SAFE_INTEGER-1, that the
+  change replaces, so the record is of no use after another change. The new PIN,
+  6–64 ASCII digits, travels as the operation's secret and never stands in a
+  request, a subject, a digest or a statement. The hub stores only its Argon2
+  hash. A new PIN of another form is `INVALID_REQUEST`, and the operation still
+  waits for its secret. The statement is signed with the PIN that is still in
+  force. A forgotten PIN isn't changed this way: that is recovery.
+- `data.export`: `{scope:'export',channel:'email',account,alias,address,
+  recipient}`: one mailbox, and the age public key its files are encrypted to.
+  `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
+  matching secret key can read the whole mailbox, so the record names the key;
+  a secret key and every other recipient form are refused. This contract checks
+  only the written form, so the hub checks the Bech32 checksum before it creates
+  the operation, answering `INVALID_REQUEST` if it is wrong, and the executor
+  checks it again before it reads any mail. The folder is chosen natively and is
+  not part of the record, and the hub hands the files to no device but the one
+  that signed. No chat account has an export subject yet.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
 - `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI
@@ -225,28 +397,214 @@ hub answers `INVALID_REQUEST`.
 
 No subject member holds a credential, secret key, PIN or code.
 
-The hub creates admin operations only for these kinds. It issues the challenge
+The hub creates admin operations only for these kinds, and only once it can carry
+them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
-current set) must still match the hub's records, the target device must be
-confirmed in the current epoch and not revoked, `account.mode-full` needs a
-read-only account, and for the AI kinds the instance must still exist and its
-`name` and `account` must still match the hub's records; otherwise the hub
-answers `STALE`. `canGrant(capabilities,
-subject)`, in TypeScript and Rust, holds when the signer holds `admin` and every
-capability of the new set; the hub checks it at operation creation, challenge
-and acceptance, and the trusted window checks it before asking for the PIN. No
-device changes its own capabilities. The hub carries out an accepted operation
-from its stored record alone and delivers a backup only to the device that
-signed. Plugin install and upgrade, account connect, the policy kinds,
-`data.export`, PIN change, key rotation and the tool, access and SMS groups stay
-closed until a contract adds their subject.
+current set), the address kinds' `current` and the PIN's version must still match
+the hub's records. For the policy kinds so must the instance's name, profile and
+endpoint, its destination as the hub classifies it at that moment, and the
+declared training posture. Automatic drafts with `cloud-no-train` still need their
+routing consent. For the AI kinds the instance must still exist, and its `name`
+and `account` must still match. The target device must be confirmed in the current
+epoch and not revoked, and `account.mode-full` needs a read-only account. If any
+of this doesn't hold, the hub answers `STALE`.
+`canGrant(capabilities,subject)`, in TypeScript and Rust, holds when the signer
+holds `admin` and every capability of the new set; the hub checks it at operation
+creation, challenge and acceptance, and the trusted window checks it before asking
+for the PIN. No device changes its own capabilities. The hub carries out an
+accepted operation from its stored record alone and delivers a backup or an
+export only to the device that signed. Every other admin kind stays closed until a
+contract adds its subject.
 
 SignedEnvelope is only `{statement,signature,pin}`. Its statement is unchanged
 from the challenge and must parse as the signed route's type. Signature is
 canonical unpadded base64url of exactly 64 bytes; signature verification and
 single-use/current-authority checks remain with the consuming native/hub flow.
+
+## Device operations
+
+These routes continue the catalogue: `DEVICE_API_ROUTES` holds them after
+`events`, in this order. Each needs a peer with role `device`, confirmed in the
+current epoch and not revoked, that holds the capability shown. None takes a
+signed statement, and only DeviceRevocationRequest holds a PIN.
+`DEVICE_API_ROUTE_ERRORS` lists the codes each can answer once the hub knows the
+route. Too many or too long headers are `TOO_LARGE` on each of them, because the
+hub checks headers first. `NOT_FOUND` is also the answer of a hub that doesn't
+serve the route yet.
+
+| ID | Method/path | Authority | Request/cap | Answer/cap | Errors |
+|---|---|---|---|---|---|
+| device-revocation | `POST /device/v1/devices/revoke` | confirmed approve and the PIN | DeviceRevocationRequest / 1 KiB | DeviceRevocation / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, PIN_INVALID, PIN_LOCKED, UNAVAILABLE |
+| recovery-status | `GET /device/v1/recovery` | confirmed read | none | RecoveryStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| recovery-cancel | `POST /device/v1/recovery/cancel` | confirmed approve | RecoveryCancelRequest / 1 KiB | RecoveryCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| listener-status | `GET /device/v1/listeners` | confirmed admin | none | ListenerStatus / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| listener-removal | `POST /device/v1/listeners/remove` | confirmed admin | ListenerRemovalRequest / 1 KiB | ListenerRemoved / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| backup-file | `GET /device/v1/operations/<id>/backup` | confirmed admin, and the device that signed the operation | none | BackupFile / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| backup-part | `POST /device/v1/backup/parts` | confirmed admin, and the device that signed the operation | BackupPartRequest / 1 KiB | BackupPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| operation-secret | `POST /device/v1/operations/<id>/secret` | confirmed admin, and the device that created the operation | OperationSecret / 32 KiB | OperationSecretHeld / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| export-status | `GET /device/v1/operations/<id>/export` | confirmed admin, and the device that signed the operation | none | ExportStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
+| export-part | `POST /device/v1/export/parts` | confirmed admin, and the device that signed the operation | ExportPartRequest / 1 KiB | ExportPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+
+**Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
+which may be the asking one, and the PIN of the approver who asks. A device the
+hub has no record of is `NOT_FOUND`. The last approver can revoke itself only
+while a recovery is in progress; otherwise the answer is `FORBIDDEN`.
+DeviceRevocation is `{revoked,reapproval}`. `revoked` is false when the device
+had been revoked before, and `reapproval` is then 0; otherwise it counts the
+approved, scheduled or retrying messages that need approval again. The hub closes
+the revoked device's connections either way; a device that revokes itself gets its
+answer first. A new revocation sends the other devices a `devices.changed` event
+with the revoked device's id.
+
+**Recovery.** A zero-approver recovery ([Pairing v1](pairing-v1.md) section 10)
+starts and completes only on the hub's own trusted surfaces. No route of this
+API does either; a device can only see it and stop it. RecoveryStatus is
+`{recovery}`: null when none is in progress, otherwise
+`{id,state,startedAt,remainingMs,lapsesAt}`. `remainingMs`, 0–86,400,000, is the
+hub running time still to pass, and `state` is `ready` exactly when it is 0,
+otherwise `waiting`. At `lapsesAt`, which is later than `startedAt`, a recovery
+that nobody completed ends. RecoveryCancelRequest is `{}`: it names no recovery,
+so a device with an old view still stops the one in progress. RecoveryCancelled
+is `{cancelled}`, false when none was in progress. Cancelling takes no PIN,
+because it only keeps access from being given. The alert is the
+`recovery.changed` event with the recovery's id, sent when one starts, becomes
+ready, is cancelled, completes or lapses; a device then reads the status. The
+event of a lapse can come later than `lapsesAt`.
+
+**Listeners.** Besides its own loopback address, the hub listens for devices only
+at addresses an admin added. ListenerStatus is `{listeners}`: at most eight of
+`{id,address,port,state,reached}`, no id twice and no address twice with the same
+port. `address` is an IPv4 address in dotted decimal without leading zeros, its
+first octet 1 to 223, or an IPv6 unicast address in RFC 5952's form; never a
+name, a zone or brackets. From the reserved `::/8`, which holds `::` and the
+mapped, compatible and well-known NAT64 forms of an IPv4 address, only `::1` is
+allowed. `port` is 1,024–65,535. `state` is `listening`, or why the hub can't
+listen there: `denied`, `address-missing`, `in-use` or `failed`. `reached` says
+whether a device has connected there since the hub began to listen, because a
+firewall that drops connections leaves no other trace. ListenerRemovalRequest is
+`{id}`, and ListenerRemoved `{id}` repeats it. An id that isn't in the status is
+`NOT_FOUND`. Removal takes no PIN, because it only takes access away. It closes
+the connections made there, so a device that used that address can lose the
+answer; it reads the status over another one. A removal sends no event: a client
+reads the status when it opens the screen that shows the addresses, and again
+after its own change. Adding an address remains a signed `admin.v1` operation.
+
+**Backup delivery.** An accepted `data.backup` operation makes one encrypted
+file, for the device that signed it and no other. The `<id>` and every `id` here
+is that operation's. BackupFile is `{state:'preparing',id,device}` while the hub
+makes the file, then `{state:'ready',id,device,byteLength,sha256,remainingMs}`:
+the size and SHA-256 of the whole file, and how long the hub still keeps it if no
+other part is fetched. `device` is the device that signed. Before it asks for a
+part, a device requires `checkBackupFile(file,{operation,device})`: the operation
+it signed and its own id.
+
+BackupPartRequest is `{id,offset}` and BackupPart `{id,offset,data}`, with the
+file's bytes from that offset in unpadded canonical base64url. The parts go in
+order from offset 0. Each holds exactly 524,288 bytes, the last one the rest. The
+hub answers the next part, or the one before again, however often its answer is
+lost; any other offset, or a file still in preparation, is `STALE`.
+`checkBackupPart(part,request,file)` holds only for exactly the part asked.
+
+The hub keeps a ready file for an hour, and each part that it answers starts the
+hour again, so that a large backup also arrives over a slow line. At the latest
+24 hours after the operation was accepted the file is gone. It can wait that long
+because it is encrypted. `remainingMs`, 1 to 3,600,000, always tells the time to
+the nearer of these two ends. The hour counts only while the hub's computer is
+awake, so a download that its sleep interrupts can go on. The 24 hours count by the
+calendar clock, and a clock that is set back never makes them longer.
+
+After the last part the device compares the SHA-256 of all parts with `sha256`. It
+deletes what it saved when a check fails or the download stops before that. Once
+the two match, the device has its backup, and only then does it ask at an offset
+equal to `byteLength`: `data` is empty, and the hub deletes its own copy. A lost
+answer or `NOT_FOUND` to this last request changes nothing for the device.
+
+`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
+that has no file, and a file that was fetched, could not be made or ran out of
+time. The hub checks the device itself on every request, so a confirmation that
+ended after the approval refuses the rest of the file with `FORBIDDEN`.
+
+**Export delivery.** An accepted `data.export` operation makes two files, both
+encrypted to the record's `recipient`, for the device that signed it and no
+other: `mbox` holds the messages whose bodies the hub has stored, and `metadata`
+describes every message the hub knows of the account. The `<id>` and every `id`
+here is that operation's. ExportStatus is one of:
+
+- `{state:'preparing',id,device,messages,bodies}` from the acceptance on, while the
+  hub works: how many messages it has read so far, and how many of them it has the
+  body of. Both are 0 until it has read the first one.
+- `{state:'ready',id,device,messages,bodies,files,remainingMs}`. The counts are
+  final now: the messages in `metadata`, and those of them in `mbox`. `files` is
+  `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
+  both and in this order: the size and SHA-256 of each whole file. A file has at
+  most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
+  encryption adds. `remainingMs` is how long the hub still keeps both if no other
+  part is fetched.
+- `{state:'failed',id,device,reason}`: the export has ended, and the hub answers no
+  part of it any more. `reason` is `recipient` when the key is not a valid age key,
+  `limit` when the mailbox is larger than an export may be, `cancelled` when the
+  device cancelled it or one of the events below ended it, and otherwise
+  `unavailable`.
+
+`device` is the device that signed. No event tells it of a new state, so it asks
+again. Before it asks for a part, a device requires
+`checkExportStatus(status,{operation,device})`: the operation it signed and its
+own id.
+
+ExportPartRequest is `{id,file,offset}` and ExportPart `{id,file,offset,data}`,
+with that file's bytes from that offset in unpadded canonical base64url. The parts
+go in order, first all of `mbox` and then all of `metadata`, each from offset 0.
+Each holds exactly 524,288 bytes, the last one of a file the rest. The hub answers
+the next part, or the one before again, however often its answer is lost; any
+other part, or an export that isn't ready, is `STALE`. Nothing is asked at the end
+of `mbox`: that is `STALE` too.
+`checkExportPart(part,request,status)` holds only for exactly the part asked.
+
+The hub keeps both ready files for an hour, and each part that it answers starts
+the hour again, so that a large mailbox also arrives over a slow line. At the
+latest 24 hours after the operation was accepted the files are gone. They can wait
+that long because they are encrypted. `remainingMs`, 1 to 3,600,000, always tells
+the time to the nearer of these two ends. Both count as for a backup. The answer
+`failed` stays for an hour.
+
+After the last part of a file the device compares the SHA-256 of its parts with
+`sha256`. It deletes what it saved of both files when a check fails or the
+download stops before the end. Once both match, the device has its export, and
+only then does it ask for `metadata` at an offset equal to its `byteLength`:
+`data` is empty, and the hub deletes both files. A lost answer or `NOT_FOUND` to
+this last request changes nothing for the device.
+
+ExportCancelRequest is `{id}`, and ExportCancelled `{id}` repeats it. The hub
+stops an export that is still running and deletes what it made of it, finished
+files too, before it answers. The state is then `failed` with `cancelled`; an
+export that had failed before keeps its reason. When a file can't be deleted yet,
+the answer is `UNAVAILABLE`. The export has ended all the same, as its state then
+shows, and the device can cancel it again. Cancelling takes no PIN, because it only
+takes something back.
+
+An export, a ready one too, also ends when the device that signed is revoked or
+loses `admin`, when the exported account is disconnected, and when the hub is
+locked, paused or restarted. The hub then deletes both files, and the state is
+`failed` with `cancelled`; after a restart the hub knows nothing of the export any
+more. A file that the hub can't delete at once, or that a crash left, never keeps an
+export open or blocks the next one: the hub tries again later and at its next start.
+
+The hub makes one export at a time. While one is `preparing`, it creates and
+accepts no other `data.export` operation and answers `UNAVAILABLE`.
+
+`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
+that has no export, and an export that was fetched, ran out of time or ended with
+a restart of the hub. The hub checks the device itself on every request,
+so a confirmation that ended after the approval refuses the rest of the files with
+`FORBIDDEN`.
+
+No member names a folder, a file name or an address: the app chooses where the
+files go and what they are called. Mail stands in no answer except as the
+encrypted bytes of a part. These forms grant nothing by themselves, and a hub that
+doesn't serve the routes yet answers `NOT_FOUND`.
 
 ## Events and failures
 

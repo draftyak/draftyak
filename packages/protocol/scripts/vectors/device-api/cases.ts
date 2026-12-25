@@ -8,7 +8,12 @@ import { requiredAckCodes } from "../../../src/statements.ts";
 import type { VectorFile } from "../../vectors.ts";
 import { exampleSnapshot, SNAPSHOT_IAT, SNAPSHOT_IDS, scheduleAt } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
+import { backupValues } from "./backup.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
+import { exportValues } from "./export.ts";
+import { listenerValues } from "./listeners.ts";
+import { recoveryValues } from "./recovery.ts";
+import { revocationValues } from "./revocation.ts";
 
 export interface ApiCase extends Record<string, unknown> {
 	id: string;
@@ -39,6 +44,8 @@ function publicPoint(scalar: number): string {
 }
 export const publicKey: string = publicPoint(1);
 const otherKey = publicPoint(2);
+// A fixture key only: Bech32 of the bytes 0 to 31.
+export const ageRecipient = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
 // A pairing SAS with leading zeros, as the hub shows it for the fixture's candidate.
 export const reviewSas = "004917";
 export function sendFixture(scheduled = false): ObjectValue {
@@ -292,17 +299,32 @@ const ids = Array.from(
 	(_, n) => `01JAZ3W3B6Q8M2V0G5T9K${n.toString().padStart(5, "0")}`,
 );
 // The IDs a request of each admin kind with a review subject names: the account, device or AI
-// instance the subject describes, or none for Back up now. Every other admin kind takes up to 100.
+// instance the subject describes, or none where it describes the hub. Every other admin kind takes
+// up to 100.
 const requestIds: Readonly<Record<string, number>> = {
 	"plugin.install": 2,
 	"plugin.upgrade": 2,
 	"account.connect": 1,
 	"account.disconnect": 1,
 	"account.mode-full": 1,
+	"tool.secret-set": 1,
+	"policy.routing-loosen": 2,
+	"policy.auto-draft-enable": 2,
+	"access.bind-address-add": 0,
+	"access.advertised-addresses-set": 0,
 	"security.device-capabilities": 1,
+	"security.pin-change": 0,
+	"data.export": 1,
 	"data.backup": 0,
 	"ai.credential-connect": 1,
 	"ai.credential-disconnect": 1,
+};
+// The wanted value that a request carries beside its IDs, where the hub can't know it.
+const wantedValues: Readonly<Record<string, ObjectValue>> = {
+	"access.bind-address-add": { address: "192.168.1.20:8443" },
+	"access.advertised-addresses-set": { addresses: ["192.168.1.20:8443"] },
+	"security.device-capabilities": { capabilities: ["read", "draft", "organize"] },
+	"data.export": { recipient: ageRecipient },
 };
 export function apiCases(): ApiCase[] {
 	const cases: ApiCase[] = [];
@@ -356,6 +378,8 @@ export function apiCases(): ApiCase[] {
 		PairingWindow: { pairingCode: "draftyak-pair:v1:test" },
 		OperationRequest: { kind: "pair-confirm", ids: [id.candidate], preset: "desktop" },
 		OperationCreated: { id: id.op },
+		OperationSecret: { secret: "DYTEST-operation-secret" },
+		OperationSecretHeld: { id: id.op },
 		SyncPause: { paused: false },
 		Accepted: { kind: "approval.send.v1", id: id.outbox },
 		SendReview: send.review,
@@ -367,6 +391,11 @@ export function apiCases(): ApiCase[] {
 		EventsRequest: { after: null },
 		EventFrame: { type: "ready", cursor: "" },
 		ApiError: { code: "INVALID_REQUEST" },
+		...revocationValues,
+		...recoveryValues,
+		...listenerValues,
+		...backupValues,
+		...exportValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -406,7 +435,12 @@ export function apiCases(): ApiCase[] {
 		["extra", { ...confirmed, statement: sendChallenge.statement }],
 	] as const)
 		schema("BootstrapStatus", value, false, label);
-	for (const schemaName of ["BootstrapRequest", "PairingWindowRequest", "SignedEnvelope"]) {
+	for (const schemaName of [
+		"BootstrapRequest",
+		"PairingWindowRequest",
+		"SignedEnvelope",
+		"DeviceRevocationRequest",
+	]) {
 		for (const length of [5, 6, 64, 65])
 			schema(
 				schemaName,
@@ -470,18 +504,42 @@ export function apiCases(): ApiCase[] {
 		for (const length of [0, 1, 2])
 			schema(
 				"OperationRequest",
-				{ kind, ids: ids.slice(0, length) },
+				{ kind, ids: ids.slice(0, length), ...wantedValues[kind] },
 				length === count,
 				`${kind}-count-${length}`,
 			);
-	schema("OperationRequest", { kind: "data.export", ids: [] }, true, "empty-admin-ids");
+	for (const [kind, value] of Object.entries(wantedValues)) {
+		const named = { kind, ids: ids.slice(0, requestIds[kind]) };
+		schema("OperationRequest", named, false, `${kind}-no-wanted-value`);
+		for (const [other, count] of Object.entries(requestIds))
+			if (other !== kind)
+				schema(
+					"OperationRequest",
+					{ kind: other, ids: ids.slice(0, count), ...wantedValues[other], ...value },
+					false,
+					`${other}-with-${Object.keys(value).join("-")}`,
+				);
+		schema(
+			"OperationRequest",
+			{ kind: "tool.enable", ids: [], ...value },
+			false,
+			`tool.enable-with-${Object.keys(value).join("-")}`,
+		);
+		add(
+			`new-operation-${kind}`,
+			"request",
+			{ route: "new-operation", value: { ...named, ...value } },
+			true,
+		);
+	}
+	schema("OperationRequest", { kind: "tool.enable", ids: [] }, true, "empty-admin-ids");
 	for (const kind of ["login", "consent", "agent-session", "unknown"])
 		schema("OperationRequest", { kind, ids: [id.op] }, false, `kind-${kind}`);
 	for (const [label, list] of [
 		["101", ids],
 		["duplicate", [id.op, id.op]],
 	] as const)
-		schema("OperationRequest", { kind: "data.export", ids: list }, false, label);
+		schema("OperationRequest", { kind: "tool.enable", ids: list }, false, label);
 	for (const list of [[], [id.candidate, id.op]])
 		schema(
 			"OperationRequest",
@@ -491,7 +549,7 @@ export function apiCases(): ApiCase[] {
 		);
 	schema(
 		"OperationRequest",
-		{ kind: "data.export", ids: [id.op], preset: "desktop" },
+		{ kind: "tool.enable", ids: [id.op], preset: "desktop" },
 		false,
 		"preset-wrong-kind",
 	);
@@ -873,6 +931,17 @@ export function apiCases(): ApiCase[] {
 					operation,
 				});
 		}
+		if (routes.indexOf(route) >= 15) {
+			const alone = { ...peer, capabilities: [route.capability] };
+			add(`access-${route.id}-capability-alone`, "access", { route: route.id, peer: alone }, true);
+			add(`access-${route.id}-other-capabilities`, "access", {
+				route: route.id,
+				peer: {
+					...peer,
+					capabilities: presets.desktop.filter((held) => held !== route.capability),
+				},
+			});
+		}
 		for (const direction of ["request", "response"] as const) {
 			const cap = direction === "request" ? route.requestBytes : route.responseBytes;
 			add(
@@ -935,6 +1004,7 @@ export function apiCases(): ApiCase[] {
 		bootstrap: fixtures.BootstrapRequest,
 		"pairing-window": fixtures.PairingWindowRequest,
 		"new-operation": fixtures.OperationRequest,
+		"operation-secret": fixtures.OperationSecret,
 		challenge: send.request,
 		"send-approval": envelope,
 		"pair-confirmation": pairEnvelope,
@@ -942,6 +1012,12 @@ export function apiCases(): ApiCase[] {
 		admin: adminEnvelope,
 		"sync-pause": fixtures.SyncPause,
 		events: fixtures.EventsRequest,
+		"device-revocation": fixtures.DeviceRevocationRequest,
+		"recovery-cancel": fixtures.RecoveryCancelRequest,
+		"listener-removal": fixtures.ListenerRemovalRequest,
+		"backup-part": fixtures.BackupPartRequest,
+		"export-part": fixtures.ExportPartRequest,
+		"export-cancel": fixtures.ExportCancelRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -950,9 +1026,20 @@ export function apiCases(): ApiCase[] {
 		"send-review": send.review,
 		"new-operation": fixtures.OperationCreated,
 		"operation-review": pair.review,
+		"operation-secret": fixtures.OperationSecretHeld,
 		challenge: send.challenge,
 		"sync-pause": fixtures.SyncPause,
 		events: fixtures.EventFrame,
+		"device-revocation": fixtures.DeviceRevocation,
+		"recovery-status": fixtures.RecoveryStatus,
+		"recovery-cancel": fixtures.RecoveryCancelled,
+		"listener-status": fixtures.ListenerStatus,
+		"listener-removal": fixtures.ListenerRemoved,
+		"backup-file": fixtures.BackupFile,
+		"backup-part": fixtures.BackupPart,
+		"export-status": fixtures.ExportStatus,
+		"export-part": fixtures.ExportPart,
+		"export-cancel": fixtures.ExportCancelled,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

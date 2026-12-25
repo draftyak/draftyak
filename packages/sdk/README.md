@@ -159,7 +159,9 @@ own tokens; tokens correlate notifications and grant no authority. Other
 handlers retain `PluginContext.progress(token, value, total?)` for host messages.
 Provider handlers must report at least every 10 seconds while drafting; M1.15's
 long-running provider contract fixture checks cadence. The SDK creates neither
-tokens nor automatic progress intervals.
+tokens nor automatic progress intervals. A draft and its `fetch` calls with
+`stream: true` end 30 seconds after the last report or received chunk, and after
+10 minutes in any case. Every other request keeps its 30 seconds.
 
 `defineToolPlugin({manifest, probe, lookup: {'kb.lookup': (args, context) => result}})`
 requires exactly the manifest's declared lookup kinds. Its arguments and results
