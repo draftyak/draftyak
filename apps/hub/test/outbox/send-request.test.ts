@@ -657,8 +657,10 @@ describe("a request that can't be sent", () => {
 		await box.reparse(read, { headers });
 		waiting(ask(first));
 		refusedAs(second, "MAIL_MISSING");
-		// It is stored, but nothing can answer a mail without an id of its own.
-		refusedAs(third, "UNAVAILABLE");
+		// A mail without an id of its own is stored too, and answered by its thread alone.
+		expect(waiting(ask(third)).snapshot).toMatchObject({
+			email: { threadId: bare.threadId, references: [] },
+		});
 	});
 	it("is refused for a warning that the owner hasn't seen", async () => {
 		const draft = mail({ body: "DYTEST number 2718281828" });
