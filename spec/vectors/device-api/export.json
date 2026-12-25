@@ -2920,6 +2920,17 @@
       "valid": false
     },
     {
+      "id": "export-part-request-unsafe-offset",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 9007199254740992
+      },
+      "valid": false
+    },
+    {
       "id": "export-part-request-fraction",
       "action": "request",
       "route": "export-part",
@@ -3148,6 +3159,18 @@
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "file": "mbox",
         "offset": -1,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-part-answer-unsafe-offset",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 9007199254740992,
         "data": "RFlURVNULWV4cG9ydA"
       },
       "valid": false
