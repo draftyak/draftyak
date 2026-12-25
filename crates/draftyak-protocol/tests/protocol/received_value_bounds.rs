@@ -294,7 +294,11 @@ fn far_owned<T: DeserializeOwned + Debug>(code: &str, valid: &Value) {
 #[test]
 fn owned_values_with_bounded_cleanup_are_refused_on_a_two_mebibyte_stack() {
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "owned_value_depth_child", "--nocapture"])
+        .args([
+            "--exact",
+            "received_value_bounds::owned_value_depth_child",
+            "--nocapture",
+        ])
         .env(OWNED_CHILD, "1")
         .output()
         .unwrap();

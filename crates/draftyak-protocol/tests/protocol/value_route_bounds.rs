@@ -142,7 +142,11 @@ impl Entry {
 fn deep_values_do_not_overflow_before_the_typed_decoder_can_refuse_them() {
     // An aborted small-stack child is a failing regression, not an abort of this whole test run.
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "deep_value_child", "--nocapture"])
+        .args([
+            "--exact",
+            "value_route_bounds::deep_value_child",
+            "--nocapture",
+        ])
         .env(CHILD_ENV, "1")
         .output()
         .unwrap();
