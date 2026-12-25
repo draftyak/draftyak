@@ -512,7 +512,9 @@ The hub keeps a ready file for an hour, and each part that it answers starts the
 hour again, so that a large backup also arrives over a slow line. At the latest
 24 hours after the operation was accepted the file is gone. It can wait that long
 because it is encrypted. `remainingMs`, 1 to 3,600,000, always tells the time to
-the nearer of these two ends.
+the nearer of these two ends. The hour counts only while the hub's computer is
+awake, so a download that its sleep interrupts can go on. The 24 hours count by the
+calendar clock, and a clock that is set back never makes them longer.
 
 After the last part the device compares the SHA-256 of all parts with `sha256`. It
 deletes what it saved when a check fails or the download stops before that. Once
@@ -531,8 +533,9 @@ other: `mbox` holds the messages whose bodies the hub has stored, and `metadata`
 describes every message the hub knows of the account. The `<id>` and every `id`
 here is that operation's. ExportStatus is one of:
 
-- `{state:'preparing',id,device,messages,bodies}` while the hub works: how many
-  messages it has read so far, and how many of them it has the body of.
+- `{state:'preparing',id,device,messages,bodies}` from the acceptance on, while the
+  hub works: how many messages it has read so far, and how many of them it has the
+  body of. Both are 0 until it has read the first one.
 - `{state:'ready',id,device,messages,bodies,files,remainingMs}`. The counts are
   final now: the messages in `metadata`, and those of them in `mbox`. `files` is
   `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
@@ -540,10 +543,11 @@ here is that operation's. ExportStatus is one of:
   most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
   encryption adds. `remainingMs` is how long the hub still keeps both if no other
   part is fetched.
-- `{state:'failed',id,device,reason}`, with nothing left of either file. `reason`
-  is `recipient` when the key is not a valid age key, `limit` when the mailbox is
-  larger than an export may be, `cancelled` when the device cancelled it or the
-  hub was locked or paused while it worked, and otherwise `unavailable`.
+- `{state:'failed',id,device,reason}`: the export has ended, and the hub answers no
+  part of it any more. `reason` is `recipient` when the key is not a valid age key,
+  `limit` when the mailbox is larger than an export may be, `cancelled` when the
+  device cancelled it or one of the events below ended it, and otherwise
+  `unavailable`.
 
 `device` is the device that signed. No event tells it of a new state, so it asks
 again. Before it asks for a part, a device requires
@@ -555,14 +559,16 @@ with that file's bytes from that offset in unpadded canonical base64url. The par
 go in order, first all of `mbox` and then all of `metadata`, each from offset 0.
 Each holds exactly 524,288 bytes, the last one of a file the rest. The hub answers
 the next part, or the one before again, however often its answer is lost; any
-other part, or an export that isn't ready, is `STALE`.
+other part, or an export that isn't ready, is `STALE`. Nothing is asked at the end
+of `mbox`: that is `STALE` too.
 `checkExportPart(part,request,status)` holds only for exactly the part asked.
 
 The hub keeps both ready files for an hour, and each part that it answers starts
 the hour again, so that a large mailbox also arrives over a slow line. At the
 latest 24 hours after the operation was accepted the files are gone. They can wait
 that long because they are encrypted. `remainingMs`, 1 to 3,600,000, always tells
-the time to the nearer of these two ends. The answer `failed` stays for an hour.
+the time to the nearer of these two ends. Both count as for a backup. The answer
+`failed` stays for an hour.
 
 After the last part of a file the device compares the SHA-256 of its parts with
 `sha256`. It deletes what it saved of both files when a check fails or the
@@ -574,13 +580,25 @@ this last request changes nothing for the device.
 ExportCancelRequest is `{id}`, and ExportCancelled `{id}` repeats it. The hub
 stops an export that is still running and deletes what it made of it, finished
 files too, before it answers. The state is then `failed` with `cancelled`; an
-export that had failed before keeps its reason. Cancelling takes no PIN, because
-it only takes something back.
+export that had failed before keeps its reason. When a file can't be deleted yet,
+the answer is `UNAVAILABLE`. The export has ended all the same, as its state then
+shows, and the device can cancel it again. Cancelling takes no PIN, because it only
+takes something back.
+
+An export, a ready one too, also ends when the device that signed is revoked or
+loses `admin`, when the exported account is disconnected, and when the hub is
+locked, paused or restarted. The hub then deletes both files, and the state is
+`failed` with `cancelled`; after a restart the hub knows nothing of the export any
+more. A file that the hub can't delete at once, or that a crash left, never keeps an
+export open or blocks the next one: the hub tries again later and at its next start.
+
+The hub makes one export at a time. While one is `preparing`, it creates and
+accepts no other `data.export` operation and answers `UNAVAILABLE`.
 
 `NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
 that has no export, and an export that was fetched, ran out of time or ended with
-a restart of the hub. The hub checks the device itself on every request, so a
-confirmation that ended after the approval refuses the rest of the files with
+a restart of the hub. The hub checks the device itself on every request,
+so a confirmation that ended after the approval refuses the rest of the files with
 `FORBIDDEN`.
 
 No member names a folder, a file name or an address: the app chooses where the
