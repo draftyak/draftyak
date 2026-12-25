@@ -45,8 +45,12 @@ export type DesktopReview =
 			readonly ids: readonly [plugin: string, version: string];
 	  }
 	| {
-			readonly kind: "ai.credential-connect" | "ai.credential-disconnect";
+			readonly kind: "ai.credential-connect" | "ai.credential-disconnect" | "tool.secret-set";
 			readonly ids: readonly [instance: string];
+	  }
+	| {
+			readonly kind: "policy.routing-loosen";
+			readonly ids: readonly [account: string, instance: string];
 	  };
 
 /** A web page that the app knows by name. The native side owns its address. */

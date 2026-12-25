@@ -2,6 +2,7 @@ import type { EventFrame } from "@draftyak/protocol/device-api";
 import { mountApplication } from "../src/app/mount-application.tsx";
 import type { SpaPlatform } from "../src/platform/spa-platform.ts";
 import { id, scriptedMail } from "../test/app/scripted-mail.ts";
+import { scriptedProviders } from "../test/app/scripted-providers.ts";
 
 export interface ScriptedHub {
 	readonly requests: readonly string[];
@@ -11,6 +12,10 @@ export interface ScriptedHub {
 	/** The hub forgets this account and says that something changed. */
 	loseAccount(value: number): void;
 	sendEvent(): void;
+	/** What the approval window of the desktop app was asked to show, oldest first. */
+	readonly reviews: readonly string[];
+	/** The owner enters the PIN in that window, which gives the focus back to the page. */
+	confirmReview(): void;
 	close(): Promise<void>;
 }
 declare global {
@@ -18,10 +23,14 @@ declare global {
 		readonly hubForTest: ScriptedHub;
 		/** Set before the page starts, for a hub that is off at first. */
 		readonly hubOffForTest?: boolean;
+		/** Set before the page starts, for a page outside the desktop app. */
+		readonly browserForTest?: boolean;
 	}
 }
 
 const mail = scriptedMail();
+const providers = scriptedProviders();
+const { openReview, ...providerCalls } = providers.calls;
 let reachable = window.hubOffForTest !== true;
 let closed = false;
 let streams = 0;
@@ -98,8 +107,9 @@ const platform: SpaPlatform = {
 const element = document.getElementById("root");
 if (element === null) throw new Error("DYTEST missing application root");
 const application = mountApplication(element, {
-	platform,
+	platform: window.browserForTest === true ? platform : { ...platform, openReview },
 	baseUrl: new URL("https://dytest-hub.invalid/"),
+	providerCalls,
 });
 const scripted: ScriptedHub = {
 	get requests() {
@@ -126,6 +136,13 @@ const scripted: ScriptedHub = {
 			kind: "account.changed",
 			ids: [id(1)],
 		} as EventFrame);
+	},
+	get reviews() {
+		return providers.reviews.map(({ kind }) => kind);
+	},
+	confirmReview() {
+		providers.confirm();
+		window.dispatchEvent(new Event("focus"));
 	},
 	close: () => application.close(),
 };

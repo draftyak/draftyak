@@ -123,6 +123,8 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
 			{ kind: "ai.credential-connect", ids: [id(11)] },
 			{ kind: "ai.credential-disconnect", ids: [id(11)] },
+			{ kind: "tool.secret-set", ids: [id(11)] },
+			{ kind: "policy.routing-loosen", ids: [id(1), id(11)] },
 		];
 		for (const review of reviews) {
 			expect(DesktopReviewRequest.safeParse(review).data).toEqual(review);
@@ -139,6 +141,9 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "ai.credential-connect", ids: [id(11), id(12)] },
 			{ kind: "ai.credential-connect", ids: [id(11)], preset: "desktop" },
 			{ kind: "ai.credential-disconnect", ids: ["DYTEST-instance"] },
+			{ kind: "tool.secret-set", ids: [id(11)], secret: "DYTEST-secret" },
+			{ kind: "policy.routing-loosen", ids: [id(11)] },
+			{ kind: "policy.routing-loosen", ids: [id(11), id(11)] },
 			{ kind: "security.key-rotate", ids: [] },
 			{ kind: "approval.send.v1", ids: [id(2)] },
 		])
