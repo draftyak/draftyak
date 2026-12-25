@@ -794,7 +794,7 @@ describe("host/fetch for channel plugins", () => {
 		["temporary", "TIMEOUT"],
 		["invalid_grant", "DENIED"],
 	] as const)("sends nothing when the refresh fails as %s", async (failure, code) => {
-		const f = await fixture("gmail-v1", { expiresIn: 20_000 });
+		const f = await fixture("gmail-v1", { expiresIn: -1_000 });
 		f.rebind({ refresh: () => Promise.reject(new CredentialRefreshError(failure)) });
 		expect(await f.run({})).toBe(code);
 		expect(f.connections).toBe(0);

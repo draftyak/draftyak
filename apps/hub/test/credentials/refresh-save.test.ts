@@ -2,14 +2,14 @@
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { CredentialError, CredentialRefreshError } from "../../src/credentials/vault.ts";
-import { cleanupFixtures, fakeClock, gmail, token, vaultFixture } from "./helpers.ts";
+import { cleanupFixtures, fakeClock, slack, slackValue, vaultFixture } from "./helpers.ts";
 
 afterEach(cleanupFixtures);
 it("does not restore an old value after the first clear COMMIT fails following a valid refresh answer", async () => {
 	const time = fakeClock();
 	const f = await vaultFixture({ clock: time.clock });
-	const owner = gmail();
-	const current = token(time.state.wall + 20 * 60_000);
+	const owner = slack();
+	const current = slackValue(time.state.wall + 20 * 60_000);
 	const reference = f.create(owner, current);
 	writeFileSync(
 		path.join(f.fault, "0001_fail_refresh_clear.sql"),
@@ -35,7 +35,7 @@ it("does not restore an old value after the first clear COMMIT fails following a
 				refresh: async () => {
 					adapterAnswered = true;
 					kept = f.row(reference);
-					return token(time.state.wall + 60 * 60_000);
+					return slackValue(time.state.wall + 60 * 60_000);
 				},
 			},
 			() => {
@@ -65,8 +65,8 @@ it.each(["invalid_grant", "temporary"] as const)(
 	async (failure) => {
 		const time = fakeClock();
 		const f = await vaultFixture({ clock: time.clock });
-		const owner = gmail();
-		const reference = f.create(owner, token(time.state.wall + 20 * 60_000));
+		const owner = slack();
+		const reference = f.create(owner, slackValue(time.state.wall + 20 * 60_000));
 		writeFileSync(
 			path.join(f.fault, "0001_fail_refresh_revoke.sql"),
 			`

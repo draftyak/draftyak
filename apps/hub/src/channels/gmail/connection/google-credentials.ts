@@ -3,12 +3,13 @@ import { request } from "node:https";
 import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { parseStrict } from "@draftyak/protocol/jcs";
+import { parseGmailRetryAfter } from "@draftyak/protocol/retry-after";
 import { Ulid } from "@draftyak/protocol/scalars";
+import { GMAIL_TOKEN_LIFE_MS } from "../../../credentials/registry.ts";
 import {
 	CredentialError,
 	type CredentialRefresh,
 	CredentialRefreshError,
-	type CredentialRefreshFailure,
 	type CredentialUse,
 	type CredentialValue,
 	type CredentialVault,
@@ -22,6 +23,7 @@ import {
 	resolveEgress,
 } from "../../../plugins/broker/network/index.ts";
 import type { HubStore } from "../../../store/store.ts";
+import { member } from "./google-oauth.ts";
 
 export const GMAIL_CREDENTIAL_MIGRATIONS: string = fileURLToPath(
 	new URL("./credential-migrations/", import.meta.url),
@@ -30,13 +32,12 @@ export const GMAIL_DELETION_DELAY_MS: number = 30 * 24 * 60 * 60_000;
 const HOST = "oauth2.googleapis.com";
 const MAX_RESPONSE_BYTES = 24_576;
 const unavailable = (): CredentialError => new CredentialError();
-const PRE_SEND_TEMPORARY = Symbol("pre-send temporary failure");
-const CONNECT_FAILURES = new Set(["ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ECONNRESET"]);
-interface ExchangeResponse {
+interface ExchangeAnswer {
 	readonly status: number;
+	readonly retryAfter: string | undefined;
+	/** Undefined when it isn't readable JSON. */
 	readonly body: unknown;
 }
-type ExchangeResult = ExchangeResponse | typeof PRE_SEND_TEMPORARY;
 type GoogleTokens = Extract<CredentialValue, { kind: "gmail-oauth" }>;
 export interface GoogleDesktopClient {
 	readonly clientId: string;
@@ -101,64 +102,26 @@ function client(raw: GoogleDesktopClient): GoogleDesktopClient {
 	});
 }
 
-function temporaryConnectFailure(error: unknown): boolean {
-	try {
-		if (error === null || typeof error !== "object" || types.isProxy(error)) return false;
-		const code = Object.getOwnPropertyDescriptor(error, "code");
-		return (
-			!!code &&
-			"value" in code &&
-			typeof code.value === "string" &&
-			CONNECT_FAILURES.has(code.value)
-		);
-	} catch {
-		return false;
-	}
-}
-
-function oauthError(
-	result: object,
-): "invalid_grant" | "server_error" | "temporarily_unavailable" | undefined {
-	if (types.isProxy(result)) throw unavailable();
-	if (![Object.prototype, null].includes(Object.getPrototypeOf(result))) throw unavailable();
-	const error = Object.getOwnPropertyDescriptor(result, "error");
-	if (error === undefined) return undefined;
-	for (const key of Reflect.ownKeys(result)) {
-		if (key !== "error" && key !== "error_description" && key !== "error_uri") throw unavailable();
-		const member = Object.getOwnPropertyDescriptor(result, key);
-		if (
-			!member?.enumerable ||
-			!("value" in member) ||
-			typeof member.value !== "string" ||
-			Buffer.byteLength(member.value) > 8192 ||
-			/\p{Cc}/u.test(member.value)
-		)
-			throw unavailable();
-	}
-	if (
-		error.value === "invalid_grant" ||
-		error.value === "server_error" ||
-		error.value === "temporarily_unavailable"
-	)
-		return error.value;
-	return undefined;
-}
+/** Google's clear word that the stored permission has ended. No other answer ends a sign-in. */
+const isRefusal = ({ status, body }: ExchangeAnswer): boolean =>
+	status === 400 &&
+	member(body, "error") === "invalid_grant" &&
+	member(body, "access_token") === undefined;
 
 /** Fixed native token exchange: DNS pinning, TLS, cancellation, bounded body and no redirects. */
 async function exchange(
 	form: Buffer,
 	policy: EgressPolicy,
 	signal: AbortSignal,
-): Promise<ExchangeResult> {
+): Promise<ExchangeAnswer> {
 	const pin = await resolveEgress(HOST, 443, policy, signal);
 	signal.throwIfAborted();
 	const connection = createPinnedHttpsConnection(HOST, 443, pin, policy);
 	return new Promise((resolve, reject) => {
 		let settled = false,
-			bodyStarted = false,
 			length = 0;
 		const chunks: Buffer[] = [];
-		const finish = (result?: ExchangeResult): void => {
+		const finish = (result?: ExchangeAnswer): void => {
 			if (settled) return;
 			settled = true;
 			abort[Symbol.dispose]();
@@ -179,41 +142,33 @@ async function exchange(
 			},
 		});
 		const abort = addAbortListener(signal, () => finish());
-		req.once("error", (error: unknown) =>
-			finish(
-				!bodyStarted && !signal.aborted && temporaryConnectFailure(error)
-					? PRE_SEND_TEMPORARY
-					: undefined,
-			),
-		);
+		req.once("error", () => finish());
 		connection.guard(
 			req,
 			() => settled || signal.aborted,
-			() => {
-				// After handing the token body to the socket, a lost reply has an unknown outcome.
-				bodyStarted = true;
-				req.end(form);
-			},
+			() => req.end(form),
 			() => finish(),
 		);
 		req.once("response", (response) => {
-			const status = response.statusCode ?? 0;
-			if (
-				settled ||
-				signal.aborted ||
-				!([200, 400, 401, 429].includes(status) || (status >= 500 && status <= 599)) ||
-				(response.headers["content-encoding"] &&
-					response.headers["content-encoding"] !== "identity") ||
-				!/^application\/json(?:;|$)/i.test(response.headers["content-type"] ?? "")
-			) {
+			if (settled || signal.aborted) {
 				response.destroy();
 				return finish();
 			}
+			const { statusCode: status = 0, headers } = response;
+			const answered = (body: unknown): void =>
+				finish({ status, retryAfter: headers["retry-after"], body });
+			const unreadable = (): void => {
+				response.destroy();
+				answered(undefined);
+			};
+			if (
+				(headers["content-encoding"] ?? "identity") !== "identity" ||
+				!/^application\/json(?:;|$)/i.test(headers["content-type"] ?? "")
+			)
+				return unreadable();
 			response.on("data", (chunk: Buffer) => {
-				if (!Buffer.isBuffer(chunk) || chunk.length > MAX_RESPONSE_BYTES - length) {
-					response.destroy();
-					return finish();
-				}
+				if (!Buffer.isBuffer(chunk) || chunk.length > MAX_RESPONSE_BYTES - length)
+					return unreadable();
 				length += chunk.length;
 				chunks.push(Buffer.from(chunk));
 			});
@@ -222,13 +177,9 @@ async function exchange(
 			response.once("end", () => {
 				const bytes = Buffer.concat(chunks);
 				try {
-					if (!response.complete) throw unavailable();
-					finish({
-						status,
-						body: parseStrict(bytes),
-					});
+					answered(response.complete ? parseStrict(bytes) : undefined);
 				} catch {
-					finish();
+					answered(undefined);
 				} finally {
 					bytes.fill(0);
 				}
@@ -332,10 +283,45 @@ export class GmailCredentials {
 			deleteAt: integer(row.delete_at as number),
 		});
 	}
+	/** Records Google's refusal, if the sign-in that it refused is still the stored one. */
+	#end(context: CredentialUse, row: Binding): void {
+		const { database, vault } = this.#options;
+		database.write((scope) => {
+			const sql = database.sql(scope);
+			vault.assertRefreshCurrentInTransaction(sql, context);
+			const at = integer(this.#now());
+			if (
+				sql.run(
+					"UPDATE main.gmail_credentials SET invalid_at=?,delete_at=? WHERE account_id=? AND credential_ref=? AND invalid_at IS NULL",
+					[at, integer(at + this.#delay), row.account_id, context.reference],
+				).changes !== 1
+			)
+				throw unavailable();
+			this.#notify(scope, row);
+			// Last: it ends this exchange and every use of the value, and a rollback doesn't undo that.
+			vault.invalidateInTransaction(sql, context.reference, context.binding, "revoke");
+		});
+	}
+	#tokens({ status, body }: ExchangeAnswer, refreshToken: string): GoogleTokens {
+		if (
+			status !== 200 ||
+			member(body, "error") !== undefined ||
+			member(body, "token_type") !== "Bearer"
+		)
+			throw unavailable();
+		const seconds = integer(member(body, "expires_in") as number, 1);
+		// The vault renews a token that seems to live longer, and would do so at every use.
+		return Object.freeze({
+			kind: "gmail-oauth",
+			accessToken: text(member(body, "access_token")),
+			refreshToken: text(member(body, "refresh_token") ?? refreshToken),
+			expiresAt: integer(this.#now()) + Math.min(seconds * 1000, GMAIL_TOKEN_LIFE_MS),
+		});
+	}
 	async #refresh(value: CredentialValue, context: CredentialUse): Promise<GoogleTokens> {
-		let body: Buffer | undefined;
-		let classified: CredentialRefreshFailure | undefined;
-		let refreshSignal: AbortSignal | undefined;
+		let form: Buffer | undefined,
+			waitMs = 0,
+			ended = false;
 		try {
 			if (
 				value.kind !== "gmail-oauth" ||
@@ -351,7 +337,7 @@ export class GmailCredentials {
 			);
 			if (!row || row.invalid_at !== null) throw unavailable();
 			const selected = client(this.#options.clientFor(row.account_id));
-			body = Buffer.from(
+			form = Buffer.from(
 				new URLSearchParams({
 					grant_type: "refresh_token",
 					client_id: selected.clientId,
@@ -360,81 +346,18 @@ export class GmailCredentials {
 				}).toString(),
 			);
 			const signal = AbortSignal.any([context.signal, AbortSignal.timeout(this.#timeout)]);
-			refreshSignal = signal;
-			const response = await exchange(body, this.#policy, signal);
+			const answer = await exchange(form, this.#policy, signal);
 			signal.throwIfAborted();
-			if (response === PRE_SEND_TEMPORARY) {
-				classified = "temporary";
-				throw unavailable();
-			}
-			const result = response.body;
-			if (!result || typeof result !== "object" || Array.isArray(result)) throw unavailable();
-			const error = oauthError(result);
-			const members = result as Record<string, unknown>;
-			if (
-				(response.status === 429 || (response.status >= 500 && response.status <= 599)) &&
-				(error === "server_error" || error === "temporarily_unavailable")
-			) {
-				classified = "temporary";
-				throw unavailable();
-			}
-			if (response.status === 400 && error === "invalid_grant") {
-				this.#options.database.write((scope) => {
-					const sql = this.#options.database.sql(scope);
-					const current = sql.get<{ generation: number; status: string }>(
-						"SELECT generation,status FROM main.credentials WHERE id=? AND owner_kind='account' AND owner_id=? AND kind='gmail-oauth'",
-						[context.reference, row.account_id],
-					);
-					if (
-						signal.aborted ||
-						current?.generation !== context.generation ||
-						current.status !== "refreshing"
-					)
-						throw unavailable();
-					const at = integer(this.#now()),
-						until = integer(at + this.#delay);
-					if (
-						sql.run(
-							"UPDATE main.gmail_credentials SET invalid_at=?,delete_at=? WHERE account_id=? AND credential_ref=? AND invalid_at IS NULL",
-							[at, until, row.account_id, context.reference],
-						).changes !== 1
-					)
-						throw unavailable();
-					this.#notify(scope, row);
-				});
-				classified = "invalid_grant";
-				throw unavailable();
-			}
-			if (
-				response.status !== 200 ||
-				!Object.hasOwn(members, "access_token") ||
-				!Object.hasOwn(members, "expires_in") ||
-				!Object.hasOwn(members, "token_type") ||
-				members.token_type !== "Bearer"
-			)
-				throw unavailable();
-			const seconds = integer(members.expires_in as number, 1, 31_536_000);
-			const refreshToken = Object.hasOwn(members, "refresh_token")
-				? text(members.refresh_token)
-				: value.refreshToken;
-			return Object.freeze({
-				kind: "gmail-oauth",
-				accessToken: text(members.access_token),
-				refreshToken,
-				expiresAt: integer(integer(this.#now()) + seconds * 1000),
-			});
-		} catch {
-			// Only the branches above can classify a running exchange; caller errors carry no authority.
-			if (
-				classified !== undefined &&
-				refreshSignal !== undefined &&
-				!refreshSignal.aborted &&
-				!context.signal.aborted
-			)
-				throw new CredentialRefreshError(classified);
+			waitMs = parseGmailRetryAfter(answer.retryAfter, this.#now) ?? 0;
+			if (!isRefusal(answer)) return this.#tokens(answer, value.refreshToken);
+			this.#end(context, row);
+			ended = true;
 			throw unavailable();
+		} catch {
+			// The refresh token outlives an exchange, so whatever else went wrong may be tried again.
+			throw new CredentialRefreshError(ended ? "invalid_grant" : "temporary", waitMs);
 		} finally {
-			body?.fill(0);
+			form?.fill(0);
 		}
 	}
 	toJSON(): string {

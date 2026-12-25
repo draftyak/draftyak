@@ -159,7 +159,7 @@ async function run() {
 						assert.ok(ordinal(coreTable) < ordinal(name), "Core schema must precede component schemas");
 					}
 				}
-				assert.equal(namespaces.length, 23);
+				assert.equal(namespaces.length, 24);
 				assert.deepEqual(
 					rows.map(({ name }) => name).filter((name) => name.startsWith("_migrations_")).sort(),
 					namespaces.flatMap((namespace) => [`_migrations_${namespace}`, `_migrations_${namespace}_lock`]).sort(),

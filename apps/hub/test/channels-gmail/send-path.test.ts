@@ -373,6 +373,7 @@ describe("an account that can't send", () => {
 			cut: boolean[] = [];
 		let isBegun = false;
 		renewToken(gmail.hub.port, item, 20 * MINUTE);
+		const { saves } = gmail.signIn(item);
 		gmail.google.refresh = async (value, { signal }) => {
 			isBegun = true;
 			await gmail.hub.clock.after(2 * SECOND);
@@ -381,10 +382,10 @@ describe("an account that can't send", () => {
 		};
 		const run = await gmail.start();
 		for (let turn = 0; turn < 60 && !isBegun; turn++) await gmail.pass(SECOND);
-		expect(gmail.signIn(item)).toBe("refreshing");
+		expect(gmail.signIn(item)).toEqual({ status: "active", saves });
 		await gmail.stop(run);
 		expect(cut).toEqual([false]);
-		expect(gmail.signIn(item)).toBe("active");
+		expect(gmail.signIn(item)).toEqual({ status: "active", saves: saves + 1 });
 		expect(gmail.hub.state(item).state).toBe("SCHEDULED");
 	});
 

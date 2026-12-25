@@ -758,14 +758,13 @@ describe("a credential that a send can't use yet", () => {
 		expectClaimed(p, item, await claimItem(p, item));
 	});
 
-	it("refuses a claim after a refresh that was cut off", async () => {
+	it("lets a claim go on after a refresh that was cut off, while a mailbox's token lasts", async () => {
 		const p = await shared(),
 			item = await approved(p, "now", "email"),
 			{ answer, over } = await refresh(p, item);
 		answer.reject(new Error("DYTEST cut off"));
 		await over;
-		expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
-		expectUntouched(p, item);
+		expectClaimed(p, item, await claimItem(p, item));
 	});
 
 	it("makes a claim wait if the token ends before the ticket does", async () => {

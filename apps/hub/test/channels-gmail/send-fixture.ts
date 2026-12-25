@@ -334,14 +334,16 @@ export class GmailHub {
 			),
 		);
 	}
-	/** The state of the account's stored sign-in. */
-	signIn({ binding }: ApprovedItem): string | undefined {
-		return this.hub.f.native.store.read((db) =>
-			db.get<{ status: string }>(
-				"SELECT status FROM main.credentials WHERE owner_id=? ORDER BY id DESC LIMIT 1",
+	/** The account's stored sign-in. Its number goes up with every new token that is saved. */
+	signIn({ binding }: ApprovedItem): { readonly status: string; readonly saves: number } {
+		const row = this.hub.f.native.store.read((db) =>
+			db.get<{ status: string; saves: number }>(
+				"SELECT status,generation AS saves FROM main.credentials WHERE owner_id=? ORDER BY id DESC LIMIT 1",
 				[binding.accountId],
 			),
-		)?.status;
+		);
+		if (!row) throw new Error("DYTEST no sign-in");
+		return row;
 	}
 	draft({ binding }: ApprovedItem): { readonly state: string; readonly locked: boolean } {
 		const { draft, lockId } = this.hub.f.revisions.current(binding);

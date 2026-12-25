@@ -379,6 +379,7 @@ describe("Gmail reads", () => {
 			begun = Promise.withResolvers<AbortSignal>(),
 			google = Promise.withResolvers<void>();
 		renewToken(gmail.hub.port, other, 60_000);
+		const { saves } = gmail.signIn(other);
 		gmail.google.refresh = async (value, { signal }) => {
 			begun.resolve(signal);
 			await google.promise;
@@ -395,10 +396,10 @@ describe("Gmail reads", () => {
 		await gmail.pass(2_000);
 		expect(drained).toBe(false);
 		expect(exchange.aborted).toBe(false);
-		expect(gmail.signIn(other)).toBe("refreshing");
+		expect(gmail.signIn(other)).toEqual({ status: "active", saves });
 		google.resolve();
 		await draining;
-		expect(gmail.signIn(other)).toBe("active");
+		expect(gmail.signIn(other)).toEqual({ status: "active", saves: saves + 1 });
 		// Nobody waits for the answer any more, so nothing is asked with the new token.
 		expect(gmail.wire).toEqual([]);
 	});
@@ -432,7 +433,7 @@ describe("Gmail reads", () => {
 		"tells a refresh that failed as %s from an ended sign-in: %s",
 		async (kind, failure) => {
 			const other = await gmail.approve();
-			renewToken(gmail.hub.port, other, 60_000);
+			renewToken(gmail.hub.port, other, -1_000);
 			gmail.google.refresh = () => Promise.reject(new CredentialRefreshError(kind));
 			expect(
 				await read(profile, { refreshAheadMs: 300_000 }, undefined, other.binding.accountId),

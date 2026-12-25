@@ -207,10 +207,10 @@ describe("shared refresh and revision coordination", () => {
 	});
 	it("cancels the refreshing caller promptly while its exchange still installs the rotated value", async () => {
 		const f = await fixture(),
-			owner = gmail(),
-			original = token(),
+			owner = slack(),
+			original = slackValue(0),
 			ref = f.create(owner, original),
-			rotated = token(later());
+			rotated = slackValue(later());
 		const started = deferred<void>(),
 			gate = deferred<CredentialValue>(),
 			external = new AbortController();
@@ -358,8 +358,8 @@ describe("shared refresh and revision coordination", () => {
 	});
 	it("exposes no rotated or stale authority after a real deferred commit failure, including reopen", async () => {
 		const f = await fixture(),
-			owner = gmail(),
-			ref = f.create(owner, token());
+			owner = slack(),
+			ref = f.create(owner, slackValue(0));
 		writeFileSync(
 			path.join(f.fault, "0001_commit_failure.sql"),
 			`
@@ -375,7 +375,7 @@ describe("shared refresh and revision coordination", () => {
 			f.vault.withCredential(
 				ref,
 				owner,
-				{ requestClass: "read", refresh: async () => token(later()) },
+				{ requestClass: "read", refresh: async () => slackValue(later()) },
 				() => {
 					uses++;
 				},
@@ -389,7 +389,7 @@ describe("shared refresh and revision coordination", () => {
 			vault.withCredential(
 				ref,
 				owner,
-				{ requestClass: "read", refresh: async () => token(later()) },
+				{ requestClass: "read", refresh: async () => slackValue(later()) },
 				() => {
 					uses++;
 				},
@@ -512,8 +512,8 @@ describe("shared refresh and revision coordination", () => {
 	});
 	it("redacts refresh failure and keeps stale authority unusable rather than retrying it", async () => {
 		const f = await fixture(),
-			owner = gmail(),
-			ref = f.create(owner, token());
+			owner = slack(),
+			ref = f.create(owner, slackValue(0));
 		let refreshes = 0;
 		const request = {
 			requestClass: "read" as const,

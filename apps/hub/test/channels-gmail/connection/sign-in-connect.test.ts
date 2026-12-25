@@ -456,7 +456,6 @@ describe("signing an account in again", () => {
 				s.changeAccount(id, { status: "credential_lost", deletionDeadline: s.clock.wall + 1_000 }),
 		],
 		["tokens were refused by Google", ({ id }) => s.failedRefresh(id, "invalid_grant")],
-		["tokens were lost in a refresh", ({ id }) => s.failedRefresh(id)],
 	])("calls no permission in use while the connected mailbox's %s", async (_name, lose) => {
 		const account = await s.connected();
 		expect(await cancelledAtReview(again(account.id))).toMatchObject({ cleanup: "kept" });
@@ -468,6 +467,12 @@ describe("signing an account in again", () => {
 		});
 		expect(await s.signInAs()).toMatchObject({ ...outcome, reason: "already-connected" });
 		expect(s.google.revoke).not.toHaveBeenCalled();
+	});
+
+	it("still knows that the mailbox works after a refresh of its tokens was cut off", async () => {
+		const account = await s.connected();
+		await s.failedRefresh(account.id);
+		expect(await cancelledAtReview(again(account.id))).toMatchObject({ cleanup: "kept" });
 	});
 
 	it("keeps the permission of a mailbox picked by mistake only for its own connection", async () => {
@@ -559,11 +564,10 @@ describe("signing an account in again", () => {
 		s.clock.advance(GMAIL_FLOW_TTL_MS - 1);
 		await settle();
 		const answer = deferred<GmailTokens>();
-		const refreshing = s.tokens(account.id, () => answer.promise);
+		const exchange = vi.fn(() => answer.promise);
+		const refreshing = s.tokens(account.id, exchange);
 		await settle();
-		expect(s.rows("SELECT status FROM main.credentials WHERE kind='gmail-oauth'")).toEqual([
-			{ status: "refreshing" },
-		]);
+		expect(exchange).toHaveBeenCalledOnce();
 
 		const clients = s.rows("SELECT * FROM main.gmail_account_clients");
 		const context = approve(review);

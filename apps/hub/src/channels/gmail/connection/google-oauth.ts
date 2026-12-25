@@ -180,7 +180,8 @@ function members(body: unknown): Readonly<Record<string, unknown>> {
 		? (body as Readonly<Record<string, unknown>>)
 		: {};
 }
-function member(body: unknown, name: string): unknown {
+/** An own member of a parsed answer; undefined when the answer isn't an object. */
+export function member(body: unknown, name: string): unknown {
 	const values = members(body);
 	return Object.hasOwn(values, name) ? values[name] : undefined;
 }

@@ -122,38 +122,42 @@ describe("an account that loses the credential it sends with", () => {
 		expect(told).toEqual([]);
 	});
 
-	it("is told of when a refresh is refused for good, not when it only fails", async () => {
-		const { f, vault, told, port } = await setup(),
-			refreshed = async (owner: CredentialBinding, failure: Error) => {
-				const reference = f.create(owner, token());
-				await expect(
-					vault.withCredential(
-						reference,
-						owner,
-						{
-							requestClass: "read",
-							refresh: async () => {
-								throw failure;
+	it.each([
+		["used up by one exchange", slack, slackValue, "refreshing"],
+		["exchanged again and again", gmail, token, "active"],
+	] as const)(
+		"is told of when a refresh is refused for good, not when it only fails: a token %s",
+		async (_name, binding, value, unclear) => {
+			const { f, vault, told, port } = await setup(),
+				refreshed = async (owner: CredentialBinding, failure: Error) => {
+					const reference = f.create(owner, value(0));
+					await expect(
+						vault.withCredential(
+							reference,
+							owner,
+							{
+								requestClass: "read",
+								refresh: async () => {
+									throw failure;
+								},
 							},
-						},
-						() => undefined,
-					),
-				).rejects.toThrow(CredentialError);
-				return f.row(reference)?.status;
-			};
-		expect(await refreshed(gmail(), new CredentialRefreshError("temporary"))).toBe("active");
-		expect(await refreshed(gmail(), new Error("DYTEST network"))).toBe("refreshing");
-		expect(told).toEqual([]);
-		const owner = gmail();
-		expect(await refreshed(owner, new CredentialRefreshError("invalid_grant"))).toBe("revoked");
-		expect(told.splice(0)).toEqual([[owner.ownerId, 0]]);
-		// Undone with the revocation, so the credential stays as unusable as while it was refreshed.
-		port.fails = true;
-		expect(await refreshed(gmail(), new CredentialRefreshError("invalid_grant"))).toBe(
-			"refreshing",
-		);
-		expect(told).toEqual([]);
-	});
+							() => undefined,
+						),
+					).rejects.toThrow(CredentialError);
+					return f.row(reference)?.status;
+				};
+			expect(await refreshed(binding(), new CredentialRefreshError("temporary"))).toBe("active");
+			expect(await refreshed(binding(), new Error("DYTEST network"))).toBe(unclear);
+			expect(told).toEqual([]);
+			const owner = binding();
+			expect(await refreshed(owner, new CredentialRefreshError("invalid_grant"))).toBe("revoked");
+			expect(told.splice(0)).toEqual([[owner.ownerId, 0]]);
+			// Undone with the revocation, so the credential stays as it was during the exchange.
+			port.fails = true;
+			expect(await refreshed(binding(), new CredentialRefreshError("invalid_grant"))).toBe(unclear);
+			expect(told).toEqual([]);
+		},
+	);
 
 	it("is told of by nobody during a restore, which ends unsent messages itself", async () => {
 		const { f, vault, told, later } = await setup();

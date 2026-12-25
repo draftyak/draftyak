@@ -2,7 +2,7 @@ import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import type { AddressInfo } from "node:net";
-import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import type { CredentialRefresh } from "../../src/credentials/vault.ts";
 import type { SendAttemptState } from "../../src/outbox/ticket-storage.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -202,6 +202,10 @@ it("sends an item whose token has run out as soon as the token can be refreshed"
 	await expect(hub.send()).resolves.toEqual({ kind: "busy", retryInMs: 15_000 });
 	expect(committed()).toEqual({ attempt: null, item: "APPROVED" });
 	expect(provider.requests).toEqual([]);
+	// The next exchange is due five seconds later.
+	const now = performance.now.bind(performance),
+		later = vi.spyOn(performance, "now").mockImplementation(() => now() + 5_000);
+	cleanup.push(() => later.mockRestore());
 	await expect(hub.send()).resolves.toEqual(ended("SENT"));
 	expect(committed()).toEqual({ attempt: "SENT", item: "SENT" });
 	expect(provider.requests).toEqual(["POST gmail.googleapis.com", "GET gmail.googleapis.com"]);

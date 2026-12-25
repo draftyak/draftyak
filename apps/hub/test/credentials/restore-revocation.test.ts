@@ -44,8 +44,8 @@ describe("credential revocation for a restore", () => {
 		];
 		const references = live.map(([owner, value]) => f.create(owner, value));
 		// An exchange that ended without a known result keeps its sealed value in a refreshing row.
-		const unfinished = gmail(),
-			kept = token();
+		const unfinished = slack(),
+			kept = slackValue(0);
 		const refreshing = f.create(unfinished, kept);
 		await expect(
 			f.vault.withCredential(

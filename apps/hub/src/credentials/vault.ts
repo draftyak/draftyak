@@ -16,6 +16,7 @@ import {
 import {
 	type CredentialKindRegistry,
 	findCredentialKind,
+	findRepeatableKind,
 	isBuiltinCredentialKind,
 	isCredentialKindRegistry,
 	isRegistrableCredentialKind,
@@ -87,23 +88,30 @@ export class CredentialError extends Error {
 }
 export type CredentialRefreshFailure = "temporary" | "invalid_grant";
 let refreshFailure: (error: unknown) => CredentialRefreshFailure | undefined = () => undefined;
+let askedWait: (error: unknown) => number = () => 0;
 /**
  * A refresh adapter throws this to classify its failure. "temporary" restores the previous value;
  * "invalid_grant" revokes the credential. Any other failure or the refresh time limit keeps the
- * credential unavailable until an authorized replacement, including after the store is reopened.
+ * credential unavailable until an authorized replacement, including after the store is reopened. A
+ * kind whose exchange may be repeated keeps its value after everything but "invalid_grant".
  */
 export class CredentialRefreshError extends Error {
 	readonly #failure: CredentialRefreshFailure;
+	readonly #waitMs: number;
 	static {
 		// A brand check reads no caller property and runs no proxy trap.
 		refreshFailure = (error) =>
 			typeof error === "object" && error !== null && #failure in error ? error.#failure : undefined;
+		askedWait = (error) =>
+			typeof error === "object" && error !== null && #waitMs in error ? error.#waitMs : 0;
 	}
-	constructor(failure: CredentialRefreshFailure) {
+	/** `waitMs` is how long the provider asked to be left alone. */
+	constructor(failure: CredentialRefreshFailure, waitMs = 0) {
 		super("Credential refresh failed");
-		if (failure !== "temporary" && failure !== "invalid_grant")
+		if ((failure !== "temporary" && failure !== "invalid_grant") || !(waitMs >= 0))
 			throw new TypeError("Unknown credential refresh failure");
 		this.#failure = failure;
+		this.#waitMs = waitMs;
 	}
 	get failure(): CredentialRefreshFailure {
 		return this.#failure;
@@ -113,6 +121,10 @@ export class CredentialRefreshError extends Error {
 export const CREDENTIAL_REFRESH_TIMEOUT_MS = 30_000;
 /** Below the shortest access token lifetime, so a fresh value never asks for another refresh. */
 export const MAX_REFRESH_AHEAD_MS = 1_800_000;
+/** Between two exchanges of a value: doubled after each failure, or as long as the provider asked. */
+const FIRST_PAUSE_MS = 5_000;
+const MAX_PAUSE_MS = 300_000;
+const MAX_ASKED_PAUSE_MS = 3_600_000;
 const unavailable = (): CredentialError => new CredentialError();
 const readStore = HubStore.prototype.read;
 const writeStore = HubStore.prototype.write;
@@ -166,12 +178,21 @@ const SELECT = `SELECT
 interface CredentialLock {
 	readonly waiters: Set<() => void>;
 }
+/** After a failed exchange of a repeatable kind, for the value of this generation only. */
+interface Pause {
+	readonly generation: number;
+	readonly failures: number;
+	readonly until: number;
+}
 interface Coordination {
 	readonly locks: Map<string, CredentialLock>;
 	readonly pending: Map<string, Set<AbortController>>;
 	readonly using: WeakSet<AbortController>;
 	/** Each settles once its exchange is over and the outcome is stored. */
 	readonly exchanges: Set<Promise<void>>;
+	/** The credentials of repeatable kinds with an exchange under way. */
+	readonly renewing: Set<string>;
+	readonly pauses: Map<string, Pause>;
 }
 const coordinators = new WeakMap<HubStore, Coordination>();
 const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
@@ -189,6 +210,10 @@ function captureSignal(input: unknown): AbortSignal {
 	// The native getter requires the actual signal brand without consulting caller properties.
 	if (typeof signalAborted?.call(input) !== "boolean") throw unavailable();
 	return input as AbortSignal;
+}
+interface PreparedValue {
+	readonly value: CredentialValue;
+	readonly generation: number;
 }
 interface VaultClock {
 	readonly wall: () => number;
@@ -417,7 +442,8 @@ const nextGeneration = (generation: number): number => {
 
 /**
  * Native persistence only. The account/admin owner must authorize lifecycle changes before these
- * calls. An unfinished refresh stays unavailable across store opens until authorized replacement.
+ * calls. An unfinished refresh stays unavailable across store opens until authorized replacement,
+ * except for a kind whose exchange may be repeated: its value stays in use until the next is saved.
  */
 export class CredentialVault {
 	readonly #store: HubStore;
@@ -477,6 +503,8 @@ export class CredentialVault {
 			pending: new Map(),
 			using: new WeakSet(),
 			exchanges: new Set(),
+			renewing: new Set(),
+			pauses: new Map(),
 		};
 		if (!shared) coordinators.set(store, this.#coordination);
 	}
@@ -983,7 +1011,7 @@ export class CredentialVault {
 			throw unavailable();
 		}
 	}
-	/** Throws unless the row is still refreshing at the context's generation and its signal is live. */
+	/** Throws unless the row is still in the exchange of this context and its signal is live. */
 	assertRefreshCurrentInTransaction(tx: SqlTransaction, context: CredentialUse): void {
 		try {
 			this.#unlocked();
@@ -994,7 +1022,8 @@ export class CredentialVault {
 			if (!Number.isSafeInteger(value.generation)) throw unavailable();
 			const row = saved(tx, value.reference as string, bound);
 			if (
-				row.status !== "refreshing" ||
+				row.status !==
+					(this.#coordination.renewing.has(value.reference as string) ? "active" : "refreshing") ||
 				row.generation !== value.generation ||
 				signalAborted?.call(signal) !== false
 			)
@@ -1024,6 +1053,7 @@ export class CredentialVault {
 			let due = false;
 			for (const { id } of rows) {
 				const row = saved(tx, id, bound);
+				if (this.#coordination.renewing.has(id)) return "running";
 				if (row.status === "active")
 					due ||= this.#dueWithin(this.#open(row, id, bound), bound, this.#now(), aheadMs);
 				// The exchange holds this lock until it is over.
@@ -1107,12 +1137,109 @@ export class CredentialVault {
 			stop.abort();
 		}
 	}
+	/**
+	 * Renews the value of a kind whose exchange may be repeated. It stays in use until the new one is
+	 * saved in its place, so nothing that cuts the exchange off costs the credential, a stop of the
+	 * hub included. After a failure the next exchange waits, and the value is used while it lasts.
+	 */
+	async #renew(
+		reference: string,
+		bound: CredentialBinding,
+		current: PreparedValue,
+		refresh: CredentialRefresh,
+		controller: AbortController,
+	): Promise<PreparedValue> {
+		const next = nextGeneration(current.generation),
+			expired = (): boolean => this.#dueWithin(current.value, bound, this.#now(), 0);
+		if (!this.#paused(reference, current.generation)) {
+			if (expired()) this.#abortUses(reference);
+			// Their abort listeners can abort the caller's signal too.
+			if (controller.signal.aborted) throw unavailable();
+			const exchange = this.#track(reference),
+				{ exchanges, renewing } = this.#coordination,
+				{ promise: ended, resolve: end } = Promise.withResolvers<void>();
+			exchanges.add(ended);
+			renewing.add(reference);
+			try {
+				const context = Object.freeze({
+					reference,
+					binding: bound,
+					generation: current.generation,
+					signal: exchange.signal,
+				});
+				const returned = await this.#own(() =>
+					this.#exchange(refresh, current.value, context, exchange),
+				);
+				return this.#saveRenewed(context, next, returned);
+			} catch (error) {
+				// Destroying this facade ends the exchange too, and says nothing about the provider.
+				if (this.#masterKey) this.#postpone(reference, current.generation, askedWait(error));
+				if (refreshFailure(error) === "invalid_grant" && !exchange.signal.aborted) {
+					this.#revokeRefused(reference, bound, current.generation);
+					throw unavailable();
+				}
+			} finally {
+				renewing.delete(reference);
+				exchanges.delete(ended);
+				end();
+				this.#untrack(reference, exchange);
+				exchange.abort();
+			}
+		}
+		if (expired()) throw unavailable();
+		return current;
+	}
+	#saveRenewed(
+		{ reference, binding, generation, signal }: CredentialUse,
+		next: number,
+		returned: unknown,
+	): PreparedValue {
+		const value = this.#value(returned, binding),
+			sealed = this.#seal(reference, binding, next, value);
+		if (this.#dueWithin(value, binding, this.#now(), 0)) throw unavailable();
+		writeStore.call(this.#store, (tx: SqlTransaction) => {
+			const row = saved(tx, reference, binding);
+			if (row.status !== "active" || row.generation !== generation || signal.aborted)
+				throw unavailable();
+			if (
+				tx.run(
+					"UPDATE main.credentials SET generation=?,value=? WHERE id=? AND generation=? AND status='active'",
+					[next, sealed, reference, generation],
+				).changes !== 1
+			)
+				throw unavailable();
+			this.#auditChange(tx, reference, binding, "credential.refreshed", HUB_ACTOR);
+		});
+		this.#coordination.pauses.delete(reference);
+		return { value, generation: next };
+	}
+	#revokeRefused(reference: string, bound: CredentialBinding, generation: number): void {
+		try {
+			writeStore.call(this.#store, (tx: SqlTransaction) => {
+				if (saved(tx, reference, bound).generation !== generation) throw unavailable();
+				if (this.#invalidate(tx, reference, bound, "revoked", HUB_ACTOR)) this.#lost(tx, bound);
+			});
+		} catch {
+			// The value is still stored. The next exchange is refused as well and tries this again.
+		}
+	}
+	#paused(reference: string, generation: number): boolean {
+		const pause = this.#coordination.pauses.get(reference);
+		return pause?.generation === generation && this.#clock.monotonic() < pause.until;
+	}
+	#postpone(reference: string, generation: number, askedMs: number): void {
+		const last = this.#coordination.pauses.get(reference),
+			failures = last?.generation === generation ? last.failures + 1 : 1,
+			own = Math.min(FIRST_PAUSE_MS * 2 ** (failures - 1), MAX_PAUSE_MS),
+			until = this.#clock.monotonic() + Math.max(own, Math.min(askedMs, MAX_ASKED_PAUSE_MS));
+		this.#coordination.pauses.set(reference, { generation, failures, until });
+	}
 	async #prepare(
 		reference: string,
 		bound: CredentialBinding,
 		request: RequestOptions,
 		controller: AbortController,
-	): Promise<{ value: CredentialValue; generation: number }> {
+	): Promise<PreparedValue> {
 		controller.signal.throwIfAborted();
 		let row = readStore.call(this.#store, (db: SqlReader) =>
 			saved(db, reference, bound),
@@ -1120,9 +1247,20 @@ export class CredentialVault {
 		const value = this.#open(row, reference, bound);
 		const refresh = request.requestClass === "read" ? request.refresh : undefined;
 		const now = this.#now();
-		if (!this.#dueWithin(value, bound, now, refresh ? request.refreshAheadMs : 0))
+		const repeatable = refresh && findRepeatableKind(bound.kind);
+		// The clock was wrong when this value was stored: no token of the kind ends that late.
+		const misdated = repeatable && !this.#dueWithin(value, bound, now, repeatable.maxTokenLifeMs);
+		if (!misdated && !this.#dueWithin(value, bound, now, refresh ? request.refreshAheadMs : 0))
 			return { value, generation: row.generation };
 		if (typeof refresh !== "function" || controller.signal.aborted) throw unavailable();
+		if (repeatable)
+			return this.#renew(
+				reference,
+				bound,
+				{ value, generation: row.generation },
+				refresh,
+				controller,
+			);
 		const generation = nextGeneration(row.generation),
 			kept = this.#seal(reference, bound, generation, value),
 			expired = this.#dueWithin(value, bound, now, 0);
