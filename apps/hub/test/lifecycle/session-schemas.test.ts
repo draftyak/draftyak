@@ -64,6 +64,7 @@ const EXPECTED = [
 	["contacts", ["0001_known_contacts"]],
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
+	["hubkeys", ["0001_rotations"]],
 	[
 		"content",
 		[
@@ -116,6 +117,7 @@ const DOMAIN_TABLES = [
 	"draft_runs",
 	"event_meta",
 	"events",
+	"hub_identity_rotations",
 	"hub_meta",
 	"jobs",
 	"jobs_meta",
@@ -163,6 +165,7 @@ const UNUSABLE = [
 	["outbox", "0001_proposals.sql", "missing"],
 	["contacts", "0001_known_contacts.sql", "missing"],
 	["draftruns", "0001_native_draft_runs.sql", "missing"],
+	["hubkeys", "0001_rotations.sql", "missing"],
 	["content", "0005_parsed_search.sql", "missing"],
 	["rawcontent", "0002_account_purge.sql", "denied"],
 	["chatcontent", "0001_chat.sql", "empty"],
@@ -212,6 +215,7 @@ function expectSchemas(store: HubStore): void {
 			"device_recovery",
 			"devices",
 			"draft_runs",
+			"hub_identity_rotations",
 			"native_drafts",
 			"native_draft_revisions",
 			"native_draft_locks",
@@ -388,6 +392,7 @@ describe("native component schemas in an unlocked session", () => {
 		"backupops",
 		"backupchallenges",
 		"providerconsents",
+		"hubkeys",
 		"content",
 		"chatcontent",
 	] as const)(

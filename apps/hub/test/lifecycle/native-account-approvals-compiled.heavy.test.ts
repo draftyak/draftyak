@@ -105,6 +105,10 @@ const assets = [
 	],
 	["contacts/migrations/0001_known_contacts.sql", "contacts/migrations/0001_known_contacts.sql"],
 	["ai/run-migrations/0001_native_draft_runs.sql", "ai/run-migrations/0001_native_draft_runs.sql"],
+	[
+		"identity/hub-key-rotation/migrations/0001_rotations.sql",
+		"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	],
 	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],

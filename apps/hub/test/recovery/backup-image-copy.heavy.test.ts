@@ -12,6 +12,11 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { AuditChain } from "../../src/audit/chain.ts";
+import { HubIdentity } from "../../src/identity/hub-key.ts";
+import {
+	HubKeyRotation,
+	openRotatedIdentity,
+} from "../../src/identity/hub-key-rotation/rotation.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
@@ -340,6 +345,30 @@ it("copies what a draft answers and none of the synced mail, raw bytes or chat",
 	expect(() => restored.write((sql) => sql.run("UPDATE native_reply_sources SET mac=mac"))).toThrow(
 		"immutable",
 	);
+});
+it("copies a replaced hub key with the signed row that led to it", async () => {
+	const old = await HubIdentity.loadOrCreate(source, key);
+	const rotation = new HubKeyRotation(source, key, audit);
+	const prepared = await rotation.prepareSuccessor(old);
+	const record = source.write((tx) =>
+		rotation.commit(tx, prepared, { epoch: 0, actor: { kind: "cli", id: null } }),
+	);
+	const { restored } = roundTrip(source, template);
+	const identity = await openRotatedIdentity(restored, key, audit);
+	const copied = new HubKeyRotation(restored, key, audit);
+	try {
+		expect(identity.hid).toBe(
+			createHash("sha256").update(Buffer.from(record.newKey, "base64url")).digest("hex"),
+		);
+		expect(restored.read((sql) => copied.chain(sql))).toEqual([record]);
+		for (const statement of [
+			"UPDATE hub_identity_rotations SET epoch=1",
+			"DELETE FROM hub_identity_rotations",
+		])
+			expect(() => restored.write((sql) => sql.run(statement))).toThrow("append only");
+	} finally {
+		for (const held of [old, identity, rotation, copied]) held.lock();
+	}
 });
 it("refuses a hub without the content tables", async () => {
 	source = await store("without-content.db", FOLDERS.template);

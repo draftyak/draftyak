@@ -65,6 +65,7 @@ const expectedFolders = [
 	["contacts", "contacts/migrations"],
 	["draftruns", "ai/run-migrations"],
 	["providerconsents", "policy/consent-migrations"],
+	["hubkeys", "identity/hub-key-rotation/migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -112,6 +113,7 @@ const requiredAssets = [
 	"ai/run-migrations/0001_native_draft_runs.sql",
 	"policy/consent-migrations/0001_native_provider_consents.sql",
 	"policy/consent-migrations/0002_policy_approvals.sql",
+	"identity/hub-key-rotation/migrations/0001_rotations.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -142,6 +144,7 @@ const laterAssets = [
 	["replysources", "drafts/reply-source-migrations/0001_reply_source.sql"],
 	["draftruns", "ai/run-migrations/0001_native_draft_runs.sql"],
 	["providerconsents", "policy/consent-migrations/0002_policy_approvals.sql"],
+	["hubkeys", "identity/hub-key-rotation/migrations/0001_rotations.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
 const read = vi.mocked(readFileSync);

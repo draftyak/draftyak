@@ -313,6 +313,7 @@ describe("first run", () => {
 				["contacts"],
 				["draftruns"],
 				["providerconsents"],
+				["hubkeys"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],
