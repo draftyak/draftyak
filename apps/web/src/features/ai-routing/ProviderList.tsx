@@ -36,7 +36,7 @@ import {
 	type ServerProblem,
 	TrainingFields,
 } from "./ProviderFields.tsx";
-import type { NewProvider, ProviderChange } from "./provider-port.ts";
+import type { NewProvider, ProviderChange, ProviderServer } from "./provider-port.ts";
 import {
 	NOT_IN_THIS_VERSION,
 	Panel,
@@ -256,6 +256,10 @@ function AddProvider({
 	);
 }
 
+/** Another answer format alone can leave a server where it is. */
+const isAt = ({ endpoint }: ProviderServer, provider: RoutingProvider): boolean =>
+	endpoint === provider.endpoint;
+
 function ChangeForm({
 	provider,
 	can,
@@ -273,11 +277,14 @@ function ChangeForm({
 	const [training, setTraining] = useState(provider.training);
 	const { read, fields, draft } = useServer({ ...FIRST_SERVER, origin: "" }, can.approvalWindow);
 	const pending = sent?.status === "pending";
-	const moves = !provider.hosted && draft.origin !== "";
+	const asked =
+		!provider.hosted && draft.origin !== "" ? readServer(draft, can.approvalWindow) : null;
+	// An address that is still being typed counts as a new one.
+	const moves = asked !== null && !("server" in asked && isAt(asked.server, provider));
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
-		const server = moves ? read() : null;
-		if (moves && server === null) return;
+		const server = asked === null ? null : read();
+		if (asked !== null && server === null) return;
 		const change: ProviderChange = {
 			configurationRevision: provider.revision,
 			...(model === provider.model ? {} : { model }),
@@ -379,9 +386,10 @@ function ProviderRow({
 }: RowProps & Pick<Parameters<typeof RemovePanel>[0], "heir" | "removed">): ReactElement {
 	const [opened, setOpened] = useState<Opened | null>(null);
 	const [asked, ask] = useOwnerAction<null>(() => intents.enterKey(provider.id));
-	const [sent, send, setSent] = useOwnerAction<ProviderChange, ProviderAnswer>((change) =>
-		intents.changeProvider(provider.id, change),
-	);
+	const [sent, send, setSent] = useOwnerAction<
+		{ readonly change: ProviderChange; readonly moves: boolean },
+		ProviderAnswer
+	>(({ change }) => intents.changeProvider(provider.id, change));
 	const { mode, model, state, training } = provider;
 	const Slot = providerSlotOf(mode)?.component;
 	const name = <bdi>{provider.name}</bdi>;
@@ -392,7 +400,9 @@ function ProviderRow({
 		if (sent?.status !== "pending") setSent(null);
 	};
 	const save = async (change: ProviderChange): Promise<void> => {
-		if (isSaved(await send(change))) setOpened((now) => (now?.panel === "change" ? null : now));
+		const moves = change.server !== undefined && !isAt(change.server, provider);
+		if (isSaved(await send({ change, moves })))
+			setOpened((now) => (now?.panel === "change" ? null : now));
 	};
 	const open = (panel: Opened["panel"], button: HTMLElement): void => {
 		// WebKit doesn't focus a clicked button, so the focus couldn't come back to it.
@@ -465,7 +475,7 @@ function ProviderRow({
 					<p role="status">
 						{sent?.status === "pending" && "Saving"}
 						{isSaved(sent?.status ?? null) &&
-							(sent?.value.server !== undefined && mode === "api-key"
+							(sent?.value.moves && mode === "api-key"
 								? "Saved. The hub needs your API key for the new address."
 								: "Saved.")}
 					</p>
