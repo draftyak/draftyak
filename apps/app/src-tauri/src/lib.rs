@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+#[cfg(any(feature = "desktop", test))]
+pub mod admin;
 pub mod approval;
 pub mod autostart;
 #[cfg(any(feature = "desktop", test))]

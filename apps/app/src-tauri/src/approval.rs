@@ -3,6 +3,9 @@
 
 pub mod desk;
 pub mod life;
+#[cfg(any(feature = "desktop", test))]
+pub mod admin_confirm;
+pub mod operation;
 pub mod panel;
 pub mod render;
 pub mod send;
