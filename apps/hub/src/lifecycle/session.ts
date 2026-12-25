@@ -1036,6 +1036,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		}
 		code = "IDENTITY_UNAVAILABLE";
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
+		// From here on a hub's database never looks unused, not even without its write-ahead log.
+		if (!established) store.checkpoint();
 		pins = new PinService(store, audit, clock);
 		code = "DEVICES_UNAVAILABLE";
 		devices = new DeviceRegistry(store, audit, pins, { identity, clock });
