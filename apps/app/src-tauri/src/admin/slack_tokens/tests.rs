@@ -13,6 +13,7 @@ use draftyak_protocol::{
 };
 use draftyak_transport::{
     device_request::DeviceStatus,
+    key_store::testing::TestStore,
     statements::{PreparedStatement, SignedStatement},
 };
 use serde_json::{Value, json};
@@ -22,14 +23,18 @@ use zeroize::Zeroizing;
 use super::{APP, SEND, SlackTokens, USER};
 use crate::{
     admin::panel::{
-        CLOSE,
-        tests::{actions, dump, fields, timer, words},
+        CLOSE, Timer,
+        tests::{actions, dump, fields, timer, twice, words},
     },
     approval::{
         admin_confirm::{Answer, Approver, Failure, Names, tests::FakeHub},
         desk::{After, Desk},
         panel::{Form, Next, Panel, Press},
         time::Clock,
+    },
+    transport_adapter::{
+        HubClient,
+        tests::{DEVICE, PROFILE, hub::HubKey, opened, paired},
     },
 };
 
@@ -498,6 +503,38 @@ async fn an_ended_connection_and_a_device_without_the_right_end_the_form() {
     assert_eq!(open().await.err(), Some("DEVICE_CAPABILITY_MISSING"));
     hub.hub.state().confirmed = false;
     assert_eq!(open().await.err(), Some("DEVICE_NOT_CONFIRMED"));
+}
+
+#[tokio::test]
+async fn the_tokens_cross_the_pinned_connection_once_answered_twice_or_never() {
+    let status = json!({
+        "deviceId": DEVICE, "epoch": 3, "confirmed": true, "testUpstreams": false,
+        "capabilities": ["admin"],
+    });
+    let status = json!({"text": status.to_string()});
+    for (answer, said) in [
+        (twice(&review()), "Slack confirmed both tokens"),
+        (json!({"drop": true}), "It isn't known whether the hub got"),
+    ] {
+        let (records, key) = (TestStore::new(), HubKey::new());
+        let (peer, _) = paired(&records, PROFILE, &key, json!([status, answer])).await;
+        let client = Arc::new(HubClient::new(opened(&records, PROFILE).await));
+        let form = SlackTokens::open(client, Timer::system(), FLOW.to_owned()).await;
+        let mut panel = form.unwrap();
+        for _ in 0..2 {
+            let form = send(&mut panel).await;
+            assert!(words(&form).contains(said), "{}", words(&form));
+        }
+
+        assert_eq!(peer.event("request")["path"], "/device/v1/status");
+        let sent = peer.event("request");
+        assert_eq!(sent["path"], "/device/v1/accounts/slack/flow/tokens");
+        let body = jcs::parse_strict(sent["body"].as_str().unwrap().as_bytes());
+        let tokens = json!({"flowId": FLOW, "userToken": USER_TOKEN, "appToken": APP_TOKEN});
+        assert_eq!(body.unwrap(), tokens);
+        let ended = peer.stop();
+        assert_eq!((ended.requests, ended.unexpected), (2, 0));
+    }
 }
 
 #[tokio::test]

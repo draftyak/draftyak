@@ -11,6 +11,7 @@ use draftyak_protocol::{
     device_api::{DEVICE_API_ERRORS, DEVICE_API_ROUTES},
     hub_runtime::HUB_RUNTIME_ROUTES,
     sign::base64url_encode,
+    slack_connect::SLACK_CONNECT_ROUTES,
 };
 use draftyak_transport::{
     device_events::{DeviceEvent, DeviceEvents, EventsError, ResetReason},
@@ -203,6 +204,13 @@ fn requests_outside_the_contract_are_refused_before_any_connection() {
             Some(br#"{"paused":true,"paused":true}"#.as_slice()),
         ),
         ("sync-pause", Some(ITEM), Some(pause.as_slice())),
+        ("tokens", None, None),
+        (
+            "tokens",
+            Some(ITEM),
+            Some(slack_tokens("xoxp-DYTEST").as_bytes()),
+        ),
+        ("tokens", None, Some(slack_tokens("xoxb-DYTEST").as_bytes())),
     ] {
         assert_eq!(
             DeviceRequest::new(route, id, body).unwrap_err(),
@@ -420,6 +428,35 @@ async fn a_lost_or_silent_answer_is_reported_as_possibly_done_and_never_repeated
             unexpected: 0
         }
     );
+}
+
+fn slack_tokens(user: &str) -> String {
+    json!({ "flowId": ITEM, "userToken": user, "appToken": "xapp-DYTEST" }).to_string()
+}
+
+/// The hub may ask Slack for 25 seconds before it answers.
+#[tokio::test]
+async fn an_answer_about_slacks_tokens_may_take_longer_than_any_other() {
+    let view = json!({ "id": ITEM, "phase": "review" }).to_string();
+    let (hub, client) = started(json!([{ "text": view, "after": 26_000 }]));
+    let tokens = slack_tokens("xoxp-DYTEST");
+    let request = DeviceRequest::new("tokens", None, Some(tokens.as_bytes())).unwrap();
+    assert_eq!(
+        format!("{request:?}"),
+        "DeviceRequest { route: \"tokens\", .. }"
+    );
+    let answer = request.send(client.connect(&hub).await).await.unwrap();
+    assert_eq!(answer.body(), view.as_bytes());
+    let seen = hub.event("request");
+    assert_eq!(
+        (&seen["method"], &seen["path"], &seen["body"]),
+        (
+            &json!("POST"),
+            &json!("/device/v1/accounts/slack/flow/tokens"),
+            &json!(tokens)
+        )
+    );
+    assert_eq!(hub.stop().requests, 1);
 }
 
 #[tokio::test]
@@ -958,6 +995,16 @@ fn the_catalogues_are_the_hubs_own_routes() {
             .collect();
         assert_eq!(ours, theirs, "{contract}");
     }
+    let slack: Vec<_> = SLACK_CONNECT_ROUTES
+        .iter()
+        .map(|route| line(&json!(route.id), &json!(route.method), &json!(route.path)))
+        .collect();
+    let theirs: Vec<_> = of("slack-connect")
+        .iter()
+        .map(|row| line(&row["id"], &row["method"], &row["path"]))
+        .collect();
+    // The hub lists this route once it serves it.
+    assert!(theirs.is_empty() || theirs == slack, "{theirs:?}");
     let theirs: Vec<_> = product_rows()
         .iter()
         .map(|row| {

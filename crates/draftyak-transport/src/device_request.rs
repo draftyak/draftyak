@@ -8,6 +8,7 @@ use draftyak_protocol::{
     device_api::{self, DEVICE_API_ERRORS, DEVICE_API_ROUTES},
     hub_runtime::{self, HUB_RUNTIME_ROUTES},
     jcs,
+    slack_connect::{self, SLACK_CONNECT_ROUTES},
     statements::{common, pair_confirm::DeviceCapability},
 };
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -27,6 +28,8 @@ use crate::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(15);
+/// The hub asks Slack about new tokens before it answers, for up to 25 seconds.
+const SLACK_DEADLINE: Duration = Duration::from_secs(40);
 const MAX_HEAD_BYTES: usize = 16_384;
 const MAX_HEADERS: usize = 32;
 const MAX_REFUSAL_BYTES: usize = 1024;
@@ -442,6 +445,7 @@ fn is_object(bytes: &[u8]) -> bool {
 enum Catalogue {
     Device,
     Runtime,
+    Slack,
     Product { request_bytes: usize },
 }
 #[derive(Clone, Copy)]
@@ -471,12 +475,29 @@ impl Route {
             path: route.path,
             response_bytes: route.response_bytes,
         });
-        device.chain(runtime).find(|route| route.id == name)
+        let slack = SLACK_CONNECT_ROUTES.iter().map(|route| Self {
+            catalogue: Catalogue::Slack,
+            id: route.id,
+            method: route.method,
+            path: route.path,
+            response_bytes: route.response_bytes,
+        });
+        let mut routes = device.chain(runtime).chain(slack);
+        routes.find(|route| route.id == name)
+    }
+    fn deadline(self) -> Duration {
+        match self.catalogue {
+            Catalogue::Slack => SLACK_DEADLINE,
+            _ => DEADLINE,
+        }
     }
     fn takes(self, body: Option<&[u8]>) -> bool {
         match self.catalogue {
             Catalogue::Device => device_api::check_route_request_bytes(self.id, body),
             Catalogue::Runtime => hub_runtime::check_route_request_bytes(self.id, body),
+            Catalogue::Slack => {
+                body.is_some_and(|body| slack_connect::check_route_request_bytes(self.id, body))
+            }
             Catalogue::Product { request_bytes } => match body {
                 None => request_bytes == 0,
                 Some(body) => body.len() <= request_bytes && is_object(body),
@@ -487,6 +508,7 @@ impl Route {
         match self.catalogue {
             Catalogue::Device => device_api::check_route_response_bytes(self.id, body),
             Catalogue::Runtime => hub_runtime::check_route_response_bytes(self.id, body),
+            Catalogue::Slack => slack_connect::check_route_response_bytes(self.id, body),
             Catalogue::Product { .. } => is_object(body),
         }
     }
@@ -505,10 +527,11 @@ struct Received {
 async fn exchange(
     stream: TlsStream<TcpStream>,
     request: Request<Full<Bytes>>,
+    deadline: Duration,
     limit: usize,
 ) -> Result<Received, ExchangeError> {
     let mut driver = Driver::idle();
-    let result = tokio::time::timeout(DEADLINE, async {
+    let result = tokio::time::timeout(deadline, async {
         let (mut sender, connection) = Builder::new()
             .max_buf_size(MAX_HEAD_BYTES)
             .max_headers(MAX_HEADERS)
@@ -577,7 +600,7 @@ impl fmt::Debug for DeviceRequest {
     }
 }
 impl DeviceRequest {
-    /// `route` is a name in the device or hub-runtime catalogue. `id` fills the path's one
+    /// `route` is a name in the device, hub-runtime or Slack catalogue. `id` fills the path's one
     /// parameter and is refused where the path has none.
     pub fn new(route: &str, id: Option<&str>, body: Option<&[u8]>) -> Result<Self, ExchangeError> {
         let route = Route::find(route).ok_or(ExchangeError::InvalidRequest)?;
@@ -654,7 +677,13 @@ impl DeviceRequest {
             body,
             sender,
             mut driver,
-        } = exchange(stream, request, self.route.response_bytes).await?;
+        } = exchange(
+            stream,
+            request,
+            self.route.deadline(),
+            self.route.response_bytes,
+        )
+        .await?;
         let accepted = self.accept(status, &body);
         if accepted.is_ok() && self.route.id == HELD_ROUTE {
             return Ok(DeviceAnswer {
@@ -780,7 +809,7 @@ impl DeviceRead {
             .header("host", authority)
             .body(Full::default())
             .map_err(|_| ExchangeError::InvalidRequest)?;
-        let mut received = exchange(stream, request, self.limit).await?;
+        let mut received = exchange(stream, request, DEADLINE, self.limit).await?;
         received.driver.close().await;
         let Received { status, body, .. } = received;
         if !matches!(status, 200..=299 | 400..=599) || body.len() > self.limit {
