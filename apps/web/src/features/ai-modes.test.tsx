@@ -34,6 +34,7 @@ function slots(mode = MODE) {
 const routing = (mode: string) => (
 	<AiRoutingScreen
 		providers={[hostedProvider(PLUGIN.id, mode)]}
+		removed={[]}
 		accounts={[]}
 		can={EVERYTHING}
 		intents={REFUSING}

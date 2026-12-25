@@ -5,7 +5,7 @@ import { aiModes } from "../ai-mode-store.ts";
 import type {
 	AiRoutingIntents,
 	ProviderAnswer,
-	ProviderRemoval,
+	RemovedProvider,
 	RoutingAbilities,
 	RoutingAccount,
 	RoutingAnswer,
@@ -18,6 +18,7 @@ import {
 	type ProviderInstance,
 	type ProviderPort,
 	type ProviderReview,
+	type RemovalAnswer,
 	readChoice,
 	readInstanceAnswer,
 	readInstances,
@@ -28,6 +29,7 @@ import {
 export interface ReadyProviders {
 	readonly status: "ready";
 	readonly providers: readonly RoutingProvider[];
+	readonly removed: readonly RemovedProvider[];
 	readonly accounts: readonly RoutingAccount[];
 	/** Set while the last try to read this again failed. */
 	readonly stale: boolean;
@@ -144,6 +146,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 	const { signal } = stop;
 	const working = new Set<Promise<unknown>>();
 	let found: Found | undefined;
+	let removed: readonly RemovedProvider[] = [];
 	let reading = false;
 	/** Everyone who asked for an answer that is newer than their question. */
 	let next: PromiseWithResolvers<boolean> | undefined;
@@ -158,14 +161,24 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		}
 		const { instances, accounts } = found;
 		const providers = deepFreeze(instances.map(toProvider));
-		store.publish(Object.freeze({ status: "ready", providers, accounts, stale }));
+		store.publish(Object.freeze({ status: "ready", providers, removed, accounts, stale }));
+	}
+
+	function publishAgain(): void {
+		const snapshot = store.getSnapshot();
+		if (snapshot.status === "ready") publish(snapshot.stale);
 	}
 
 	// A plugin that comes later says what its instances are.
-	const unfollow = aiModes.subscribe(() => {
-		const snapshot = store.getSnapshot();
-		if (snapshot.status === "ready") publish(snapshot.stale);
-	});
+	const unfollow = aiModes.subscribe(publishAgain);
+
+	/** Replaces every older note, except one that names something the owner has to check. */
+	function note(gone: readonly RemovedProvider[]): void {
+		const open = removed.filter(
+			({ id, notices }) => notices.length > 0 && gone.every((known) => known.id !== id),
+		);
+		removed = deepFreeze([...open, ...gone]);
+	}
 
 	async function readAccounts(): Promise<readonly Account[]> {
 		const accounts: Account[] = [];
@@ -246,7 +259,14 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 				round.resolve(newer.promise);
 				continue;
 			}
-			if (answer !== undefined) found = answer;
+			if (answer !== undefined) {
+				const { instances } = answer;
+				const gone = (found?.instances ?? []).filter(
+					({ id }) => !instances.some((known) => known.id === id),
+				);
+				if (gone.length > 0) note(gone.map(({ id, name }) => ({ id, name, notices: [] })));
+				found = answer;
+			}
 			publish(answer === undefined);
 			round.resolve(answer !== undefined);
 		}
@@ -266,8 +286,9 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 	}
 
 	/** Shows what an action changed until the next answer of the hub does. */
-	function show(change: (known: Found) => Found): void {
+	function show(change: (known: Found) => Found, gone: readonly RemovedProvider[] = []): void {
 		epoch++;
+		note(gone);
 		if (found !== undefined && closing === undefined) {
 			found = deepFreeze(change(found));
 			publish(false);
@@ -366,6 +387,33 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		return held.providerId === instanceId ? "done" : "changed";
 	}
 
+	async function removeProvider(providerId: string): Promise<RoutingAnswer> {
+		if (port.removeAiInstance === undefined) return "unavailable";
+		// The provider can leave the list before the hub has answered.
+		const gone = found?.instances.find(({ id }) => id === providerId);
+		let answer: RemovalAnswer;
+		try {
+			answer = readRemovalAnswer(await port.removeAiInstance(providerId, { signal }));
+		} catch (error) {
+			const refusal = refusalOf(error);
+			void fresh();
+			return refusal;
+		}
+		if (answer.outcome === "stale") {
+			void fresh();
+			return "changed";
+		}
+		const { notices } = answer;
+		show(
+			(known) => ({
+				...withRouting(known, (routing) => without(routing, providerId, "provider")),
+				instances: known.instances.filter(({ id }) => id !== providerId),
+			}),
+			gone && [{ id: providerId, name: gone.name, notices }],
+		);
+		return "done";
+	}
+
 	const intents: AiRoutingIntents = {
 		requestPermission: (accountId, providerId) =>
 			act(() => review({ kind: "policy.routing-loosen", ids: [accountId, providerId] })),
@@ -395,28 +443,11 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 				const answer = await saved(port.changeAiInstance(providerId, change, { signal }));
 				return typeof answer === "string" ? answer : "done";
 			}),
-		removeProvider: (providerId) =>
-			act(async (): Promise<ProviderRemoval> => {
-				if (port.removeAiInstance === undefined) return { answer: "unavailable", notices: [] };
-				let notices: readonly string[] | undefined;
-				try {
-					const answer = readRemovalAnswer(await port.removeAiInstance(providerId, { signal }));
-					if (answer.outcome === "removed") notices = answer.notices;
-				} catch (error) {
-					const refusal = refusalOf(error);
-					void fresh();
-					return { answer: refusal, notices: [] };
-				}
-				if (notices === undefined) {
-					void fresh();
-					return { answer: "changed", notices: [] };
-				}
-				show((known) => ({
-					...withRouting(known, (routing) => without(routing, providerId, "provider")),
-					instances: known.instances.filter(({ id }) => id !== providerId),
-				}));
-				return { answer: "done", notices };
-			}),
+		removeProvider: (providerId) => act(() => removeProvider(providerId)),
+		hideRemoved(): void {
+			removed = [];
+			publishAgain();
+		},
 	};
 
 	function retry(): void {

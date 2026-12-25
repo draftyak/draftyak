@@ -73,8 +73,10 @@ export type RoutingAnswer = "done" | "refused" | "changed" | "unavailable";
  */
 export type ProviderAnswer = RoutingAnswer | "added" | "key-missing" | "invalid" | "limit";
 
-export interface ProviderRemoval {
-	readonly answer: RoutingAnswer;
+/** A provider that this page showed and that is gone, whoever removed it. */
+export interface RemovedProvider {
+	readonly id: string;
+	readonly name: string;
 	/** Codes for what the hub couldn't confirm at the provider. */
 	readonly notices: readonly string[];
 }
@@ -107,11 +109,15 @@ export interface AiRoutingIntents {
 	enterKey(providerId: string): Promise<RoutingAnswer>;
 	addProvider(provider: NewProvider): Promise<ProviderAnswer>;
 	changeProvider(providerId: string, change: ProviderChange): Promise<ProviderAnswer>;
-	removeProvider(providerId: string): Promise<ProviderRemoval>;
+	removeProvider(providerId: string): Promise<RoutingAnswer>;
+	/** The owner has read what the page says about the removed providers. */
+	hideRemoved(): void;
 }
 
 export interface AiRoutingScreenProps {
 	readonly providers: readonly RoutingProvider[];
+	/** Stay on the page, with what the hub couldn't confirm, until the owner hides them. */
+	readonly removed: readonly RemovedProvider[];
 	readonly accounts: readonly RoutingAccount[];
 	readonly can: RoutingAbilities;
 	readonly intents: AiRoutingIntents;
@@ -547,6 +553,7 @@ function AccountRoutes({
 /** Shows where each account's content may go for drafting. Approval happens elsewhere. */
 export function AiRoutingScreen({
 	providers,
+	removed,
 	accounts,
 	can,
 	intents,
@@ -568,7 +575,7 @@ export function AiRoutingScreen({
 					allow a provider or to enter an API key.
 				</p>
 			)}
-			<ProviderList providers={providers} can={can} intents={intents} />
+			<ProviderList providers={providers} removed={removed} can={can} intents={intents} />
 			{accounts.map((entry) => (
 				<AccountRoutes
 					key={entry.account.id}

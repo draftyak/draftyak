@@ -119,7 +119,7 @@ export {
 	AiRoutingScreen,
 	type AiRoutingScreenProps,
 	type ProviderAnswer,
-	type ProviderRemoval,
+	type RemovedProvider,
 	type RoutingAbilities,
 	type RoutingAccount,
 	type RoutingAnswer,

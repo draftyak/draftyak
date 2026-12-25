@@ -63,7 +63,7 @@
 	cursor: default;
 }
 
-.ai-routing :is(button, input, select, h4, [role="status"]):focus-visible {
+.ai-routing :is(button, input, select, h3, h4, [role="status"]):focus-visible {
 	outline: 0.2rem solid currentColor;
 	outline-offset: 0.2rem;
 }

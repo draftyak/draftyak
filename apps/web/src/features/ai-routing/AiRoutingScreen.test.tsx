@@ -102,15 +102,15 @@ function intents() {
 		enterKey: vi.fn<AiRoutingIntents["enterKey"]>().mockResolvedValue("done"),
 		addProvider: vi.fn<AiRoutingIntents["addProvider"]>().mockResolvedValue("done"),
 		changeProvider: vi.fn<AiRoutingIntents["changeProvider"]>().mockResolvedValue("done"),
-		removeProvider: vi
-			.fn<AiRoutingIntents["removeProvider"]>()
-			.mockResolvedValue({ answer: "done", notices: [] }),
+		removeProvider: vi.fn<AiRoutingIntents["removeProvider"]>().mockResolvedValue("done"),
+		hideRemoved: vi.fn<AiRoutingIntents["hideRemoved"]>(),
 	};
 }
 
 function props(overrides: Partial<AiRoutingScreenProps> = {}): AiRoutingScreenProps {
 	return {
 		providers: [LOCAL, CLOUD],
+		removed: [],
 		accounts: [{ account: account("email"), routing: routing() }],
 		can: EVERYTHING,
 		intents: intents(),
@@ -1239,7 +1239,6 @@ describe("an existing provider", () => {
 
 	it("removes a provider only after a second click, and shows the hub's notices", async () => {
 		const made = intents();
-		made.removeProvider.mockResolvedValue({ answer: "done", notices: ["DYTEST_SESSION_OPEN"] });
 		const { rerender } = render(<AiRoutingScreen {...only({ intents: made })} />);
 		await press("Remove DYTEST network");
 		expect(screen.getByRole("dialog").textContent).toContain(
@@ -1248,20 +1247,40 @@ describe("an existing provider", () => {
 		expect(calls(made)).toBe(0);
 		button("Remove DYTEST network now").focus();
 		await press("Remove DYTEST network now");
-		rerender(<AiRoutingScreen {...only({ intents: made, providers: [] })} />);
 		expect(made.removeProvider).toHaveBeenCalledExactlyOnceWith(NETWORK.id);
+		const removed = [
+			{ id: NETWORK.id, name: NETWORK.name, notices: ["DYTEST_SESSION_OPEN"] },
+			{ id: CLOUD.id, name: CLOUD.name, notices: [] },
+		];
+		rerender(<AiRoutingScreen {...only({ intents: made, providers: [], removed })} />);
 		const said = within(section("AI providers")).getAllByRole("status")[0];
 		expect(said?.textContent).toBe(
 			"DYTEST network was removed. The hub couldn't confirm that everything ended at the " +
-				"provider (DYTEST_SESSION_OPEN). Check your account there.",
+				"provider (DYTEST_SESSION_OPEN). Check your account there. DYTEST cloud was removed.",
 		);
 		expect(document.activeElement).toBe(said);
+		await press("Hide this note");
+		expect(made.hideRemoved).toHaveBeenCalledOnce();
+		expect(document.activeElement).toBe(screen.getByRole("heading", { name: "AI providers" }));
+		rerender(<AiRoutingScreen {...only({ intents: made, providers: [] })} />);
+		expect(said?.textContent).toBe("");
+		expect(screen.queryByRole("button", { name: "Hide this note" })).toBeNull();
+	});
+
+	it("says why an open form is gone when the provider was removed elsewhere", async () => {
+		const { rerender } = render(<AiRoutingScreen {...only()} />);
+		await press(change);
+		field(MODEL).focus();
+		const removed = [{ id: NETWORK.id, name: NETWORK.name, notices: [] }];
+		rerender(<AiRoutingScreen {...only({ providers: [], removed })} />);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(document.activeElement?.textContent).toBe("DYTEST network was removed.");
 	});
 
 	it.each<[string, (made: ReturnType<typeof intents>) => void, RegExp]>([
 		[
 			"refuses",
-			(made) => made.removeProvider.mockResolvedValue({ answer: "refused", notices: [] }),
+			(made) => made.removeProvider.mockResolvedValue("refused"),
 			/^The hub refused this\./,
 		],
 		[

@@ -24,7 +24,8 @@ export const REFUSING: AiRoutingIntents = {
 	enterKey: refuse,
 	addProvider: refuse,
 	changeProvider: refuse,
-	removeProvider: async () => ({ answer: "refused", notices: [] }),
+	removeProvider: refuse,
+	hideRemoved: () => {},
 };
 
 /** A provider on the internet that is paid for in this mode. */
