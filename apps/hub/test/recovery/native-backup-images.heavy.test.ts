@@ -3,6 +3,7 @@ import {
 	existsSync,
 	lstatSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	renameSync,
@@ -27,6 +28,7 @@ import {
 	NativeBackupImageError,
 	openNativeBackupImages,
 } from "../../src/recovery/backup-image.ts";
+import { clearBackupLeftovers } from "../../src/recovery/backup-leftover.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { HubStore } from "../../src/store/store.ts";
 import { watchChainReads } from "../audit/segment-fixture.ts";
@@ -293,6 +295,18 @@ it("produces immutable digest metadata and ciphertext recoverable only by the or
 	} finally {
 		bytes.fill(0);
 	}
+});
+it("keeps its copy while the image is in use, and leaves nothing of it", async () => {
+	const f = await fixture();
+	const { folder } = f.storage;
+	const copies = () => readdirSync(folder).filter((name) => name.startsWith(".backup"));
+	const value = await image(f);
+	expect(copies()).toHaveLength(1);
+	expect(clearBackupLeftovers(folder)).toBe(false);
+	expect((await ciphertext(value, f.owner.device.peer)).byteLength).toBe(value.byteLength);
+	await value.close();
+	expect(copies()).toEqual([]);
+	expect(clearBackupLeftovers(folder)).toBe(true);
 });
 it("holds what a draft answers and none of the hub's synced mail, raw bytes or chat", async () => {
 	const f = await fixture();

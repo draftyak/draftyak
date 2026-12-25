@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, expect, it } from "vitest";
@@ -12,6 +20,11 @@ import { gmailAccountData } from "../../src/channels/gmail/local-purge-data.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { JobQueue } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import {
+	clearBackupLeftovers,
+	createBackupFolder,
+	removeBackupFolder,
+} from "../../src/recovery/backup-leftover.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import { NativeSyncCursors } from "../../src/sync/cursors.ts";
 import { idOf, owner } from "../authz/native-fixture.ts";
@@ -979,6 +992,62 @@ it("claims nothing is gone while a table it does not know still has rows of the 
 	expectGone(f, account, [text]);
 });
 
+/** What a backup leaves in the hub's folder if the hub stops before it ends. */
+function leftover(f: PurgeFixture): { folder: string; copy: string } {
+	const folder = ".backup-image-a1B2c3",
+		copy = path.join(f.native.dir, folder, "image.db");
+	f.life.store.checkpoint();
+	mkdirSync(path.dirname(copy), { mode: 0o700 });
+	copyFileSync(f.native.filename, copy);
+	return { folder, copy };
+}
+it("isn't done while an interrupted backup's copy is left in the hub's folder", async () => {
+	const f = await fixture(),
+		{ life } = f,
+		{ account, text } = await small(f),
+		{ folder, copy } = leftover(f),
+		second = path.join(f.native.dir, "second-name");
+	expect(life.revealed([text], copy)).toEqual([text]);
+	linkSync(copy, second);
+	f.begin(account);
+	const refused = failure("GMAIL_PURGE_FAILED", "compact");
+	for (const options of [{}, {}, { folder: path.join(f.native.dir, "absent") }]) {
+		await expect(f.run(account, options)).rejects.toEqual(refused);
+		expect(f.purge().state(account.id)).toMatchObject({ phase: "compact", completedAt: null });
+	}
+	expect(f.purge().due()).toEqual([account.id]);
+	rmSync(second);
+	expect(life.revealed([text], copy)).toEqual([text]);
+	expect(await f.run(account)).toMatchObject({ phase: "done" });
+	expect(readdirSync(f.native.dir)).not.toContain(folder);
+	expect(audited(f, account)).toHaveLength(3);
+	expectGone(f, account, [text]);
+});
+it("waits for a running backup, which may have copied the account", async () => {
+	const f = await fixture(),
+		{ account, text } = await small(f),
+		{ folder } = leftover(f),
+		running = createBackupFolder(f.native.dir),
+		copy = path.join(running, "image.db");
+	copyFileSync(f.native.filename, copy);
+	f.begin(account);
+	f.google.down = true;
+	expect(await f.run(account)).toMatchObject({ phase: "credentials" });
+	expect(readdirSync(f.native.dir)).not.toContain(folder);
+	f.google.down = false;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await expect(f.run(account)).rejects.toEqual(failure("GMAIL_PURGE_BUSY", "compact"));
+		expect(f.purge().state(account.id)).toMatchObject({ phase: "compact", completedAt: null });
+	}
+	expect(f.life.revealed([text], copy)).toEqual([text]);
+	expect(f.purge().due()).toEqual([account.id]);
+	for (const name of readdirSync(running)) rmSync(path.join(running, name));
+	removeBackupFolder(running);
+	expect(await f.run(account)).toMatchObject({ phase: "done" });
+	expect(clearBackupLeftovers(f.native.dir)).toBe(true);
+	expectGone(f, account, [text]);
+});
+
 it("names the backups that may still hold the account", async () => {
 	const f = await fixture(),
 		{ life } = f,
@@ -1080,6 +1149,7 @@ it("is made only of this hub's own services", async () => {
 	const f = await fixture(),
 		{ life } = f,
 		services: GmailAccountPurgeOptions = {
+			folder: f.native.dir,
 			store: life.store,
 			database: life.database,
 			accounts: life.accounts,
@@ -1094,16 +1164,20 @@ it("is made only of this hub's own services", async () => {
 			work: { stop: async () => {} },
 			data: gmailAccountData(f.clients),
 		},
+		{ folder: _folder, ...homeless } = services,
 		{ work: _work, ...workless } = services,
 		{ data: _data, ...forgetful } = services;
 	expect(new GmailAccountPurge(services).due()).toEqual([]);
 	for (const options of [
 		null,
 		{},
+		homeless,
 		workless,
 		forgetful,
 		new Proxy(services, {}),
 		{ ...services, extra: true },
+		{ ...services, folder: path.basename(f.native.dir) },
+		{ ...services, folder: [f.native.dir] },
 		{ ...services, data: new Proxy([], {}) },
 		{ ...services, data: {} },
 		Object.defineProperty({ ...services }, "store", { enumerable: true, get: () => life.store }),

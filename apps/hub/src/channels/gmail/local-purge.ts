@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { addAbortListener } from "node:events";
+import path from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -16,6 +17,7 @@ import {
 	type NativeOutboxProposals,
 	withdrawNativeOutboxAccountInTransaction,
 } from "../../outbox/propose.ts";
+import { clearBackupLeftovers } from "../../recovery/backup-leftover.ts";
 import { SnapshotError } from "../../store/snapshots.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
 import { type MetadataAccountRef, NativeMetadataStore } from "../../sync/apply.ts";
@@ -42,6 +44,8 @@ export interface GmailAccountWork {
 	stop(accountId: string, signal: AbortSignal): Promise<void>;
 }
 export interface GmailAccountPurgeOptions {
+	/** The hub's data folder: an interrupted backup may have left a copy of the store in it. */
+	readonly folder: string;
 	readonly store: HubStore;
 	readonly database: WorkDatabase;
 	readonly accounts: NativeAccounts;
@@ -94,6 +98,7 @@ export interface GmailDisconnectPreview extends GmailAccountBackups {
 }
 export type GmailPurgeErrorCode =
 	| "GMAIL_DISCONNECT_REFUSED"
+	/** Another run has to end first, or in phase "compact" a backup. */
 	| "GMAIL_PURGE_BUSY"
 	| "GMAIL_PURGE_INCOMPLETE"
 	| "GMAIL_PURGE_FAILED";
@@ -200,6 +205,7 @@ export class GmailAccountPurge {
 	constructor(options: GmailAccountPurgeOptions) {
 		try {
 			const row = fields(options, [
+				"folder",
 				"store",
 				"database",
 				"accounts",
@@ -214,7 +220,8 @@ export class GmailAccountPurge {
 				"work",
 				"data",
 			]);
-			const { data } = row;
+			const { folder, data } = row;
+			if (typeof folder !== "string" || !path.isAbsolute(folder)) refuse();
 			if (types.isProxy(data) || !Array.isArray(data)) refuse();
 			this.#o = row as unknown as GmailAccountPurgeOptions;
 			this.#data = Object.freeze([...data]);
@@ -598,11 +605,14 @@ export class GmailAccountPurge {
 			if (signal.aborted) return;
 		}
 		checkpoint.call(this.#o.store);
-		if (phase === "compact")
-			this.#step(accountId, phase, ({ sql, row }) => {
-				const done = this.#save(sql, row, { phase: "done", completedAt: this.#now() });
-				this.#record(sql, done, "gmail.disconnect.completed", { receipt: receiptId(done) });
-			});
+		const cleared = clearBackupLeftovers(this.#o.folder);
+		if (phase !== "compact") return;
+		// A backup that is still running may have copied the account before it was deleted.
+		if (!cleared) throw new GmailPurgeError("GMAIL_PURGE_BUSY", phase);
+		this.#step(accountId, phase, ({ sql, row }) => {
+			const done = this.#save(sql, row, { phase: "done", completedAt: this.#now() });
+			this.#record(sql, done, "gmail.disconnect.completed", { receipt: receiptId(done) });
+		});
 	}
 	/**
 	 * Goes on until the purge is done, the signal stops it, or only Google's answer is missing; the

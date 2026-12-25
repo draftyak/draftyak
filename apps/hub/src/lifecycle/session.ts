@@ -1178,10 +1178,11 @@ function session(
  * created only in a folder without other hub state, and an existing one is never created again. A
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
- * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses. A
- * damaged audit log refuses, and so does an identity that doesn't end its own rotations: nothing
- * can finish or undo those. One that is gone after a rotation is never replaced by a new one.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`, and those that an
+ * interrupted backup left. An upgrade then copies the existing database there once, before its first
+ * change; a failed copy refuses. A damaged audit log refuses, and so does an identity that doesn't
+ * end its own rotations: nothing can finish or undo those. One that is gone after a rotation is
+ * never replaced by a new one.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);

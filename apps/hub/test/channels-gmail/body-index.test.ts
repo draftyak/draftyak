@@ -86,8 +86,8 @@ it("goes on after a full page", async () => {
 				[raw, rawRef],
 			);
 			sql.run(
-				`INSERT INTO main.gmail_bodies SELECT ?,account_id,generation,?,fetched_at,accessed_at,eviction_id
- FROM main.gmail_bodies WHERE message_id=?`,
+				`INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at)
+ SELECT ?,account_id,generation,?,fetched_at,accessed_at FROM main.gmail_bodies WHERE message_id=?`,
 				[message, raw, messageId],
 			);
 		}

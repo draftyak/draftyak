@@ -169,6 +169,7 @@ export async function purgeFixture({
 		},
 		purge: (overrides = {}) =>
 			new GmailAccountPurge({
+				folder: life.native.dir,
 				store: life.store,
 				database: life.database,
 				accounts: life.accounts,

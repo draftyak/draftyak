@@ -3,7 +3,6 @@ import {
 	type BigIntStats,
 	chmodSync,
 	lstatSync,
-	mkdtempSync,
 	readdirSync,
 	realpathSync,
 	rmdirSync,
@@ -22,7 +21,7 @@ import {
 import { MasterKey } from "../kernel/master-key.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../kernel/namespaces.ts";
 import { assertNativeBackupImagesOwner, nativeBackupImages } from "../lifecycle/session.ts";
-import { DATABASE_FILE_SUFFIXES, flushDirectory } from "../store/durable-file.ts";
+import { flushDirectory } from "../store/durable-file.ts";
 import { captureMigrationPlan, migrate } from "../store/migrator.ts";
 import { assertSettings, type SqliteDatabase } from "../store/open.ts";
 import { HubStore, type SqlReader } from "../store/store.ts";
@@ -34,6 +33,8 @@ import {
 import { verifyRecoveryBinding } from "./backup-bindings.ts";
 import { captureBackupImageBinding } from "./backup-image-binding.ts";
 import { copyBackupImageRows } from "./backup-image-copy.ts";
+import { BACKUP_FILES, createBackupFolder, removeBackupFolder } from "./backup-leftover.ts";
+
 export const NATIVE_BACKUP_IMAGE_CHUNK_BYTES = 65_536;
 export class NativeBackupImageError extends Error {
 	readonly code = "BACKUP_IMAGE_UNAVAILABLE";
@@ -72,10 +73,6 @@ const original = Object.freeze({
 	close: Database.prototype.close,
 });
 type ReferenceName = "template.db" | "content.db";
-const bases = ["template.db", "content.db", "image.db"];
-const names = new Set(
-	bases.flatMap((name) => DATABASE_FILE_SUFFIXES.map((suffix) => name + suffix)),
-);
 function unavailable(): never {
 	throw new NativeBackupImageError();
 }
@@ -113,7 +110,7 @@ export function removeAbandonedBackupImages(folder: string): void {
 			if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
 			const files = readdirSync(directory);
 			for (const file of files) {
-				if (!names.has(file)) unavailable();
+				if (!BACKUP_FILES.has(file)) unavailable();
 				privateFile(lstatSync(path.join(directory, file), { bigint: true }));
 			}
 			for (const file of files) unlinkSync(path.join(directory, file));
@@ -144,7 +141,7 @@ class ImageFiles {
 	}
 	initialize(): void {
 		this.assertActive();
-		this.directory = mkdtempSync(path.join(this.folder, ".backup-image-"));
+		this.directory = createBackupFolder(this.folder);
 		this.born = lstatSync(this.directory, { bigint: true });
 		if (process.platform !== "win32") chmodSync(this.directory, 0o700);
 		this.check();
@@ -168,7 +165,7 @@ class ImageFiles {
 	capture(): void {
 		this.check();
 		for (const name of readdirSync(this.directory)) {
-			if (!names.has(name)) unavailable();
+			if (!BACKUP_FILES.has(name)) unavailable();
 			const stat = lstatSync(path.join(this.directory, name), { bigint: true });
 			privateFile(stat);
 			const previous = this.files.get(name);
@@ -293,7 +290,7 @@ class ImageFiles {
 			}
 			this.check();
 			flushDirectory(this.directory);
-			rmdirSync(this.directory);
+			removeBackupFolder(this.directory);
 			this.directoryRemoved = true;
 			flushDirectory(this.folder);
 			this.closed = true;
