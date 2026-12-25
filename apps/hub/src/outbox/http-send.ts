@@ -75,6 +75,7 @@ interface PendingState {
 	readonly finish: () => SendAttempt | undefined;
 	readonly live: () => boolean;
 	readonly completeGmail?: () => Promise<NativeGmailSendCompletion>;
+	readonly rejectGmail?: (outcome: "FAILED" | "EXPIRED") => SendAttempt;
 	readonly completeSlack?: () => NativeSlackSendCompletion;
 }
 const observations = new WeakMap<
@@ -109,6 +110,30 @@ export function abandonNativeSendClassification(handle: PendingNativeSendClassif
 	classifications.delete(handle);
 	if (!pending) throw refused();
 	pending.finish();
+}
+const unproven: ReadonlySet<number> = new Set([408, 499]);
+const limits: ReadonlySet<number> = new Set([403, 429]);
+/**
+ * Only a 4xx answer proves that Gmail refused the request, and a timeout or a cancelled request
+ * doesn't. The attempt ends FAILED, or EXPIRED if Gmail's limit was the reason: its window counts as
+ * missed then, since nothing tries again. What Slack's answers prove is up to their own completion.
+ */
+export function rejectNativeSendClassification(
+	handle: PendingNativeSendClassification,
+	outcome: "FAILED" | "EXPIRED",
+): SendAttempt {
+	const pending = classifications.get(handle),
+		status = pending?.response.status ?? 0;
+	if (
+		!pending?.rejectGmail ||
+		status < 400 ||
+		status > 499 ||
+		unproven.has(status) ||
+		(outcome === "EXPIRED" ? !limits.has(status) : outcome !== "FAILED")
+	)
+		throw refused();
+	classifications.delete(handle);
+	return pending.rejectGmail(outcome);
 }
 /**
  * Complete only the original operation's response and account-bound native readback.
@@ -360,7 +385,7 @@ export function createNativeHttpSendTransport(options: {
 				if (pending) finishPending();
 			},
 		};
-		const finishOutcome = (outcome: "FAILED" | "UNKNOWN"): SendAttempt => {
+		const finishOutcome = (outcome: "FAILED" | "EXPIRED" | "UNKNOWN"): SendAttempt => {
 			if (!dispatch || settled) throw refused();
 			settled = true;
 			try {
@@ -405,6 +430,16 @@ export function createNativeHttpSendTransport(options: {
 			if (observation) observations.delete(observation);
 			cleanup();
 			return attempt;
+		}
+		function rejectPending(outcome: "FAILED" | "EXPIRED"): SendAttempt {
+			if (!pending || settled || classifying) throw refused();
+			pending = false;
+			try {
+				return finishOutcome(outcome);
+			} finally {
+				if (observation) observations.delete(observation);
+				cleanup();
+			}
 		}
 		active.add(context);
 		external = addAbortListener(signal, context.cancel);
@@ -697,6 +732,7 @@ export function createNativeHttpSendTransport(options: {
 							completeGmail: () => {
 								return work.start(completeGmail);
 							},
+							rejectGmail: rejectPending,
 						}
 					: {}),
 				...(rendered.credential.binding.kind === "slack-token" ? { completeSlack } : {}),

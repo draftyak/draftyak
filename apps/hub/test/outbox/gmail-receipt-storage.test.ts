@@ -314,6 +314,49 @@ describe("atomic native Gmail receipt persistence", () => {
 		expect(f.storedReceipt()).toEqual(receipt());
 	});
 
+	it("lets a message found later prove one send of its account only", async () => {
+		const f = await fixture(),
+			other: CredentialBinding = { ...f.owner, ownerId: newId() },
+			otherReference = f.store.write((tx) =>
+				f.vault.createInTransaction(tx, other, {
+					kind: "gmail-oauth",
+					accessToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+					refreshToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+					expiresAt: f.time.wall + 3_600_000,
+				}),
+			);
+		f.prepare();
+		f.ledger.completeGmailSend(f.dispatch, receipt());
+		/** Another send that ended UNKNOWN, with the receipt that a look at the sent mail found. */
+		const later = (change: Partial<SendTicketInsert>, found: NativeGmailSendReceiptData) =>
+			f.storage.write((tx) => {
+				const { id } = f.storage.insertInTransaction(tx, {
+					...f.input,
+					...change,
+					outboxId: newId(),
+				});
+				let row = f.storage.find(tx, "ticket_id", id) as StoredAttempt;
+				for (const state of ["REDEEMED", "SENDING", "UNKNOWN"] as const)
+					row = f.storage.transition(tx, row, state);
+				return f.storage.completeGmailSendInTransaction(tx, row, found).state;
+			});
+		const { message } = receipt(),
+			sequence = f.auditSequence();
+		expect(() => later({}, receipt())).toThrow("Send ticket unavailable");
+		expect(() =>
+			later({}, { ...receipt(), message: { ...message, labelIds: ["SENT", "DYTEST-moved"] } }),
+		).toThrow("Send ticket unavailable");
+		expect(f.auditSequence()).toBe(sequence);
+		expect(f.receiptCount()).toBe(1);
+		// Another mailbox can use the same id for a message of its own.
+		const elsewhere = { accountId: other.ownerId, credentialReference: otherReference };
+		expect(later(elsewhere, receipt())).toBe("SENT");
+		expect(later({}, { ...receipt(), message: { ...message, providerId: "DYTEST-second" } })).toBe(
+			"SENT",
+		);
+		expect(f.receiptCount()).toBe(3);
+	});
+
 	it.each([
 		[
 			"update",

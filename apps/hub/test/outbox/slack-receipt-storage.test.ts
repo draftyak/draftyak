@@ -501,18 +501,63 @@ describe("atomic native Slack receipt persistence", () => {
 		expect(f.durable()).toEqual(before);
 	});
 
-	it("never lets a receipt be added to an attempt that ended without one", async () => {
-		for (const given of [answer({ ok: false, error: "not_in_channel" }), answer({}, 500)]) {
+	it("never lets a receipt be added to an attempt that failed", async () => {
+		const f = await fixture();
+		f.prepare();
+		f.ledger.completeSlackSend(f.dispatch, answer({ ok: false, error: "not_in_channel" }));
+		const ended = f.row(),
+			before = f.durable();
+		expect(ended.state).toBe("FAILED");
+		expect(() =>
+			f.storage.write((tx) => f.storage.completeSlackSendInTransaction(tx, ended, receipt)),
+		).toThrow(unavailable);
+		expect(f.durable()).toEqual(before);
+	});
+
+	it.each([
+		["FAILED", answer({ ok: false, error: "not_in_channel" })],
+		["UNKNOWN", answer({}, 500)],
+	] as const)(
+		"refuses an attempt that ended %s once a receipt is put beside it",
+		async (state, given) => {
 			const f = await fixture();
 			f.prepare();
-			const { attempt } = f.ledger.completeSlackSend(f.dispatch, given);
-			expect(["FAILED", "UNKNOWN"]).toContain(attempt.state);
-			const ended = f.row();
-			expect(() =>
-				f.storage.write((tx) => f.storage.completeSlackSendInTransaction(tx, ended, receipt)),
-			).toThrow(unavailable);
+			expect(f.ledger.completeSlackSend(f.dispatch, given).attempt.state).toBe(state);
 			replaceReceipt(f, Buffer.from(canonicalize(receipt)));
 			expectUnreadable(f);
-		}
+		},
+	);
+
+	it("takes a later receipt for an attempt that ended UNKNOWN, also after a restart", async () => {
+		const f = await fixture();
+		f.prepare();
+		f.ledger.completeSlackSend(f.dispatch, answer({}, 500));
+		const ended = f.row(),
+			{ ledger, storage, store } = f.reopen();
+		expect(ledger.getSlackSend(f.input.outboxId)?.attempt.state).toBe("UNKNOWN");
+		storage.write((tx) => storage.completeSlackSendInTransaction(tx, ended, receipt));
+		const proven = ledger.getSlackSend(f.input.outboxId);
+		expect(proven).toMatchObject({ attempt: { state: "SENT" }, receipt });
+		expect(() =>
+			storage.write((tx) => storage.completeSlackSendInTransaction(tx, ended, receipt)),
+		).toThrow(unavailable);
+		expect(ledger.getSlackSend(f.input.outboxId)).toStrictEqual(proven);
+		store.read((tx) => f.audit.verify(tx));
+	});
+
+	it.each([
+		["a request without a channel", { text: "DYTEST approved" }],
+		["a request that isn't JSON", "DYTEST approved"],
+		["another channel's request", { channel: "C0CHAN002", text: "DYTEST approved" }],
+	])("takes no later receipt for %s", async (_, approved) => {
+		const f = await fixture({ approved });
+		f.prepare();
+		f.ledger.completeSlackSend(f.dispatch, answer({}, 500));
+		const ended = f.row(),
+			before = f.durable();
+		expect(() =>
+			f.storage.write((tx) => f.storage.completeSlackSendInTransaction(tx, ended, receipt)),
+		).toThrow(/^(Send ticket unavailable|INVALID_INPUT)$/);
+		expect(f.durable()).toEqual(before);
 	});
 });

@@ -405,6 +405,7 @@ export class NativeDraftRevisions {
 			| "outbox.failed"
 			| "outbox.refused"
 			| "outbox.unknown"
+			| "outbox.not_found"
 			| "outbox.voided",
 		outboxId: string,
 	): DraftAuditReceipt {
@@ -419,6 +420,7 @@ export class NativeDraftRevisions {
 				"outbox.failed",
 				"outbox.refused",
 				"outbox.unknown",
+				"outbox.not_found",
 				"outbox.voided",
 			].includes(action) ||
 			!Ulid.safeParse(outboxId).success

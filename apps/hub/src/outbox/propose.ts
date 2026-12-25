@@ -178,10 +178,7 @@ interface Move {
 	readonly state: OutboxState;
 	readonly reasons: readonly (StateReason | null)[];
 }
-/**
- * Where a stored item can go, from which states and with which reason. No attempt leaves UNKNOWN yet;
- * once one can, `outbox.sent` and `outbox.failed` may start there too.
- */
+/** Where a stored item can go, from which states and with which reason. */
 const moves = {
 	"outbox.superseded": { from: ["PENDING_APPROVAL"], state: "SUPERSEDED", reasons: [null] },
 	"outbox.missed": {
@@ -195,10 +192,11 @@ const moves = {
 		reasons: NATIVE_OUTBOX_VOID_REASONS,
 	},
 	"outbox.claimed": { from: ["APPROVED", "SCHEDULED"], state: "SENDING", reasons: [null] },
-	"outbox.sent": { from: ["SENDING"], state: "SENT", reasons: [null] },
+	"outbox.sent": { from: ["SENDING", "UNKNOWN"], state: "SENT", reasons: [null] },
 	"outbox.failed": { from: ["SENDING"], state: "FAILED", reasons: [null] },
 	"outbox.refused": { from: ["SENDING"], state: "NEEDS_REAPPROVAL", reasons: ["policy"] },
 	"outbox.unknown": { from: ["SENDING"], state: "UNKNOWN", reasons: [null] },
+	"outbox.not_found": { from: ["UNKNOWN"], state: "NEEDS_REAPPROVAL", reasons: ["not_found"] },
 } as const satisfies Record<string, Move>;
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
@@ -639,7 +637,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown','outbox.not_found') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
@@ -1705,7 +1703,8 @@ export class NativeOutboxProposals {
 			if (actualTx !== tx) refused();
 			const loaded = this.#load(tx, outboxId) ?? refused(),
 				item = loaded.record,
-				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item), afterRestart);
+				attempt = readSendAttemptInTransaction(this.#store, tx, item),
+				ending = sendEnding(attempt, item, afterRestart);
 			if (!ending) {
 				if (item.state !== "SENDING") refused();
 				return { item, changed: false };

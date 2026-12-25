@@ -903,6 +903,70 @@ describe("ticket-gated native HTTP send observations", () => {
 		expect(observed.body.byteLength).toBe(MAX_SEND_RESPONSE_BYTES);
 		abandonNativeSendClassification(observed.pending);
 	});
+	it.each([
+		[400, "FAILED", "FAILED"],
+		[404, "FAILED", "FAILED"],
+		[429, "FAILED", "FAILED"],
+		[429, "EXPIRED", "EXPIRED"],
+		[403, "EXPIRED", "EXPIRED"],
+		[400, "EXPIRED", "UNKNOWN"],
+		[408, "FAILED", "UNKNOWN"],
+		[499, "FAILED", "UNKNOWN"],
+		[200, "FAILED", "UNKNOWN"],
+		[500, "FAILED", "UNKNOWN"],
+		[429, "SENT", "UNKNOWN"],
+	] as const)(
+		"lets only an answer of Gmail that refuses the request end an attempt: %i as %s ends %s",
+		async (status, outcome, state) => {
+			const f = await fixture("gmail-oauth"),
+				issued = f.issue(),
+				upstream = await f.server((_req, res) => {
+					res.statusCode = status;
+					res.end("{}");
+				}),
+				observed = consumeNativeSendObservation(
+					await withNetworkTestHooks(upstream.hooks, () =>
+						f.transport().send(issued.redemption, new AbortController().signal),
+					),
+				);
+			if (observed.kind !== "response") throw new Error("missing response");
+			const reject = () =>
+					http.rejectNativeSendClassification(observed.pending, outcome as "FAILED"),
+				abandon = () => abandonNativeSendClassification(observed.pending);
+			if (state !== "UNKNOWN") expect(reject().state).toBe(state);
+			else {
+				// A refusal keeps the handle, so that the caller can still say that it doesn't know.
+				expect(reject).toThrow("Send request unavailable");
+				expect(f.ledger.getAttempt(issued.input.outboxId)?.state).toBe("SENDING");
+				abandon();
+			}
+			expect(f.ledger.getAttempt(issued.input.outboxId)?.state).toBe(state);
+			expect(reject).toThrow("Send request unavailable");
+			expect(abandon).toThrow("Send request unavailable");
+		},
+	);
+	it("leaves it to Slack's own completion what an answer of Slack proves", async () => {
+		const f = await fixture(),
+			issued = f.issue(),
+			upstream = await f.server((_req, res) => {
+				res.statusCode = 429;
+				res.end('{"ok":true}');
+			}),
+			observed = consumeNativeSendObservation(
+				await withNetworkTestHooks(upstream.hooks, () =>
+					f.transport().send(issued.redemption, new AbortController().signal),
+				),
+			);
+		if (observed.kind !== "response") throw new Error("missing response");
+		for (const outcome of ["FAILED", "EXPIRED"] as const)
+			expect(() => http.rejectNativeSendClassification(observed.pending, outcome)).toThrow(
+				"Send request unavailable",
+			);
+		expect(f.ledger.getAttempt(issued.input.outboxId)?.state).toBe("SENDING");
+		expect(http.completeNativeSlackSendClassification(observed.pending).attempt.state).toBe(
+			"UNKNOWN",
+		);
+	});
 	it("refuses a credential copied into approved request bytes before actual request end", async () => {
 		const f = await fixture(),
 			body = Buffer.from(JSON.stringify({ text: f.secret })),

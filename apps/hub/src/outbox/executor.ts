@@ -1,5 +1,6 @@
 import { addAbortListener, once } from "node:events";
 import { HOST_MAX_ACTIVE_REQUESTS } from "@draftyak/protocol/host-channel";
+import type { TicketedRequest } from "@draftyak/protocol/send-ticket";
 import { fields, id } from "../jobs/values.ts";
 import { systemClock, type TimerClock, timeoutSignal, withDeadline } from "../kernel/clock.ts";
 import { type ClaimPermit, HUB_DRAIN_MS, type HubLifecycle } from "../lifecycle/state.ts";
@@ -29,6 +30,7 @@ import {
 	type SendAttempt,
 	type SendAttemptState,
 	type SendTicketStorage,
+	type StoredSendBinding,
 } from "./ticket-storage.ts";
 import type { SendTicketLedger } from "./tickets.ts";
 
@@ -536,6 +538,28 @@ export function createSendExecutor(options: SendExecutorOptions): SendExecutor {
 	return Object.freeze({ execute, pacingReleaseMono, drain });
 }
 
+/** The stored request of an attempt whose ticket is unused, as the ledger takes it. */
+export function readIssuedRequest(
+	attempts: SendTicketStorage,
+	attemptId: string,
+): {
+	readonly accountId: string;
+	readonly credentialKind: StoredSendBinding["credentialKind"];
+	readonly request: TicketedRequest;
+} {
+	return attempts.read((db) => {
+		const row = attempts.find(db, "id", attemptId);
+		if (row?.state !== "ISSUED") throw new SendExecutorError("SEND_EXECUTOR_CLAIM");
+		const { ticket, headers, accountId, credentialKind } = attempts.payload(row),
+			{ instanceId, method, url, contentType } = ticket;
+		return {
+			accountId,
+			credentialKind,
+			request: { ticket, instanceId, method, url, contentType, headers, body: row.body },
+		};
+	});
+}
+
 /** Sends through the hub's own transport, for a channel that brings no sender of its own. */
 export function createNativeSender(options: {
 	readonly ledger: SendTicketLedger;
@@ -547,28 +571,13 @@ export function createNativeSender(options: {
 	const { ledger, attempts, transport } = options;
 	return Object.freeze({
 		async send(attemptId: string, order: SendOrder, signal: AbortSignal): Promise<void> {
-			const { kind, request } = attempts.read((db) => {
-				const row = attempts.find(db, "id", attemptId);
-				if (row?.state !== "ISSUED") throw new SendExecutorError("SEND_EXECUTOR_CLAIM");
-				const { ticket, headers, credentialKind } = attempts.payload(row);
-				return {
-					kind: credentialKind,
-					request: {
-						ticket,
-						instanceId: ticket.instanceId,
-						method: ticket.method,
-						url: ticket.url,
-						contentType: ticket.contentType,
-						headers,
-						body: row.body,
-					},
-				};
-			});
+			const { credentialKind, request } = readIssuedRequest(attempts, attemptId);
 			const seen = consumeNativeSendObservation(
 				await transport.send(ledger.redeem(request, order.within), signal),
 			);
 			if (seen.kind === "transport") return;
-			if (kind === "gmail-oauth") await completeNativeGmailSendClassification(seen.pending);
+			if (credentialKind === "gmail-oauth")
+				await completeNativeGmailSendClassification(seen.pending);
 			else completeNativeSlackSendClassification(seen.pending);
 		},
 	});

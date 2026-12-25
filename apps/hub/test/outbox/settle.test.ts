@@ -1,8 +1,13 @@
+import { randomBytes } from "node:crypto";
 import { afterEach, describe, expect, it } from "vitest";
-import type { SendAttemptState } from "../../src/outbox/ticket-storage.ts";
+import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
+import type { SendAttemptState, StoredAttempt } from "../../src/outbox/ticket-storage.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ApprovedItem } from "./claim-fixture.ts";
-import type { Sends } from "./settle-fixture.ts";
+import type { ClaimedItem, Sends } from "./settle-fixture.ts";
+import type { OpenHub } from "./settle-hub.ts";
 
 requireLoopbackNetworkGuard();
 const { closeFixture, proposal } = await import("../identity/challenges-fixture.ts");
@@ -30,23 +35,31 @@ const {
 	sends,
 	settle,
 } = await import("./settle-fixture.ts");
-const { SLACK_CHANNEL } = await import("./settle-hub.ts");
+const { openHub, SLACK_CHANNEL } = await import("./settle-hub.ts");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { readNativeOutboxTarget, resetNativeOutboxProposalsForRestoreInTransaction } = await import(
-	"../../src/outbox/propose.ts"
-);
+const {
+	readNativeOutboxTarget,
+	resetNativeOutboxProposalsForRestoreInTransaction,
+	writeNativeOutboxTarget,
+} = await import("../../src/outbox/propose.ts");
 const { settleNativeOutboxAttempt, settleNativeOutboxSend, settleNativeOutboxSends } = await import(
 	"../../src/outbox/settle.ts"
 );
 const { resetSendTicketStorageForRestore } = await import("../../src/outbox/ticket-storage.ts");
 
 const open: Sends[] = [];
-async function setup(): Promise<Sends> {
-	const s = await sends();
+async function setup(seed?: Uint8Array): Promise<Sends> {
+	const s = await sends(seed);
 	open.push(s);
 	return s;
 }
+/** Puts the items and the attempts where the start from a backup puts them. */
+const restore = (s: Sends) =>
+	s.f.native.store.write((tx) => [
+		resetNativeOutboxProposalsForRestoreInTransaction(s.f.target, tx),
+		resetSendTicketStorageForRestore(s.storage, tx),
+	]);
 afterEach(async () => {
 	for (const { f, storage } of open.splice(0)) {
 		storage.destroy();
@@ -224,6 +237,9 @@ describe.each(endings)("an attempt that ends $attempt", (ending) => {
 			"UNKNOWN",
 		] as const) {
 			if (attempt === ending.attempt) continue;
+			// Those two are what a look at the provider's own records can find out later.
+			if (ending.attempt === "UNKNOWN" && (attempt === "SENT" || attempt === "NEEDS_REAPPROVAL"))
+				continue;
 			resignAttempt(s, item.id, attempt);
 			expect(refused(s, item.id), attempt).toBe("PROPOSAL_STALE");
 			expect(settleNativeOutboxSends(s.f.target)).toBe(0);
@@ -393,6 +409,419 @@ describe("a write that the ticket ledger opened", () => {
 	});
 });
 
+type Kind = "slack-token" | "gmail-oauth";
+type Receipt = NativeSlackSendReceiptData | NativeGmailSendReceiptData;
+const slackReceipt = (change: Partial<NativeSlackSendReceiptData> = {}): Receipt => ({
+	channelId: SLACK_CHANNEL,
+	ts: "1800000000.000100",
+	...change,
+});
+const receiptOf = (kind: Kind): Receipt =>
+	kind === "slack-token" ? slackReceipt() : gmailReceipt();
+function complete(
+	storage: Sends["storage"],
+	tx: SqlTransaction,
+	row: StoredAttempt,
+	receipt: Receipt,
+): StoredAttempt {
+	return "ts" in receipt
+		? storage.completeSlackSendInTransaction(tx, row, receipt)
+		: storage.completeGmailSendInTransaction(tx, row, receipt);
+}
+const hubOf = ({ f, storage }: Sends): Pick<OpenHub, "target" | "storage"> => ({
+	target: f.target,
+	storage,
+});
+/** What a channel writes after a look at the provider's own records: the receipt, or that it has none. */
+function conclude(
+	hub: Pick<OpenHub, "target" | "storage">,
+	attemptId: string,
+	receipt: Receipt | undefined,
+) {
+	return writeNativeOutboxTarget(hub.target, (tx, scope) => {
+		const row = hub.storage.find(tx, "id", attemptId);
+		if (row?.state !== "UNKNOWN") throw new Error("DYTEST nothing to conclude");
+		if (receipt) complete(hub.storage, tx, row, receipt);
+		else hub.storage.transition(tx, row, "NEEDS_REAPPROVAL");
+		return settleNativeOutboxSend(hub.target, tx, scope, row.outbox_id);
+	});
+}
+
+describe("a later proof about an item of which nobody knew whether it went out", () => {
+	const kinds = ["slack-token", "gmail-oauth"] as const;
+	const found = {
+		attempt: "SENT",
+		state: "SENT",
+		stateReason: null,
+		audit: ["draft.sent", "outbox.sent"],
+		draft: "sent",
+	} as const;
+	const missing = {
+		attempt: "NEEDS_REAPPROVAL",
+		state: "NEEDS_REAPPROVAL",
+		stateReason: "not_found",
+		audit: ["draft.returned", "outbox.not_found"],
+		draft: "open",
+	} as const;
+	const cases = kinds.flatMap((kind) => [
+		{ kind, ...found, receipt: receiptOf(kind) },
+		{ kind, ...missing, receipt: undefined },
+	]);
+	/** An item whose attempt has got as far as the given state, and ended if that one is an end. */
+	async function sending(s: Sends, kind: Kind, state: SendAttemptState): Promise<ClaimedItem> {
+		const approved = await approve(s.f, "now", kind === "slack-token" ? { channel: "chat" } : {}),
+			item = issueTicket(s, approved, kind);
+		if (state !== "ISSUED") advance(s, item.id, "REDEEMED");
+		if (state === "SENDING" || state === "UNKNOWN") advance(s, item.id, "SENDING");
+		if (state === "UNKNOWN") finish(s, item.id, "UNKNOWN");
+		return item;
+	}
+	const uncertain = (s: Sends, kind: Kind) => sending(s, kind, "UNKNOWN");
+	const attemptId = (s: Sends, item: ClaimedItem): string => attemptRow(s, item.id).id;
+	const receipts = (s: Sends): unknown[] =>
+		s.f.native.store.read((db) =>
+			["slack", "gmail"].flatMap((provider) =>
+				db.all(`SELECT attempt_id FROM main.native_${provider}_send_receipts`),
+			),
+		);
+	/** The write has to refuse, and nothing of it may stay. */
+	function unchanged(s: Sends, label: string, work: () => unknown): void {
+		const before = [everything(s.f), receipts(s)];
+		expect(work, label).toThrow(/^(Send ticket|Native outbox) unavailable$/);
+		expect([everything(s.f), receipts(s)], label).toEqual(before);
+	}
+	/** Whatever happens now, this item is never sent again. */
+	function expectSpent(s: Sends, item: ClaimedItem): void {
+		expect(refusal(s.f, { ...item.input, version: version(s.f, item.id) })).toBe("STALE");
+		expect(() => s.storage.write((tx) => s.storage.insertInTransaction(tx, item.request))).toThrow(
+			"Send ticket unavailable",
+		);
+	}
+
+	it.each(cases)("ends it $state: $kind", async ({ kind, receipt, ...ending }) => {
+		const s = await setup(),
+			{ f } = s,
+			item = await uncertain(s, kind),
+			stored = record(s, item.id),
+			written = journal(s),
+			{ state, stateReason } = ending;
+		f.time.wall += 5;
+		const result = conclude(hubOf(s), attemptId(s, item), receipt);
+		expect(result).toEqual({ outboxId: item.id, state, stateReason, changed: true });
+		expect(record(s, item.id)).toEqual({ ...stored, state, stateReason, updatedAt: f.time.wall });
+		expect(attemptRow(s, item.id)).toMatchObject({
+			state: ending.attempt,
+			updated_at: f.time.wall,
+		});
+		expect(draftOf(s, item)).toMatchObject({ draft: { state: ending.draft }, lockId: null });
+		const { audit, events } = written();
+		expect(audit.map(({ action }) => action)).toEqual([
+			`send.${ending.attempt.toLowerCase()}`,
+			...ending.audit,
+		]);
+		expect(events).toEqual([{ kind: "outbox.changed", ids: canonicalize([item.id]) }]);
+		expect(
+			s.storage.read((db) => {
+				const row = s.storage.find(db, "outbox_id", item.id) as StoredAttempt;
+				return [s.storage.slackReceipt(db, row), s.storage.gmailReceipt(db, row)];
+			}),
+		).toEqual(kind === "slack-token" ? [receipt, undefined] : [undefined, receipt]);
+		expectSpent(s, item);
+		const ended = everything(f);
+		expect(settle(s, item.id)).toEqual({ ...result, changed: false });
+		expect(settleNativeOutboxSends(f.target)).toBe(0);
+		expect(everything(f)).toEqual(ended);
+		restart(f);
+		expect(record(s, item.id)).toMatchObject({ state, stateReason });
+	});
+
+	it.each(cases)("follows in a write that the ledger opened: $kind, $state", async (ending) => {
+		const s = await setup(),
+			item = await uncertain(s, ending.kind),
+			id = attemptId(s, item);
+		const result = s.storage.write((tx) => {
+			const row = s.storage.find(tx, "id", id) as StoredAttempt;
+			if (ending.receipt) complete(s.storage, tx, row, ending.receipt);
+			else s.storage.transition(tx, row, "NEEDS_REAPPROVAL");
+			return settleNativeOutboxAttempt(s.f.target, tx, id);
+		});
+		const { state, stateReason } = ending;
+		expect(result).toEqual({ outboxId: item.id, state, stateReason, changed: true });
+	});
+
+	it.each(cases)(
+		"leaves everything as it was when it breaks off: $kind, $state",
+		async (ending) => {
+			const s = await setup(),
+				item = await uncertain(s, ending.kind),
+				id = attemptId(s, item);
+			for (const step of [
+				`send.${ending.attempt.toLowerCase()}`,
+				"attempt",
+				"draft",
+				...ending.audit,
+				"item",
+				"event",
+			]) {
+				failAt(s, step);
+				unchanged(s, step, () => conclude(hubOf(s), id, ending.receipt));
+			}
+			failAt(s, "");
+			expect(conclude(hubOf(s), id, ending.receipt).changed).toBe(true);
+		},
+	);
+
+	it.each(
+		cases.flatMap((ending) =>
+			(["attempt", "item"] as const).map((later) => ({ ...ending, later })),
+		),
+	)("passes with a clock before the $later's time: $kind, $state", async (ending) => {
+		const s = await setup(),
+			{ f } = s,
+			item = await sending(s, ending.kind, "SENDING"),
+			at = f.time.wall;
+		if (ending.later === "attempt") finish(s, item.id, "UNKNOWN");
+		else {
+			advance(s, item.id, "UNKNOWN");
+			f.time.wall = at + 10_000;
+			settle(s, item.id);
+		}
+		const before = { item: record(s, item.id), draft: draftOf(s, item).draft },
+			now = at + (ending.later === "attempt" ? -60_000 : 5_000);
+		expect(before.item.updatedAt).toBe(at + (ending.later === "attempt" ? 0 : 10_000));
+		f.time.wall = now;
+		expect(conclude(hubOf(s), attemptId(s, item), ending.receipt)).toMatchObject({
+			state: ending.state,
+			changed: true,
+		});
+		expect(attemptRow(s, item.id)).toMatchObject({
+			state: ending.attempt,
+			updated_at: Math.max(at, now),
+		});
+		expect(
+			f.native.store.read((db) =>
+				db.get("SELECT at FROM main.audit_events WHERE action=? ORDER BY seq DESC LIMIT 1", [
+					`send.${ending.attempt.toLowerCase()}`,
+				]),
+			),
+		).toEqual({ at: Math.max(at, now) });
+		expect(record(s, item.id).updatedAt).toBe(before.item.updatedAt);
+		expect(draftOf(s, item).draft.updatedAt).toBeGreaterThanOrEqual(before.draft.updatedAt);
+		f.native.store.read((db) => f.native.audit.verify(db));
+	});
+
+	it.each(kinds)("still refuses an earlier clock while it is under way: %s", async (kind) => {
+		const s = await setup(),
+			item = await sending(s, kind, "SENDING");
+		s.f.time.wall--;
+		for (const next of [receiptOf(kind), "UNKNOWN", "FAILED"] as const)
+			unchanged(s, typeof next === "string" ? next : "SENT", () =>
+				s.storage.write((tx) => {
+					const row = s.storage.find(tx, "outbox_id", item.id) as StoredAttempt;
+					return typeof next === "string"
+						? s.storage.transition(tx, row, next)
+						: complete(s.storage, tx, row, next);
+				}),
+			);
+		s.f.time.wall++;
+		expect(finish(s, item.id, "UNKNOWN").state).toBe("UNKNOWN");
+	});
+
+	it.each(cases)(
+		"counts after a restart that came after the look: $kind, $state",
+		async (ending) => {
+			const seed = randomBytes(32),
+				s = await setup(Uint8Array.from(seed)),
+				{ f } = s,
+				item = await uncertain(s, ending.kind),
+				id = attemptId(s, item),
+				facts = f.target.write((tx) =>
+					f.providers?.facts(tx, item.binding, f.revisions.currentInTransaction(tx, item.binding)),
+				);
+			if (!facts) throw new Error("DYTEST provider facts missing");
+			const { filename } = f.native,
+				hub = await openHub({ filename, seed: Uint8Array.from(seed), wall: f.time.wall, facts });
+			try {
+				expect(hub.ended).toBe(0);
+				expect(hub.ledger.getAttempt(item.id)?.state).toBe("UNKNOWN");
+				const { state, stateReason } = ending;
+				expect(conclude(hub, id, ending.receipt)).toMatchObject({
+					state,
+					stateReason,
+					changed: true,
+				});
+				expect(hub.ledger.getAttempt(item.id)?.state).toBe(ending.attempt);
+				expect(hub.revisions.current(item.binding).lockId).toBeNull();
+			} finally {
+				hub.close();
+			}
+		},
+	);
+
+	it.each(
+		cases.flatMap((ending) =>
+			(["ISSUED", "SENDING", "UNKNOWN"] as const).map((backup) => ({ ...ending, backup })),
+		),
+	)("counts after a restore of a $backup send: $kind, $state", async ({ backup, ...ending }) => {
+		const s = await setup(),
+			item = await sending(s, ending.kind, backup);
+		expect(restore(s)).toEqual(backup === "UNKNOWN" ? [0, 0] : [1, 1]);
+		openLedger(s).destroy();
+		expect(settleNativeOutboxSends(s.f.target)).toBe(0);
+		expect(() => proposeAgain(s, item)).toThrow(expect.objectContaining({ code: "DRAFT_LOCKED" }));
+		const { state, stateReason } = ending;
+		expect(conclude(hubOf(s), attemptId(s, item), ending.receipt)).toMatchObject({
+			state,
+			stateReason,
+			changed: true,
+		});
+		expect(draftOf(s, item)).toMatchObject({ draft: { state: ending.draft }, lockId: null });
+		expectSpent(s, item);
+	});
+
+	it.each(cases)("comes only once: $kind, $state", async (ending) => {
+		const s = await setup(),
+			item = await uncertain(s, ending.kind),
+			old = attemptRow(s, item.id);
+		conclude(hubOf(s), old.id, ending.receipt);
+		const other =
+			ending.kind === "slack-token"
+				? slackReceipt({ ts: "1800000000.000200" })
+				: { ...gmailReceipt(), messageIdHeader: "DYTEST another Message-ID" };
+		for (const again of [receiptOf(ending.kind), other, undefined]) {
+			unchanged(s, "a second look", () => conclude(hubOf(s), old.id, again));
+			for (const row of [old, attemptRow(s, item.id)])
+				unchanged(s, `the row as ${row.state}`, () =>
+					s.storage.write((tx) =>
+						again
+							? complete(s.storage, tx, row, again)
+							: s.storage.transition(tx, row, "NEEDS_REAPPROVAL"),
+					),
+				);
+		}
+		expect(record(s, item.id).state).toBe(ending.state);
+	});
+
+	it.each(kinds)("gives the draft back only when nothing was found: %s", async (kind) => {
+		const s = await setup(),
+			[lost, sent] = [await uncertain(s, kind), await uncertain(s, kind)];
+		for (const item of [lost, sent])
+			expect(() => proposeAgain(s, item)).toThrow(
+				expect.objectContaining({ code: "DRAFT_LOCKED" }),
+			);
+		conclude(hubOf(s), attemptId(s, lost), undefined);
+		conclude(hubOf(s), attemptId(s, sent), receiptOf(kind));
+		const again = proposeAgain(s, lost);
+		expect(record(s, again).state).toBe("PENDING_APPROVAL");
+		expect(approvalRows(s.f, again)).toEqual([]);
+		await approveItem(s, again);
+		expect(record(s, again).state).toBe("APPROVED");
+		expect(() => proposeAgain(s, sent)).toThrow(
+			expect.objectContaining({ code: "PROPOSAL_STALE" }),
+		);
+		for (const item of [lost, sent]) expectSpent(s, item);
+	});
+
+	it.each(kinds)("ends nothing that is still under way: %s", async (kind) => {
+		const s = await setup();
+		for (const state of ["ISSUED", "REDEEMED", "SENDING"] as const) {
+			const item = await sending(s, kind, state),
+				row = attemptRow(s, item.id);
+			expect(row.state).toBe(state);
+			unchanged(s, state, () =>
+				s.storage.write((tx) =>
+					state === "SENDING"
+						? s.storage.transition(tx, row, "NEEDS_REAPPROVAL")
+						: complete(s.storage, tx, row, receiptOf(kind)),
+				),
+			);
+			expect(settle(s, item.id)).toMatchObject({ state: "SENDING", changed: false });
+		}
+	});
+
+	it.each(kinds)("needs a receipt to be sent, and can't be anything else: %s", async (kind) => {
+		const s = await setup(),
+			item = await uncertain(s, kind),
+			row = attemptRow(s, item.id);
+		for (const state of [
+			"ISSUED",
+			"REDEEMED",
+			"SENDING",
+			"SENT",
+			"FAILED",
+			"EXPIRED",
+			"UNKNOWN",
+		] as const)
+			unchanged(s, state, () => s.storage.write((tx) => s.storage.transition(tx, row, state)));
+		expect(record(s, item.id).state).toBe("UNKNOWN");
+	});
+
+	it("needs a receipt of the right kind, for its own message", async () => {
+		const s = await setup();
+		for (const kind of kinds) {
+			const [first, second] = [await uncertain(s, kind), await uncertain(s, kind)],
+				ids = [first, second].map((item) => attemptId(s, item)),
+				wrong = kind === "slack-token" ? gmailReceipt() : slackReceipt();
+			unchanged(s, "wrong kind", () => conclude(hubOf(s), String(ids[0]), wrong));
+			if (kind === "slack-token")
+				unchanged(s, "another channel", () =>
+					conclude(hubOf(s), String(ids[0]), slackReceipt({ channelId: "C0DYTEST02" })),
+				);
+			conclude(hubOf(s), String(ids[0]), receiptOf(kind));
+			if (kind === "slack-token")
+				unchanged(s, "a message that proved another send", () =>
+					conclude(hubOf(s), String(ids[1]), receiptOf(kind)),
+				);
+			expect(record(s, second.id).state).toBe("UNKNOWN");
+			expect(conclude(hubOf(s), String(ids[1]), undefined).state).toBe("NEEDS_REAPPROVAL");
+		}
+	});
+
+	it.each(kinds)(
+		"doesn't count for an attempt that was issued for other facts: %s",
+		async (kind) => {
+			const s = await setup(),
+				{ f } = s;
+			for (const wrong of [
+				{ accountId: newId(f.time.wall) },
+				{ epoch: 999 },
+				{ contentHash: "0".repeat(64) },
+				{ flagsHash: "0".repeat(64) },
+			]) {
+				const approved = await approve(f, "now", kind === "slack-token" ? { channel: "chat" } : {}),
+					item = issueTicket(s, approved, kind, wrong);
+				advance(s, item.id, "REDEEMED", "SENDING", "UNKNOWN");
+				resignItem(f, item.id, (payload) => {
+					payload.state = "UNKNOWN";
+				});
+				for (const receipt of [receiptOf(kind), undefined])
+					unchanged(s, Object.keys(wrong).join(), () =>
+						conclude(hubOf(s), attemptId(s, item), receipt),
+					);
+			}
+		},
+	);
+
+	it("follows nothing else, and neither while it is being sent nor after it has ended", async () => {
+		const s = await setup(),
+			item = await uncertain(s, "slack-token");
+		for (const attempt of ["ISSUED", "REDEEMED", "SENDING", "FAILED", "EXPIRED"] as const) {
+			resignAttempt(s, item.id, attempt);
+			expect(refused(s, item.id), attempt).toBe("PROPOSAL_STALE");
+		}
+		resignAttempt(s, item.id, "UNKNOWN");
+		conclude(hubOf(s), attemptId(s, item), undefined);
+		for (const attempt of ["SENT", "FAILED", "EXPIRED", "UNKNOWN"] as const) {
+			resignAttempt(s, item.id, attempt);
+			expect(refused(s, item.id), attempt).toBe("PROPOSAL_STALE");
+		}
+		// A refused send ends with the reason of a refusal, not as one that wasn't found.
+		const other = await send(s);
+		finish(s, other.id, "NEEDS_REAPPROVAL");
+		expect(record(s, other.id).stateReason).toBe("policy");
+	});
+});
+
 describe("an item that can't be matched with an attempt", () => {
 	it("refuses without an attempt of its own, and stops the caller's write", async () => {
 		const s = await setup(),
@@ -414,7 +843,7 @@ describe("an item that can't be matched with an attempt", () => {
 			{ f } = s,
 			item = await send(s, "SENDING");
 		advance(s, item.id, "SENT");
-		for (const state of ["APPROVED", "RETRY_WAIT", "UNKNOWN", "CANCELLED"]) {
+		for (const state of ["APPROVED", "RETRY_WAIT", "CANCELLED"]) {
 			resignItem(f, item.id, (payload) => {
 				payload.state = state;
 			});
@@ -537,6 +966,7 @@ describe("an item that can't be matched with an attempt", () => {
 describe("with the real ticket ledger", () => {
 	it.each([
 		["FAILED", "FAILED"],
+		["EXPIRED", "NEEDS_REAPPROVAL"],
 		["UNKNOWN", "UNKNOWN"],
 	] as const)("follows a recorded outcome: %s", async (outcome, state) => {
 		const s = await setup(),
@@ -716,12 +1146,6 @@ describe("after a restart", () => {
 });
 
 describe("after a restore", () => {
-	const restore = (s: Sends) =>
-		s.f.native.store.write((tx) => [
-			resetNativeOutboxProposalsForRestoreInTransaction(s.f.target, tx),
-			resetSendTicketStorageForRestore(s.storage, tx),
-		]);
-
 	it("nothing is being sent any more, and what may have gone out stays locked", async () => {
 		const s = await setup(),
 			{ f } = s,
