@@ -235,7 +235,7 @@ const account = Account.parse({
 	pluginInstanceId: id(99),
 });
 const email = proposal(1);
-const chat = proposal(2, { state: "NEEDS_REAPPROVAL", stateReason: "missed" });
+const chat = proposal(2, { state: "NEEDS_REAPPROVAL", stateReason: "not_found" });
 const scheduledSend = proposal(11, { state: "SCHEDULED", notBefore: NOT_BEFORE });
 const scheduling = { mode: "sidecar", scheduler: "running", syncPaused: false } as const;
 const inspect = ({ outboxId }: { readonly outboxId: string }): void => {
@@ -279,7 +279,7 @@ function Workspace({ text = "DYTEST", queue = "ready" }: ShownReview): ReactElem
 				accountId: ACCOUNT,
 				items: [
 					scheduledSend,
-					proposal(12, { state: "NEEDS_REAPPROVAL", stateReason: "missed", notBefore: 1 }),
+					proposal(12, { state: "NEEDS_REAPPROVAL", stateReason: "restored", notBefore: 1 }),
 				],
 				ownerZone: "America/Chicago",
 				scheduling,
