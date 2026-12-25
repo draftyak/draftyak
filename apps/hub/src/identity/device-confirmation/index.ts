@@ -1,6 +1,6 @@
-import type { DeviceCapability } from "@draftyak/protocol/entities/device";
+import type { ConfirmationPreset, DeviceCapability } from "@draftyak/protocol/entities/device";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { candidateRefusal, plainRecord } from "../../authz/decide.ts";
+import { candidateRefusal, effectiveCapabilities, plainRecord } from "../../authz/decide.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { cliConfirmPinScope } from "../../authz/scopes.ts";
 import { appendDevicesChangedInTransaction, EventLog } from "../../events/log.ts";
@@ -8,7 +8,7 @@ import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import type { Clock } from "../../kernel/clock.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 import { HubStore, type SqlReader } from "../../store/store.ts";
-import { DeviceRegistry } from "../devices.ts";
+import { type DeviceFacts, type DeviceFactsList, DeviceRegistry } from "../devices.ts";
 import { PinError, PinService } from "../pin.ts";
 
 /** The hub's own code for a claimed device; undefined once its pairing window has ended. */
@@ -22,6 +22,21 @@ export interface PendingDevice {
 	readonly transportSpkiSha256: string;
 	readonly signingKey: string;
 }
+/** One of the owner's devices, without its keys or digits. The name is the claimant's own text. */
+export interface ListedDevice {
+	readonly id: string;
+	readonly name: string;
+	/** What it was confirmed as, if it was. */
+	readonly kind: ConfirmationPreset | null;
+	readonly state: "waiting" | "confirmed" | "revoked";
+	readonly approves: boolean;
+	readonly pairedAt: number;
+}
+export interface DeviceList {
+	readonly devices: readonly ListedDevice[];
+	/** The owner has more devices than these. */
+	readonly more: boolean;
+}
 export interface ConfirmedDevice {
 	readonly device: string;
 	readonly capabilities: readonly DeviceCapability[];
@@ -32,6 +47,8 @@ export interface ConfirmedDevice {
  * The first approver comes from bootstrap, which happens once per hub.
  */
 export interface NativeDeviceConfirmation {
+	/** The owner's devices: revoked ones last, those that can approve first, then the newest. */
+	list(): DeviceList;
 	/** What to compare with the other screen. */
 	pending(device: string): PendingDevice;
 	/** The compared code and the PIN give read and draft, never more. */
@@ -52,6 +69,7 @@ const read = HubStore.prototype.read;
 const registryState = DeviceRegistry.prototype.state;
 const currentState = DeviceRegistry.prototype.currentState;
 const registryFacts = DeviceRegistry.prototype.facts;
+const registryList = DeviceRegistry.prototype.list;
 const confirm = DeviceRegistry.prototype.confirmFromCli;
 const verifyPin = PinService.prototype.verify;
 const discardPin = PinService.prototype.discard;
@@ -61,6 +79,20 @@ export function refuseUnlessNamed(error: unknown): AuthzError | PinError {
 		? error
 		: new AuthzError("UNAVAILABLE");
 }
+
+const listed = (facts: DeviceFacts): ListedDevice =>
+	Object.freeze({
+		id: facts.deviceId,
+		name: facts.name,
+		kind: facts.confirmedPreset,
+		state: facts.revoked
+			? "revoked"
+			: facts.confirmedEpoch === facts.epoch
+				? "confirmed"
+				: "waiting",
+		approves: effectiveCapabilities(facts).includes("approve"),
+		pairedAt: facts.pairedAt,
+	});
 
 /** The device a trusted surface may act on: still pending, with a code to compare. */
 export function pendingDevice(
@@ -97,6 +129,20 @@ export function createDeviceConfirmation(
 	const { store, clock, codeOf } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
+	const list = (): DeviceList => {
+		try {
+			const { devices } = lifetime.active();
+			const found = read.call(store, (db: SqlReader) =>
+				registryList.call(devices, db),
+			) as DeviceFactsList;
+			return Object.freeze({
+				devices: Object.freeze(found.devices.map(listed)),
+				more: found.more,
+			});
+		} catch (error) {
+			throw refuseUnlessNamed(error);
+		}
+	};
 	const pending = (device: unknown): PendingDevice => {
 		try {
 			const session = lifetime.active();
@@ -138,6 +184,7 @@ export function createDeviceConfirmation(
 		}
 	};
 	return Object.freeze({
+		list,
 		pending,
 		confirmFromCli: (input: unknown): Promise<ConfirmedDevice> =>
 			lifetime.track(async () => confirmFromCli(input)),
