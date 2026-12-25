@@ -513,6 +513,11 @@ describe("allowing a provider", () => {
 			(made) => made.requestPermission.mockResolvedValueOnce("refused"),
 			"The hub refused to open the approval window. This device may not have the right to ask for it.",
 		],
+		[
+			"has something else than the page showed",
+			(made) => made.requestPermission.mockResolvedValueOnce("changed"),
+			"Something about this provider or account has changed, so nothing was opened. Check what this page shows now, then try again.",
+		],
 	])("says so when the hub %s, and lets the owner try again", async (_case, fail, text) => {
 		const made = intents();
 		fail(made);
@@ -699,6 +704,16 @@ describe("stopping", () => {
 			expect(screen.queryByRole("alert")).toBeNull();
 		},
 	);
+
+	it("says so when the hub doesn't know the permission", async () => {
+		const made = intents();
+		made.withdrawPermission.mockResolvedValue("changed");
+		render(<AiRoutingScreen {...props({ accounts: allowed, intents: made })} />);
+		await press(STOP);
+		expect(screen.getByRole("alert").textContent).toBe(
+			"The hub doesn't know this permission. Check what this page shows now.",
+		);
+	});
 
 	it("isn't held up or described by the late answer to an earlier stop", async () => {
 		const made = intents();
@@ -916,7 +931,7 @@ describe("adding a provider", () => {
 
 	it.each<[ProviderAnswer | "unanswered", RegExp]>([
 		["refused", /^The hub refused this\./],
-		["invalid", /^The hub didn't accept this\./],
+		["invalid", /^The hub didn't accept this\. Check what you entered\.$/],
 		["limit", /^The hub can't hold more AI providers\./],
 		["unavailable", /^This isn't available in this version of DraftYak\.$/],
 		["unanswered", /^DraftYak couldn't confirm that this was saved\./],
@@ -1365,6 +1380,11 @@ describe("an existing provider", () => {
 		[
 			"doesn't answer",
 			(made) => made.removeProvider.mockRejectedValue(new Error("DYTEST raw")),
+			/^DraftYak couldn't confirm that DYTEST network was removed\./,
+		],
+		[
+			"doesn't find it as it was",
+			(made) => made.removeProvider.mockResolvedValue("changed"),
 			/^DraftYak couldn't confirm that DYTEST network was removed\./,
 		],
 	])("keeps the provider when the hub %s", async (_case, fail, text) => {

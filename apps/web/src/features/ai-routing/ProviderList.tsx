@@ -55,8 +55,7 @@ const FAILURES: Readonly<
 	changed:
 		"This provider was changed elsewhere, so nothing was saved. Check what the form shows now.",
 	unavailable: NOT_IN_THIS_VERSION,
-	invalid:
-		"The hub didn't accept this. Check the name, the model and the address. Each name can be used once.",
+	invalid: "The hub didn't accept this. Check what you entered.",
 	limit: "The hub can't hold more AI providers. Remove one first.",
 };
 const UNANSWERED =

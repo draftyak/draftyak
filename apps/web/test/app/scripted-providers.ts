@@ -142,8 +142,6 @@ export function scriptedProviders(): ScriptedProviders {
 				return { outcome: "chosen", routing: permit(accountId, () => next) };
 			},
 			async createAiInstance({ server, ...asked }) {
-				if ([...instances.values()].some(({ name }) => name === asked.name))
-					return { outcome: "invalid" };
 				made++;
 				const instance: ProviderInstance = {
 					...asked,
