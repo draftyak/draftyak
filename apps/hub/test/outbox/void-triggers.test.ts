@@ -304,6 +304,7 @@ const damage = ({ p: { f } }: Hub, table: string, column: string, id: string): v
 	if (changes !== 1) throw new Error("DYTEST nothing damaged");
 };
 const refusedState = { kind: "refused", reason: "state" };
+const sweep = ({ p: { f } }: Hub) => nativeTickPorts(f.target, f.clock).pending;
 
 describe.each(openStates)("an item in %s", (state) => {
 	it("ends with every cause and in the same write, or not at all", async () => {
@@ -381,6 +382,8 @@ describe.each(openStates)("an item in %s", (state) => {
 		] as const) {
 			await refreshed(hub, item, () => failure);
 			expect(kept(hub, item)).toEqual(before);
+			// The sweep leaves the item alone too, also while the refresh isn't over.
+			expect(sweep(hub).page(null).ids).toEqual([]);
 			if (failure instanceof CredentialRefreshError) continue;
 			// What an unknown failure left behind needs a new sign-in, which replaces it.
 			signIn(hub, item);
@@ -544,6 +547,17 @@ it("ends an item too that could not be read at first", { timeout: 120_000 }, asy
 			name,
 		).toEqual([end, end]);
 	}
+});
+
+it("is found by the sweep although the row of another account is damaged", async () => {
+	const hub = await setup(),
+		broken = await open(hub, "APPROVED"),
+		gone = await open(hub, "APPROVED");
+	hub.p.f.native.store.write((tx) => {
+		tx.run("UPDATE main.accounts SET account_json='{x' WHERE id=?", [broken.binding.accountId]);
+		tx.run("DELETE FROM main.credentials WHERE owner_id=?", [gone.binding.accountId]);
+	});
+	expect(sweep(hub).page(null).ids).toEqual([gone.id]);
 });
 
 describe("more items than one page", () => {

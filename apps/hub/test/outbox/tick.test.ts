@@ -468,6 +468,14 @@ describe("the sweeps", () => {
 		expect(hub.expired.size).toBe(0);
 	});
 
+	it("take an item that they end out of those that are due", async () => {
+		const hub = new TickHub();
+		hub.expired.add(hub.add().id);
+		await hub.tick();
+		expect(hub.expired.size).toBe(0);
+		expect([hub.checks, hub.reads, hub.claims]).toEqual([[], [], []]);
+	});
+
 	it("take their time with items that are far away", async () => {
 		const hub = new TickHub();
 		hub.storeMs = 60;
