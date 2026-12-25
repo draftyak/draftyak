@@ -27,7 +27,11 @@ const lists = () => structuredClone(NATIVE_LIST_API_ROUTE_DESCRIPTORS) as unknow
  * Describes routes with the published schemas in the form the export passes in. The mail reads
  * have a builder and schemas of their own.
  */
-function build(routes: readonly unknown[], without: readonly string[] = []) {
+function build(
+	routes: readonly unknown[],
+	without: readonly string[] = [],
+	changed: Record<string, Schema> = {},
+) {
 	const { [SETTINGS]: settings = {}, ...schemas } = Object.fromEntries(
 		Object.entries(document.components.schemas)
 			.filter(([id]) => !without.includes(id) && !mailSchemas.has(id))
@@ -36,7 +40,10 @@ function build(routes: readonly unknown[], without: readonly string[] = []) {
 				JSON.parse(JSON.stringify(schema).replaceAll(`"#/components/schemas/${id}/`, '"#/')),
 			]),
 	);
-	return buildNativeApiOpenApi(routes as readonly NativeApiOpenApiDescriptor[], settings, schemas);
+	return buildNativeApiOpenApi(routes as readonly NativeApiOpenApiDescriptor[], settings, {
+		...schemas,
+		...changed,
+	});
 }
 
 describe("the lists in the API document", () => {
@@ -88,6 +95,11 @@ describe("the lists in the API document", () => {
 		const routes = lists();
 		change(routes[index] as Route);
 		expect(() => build(routes)).toThrow(INVALID);
+	});
+
+	it("refuse a union in place of a page", () => {
+		for (const id of [DEVICES, AUDIT])
+			expect(() => build(lists(), [], { [id]: { oneOf: [{ type: "object" }] } })).toThrow(INVALID);
 	});
 
 	it("refuse to be described without both of their schemas", () => {

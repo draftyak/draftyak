@@ -34,8 +34,13 @@ function schemas(): Record<string, Schema> {
 }
 
 /** The mail reads have a builder and schemas of their own; without `mail` they are left out. */
-function build(routes: readonly unknown[], without: readonly string[] = [], mail = false) {
-	const { [OWNER_SETTINGS]: settings = {}, ...rest } = schemas();
+function build(
+	routes: readonly unknown[],
+	without: readonly string[] = [],
+	mail = false,
+	changed: Record<string, Schema> = {},
+) {
+	const { [OWNER_SETTINGS]: settings = {}, ...rest } = { ...schemas(), ...changed };
 	for (const id of without) delete rest[id];
 	const isMail = ([id]: [string, Schema]) => mailSchemas.has(id);
 	const own = Object.entries(rest);
@@ -127,6 +132,13 @@ describe("the scheduling part of the API document", () => {
 		const routes = scheduling();
 		change(routes[index] as Route);
 		expect(() => build(routes)).toThrow(INVALID);
+	});
+
+	it("refuses a union in place of any of their schemas", () => {
+		for (const { response } of NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS) {
+			const union = { [response.schemaRef]: { oneOf: [{ type: "object" }] } };
+			expect(() => build(scheduling(), [], false, union), response.schemaRef).toThrow(INVALID);
+		}
 	});
 
 	it("refuses the routes when any of their schemas is missing", () => {
