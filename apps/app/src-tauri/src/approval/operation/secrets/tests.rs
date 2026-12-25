@@ -116,6 +116,26 @@ fn a_record_that_says_more_or_something_else_is_not_shown() {
 }
 
 #[test]
+fn a_change_of_the_pin_names_whose_it_is_and_takes_no_id() {
+    let kind = Kind::PinChange;
+    let blocks = shown(kind, &subject(kind));
+    let version = fact(&blocks, "Version of the PIN so far").unwrap();
+    assert_eq!(version["value"], json!(["3"]));
+    assert_eq!(fact(&blocks, "Owner ID").unwrap()["value"], json!([OWNER]));
+    for members in [
+        json!({"more": 1}),
+        json!({"scope": "key"}),
+        json!({"pinVersion": 0}),
+        json!({"newPin": "135790"}),
+    ] {
+        let refused = read(kind, &changed(kind, members.clone()));
+        assert_eq!(refused.unwrap_err(), Refusal::Invalid, "{members}");
+    }
+    let ids = [OWNER.to_owned()];
+    assert_eq!(Asked::new(kind.name(), &ids, None), Err(Refusal::Request));
+}
+
+#[test]
 fn a_key_is_asked_for_by_one_provider() {
     let provider = OWNER.to_owned();
     let ask = |ids: &[String], preset| Asked::new("tool.secret-set", ids, preset);

@@ -84,5 +84,21 @@ pub(super) fn provider_key(subject: &Value) -> Vec<Block> {
     ]
 }
 
+pub(super) fn pin_change(subject: &Value) -> Vec<Block> {
+    vec![
+        Block::Text {
+            text: "The new PIN takes the place of the one that you approve messages with now. The \
+                   hub keeps only a hash of it, so nobody can tell you the PIN later."
+                .into(),
+        },
+        Block::Facts {
+            facts: vec![
+                number("Version of the PIN so far", &subject["pinVersion"]),
+                fact("Owner ID", text(subject, "ownerUserId")),
+            ],
+        },
+    ]
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use zeroize::Zeroizing;
 
-use super::KEY;
+use super::{KEY, NEW_PIN, NEW_PIN_AGAIN};
 use crate::{
     admin::{
         differing::Differing,
@@ -380,6 +380,88 @@ async fn the_key_crosses_the_pinned_connection_once_answered_twice_or_never() {
         let ended = peer.stop();
         assert_eq!((ended.requests, ended.unexpected), (requests, 0));
     }
+}
+
+const NEW: &str = "135790";
+
+async fn change(panel: &mut AdminPanel, current: &str, new: &str, again: &str) -> Form {
+    let values = [(NEW_PIN, new), (NEW_PIN_AGAIN, again)];
+    let form = pressed(panel, filled(&values, current)).await;
+    let text = format!("{}{form:?}", words(&form));
+    assert!(!text.contains(PIN) && !text.contains(NEW), "{text}");
+    form
+}
+
+#[tokio::test]
+async fn a_new_pin_counts_once_the_current_one_has_confirmed_it() {
+    let (hub, mut panel) = opened(Kind::PinChange).await;
+    let form = panel.form();
+    assert_eq!(form.title, "Change your PIN");
+    assert_eq!(fields(&form), [FIELD, NEW_PIN, NEW_PIN_AGAIN]);
+    assert!(words(&form).contains(r#""label":"Current PIN""#));
+
+    let done = change(&mut panel, PIN, NEW, NEW).await;
+    assert!(words(&done).contains("The new PIN counts from now on."));
+    assert_eq!(hub.state().secrets, [NEW]);
+    assert_eq!(hub.state().effects.len(), 1);
+    assert_eq!(hub.check_pin(&json!(PIN)), Err("PIN_INVALID"));
+    assert_eq!(hub.check_pin(&json!(NEW)), Ok(()));
+}
+
+#[tokio::test]
+async fn a_new_pin_has_the_hubs_form_is_the_same_twice_and_is_another_one() {
+    let (hub, mut panel) = opened(Kind::PinChange).await;
+    let asked = hub.state().routes.len();
+    let long = "1".repeat(65);
+    for (current, new, again, said) in [
+        (PIN, "", "", "The new PIN needs 6 to 64 digits."),
+        (PIN, "12345", "12345", "The new PIN needs 6 to 64 digits."),
+        (PIN, &long, &long, "The new PIN needs 6 to 64 digits."),
+        (
+            PIN,
+            "１２３４５６",
+            "１２３４５６",
+            "The new PIN needs 6 to 64 digits.",
+        ),
+        (PIN, NEW, "135791", "The new PIN isn't the same both times."),
+        (PIN, PIN, PIN, "The new PIN is the one that you have now."),
+        ("48291", NEW, NEW, "Your PIN has 6 to 64 digits."),
+    ] {
+        let form = change(&mut panel, current, new, again).await;
+        let problem = form.problem.clone().unwrap();
+        assert!(problem.starts_with(said), "{problem}");
+        assert_eq!(fields(&form), [FIELD, NEW_PIN, NEW_PIN_AGAIN]);
+    }
+    assert_eq!(
+        hub.state().routes.len(),
+        asked,
+        "nothing left this computer"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_current_pin_changes_nothing_and_too_many_lock_it() {
+    let (hub, mut panel) = opened(Kind::PinChange).await;
+    let form = change(&mut panel, "000000", NEW, NEW).await;
+    assert_eq!(form.problem.as_deref(), Some("That PIN isn't right."));
+    assert_eq!(fields(&form), [FIELD]);
+    assert!(words(&form).contains("The hub holds the new PIN for this request."));
+    for _ in 1..5 {
+        pressed(&mut panel, press(CONFIRM, Some("000000"))).await;
+    }
+    let locked = pressed(&mut panel, press(CONFIRM, Some(PIN))).await;
+    assert!(locked.problem.unwrap().contains("The PIN is locked"));
+    let state = hub.state();
+    assert_eq!((state.secrets.len(), state.effects.len()), (1, 0));
+}
+
+#[tokio::test]
+async fn an_uncertain_change_says_which_pin_to_try_first() {
+    let (hub, mut panel) = opened(Kind::PinChange).await;
+    hub.state().lost = Some(("admin", true));
+    let form = change(&mut panel, PIN, NEW, NEW).await;
+    assert!(words(&form).contains("It isn't certain which PIN counts now. Try the new one"));
+    assert_eq!(actions(&form), [CLOSE]);
 }
 
 #[tokio::test]

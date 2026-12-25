@@ -44,10 +44,11 @@ pub enum Kind {
     PluginInstall,
     PluginUpgrade,
     ToolSecretSet,
+    PinChange,
 }
 
 impl Kind {
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::PairConfirm,
         Self::AccountConnect,
         Self::AccountDisconnect,
@@ -62,6 +63,7 @@ impl Kind {
         Self::PluginInstall,
         Self::PluginUpgrade,
         Self::ToolSecretSet,
+        Self::PinChange,
     ];
 
     pub fn find(name: &str) -> Option<Self> {
@@ -84,6 +86,7 @@ impl Kind {
             Self::PluginInstall => "plugin.install",
             Self::PluginUpgrade => "plugin.upgrade",
             Self::ToolSecretSet => "tool.secret-set",
+            Self::PinChange => "security.pin-change",
         }
     }
 
@@ -111,7 +114,7 @@ impl Kind {
 
     /// Whether the hub needs a secret for this kind before it gives out the challenge.
     pub fn takes_secret(self) -> bool {
-        self == Self::ToolSecretSet
+        matches!(self, Self::ToolSecretSet | Self::PinChange)
     }
 
     pub fn title(self) -> &'static str {
@@ -130,6 +133,7 @@ impl Kind {
             Self::PluginInstall => "Install a plugin",
             Self::PluginUpgrade => "Update a plugin",
             Self::ToolSecretSet => "Store a provider's key",
+            Self::PinChange => "Change your PIN",
         }
     }
 
@@ -149,6 +153,7 @@ impl Kind {
             Self::PluginInstall => "Install",
             Self::PluginUpgrade => "Update",
             Self::ToolSecretSet => "Store this key",
+            Self::PinChange => "Change the PIN",
         }
     }
 
@@ -178,6 +183,7 @@ impl Kind {
             Self::DataBackup => "The hub accepted this and makes the backup.",
             Self::PluginInstall | Self::PluginUpgrade => "The hub accepted this.",
             Self::ToolSecretSet => "The hub stored the key, encrypted.",
+            Self::PinChange => "The new PIN counts from now on. The old one doesn't any more.",
         }
     }
 }
@@ -317,7 +323,10 @@ impl Asked {
                 vec![&subject["account"], &subject["instance"]]
             }
             Kind::DeviceCapabilities => vec![&subject["device"]],
-            Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
+            Kind::BindAddressAdd
+            | Kind::AdvertisedAddressesSet
+            | Kind::DataBackup
+            | Kind::PinChange => Vec::new(),
             Kind::PluginInstall | Kind::PluginUpgrade => {
                 vec![&subject["registryId"], &subject["to"]["versionId"]]
             }
@@ -493,6 +502,7 @@ impl Operation {
             Kind::DataBackup => return None,
             Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject)?,
             Kind::ToolSecretSet => return Some(secrets::provider_key(self.subject())),
+            Kind::PinChange => return Some(secrets::pin_change(self.subject())),
         };
         subject.was_read_in_full().then_some(blocks)
     }
