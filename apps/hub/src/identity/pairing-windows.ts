@@ -25,6 +25,7 @@ import {
 	nativePeerEndpoint,
 	nativePeerSpki,
 } from "../authz/native-peer.ts";
+import type { EventLog } from "../events/log.ts";
 import { newId } from "../kernel/ids.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import type { HubSession } from "../lifecycle/session.ts";
@@ -124,12 +125,15 @@ interface Runtime {
 	endpoint: typeof import("../authz/native-peer.ts").nativePeerEndpoint;
 	listening: typeof import("../authz/native-peer.ts").nativeListenerEndpoints;
 	newId: typeof import("../kernel/ids.ts").newId;
+	makeEvents(store: HubStore): EventLog;
+	announce: typeof import("../events/log.ts").appendDevicesChangedInTransaction;
 }
 
 // These Hub modules are loaded only when an original Session consumes the handle. The
 // candidate-consumer import edge performs no imported-class prototype read during evaluation.
 async function loadRuntime(): Promise<Runtime> {
 	const hub = await import("../index.ts");
+	const { appendDevicesChangedInTransaction } = await import("../events/log.ts");
 	return {
 		assertAdmission: hub.assertHubSessionAdmission,
 		assertKey: hub.HubStore.prototype.assertMasterKey,
@@ -154,6 +158,8 @@ async function loadRuntime(): Promise<Runtime> {
 		endpoint: nativePeerEndpoint,
 		listening: nativeListenerEndpoints,
 		newId,
+		makeEvents: (store) => new hub.EventLog(new hub.WorkDatabase(store), wall),
+		announce: appendDevicesChangedInTransaction,
 	};
 }
 
@@ -165,6 +171,7 @@ interface Bindings {
 	readonly devices: HubSession["devices"];
 	readonly pins: HubSession["pins"];
 	readonly identity: HubSession["identity"];
+	readonly events: EventLog;
 }
 interface PrincipalSnapshot {
 	readonly user: string;
@@ -371,6 +378,7 @@ class PairingWindows {
 					devices: current.devices,
 					pins: current.pins,
 					identity: current.identity,
+					events: runtime.makeEvents(current.store),
 				};
 				if (this.#phase !== "initializing") return unavailable();
 				this.#admitted(runtime);
@@ -801,6 +809,11 @@ class PairingWindows {
 					proofs.delete(proof);
 					this.#issued.delete(proof);
 				}
+				// Whoever opened the window learns from this which device to compare.
+				b.runtime.announce(b.events, tx, {
+					userId: frame.principal.owner,
+					deviceId: recorded.deviceId,
+				});
 				this.#current(tx, frame, peer);
 				receipt = Object.freeze({
 					candidate: recorded.deviceId,

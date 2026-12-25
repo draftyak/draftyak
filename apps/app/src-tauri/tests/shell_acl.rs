@@ -2,14 +2,17 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
+        mpsc,
     },
     thread,
     time::{Duration, Instant},
 };
 
 use draftyak_desktop::{
+    admin::door::Door,
     approval::{
         desk::Desk,
+        operation::Asked,
         panel::{Block, Button, Form, Next, Panel, Press, Style, Work},
         send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
     },
@@ -34,7 +37,7 @@ use tauri::{
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder},
     webview::InvokeRequest,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 use zeroize::Zeroizing;
 
 /// A host without a hub to start.
@@ -132,6 +135,7 @@ fn invoke(
 
 /// Everything the main window's page may ask.
 const COMMANDS: &[&str] = &[
+    "admin_open",
     "hub_events",
     "hub_events_stop",
     "hub_request",
@@ -151,7 +155,7 @@ const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
 fn arguments() -> Value {
     json!({
         "mode": "hub", "channel": "__CHANNEL__:7", "kind": "send", "id": ITEM,
-        "operation": "status", "before": null, "body": null, "after": null,
+        "ids": [], "operation": "status", "before": null, "body": null, "after": null,
         "serial": 1, "action": "go", "typed": {}, "checks": {},
     })
 }
@@ -736,6 +740,149 @@ fn the_main_window_asks_for_the_pairing_and_learns_only_the_shells_state() {
     waiting["device"] = json!("unconfirmed");
     assert_eq!(open(), Ok(waiting));
     assert_eq!(open(), Err(json!("PAIR_HUB_MODE")));
+}
+
+/// The app with a door that notes what came through and answers `answer`.
+fn with_door(answer: Result<(), &'static str>) -> (App<MockRuntime>, Arc<Mutex<Vec<Value>>>) {
+    let (app, asked) = (app(), Arc::new(Mutex::new(Vec::new())));
+    let notes = asked.clone();
+    app.manage(Door::new(move |asked: Asked| {
+        notes.lock().unwrap().push(asked.request());
+        async move { answer }
+    }));
+    (app, asked)
+}
+
+fn admin_open(window: &WebviewWindow<MockRuntime>, body: Value) -> Result<Value, Value> {
+    ask(window, "admin_open", body)
+}
+
+#[test]
+fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_opened() {
+    let (app, asked) = with_door(Ok(()));
+    let main = shell::open_main(app.handle()).unwrap();
+    let requests = [
+        json!({"kind": "account.disconnect", "ids": [ITEM]}),
+        json!({"kind": "data.backup", "ids": []}),
+        json!({"kind": "pair-confirm", "ids": [ITEM], "preset": "desktop"}),
+    ];
+    for request in &requests {
+        assert_eq!(admin_open(&main, request.clone()).unwrap(), json!("opened"));
+    }
+    assert_eq!(*asked.lock().unwrap(), requests);
+
+    let (app, _) = with_door(Err("FORBIDDEN"));
+    let main = shell::open_main(app.handle()).unwrap();
+    let refused = admin_open(&main, requests[0].clone());
+    assert_eq!(refused.unwrap_err(), json!("FORBIDDEN"));
+}
+
+#[test]
+fn one_request_is_taken_at_a_time() {
+    let app = app();
+    let (begun, begins) = mpsc::channel();
+    let (finish, finishes) = watch::channel(false);
+    app.manage(Door::new(move |_| {
+        begun.send(()).unwrap();
+        let mut finishes = finishes.clone();
+        async move {
+            let finished = finishes.wait_for(|finished| *finished).await;
+            finished.map(drop).map_err(|_| "DYTEST")
+        }
+    }));
+    let main = shell::open_main(app.handle()).unwrap();
+    let backup = json!({"kind": "data.backup", "ids": []});
+    let first = thread::spawn({
+        let (main, backup) = (main.clone(), backup.clone());
+        move || admin_open(&main, backup)
+    });
+    begins.recv().unwrap();
+    let refusal = admin_open(&main, backup.clone()).unwrap_err();
+    assert_eq!(refusal, json!("OPERATION_BUSY"));
+    finish.send(true).unwrap();
+    assert_eq!(first.join().unwrap().unwrap(), json!("opened"));
+    assert_eq!(admin_open(&main, backup).unwrap(), json!("opened"));
+}
+
+#[test]
+fn other_kinds_and_ids_never_reach_the_hub() {
+    let (app, asked) = with_door(Ok(()));
+    let main = shell::open_main(app.handle()).unwrap();
+    for (code, body) in [
+        (
+            "KIND_REFUSED",
+            json!({"kind": "agent-session", "ids": [ITEM]}),
+        ),
+        (
+            "KIND_REFUSED",
+            json!({"kind": "tool.shell-unsafe", "ids": [ITEM]}),
+        ),
+        (
+            "KIND_REFUSED",
+            json!({"kind": "ai.credential-set", "ids": [ITEM]}),
+        ),
+        ("KIND_REFUSED", json!({"kind": "", "ids": []})),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "account.disconnect", "ids": []}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "account.disconnect", "ids": ["../admin"]}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "account.disconnect", "ids": [ITEM, ITEM]}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "data.backup", "ids": [ITEM]}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "pair-confirm", "ids": [ITEM]}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "pair-confirm", "ids": [ITEM], "preset": "admin"}),
+        ),
+        (
+            "REQUEST_INVALID",
+            json!({"kind": "account.disconnect", "ids": [ITEM], "preset": "desktop"}),
+        ),
+    ] {
+        let refusal = admin_open(&main, body.clone()).unwrap_err();
+        assert_eq!(refusal, json!(format!("OPERATION_{code}")), "{body}");
+    }
+    for (argument, body) in [
+        ("kind", json!({"ids": []})),
+        ("kind", json!({"kind": 1, "ids": []})),
+        ("ids", json!({"kind": "data.backup"})),
+        ("ids", json!({"kind": "data.backup", "ids": ITEM})),
+        ("ids", json!({"kind": "account.disconnect", "ids": [1]})),
+        (
+            "preset",
+            json!({"kind": "data.backup", "ids": [], "preset": 1}),
+        ),
+    ] {
+        let refusal = admin_open(&main, body).unwrap_err();
+        assert!(
+            refusal
+                .as_str()
+                .is_some_and(|text| text.starts_with(&format!("invalid args `{argument}`"))),
+            "{refusal}"
+        );
+    }
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn nothing_opens_before_the_app_can_reach_a_hub() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let refusal = admin_open(&main, json!({"kind": "data.backup", "ids": []})).unwrap_err();
+    assert_eq!(refusal, json!("HUB_NOT_READY"));
+    assert_eq!(app.webview_windows().len(), 1);
 }
 
 #[test]

@@ -150,6 +150,17 @@ it("passes on the main window's request for the pairing, which says nothing else
 	expect(() => hook(call("shell_open_pairing", { code: "DYTEST" }))).toThrow("SHELL_IPC_FORBIDDEN");
 });
 
+const id = (last: string) => `01JAZ3W3B6Q8M2V0G5T9K4X7R${last}`;
+
+it.each([
+	call("admin_open", { kind: "data.backup", ids: [] }),
+	call("admin_open", { kind: "account.disconnect", ids: [id("C")] }),
+	call("admin_open", { kind: "plugin.install", ids: [id("C"), id("D")] }),
+	call("admin_open", { kind: "pair-confirm", ids: [id("C")], preset: "desktop" }),
+])("lets the page name an operation: %j", (message) => {
+	expect(hook(message)).toBe(message);
+});
+
 it.each([
 	call("plugin:app|version", {}),
 	call("plugin:event|listen", { event: "DYTEST", target: { kind: "Any" }, handler: 3 }),
@@ -171,6 +182,20 @@ it("lets the main window ask for the review of one item", () => {
 });
 
 it.each([
+	call("admin_open", {}),
+	call("admin_open", { kind: "data.backup" }),
+	call("admin_open", { ids: [] }),
+	call("admin_open", { kind: 1, ids: [] }),
+	call("admin_open", { kind: "a".repeat(65), ids: [] }),
+	call("admin_open", { kind: "data.backup", ids: "" }),
+	call("admin_open", { kind: "data.backup", ids: { length: 0 } }),
+	call("admin_open", { kind: "account.disconnect", ids: [id("U")] }),
+	call("admin_open", { kind: "account.disconnect", ids: [`${id("C")}\n`] }),
+	call("admin_open", { kind: "account.disconnect", ids: [[id("C")]] }),
+	call("admin_open", { kind: "account.disconnect", ids: [id("C"), id("D"), id("E")] }),
+	call("admin_open", { kind: "pair-confirm", ids: [id("C")], preset: "admin" }),
+	call("admin_open", { kind: "pair-confirm", ids: [id("C")], preset: undefined }),
+	call("admin_open", { kind: "pair-confirm", ids: [id("C")], address: "127.0.0.1:1" }),
 	call("approve", {}),
 	call("open_trusted", {}),
 	call("review_open", {}),
