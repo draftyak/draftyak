@@ -6,7 +6,7 @@ use super::*;
 #[test]
 fn no_hub_starts_when_a_stop_is_queued_behind_its_keys() {
     let (signals, inbox) = mpsc::channel();
-    let start = StartFrame::new(&[0x5a; 32], &[1; 16]);
+    let start = StartFrame::new(&[0x5a; 32], &[1; 16], None);
     for signal in [
         Signal::Material(Ok(start)),
         Signal::Stop { by: Instant::now() },

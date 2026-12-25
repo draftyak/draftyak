@@ -316,7 +316,10 @@ async fn a_browser_call_that_breaks_off_is_a_failure() {
 #[tokio::test]
 async fn without_a_window_nothing_is_asked_or_opened() {
     let desktop = Desktop::default();
-    let answer = ask(&desktop.busy, link(LINK), desktop.browser(), |_| Err(())).await;
+    let answer = ask(&desktop.busy, link(LINK), desktop.browser(), |_| {
+        std::future::ready(Err(()))
+    })
+    .await;
     assert_eq!(answer, Outcome::Unavailable("EXTERNAL_WINDOW_UNAVAILABLE"));
     assert!(desktop.given().is_empty());
     let asking = desktop.ask(link(LINK));

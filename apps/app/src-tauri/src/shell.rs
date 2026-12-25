@@ -14,7 +14,7 @@ use crate::{
     approval::{desk::Desk, time::Clock},
     hub_api::{self, HubApi},
     hub_host::{Device, HubHost, HubPhase},
-    trust::HubStanding,
+    trust::{HubStanding, NEEDS_NEXT_LAUNCH},
     window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_SCHEME},
 };
 
@@ -106,13 +106,22 @@ fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<ShellSnapshot, &'static st
     Ok(snapshot)
 }
 
+/// Whether starting the hub again in this run of the app can only fail the same way.
+fn needs_next_launch(hub: &HubPhase) -> bool {
+    matches!(hub, HubPhase::Failed(code) if code == NEEDS_NEXT_LAUNCH)
+}
+
 #[tauri::command]
 fn shell_retry<R: Runtime>(
     window: WebviewWindow<R>,
     host: State<'_, Arc<HubHost>>,
 ) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
-    host.retry()?;
+    if needs_next_launch(&host.state().hub) {
+        window.app_handle().request_restart();
+    } else {
+        host.retry()?;
+    }
     snapshot(window.app_handle())
 }
 

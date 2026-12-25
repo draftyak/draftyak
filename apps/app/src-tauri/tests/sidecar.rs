@@ -509,7 +509,7 @@ fn a_hub_that_fails_after_each_long_wait_for_its_keys_is_given_up() {
     let scene = Scene::new(&["refuse-key"]);
     let running = scene.start_with(one_restart(), || {
         std::thread::sleep(LONG);
-        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16]))
+        Ok::<_, StartMaterialUnavailable>(StartFrame::new(&MASTER_KEY, &[1; 16], None))
     });
     running.opening();
     let (_, code) = running.restarting();

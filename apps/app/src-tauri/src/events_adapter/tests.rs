@@ -127,15 +127,16 @@ async fn a_frame_outside_the_contract_ends_the_stream_before_the_page_sees_it() 
 #[tokio::test]
 async fn the_page_goes_on_from_its_cursor_after_a_hub_restart() {
     let key = HubKey::new();
-    let script = json!([{ "frames": [READY, event(2)], "then": "drop" }]);
-    let (app, hub, certificate) = App::with(&key, script).await;
-    let page = FakePage::default();
-    let ended = app.streams.run(&app.client, None, &page).await;
-    assert_eq!(ended, Err("HUB_DISCONNECTED"));
+    let script = json!([{ "frames": [READY, event(2)] }]);
+    let (app, mut hub, certificate) = App::with(&key, script).await;
+    let page = Arc::new(FakePage::default());
+    let stream = app.open(&page);
+    page.until(2).await;
+    hub.drop_connections();
+    assert_eq!(stream.await.unwrap(), Err("HUB_DISCONNECTED"));
     assert_eq!(page.frames(), [READY.to_owned(), event(2)]);
-    assert_eq!(hub.event("stream")["request"], r#"{"after":null}"#);
     hub.stop();
-    let ended = app.streams.run(&app.client, Some("2"), &page).await;
+    let ended = app.streams.run(&app.client, Some("2"), &*page).await;
     assert_eq!(ended, Err("HUB_UNREACHABLE"));
 
     let script =
@@ -143,7 +144,7 @@ async fn the_page_goes_on_from_its_cursor_after_a_hub_restart() {
     let hub = key.serve(certificate, script);
     let address = hub.address.parse().unwrap();
     app.client.set_local_address(Some(address)).unwrap();
-    let ended = app.streams.run(&app.client, Some("2"), &page).await;
+    let ended = app.streams.run(&app.client, Some("2"), &*page).await;
     assert_eq!(ended, Ok(2));
     assert_eq!(page.frames().last(), Some(&event(3)));
     assert_eq!(hub.event("stream")["request"], r#"{"after":"2"}"#);
@@ -167,7 +168,7 @@ async fn a_page_that_reads_on_gets_everything_also_when_it_lost_a_question() {
     let mut frames = vec![READY.to_owned()];
     frames.extend((0..UNREAD * 2).map(event));
     let script = json!([{ "frames": frames, "then": "close" }]);
-    let (app, _hub, _) = App::with(&HubKey::new(), script).await;
+    let (app, hub, _) = App::with(&HubKey::new(), script).await;
     let page = FakePage {
         unanswered: 1,
         ..FakePage::default()
@@ -176,6 +177,7 @@ async fn a_page_that_reads_on_gets_everything_also_when_it_lost_a_question() {
     assert_eq!(sent, Ok(UNREAD * 2 + 1));
     assert_eq!(page.frames(), frames);
     assert_eq!(page.asked.load(Ordering::Relaxed), 3);
+    assert_eq!(hub.event("stream")["request"], r#"{"after":null}"#);
 }
 
 #[tokio::test]
