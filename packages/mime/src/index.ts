@@ -102,7 +102,8 @@ function stampOptions(stamp: ClaimStamp): void {
 		!Number.isSafeInteger(stamp.dateMs) ||
 		stamp.dateMs % 1000 !== 0 ||
 		!Number.isFinite(new Date(stamp.dateMs).getTime()) ||
-		!/^[0-9a-f]{16,64}$/.test(stamp.mimeBoundary) ||
+		// The composer adds 14 characters, and RFC 2046 5.1.1 allows a boundary of 70.
+		!/^[0-9a-f]{16,56}$/.test(stamp.mimeBoundary) ||
 		!/^[A-Za-z0-9_-]{16,64}$/.test(stamp.uploadBoundary)
 	)
 		throw new MimeError("BAD_STAMP");
@@ -141,7 +142,9 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 
 	for (const [name, value] of Object.entries(input.list ?? {})) {
 		header(value);
-		if (!/^[\x20-\x7e]{1,998}$/.test(value)) throw new MimeError("BAD_LIST_HEADER");
+		// A blank header would be left out without a word.
+		if (!/^[\x20-\x7e]{1,998}$/.test(value) || value.trim() === "")
+			throw new MimeError("BAD_LIST_HEADER");
 		list[
 			`List-${name
 				.split("-")
