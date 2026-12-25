@@ -68,6 +68,7 @@ async fn store(panel: &mut AdminPanel, key: &str, pin: &str) -> Form {
 }
 
 /// The form for a key, the same once the hub has the key, and the form for a new PIN.
+#[cfg(feature = "desktop-tests")]
 pub(crate) async fn examples() -> [(&'static str, Box<dyn Panel>); 3] {
     let (_, key) = opened(Kind::ToolSecretSet).await;
     let (_, mut held) = opened(Kind::ToolSecretSet).await;

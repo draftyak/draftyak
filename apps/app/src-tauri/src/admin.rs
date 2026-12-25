@@ -25,16 +25,12 @@ mod reach {
 
     use super::{
         differing::Differing,
-        panel::{AdminPanel, CLOSE, Timer},
+        panel::{AdminPanel, Timer},
         slack_tokens::SlackTokens,
         wanted::WantedPanel,
     };
     use crate::{
-        approval::{
-            operation::Asked,
-            panel::{Form, Panel},
-            secret,
-        },
+        approval::{operation::Asked, panel::Panel},
         pairing_hub::PairingHub,
     };
 
@@ -101,14 +97,20 @@ mod reach {
             .await
             .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
     }
+}
 
-    /// Whether `next` may only take a window that is free. A form that asks for a key takes the
-    /// place of a finished form and of no other. Once it is open, `open_panel` keeps its place.
-    pub(super) fn has_to_wait(next: &Form, shown: Option<&Form>) -> bool {
-        let is_over =
-            |form: &Form| !form.waiting && form.buttons.iter().all(|button| button.action == CLOSE);
-        secret::is_asked_for(next) && !shown.is_some_and(is_over)
-    }
+/// Whether `next` may only take a window that is free. A form that asks for a key takes the place of
+/// a finished form and of no other. Once it is open, `open_panel` keeps its place.
+#[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
+fn has_to_wait(
+    next: &crate::approval::panel::Form,
+    shown: Option<&crate::approval::panel::Form>,
+) -> bool {
+    let is_over = shown.is_some_and(|form| {
+        let mut buttons = form.buttons.iter();
+        !form.waiting && buttons.all(|button| button.action == panel::CLOSE)
+    });
+    crate::approval::secret::is_asked_for(next) && !is_over
 }
 
 /// Lets the main window and the tray open these forms from now on. `hub` is the paired hub's
