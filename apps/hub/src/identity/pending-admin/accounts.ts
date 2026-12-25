@@ -60,7 +60,8 @@ export interface AccountDisconnectPort {
 	/**
 	 * Deletes step by step until all is gone or `signal` aborts. A later call goes on from there: one
 	 * comes some time after a call that failed and one at each start of the hub, also when the account
-	 * itself is already gone. Deletions of different accounts run at the same time.
+	 * itself is already gone. Deletions of different accounts run at the same time, and no account
+	 * has two.
 	 */
 	run(accountId: string, signal: AbortSignal): Promise<unknown>;
 }
@@ -183,27 +184,53 @@ export function createAccountApprovals(
 			return false;
 		}
 	};
+	/** The accounts whose deletion is under way, each with what ends its pause. */
+	const purges = new Map<string, () => void>();
+	/** Waits in steps that the clock takes. Returns whether the deletion was asked for once more. */
+	const rest = async (ms: number, asked: AbortSignal): Promise<boolean> => {
+		const ended = AbortSignal.any([stop.signal, asked]);
+		for (let waited = 0; waited < ms && !asked.aborted; waited += MAX_WAIT_MS)
+			await clock.after(MAX_WAIT_MS, ended).catch((error: unknown) => {
+				if (!asked.aborted) throw error;
+			});
+		return asked.aborted;
+	};
 	/**
 	 * Tries until all is deleted or the hub stops, and goes on when the hub starts again. It deletes
-	 * only what the store itself says is being disconnected, whatever became of the approval.
+	 * only what the store itself says is being disconnected, whatever became of the approval. An
+	 * account has one deletion at a time: asking for another one makes it look again at once.
 	 */
 	const purge = (accountId: string): void => {
+		const again = purges.get(accountId);
+		if (again) {
+			again();
+			return;
+		}
+		let asked = new AbortController();
+		purges.set(accountId, () => asked.abort());
 		const work = Promise.resolve()
 			.then(async () => {
 				let reported = false;
-				for (let pause = FIRST_PAUSE_MS; !stop.signal.aborted; pause *= 2) {
-					try {
-						const marked = (db: SqlReader) => db.get(`${DISCONNECTED} AND id=?`, [accountId]);
-						if (read.call(store, marked))
-							await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
-						return;
-					} catch {
-						if (stop.signal.aborted) return;
-						if (!reported) reported = reportFailedPurge(accountId);
+				let pause = FIRST_PAUSE_MS;
+				try {
+					while (!stop.signal.aborted) {
+						asked = new AbortController();
+						try {
+							const marked = (db: SqlReader) => db.get(`${DISCONNECTED} AND id=?`, [accountId]);
+							if (read.call(store, marked))
+								await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
+							return;
+						} catch {
+							if (stop.signal.aborted) return;
+							if (!reported) reported = reportFailedPurge(accountId);
+						}
+						pause = (await rest(pause, asked.signal))
+							? FIRST_PAUSE_MS
+							: Math.min(pause * 2, LONGEST_PAUSE_MS);
 					}
-					pause = Math.min(pause, LONGEST_PAUSE_MS);
-					for (let waited = 0; waited < pause; waited += MAX_WAIT_MS)
-						await clock.after(MAX_WAIT_MS, stop.signal);
+				} finally {
+					// In the same step as its last look, so that no later request relies on this deletion.
+					purges.delete(accountId);
 				}
 			})
 			.catch(() => undefined);
