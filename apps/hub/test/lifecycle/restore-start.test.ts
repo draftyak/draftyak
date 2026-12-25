@@ -169,6 +169,21 @@ describe("a start from a backup file", () => {
 		await usualStart(folder);
 	});
 
+	it("leaves nothing after a stop although another program had the copy open for a moment", {
+		tags: ["requires:windows"],
+	}, async () => {
+		const unlink = vi
+			.spyOn(fs, "unlink")
+			.mockRejectedValueOnce(Object.assign(new Error("DYTEST held"), { code: "EBUSY" }));
+		const folder = emptyFolder();
+		// The copy's folder is there from the first piece on.
+		const stopping = (): boolean => listing(folder).length > 1;
+		await expect(start({ folder, stopping })).rejects.toMatchObject({ code: "HUB_STOPPING" });
+		expect(unlink).toHaveBeenCalledTimes(2);
+		expect(listing(folder)).toEqual(["run"]);
+		await usualStart(folder);
+	});
+
 	it.each([
 		["before the reset", 1],
 		["before the install", 0],
