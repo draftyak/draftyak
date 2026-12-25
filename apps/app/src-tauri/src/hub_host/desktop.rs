@@ -2,6 +2,7 @@
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use draftyak_transport::key_store::NativeProfileScope;
 use tauri::{AppHandle, Manager, Runtime};
@@ -15,6 +16,7 @@ use crate::tray;
 use crate::tray::hub::HubEvents;
 
 const UNAVAILABLE: &str = "HUB_HOST_UNAVAILABLE";
+const ASK_AGAIN: Duration = Duration::from_secs(30);
 
 /// Before the main window opens, whose commands ask for the host.
 pub(crate) fn manage<R: Runtime>(
@@ -33,6 +35,7 @@ pub(crate) fn manage<R: Runtime>(
         launch: Box::new(move || sidecar::desktop::launch(&own)),
         refusal: Box::new(|| None),
         policy: Policy::default(),
+        ask_again: ASK_AGAIN,
     };
     // Without a master key no hub starts, and so none is there to pair with.
     let material = || Err(StartMaterialUnavailable);

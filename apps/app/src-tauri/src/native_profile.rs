@@ -44,6 +44,32 @@ impl ProfileRefusal {
     }
 }
 
+/// Asks the app that holds the profile to end, and returns once the profile is free. It is also free
+/// where no app runs. A profile that was never used isn't created for this.
+pub fn close(
+    data_directory: &Path,
+    application_identifier: &str,
+    within: Duration,
+) -> Result<(), ProfileRefusal> {
+    if matches!(data_directory.try_exists(), Ok(false)) {
+        return Ok(());
+    }
+    let deadline = Instant::now() + within;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let request = LaunchRequest::Close;
+        match claim(data_directory, application_identifier, &request, left) {
+            Ok(ProfileClaim::Held(mut owner)) => {
+                return owner.dispose().map_err(|_| ProfileRefusal::Unavailable);
+            }
+            // It is ending now.
+            Ok(ProfileClaim::Forwarded) if Instant::now() < deadline => thread::sleep(RETRY),
+            Ok(ProfileClaim::Forwarded) => return Err(ProfileRefusal::InUse),
+            Err(refusal) => return Err(refusal),
+        }
+    }
+}
+
 /// An app that is quitting holds its profile a little longer but no longer answers, so this tries
 /// again until the time limit.
 pub fn claim(

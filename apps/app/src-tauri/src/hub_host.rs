@@ -45,6 +45,7 @@ pub const HUB_PREPARATION_FAILED: &str = "HUB_PREPARATION_FAILED";
 pub const HUB_PREPARATION_TIMED_OUT: &str = "HUB_PREPARATION_TIMED_OUT";
 
 const PREPARED_WITHIN: Duration = Duration::from_secs(120);
+const MAX_CODE_BYTES: usize = 64;
 /// Quit and the tray wait no longer than this for an answer.
 const ANSWERED_WITHIN: Duration = Duration::from_secs(5);
 
@@ -62,6 +63,8 @@ pub struct Parts {
     /// Why there was no start material, if its source can say.
     pub refusal: Box<dyn Fn() -> Option<&'static str> + Send + Sync>,
     pub policy: Policy,
+    /// How long until a device that its hub doesn't call confirmed asks there again.
+    pub ask_again: Duration,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -586,31 +589,42 @@ impl Shared {
         self.tell(None);
     }
 
-    /// Announces every change of the trust, and asks the hub of a new pairing about this device.
+    /// Announces every change of the trust, and asks the hub about this device until it is
+    /// confirmed: at once after a new pairing, and now and then from then on.
     fn follow(self: &Arc<Self>, client: &HubClient) {
         let mut changes = client.trust().changes();
-        let shared = Arc::downgrade(self);
+        let (shared, every) = (Arc::downgrade(self), self.parts.ask_again);
         async_runtime::spawn(async move {
+            let mut changed = true;
             while let Some(shared) = shared.upgrade() {
-                shared.trust_changed();
-                drop(shared);
-                if changes.changed().await.is_err() {
-                    return;
+                if changed {
+                    let inner = shared.inner();
+                    let phase = shared.state.borrow().hub.clone();
+                    shared.show(&inner, phase);
                 }
+                shared.ask_about_device(!changed);
+                drop(shared);
+                changed = match timeout(every, changes.changed()).await {
+                    Ok(Ok(())) => true,
+                    Ok(Err(_)) => return,
+                    Err(_) => false,
+                };
             }
         });
     }
 
-    fn trust_changed(self: &Arc<Self>) {
+    fn ask_about_device(self: &Arc<Self>, again: bool) {
         let mut inner = self.inner();
-        let phase = self.state.borrow().hub.clone();
-        self.show(&inner, phase);
         let Some(client) = inner.client.clone() else {
             return;
         };
-        let unknown = matches!(client.trust().standing(), HubStanding::Paired(_))
-            && client.trust().device().is_none();
-        if unknown && !inner.asking {
+        let open = match client.trust().device() {
+            Some(DeviceReport::Confirmed) => false,
+            Some(DeviceReport::Unconfirmed | DeviceReport::Changed) => again,
+            None => true,
+        };
+        let paired = matches!(client.trust().standing(), HubStanding::Paired(_));
+        if open && paired && !inner.asking {
             inner.asking = true;
             let shared = self.clone();
             async_runtime::spawn(async move {
@@ -656,9 +670,9 @@ impl Shared {
             HubFailure::StartMaterial => {
                 (self.parts.refusal)().unwrap_or(HUB_KEY_UNAVAILABLE).into()
             }
-            HubFailure::TooManyRestarts { code } => {
-                code.unwrap_or_else(|| HUB_ENDED_TOO_OFTEN.into())
-            }
+            HubFailure::TooManyRestarts { code } => code
+                .filter(|code| is_code(code))
+                .unwrap_or_else(|| HUB_ENDED_TOO_OFTEN.into()),
             HubFailure::Cleanup => HUB_STOP_UNCONFIRMED.into(),
         }
     }
@@ -699,8 +713,12 @@ impl Shared {
                 outcome: Err(HUB_PREPARATION_FAILED),
             };
             let hook = timeout(PREPARED_WITHIN, (shared.on_ready)(endpoint, client.clone()));
-            prepared.outcome = hook.await.unwrap_or(Err(HUB_PREPARATION_TIMED_OUT));
-            if prepared.outcome.is_ok() && shared.connect(start, endpoint, &client) {
+            prepared.outcome = match hook.await {
+                Ok(Ok(())) if !shared.connect(start, endpoint, &client) => return,
+                Ok(outcome) => outcome,
+                Err(_) => Err(HUB_PREPARATION_TIMED_OUT),
+            };
+            if prepared.outcome.is_ok() {
                 // So that the device is known when the hub counts as ready.
                 let _ = client.status().await;
             }
@@ -739,6 +757,14 @@ impl Shared {
     }
 }
 
+/// The form of a fixed code, which the page checks too. The hub's own codes come from its log.
+fn is_code(code: &str) -> bool {
+    let known = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_';
+    code.starts_with(|first: char| first.is_ascii_uppercase())
+        && code.len() <= MAX_CODE_BYTES
+        && code.bytes().all(known)
+}
+
 /// Gives the outcome of one preparation when it ends, also when the hook panics. After an abort its
 /// hub is gone and the outcome counts for nothing.
 struct Prepared<'a> {
@@ -755,5 +781,7 @@ impl Drop for Prepared<'_> {
     }
 }
 
+#[cfg(all(test, windows, feature = "native-engine-tests"))]
+mod native_engine_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

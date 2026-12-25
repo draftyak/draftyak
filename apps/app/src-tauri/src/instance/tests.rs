@@ -4,13 +4,17 @@ use crate::profile::ProfileName;
 const CODE: &str = "draftyak-pair:v1:RFlURVNU_-09";
 
 fn launch(arguments: &[&str]) -> Result<Launch, LaunchRefused> {
-    Launch::from_arguments(arguments.iter().map(OsString::from))
+    launch_as(How::Normally, arguments)
+}
+
+fn launch_as(how: How, arguments: &[&str]) -> Result<Launch, LaunchRefused> {
+    Launch::from_arguments(how, arguments.iter().map(OsString::from))
 }
 
 fn code(request: &LaunchRequest) -> Option<&str> {
     match request {
-        LaunchRequest::Show => None,
         LaunchRequest::Pair(link) => Some(link.code()),
+        LaunchRequest::Show | LaunchRequest::Quiet | LaunchRequest::Close => None,
     }
 }
 
@@ -48,13 +52,35 @@ fn accepts_only_a_profile_and_a_link_in_this_order() {
 }
 
 #[test]
+fn a_quiet_start_and_a_shutdown_go_with_a_profile_and_a_link() {
+    let link = format!("draftyak://pair#{CODE}");
+    let link = link.as_str();
+    for (how, alone, linked) in [
+        (How::Normally, SHOW, PAIR),
+        (How::Minimized, QUIET, PAIR),
+        (How::ShutdownHub, CLOSE, CLOSE),
+    ] {
+        for profile in [&[][..], &["--profile", "work"]] {
+            let launch = launch_as(how, profile).expect("a known form");
+            assert_eq!(*launch.request.encode(), [MESSAGE_VERSION, alone]);
+            assert_eq!(launch.is_quiet(), how == How::Minimized);
+
+            let launch = launch_as(how, &[profile, &[link]].concat()).expect("a known form");
+            assert_eq!(launch.request.encode()[..2], [MESSAGE_VERSION, linked]);
+            assert!(!launch.is_quiet(), "a link needs its owner");
+        }
+        assert!(launch_as(how, &["draftyak://pair#DYTEST"]).is_err());
+    }
+}
+
+#[test]
 fn reads_no_more_arguments_than_it_can_accept() {
     let mut read = 0;
     let endless = std::iter::repeat_with(|| {
         read += 1;
         OsString::from("--profile")
     });
-    assert!(Launch::from_arguments(endless).is_err());
+    assert!(Launch::from_arguments(How::Normally, endless).is_err());
     assert_eq!(read, MAX_ARGUMENTS + 1);
 }
 
@@ -99,7 +125,8 @@ fn refuses_a_link_that_is_not_unicode() {
 
     let mut link = format!("draftyak://pair#{CODE}").into_bytes();
     link.push(0xff);
-    assert!(Launch::from_arguments([OsString::from_vec(link)]).is_err());
+    let link = [OsString::from_vec(link)];
+    assert!(Launch::from_arguments(How::Normally, link).is_err());
 }
 
 #[test]
@@ -107,9 +134,12 @@ fn a_request_survives_the_way_to_the_running_app() {
     for request in [
         LaunchRequest::Show,
         LaunchRequest::Pair(PairingLink::from_code(CODE).expect("a valid code")),
+        LaunchRequest::Quiet,
+        LaunchRequest::Close,
     ] {
         let decoded = LaunchRequest::decode(&request.encode()).expect("its own message");
         assert_eq!(code(&decoded), code(&request));
+        assert_eq!(*decoded.encode(), *request.encode());
     }
 }
 
@@ -122,7 +152,9 @@ fn refuses_malformed_messages() {
         b"\x00\x00",
         b"\x02\x00",
         b"\x01\x00\x00",
-        b"\x01\x02",
+        b"\x01\x02\x00",
+        b"\x01\x03\x00",
+        b"\x01\x04",
         b"\x01\x01",
         b"\x01\x01draftyak-pair:v1:",
         b"\x01\x01draftyak-pair:v1:DY\xff",

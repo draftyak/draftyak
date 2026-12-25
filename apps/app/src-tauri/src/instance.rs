@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroizing;
 
+use crate::autostart::launch::How;
 use crate::profile::{ProfileChoice, selection::select_native_profile};
 
 #[cfg(feature = "desktop")]
@@ -22,6 +23,8 @@ const MAX_ARGUMENTS: usize = 3;
 const MESSAGE_VERSION: u8 = 1;
 const SHOW: u8 = 0;
 const PAIR: u8 = 1;
+const QUIET: u8 = 2;
+const CLOSE: u8 = 3;
 
 /// Fixed and without the refused text, because that may be a pairing code.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -60,13 +63,30 @@ impl fmt::Debug for PairingLink {
 pub enum LaunchRequest {
     Show,
     Pair(PairingLink),
+    /// Only the tray, which an app that already runs has.
+    Quiet,
+    /// End the app, and with it its hub, without asking its owner.
+    Close,
 }
 
 impl LaunchRequest {
+    /// A link needs the owner, so it opens the window also in a quiet start. A shutdown pairs
+    /// nothing.
+    fn new(how: How, link: Option<PairingLink>) -> Self {
+        match (how, link) {
+            (How::ShutdownHub, _) => Self::Close,
+            (How::Normally | How::Minimized, Some(link)) => Self::Pair(link),
+            (How::Minimized, None) => Self::Quiet,
+            (How::Normally, None) => Self::Show,
+        }
+    }
+
     pub fn encode(&self) -> Zeroizing<Vec<u8>> {
         let (kind, code) = match self {
             Self::Show => (SHOW, ""),
             Self::Pair(link) => (PAIR, link.code()),
+            Self::Quiet => (QUIET, ""),
+            Self::Close => (CLOSE, ""),
         };
         let mut message = Zeroizing::new(Vec::with_capacity(2 + code.len()));
         message.extend_from_slice(&[MESSAGE_VERSION, kind]);
@@ -77,6 +97,8 @@ impl LaunchRequest {
     pub fn decode(message: &[u8]) -> Result<Self, LaunchRefused> {
         match message {
             [MESSAGE_VERSION, SHOW] => Ok(Self::Show),
+            [MESSAGE_VERSION, QUIET] => Ok(Self::Quiet),
+            [MESSAGE_VERSION, CLOSE] => Ok(Self::Close),
             [MESSAGE_VERSION, PAIR, code @ ..] => {
                 let code = std::str::from_utf8(code).map_err(|_| LaunchRefused)?;
                 PairingLink::from_code(code).map(Self::Pair)
@@ -93,21 +115,28 @@ pub struct Launch {
 }
 
 impl Launch {
-    /// Reads the arguments after the program name. Only `--profile <name>` and a pairing link are
-    /// known, each at most once and in this order.
+    /// Reads what [`split`](crate::autostart::launch::split) leaves of the arguments. Only
+    /// `--profile <name>` and a pairing link are known, each at most once and in this order.
     pub fn from_arguments(
+        how: How,
         arguments: impl IntoIterator<Item = OsString>,
     ) -> Result<Self, LaunchRefused> {
         let mut arguments: Vec<_> = arguments.into_iter().take(MAX_ARGUMENTS + 1).collect();
-        let request = match arguments.pop_if(|last| is_link(last)) {
-            None => LaunchRequest::Show,
+        let link = match arguments.pop_if(|last| is_link(last)) {
+            None => None,
             Some(link) => {
                 let link = Zeroizing::new(link.into_string().map_err(|_| LaunchRefused)?);
-                LaunchRequest::Pair(PairingLink::parse(&link)?)
+                Some(PairingLink::parse(&link)?)
             }
         };
         let profile = select_native_profile(arguments).map_err(|_| LaunchRefused)?;
+        let request = LaunchRequest::new(how, link);
         Ok(Self { profile, request })
+    }
+
+    /// Whether this start stays in the tray.
+    pub fn is_quiet(&self) -> bool {
+        matches!(self.request, LaunchRequest::Quiet)
     }
 }
 

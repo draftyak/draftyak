@@ -1,5 +1,4 @@
-//! What the tray, Quit and a wake need from the hub this app runs. The hub's supervisor and its
-//! device connection provide it. Until they do, [`NoHub`] refuses.
+//! What the tray, Quit and a wake need from the hub this app runs.
 
 use std::time::Duration;
 
@@ -51,28 +50,3 @@ pub trait HubEvents: Send + Sync {
 }
 
 pub const HUB_UNAVAILABLE: &str = "HUB_UNAVAILABLE";
-
-/// An app that runs no hub.
-pub struct NoHub;
-
-impl HubLink for NoHub {
-    fn state(&self) -> HubState {
-        HubState::Elsewhere
-    }
-
-    fn scheduled_summary(&self) -> Result<Vec<u8>, &'static str> {
-        Err(HUB_UNAVAILABLE)
-    }
-
-    fn pause_sync(&self, _paused: bool) -> Result<(), &'static str> {
-        Err(HUB_UNAVAILABLE)
-    }
-
-    fn resumed(&self) -> Result<(), &'static str> {
-        Err(HUB_UNAVAILABLE)
-    }
-
-    fn stop(&self, _drain: Duration) -> Result<(), &'static str> {
-        Ok(())
-    }
-}

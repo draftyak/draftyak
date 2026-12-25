@@ -39,6 +39,10 @@ impl Folder {
         claim(&self.0.join("draftyak"), IDENTIFIER, request, within).map_err(ProfileRefusal::code)
     }
 
+    fn close(&self, within: Duration) -> Result<(), &'static str> {
+        close(&self.0.join("draftyak"), IDENTIFIER, within).map_err(ProfileRefusal::code)
+    }
+
     fn hold(&self) -> NativeProfileOwner {
         match self.claim(&LaunchRequest::Show, SOON) {
             Ok(ProfileClaim::Held(owner)) => *owner,
@@ -116,6 +120,60 @@ fn a_start_during_a_quit_takes_the_profile_afterwards() {
         other => panic!("the profile should have become free: {other:?}"),
     }
     quitting.join().expect("the first app quits");
+}
+
+#[test]
+fn closing_a_profile_that_no_app_holds_succeeds_and_never_creates_it() {
+    let folder = Folder::new("");
+    assert_eq!(folder.close(SOON), Ok(()));
+    assert!(!folder.0.exists());
+    folder.hold().dispose().expect("release the profile");
+    assert_eq!(folder.close(SOON), Ok(()));
+}
+
+#[test]
+fn closing_waits_until_the_running_app_has_let_go() {
+    let folder = Folder::new("");
+    let mut owner = folder.hold();
+    let (seen, requests) = mpsc::channel();
+    let address = owner.instance_address().expect("address of the owner");
+    let listener = address
+        .listen(move |message| {
+            let close = matches!(LaunchRequest::decode(message), Ok(LaunchRequest::Close));
+            seen.send(close).expect("report the request");
+            true
+        })
+        .expect("listen for further starts");
+    let quitting = thread::spawn(move || {
+        // It goes on asking while the app still listens.
+        assert_eq!([(); 2].map(|()| requests.recv()), [Ok(true); 2]);
+        drop(listener);
+        thread::sleep(SOON);
+        owner.dispose().expect("release the profile");
+        Instant::now()
+    });
+    assert_eq!(folder.close(PATIENCE), Ok(()));
+    let closed = Instant::now();
+    assert!(quitting.join().expect("the app quits") <= closed);
+}
+
+#[test]
+fn an_app_that_does_not_close_is_reported() {
+    let folder = Folder::new("");
+    let mut owner = folder.hold();
+    for (answer, code) in [
+        (true, "DESKTOP_PROFILE_IN_USE"),
+        (false, "DESKTOP_REQUEST_REFUSED"),
+    ] {
+        let address = owner.instance_address().expect("address of the owner");
+        let listener = address
+            .listen(move |_| answer)
+            .expect("listen for further starts");
+        assert_eq!(folder.close(SOON), Err(code));
+        drop(listener);
+    }
+    assert_eq!(folder.close(SOON), Err("DESKTOP_PROFILE_IN_USE"));
+    owner.dispose().expect("release the profile");
 }
 
 #[test]

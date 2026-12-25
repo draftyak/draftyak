@@ -3,7 +3,6 @@ use std::error::Error;
 use tauri::{App, AppHandle, Builder, Context, RunEvent, Runtime};
 
 use crate::{
-    autostart::launch::How,
     profile::{ProfileChoice, context::validate_app},
     shell,
 };
@@ -18,7 +17,7 @@ pub(crate) fn start<R: Runtime>(
     builder: Builder<R>,
     context: Context<R>,
     choice: &ProfileChoice,
-    how: How,
+    quiet: bool,
     hold: impl FnOnce(&App<R>) -> Result<bool, &'static str>,
 ) -> Result<Option<App<R>>, &'static str> {
     let app = builder.build(context).map_err(|_| FAILED)?;
@@ -26,7 +25,7 @@ pub(crate) fn start<R: Runtime>(
     if !hold(&app)? {
         return Ok(None);
     }
-    if how != How::Minimized {
+    if !quiet {
         // With the profile held, a further start can already have asked for this window.
         shell::open_main_once(app.handle()).map_err(|_| FAILED)?;
     }

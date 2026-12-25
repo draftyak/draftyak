@@ -7,7 +7,8 @@ use std::time::Duration;
 use super::{DRAIN, Ending, HUB_STOP_UNCONFIRMED, SESSION_DRAIN};
 use crate::power::rule::Ended;
 use crate::power::{Power, PowerFailure, PowerLayer, PowerReport};
-use crate::tray::hub::{HUB_UNAVAILABLE, HubLink, HubState, NoHub};
+use crate::tray::hub::{HUB_UNAVAILABLE, HubLink, HubState};
+use crate::tray::tests::NoHub;
 
 const WAIT: Duration = Duration::from_secs(10);
 

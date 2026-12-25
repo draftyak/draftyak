@@ -129,9 +129,11 @@ if (run === "oversized-frame") await send("", 4097);
 if (run === "console-line")
 	await new Promise((resolve) => process.stdout.write("hello\n", resolve));
 if (run !== "never-opens") {
-	const { hid, ...tlsIdentity } = identity();
+	// A test that plays the hub's own listener names it in the plan.
+	const { hid, ...tlsIdentity } = plan.peer ?? identity();
 	const hubId = `DYK-${hid.slice(0, 16).toUpperCase().match(/.{4}/g).join("-")}`;
-	const l2Port = run === "deaf" ? await unusedPort() : await listen(tlsIdentity);
+	const own = () => (run === "deaf" ? unusedPort() : listen(tlsIdentity));
+	const l2Port = plan.peer?.port ?? (await own());
 	const ready = JSON.stringify({ ready: true, l2Port, hubId, hid });
 	note({ event: "ready", hid });
 	await send(ready);
