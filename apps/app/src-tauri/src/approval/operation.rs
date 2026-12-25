@@ -508,7 +508,7 @@ impl Operation {
     }
 }
 
-fn fact(label: &'static str, value: &str) -> Fact {
+pub(crate) fn fact(label: &'static str, value: &str) -> Fact {
     Fact {
         label,
         value: Text::line(value),
@@ -516,7 +516,7 @@ fn fact(label: &'static str, value: &str) -> Fact {
     }
 }
 
-fn noted(label: &'static str, value: &str, note: impl Into<String>) -> Fact {
+pub(crate) fn noted(label: &'static str, value: &str, note: impl Into<String>) -> Fact {
     Fact {
         note: Some(note.into()),
         ..fact(label, value)
@@ -527,7 +527,7 @@ fn number(label: &'static str, value: &Value) -> Fact {
     fact(label, &value.to_string())
 }
 
-fn moment(label: &'static str, instant: &Value, clock: &Clock) -> Fact {
+pub(crate) fn moment(label: &'static str, instant: &Value, clock: &Clock) -> Fact {
     let instant = instant.as_u64().unwrap_or(0);
     match clock.here(instant) {
         Some(local) => noted(label, &local.date_time, local.zone),
@@ -536,7 +536,7 @@ fn moment(label: &'static str, instant: &Value, clock: &Clock) -> Fact {
 }
 
 /// A hash or a key in groups of four, which two people can read to each other.
-fn hash(label: &'static str, hex: &str) -> Fact {
+pub(crate) fn hash(label: &'static str, hex: &str) -> Fact {
     let groups: Vec<&str> = (0..hex.len())
         .step_by(4)
         .filter_map(|at| hex.get(at..hex.len().min(at + 4)))
@@ -566,7 +566,7 @@ pub fn right(capability: &str) -> Option<&'static str> {
     })
 }
 
-fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> Option<String> {
+pub(crate) fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> Option<String> {
     let rights: Option<Vec<_>> = capabilities
         .into_iter()
         .map(|capability| right(capability.as_str()?))
@@ -574,7 +574,7 @@ fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> Option<Strin
     Some(rights?.join(", "))
 }
 
-const CLAIMED_NAME: &str = "The device chose this name. It proves nothing.";
+pub(crate) const CLAIMED_NAME: &str = "The device chose this name. It proves nothing.";
 
 /// The digits stand alone in front, so that no name can pass for them.
 fn new_device(subject: &Record) -> Option<Vec<Block>> {
