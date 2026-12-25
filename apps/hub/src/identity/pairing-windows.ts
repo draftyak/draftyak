@@ -112,6 +112,7 @@ interface Runtime {
 	state: DeviceRegistry["state"];
 	facts: DeviceRegistry["facts"];
 	waiting: DeviceRegistry["waiting"];
+	taken: DeviceRegistry["taken"];
 	assertStore: DeviceRegistry["assertStore"];
 	assertIdentity: DeviceRegistry["assertIdentity"];
 	record: DeviceRegistry["recordCandidate"];
@@ -141,6 +142,7 @@ async function loadRuntime(): Promise<Runtime> {
 		state: hub.DeviceRegistry.prototype.state,
 		facts: hub.DeviceRegistry.prototype.facts,
 		waiting: hub.DeviceRegistry.prototype.waiting,
+		taken: hub.DeviceRegistry.prototype.taken,
 		assertStore: hub.DeviceRegistry.prototype.assertStore,
 		assertIdentity: hub.DeviceRegistry.prototype.assertIdentity,
 		record: hub.DeviceRegistry.prototype.recordCandidate,
@@ -723,10 +725,16 @@ class PairingWindows {
 					wipe(ekm);
 				}
 				claimant = false;
+				const deviceId =
+					b.runtime.waiting.call(b.devices, tx, spki, claim.signingKey) ?? b.runtime.newId();
+				if (b.runtime.taken.call(b.devices, tx, deviceId, spki, claim.signingKey)) {
+					// Its reveal would be refused, and the window used up for nothing.
+					claimant = true;
+					return pairRefused("PAIR_WINDOW_CLOSED");
+				}
 				const nh = randomBytes(16),
 					answer = Object.freeze({
-						deviceId:
-							b.runtime.waiting.call(b.devices, tx, spki, claim.signingKey) ?? b.runtime.newId(),
+						deviceId,
 						epoch: frame.holder.epoch,
 						nh: nh.toString("base64url"),
 					});
