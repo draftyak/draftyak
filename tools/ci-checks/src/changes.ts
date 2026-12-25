@@ -49,6 +49,7 @@ const sharedSpikeFiles = new Set([
 	"tools/verify/lib/rust-source.ts",
 	"tools/verify/lib/imports.ts",
 	"tools/verify/lib/allowed.ts",
+	"tools/verify/lib/pins.ts",
 	"tools/verify/reserved-tripwire.ts",
 	"tools/verify/preinstall.ts",
 	"tools/verify/lib/hooks.ts",

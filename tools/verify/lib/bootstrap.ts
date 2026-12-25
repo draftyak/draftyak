@@ -564,6 +564,7 @@ const GATE = [
 	"tools/verify/lib/rust-source.ts",
 	"tools/verify/lib/imports.ts",
 	"tools/verify/lib/allowed.ts",
+	"tools/verify/lib/pins.ts",
 	"reserved-tests.ts",
 ];
 const SPAWN = ["tools/verify/lib/spawn.ts", "tools/verify/lib/tools.ts"];
@@ -591,6 +592,7 @@ export const HELPERS: Readonly<
 		"tools/verify/lib/safe-fs.ts",
 		"tools/verify/lib/workspace-policy.ts",
 		"tools/verify/lib/allowed.ts",
+		"tools/verify/lib/pins.ts",
 		"reserved-tests.ts",
 	]),
 	proof: Object.freeze([...GATE, "tools/verify/lib/proof.ts", ...SPAWN]),

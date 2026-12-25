@@ -8,6 +8,7 @@ import {
 	isObject,
 	type Json,
 	type JsonObject,
+	PINNED_FILES,
 	parseJson,
 	RUNNER_CONFIG,
 	reaches,
@@ -16,6 +17,7 @@ import {
 	tripwireLines,
 	workspacePackages,
 } from "../reserved-tripwire.ts";
+import type { PinnedFile } from "./allowed.ts";
 import { type ScanCheck, scan, Walks } from "./discovery.ts";
 import { managerProblem, type WorkspaceProblem, workspaceProblem } from "./hooks.ts";
 import {
@@ -34,6 +36,7 @@ import {
 	regularListed,
 	viteFiles,
 } from "./listing.ts";
+import { judgePins, type PinProblem } from "./pins.ts";
 import {
 	absolutePath,
 	bareName,
@@ -41,6 +44,7 @@ import {
 	Candidates,
 	cargoFile,
 	OUTSIDE,
+	pinnedClosure,
 	type ReferenceCheck,
 	type Refusal,
 	references,
@@ -62,6 +66,7 @@ export type GateCheck =
 	| "refs-cargo"
 	| "refs-modules"
 	| "refs-config"
+	| "pinned-files"
 	| "scan-pnpm"
 	| "scan-tsc"
 	| "scan-vitest"
@@ -88,6 +93,7 @@ export const GATE_CHECKS: readonly GateCheck[] = Object.freeze([
 	"refs-cargo",
 	"refs-modules",
 	"refs-config",
+	"pinned-files",
 	"scan-pnpm",
 	"scan-tsc",
 	"scan-vitest",
@@ -116,6 +122,7 @@ export interface GateOptions {
 	readonly git?: GitRunner;
 	readonly allowedRoots?: readonly string[];
 	readonly allowedDocs?: readonly string[];
+	readonly pinnedFiles?: readonly PinnedFile[];
 }
 
 export interface GateResult {
@@ -161,6 +168,8 @@ const COUNTED: Readonly<Record<GateCheck, string>> = {
 	"refs-cargo": `file(s) or folder(s) that Cargo manifests or .cargo configs name aren't regular, listed files in real folders of this checkout or lie outside it, or a manifest, .cargo config or toolchain file couldn't be parsed or sets a key or form this check doesn't follow; ${UNREAD}`,
 	"refs-modules": `file(s) or folder(s) that module specifiers (relative, absolute or a workspace package's name), JSDoc and triple-slash references, test mocks, Worker starts or runner configs name, or the package.json a # specifier resolves through, aren't regular, listed files in real folders of this checkout or lie outside it, or a module names one in a form this check doesn't follow or can't read to its end, or a runner config or a module it reads uses Proxy, whose keys this check can't see (write the object out with its keys instead); ${UNREAD}`,
 	"refs-config": `file(s) or folder(s) that package.json specs, scripts, entry points and imports maps (a subpath pattern's matches among them, which must be in the index, and a workspace package an imports target names), tsconfig fields, Biome configs' extends and plugins, the configs a tool loads by name (tsdown's among them), HTML URLs, import maps and inline scripts, or CSS references name aren't regular, listed files in real folders of this checkout or lie outside it, or a config can't be read or names one in a form this check doesn't follow; ${UNREAD}`,
+	"pinned-files":
+		"pinned file(s), the only ordinary ones that may connect to a reserved package, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
 	"scan-pnpm": `workspace package folder(s) or manifest(s) that pnpm and turbo read aren't regular, listed files in real folders, or are a manifest form this check doesn't read; ${UNREAD}`,
 	"scan-tsc": `file(s) or folder(s) tsc would pick up from a project's include folders aren't regular, listed files in real folders, or a project can't be read in the forms this check follows, or its include leaves this checkout or reaches an allowed reserved root; ${UNREAD}`,
 	"scan-vitest": `file(s) or folder(s) Vitest, Vite, Babel or Biome would pick up from a package folder or a runner config's include and projects globs aren't regular, listed files in real folders, or are a PostCSS, Babel, browserslist or .env file, which no check here reads, or a node_modules entry below one, from which Node and Vite would resolve a package before the install's, or a projects glob matches a file that isn't a runner config; ${UNREAD}`,
@@ -1407,10 +1416,10 @@ const shadowNames = (word: string): string[] => [
 	...(RUNNABLE.some((extension) => word.endsWith(`.${extension}`)) ? [word] : []),
 ];
 
-// A refused path and why: a kind, or the workspace file's problem.
+// A refused path and why: a kind, or the workspace file's or a pinned file's problem.
 interface Refused {
 	readonly rel: string;
-	readonly kind: Refusal["kind"] | WorkspaceProblem;
+	readonly kind: Refusal["kind"] | WorkspaceProblem | PinProblem;
 }
 
 const ancestors = (rel: string): string[] => {
@@ -1501,6 +1510,11 @@ export async function gateWith(
 		return got === "unreadable" || got === "absent" ? null : got;
 	};
 
+	// The files that may connect to a reserved package, judged before the tree rules and the lockfile's,
+	// which let a held one's connection through. The reviewed list is the repository's allowed roots'
+	// own, so other roots come without it.
+	const reviewed = options.allowedRoots === undefined ? PINNED_FILES : [];
+	const pins = judgePins(checkout, tracked, options.pinnedFiles ?? reviewed);
 	const problems = enabled.has("tree-rules")
 		? tripwire({
 				entries: listing.entries,
@@ -1509,6 +1523,7 @@ export async function gateWith(
 				allowedRoots,
 				allowedDocs,
 				spelling: (rel) => checkout.spelling(rel),
+				pins,
 			})
 		: null;
 
@@ -1582,6 +1597,21 @@ export async function gateWith(
 			found.push(item);
 		}
 		refused.set("refs-config", found);
+	}
+	// Every entry of the reviewed list that isn't as it says, and every file in an allowed root that a
+	// pinned file leads to and that breaks a rule for ordinary code. No such file is read otherwise.
+	if (enabled.has("pinned-files")) {
+		const opened = new Map<string, string | null>();
+		const opens = (rel: string): string | null => {
+			if (!reserved(rel)) return text(rel);
+			if (!opened.has(rel)) {
+				const got = isListed(rel) ? checkout.openPinned(rel) : "unreadable";
+				opened.set(rel, got === "unreadable" ? null : got);
+			}
+			return opened.get(rel) ?? null;
+		};
+		const led = pinnedClosure({ ...input, text: opens }, pins.held);
+		refused.set("pinned-files", [...pins.refused, ...led.refused]);
 	}
 	// The runner places (runnerPlaces): tool-configs reads the files each holds, and scan-biome leaves
 	// those to it.
@@ -1718,7 +1748,7 @@ export async function gateWith(
 		// script's PATH, so a file there would run in place of the command, and pnpm fills the folder.
 		for (const rel of paths) {
 			const installed = rel.split("/").some((part) => anyCase(part) === "node_modules");
-			if (installed && !reserved(rel)) found.push({ rel, kind: kinds.get(key(rel)) ?? "missing" });
+			if (installed) found.push({ rel, kind: kinds.get(key(rel)) ?? "missing" });
 		}
 		refused.set("command-shadows", found);
 	}
@@ -1755,7 +1785,7 @@ export async function gateWith(
 		else {
 			const own = text(LOCKFILE);
 			if (own === null) why = "unreadable";
-			else if (lockfileProblems(own, input.packages).length > 0) why = "unsupported";
+			else if (lockfileProblems(own, input.packages, pins.links).length > 0) why = "unsupported";
 		}
 		const below = refused.get("lockfile") ?? [];
 		refused.set("lockfile", why === null ? below : [{ rel: LOCKFILE, kind: why }, ...below]);
