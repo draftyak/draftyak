@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { DraftOutcome, DraftRequest } from "@draftyak/protocol/ai-provider-v1";
 import type { Flag } from "@draftyak/protocol/flags";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { computeDraftFlags, DraftFlagsError } from "../drafts/draft-flags.ts";
 import { normalizeDraftBody } from "../drafts/normalize.ts";
@@ -42,9 +46,9 @@ import {
 } from "./runs.ts";
 
 /** A provider that shows no progress for this long is stopped. */
-export const DRAFT_IDLE_MS = 30_000;
+export const DRAFT_IDLE_MS: number = HOST_DRAFT_IDLE_TIMEOUT_MS;
 /** No request runs longer than this, whatever progress it shows. */
-export const DRAFT_TOTAL_MS = 600_000;
+export const DRAFT_TOTAL_MS: number = HOST_DRAFT_TOTAL_TIMEOUT_MS;
 const HEARTBEAT_MS = 8_000;
 
 const writeDatabase = WorkDatabase.prototype.write;
