@@ -10,6 +10,7 @@ use tauri::{
 };
 
 use crate::{
+    admin,
     approval::{desk::Desk, time::Clock},
     hub_api::{self, HubApi},
     hub_host::{Device, HubHost, HubPhase},
@@ -157,6 +158,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
         .manage(HubApi::default())
         .manage(review::Asked::default())
         .invoke_handler(tauri::generate_handler![
+            admin::door::admin_open,
             hub_api::hub_events,
             hub_api::hub_events_stop,
             hub_api::hub_request,

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod admin;
 pub mod approval;
 pub mod autostart;
@@ -28,6 +28,8 @@ pub mod native_profile;
 pub mod onboarding;
 #[cfg(any(feature = "desktop", test))]
 pub mod pairing;
+#[cfg(any(feature = "desktop", test))]
+pub mod pairing_hub;
 pub mod power;
 #[cfg(any(feature = "desktop", test))]
 pub mod profile;

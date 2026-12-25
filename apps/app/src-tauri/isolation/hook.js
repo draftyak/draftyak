@@ -27,6 +27,13 @@
 
 	// What each document may ask of the app. Native code checks the window and all of it again.
 	const MAIN = {
+		admin_open: (body) =>
+			(has(body, "ids", "kind") || has(body, "ids", "kind", "preset")) &&
+			matches(body.kind, /^[a-z.-]{1,64}$/) &&
+			Array.isArray(body.ids) &&
+			body.ids.length <= 2 &&
+			body.ids.every((id) => matches(id, ID)) &&
+			(!Object.hasOwn(body, "preset") || ["desktop", "mobile", "cli"].includes(body.preset)),
 		hub_events: (body) =>
 			has(body, "after", "channel") &&
 			isNullOr(body.after, /^\p{ASCII}{0,512}$/u) &&
