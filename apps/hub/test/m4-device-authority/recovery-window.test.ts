@@ -126,6 +126,14 @@ describe("the one pairing window of a recovery", { concurrent: false }, () => {
 				addr: [`127.0.0.1:${port}`],
 				role: "device",
 			});
+			// Whoever has the lost phone may have the code too, but can't use up the only window.
+			const old = await openFakeDevice({ port, hid: session.hid }, lost);
+			const stale = pairingExchange(old, pairingCode).claim;
+			const closed = await exchange(old, candidateRequest(port, "claim", stale));
+			expect([closed.status, JSON.parse(closed.body.toString("utf8"))]).toEqual([
+				403,
+				{ code: "PAIR_WINDOW_CLOSED" },
+			]);
 			const phone = await openFakeDevice({ port, hid: session.hid });
 			const { claim, reveal } = pairingExchange(phone, pairingCode);
 			const claimed = await exchange(phone, candidateRequest(port, "claim", claim), true);

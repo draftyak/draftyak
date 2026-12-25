@@ -304,6 +304,16 @@ export class DeviceRegistry {
 			return waitingDevice(db, spkiSha256, approvalKey);
 		});
 	}
+	/** Whether a pairing under this id would meet another device's id or keys. */
+	taken(db: SqlReader, deviceId: string, spkiSha256: string, approvalKey: string): boolean {
+		return guard(() => {
+			this.#reader(db);
+			return (
+				waitingDevice(db, spkiSha256, approvalKey) !== deviceId &&
+				deviceConflict(db, deviceId, spkiSha256, approvalKey)
+			);
+		});
+	}
 	recordCandidate(tx: SqlTransaction, evidence: VerifiedCandidate): CandidateRecord {
 		const context = this.#context;
 		return guard(() => {

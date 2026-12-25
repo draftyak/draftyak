@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { afterAll, afterEach, expect, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { PairingDevice, PairingHub } from "./pairing-hub.ts";
@@ -130,17 +130,9 @@ it("pairs a waiting device again with the same keys after the hub restarted", as
 	}
 });
 
-it.each([
-	["revoked", "its claim"],
-	["revoked", "its reveal"],
-	["confirmed", "its claim"],
-	["confirmed", "its reveal"],
-] as const)("refuses a device that was %s before %s and keeps its record", async (state, step) => {
-	const hub = await pairingHub();
-	const device = await hub.connect();
-	const { deviceId } = await pair(hub, device);
-	const { devices, pins, store } = hub.fixture.originalSession;
-	const settle = async (): Promise<void> => {
+describe.each(["revoked", "confirmed"] as const)("a device that was %s", (state) => {
+	const settle = async (hub: PairingHub, deviceId: string): Promise<void> => {
+		const { devices, pins, store } = hub.fixture.originalSession;
 		if (state === "revoked") {
 			store.write((tx) => devices.revoke(tx, deviceId, { kind: "cli" }));
 			return;
@@ -148,31 +140,76 @@ it.each([
 		const proof = await pins.verify(owner(hub.fixture.native), PIN, cliConfirmPinScope(deviceId));
 		store.write((tx) => devices.confirmFromCli(tx, deviceId, proof));
 	};
+	const expectKept = (hub: PairingHub, deviceId: string): void =>
+		expect(stored(hub, deviceId)).toMatchObject({
+			revoked: state === "revoked",
+			confirmedPreset: state === "confirmed" ? "cli" : null,
+		});
 
-	if (step === "its claim") await settle();
-	const again = await pair(hub, device, step === "its reveal" ? settle : undefined);
-	expect(again.refusal).toBe("PAIR_WINDOW_CLOSED");
-	expect(again.deviceId === deviceId).toBe(step === "its reveal");
-	expect(stored(hub, deviceId)).toMatchObject({
-		revoked: state === "revoked",
-		confirmedPreset: state === "confirmed" ? "cli" : null,
+	it("can't claim again, and leaves the window to a device that can", async () => {
+		const hub = await pairingHub();
+		const [device, other] = [await hub.connect(), await hub.connect()];
+		const { deviceId } = await pair(hub, device);
+		await settle(hub, deviceId);
+		const code = await hub.open();
+		const { claim } = device.pair(code);
+		expect(await refusalOf(() => hub.windows.claim(device.device.peer, claim))).toBe(
+			"PAIR_WINDOW_CLOSED",
+		);
+		expectKept(hub, deviceId);
+		const fresh = other.pair(code);
+		expect(hub.windows.claim(other.device.peer, fresh.claim).deviceId).not.toBe(deviceId);
+		expect(await refusalOf(() => hub.windows.reveal(other.device.peer, fresh.reveal))).toBe("NONE");
+		expect(hub.recorded()).toBe(2);
 	});
-	expect(hub.recorded()).toBe(1);
+
+	it("is refused at its reveal when that happened after its claim", async () => {
+		const hub = await pairingHub();
+		const device = await hub.connect();
+		const { deviceId } = await pair(hub, device);
+		const again = await pair(hub, device, () => settle(hub, deviceId));
+		expect(again).toEqual({ deviceId, refusal: "PAIR_WINDOW_CLOSED" });
+		expectKept(hub, deviceId);
+		expect(hub.recorded()).toBe(1);
+	});
+});
+
+it("counts the claims of a device that can't pair, so the third ends the window", async () => {
+	const hub = await pairingHub();
+	const [device, other] = [await hub.connect(), await hub.connect()];
+	const { deviceId } = await pair(hub, device);
+	const { devices, store } = hub.fixture.originalSession;
+	store.write((tx) => devices.revoke(tx, deviceId, { kind: "cli" }));
+	const code = await hub.open();
+	for (let count = 0; count < 3; count++) {
+		const { claim } = device.pair(code);
+		expect(await refusalOf(() => hub.windows.claim(device.device.peer, claim))).toBe(
+			"PAIR_WINDOW_CLOSED",
+		);
+	}
+	const { claim } = other.pair(code);
+	expect(await refusalOf(() => hub.windows.claim(other.device.peer, claim))).toBe(
+		"PAIR_WINDOW_CLOSED",
+	);
 });
 
 it("refuses a device that claimed the hub's first setup and never finished it", async () => {
 	const data = sessionFixture("draftyak-pair-again-");
-	const { native, windows } = await start(data);
+	const { native, session, windows } = await start(data);
 	try {
 		const early = await connectFakeDevice(native),
 			deviceId = admit(native, early.device),
 			approver = await connectFakeDevice(native, await bootstrap(native)),
 			window = await windows.open(approver.device.peer, { role: "device", pin: PIN }),
-			{ claim, reveal } = pairingExchange(early.client, window.pairingCode);
-		expect(windows.claim(early.device.peer, claim).deviceId).not.toBe(deviceId);
-		expect(await refusalOf(() => windows.reveal(early.device.peer, reveal))).toBe(
+			{ claim } = pairingExchange(early.client, window.pairingCode);
+		expect(await refusalOf(() => windows.claim(early.device.peer, claim))).toBe(
 			"PAIR_WINDOW_CLOSED",
 		);
+		const { devices, store } = session;
+		expect(store.read((db) => devices.facts(db, deviceId))).toMatchObject({
+			window: "sidecar",
+			confirmedEpoch: null,
+		});
 	} finally {
 		await closeSessionTransport(native);
 		await data.remove();
@@ -187,11 +224,10 @@ it("refuses a waiting device's certificate with another signing key", async () =
 		...device.device,
 		privateKey: generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey,
 	});
-	const again = await pair(hub, other);
-	expect(again).toEqual({
-		deviceId: expect.not.stringMatching(deviceId),
-		refusal: "PAIR_WINDOW_CLOSED",
-	});
+	const { claim } = other.pair(await hub.open());
+	expect(await refusalOf(() => hub.windows.claim(other.device.peer, claim))).toBe(
+		"PAIR_WINDOW_CLOSED",
+	);
 	expect(stored(hub, deviceId)?.approvalKey).toBe(device.device.signingKey);
 	expect(hub.recorded()).toBe(1);
 });
