@@ -475,7 +475,7 @@ async fn a_plugin_is_never_signed_while_its_hosts_can_not_be_shown() {
 
 #[tokio::test]
 async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
-    let changes: [(Kind, &'static str, Value); 10] = [
+    let changes: [(Kind, &'static str, Value); 14] = [
         (Kind::PairConfirm, "name", json!("Other device")),
         (Kind::PairConfirm, "sas", json!("004918")),
         (Kind::PairConfirm, "candidate", json!(OWNER)),
@@ -486,6 +486,14 @@ async fn a_record_that_changes_after_it_was_read_is_never_confirmed() {
         ),
         (Kind::AccountConnect, "address", json!("other@example.test")),
         (Kind::AccountModeFull, "alias", json!("gmail-2")),
+        (
+            Kind::RoutingLoosen,
+            "endpoint",
+            json!("https://other.example.test/v1"),
+        ),
+        (Kind::RoutingLoosen, "providerName", json!("Other provider")),
+        (Kind::AutoDraftEnable, "profile", json!("messages-api-v1")),
+        (Kind::AutoDraftEnable, "instance", json!(OWNER)),
         (Kind::BindAddressAdd, "current", json!(["10.0.0.2:7443"])),
         (Kind::AdvertisedAddressesSet, "current", json!([])),
         (Kind::DeviceCapabilities, "name", json!("Other device")),

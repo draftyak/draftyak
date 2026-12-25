@@ -22,6 +22,7 @@ use super::{
 
 mod export;
 pub(crate) mod network;
+mod policy;
 mod record;
 pub mod wanted;
 
@@ -32,6 +33,8 @@ pub enum Kind {
     AccountConnect,
     AccountDisconnect,
     AccountModeFull,
+    RoutingLoosen,
+    AutoDraftEnable,
     BindAddressAdd,
     AdvertisedAddressesSet,
     DeviceCapabilities,
@@ -42,11 +45,13 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::PairConfirm,
         Self::AccountConnect,
         Self::AccountDisconnect,
         Self::AccountModeFull,
+        Self::RoutingLoosen,
+        Self::AutoDraftEnable,
         Self::BindAddressAdd,
         Self::AdvertisedAddressesSet,
         Self::DeviceCapabilities,
@@ -66,6 +71,8 @@ impl Kind {
             Self::AccountConnect => "account.connect",
             Self::AccountDisconnect => "account.disconnect",
             Self::AccountModeFull => "account.mode-full",
+            Self::RoutingLoosen => "policy.routing-loosen",
+            Self::AutoDraftEnable => "policy.auto-draft-enable",
             Self::BindAddressAdd => "access.bind-address-add",
             Self::AdvertisedAddressesSet => "access.advertised-addresses-set",
             Self::DeviceCapabilities => "security.device-capabilities",
@@ -104,6 +111,8 @@ impl Kind {
             Self::AccountConnect => "Connect an account",
             Self::AccountDisconnect => "Disconnect an account",
             Self::AccountModeFull => "Allow sending from an account",
+            Self::RoutingLoosen => "Let an AI provider read an account",
+            Self::AutoDraftEnable => "Turn on automatic drafts",
             Self::BindAddressAdd => "Open an address for devices",
             Self::AdvertisedAddressesSet => "Set the addresses in pairing codes",
             Self::DeviceCapabilities => "Give a device more rights",
@@ -120,6 +129,8 @@ impl Kind {
             Self::AccountConnect => "Connect",
             Self::AccountDisconnect => "Disconnect",
             Self::AccountModeFull => "Allow sending",
+            Self::RoutingLoosen => "Allow this provider",
+            Self::AutoDraftEnable => "Turn on",
             Self::BindAddressAdd => "Open this address",
             Self::AdvertisedAddressesSet => "Set the addresses",
             Self::DeviceCapabilities => "Give these rights",
@@ -140,6 +151,11 @@ impl Kind {
             }
             Self::AccountModeFull => {
                 "Messages can be sent from this account now. Each one still needs your approval."
+            }
+            Self::RoutingLoosen => "This provider can be asked for drafts for this account now.",
+            Self::AutoDraftEnable => {
+                "DraftYak now drafts what is new in this account by itself. No draft is sent \
+                 without your approval."
             }
             Self::BindAddressAdd => {
                 "The hub opens this address now. If a device still can't connect, a firewall on the \
@@ -285,6 +301,9 @@ impl Asked {
             | Kind::AccountDisconnect
             | Kind::AccountModeFull
             | Kind::DataExport => vec![&subject["account"]],
+            Kind::RoutingLoosen | Kind::AutoDraftEnable => {
+                vec![&subject["account"], &subject["instance"]]
+            }
             Kind::DeviceCapabilities => vec![&subject["device"]],
             Kind::BindAddressAdd | Kind::AdvertisedAddressesSet | Kind::DataBackup => Vec::new(),
             Kind::PluginInstall | Kind::PluginUpgrade => {
@@ -449,6 +468,8 @@ impl Operation {
                 "This account can only be read so far. After this, messages can be sent from it \
                  too. Each one still needs your approval.",
             )?,
+            Kind::RoutingLoosen => policy::allow_provider(subject, clock)?,
+            Kind::AutoDraftEnable => policy::automatic_drafts(subject, clock)?,
             Kind::BindAddressAdd => network::open_address(subject)?,
             Kind::AdvertisedAddressesSet => network::code_addresses(subject)?,
             Kind::DeviceCapabilities => more_rights(subject, clock)?,

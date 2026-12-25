@@ -2,6 +2,7 @@
 //! and then a new operation takes its place instead of more time.
 
 use std::{
+    collections::BTreeMap,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -142,6 +143,9 @@ pub struct AdminPanel {
     differing: Differing,
     asked: Asked,
     stage: Stage,
+    /// The boxes as they were at the last press, for a form that is only drawn again. The window
+    /// refuses a confirmation while one of them isn't ticked.
+    ticked: BTreeMap<String, bool>,
     problem: Option<String>,
 }
 
@@ -162,6 +166,7 @@ impl AdminPanel {
             timer,
             differing,
             asked,
+            ticked: BTreeMap::new(),
             problem: None,
         })
     }
@@ -251,6 +256,11 @@ impl AdminPanel {
             ));
         }
         blocks.extend(shown.operation.blocks(&(self.timer.clock)()));
+        for block in &mut blocks {
+            if let Block::Check { name, on, .. } = block {
+                *on = self.ticked.get(*name) == Some(&true);
+            }
+        }
         let cancel = button(CLOSE, "Cancel", Style::Plain);
         let buttons = if !kind.confirmable() {
             return (blocks, vec![button(CLOSE, "Close", Style::Plain)]);
@@ -332,9 +342,10 @@ impl Panel for AdminPanel {
         }
     }
 
-    fn press(&mut self, press: Press) -> Work<'_> {
+    fn press(&mut self, mut press: Press) -> Work<'_> {
         Box::pin(async move {
             self.problem = None;
+            self.ticked = std::mem::take(&mut press.checks);
             if press.action == CLOSE {
                 self.closed();
                 return Next::Close;
