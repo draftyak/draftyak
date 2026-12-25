@@ -6,6 +6,8 @@ pub mod browser;
 pub mod clipboard;
 #[cfg(target_os = "linux")]
 mod logind;
+#[cfg(target_os = "linux")]
+mod portal;
 pub mod power;
 #[cfg(windows)]
 pub mod process;

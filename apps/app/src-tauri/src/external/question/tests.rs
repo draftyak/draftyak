@@ -282,7 +282,11 @@ async fn an_address_that_is_on_its_way_is_reported_even_when_the_window_closes()
     let desktop = Desktop::default();
     let (release, released) = mpsc::channel();
     let released = Mutex::new(released);
-    let browser: Browser = Arc::new(move |_| released.lock().unwrap().recv().unwrap());
+    let given = desktop.given.clone();
+    let browser: Browser = Arc::new(move |address| {
+        given.lock().unwrap().push(address.to_owned());
+        released.lock().unwrap().recv().unwrap()
+    });
     for (result, outcome) in [
         (Ok(()), Outcome::Opened),
         (
@@ -294,11 +298,17 @@ async fn an_address_that_is_on_its_way_is_reported_even_when_the_window_closes()
         let mut panel = desktop.panel().await;
         let pressed = timeout(Duration::from_millis(50), panel.press(press("open"))).await;
         assert!(pressed.is_err() && !asking.is_finished());
+        // Neither another press nor another question sends it out again meanwhile.
+        let again = timeout(Duration::from_secs(5), panel.press(press("open"))).await;
+        assert!(matches!(again, Ok(Next::Close)));
+        let second = desktop.ask_with(link(LINK), browser.clone());
+        assert_eq!(answer(second).await, Outcome::BUSY);
         panel.closed();
         drop(panel);
         release.send(result).unwrap();
         assert_eq!(answer(asking).await, outcome);
     }
+    assert_eq!(desktop.given(), [LINK; 2]);
 }
 
 #[tokio::test]
