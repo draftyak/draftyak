@@ -522,7 +522,7 @@ function lexicalValue(value: string): string {
 		.join("");
 }
 
-const comparisonValue = remembered((value) => {
+const comparisonValue = /* @__PURE__ */ remembered((value) => {
 	let output = "";
 	tokenize(value, (type, start, end) => {
 		output += type === tokenTypes.Comment ? " " : value.slice(start, end);
@@ -604,7 +604,7 @@ function unmodelled(property: string, value: string): string[] {
 
 // How the engines take a value without references.
 const syntaxOf = (property: string, value: string): Syntax => knownSyntax(`${property}:${value}`);
-const knownSyntax = remembered((declaration): Syntax => {
+const knownSyntax = /* @__PURE__ */ remembered((declaration): Syntax => {
 	const [property = ""] = declaration.split(":", 1);
 	const value = declaration.slice(property.length + 1);
 	const functions = unmodelled(property, value);
