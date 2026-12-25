@@ -202,6 +202,24 @@ describe("opening a message", () => {
 		});
 	});
 
+	it("leaves such a message to the end of a listing that is under way", async () => {
+		const t = await setup();
+		t.box.answers.push(
+			refusal("CURSOR_EXPIRED"),
+			reply(page("gi1.w.one", [mail(2)], true)),
+			reply(page("gh1.p.300", [mail(3)])),
+		);
+		await t.sync();
+		await t.sync();
+		const { calls } = t.box;
+		t.box.bodyAnswers.push(refusal("NOT_FOUND"));
+		expect(await t.open(t.id(1))).toEqual({ kind: "unavailable", reason: "missing" });
+		expect(t.box.messages()).toHaveLength(3);
+		expect(t.box.rows("SELECT 1 FROM jobs WHERE state='RUNNING'")).toEqual([]);
+		expect(await t.sync()).toEqual({ kind: "page", more: false, changes: 1 });
+		expect(calls.at(-1)?.request).toMatchObject({ mode: "resync", cursor: "gi1.w.one" });
+	});
+
 	it("tries a failed fetch three times, and refused access only once", async () => {
 		const t = await setup();
 		t.box.bodyAnswers.push(refusal("TRANSIENT"), refusal("TRANSIENT"), answer(1));

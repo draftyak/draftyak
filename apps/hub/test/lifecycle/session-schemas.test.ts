@@ -132,6 +132,7 @@ const DOMAIN_TABLES = [
 	"gmail_poll_journal",
 	"hub_identity_rotations",
 	"gmail_prefetch",
+	"gmail_rescan_checks",
 	"gmail_rescans",
 	"gmail_sync_state",
 	"hub_meta",

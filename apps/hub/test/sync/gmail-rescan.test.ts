@@ -6,6 +6,7 @@ import {
 	deleteGmailRescan,
 	GmailRescanCheck,
 	readGmailRescan,
+	recordGmailRescan,
 } from "../../src/sync/gmail-rescan.ts";
 import {
 	body,
@@ -119,20 +120,101 @@ describe("a complete pass", () => {
 
 	it("never asks about mail outside the pass: older, or stored after it ended", async () => {
 		const { box, sync, check, expired } = await setup();
-		await expired(mail(1), mail(2), mail(3));
-		box.clock.advance(1);
-		await sync();
+		await expired(mail(1), mail(2));
 		box.f.store.write((sql) =>
 			sql.run("UPDATE content_messages SET internal_date=? WHERE provider_id='DYTEST-m4'", [
 				NOW - 30 * DAY_MS - 1,
 			]),
 		);
+		await sync();
 		box.answers.push(reply(page("gh1.p.301", [mail(5)])));
 		await sync();
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toMatchObject({ worked: false });
+		expect(box.bodyCalls.map(({ message }) => message.providerId)).toEqual(["DYTEST-m3"]);
+		expect(box.messages()).toHaveLength(4);
+	});
+});
+
+describe("the notes of a pass", () => {
+	it("hold what it did not list, also once its journal has been cleaned up", async () => {
+		const { box, sync, check, journal, ids, expired } = await setup();
+		await expired(mail(1), mail(3));
+		await sync();
+		box.f.store.write((sql) => {
+			for (const table of ["sync_page_observations", "sync_scan_pages", "sync_scans"])
+				sql.run(`DELETE FROM main.${table}`);
+		});
+		box.bodyAnswers.push(GONE, GONE);
+		for (let step = 0; step < 3; step++) expect(await check()).toEqual(DONE);
+		expect(await check()).toMatchObject({ worked: false });
+		expect(ids().toSorted()).toEqual(["DYTEST-m1", "DYTEST-m3"]);
+		expect(journal()).toMatchObject({ completedAt: NOW, removed: 2, kept: 0 });
+		expect(box.rows("SELECT 1 FROM gmail_rescan_checks")).toEqual([]);
+	});
+
+	it("are made for a first listing too, as an earlier one may have broken off", async () => {
+		const { box, sync, check, journal, expired } = await setup();
+		await expired(mail(1), mail(3));
+		await sync();
+		const [pass] = box.rows<{ id: string; mode: string }>(
+			"SELECT id,request_mode AS mode FROM sync_scans WHERE request_mode='resync'",
+		);
+		const scan = box.f.database.write((scope) =>
+			box.services.cursors.get(scope, box.ref(), pass?.id ?? ""),
+		);
+		if (!scan) throw new Error("DYTEST scan is missing");
+		transact(box.f.database, (_scope, sql) =>
+			recordGmailRescan(sql, {
+				account: box.ref(),
+				userId: box.f.account.userId,
+				scan: { ...scan, requestMode: "initial" },
+				now: NOW,
+			}),
+		);
+		expect(journal()).toMatchObject({ completedAt: null });
+		expect(box.rows("SELECT 1 FROM gmail_rescan_checks")).toHaveLength(2);
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+	});
+
+	it("do not count a message that the mailbox's own changes removed first", async () => {
+		const { box, sync, check, journal, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		box.answers.push(
+			reply(page("gh1.p.301", [{ kind: "email.deleted", providerId: "DYTEST-m4" }])),
+		);
+		await sync();
+		expect(await check()).toEqual(DONE);
 		expect(await check()).toEqual(DONE);
 		expect(await check()).toMatchObject({ worked: false });
 		expect(box.bodyCalls).toEqual([]);
-		expect(box.messages()).toHaveLength(5);
+		expect(journal()).toMatchObject({ completedAt: NOW, removed: 0, kept: 0 });
+	});
+
+	it("wait while the mailbox is listed again, and give way to those of that listing", async () => {
+		const { box, sync, check, journal, expired } = await setup();
+		await expired(mail(1), mail(3));
+		await sync();
+		box.answers.push(
+			refusal("CURSOR_EXPIRED"),
+			reply(page("gi1.w.one", [mail(4)], true)),
+			reply(page("gh1.p.400", [mail(1), mail(3)])),
+		);
+		await sync();
+		await sync();
+		expect(await check()).toMatchObject({ worked: false });
+		expect(box.bodyCalls).toEqual([]);
+		expect(await sync()).toEqual({ kind: "page", more: false, changes: 2 });
+		expect(box.calls.at(-1)?.request).toMatchObject({ mode: "resync", cursor: "gi1.w.one" });
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(box.bodyCalls.map(({ message }) => message.providerId)).toEqual(["DYTEST-m2"]);
+		expect(journal()).toMatchObject({ completedAt: NOW, removed: 1 });
 	});
 });
 

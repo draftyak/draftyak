@@ -25,6 +25,7 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_message_tokens",
 	"gmail_sync_state",
 	"gmail_rescans",
+	"gmail_rescan_checks",
 	"gmail_bodies",
 	"committed_body_evictions",
 	"gmail_prefetch",
@@ -228,13 +229,12 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		scan_id: scan,
 		since: 1000,
 		scanned_at: 2000,
-		last_id: message,
-		after_id: "",
 		attempts: 1,
 		next_at: 3000,
 		removed: 0,
 		kept: 0,
 	});
+	put("gmail_rescan_checks", { ...account, message_id: message });
 	put("gmail_bodies", {
 		message_id: message,
 		...account,

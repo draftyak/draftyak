@@ -123,6 +123,20 @@ export function readGmailSyncState(sql: SqlReader, key: GmailSyncPosition): Gmai
 	});
 }
 
+/** Whether the mailbox is being listed. Storing a change of one message would start that over. */
+export function gmailListingOpen(
+	sql: SqlReader,
+	{ accountId, generation }: Omit<GmailSyncPosition, "userId">,
+): boolean {
+	return (
+		sql.get(
+			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND generation=? AND status='active'
+ AND request_mode<>'delta' LIMIT 1`,
+			[id(accountId), integer(generation, 1)],
+		) !== undefined
+	);
+}
+
 function write(sql: SqlTransaction, key: GmailSyncPosition, state: GmailSyncState): void {
 	const { changes } = sql.run(
 		`INSERT INTO main.gmail_sync_state(account_id,user_id,generation,history_id,synced_at,stop_code)

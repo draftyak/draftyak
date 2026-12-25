@@ -8,11 +8,15 @@ CREATE TABLE gmail_rescans (
  scan_id TEXT NOT NULL CHECK(length(CAST(scan_id AS BLOB))=26),
  since INTEGER NOT NULL CHECK(since BETWEEN 0 AND 9007199254740991),
  scanned_at INTEGER NOT NULL CHECK(scanned_at BETWEEN 0 AND 9007199254740991),
- last_id TEXT NOT NULL CHECK(length(CAST(last_id AS BLOB)) IN (0,26)),
- after_id TEXT NOT NULL CHECK(length(CAST(after_id AS BLOB)) IN (0,26) AND after_id<=last_id),
  attempts INTEGER NOT NULL CHECK(attempts BETWEEN 0 AND 100),
  next_at INTEGER NOT NULL CHECK(next_at BETWEEN 0 AND 9007199254740991),
  removed INTEGER NOT NULL CHECK(removed BETWEEN 0 AND 9007199254740991),
  kept INTEGER NOT NULL CHECK(kept BETWEEN 0 AND 9007199254740991),
  completed_at INTEGER CHECK(completed_at IS NULL OR completed_at BETWEEN 0 AND 9007199254740991)
+) STRICT;
+
+CREATE TABLE gmail_rescan_checks (
+ account_id TEXT NOT NULL CHECK(length(CAST(account_id AS BLOB))=26),
+ message_id TEXT NOT NULL CHECK(length(CAST(message_id AS BLOB))=26),
+ PRIMARY KEY(account_id,message_id)
 ) STRICT;

@@ -51,6 +51,7 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 		"committed_body_evictions",
 		"gmail_bodies",
 		"gmail_prefetch",
+		"gmail_rescan_checks",
 		"gmail_rescans",
 		"gmail_sync_state",
 	],

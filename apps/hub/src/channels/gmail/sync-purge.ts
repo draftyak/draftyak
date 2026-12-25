@@ -5,6 +5,7 @@ const TABLES = [
 	"gmail_prefetch",
 	"committed_body_evictions",
 	"gmail_bodies",
+	"gmail_rescan_checks",
 	"gmail_rescans",
 	"gmail_sync_state",
 	"gmail_poll_journal",

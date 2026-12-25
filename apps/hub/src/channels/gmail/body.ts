@@ -18,6 +18,7 @@ import {
 } from "../../sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MAX_BYTES } from "../../sync/raw-store.ts";
 import { applyGmailRead, readGmailMessage, releaseGmailRead } from "./body-read.ts";
+import { gmailListingOpen } from "./cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "./job.ts";
 import {
 	type GmailChannelError,
@@ -305,12 +306,16 @@ export class GmailBodies implements GmailAccountTask {
 				return unavailable("failed", { code: "TRANSIENT" });
 			case "gone":
 				try {
-					transact(services.database, (scope) =>
-						applyGmailRead(services, scope, account, read, {
-							kind: "email.deleted",
-							providerId: read.providerId,
-						}),
-					);
+					transact(services.database, (scope, sql) => {
+						// An open listing, or the changes that follow it, remove the message as well.
+						if (gmailListingOpen(sql, account))
+							cancelJob.call(services.jobs, scope, read.lease.job.id);
+						else
+							applyGmailRead(services, scope, account, read, {
+								kind: "email.deleted",
+								providerId: read.providerId,
+							});
+					});
 					return unavailable("missing");
 				} catch {
 					releaseGmailRead(services, read.lease);

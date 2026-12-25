@@ -38,6 +38,13 @@ describe("purging an account's sync records", () => {
 			expect((await prefetch.step(box.ref(), signal)).worked).toBe(true);
 		box.clock.advance(DAY_MS);
 		bodies.evict(box.ref());
+		const [message] = box.messages();
+		box.f.store.write((sql) =>
+			sql.run("INSERT INTO main.gmail_rescan_checks(account_id,message_id) VALUES(?,?)", [
+				box.f.account.id,
+				message?.id ?? "",
+			]),
+		);
 
 		const other = newId();
 		box.f.store.write((sql) => {
@@ -60,6 +67,7 @@ describe("purging an account's sync records", () => {
 		expect(before).toEqual([
 			["gmail_sync_state", 1],
 			["gmail_rescans", 1],
+			["gmail_rescan_checks", 1],
 			["gmail_bodies", 3],
 			["committed_body_evictions", 1],
 			["gmail_prefetch", 3],
@@ -67,7 +75,7 @@ describe("purging an account's sync records", () => {
 		]);
 
 		const purge = () => box.f.store.write((sql) => purgeGmailSync(sql, box.f.account.id, 1));
-		expect(purge()).toEqual({ deleted: 6, more: true });
+		expect(purge()).toEqual({ deleted: 7, more: true });
 		expect(purge()).toEqual({ deleted: 2, more: true });
 		expect(purge()).toEqual({ deleted: 2, more: false });
 		expect(purge()).toEqual({ deleted: 0, more: false });

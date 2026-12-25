@@ -6,7 +6,7 @@ import {
 	readGmailMessage,
 	releaseGmailRead,
 } from "../channels/gmail/body-read.ts";
-import { readGmailSyncState } from "../channels/gmail/cursor.ts";
+import { gmailListingOpen, readGmailSyncState } from "../channels/gmail/cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "../channels/gmail/job.ts";
 import { type GmailSyncServices, transact } from "../channels/gmail/sync-binding.ts";
 import { id, integer } from "../jobs/values.ts";
@@ -35,8 +35,6 @@ interface Row extends GmailRescan {
 	readonly pluginInstanceId: string;
 	readonly ownerEpoch: number;
 	readonly mode: string;
-	readonly lastId: string;
-	readonly afterId: string;
 	readonly attempts: number;
 	readonly nextAt: number;
 }
@@ -57,7 +55,7 @@ function row(sql: SqlReader, accountId: string): Row | undefined {
 	return sql.get<Row>(
 		`SELECT scan_id AS scanId,user_id AS userId,generation,plugin_instance_id AS pluginInstanceId,
  owner_epoch AS ownerEpoch,mode,since,scanned_at AS scannedAt,completed_at AS completedAt,
- last_id AS lastId,after_id AS afterId,attempts,next_at AS nextAt,removed,kept
+ attempts,next_at AS nextAt,removed,kept
  FROM main.gmail_rescans WHERE account_id=?`,
 		[id(accountId)],
 	);
@@ -71,11 +69,14 @@ export function readGmailRescan(sql: SqlReader, accountId: string): GmailRescan 
 }
 
 export function deleteGmailRescan(sql: SqlTransaction, accountId: string): number {
-	return sql.run("DELETE FROM main.gmail_rescans WHERE account_id=?", [id(accountId)]).changes;
+	const account = [id(accountId)];
+	sql.run("DELETE FROM main.gmail_rescan_checks WHERE account_id=?", account);
+	return sql.run("DELETE FROM main.gmail_rescans WHERE account_id=?", account).changes;
 }
 
 /**
- * Journals a pass in the write that stores its last page. A pass that never gets this far leaves
+ * Journals a pass in the write that stores its last page, with the stored messages it did not
+ * list. What the pass listed may be cleaned up after that. A pass that never gets this far leaves
  * no record, so it can never count as evidence that a message is gone.
  */
 export function recordGmailRescan(
@@ -89,36 +90,38 @@ export function recordGmailRescan(
 ): void {
 	const { account, now, scan, userId } = pass;
 	if (scan.requestMode === "delta") return;
-	// A first pass starts from an empty mailbox, so there is nothing it could have missed.
-	const lastId =
-		scan.requestMode === "initial"
-			? ""
-			: (sql.get<{ id: string | null }>(
-					"SELECT max(id) AS id FROM main.content_messages WHERE account_id=? AND generation=?",
-					[account.accountId, account.generation],
-				)?.id ?? "");
+	const { accountId, generation } = account;
+	const since = integer(scan.since);
+	sql.run("DELETE FROM main.gmail_rescan_checks WHERE account_id=?", [accountId]);
+	const unlisted = sql.run(
+		`INSERT INTO main.gmail_rescan_checks(account_id,message_id)
+ SELECT m.account_id,m.id FROM main.content_messages m
+ WHERE m.account_id=? AND m.generation=? AND m.internal_date>=? AND m.provider_id NOT IN (
+  SELECT o.provider_id FROM main.sync_page_observations o
+  JOIN main.sync_scan_pages p ON p.scan_id=o.scan_id AND p.ordinal=o.page_ordinal
+  WHERE o.scan_id=? AND p.resync_count=? AND o.kind='email.message')`,
+		[accountId, generation, since, id(scan.scanId), scan.resyncCount],
+	).changes;
 	const { changes } = sql.run(
 		`INSERT INTO main.gmail_rescans(account_id,user_id,generation,plugin_instance_id,owner_epoch,mode,
- scan_id,since,scanned_at,last_id,after_id,attempts,next_at,removed,kept,completed_at)
- VALUES(?,?,?,?,?,?,?,?,?,?,'',0,0,0,0,?)
+ scan_id,since,scanned_at,attempts,next_at,removed,kept,completed_at)
+ VALUES(?,?,?,?,?,?,?,?,?,0,0,0,0,?)
  ON CONFLICT(account_id) DO UPDATE SET generation=excluded.generation,
   plugin_instance_id=excluded.plugin_instance_id,owner_epoch=excluded.owner_epoch,mode=excluded.mode,
   scan_id=excluded.scan_id,since=excluded.since,scanned_at=excluded.scanned_at,
-  last_id=excluded.last_id,after_id='',attempts=0,next_at=0,removed=0,kept=0,
-  completed_at=excluded.completed_at
+  attempts=0,next_at=0,removed=0,kept=0,completed_at=excluded.completed_at
  WHERE user_id=excluded.user_id AND generation<=excluded.generation`,
 		[
-			account.accountId,
+			accountId,
 			id(userId),
-			account.generation,
+			generation,
 			account.pluginInstanceId,
 			account.ownerEpoch,
 			account.mode,
-			id(scan.scanId),
-			integer(scan.since),
+			scan.scanId,
+			since,
 			integer(now),
-			lastId,
-			lastId === "" ? now : null,
+			unlisted === 0 ? now : null,
 		],
 	);
 	if (changes !== 1) refuse();
@@ -189,31 +192,26 @@ export class GmailRescanCheck implements GmailAccountTask {
 				return idle(MAX_WAIT_MS);
 			}
 			if (scan.completedAt !== null) return idle(MAX_WAIT_MS);
-			const { generation } = account;
-			const key = { accountId: account.accountId, userId: ownerId, generation };
-			if (readGmailSyncState(sql, key).stopCode !== null) return idle(MAX_WAIT_MS);
+			const { accountId, generation } = account;
+			const key = { accountId, userId: ownerId, generation };
+			// The end of a listing replaces this pass with its own.
+			if (readGmailSyncState(sql, key).stopCode !== null || gmailListingOpen(sql, account))
+				return idle(MAX_WAIT_MS);
 			const now = integer(clock.wallMs());
 			if (scan.nextAt > now) return idle(nextTick(now, scan.nextAt));
-			const message = sql.get<{ id: string }>(
-				`SELECT m.id AS id FROM main.content_messages m
- WHERE m.account_id=? AND m.generation=? AND m.id>? AND m.id<=? AND m.internal_date>=?
- AND EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.id=? AND s.account_id=m.account_id)
- AND m.provider_id NOT IN (SELECT o.provider_id FROM main.sync_page_observations o
-  JOIN main.sync_scan_pages p ON p.scan_id=o.scan_id AND p.ordinal=o.page_ordinal
-  JOIN main.sync_scans s ON s.id=p.scan_id
-  WHERE o.scan_id=? AND p.resync_count=s.resync_count AND o.kind='email.message')
- ORDER BY m.id LIMIT 1`,
-				[
-					account.accountId,
-					generation,
-					scan.afterId,
-					scan.lastId,
-					scan.since,
-					scan.scanId,
-					scan.scanId,
-				],
+			const next = sql.get<{ messageId: string; stored: number }>(
+				`SELECT c.message_id AS messageId,m.id IS NOT NULL AS stored
+ FROM main.gmail_rescan_checks c
+ LEFT JOIN main.content_messages m ON m.id=c.message_id AND m.account_id=c.account_id AND m.generation=?
+ WHERE c.account_id=? ORDER BY c.message_id LIMIT 1`,
+				[generation, accountId],
 			);
-			if (message) return { scanId: scan.scanId, messageId: message.id };
+			if (next?.stored === 1) return { scanId: scan.scanId, messageId: next.messageId };
+			if (next) {
+				// The mailbox's own changes were faster.
+				this.#checked(sql, accountId, next.messageId);
+				return WORKED;
+			}
 			sql.run("UPDATE main.gmail_rescans SET completed_at=? WHERE account_id=? AND scan_id=?", [
 				now,
 				account.accountId,
@@ -287,6 +285,14 @@ export class GmailRescanCheck implements GmailAccountTask {
 		}
 	}
 
+	#checked(sql: SqlTransaction, accountId: string, messageId: string): void {
+		const { changes } = sql.run(
+			"DELETE FROM main.gmail_rescan_checks WHERE account_id=? AND message_id=?",
+			[accountId, id(messageId)],
+		);
+		if (changes !== 1) refuse();
+	}
+
 	#advance(
 		sql: SqlTransaction,
 		account: MetadataAccountRef,
@@ -294,17 +300,11 @@ export class GmailRescanCheck implements GmailAccountTask {
 		messageId: string,
 		result: "removed" | "kept",
 	): void {
+		this.#checked(sql, account.accountId, messageId);
 		const { changes } = sql.run(
-			`UPDATE main.gmail_rescans SET after_id=?,attempts=0,next_at=0,
- removed=removed+?,kept=kept+? WHERE account_id=? AND scan_id=? AND after_id<?`,
-			[
-				id(messageId),
-				result === "removed" ? 1 : 0,
-				result === "kept" ? 1 : 0,
-				account.accountId,
-				scanId,
-				messageId,
-			],
+			`UPDATE main.gmail_rescans SET attempts=0,next_at=0,removed=removed+?,kept=kept+?
+ WHERE account_id=? AND scan_id=?`,
+			[result === "removed" ? 1 : 0, result === "kept" ? 1 : 0, account.accountId, scanId],
 		);
 		if (changes !== 1) refuse();
 	}

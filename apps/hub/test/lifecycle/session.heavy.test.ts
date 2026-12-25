@@ -339,7 +339,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 81,
+				businessTables: 82,
 				bookkeepingTables: 6 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

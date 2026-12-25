@@ -57,7 +57,7 @@ const businessTables = [
 	"rawcontent_objects", "rawcontent_chunks",
 	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
 	"chatcontent_message_tokens",
-	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "gmail_sync_state", "gmail_rescans", "gmail_bodies", "committed_body_evictions", "gmail_prefetch", "native_gmail_sends",
+	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "gmail_sync_state", "gmail_rescans", "gmail_rescan_checks", "gmail_bodies", "committed_body_evictions", "gmail_prefetch", "native_gmail_sends",
 ].sort();
 let phase = "admission";
 
