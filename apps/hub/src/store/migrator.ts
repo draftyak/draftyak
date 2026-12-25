@@ -250,7 +250,7 @@ export async function migrate(
 	db: SqliteDatabase,
 	namespace: string,
 	source: string | MigrationPlan,
-	beforePending?: () => void,
+	beforePending?: () => Promise<void>,
 	afterFile?: (name: string) => void,
 ): Promise<string[]> {
 	if (!NAMESPACE.test(namespace)) throw new TypeError(`not a migration namespace: ${namespace}`);
@@ -280,7 +280,7 @@ export async function migrate(
 		const hasSchema = db
 			.prepare("SELECT 1 FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' LIMIT 1")
 			.get();
-		if (hasSchema && Object.keys(planned).some((name) => !applied.has(name))) beforePending();
+		if (hasSchema && Object.keys(planned).some((name) => !applied.has(name))) await beforePending();
 		provider = { getMigrations: async () => planned };
 	}
 	const migrator = new Migrator({

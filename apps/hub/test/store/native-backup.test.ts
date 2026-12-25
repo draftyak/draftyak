@@ -501,6 +501,66 @@ describe("a snapshot failure stops migrate() before any migration SQL", () => {
 	});
 });
 
+describe("a new snapshot that another program holds open", () => {
+	const held = (): never => {
+		throw Object.assign(new Error("held open"), { code: "EBUSY" });
+	};
+
+	it.each(["partial", "unfinished"])(
+		"loses its %s name once a program that only reads it is done",
+		{ tags: ["requires:windows"] },
+		async (state) => {
+			const f = await prepared();
+			const store = f.open(f.settings);
+			addPending(f);
+			const rename = fs.renameSync;
+			let refusal: unknown;
+			vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+				if (refusal || !String(from).includes(`-${state}-`)) return rename(from, to);
+				// SQLite shares the files that it opens for reading and writing, but not for a rename.
+				const reader = new Database(String(from), { nativeBinding, readonly: true });
+				cleanups.push(() => reader.close());
+				setTimeout(() => reader.close(), 50);
+				refusal = thrown(() => rename(from, to));
+				throw refusal;
+			});
+			expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+			expect(refusal).toMatchObject({ code: "EBUSY" });
+			expect(states(f)).toEqual([`${T0}`]);
+		},
+	);
+
+	it.each(["partial", "unfinished"])(
+		"is flushed again under its %s name",
+		{ tags: ["requires:windows"] },
+		async (state) => {
+			const f = await prepared();
+			const store = f.open(f.settings);
+			addPending(f);
+			const open = fs.openSync;
+			let refusals = 0;
+			vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+				if (flags === "r+" && String(file).includes(`-${state}-`) && refusals++ < 2) held();
+				return open(file, flags, mode);
+			});
+			expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+			expect(refusals).toBe(3);
+			expect(states(f)).toEqual([`${T0}`]);
+		},
+	);
+
+	it("is given up after a while, and at once where only Windows would refuse", async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const renames = vi.spyOn(fs, "renameSync").mockImplementation(held);
+		await refusedMigration(f, store, "copy");
+		expect(renames).toHaveBeenCalledTimes(process.platform === "win32" ? 9 : 1);
+		renames.mockRestore();
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+	});
+});
+
 /** The pending fixture file commits a table that no plan has, and then fails. */
 function strayCommit(f: Prepared): void {
 	const exec = Database.prototype.exec;

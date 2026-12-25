@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { types } from "node:util";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
@@ -9,6 +10,9 @@ import type { SqliteDatabase } from "./open.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 export const SNAPSHOT_RETENTION_MS: number = 7 * DAY_MS;
+// On Windows another process that has the new copy open, such as a scanner, can hold up a flush or a
+// rename.
+const HELD_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
 
 export interface SnapshotOptions {
 	/** An existing directory: absolute, canonical, not a link and, on POSIX, owner-only. */
@@ -224,6 +228,24 @@ function digest(filename: string, expected: Identity): { size: bigint; hash: str
 	}
 }
 
+// changeSnapshots() has its own code for the first three: `busy`.
+const isHeld = (error: unknown): boolean =>
+	process.platform === "win32" &&
+	["EPERM", "EACCES", "EBUSY", "busy"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+async function whenFree(step: () => void): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			step();
+			return;
+		} catch (error) {
+			const wait = HELD_RETRY_MS[attempt];
+			if (wait === undefined || !isHeld(error)) throw error;
+			await delay(wait);
+		}
+	}
+}
+
 function removeCreated(filename: string, created: Identity): void {
 	try {
 		const info = fs.lstatSync(filename, { bigint: true });
@@ -254,11 +276,11 @@ function holdsUnfinished(settings: SnapshotSettings): boolean {
  * nothing else by then, so the next attempt goes on with that one and makes no other.
  * The returned function removes the copy that this call made, if it is still the same file.
  */
-export function takePreMigrationSnapshot(
+export async function takePreMigrationSnapshot(
 	db: SqliteDatabase,
 	namespace: string,
 	settings: SnapshotSettings,
-): () => void {
+): Promise<() => void> {
 	if (!NAMESPACE.test(namespace)) throw new SnapshotError("options");
 	const exists = directoryExists(settings);
 	if (exists && settings.resumable && holdsUnfinished(settings)) return () => undefined;
@@ -290,7 +312,7 @@ export function takePreMigrationSnapshot(
 		created = regularFile(target);
 		if (process.platform !== "win32") fs.chmodSync(target, 0o600);
 		code = "flush";
-		flushFile(target);
+		await whenFree(() => flushFile(target));
 		code = "verify";
 		const after = regularFile(source);
 		const copy = regularFile(target);
@@ -311,11 +333,11 @@ export function takePreMigrationSnapshot(
 		)
 			throw new Error();
 		code = "copy";
-		fs.renameSync(target, named(UNFINISHED));
+		await whenFree(() => fs.renameSync(target, named(UNFINISHED)));
 		target = named(UNFINISHED);
 		code = "flush";
 		// Windows can't flush a directory; there, the new name becomes durable through its file.
-		if (process.platform === "win32") flushFile(target);
+		if (process.platform === "win32") await whenFree(() => flushFile(target));
 		flushDirectory(settings.directory);
 		settings.resumable = true;
 		const taken = created;
@@ -349,7 +371,7 @@ function changeSnapshots(
 	}
 	let removed = 0;
 	let renamed = 0;
-	let failed = false;
+	let failed: SnapshotErrorCode | undefined;
 	for (const name of names) {
 		const [, namespace = "", state = "", id = ""] = NAME.exec(name) ?? [];
 		if (id === "" || Number(state.split("-")[0]) > MAX_TIME) continue;
@@ -365,8 +387,8 @@ function changeSnapshots(
 				fs.renameSync(filename, path.join(settings.directory, nameOf(namespace, wanted, id)));
 				renamed++;
 			}
-		} catch {
-			failed = true;
+		} catch (error) {
+			failed ??= isHeld(error) ? "busy" : "remove";
 		}
 	}
 	if (removed + renamed > 0) {
@@ -376,15 +398,20 @@ function changeSnapshots(
 			throw new SnapshotError("flush");
 		}
 	}
-	if (failed) throw new SnapshotError("remove");
+	if (failed) throw new SnapshotError(failed);
 	return removed;
 }
 
-/** Lets the seven days of an upgrade's copy begin: the upgrade is through. */
-export function finishPreMigrationSnapshots(settings: SnapshotSettings): void {
+/**
+ * Lets the seven days of an upgrade's copy begin: the upgrade is through. A later start would go on
+ * with a copy that still counts as unfinished, so this waits for a program that holds it open.
+ */
+export async function finishPreMigrationSnapshots(settings: SnapshotSettings): Promise<void> {
 	settings.resumable = false;
 	const now = wallTime(settings);
-	changeSnapshots(settings, (state) => (state === UNFINISHED ? `${now}` : state));
+	await whenFree(() => {
+		changeSnapshots(settings, (state) => (state === UNFINISHED ? `${now}` : state));
+	});
 }
 
 /**

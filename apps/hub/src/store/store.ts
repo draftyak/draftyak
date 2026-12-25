@@ -356,17 +356,17 @@ export class HubStore {
 			}
 			through = true;
 		} finally {
+			await this.#endUpgrade(upgrade, through);
 			this.#upgrade = undefined;
-			this.#endUpgrade(upgrade, through);
 		}
 	}
-	#endUpgrade(upgrade: Upgrade, through: boolean): void {
+	async #endUpgrade(upgrade: Upgrade, through: boolean): Promise<void> {
 		// A schema refusal closed the store: the file may have changed, so the snapshot stays.
 		if (this.#closed) return;
 		if (!upgrade.changed) upgrade.remove?.();
 		if (!through || this.#snapshots === undefined) return;
 		try {
-			finishPreMigrationSnapshots(this.#snapshots);
+			await finishPreMigrationSnapshots(this.#snapshots);
 		} catch {
 			// The upgrade stands; the next expiry or start repeats this.
 		}
@@ -380,8 +380,8 @@ export class HubStore {
 		const snapshot =
 			snapshots === undefined
 				? undefined
-				: () => {
-						upgrade.remove ??= takePreMigrationSnapshot(this.#db, namespace, snapshots);
+				: async () => {
+						upgrade.remove ??= await takePreMigrationSnapshot(this.#db, namespace, snapshots);
 					};
 		this.#busy = true;
 		this.#revision++;
@@ -439,7 +439,7 @@ export class HubStore {
 					upgrade.changed = true;
 				// A file commits with its ledger row or not at all, so this copy repeats the unchanged
 				// database. Kept, every retry of a failing upgrade would add another.
-				if (!this.#upgrade && upgrade.remove) this.#endUpgrade(upgrade, through);
+				if (!this.#upgrade && upgrade.remove) await this.#endUpgrade(upgrade, through);
 			} finally {
 				this.#busy = false;
 			}
