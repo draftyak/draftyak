@@ -126,7 +126,8 @@ impl SlackTokens {
         match failure.code {
             "STALE" => self.wait(
                 "The hub didn't take these tokens. It is still checking earlier ones, or this \
-                 connection went on without them. DraftYak's Slack setup shows which.",
+                 connection went on or ended without them. DraftYak's Slack setup shows which. If \
+                 it ended, start again there.",
             ),
             _ if failure.may_have_applied => self.wait(
                 "It isn't known whether the hub got these tokens. DraftYak's Slack setup shows \
