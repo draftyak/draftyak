@@ -5,7 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { context as stepContext } from "../lib/context.ts";
-import { type Clause, clauses, selfSkipping } from "../lib/m2-clauses.ts";
+import { type Clause, clauses, type Proof, selfSkipping } from "../lib/m2-clauses.ts";
 import {
 	loadSteps,
 	type Step,
@@ -16,7 +16,14 @@ import {
 import type { RunOptions } from "../lib/spawn.ts";
 import type { Suite } from "../lib/suite-report.ts";
 import { m2Profile } from "../profiles/m2.ts";
-import { elsewhere, gateStep, mapProblems, roadmapClauses, unitSuites } from "../steps/m2.ts";
+import {
+	elsewhere,
+	gateStep,
+	mapProblems,
+	roadmapClauses,
+	testsOf,
+	unitSuites,
+} from "../steps/m2.ts";
 
 const here = path.resolve(import.meta.dirname, "..");
 const repo = path.resolve(here, "..", "..");
@@ -111,35 +118,61 @@ describe("verify:m2", () => {
 describe("the map of M2's clauses", () => {
 	const markdown = readFileSync(path.join(repo, roadmap), "utf8");
 	const rows = roadmapClauses(markdown);
-	const named = clauses.flatMap((clause) => ("tests" in clause ? clause.tests : []));
+	const named = clauses.flatMap(testsOf);
 	const ids = (state: Clause["state"]): string[] =>
 		clauses.filter((clause) => clause.state === state).map(({ id }) => id);
 
-	// The literals of a test file and of the shared cases that it registers.
-	const literals = new Map<string, readonly { text: string; fails: boolean }[]>();
-	function literalsIn(file: string): readonly { text: string; fails: boolean }[] {
-		const known = literals.get(file);
-		if (known) return known;
-		const source = readFileSync(path.join(repo, file), "utf8");
-		const cases = [...source.matchAll(/from "\.\/([^"]+\.cases\.ts)"/g)];
-		const own = [...source.matchAll(/"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)];
-		const found = [
-			...own.map(({ 1: quoted, 2: template, index }) => ({
-				text: quoted === undefined ? (template ?? "") : quoted.replace(/\\(["'\\])/g, "$1"),
-				fails: /\.fails\(\s*$/.test(source.slice(Math.max(0, index - 40), index)),
-			})),
-			...cases.flatMap(([, name]) => literalsIn(`${path.posix.dirname(file)}/${name}`)),
-		];
-		literals.set(file, found);
-		return found;
+	// A test file, together with the shared cases that it registers.
+	const sources = new Map<string, string>();
+	function sourceOf(file: string): string {
+		const known = sources.get(file);
+		if (known !== undefined) return known;
+		const own = readFileSync(path.join(repo, file), "utf8");
+		const cases = [...own.matchAll(/from "\.\/([^"]+\.cases\.ts)"/g)];
+		const all = cases.map(([, name]) => sourceOf(`${path.posix.dirname(file)}/${name}`));
+		const source = [own, ...all].join("\n");
+		sources.set(file, source);
+		return source;
 	}
-
-	// Whether a title with parameters (%s, $name or a template's) can give this one.
-	function gives(text: string, title: string): boolean {
-		const fixed = text.split(/%[a-z]|\$\{[^}]*\}|\$\w+(?:\.\w+)*/);
-		if (fixed.length === 1 || fixed.join("").length < 10) return false;
-		const parts = fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-		return new RegExp(`^${parts.join(".+")}$`).test(title);
+	// Its string literals, and those among them that can be a title with parameters (%s, $name or a
+	// template's). If little of such a title is fixed, the file has to have the values, too.
+	interface Titles {
+		readonly literals: ReadonlySet<string>;
+		readonly patterns: readonly { readonly pattern: RegExp; readonly vague: boolean }[];
+	}
+	const titles = new Map<string, Titles>();
+	function titlesIn(file: string): Titles {
+		const known = titles.get(file);
+		if (known !== undefined) return known;
+		const literals = new Set<string>();
+		for (const [, quoted, template = ""] of sourceOf(file).matchAll(
+			/"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g,
+		)) {
+			literals.add(quoted === undefined ? template : quoted.replace(/\\(["'\\])/g, "$1"));
+		}
+		const patterns = [...literals]
+			.map((text) => text.split(/%[a-z]|\$\{[^}]*\}|\$\w+(?:\.\w+)*/))
+			.filter((fixed) => fixed.length > 1)
+			.map((fixed) => {
+				const parts = fixed.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+				return {
+					pattern: new RegExp(`^${parts.join("(.+)")}$`),
+					vague: fixed.join("").length < 10,
+				};
+			});
+		const all = { literals, patterns };
+		titles.set(file, all);
+		return all;
+	}
+	function hasTitle({ file, title }: Proof): boolean {
+		const { literals, patterns } = titlesIn(file);
+		return (
+			literals.has(title) ||
+			patterns.some(({ pattern, vague }) => {
+				const [, ...values] = pattern.exec(title) ?? [];
+				return values.length > 0 && (!vague || values.every((value) => literals.has(value)));
+			})
+		);
 	}
 
 	it("is compared with all four tables of clauses in the roadmap", () => {
@@ -170,38 +203,118 @@ describe("the map of M2's clauses", () => {
 		]);
 	});
 
-	// The gate itself looks for the titles in its run; this finds a renamed one without a run. Vitest
-	// reports a test that is expected to fail as passed, so none of the proofs may be one.
+	// The gate itself looks for the titles in its run; this finds a renamed one without a run.
 	it("names titles that its test files still have, in files that a suite runs", () => {
-		const gone = named.filter(({ file, title }) => {
-			const all = literalsIn(file);
-			const same = all.filter(({ text }) => text === title);
-			const found = same.length > 0 ? same : all.filter(({ text }) => gives(text, title));
-			return found.length === 0 || found.some(({ fails }) => fails);
-		});
-		expect(gone).toEqual([]);
+		expect(named.filter((proof) => !hasTitle(proof))).toEqual([]);
 		const packaged = ({ folder }: Suite, file: string): boolean => file.startsWith(`${folder}/`);
 		expect(named.filter(({ file }) => !unitSuites.some((suite) => packaged(suite, file)))).toEqual(
 			[],
 		);
 	});
 
+	// Vitest reports a test that has to fail, or that passed only when it was tried again, as passed.
+	it("names no file with a test that has to fail or is tried again", () => {
+		const settings = unitSuites.flatMap(({ folder }) =>
+			["package.json", "vitest.config.ts"].map((file) => `${folder}/${file}`),
+		);
+		const files = new Set(["vitest.shared.ts", ...settings, ...named.map(({ file }) => file)]);
+		const loose = /\.fails\b|\bfails: true\b|\bretry:|--retry\b/;
+		expect([...files].filter((file) => loose.test(sourceOf(file)))).toEqual([]);
+	});
+
 	it("lists tests that skip themselves only while they are there", () => {
 		const gone = selfSkipping.filter(
-			({ file, title }) => !literalsIn(file).some(({ text }) => title.test(text)),
+			({ file, title }) => ![...titlesIn(file).literals].some((text) => title.test(text)),
 		);
 		expect(gone).toEqual([]);
+	});
+
+	// The roadmap asks for both. While they are one version, one run shows both.
+	it("runs the plugins on their minimum Node and on the bundled one", () => {
+		const minimum = /PLUGIN_NODE_MINIMUM_VERSION = "([\d.]+)"/;
+		expect(minimum.exec(sourceOf("packages/protocol/src/plugin-argv.ts"))?.[1]).toBe(
+			sourceOf(".node-version").trim(),
+		);
 	});
 
 	it("names an item of its own row, and what is missing, for each clause that waits", () => {
 		const words = (text = ""): string[] => text.split(/[^\w.]+/);
 		const wrong = clauses.filter((clause) => {
 			if (clause.state !== "waiting") return false;
-			const owners = words(rows.find(({ id }) => id === clause.id)?.text.split("|")[2]);
+			const owners = words(rows.find(({ id }) => id === clause.id)?.cells[1]);
 			const items = words(clause.item);
 			return clause.gap === "" || !items.every((item) => owners.includes(item));
 		});
 		expect(wrong.map(({ id }) => id)).toEqual([]);
+	});
+});
+
+describe("the rows of the roadmap", () => {
+	const page = (...lines: readonly string[]): string =>
+		["## Composed acceptance and coverage", "", ...lines, "", "## Later"].join("\n");
+
+	it.each<[string, readonly string[]]>([
+		["an indented row", ["| Clause | Items |", "|---|---|", "| A | M2.1 |", "  | B | M2.2 |"]],
+		[
+			"a row without its first bar",
+			["| Clause | Items |", "|---|---|", "| A | M2.1 |", "B | M2.2 |"],
+		],
+		["a line without a bar in a table", ["| Clause | Items |", "|---|---|", "| A | M2.1 |", "B"]],
+		[
+			"a row after an empty line",
+			["| Clause | Items |", "|---|---|", "| A | M2.1 |", "", "| B | M2.2 |"],
+		],
+		["a table without outer bars", ["Clause | Items", ":-- | :-:", "A | M2.1", "B | M2.2"]],
+	])("include %s", (_what, lines) => {
+		const rows = roadmapClauses(page("Prose | with a bar.", "", ...lines, "", "More prose."));
+		expect(rows.map(({ id }) => id)).toEqual(["A", "B"]);
+	});
+
+	function problem(head: string, row: string, parts: readonly string[]): string | undefined {
+		const id = row.split("|")[1]?.trim() ?? "";
+		const tests = [{ file: "a.test.ts", title: "a" }];
+		const clause: Clause = {
+			id,
+			state: "proven",
+			parts: parts.map((part) => ({ part, tests: part === "bare" ? [] : tests })),
+		};
+		const table = page(`| ${head} | Items | Evidence |`, "|---|---|---|", row);
+		return mapProblems(table, [clause]).get(id);
+	}
+
+	const keys = "| Safe keys/names, one lock and no gap; phones postponed | M2.1 | both suites |";
+	it.each<[readonly string[], string | undefined]>([
+		[["Safe keys", "names", "one lock", "no gap"], undefined],
+		[["Safe keys/names, one lock", "no gap"], undefined],
+		[["Safe", "keys", "names", "one lock"], "no gap"],
+		[["Safe keys", "one lock", "no gap"], "names, one lock and no gap"],
+		[["Safe key"], "s/names, one lock and no gap"],
+		[["both suites"], "Safe keys/names, one lock and no gap"],
+		[[], "Safe keys/names, one lock and no gap"],
+	])("ask for every word of a clause's name: %j", (parts, left) => {
+		const text = left && `its parts leave out "${left}"`;
+		expect(problem("Clause", keys, parts)).toBe(text);
+	});
+
+	it("ask for a test of each part", () => {
+		expect(problem("Clause", "| Safe bare | M2.1 | |", ["Safe", "bare"])).toBe(
+			'no test shows "bare"',
+		);
+	});
+
+	const theft =
+		"| Theft | M2.2–M2.4, M2.26 use locks | Keys plus names; no postponed wipe; the phone is postponed with M8; mail is M3; retained M3/M4 routes |";
+	it.each<[readonly string[], string | undefined]>([
+		[["use locks", "Keys", "names", "no postponed wipe"], undefined],
+		[["use locks", "Keys", "names"], "no postponed wipe"],
+		[["Theft"], "use locks; Keys plus names; no postponed wipe"],
+	])("ask for the rest of a threat's row: %j", (parts, left) => {
+		const text = left && `its parts leave out "${left}"`;
+		expect(problem("Threat row", theft, parts)).toBe(text);
+	});
+
+	it("ask for a test even if a threat's row says nothing", () => {
+		expect(problem("Threat row", "| Theft | M2.2, M2c | |", [])).toBe("the map names no test");
 	});
 });
 
@@ -220,6 +333,13 @@ describe("elsewhere", () => {
 		["symlink-privilege", "win32", undefined],
 	])("sends a test that requires %s, on %s, to %s", (name, platform, system) => {
 		expect(elsewhere({ ...test, requires: [name] }, platform)).toBe(system);
+	});
+
+	it("sends a test to the systems that all its tags name, and to none if there is none", () => {
+		const on = (...requires: readonly string[]) =>
+			["win32", "linux", "darwin"].map((name) => elsewhere({ ...test, requires }, name));
+		expect(on("posix", "linux", "symlink-privilege")).toEqual(["Linux", undefined, "Linux"]);
+		expect(on("windows", "linux")).toEqual([undefined, undefined, undefined]);
 	});
 
 	it("knows the unit tests that skip themselves without a tag, by file and title", () => {
@@ -266,14 +386,19 @@ describe("the m2 step", () => {
 	const date: Clause = {
 		id: "The date",
 		state: "proven",
-		tests: [{ file: dates, title: "keeps the date" }],
+		parts: [{ part: "The date", tests: [{ file: dates, title: "keeps the date" }] }],
 	};
 	const clock: Clause = {
 		id: "The clock",
 		state: "proven",
-		tests: [
-			{ file: dates, title: "starts late" },
-			{ file: timers, title: "waits" },
+		parts: [
+			{
+				part: "The clock",
+				tests: [
+					{ file: dates, title: "starts late" },
+					{ file: timers, title: "waits" },
+				],
+			},
 		],
 	};
 	const tools: Clause = {
@@ -281,7 +406,7 @@ describe("the m2 step", () => {
 		state: "postponed",
 		place: "M2.20 Tool host (postponed for pilot)",
 	};
-	const search: Clause = { id: "Search", state: "outside", place: "M3.3" };
+	const search: Clause = { id: "Search", state: "outside", place: "with the content" };
 	const small: readonly Clause[] = [date, clock, tools, search];
 
 	const markdown = `# M2 backlog
@@ -395,16 +520,16 @@ describe("the m2 step", () => {
 		expect(existsSync(path.join(root, "packages/fakes/.cache/verify-m2.json"))).toBe(false);
 		expect(printed(output, "fakes")).toEqual(["passed", "packages/fakes: 2 tests"]);
 		expect(printed(output, "clock/timers")).toEqual(["passed", `${timers}: 1 test`]);
-		expect(printed(output, "The date")).toEqual(["proven", `${dates} "keeps the date"`]);
+		expect(printed(output, "The date")).toEqual(["proven", `The date: ${dates} "keeps the date"`]);
 		expect(printed(output, "The clock")).toEqual([
 			"proven",
-			`${dates} "starts late"; ${timers} "waits"`,
+			`The clock: ${dates} "starts late", ${timers} "waits"`,
 		]);
 		expect(printed(output, tools.id)).toEqual([
 			"postponed",
 			`${roadmap}: "M2.20 Tool host (postponed for pilot)"`,
 		]);
-		expect(printed(output, "Search")).toEqual(["outside", `${roadmap}: "M3.3"`]);
+		expect(printed(output, "Search")).toEqual(["outside", `${roadmap}: "with the content"`]);
 		expect(output).toContain(
 			"verify:m2: 2 proven, 0 open, 0 failed, 0 waiting, 1 postponed, 1 outside",
 		);
@@ -460,6 +585,16 @@ describe("the m2 step", () => {
 			"failed: fakes, The date",
 			"fakes",
 			"packages/fakes: 1 of 2 tests failed or were skipped",
+		],
+		[
+			"a proof whose tags name two systems",
+			fakes([
+				{ ...kept, status: "skipped", tags: ["requires:windows", "requires:linux"] },
+				started,
+			]),
+			"failed: fakes, The date",
+			"The date",
+			`${dates}: "keeps the date" is skipped`,
 		],
 		[
 			"a failed proof",
@@ -551,10 +686,17 @@ describe("the m2 step", () => {
 		],
 		[
 			"a proven clause without a test",
-			{ map: [{ ...date, tests: [] }, clock, tools, search] },
+			{ map: [{ ...date, parts: [{ part: "The date", tests: [] }] }, clock, tools, search] },
 			"failed: The date",
 			"The date",
-			"the map names no test",
+			'no test shows "The date"',
+		],
+		[
+			"a proven clause whose parts leave out some of its words",
+			{ map: [{ ...date, parts: [] }, clock, tools, search] },
+			"failed: The date",
+			"The date",
+			'its parts leave out "The date"',
 		],
 		[
 			"a clause that the roadmap doesn't have",
@@ -611,10 +753,17 @@ describe("the m2 step", () => {
 		],
 		[
 			"a place outside the milestone that is about another row",
-			{ map: [date, clock, tools, { ...search, place: "M2.7" }] },
+			{ map: [date, clock, tools, { ...search, place: "fakes and hub" }] },
 			"failed: Search",
 			"Search",
 			"its place is in another row",
+		],
+		[
+			"a place outside the milestone that is only an item",
+			{ map: [date, clock, tools, { ...search, place: "M3.3" }] },
+			"failed: Search",
+			"Search",
+			"its place names an item and gives no reason",
 		],
 	])("fails on %s", async (_what, setting, reason, id, detail) => {
 		const { result, output } = await runGate(setting.map ?? small, workspace(setting).ctx);
