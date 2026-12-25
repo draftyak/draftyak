@@ -404,6 +404,7 @@ it("reports SQLite's own full-disk rollback without committing an earlier migrat
 		);
 		await expect(migrate(db, "full", dir)).rejects.toMatchObject({
 			message: expect.stringContaining("SQLite rolled back"),
+			cause: { cause: { code: "SQLITE_FULL" } },
 			results: [
 				{ migrationName: "0002_labels", direction: "Up", status: "NotExecuted" },
 				{ migrationName: "0003_big", direction: "Up", status: "Error" },
@@ -413,6 +414,34 @@ it("reports SQLite's own full-disk rollback without committing an earlier migrat
 			db.prepare("SELECT name FROM sqlite_schema WHERE name IN('labels','big')").all(),
 		).toEqual([]);
 		expect(db.inTransaction).toBe(false);
+	} finally {
+		db.close();
+	}
+});
+
+it("reports a commit that finds the disk full, not the rollback that SQLite did itself", async () => {
+	const dir = path.join(f.dir, "sql");
+	const db = openEncrypted(
+		{ filename: path.join(f.dir, "commit.db"), nativeBinding, create: true },
+		f.key,
+	);
+	try {
+		writeFileSync(path.join(dir, "0001_words.sql"), "CREATE VIRTUAL TABLE words USING fts5(word);");
+		await migrate(db, "words", dir);
+		// FTS5 writes the words of a transaction only when it commits.
+		writeFileSync(
+			path.join(dir, "0002_fill.sql"),
+			"INSERT INTO words WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<4000) SELECT 'word' || i FROM n;",
+		);
+		const full = (): void => {
+			db.pragma(`max_page_count=${db.pragma("page_count", { simple: true })}`);
+		};
+		await expect(migrate(db, "words", dir, undefined, full)).rejects.toMatchObject({
+			message: "words: database or disk is full",
+			cause: { code: "SQLITE_FULL" },
+		});
+		expect(db.inTransaction).toBe(false);
+		expect(db.prepare("SELECT name FROM _migrations_words").pluck().all()).toEqual(["0001_words"]);
 	} finally {
 		db.close();
 	}
