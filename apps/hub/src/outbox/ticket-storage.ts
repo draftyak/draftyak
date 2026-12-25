@@ -25,6 +25,7 @@ import {
 	MAX_SLACK_RECEIPT_BLOB_BYTES,
 	type NativeSlackSendReceiptData,
 } from "./slack-receipt.ts";
+import { requestedSlackChannel } from "./slack-send-data.ts";
 
 export const MAX_SEND_BODY_BYTES = 33_554_432;
 export type SendAttemptState =
@@ -568,7 +569,46 @@ export class SendTicketStorage {
 	): StoredAttempt {
 		return this.#completeSend(tx, prior, "slack-token", input);
 	}
-	/** Record one native provider observation in the same authenticated current-attempt write. */
+	/**
+	 * A proof can come long after an attempt ended UNKNOWN, so a clock that was set back since then
+	 * doesn't keep it out. The attempt keeps the later time.
+	 */
+	#changedAt(prior: StoredAttempt): number {
+		const now = restoreApply(restoreOriginal.now, this, []);
+		if (prior.state === "UNKNOWN") return Math.max(now, prior.updated_at);
+		if (now < prior.updated_at) throw unavailable();
+		return now;
+	}
+	/**
+	 * An answer belongs to its request, but a later look can find any message. One that isn't in the
+	 * approved channel, or that has proved another send already, doesn't prove this one.
+	 */
+	#assertOwnMessage(
+		tx: SqlReader,
+		prior: StoredAttempt,
+		accountId: string,
+		receipt: StoredReceipt,
+	): void {
+		if (
+			receipt.kind === "slack-token" &&
+			requestedSlackChannel(prior.body) !== receipt.data.channelId
+		)
+			throw unavailable();
+		const taken =
+			receipt.kind === "slack-token"
+				? tx.get("SELECT 1 FROM main.native_slack_send_receipts WHERE receipt=? LIMIT 1", [
+						Buffer.from(canonicalize(receipt.data)),
+					])
+				: tx.get(
+						"SELECT 1 FROM main.native_gmail_send_receipts r JOIN main.native_send_attempts a ON a.id=r.attempt_id WHERE json_extract(CAST(r.receipt AS TEXT),'$.message.providerId')=? AND json_extract(a.payload,'$.accountId')=? LIMIT 1",
+						[receipt.data.message.providerId, accountId],
+					);
+		if (taken) throw unavailable();
+	}
+	/**
+	 * Record one native provider observation in the same authenticated current-attempt write. A later
+	 * look at the provider's own records can prove an attempt that ended UNKNOWN, with the same receipt.
+	 */
 	#completeSend(
 		tx: SqlTransaction,
 		prior: StoredAttempt,
@@ -578,12 +618,15 @@ export class SendTicketStorage {
 		this.#restoreTransaction(tx);
 		this.#restoreValid(tx, prior);
 		const payload = restoreApply(restoreOriginal.payload, this, [prior]);
-		if (prior.state !== "SENDING" || payload.credentialKind !== kind) throw unavailable();
+		if ((prior.state !== "SENDING" && prior.state !== "UNKNOWN") || payload.credentialKind !== kind)
+			throw unavailable();
 		const { table, maximum } = receiptRows[kind];
-		const receipt = Buffer.from(canonicalize(captureReceipt(kind, input).data));
+		const captured = captureReceipt(kind, input);
+		if (prior.state === "UNKNOWN") this.#assertOwnMessage(tx, prior, payload.accountId, captured);
+		const receipt = Buffer.from(canonicalize(captured.data));
 		try {
-			const updatedAt = restoreApply(restoreOriginal.now, this, []);
-			if (updatedAt < prior.updated_at || receipt.byteLength > maximum) throw unavailable();
+			const updatedAt = this.#changedAt(prior);
+			if (receipt.byteLength > maximum) throw unavailable();
 			if (
 				tx.run(`INSERT INTO main.${table}(attempt_id,receipt) VALUES(?,?)`, [prior.id, receipt])
 					.changes !== 1
@@ -715,14 +758,15 @@ export class SendTicketStorage {
 	transition(tx: SqlTransaction, row: StoredAttempt, state: SendAttemptState): StoredAttempt {
 		assertStoreTransaction(this.#store, tx);
 		this.#valid(tx, row);
-		const updatedAt = this.now();
 		const allowed: Partial<Record<SendAttemptState, readonly SendAttemptState[]>> = {
 			ISSUED: ["REDEEMED", "NEEDS_REAPPROVAL", "EXPIRED"],
 			REDEEMED: ["SENDING", "NEEDS_REAPPROVAL"],
-			SENDING: ["SENT", "FAILED", "UNKNOWN"],
+			SENDING: ["SENT", "FAILED", "EXPIRED", "UNKNOWN"],
+			// The provider's own records don't show it, so the owner is asked again.
+			UNKNOWN: ["NEEDS_REAPPROVAL"],
 		};
-		if (updatedAt < row.updated_at || !allowed[row.state]?.includes(state)) throw unavailable();
-		return this.#save(tx, { ...row, state, updated_at: updatedAt }, false);
+		if (!allowed[row.state]?.includes(state)) throw unavailable();
+		return this.#save(tx, { ...row, state, updated_at: this.#changedAt(row) }, false);
 	}
 	#save(
 		tx: SqlTransaction,

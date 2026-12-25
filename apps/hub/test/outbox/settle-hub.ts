@@ -20,6 +20,7 @@ import {
 	OUTBOX_MIGRATIONS,
 } from "../../src/outbox/propose.ts";
 import { settleNativeOutboxSends } from "../../src/outbox/settle.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import { type SendTicketInsert, SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { APPROVAL_MIGRATIONS, SendApprovalVerifier } from "../../src/outbox/verifier.ts";
@@ -63,6 +64,8 @@ export interface ChildInput extends HubInput {
 	readonly stage: (typeof STAGES)[number];
 	readonly claim: SendClaimInput;
 	readonly credentialReference: string;
+	/** Ends this uncertain attempt instead of sending: with a receipt, or as one that wasn't found. */
+	readonly later?: { readonly attemptId: string; readonly receipt?: NativeSlackSendReceiptData };
 }
 
 /** Where every request goes. Slack's answer has to name it again. */

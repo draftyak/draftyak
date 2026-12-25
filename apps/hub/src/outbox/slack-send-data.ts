@@ -23,6 +23,11 @@ function json(bytes: Uint8Array): unknown {
 	}
 }
 
+/** The channel that an approved request posts to. */
+export function requestedSlackChannel(request: Uint8Array): unknown {
+	return data(json(request)).channel;
+}
+
 /** What an answer proves about the approved request it belongs to. It is DATA and starts nothing. */
 export function decodeSlackSendAnswer(
 	request: Uint8Array,
@@ -38,7 +43,7 @@ export function decodeSlackSendAnswer(
 	try {
 		return Object.freeze(
 			classifySlackSend({
-				channelId: data(json(request)).channel,
+				channelId: requestedSlackChannel(request),
 				now,
 				deliverBy,
 				retryAttempt: 0,

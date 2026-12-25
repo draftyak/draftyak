@@ -442,10 +442,10 @@ export class SendTicketLedger {
 	 * Called only by the native executor holding the IO handle, after its real observation. A sent
 	 * message needs its receipt, so SENT comes only from the provider's own completion.
 	 */
-	recordOutcome(dispatch: SendDispatch, outcome: "FAILED" | "UNKNOWN"): SendAttempt {
+	recordOutcome(dispatch: SendDispatch, outcome: "FAILED" | "EXPIRED" | "UNKNOWN"): SendAttempt {
 		const lease = this.#coordinator.dispatches.get(dispatch);
 		this.#coordinator.dispatches.delete(dispatch);
-		if (!lease || !["FAILED", "UNKNOWN"].includes(outcome)) throw unavailable();
+		if (!lease || !["FAILED", "EXPIRED", "UNKNOWN"].includes(outcome)) throw unavailable();
 		try {
 			return this.#store(lease, (tx) => {
 				const row = this.#storage.find(tx, "id", lease.id);
