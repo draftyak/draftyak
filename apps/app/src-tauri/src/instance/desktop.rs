@@ -36,8 +36,18 @@ pub(crate) fn listen<R: Runtime>(app: &AppHandle<R>, owner: &NativeProfileOwner)
     app.manage(Listener(Mutex::new(listener)));
 }
 
-/// From here on a further start waits for this app to quit and then takes the profile itself.
+/// From here on a further start waits for this app to quit and then takes the profile itself. It
+/// returns at once, because the hub's own end is still to come.
 pub(crate) fn stop_listening<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(listener) = app.try_state::<Listener>()
+        && let Some(listener) = &*listener.0.lock().unwrap_or_else(PoisonError::into_inner)
+    {
+        listener.stop();
+    }
+}
+
+/// Whoever takes the profile next listens at the same place, so this comes before letting go of it.
+fn close<R: Runtime>(app: &AppHandle<R>) {
     if let Some(listener) = app.try_state::<Listener>() {
         let listener = listener
             .0
@@ -79,7 +89,7 @@ pub(crate) fn on_event<R: Runtime>(app: &AppHandle<R>, event: &RunEvent) {
                 serve(app, LaunchRequest::Pair(link));
             }
         }
-        RunEvent::Exit => stop_listening(app),
+        RunEvent::Exit => close(app),
         _ => {}
     }
 }

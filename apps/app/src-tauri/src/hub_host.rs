@@ -137,6 +137,8 @@ struct Inner {
     starts: u64,
     run: Option<Run>,
     preparation: Option<JoinHandle<()>>,
+    /// Stops the last supervisor's hub, or shortens the stop that it is in.
+    hurry: Option<Box<dyn Fn(Duration) + Send>>,
     /// The phase that stands while a supervisor is being stopped, whatever that one still says.
     closing: Option<HubPhase>,
     events: Option<Weak<dyn HubEvents>>,
@@ -423,6 +425,10 @@ impl HubLink for HubHost {
         {
             let mut inner = self.0.inner();
             inner.ended = true;
+            // A restart gives the hub more time than the app may have now.
+            if let Some(hurry) = &inner.hurry {
+                hurry(drain);
+            }
             self.0.order(Order::End { drain, gone })?;
         }
         match answer.recv() {
@@ -524,7 +530,10 @@ impl Shared {
             .map_err(|_| "SIDECAR_START_FAILED")
         });
         match started {
-            Ok(supervisor) => Some(supervisor),
+            Ok(supervisor) => {
+                self.inner().hurry = Some(Box::new(supervisor.hurry()));
+                Some(supervisor)
+            }
             Err(code) => {
                 self.show(&self.inner(), HubPhase::Failed(code.into()));
                 self.tell(None);
