@@ -73,6 +73,8 @@ const PRODUCT_API_STATES: States = {
 	requestDraftSend: "served",
 	pageOutboxItems: "served",
 	getOutboxItem: "served",
+	withdrawProvider: "served",
+	stopAutoDraft: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>

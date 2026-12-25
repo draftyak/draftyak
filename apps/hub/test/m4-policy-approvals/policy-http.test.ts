@@ -1,0 +1,277 @@
+import {
+	type Challenge,
+	DEVICE_API_ROUTES,
+	type OperationReview,
+} from "@draftyak/protocol/device-api";
+import { canonicalize } from "@draftyak/protocol/jcs";
+import { afterEach, expect, it, vi } from "vitest";
+import type { NativeApprovalsHandle } from "../../src/identity/native-account-approvals.ts";
+import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { ProviderInstances } from "../../src/policy/instances.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { SessionFixture } from "../lifecycle/session-helpers.ts";
+import { closeRunning, runHub } from "../m4-device-routes/running.ts";
+import { answer, http, prepareStandings, reply } from "../m4-device-routes/standings.ts";
+import type { FakeDeviceIdentity } from "../support/fake-device/client.ts";
+import type { PolicyFixture } from "./policy-fixture.ts";
+
+requireLoopbackNetworkGuard();
+vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../src/policy/classification.ts")>();
+	const { withStandInNames } = await import("./names.ts");
+	return {
+		...actual,
+		classifyEndpoint: (...input: Parameters<typeof actual.classifyEndpoint>) =>
+			withStandInNames(() => actual.classifyEndpoint(...input)),
+	};
+});
+const HubSessions = await import("../../src/lifecycle/session.ts");
+const { createNativeApprovalsHandle } = await import(
+	"../../src/identity/native-account-approvals.ts"
+);
+const { nativePairingSas } = await import("../../src/identity/pairing-windows.ts");
+const { systemClock } = await import("../../src/kernel/clock.ts");
+const { newId } = await import("../../src/kernel/ids.ts");
+const { sessionFixture } = await import("../lifecycle/session-helpers.ts");
+const { envelope, misSigned } = await import("../m4-pending-admin/fixture.ts");
+const { native } = await import("../m4-pending-admin/service-fixture.ts");
+const { ENDPOINTS, PROVIDER_NAME, policyFixture, standInProviders } = await import(
+	"./policy-fixture.ts"
+);
+
+const LOOSEN = "policy.routing-loosen";
+const AUTO = "policy.auto-draft-enable";
+type Hub = Awaited<ReturnType<typeof runHub>>;
+const closing: Array<() => Promise<void>> = [];
+afterEach(async () => {
+	await closeRunning();
+	for (const close of closing.splice(0)) await close();
+	vi.restoreAllMocks();
+});
+
+/** The product's own listener; only the store of provider instances is a stand-in. */
+function serve(files: SessionFixture, providerInstances: ProviderInstances): Promise<Hub> {
+	const handles = new WeakMap<object, NativeApprovalsHandle>();
+	const handleOf = (raw: unknown): NativeApprovalsHandle => {
+		const session = raw as HubSession;
+		const pairConfirmSas = nativePairingSas(session);
+		const handle =
+			handles.get(session) ??
+			createNativeApprovalsHandle(session, files.key(), systemClock, {
+				pairConfirmSas,
+				providerInstances,
+			});
+		handles.set(session, handle);
+		return handle;
+	};
+	vi.spyOn(HubSessions, "startNativeApprovals").mockImplementation(handleOf);
+	vi.spyOn(HubSessions, "nativeApprovals").mockImplementation(handleOf);
+	return runHub(files);
+}
+async function start() {
+	const p: PolicyFixture = await policyFixture();
+	closing.push(() => p.f.files.remove());
+	const accounts = { email: p.f.createAccount(), chat: p.chatAccount() };
+	await p.retire();
+	return { p, accounts, owner: p.f.device, hub: await serve(p.f.files, p.providers.instances) };
+}
+function bytesFor({ port }: Hub, route: string, body?: unknown, id = ""): string {
+	const found = DEVICE_API_ROUTES.find((row) => row.id === route);
+	if (!found) throw new Error("DYTEST route missing");
+	const text = body === undefined ? "" : canonicalize(body);
+	return http(port, found.method, found.path.replace("<id>", id), [], text);
+}
+type Asked = [route: string, body?: unknown, id?: string];
+/** One request on a connection of its own. */
+async function ask<T>(hub: Hub, device: FakeDeviceIdentity, ...asked: Asked): Promise<T> {
+	const { status, body } = await reply(hub.port, device, bytesFor(hub, ...asked));
+	expect([status, body]).toEqual(["200", expect.any(String)]);
+	return JSON.parse(Buffer.from(body, "latin1").toString("utf8")) as T;
+}
+const statusOf = (hub: Hub, device: FakeDeviceIdentity, ...asked: Asked): Promise<string> =>
+	answer(hub.port, device, bytesFor(hub, ...asked));
+async function challenged(hub: Hub, owner: FakeDeviceIdentity, kind: string, ids: string[]) {
+	const { id } = await ask<{ id: string }>(hub, owner, "new-operation", { kind, ids });
+	const review = await ask<OperationReview>(hub, owner, "operation-review", undefined, id);
+	const challenge = await ask<Challenge>(hub, owner, "challenge", { kind: "admin.v1", id });
+	return { id, review, challenge };
+}
+async function approve(hub: Hub, owner: FakeDeviceIdentity, kind: string, ids: string[]) {
+	const { id, review, challenge } = await challenged(hub, owner, kind, ids);
+	const signed = envelope(challenge, owner);
+	expect(await ask(hub, owner, "admin", signed)).toEqual({ kind: "admin.v1", id });
+	return review;
+}
+const withdrawPath = (account: string, instance: string): string =>
+	`/api/v1/policy/providers/${account}/${instance}/withdraw`;
+const stopPath = (account: string): string => `/api/v1/policy/auto-draft/${account}/stop`;
+async function takeBack({ port }: Hub, owner: FakeDeviceIdentity, path: string): Promise<unknown> {
+	const { status, body } = await reply(port, owner, http(port, "POST", path));
+	expect(status).toBe("200");
+	return JSON.parse(body);
+}
+const rows = ({ session }: Hub, table: string): number =>
+	session.store.read((db) => db.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`))?.n ??
+	-1;
+const actions = ({ session }: Hub): string[] =>
+	session.store
+		.read((db) =>
+			db.all<{ action: string }>(
+				"SELECT action FROM main.audit_events WHERE action LIKE 'provider_consent.%' OR action LIKE 'auto_draft.%' ORDER BY seq",
+			),
+		)
+		.map(({ action }) => action);
+
+it("allows a provider and its drafting with the PIN, and takes both back at once", async () => {
+	const { p, accounts, owner, hub } = await start();
+	const instance = p.providers.put();
+	for (const [channel, account] of Object.entries(accounts)) {
+		const shown = { account, channel, instance, providerName: PROVIDER_NAME };
+		expect(await approve(hub, owner, LOOSEN, [account, instance])).toMatchObject({
+			kind: LOOSEN,
+			subject: { ...shown, endpoint: ENDPOINTS.own, destination: "cloud-no-train" },
+		});
+		expect(await approve(hub, owner, AUTO, [account, instance])).toMatchObject({
+			kind: AUTO,
+			subject: { ...shown, endpoint: ENDPOINTS.own, destination: "cloud-no-train" },
+		});
+	}
+	const { email, chat } = accounts;
+	expect(await takeBack(hub, owner, stopPath(email))).toEqual({
+		consentWithdrawn: false,
+		autoDraftStopped: true,
+	});
+	expect([rows(hub, "native_auto_drafts"), rows(hub, "native_provider_consents")]).toEqual([1, 2]);
+	expect(await takeBack(hub, owner, withdrawPath(chat, instance))).toEqual({
+		consentWithdrawn: true,
+		autoDraftStopped: true,
+	});
+	expect(await takeBack(hub, owner, withdrawPath(email, instance))).toEqual({
+		consentWithdrawn: true,
+		autoDraftStopped: false,
+	});
+	// Nothing is left, so taking it back again changes nothing.
+	for (const path of [stopPath(chat), withdrawPath(chat, instance)])
+		expect(await takeBack(hub, owner, path)).toEqual({
+			consentWithdrawn: false,
+			autoDraftStopped: false,
+		});
+	const allowed = ["provider_consent.set", "auto_draft.enable"];
+	expect(actions(hub)).toEqual([
+		...allowed,
+		...allowed,
+		"auto_draft.disable",
+		"provider_consent.revoke",
+		"auto_draft.disable",
+		"provider_consent.revoke",
+	]);
+});
+
+it("answers each refusal with its fixed code, and says nothing about the account or provider", async () => {
+	const printed: string[] = [];
+	for (const stream of [process.stdout, process.stderr])
+		vi.spyOn(stream, "write").mockImplementation((chunk) => {
+			printed.push(String(chunk));
+			return true;
+		});
+	for (const method of ["log", "info", "warn", "error", "debug"] as const)
+		vi.spyOn(console, method).mockImplementation((...parts) => {
+			printed.push(parts.map(String).join(" "));
+		});
+	const { p, accounts, owner, hub } = await start();
+	const { email } = accounts;
+	const provider = p.providers.put();
+	const open = (kind: string, ids: string[]) =>
+		statusOf(hub, owner, "new-operation", { kind, ids });
+
+	expect(await open(LOOSEN, [email])).toBe("400 INVALID_REQUEST");
+	expect(await open(LOOSEN, [email, email])).toBe("400 INVALID_REQUEST");
+	expect(await open("policy.routing-tighten", [email, provider])).toBe("400 INVALID_REQUEST");
+	expect(await open(LOOSEN, [email, newId()])).toBe("404 NOT_FOUND");
+	expect(await open(LOOSEN, [provider, email])).toBe("404 NOT_FOUND");
+	const local = p.providers.put({ endpoint: ENDPOINTS.local });
+	expect(await open(LOOSEN, [email, local])).toBe("409 STALE");
+	expect(await open(AUTO, [email, provider])).toBe("409 STALE");
+	const hidden = p.providers.put({ name: "DYTEST\u202ehidden" });
+	expect(await open(LOOSEN, [email, hidden])).toBe("503 UNAVAILABLE");
+
+	const first = await challenged(hub, owner, LOOSEN, [email, provider]);
+	const signed = envelope(first.challenge, owner, "000000");
+	expect(await statusOf(hub, owner, "admin", signed)).toBe("403 PIN_INVALID");
+	const second = await challenged(hub, owner, LOOSEN, [email, provider]);
+	expect(await statusOf(hub, owner, "admin", misSigned(envelope(second.challenge, owner)))).toBe(
+		"403 SIGNATURE_INVALID",
+	);
+	const third = await challenged(hub, owner, LOOSEN, [email, provider]);
+	p.providers.change(provider, { name: "DYTEST renamed" });
+	expect(await statusOf(hub, owner, "admin", envelope(third.challenge, owner))).toBe("409 STALE");
+	expect(rows(hub, "native_provider_consents")).toBe(0);
+	await approve(hub, owner, LOOSEN, [email, provider]);
+	expect(await open(LOOSEN, [email, provider])).toBe("409 STALE");
+
+	// The routes that take something back have no body, no query and no other method.
+	const path = withdrawPath(email, provider);
+	const raw = (...parts: Parameters<typeof http> extends [number, ...infer Rest] ? Rest : never) =>
+		answer(hub.port, owner, http(hub.port, ...parts));
+	expect(await raw("GET", path)).toBe("400 INVALID_REQUEST");
+	expect(await raw("POST", `${path}?now=1`)).toBe("404 NOT_FOUND");
+	expect(await raw("POST", withdrawPath(email, "x".repeat(26)))).toBe("400 INVALID_REQUEST");
+	expect(await raw("POST", path, [], "{}")).toBe("400 INVALID_REQUEST");
+	expect(rows(hub, "native_provider_consents")).toBe(1);
+	expect(await raw("POST", path, ["Content-Length: 0"])).toBe("200");
+
+	const audit = hub.session.store.read((db) =>
+		db.all("SELECT action,actor_kind,actor_id,refs FROM main.audit_events"),
+	);
+	expect(audit.length).toBeGreaterThan(5);
+	for (const text of [printed.join("\n"), JSON.stringify(audit)])
+		for (const secret of [
+			"dytest-owner@",
+			new URL(ENDPOINTS.own).hostname,
+			"DYTEST renamed",
+			PROVIDER_NAME,
+			native.PIN,
+		])
+			expect(text).not.toContain(secret);
+});
+
+it("takes both only from a confirmed device that may administer the hub", async () => {
+	const files = sessionFixture("draftyak-policy-standings-");
+	closing.push(() => files.remove());
+	const { identities } = await prepareStandings(files);
+	const providers = standInProviders();
+	const ids = [newId(), providers.put()] as [string, string];
+	const network = vi.fn(providers.instances.network);
+	const hub = await serve(files, { ...providers.instances, network });
+	for (const [standing, identity] of Object.entries(identities)) {
+		const allowed = standing === "desktop";
+		for (const kind of [LOOSEN, AUTO])
+			expect(await statusOf(hub, identity, "new-operation", { kind, ids }), standing).toBe(
+				allowed ? "404 NOT_FOUND" : "403 FORBIDDEN",
+			);
+		for (const path of [withdrawPath(...ids), stopPath(ids[0])])
+			expect(await answer(hub.port, identity, http(hub.port, "POST", path)), standing).toBe(
+				allowed ? "200" : "403 FORBIDDEN",
+			);
+	}
+	// Only the desktop's requests ever caused a lookup.
+	expect(network).toHaveBeenCalledTimes(2);
+	expect(actions(hub)).toEqual([]);
+});
+
+it("refuses both kinds until a store of providers is connected", async () => {
+	const p = await policyFixture();
+	closing.push(() => p.f.files.remove());
+	const ids = [p.f.createAccount(), newId()];
+	await p.retire();
+	const hub = await runHub(p.f.files);
+	for (const kind of [LOOSEN, AUTO])
+		expect(await statusOf(hub, p.f.device, "new-operation", { kind, ids })).toBe(
+			"400 INVALID_REQUEST",
+		);
+	// Taking something back doesn't wait for that.
+	expect(await takeBack(hub, p.f.device, stopPath(ids[0] as string))).toEqual({
+		consentWithdrawn: false,
+		autoDraftStopped: false,
+	});
+});

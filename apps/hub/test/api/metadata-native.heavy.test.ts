@@ -207,6 +207,8 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"requestDraftSend",
 		"saveDraftRevision",
 		"startReplyDraft",
+		"stopAutoDraft",
+		"withdrawProvider",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({
 		code: "NOT_FOUND",

@@ -23,6 +23,11 @@ import {
 	type NativeMailApiRouteDescriptor,
 } from "./mail-routes.ts";
 import { createNativeOutboxApiRoutes } from "./outbox-routes.ts";
+import {
+	createNativePolicyApiRoutes,
+	NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	type NativePolicyApiRouteDescriptor,
+} from "./policy-routes.ts";
 import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
 import {
 	createNativeSchedulingApiRoutes,
@@ -81,7 +86,8 @@ export type NativeApiRouteDescriptor =
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor
-	| NativeDraftApiRouteDescriptor;
+	| NativeDraftApiRouteDescriptor
+	| NativePolicyApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -162,6 +168,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
 ]);
 
 /**
@@ -181,6 +188,7 @@ export function createNativeApiRouter(
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
 	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
+	const policy = createNativePolicyApiRoutes(session);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -201,6 +209,8 @@ export function createNativeApiRouter(
 			const draftResponse =
 				drafts.dispatch(peer, method, path, body) ?? outbox.dispatch(peer, method, path, body);
 			if (draftResponse !== undefined) return draftResponse;
+			const policyResponse = policy.dispatch(peer, method, path, body);
+			if (policyResponse !== undefined) return policyResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

@@ -2,6 +2,8 @@ import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS, type DraftApiParameter } from "
 import { isDraftApiPath } from "./draft-paths.ts";
 import { LIST_OPERATIONS, LIST_SCHEMA_IDS } from "./list-openapi.ts";
 import { listMaxBytes } from "./list-paths.ts";
+import { POLICY_OPERATIONS, POLICY_SCHEMA_IDS, type PolicyApiParameter } from "./policy-openapi.ts";
+import { POLICY_BASE } from "./policy-paths.ts";
 import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
 import { SCHEDULING_BASE } from "./scheduling-paths.ts";
 
@@ -34,7 +36,7 @@ export interface NativeApiOpenApiOperation {
 	"x-draftyak-native-only": true;
 	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name: "afterId" | "beforeId" | DraftApiParameter["name"];
+		name: "afterId" | "beforeId" | DraftApiParameter["name"] | PolicyApiParameter["name"];
 		in: "path" | "query";
 		required: boolean;
 		schema: Record<string, unknown>;
@@ -71,7 +73,7 @@ interface DescribedOperation {
 	readonly route: object;
 	readonly description: string;
 	readonly parameters: readonly Readonly<{
-		name: "afterId" | "beforeId" | DraftApiParameter["name"];
+		name: "afterId" | "beforeId" | DraftApiParameter["name"] | PolicyApiParameter["name"];
 		in: "path" | "query";
 		required: boolean;
 	}>[];
@@ -91,10 +93,14 @@ const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
 		entry.route.operationId,
 		entry,
 	]),
+	...POLICY_OPERATIONS,
 ]);
 const isDescribedPath = (path: unknown): boolean =>
 	typeof path === "string" &&
-	(path.startsWith(SCHEDULING_BASE) || listMaxBytes(path) !== undefined || isDraftApiPath(path));
+	(path.startsWith(SCHEDULING_BASE) ||
+		path.startsWith(POLICY_BASE) ||
+		listMaxBytes(path) !== undefined ||
+		isDraftApiPath(path));
 const ERRORS = {
 	INVALID_REQUEST: { status: 400, description: "Invalid request" },
 	FORBIDDEN: { status: 403, description: "Forbidden" },
@@ -433,6 +439,7 @@ export function buildNativeApiOpenApi(
 		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
 		...takeSchemas(additional, LIST_SCHEMA_IDS),
 		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS, true),
+		...takeSchemas(additional, POLICY_SCHEMA_IDS),
 	};
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
 	const routes = input.map((value) => descriptor(value, accounts !== undefined, described));
