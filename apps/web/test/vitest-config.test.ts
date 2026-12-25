@@ -2,7 +2,7 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { vitestConfig } from "../../../vitest.shared.ts";
+import { PLUGIN_MISSING, tierFiles, tierFromMode, vitestConfig } from "../../../vitest.shared.ts";
 import config from "../vitest.config.ts";
 
 const modes = ["test", "heavy", "live", "device"] as const;
@@ -11,8 +11,11 @@ const component = "src/features/ai-reliability/ReliabilityNotice";
 function modesRunning(file: string): readonly string[] {
 	return modes.filter((mode) => {
 		const { include = [], exclude = [] } = config({ command: "serve", mode }).test ?? {};
+		// The shared plugin puts the tier's glob in its placeholder's place once Vitest runs.
 		const matched = (patterns: readonly string[]): boolean =>
-			patterns.some((pattern) => path.posix.matchesGlob(file, pattern));
+			patterns
+				.map((pattern) => (pattern === PLUGIN_MISSING ? tierFiles[tierFromMode(mode)] : pattern))
+				.some((pattern) => path.posix.matchesGlob(file, pattern));
 		return matched(include) && !matched(exclude);
 	});
 }
