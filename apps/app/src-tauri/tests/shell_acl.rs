@@ -132,6 +132,9 @@ fn invoke(
 
 /// Everything the main window's page may ask.
 const COMMANDS: &[&str] = &[
+    "hub_events",
+    "hub_events_stop",
+    "hub_request",
     "review_open",
     "shell_open_setup",
     "shell_retry",
@@ -147,6 +150,7 @@ const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
 fn arguments() -> Value {
     json!({
         "mode": "hub", "channel": "__CHANNEL__:7", "kind": "send", "id": ITEM,
+        "operation": "status", "before": null, "body": null, "after": null,
         "serial": 1, "action": "go", "typed": {}, "checks": {},
     })
 }

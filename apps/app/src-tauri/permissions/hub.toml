@@ -1,0 +1,8 @@
+[[permission]]
+identifier = "hub-access"
+description = "Send catalogued requests to the paired hub and receive its events."
+commands.allow = [
+  "hub_events",
+  "hub_events_stop",
+  "hub_request",
+]

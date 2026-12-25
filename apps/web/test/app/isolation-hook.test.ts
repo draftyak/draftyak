@@ -1,8 +1,11 @@
 // @vitest-environment node
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Channel } from "@tauri-apps/api/core";
 import { afterEach, expect, it, vi } from "vitest";
+import { nativeBridge } from "../../src/desktop/native-bridge.ts";
 import { nativeShell } from "../../src/desktop/native-shell.ts";
+import { id } from "../desktop/desktop-fixtures.ts";
 
 type Hook = (message: unknown) => unknown;
 
@@ -58,6 +61,75 @@ it("passes on every call that the page itself makes", async () => {
 		{ cmd: "shell_select_mode", payload: { mode: "hub" } },
 		{ cmd: "shell_select_mode", payload: { mode: "connect" } },
 	]);
+});
+
+it("passes on every call that the page's bridge makes for the hub", async () => {
+	const passed: string[] = [];
+	vi.stubGlobal("isTauri", true);
+	vi.stubGlobal("window", {
+		__TAURI_INTERNALS__: {
+			transformCallback: () => 4_294_967_295,
+			async invoke(cmd: string, payload: Readonly<Record<string, unknown>>) {
+				// Tauri names a channel by its number before the isolation frame sees the call.
+				const named = Object.entries(payload).map(([name, value]) => [
+					name,
+					value instanceof Channel ? value.toJSON() : value,
+				]);
+				const message = call(cmd, Object.fromEntries(named));
+				expect(hook(message)).toBe(message);
+				passed.push(cmd);
+				return cmd === "hub_request" ? [123, 125] : 0;
+			},
+		},
+	});
+	const bridge = nativeBridge();
+	const { signal } = new AbortController();
+	const body = new TextEncoder().encode("\u00e9".repeat(2048));
+	const [message, before] = [id(3), `1700000000000.${id(4)}`];
+	const none = { id: null, before: null, body: null };
+	for (const request of [
+		{ operation: "status", ...none },
+		{ operation: "putOwnerSettings", ...none, body },
+		{ operation: "pageMessages", id: message, before, body: null },
+	] as const)
+		expect((await bridge?.request(request, signal))?.status).toBe(200);
+	for (const after of [null, "", "c".repeat(512), "\u0000\n~"])
+		await bridge?.subscribe(after, signal, () => {});
+	const stopped = new AbortController();
+	const stream = bridge?.subscribe(null, stopped.signal, () => {});
+	stopped.abort();
+	await stream;
+	expect(new Set(passed)).toEqual(new Set(["hub_request", "hub_events", "hub_events_stop"]));
+});
+
+it("refuses hub calls in any other form", () => {
+	const channel = "__CHANNEL__:3";
+	const request = { operation: "status", id: null, before: null, body: null };
+	const { body: _, ...short } = request;
+	for (const [cmd, payload] of [
+		["hub_events", {}],
+		["hub_events", { after: null }],
+		["hub_events", { channel }],
+		["hub_events", { after: null, channel, address: "127.0.0.1:1" }],
+		["hub_events", { after: "c".repeat(513), channel }],
+		["hub_events", { after: "\u00e9", channel }],
+		["hub_events", { after: null, channel: "__CHANNEL__:" }],
+		["hub_events", { after: null, channel: `${channel}\n` }],
+		["hub_events", { after: null, channel: { id: 3 } }],
+		["hub_events_stop", { channel }],
+		["hub_request", {}],
+		["hub_request", short],
+		["hub_request", { ...request, headers: {} }],
+		["hub_request", { ...request, operation: "/device/v1/admin" }],
+		["hub_request", { ...request, operation: ["status"] }],
+		["hub_request", { ...request, id: "1" }],
+		["hub_request", { ...request, before: "older" }],
+		["hub_request", { ...request, body: "x".repeat(4097) }],
+		["hub_request", { ...request, body: {} }],
+	] as const)
+		expect(() => hook(call(cmd, payload)), JSON.stringify([cmd, payload])).toThrow(
+			"SHELL_IPC_FORBIDDEN",
+		);
 });
 
 it.each([call("shell_retry", {}), call("shell_watch", { channel: "__CHANNEL__:4294967295" })])(

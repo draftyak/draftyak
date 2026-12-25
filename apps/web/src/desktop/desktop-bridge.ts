@@ -54,6 +54,10 @@ export type DesktopReview =
 	| {
 			readonly kind: "plugin.install" | "plugin.upgrade";
 			readonly ids: readonly [plugin: string, version: string];
+	  }
+	| {
+			readonly kind: "send";
+			readonly ids: readonly [outboxItem: string];
 	  };
 
 /**

@@ -124,6 +124,9 @@ describe("browser copies of the device API contracts", () => {
 			expect(DesktopReviewRequest.safeParse(review).data).toEqual(review);
 			expect(OperationRequest.safeParse(review).success).toBe(true);
 		}
+		// A send has its own trusted review, which is no pending operation.
+		const send = { kind: "send", ids: [id(2)] };
+		expect(DesktopReviewRequest.safeParse(send).data).toEqual(send);
 		for (const refused of [
 			{ kind: "pair-confirm", ids: [id(2)] },
 			{ kind: "pair-confirm", ids: [id(2)], preset: "mobile" },
@@ -134,6 +137,9 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "plugin.install", ids: ["https://dytest.example.invalid", id(41)] },
 			{ kind: "security.key-rotate", ids: [] },
 			{ kind: "approval.send.v1", ids: [id(2)] },
+			{ kind: "send", ids: [] },
+			{ kind: "send", ids: [id(2), id(3)] },
+			{ kind: "send", ids: [id(2)], preset: "desktop" },
 		])
 			expect(DesktopReviewRequest.safeParse(refused).success).toBe(false);
 	});
