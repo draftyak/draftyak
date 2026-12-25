@@ -99,6 +99,7 @@ describe("shared native MIME bytes", () => {
 		{ ...stamp, uploadBoundary: "short" },
 		{ ...stamp, dateMs: stamp.dateMs + 1 },
 		{ ...stamp, mimeBoundary: "PRIVATE_BOUNDARY_CANARY\n" },
+		{ ...stamp, mimeBoundary: "f".repeat(57) },
 	])("retains the complete four-field compatibility stamp guard", async (value) => {
 		await expect(renderMime(input, value)).rejects.toEqual(new MimeError("BAD_STAMP"));
 	});

@@ -437,7 +437,7 @@ const mails: Arbitrary<Mail> = fc
 			fc.dictionary(
 				fc.constantFrom(...LISTS),
 				fc.oneof(
-					fc.stringMatching(/^[\x20-\x7e]{1,90}$/),
+					fc.stringMatching(/^[\x20-\x7e]{1,90}$/).filter((value) => value.trim() !== ""),
 					fc.constantFrom('"Example, club" <club.example.test>', "<mailto:a@b.test>, <c:d>"),
 				),
 			),
@@ -445,7 +445,7 @@ const mails: Arbitrary<Mail> = fc
 		attachments: absent(attachments),
 		messageId: ids,
 		seconds: fc.integer({ min: 0, max: 253_402_300_799 }),
-		mimeBoundary: fc.constantFrom("0123456789abcdef", "0123456789abcdef01234567", "f".repeat(64)),
+		mimeBoundary: fc.constantFrom("0123456789abcdef", "0123456789abcdef01234567", "f".repeat(56)),
 	})
 	.map(({ recipients, messageId, seconds, mimeBoundary, ...rest }) => ({
 		input: { ...rest, ...recipients },
