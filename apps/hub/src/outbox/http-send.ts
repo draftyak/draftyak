@@ -111,12 +111,13 @@ export function abandonNativeSendClassification(handle: PendingNativeSendClassif
 	if (!pending) throw refused();
 	pending.finish();
 }
-const unproven: ReadonlySet<number> = new Set([408, 499]);
+/** Answers that prove that Gmail took nothing. After any other one the end stays open. */
+const refusals: ReadonlySet<number> = new Set([400, 401, 403, 404, 413, 429]);
 const limits: ReadonlySet<number> = new Set([403, 429]);
 /**
- * Only a 4xx answer proves that Gmail refused the request, and a timeout or a cancelled request
- * doesn't. The attempt ends FAILED, or EXPIRED if Gmail's limit was the reason: its window counts as
- * missed then, since nothing tries again. What Slack's answers prove is up to their own completion.
+ * Ends the attempt after an answer that refuses the request: FAILED, or EXPIRED if Gmail's limit was
+ * the reason. Its window counts as missed then, since nothing tries again. What Slack's answers prove
+ * is up to their own completion.
  */
 export function rejectNativeSendClassification(
 	handle: PendingNativeSendClassification,
@@ -126,9 +127,7 @@ export function rejectNativeSendClassification(
 		status = pending?.response.status ?? 0;
 	if (
 		!pending?.rejectGmail ||
-		status < 400 ||
-		status > 499 ||
-		unproven.has(status) ||
+		!refusals.has(status) ||
 		(outcome === "EXPIRED" ? !limits.has(status) : outcome !== "FAILED")
 	)
 		throw refused();
