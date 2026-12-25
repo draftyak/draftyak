@@ -62,7 +62,7 @@ import {
 	type TomlTable,
 	tableAt,
 } from "./rust-source.ts";
-import { anyCase, type Checkout, fold, type Kind } from "./safe-fs.ts";
+import { anyCase, type Checkout, fold, inCrate, type Kind } from "./safe-fs.ts";
 
 export type { Toml, TomlTable };
 export { parseToml, tableAt };
@@ -109,8 +109,9 @@ export interface ReferenceInput {
 	readonly text: (rel: string) => string | null;
 	// The allowed reserved roots, each ending in "/": no walk here enters one.
 	readonly allowedRoots: readonly string[];
-	// Whether a path lies in an allowed root whose files this run reads as ordinary code (pinnedClosure):
-	// a reserved word in one is no refusal there. None unless set.
+	// Whether a path lies in an allowed root whose files this run reads as ordinary code (pinnedClosure),
+	// or is a reserved crate's, in the checks of Rust and Cargo files: a reserved word in one is no
+	// refusal there. None unless set.
 	readonly inside?: (rel: string) => boolean;
 	// The workspace package folders, each with its manifest's name and exports flag: the one list
 	// every reference check takes package names from (the gate's workspacePackages).
@@ -773,7 +774,7 @@ function rustRefs(
 			fold(`${rel}/`, input.platform).startsWith(fold(root, input.platform)),
 		);
 		const missing = candidates.kindOf(rel) === "missing";
-		return !reservedWord.test(rel) && !held && !missing && input.listed(rel);
+		return !candidates.reserved(rel) && !held && !missing && input.listed(rel);
 	};
 	// rustc reads the modules and includes of an include!'s target from the including module, not
 	// from the target's own folder: a target that declares a file module or includes another refuses
@@ -9353,7 +9354,8 @@ function besideSource(candidates: Candidates, file: string): void {
 // same. A JavaScript one counts only where some project reads JavaScript (`js`). Refused as its
 // kind: an unlisted link in a source's place, or that isn't shown to lead to a file, and a folder
 // that is a redirect or can't be listed, as sources may lie behind each. An unlisted path that names
-// a reserved word is refused as reserved, and isn't entered.
+// a reserved word is refused as reserved, and isn't entered, but for a reserved crate's folder and what
+// cargo builds of it in its workspace's target folder.
 function unlistedSources(input: ReferenceInput, candidates: Candidates, js: boolean): void {
 	const compiled = (rel: string): boolean => {
 		const extension = SOURCE.exec(rel)?.[0].toLowerCase() ?? "";
@@ -9366,10 +9368,13 @@ function unlistedSources(input: ReferenceInput, candidates: Candidates, js: bool
 			real.rel === null ? input.checkout.kindOutside(real.abs) : input.checkout.kindOf(real.rel);
 		return kind === "file" || kind === "hardlink";
 	};
+	const { crates } = input.checkout;
+	const builds = crates.map(({ root }) => `${dirOf(root.slice(0, -1))}/target/`);
 	input.checkout.walk("", (rel, kind) => {
 		if (UNFOLLOWED.has(baseOf(rel).toLowerCase()) || inAllowedRoot(input, rel)) return false;
 		if (input.listed(rel)) return true;
-		if (reservedWord.test(rel)) {
+		const own = inCrate(crates, `${rel}/`) || builds.some((folder) => rel.startsWith(folder));
+		if (reservedWord.test(rel) && !own) {
 			candidates.refuse(rel, "reserved");
 			return false;
 		}

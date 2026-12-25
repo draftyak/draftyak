@@ -310,7 +310,7 @@ const LINE: Readonly<Record<string, string>> = {
 	"refs-config":
 		"reserved tripwire: file(s) or folder(s) that package.json specs, scripts, entry points and imports maps (a subpath pattern's matches among them, which must be in the index, and a workspace package an imports target names), tsconfig fields, Biome configs' extends and plugins, the configs a tool loads by name (tsdown's among them), HTML URLs, import maps and inline scripts, or CSS references name aren't regular, listed files in real folders of this checkout or lie outside it, or a config can't be read or names one in a form this check doesn't follow; none of them was read",
 	"pinned-files":
-		"reserved tripwire: pinned file(s), the only ordinary ones that may connect to a reserved package, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
+		"reserved tripwire: pinned file(s), the only ordinary ones that may connect to a reserved package or crate, aren't as the reviewed list (PINNED_FILES in allowed.ts) holds them (missing on a branch that should hold them, untracked, no regular file, spelled or filled otherwise, here before their branch, or in another form than a connection's), or are an entry of another form or out of order there, or connect a package whose package.json or turbo.json would start more than the connection does, or are a Rust file whose crate isn't here or that no listed Cargo.toml holds in its src, or lead to file(s) in an allowed reserved root that this gate would refuse in ordinary code",
 	"scan-pnpm":
 		"reserved tripwire: workspace package folder(s) or manifest(s) that pnpm and turbo read aren't regular, listed files in real folders, or are a manifest form this check doesn't read; none of them was read",
 	"scan-tsc":
@@ -9716,7 +9716,7 @@ describe("the gate's own lines", () => {
 		const copy = await copyWith([
 			{
 				file: "tools/verify/lib/gate.ts",
-				from: 'kind === "unlisted" && !isListed(rel) && !reserved(rel);',
+				from: 'kind === "unlisted" && !isListed(rel) && !named;',
 				to: 'kind === "unlisted" && !isListed(rel);',
 			},
 		]);

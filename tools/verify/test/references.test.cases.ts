@@ -18618,7 +18618,7 @@ describe("refs-config", () => {
 			"a folder that names a reserved word",
 			emitting({}, { ignored: { [`packages/a/zz-${w}/x.txt`]: "" } }),
 			"packages/a/zz-<reserved>: reserved",
-			'if (reservedWord.test(rel)) {\n\t\t\tcandidates.refuse(rel, "reserved");\n\t\t\treturn false;\n\t\t}\n\t\tif (kind === "file"',
+			'if (reservedWord.test(rel) && !own) {\n\t\t\tcandidates.refuse(rel, "reserved");\n\t\t\treturn false;\n\t\t}\n\t\tif (kind === "file"',
 			'if (kind === "file"',
 		],
 	];

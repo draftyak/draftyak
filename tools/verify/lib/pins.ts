@@ -9,7 +9,9 @@ import { type Checkout, fold, type Kind } from "./safe-fs.ts";
 // anything: rule G6 for the file's own import() of its one reserved package, and the workspace link
 // to that package in the package.json and the lockfile entry of the package that holds the file.
 // Every other rule reads the file as ordinary code, and the gate reads each file it leads to in the
-// package so too (lib/references.ts's pinnedClosure).
+// package so too (lib/references.ts's pinnedClosure). An entry for a reserved crate is one Rust file
+// of any text: its hash alone says that it was reviewed. Held, it may name the crate, and the package
+// that holds it may depend on the crate (rule G5).
 
 export interface HeldPin {
 	readonly file: string;
@@ -18,6 +20,13 @@ export interface HeldPin {
 	readonly name: string;
 	// Each specifier the file imports.
 	readonly specifiers: readonly string[];
+}
+
+// A held Rust file, with its crate's folder and the Cargo.toml of the package that holds it.
+export interface HeldSource {
+	readonly file: string;
+	readonly root: string;
+	readonly manifest: string;
 }
 
 // A workspace link a held file allows: `importer`, the folder of the package that holds the file,
@@ -34,7 +43,8 @@ export interface PinnedLink {
 // one out of order; "early" for a file that is here before its branch's roadmap page; "spelling" for
 // one the disk spells otherwise; "changed" for other bytes; "unsupported" for a text in another form
 // than a connection's; and "package" for a reserved package.json or turbo.json that isn't a linked
-// package's (packageHolds, turboHolds).
+// package's (packageHolds, turboHolds), for a Rust file that no listed Cargo.toml holds in its src,
+// and for a reserved crate that isn't here.
 export type PinProblem =
 	| Kind
 	| "unlisted"
@@ -48,20 +58,24 @@ export type PinProblem =
 export interface Pins {
 	readonly held: readonly HeldPin[];
 	readonly links: readonly PinnedLink[];
+	readonly sources: readonly HeldSource[];
 	readonly refused: readonly { readonly rel: string; readonly kind: PinProblem }[];
 }
 
 const FILE =
 	/^(?:apps|packages|plugins|tools)\/[a-z0-9-]+\/src\/((?:[a-z0-9-]+\/)*[a-z0-9-]+)\.ts$/;
+const RUST_FILE =
+	/^(?:apps|crates)\/(?:(?!src\/)[a-z0-9-]+\/)+src\/((?:[a-z0-9_]+\/)*[a-z0-9_]+)\.rs$/;
 // What this repository names a test, a script or a config, or a folder of them.
 const NOT_SOURCE = /^(?:tests?|specs?|e2e|fixtures?|mocks?|scripts?|bin|configs?|setup)$/;
 const BRANCH = /^m\d{1,2}b?$/;
 const SHA256 = /^[0-9a-f]{64}$/;
 const PACKAGE = /^@[a-z0-9-]+\/[a-z0-9-]+$/;
 
-function entryHolds(entry: PinnedFile, allowedRoots: readonly string[]): boolean {
+// `crate`: whether the entry is one for a reserved crate, whose folder's name is the crate's.
+function entryHolds(entry: PinnedFile, allowedRoots: readonly string[], crate: boolean): boolean {
 	const { on, file, sha256, root, name } = entry;
-	const parts = FILE.exec(file)?.[1]?.split("/");
+	const parts = (crate ? RUST_FILE : FILE).exec(file)?.[1]?.split("/");
 	return (
 		parts !== undefined &&
 		!parts.some((part) => NOT_SOURCE.test(part)) &&
@@ -69,10 +83,21 @@ function entryHolds(entry: PinnedFile, allowedRoots: readonly string[]): boolean
 		!allowedRoots.some((held) => fold(file).startsWith(fold(held))) &&
 		BRANCH.test(on) &&
 		SHA256.test(sha256) &&
-		allowedRoots.includes(root) &&
-		PACKAGE.test(name) &&
+		(crate
+			? name === path.posix.basename(root)
+			: allowedRoots.includes(root) && PACKAGE.test(name)) &&
 		reservedWord.test(name)
 	);
+}
+
+// The Cargo.toml of the package whose src holds a file: the nearest listed one above it, as Cargo
+// takes it.
+function packageOf(index: ReadonlySet<string>, file: string): string | null {
+	for (let dir = path.posix.dirname(file); dir !== "."; dir = path.posix.dirname(dir)) {
+		const manifest = `${dir}/Cargo.toml`;
+		if (index.has(manifest)) return file.startsWith(`${dir}/src/`) ? manifest : null;
+	}
+	return null;
 }
 
 // The text a pinned file may hold, laid out as Biome lays it out: comment lines of plain text and one
@@ -142,6 +167,7 @@ export function judgePins(
 	pinnedFiles: readonly PinnedFile[] = PINNED_FILES,
 ): Pins {
 	const held: HeldPin[] = [];
+	const sources: HeldSource[] = [];
 	const refused: { rel: string; kind: PinProblem }[] = [];
 	const index = new Set(tracked);
 	for (const [at, entry] of pinnedFiles.entries()) {
@@ -150,7 +176,8 @@ export function judgePins(
 			refused.push({ rel, kind });
 		};
 		const before = pinnedFiles[at - 1]?.file ?? "";
-		if (file <= before || !entryHolds(entry, checkout.allowedRoots)) {
+		const crate = checkout.crates.some((item) => item.root === root);
+		if (file <= before || !entryHolds(entry, checkout.allowedRoots, crate)) {
 			refuse("entry");
 			continue;
 		}
@@ -163,20 +190,26 @@ export function judgePins(
 		else if (checkout.spelling(file) !== file) refuse("spelling");
 		else {
 			const bytes = checkout.readBytes(file);
-			const specifiers =
-				bytes === "unreadable" ? null : connection(new TextDecoder().decode(bytes), name);
-			const [manifest, turbo] = [`${root}package.json`, `${root}turbo.json`];
 			if (bytes === "unreadable") refuse(bytes);
 			else if (createHash("sha256").update(bytes).digest("hex") !== sha256) refuse("changed");
-			else if (specifiers === null) refuse("unsupported");
-			else if (!packageHolds(checkout, manifest, name)) refuse("package", manifest);
-			else if (!turboHolds(checkout, turbo)) refuse("package", turbo);
-			else held.push({ file, root, name, specifiers });
+			else if (crate) {
+				const manifest = packageOf(index, file);
+				if (manifest === null) refuse("package");
+				else if (!index.has(`${root}Cargo.toml`)) refuse("package", `${root}Cargo.toml`);
+				else sources.push({ file, root, manifest });
+			} else {
+				const specifiers = connection(new TextDecoder().decode(bytes), name);
+				const [manifest, turbo] = [`${root}package.json`, `${root}turbo.json`];
+				if (specifiers === null) refuse("unsupported");
+				else if (!packageHolds(checkout, manifest, name)) refuse("package", manifest);
+				else if (!turboHolds(checkout, turbo)) refuse("package", turbo);
+				else held.push({ file, root, name, specifiers });
+			}
 		}
 	}
 	const links = held.map(({ file, root, name }): PinnedLink => {
 		const importer = file.split("/").slice(0, 2).join("/");
 		return { importer, name, link: path.posix.relative(`/${importer}`, `/${root}`) };
 	});
-	return { held, links, refused };
+	return { held, links, sources, refused };
 }

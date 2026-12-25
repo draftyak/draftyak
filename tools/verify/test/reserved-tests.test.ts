@@ -510,9 +510,14 @@ describe("OFF_NOTICE", () => {
 });
 
 describe("the allowed reserved set", () => {
-	it("holds exactly the six allowed roots, the three documents and no pinned file", () => {
+	it("holds exactly the six allowed roots, the crate, the three documents and no pinned file", () => {
 		const spike = `${spikeNumber}-${word}`;
-		same(Object.keys(allowed).toSorted(), ["ALLOWED_DOCS", "ALLOWED_ROOTS", "PINNED_FILES"]);
+		same(Object.keys(allowed).toSorted(), [
+			"ALLOWED_CRATES",
+			"ALLOWED_DOCS",
+			"ALLOWED_ROOTS",
+			"PINNED_FILES",
+		]);
 		same(allowed.ALLOWED_ROOTS, [
 			`apps/hub-${word}/`,
 			`packages/fakes-${word}/`,
@@ -526,13 +531,21 @@ describe("the allowed reserved set", () => {
 			`docs/runbooks/m7-${word}.md`,
 			`docs/adr/0009-${spike}-sign-in-with-chatgpt.md`,
 		]);
-		same(allowed.PINNED_FILES, []);
-		const { ALLOWED_ROOTS, ALLOWED_DOCS, PINNED_FILES } = allowed;
-		expect([ALLOWED_ROOTS, ALLOWED_DOCS, PINNED_FILES].map(Object.isFrozen)).toEqual([
-			true,
-			true,
-			true,
+		same(allowed.ALLOWED_CRATES, [
+			{
+				root: `crates/draftyak-${word}/`,
+				dependencies: {
+					"draftyak-protocol": "../draftyak-protocol",
+					serde: ["derive"],
+					serde_json: [],
+					thiserror: [],
+				},
+			},
 		]);
+		same(allowed.PINNED_FILES, []);
+		const { ALLOWED_ROOTS, ALLOWED_CRATES, ALLOWED_DOCS, PINNED_FILES } = allowed;
+		const lists = [ALLOWED_ROOTS, ALLOWED_CRATES, ALLOWED_DOCS, PINNED_FILES];
+		expect(lists.map(Object.isFrozen)).toEqual([true, true, true, true]);
 	});
 });
 
