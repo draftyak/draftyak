@@ -398,6 +398,7 @@ const MEMBERS = [
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
+	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
 ] as const;
 const TARGETS = [
 	["RUSTSEC-2024-0429", "D102", "glib", "0.18.5"],
@@ -573,7 +574,7 @@ beforeAll(() => {
 	expect(hash(policyBytes)).toBe(POLICY_SHA);
 	expect(hash(lockBytes)).toBe(LOCK_SHA);
 	expect(hash(rootManifest)).toBe(
-		"d0988937cc04f26399882097f1cf2017062d510c5a1c56775a4ae61dbf1a25c4",
+		"2c5cb5236fe0188211e1cf60c5d10b8559d6496f64426a95ce40a107699b1e76",
 	);
 });
 beforeEach(async () => {
@@ -1120,7 +1121,7 @@ describe("four-root descriptor synthetic orchestration", () => {
 		},
 	);
 	it.each(["missing-member", "wrong-member", "extra-member"] as const)(
-		"requires the exact original four-member path binding: %s",
+		"requires the exact original five-member path binding: %s",
 		async (fault) => {
 			control.pathFault = fault;
 			expect((await outcome(() => source().observe())).resolved).toBe(false);
@@ -1467,7 +1468,7 @@ describe("existing original-owner APIs used by the descriptor", () => {
 			}
 			expect(cloneRefused).toBe(true);
 			const paths = await owner.bindCargoPaths(snapshot, metadata);
-			expect(paths.workspacePackages.length).toBe(4);
+			expect(paths.workspacePackages.length).toBe(5);
 			await owner.assertUnchanged(snapshot);
 			try {
 				await owner.bindCargoPaths(snapshot, metadata);

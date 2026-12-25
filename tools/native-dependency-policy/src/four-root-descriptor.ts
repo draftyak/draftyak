@@ -39,6 +39,7 @@ const POLICY = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
+	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
 	["crates/draftyak-protocol/Cargo.toml", "draftyak-protocol"],
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 ] as const;
@@ -834,7 +835,7 @@ async function collect(state: State): Promise<FourRootDescriptorObservation> {
 	const metadata = parseStrictJson(captured.stdout),
 		paths: ValidatedCargoPaths = await state.inputsSource.bindCargoPaths(state.inputs, metadata);
 	if (
-		paths.rootIds.length !== 4 ||
+		paths.rootIds.length !== 5 ||
 		encoded(paths.workspacePackages.map((value) => value.manifestPath).sort(compare)) !==
 			encoded(MEMBERS.map((value) => value[0]).sort(compare))
 	)

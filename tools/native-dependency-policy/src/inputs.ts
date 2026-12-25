@@ -15,8 +15,13 @@ const FIVE_MEMBERS = [
 	...MEMBERS,
 	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
 ] as const;
-type Members = typeof MEMBERS | typeof FIVE_MEMBERS;
+const PROFILE_MEMBERS = [
+	...MEMBERS,
+	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
+] as const;
+type Members = typeof MEMBERS | typeof FIVE_MEMBERS | typeof PROFILE_MEMBERS;
 const FIVE_WORKSPACE_SHA = "712f78c418fe86521d5177f265a4ab5975df8056a1e0849896b8630769de7f48";
+const PROFILE_WORKSPACE_SHA = "2c5cb5236fe0188211e1cf60c5d10b8559d6496f64426a95ce40a107699b1e76";
 const RAW = ["crates/Cargo.toml", "crates/Cargo.lock", "crates/deny.toml", "rust-toolchain.toml"];
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const DOMAIN = "draftyak/native-dependency-policy/inputs/v1\0";
@@ -373,10 +378,14 @@ async function capture(
 			workspaceBytes = captured.size;
 		}
 	}
-	// Only the exact retained five-member declaration selects the additional DATA input.
+	// Only the exact retained five-member declarations select the additional DATA input.
 	// Fresh Cargo metadata must still match that entire fixed captured member set.
 	const members =
-		workspaceBytes === 163n && workspaceHash === FIVE_WORKSPACE_SHA ? FIVE_MEMBERS : MEMBERS;
+		workspaceBytes === 163n && workspaceHash === FIVE_WORKSPACE_SHA
+			? FIVE_MEMBERS
+			: workspaceBytes === 170n && workspaceHash === PROFILE_WORKSPACE_SHA
+				? PROFILE_MEMBERS
+				: MEMBERS;
 	if (expectedMembers !== undefined && members !== expectedMembers) return refuse("INPUTS_CHANGED");
 	for (const [manifest] of members) await captureFile(manifest);
 	for (const directory of configDirectories(members)) {

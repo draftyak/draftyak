@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
 	copyFileSync,
+	cpSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -9,7 +10,10 @@ import {
 	realpathSync,
 	rmSync,
 } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import {
 	BACKUP_PART_BYTES,
 	type BackupFile,
@@ -18,7 +22,7 @@ import {
 	DEVICE_API_ROUTES,
 } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
@@ -62,6 +66,16 @@ const { version: VERSION } = JSON.parse(
 const RUNNING = `The hub is running.\nVersion ${VERSION}\nNo recovery is under way.\n`;
 const HELD_CLAIM = path.join(import.meta.dirname, "fixtures/desktop-hub-child.ts");
 const CANARY = "DYTEST-PRIVATE-DETAIL";
+const scratch = (): string =>
+	mkdtempSync(path.join(realpathSync.native(tmpdir()), "dy-hub-entry-"));
+
+/** The build as the app installs it: a copy with no workspace and no `node_modules` above it. */
+let installed = "";
+beforeAll(() => {
+	installed = scratch();
+	cpSync(path.dirname(ENTRY), installed, { recursive: true });
+});
+afterAll(() => rmSync(installed, { recursive: true, force: true }));
 
 const children: HubProcess[] = [];
 const devices: FakeDevice[] = [];
@@ -69,7 +83,7 @@ const fixtures: SessionFixture[] = [];
 const stages: string[] = [];
 
 function start(options: LaunchOptions): HubProcess {
-	const child = launch(options);
+	const child = launch({ entry: path.join(installed, "hub.mjs"), ...options });
 	children.push(child);
 	return child;
 }
@@ -295,6 +309,26 @@ describe("the built hub as the desktop app runs it", () => {
 		await hub.stopped(0, "DYTEST-CONSOLE\nDYTEST-RAW\n");
 	});
 
+	it("cleans mail in the worker beside it", async () => {
+		const worker = new Worker(pathToFileURL(path.join(installed, "worker-entry.mjs")), {
+			execArgv: [],
+			env: {},
+		});
+		const messages: unknown[] = [];
+		const ended = new Promise((resolve, reject) => {
+			worker.on("message", (message) => messages.push(message));
+			worker.once("error", reject);
+			worker.once("exit", resolve);
+		});
+		const source = "<style>.x{display:none}</style><p class=x>DYTEST-HIDDEN</p><p>Shown</p>";
+		worker.postMessage({ kind: "html", source });
+		expect(await ended).toBe(0);
+		expect(messages).toEqual([
+			{ ready: true },
+			{ ok: true, value: expect.objectContaining({ text: "Shown" }) },
+		]);
+	});
+
 	it("closes a store that was still opening when the stop came and never announces it", async () => {
 		const fixture = dataFolder();
 		configureModule(
@@ -362,10 +396,9 @@ const oversized = (): Buffer => {
 
 /** A copy of the entry in a folder that has no native binding beside it. */
 function unboundEntry(): string {
-	const modules = realpathSync.native(path.join(PACKAGE, "node_modules"));
-	const stage = mkdtempSync(path.join(modules, ".hub-entry-"));
+	const stage = scratch();
 	stages.push(stage);
-	copyFileSync(ENTRY, path.join(stage, "hub.mjs"));
+	copyFileSync(path.join(installed, "hub.mjs"), path.join(stage, "hub.mjs"));
 	return path.join(stage, "hub.mjs");
 }
 

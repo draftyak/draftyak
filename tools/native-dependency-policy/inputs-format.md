@@ -18,7 +18,7 @@ paths are not copied into diagnostics.
 
 ## Supported layout and sources
 
-The workspace root is `crates`. These are the only four local packages:
+The workspace root is `crates`. These four local packages are always there:
 
 | Manifest | Package |
 | --- | --- |
@@ -27,7 +27,11 @@ The workspace root is `crates`. These are the only four local packages:
 | `crates/draftyak-transport/Cargo.toml` | `draftyak-transport` |
 | `apps/app/src-tauri/Cargo.toml` | `draftyak-desktop` |
 
-The app is contained in the repository, not beneath `crates`. All four metadata
+Two exact versions of `crates/Cargo.toml` add a fifth one, either
+`draftyak-native-profile-resource` or `draftyak-sidecar-platform`, in the folder
+of that name beneath `crates`. No other local package is known.
+
+The app is contained in the repository, not beneath `crates`. All metadata
 workspace members must identify these exact packages once. A workspace target
 must be a real regular `.rs` file within its own member directory, present in
 the initial inventory. The mapping retains each target name, kind set and checked
@@ -46,7 +50,7 @@ unsupported layouts rather than infer their equivalence.
 ## Raw bytes, configuration and inventory
 
 Raw SHA-256 hashes cover `crates/Cargo.toml`, `crates/Cargo.lock`,
-`crates/deny.toml`, `rust-toolchain.toml` and the four member manifests. Each file
+`crates/deny.toml`, `rust-toolchain.toml` and the member manifests. Each file
 is limited to 8 MiB and their total to 16 MiB. Reads use a bounded 64 KiB buffer;
 an opened handle must retain the checked device/inode, size and timestamps before
 and after reading. The initial size is checked before opening. This does not

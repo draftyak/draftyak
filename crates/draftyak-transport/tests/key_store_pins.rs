@@ -7,6 +7,7 @@ use std::{
 const MANIFEST: &str = include_str!("../Cargo.toml");
 const PROTOCOL_MANIFEST: &str = include_str!("../../draftyak-protocol/Cargo.toml");
 const DESKTOP_MANIFEST: &str = include_str!("../../draftyak-desktop-pairing/Cargo.toml");
+const PROFILE_MANIFEST: &str = include_str!("../../draftyak-native-profile-resource/Cargo.toml");
 const APP_MANIFEST: &str = include_str!("../../../apps/app/src-tauri/Cargo.toml");
 const WORKSPACE: &str = include_str!("../../Cargo.toml");
 const LOCK: &str = include_str!("../../Cargo.lock");
@@ -51,8 +52,9 @@ const STORE_ROWS: [(&str, &str); 4] = [
     ),
     (UNIX_TARGET, UNIX_STORE),
 ];
-const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"../apps/app/src-tauri\"]";
+const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"draftyak-native-profile-resource\", \"../apps/app/src-tauri\"]";
 const APP: &str = "draftyak-desktop";
+const PROFILE: &str = "draftyak-native-profile-resource";
 const SOURCE_FILES: [&str; 18] = [
     "key_store/forget_tests.rs",
     "key_store/linux_environment.rs",
@@ -274,7 +276,7 @@ fn enables_mock_store_outside_dev_dependencies(manifest: &str) -> bool {
     })
 }
 
-fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 4]) -> bool {
+fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 5]) -> bool {
     workspace
         .lines()
         .filter(|line| line.trim_start().starts_with("members"))
@@ -667,7 +669,13 @@ fn the_explicit_mock_module_is_gated_and_never_a_product_store_fallback() {
 fn no_workspace_member_enables_the_mock_store_outside_dev_dependencies() {
     assert!(workspace_mock_store_scope(
         WORKSPACE,
-        [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST]
+        [
+            MANIFEST,
+            PROTOCOL_MANIFEST,
+            DESKTOP_MANIFEST,
+            PROFILE_MANIFEST,
+            APP_MANIFEST
+        ]
     ));
     let consumer =
         "draftyak-transport = { path = \"../draftyak-transport\", features = [\"mock-store\"] }";
@@ -695,10 +703,17 @@ fn no_workspace_member_enables_the_mock_store_outside_dev_dependencies() {
 
 #[test]
 fn desktop_member_mock_checks_cover_regular_target_and_feature_dependencies() {
-    let manifests = [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST];
+    let manifests = [
+        MANIFEST,
+        PROTOCOL_MANIFEST,
+        DESKTOP_MANIFEST,
+        PROFILE_MANIFEST,
+        APP_MANIFEST,
+    ];
     for (member, path) in [
         (2, "../draftyak-transport"),
-        (3, "../../../crates/draftyak-transport"),
+        (3, "../draftyak-transport"),
+        (4, "../../../crates/draftyak-transport"),
     ] {
         let consumer =
             format!("draftyak-transport = {{ path = \"{path}\", features = [\"mock-store\"] }}");
@@ -730,7 +745,13 @@ fn workspace_mock_inventory_refuses_unknown_missing_and_repeated_members() {
     let check = |workspace: &str| {
         workspace_mock_store_scope(
             workspace,
-            [MANIFEST, PROTOCOL_MANIFEST, DESKTOP_MANIFEST, APP_MANIFEST],
+            [
+                MANIFEST,
+                PROTOCOL_MANIFEST,
+                DESKTOP_MANIFEST,
+                PROFILE_MANIFEST,
+                APP_MANIFEST,
+            ],
         )
     };
     assert!(check(WORKSPACE));
@@ -884,6 +905,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         roots.iter().map(|(name, _)| *name).eq([
             APP,
             "draftyak-desktop-pairing",
+            PROFILE,
             "draftyak-protocol",
             "draftyak-transport",
         ]),
@@ -925,8 +947,14 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         }
     }
     let others: Vec<Node> = roots.into_iter().filter(|(name, _)| *name != APP).collect();
-    let needed = needed_without(&graph, &others, None);
-    let elsewhere = needed_without(&graph, &others, Some(UNIX_STORE_CRATE));
+    let all_needed = needed_without(&graph, &others, None);
+    // Only the app uses this crate, so what it needs can't stand in for a listed store crate.
+    let core: Vec<Node> = others
+        .into_iter()
+        .filter(|(name, _)| *name != PROFILE)
+        .collect();
+    let needed = needed_without(&graph, &core, None);
+    let elsewhere = needed_without(&graph, &core, Some(UNIX_STORE_CRATE));
     require(
         needed.iter().all(|node| {
             elsewhere.contains(node)
@@ -952,7 +980,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
                 .all(|p| p.version == version && p.source == Some(REGISTRY)),
             VERSION_OR_SOURCE,
         );
-        require(needed.iter().all(|(needed, _)| *needed != name), ROUTES);
+        require(all_needed.iter().all(|(needed, _)| *needed != name), ROUTES);
     }
     require(
         section(policy, "[graph]") == Some(vec!["all-features = true"]),
@@ -1015,7 +1043,7 @@ fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
     assert!(check(LOCK).is_empty());
     let unknown = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
     assert_eq!(check(&unknown), [MEMBERS_CHANGED]);
-    for root in [APP, "draftyak-desktop-pairing"] {
+    for root in [APP, "draftyak-desktop-pairing", PROFILE] {
         let missing = without_package(LOCK, root, "0.0.0");
         assert_eq!(check(&missing), [MEMBERS_CHANGED]);
     }
@@ -1148,7 +1176,7 @@ fn accepted_advisories_hold_only_for_their_exact_crates_below_the_desktop_app() 
             )
         );
         assert_eq!(check(&duplicated), [VERSION_OR_SOURCE], "{name}");
-        for member in ["draftyak-protocol", "draftyak-transport"] {
+        for member in [PROFILE, "draftyak-protocol", "draftyak-transport"] {
             let edge = format!("dependencies = [\n \"{name}\",\n");
             let elsewhere = edit_package(LOCK, member, |block| {
                 block.replacen("dependencies = [\n", &edge, 1)
