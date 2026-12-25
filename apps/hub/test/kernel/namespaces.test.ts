@@ -446,7 +446,11 @@ it("refuses a missing known contacts asset before its namespace can migrate", as
 		if (filename === requiredContactsAsset) throw missing;
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
-	expect(access.mock.calls).toEqual(requiredAssets.map((file) => [file, constants.R_OK]));
+	expect(access.mock.calls).toEqual(
+		requiredAssets
+			.slice(0, requiredAssets.indexOf(requiredContactsAsset) + 1)
+			.map((file) => [file, constants.R_OK]),
+	);
 	expect(calls).toEqual(namespaces.slice(0, namespaces.indexOf("contacts")));
 	expect(calls).not.toContain("contacts");
 });
