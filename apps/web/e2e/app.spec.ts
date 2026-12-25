@@ -287,7 +287,9 @@ test("adds, allows, changes and removes a provider by keyboard", async ({ page }
 	await page.getByLabel(/^Model/).fill("model-1");
 	await tellAboutTraining(page);
 	await submit.press("Enter");
-	await expect(page.getByText(/^Desk cloud was added\. Enter its key/)).toBeVisible();
+	await expect(
+		page.getByText(/^Desk cloud was added, and the approval window for its key was opened\./),
+	).toBeVisible();
 	expect(await page.evaluate(() => window.hubForTest.reviews)).toEqual(["tool.secret-set"]);
 	await accessible(page);
 

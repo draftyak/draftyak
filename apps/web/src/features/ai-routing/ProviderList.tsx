@@ -189,9 +189,10 @@ function AddProvider({
 	choice,
 	adding,
 	close,
+	providers,
 	can,
 	intents,
-}: Pick<AiRoutingScreenProps, "can" | "intents"> & {
+}: Pick<AiRoutingScreenProps, "can" | "providers" | "intents"> & {
 	readonly choice: ProviderChoice;
 	/** Set while this choice's panel is open. */
 	readonly adding: Adding | null;
@@ -210,6 +211,8 @@ function AddProvider({
 		if (isSaved(await send(provider))) close();
 	};
 	const name = <bdi>{sent?.value.name}</bdi>;
+	/** An old answer says nothing anymore about a provider that is gone again. */
+	const listed = providers.some((known) => known.name === sent?.value.name);
 	return (
 		<div>
 			<button
@@ -236,17 +239,20 @@ function AddProvider({
 			)}
 			<p role="status">
 				{sent?.status === "pending" && adding === null && "Adding the provider"}
-				{sent?.status === "added" && (
+				{listed && sent?.status === "added" && (
 					<>
 						{name} was added.
 						{choice.mode !== "none" && " Go on with its settings in the list above."}
 					</>
 				)}
-				{sent?.status === "done" && (
-					<>{name} was added. Enter its key in the approval window that was opened.</>
+				{listed && sent?.status === "done" && (
+					<>
+						{name} was added, and the approval window for its key was opened. If you didn't enter
+						the key there, use its button above.
+					</>
 				)}
 			</p>
-			{sent?.status === "key-missing" && (
+			{listed && sent?.status === "key-missing" && (
 				<p role="alert">
 					{name} was added, but the approval window for its key didn't open. It gets nothing until
 					you enter the key with its button above.
@@ -391,7 +397,7 @@ function ProviderRow({
 	heir,
 }: RowProps & Pick<Parameters<typeof RemovePanel>[0], "heir">): ReactElement {
 	const [opened, setOpened] = useState<Opened | null>(null);
-	const [asked, ask] = useOwnerAction<null>(() => intents.enterKey(provider.id));
+	const [asked, ask, setAsked] = useOwnerAction<null>(() => intents.enterKey(provider.id));
 	const [sent, send, setSent] = useOwnerAction<
 		{ readonly change: ProviderChange; readonly moves: boolean },
 		ProviderAnswer
@@ -401,6 +407,12 @@ function ProviderRow({
 	const name = <bdi>{provider.name}</bdi>;
 	const changeable = can.change && state !== "removing" && mode !== "other";
 	if (opened?.panel === "change" && !changeable) setOpened(null);
+	useEffect(() => {
+		// The hub tells this page nothing about keys, but the owner knows what they did in that window.
+		const back = (): void => setAsked((now) => (now?.status === "done" ? null : now));
+		window.addEventListener("focus", back);
+		return () => window.removeEventListener("focus", back);
+	}, [setAsked]);
 	const close = (): void => {
 		setOpened(null);
 		if (sent?.status !== "pending") setSent(null);
@@ -442,7 +454,10 @@ function ProviderRow({
 				<button
 					type="button"
 					aria-disabled={asked?.status === "pending"}
-					onClick={() => void ask(null)}
+					onClick={() => {
+						if (isSaved(sent?.status ?? null)) setSent(null);
+						void ask(null);
+					}}
 				>
 					Enter the key for {name}
 				</button>
@@ -591,6 +606,7 @@ export function ProviderList({
 					adding={adding !== null && isSameChoice(adding.choice, choice) ? adding : null}
 					// A late answer closes only the panel that it belongs to.
 					close={() => setAdding((now) => (now === adding ? null : now))}
+					providers={providers}
 					can={can}
 					intents={intents}
 				/>

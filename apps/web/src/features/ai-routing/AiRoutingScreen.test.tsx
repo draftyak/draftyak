@@ -53,6 +53,8 @@ const NETWORK: RoutingProvider = {
 	destination: "local-network",
 	revision: 7,
 };
+/** What the hub lists once "DYTEST new" was added. */
+const ADDED: RoutingProvider = { ...CLOUD, id: id(15), name: "DYTEST new" };
 const ALLOW = "Allow DYTEST cloud for dytest-mail";
 const STOP = "Stop allowing DYTEST cloud for dytest-mail";
 const CONTINUE = "Continue in the approval window";
@@ -774,7 +776,7 @@ describe("adding a provider", () => {
 		"adds $label with what the owner filled in, and has no field for a key",
 		async ({ label, plugin, profile }) => {
 			const made = intents();
-			render(<AiRoutingScreen {...props({ intents: made })} />);
+			const { rerender } = render(<AiRoutingScreen {...props({ intents: made })} />);
 			await press(`Add a provider: ${label}`);
 			const panel = screen.getByRole("dialog");
 			expect(panel.textContent).toContain("This page never sees one");
@@ -802,10 +804,16 @@ describe("adding a provider", () => {
 			});
 			expect(calls(made)).toBe(1);
 			expect(screen.queryByRole("dialog")).toBeNull();
-			expect(section("AI providers").textContent).toContain(
-				"DYTEST new was added. Enter its key in the approval window that was opened.",
-			);
 			expect(document.activeElement).toBe(button(`Add a provider: ${label}`));
+			const { textContent } = section("AI providers");
+			expect(textContent).not.toContain("was added");
+			rerender(<AiRoutingScreen {...props({ intents: made, providers: [ADDED] })} />);
+			expect(section("AI providers").textContent).toContain(
+				"DYTEST new was added, and the approval window for its key was opened. If you didn't " +
+					"enter the key there, use its button above.",
+			);
+			rerender(<AiRoutingScreen {...props({ intents: made })} />);
+			expect(section("AI providers").textContent).toBe(textContent);
 		},
 	);
 
@@ -846,7 +854,7 @@ describe("adding a provider", () => {
 	])("adds the server %s with the format %s", async (origin, format, endpoint) => {
 		const made = intents();
 		made.addProvider.mockResolvedValue("added");
-		render(<AiRoutingScreen {...props({ intents: made })} />);
+		render(<AiRoutingScreen {...props({ intents: made, providers: [ADDED] })} />);
 		await press(ADD_SERVER);
 		pick("Server", origin);
 		pick("Answer format", format);
@@ -931,10 +939,12 @@ describe("adding a provider", () => {
 	it("says that a provider exists whose key couldn't be asked for", async () => {
 		const made = intents();
 		made.addProvider.mockResolvedValue("key-missing");
-		render(<AiRoutingScreen {...props({ intents: made })} />);
+		const { rerender } = render(<AiRoutingScreen {...props({ intents: made })} />);
 		await press("Add a provider: Messages API");
 		fill();
 		await press(ADD_KEYED);
+		expect(alerts()).toEqual([]);
+		rerender(<AiRoutingScreen {...props({ intents: made, providers: [ADDED] })} />);
 		expect(alerts()).toEqual([
 			"DYTEST new was added, but the approval window for its key didn't open. It gets nothing " +
 				"until you enter the key with its button above.",
@@ -1059,7 +1069,7 @@ describe("a provider of a plugin that came with a billing mode", () => {
 		addPlan();
 		const made = intents();
 		made.addProvider.mockResolvedValue("added");
-		render(<AiRoutingScreen {...props({ intents: made, providers: [] })} />);
+		render(<AiRoutingScreen {...props({ intents: made, providers: [ADDED] })} />);
 		await press(ADD_PLAN);
 		const { textContent } = screen.getByRole("dialog");
 		expect(textContent).toContain("This kind of provider needs no API key.");
@@ -1150,9 +1160,10 @@ describe("an existing provider", () => {
 				allowPlaintextLan: false,
 			},
 		});
-		expect(section("AI providers").textContent).toContain(
-			"Saved. The hub needs your API key for the new address.",
-		);
+		const needed = "Saved. The hub needs your API key for the new address.";
+		expect(section("AI providers").textContent).toContain(needed);
+		await press("Enter the key for DYTEST network");
+		expect(section("AI providers").textContent).not.toContain("Saved.");
 	});
 
 	it("neither warns nor asks for the key when only the answer format changes", async () => {
@@ -1179,7 +1190,7 @@ describe("an existing provider", () => {
 		const later = () => new Promise<ProviderAnswer>((resolve) => (answer = resolve));
 		made.changeProvider.mockImplementation(later);
 		made.addProvider.mockImplementation(later);
-		render(<AiRoutingScreen {...only({ intents: made })} />);
+		render(<AiRoutingScreen {...only({ intents: made, providers: [NETWORK, ADDED] })} />);
 		await press(change);
 		type(MODEL, "dytest-next");
 		await press("Save");
@@ -1194,7 +1205,7 @@ describe("an existing provider", () => {
 		await press("Add a provider: Responses API");
 		await act(async () => answer("done"));
 		expect(screen.getByRole("dialog", { name: "Add a provider: Responses API" })).toBeTruthy();
-		expect(section("AI providers").textContent).toContain("DYTEST new was added.");
+		expect(section("AI providers").textContent).toContain("DYTEST new was added");
 	});
 
 	it("doesn't offer another address for a hosted provider", async () => {
@@ -1275,9 +1286,13 @@ describe("an existing provider", () => {
 		render(<AiRoutingScreen {...only({ intents: made })} />);
 		await press("Enter the key for DYTEST network");
 		expect(made.enterKey).toHaveBeenCalledExactlyOnceWith(NETWORK.id);
+		const comeBack = () => fireEvent.focus(window);
 		expect(section("AI providers").textContent).toContain("The approval window was opened.");
+		comeBack();
+		expect(section("AI providers").textContent).not.toContain("The approval window was opened.");
 		made.enterKey.mockResolvedValue("refused");
 		await press("Enter the key for DYTEST network");
+		comeBack();
 		expect(alerts()).toEqual([
 			expect.stringMatching(/^The hub refused to open the approval window/),
 		]);
