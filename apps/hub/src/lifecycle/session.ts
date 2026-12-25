@@ -36,6 +36,7 @@ import {
 } from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
+import { HubKeyRotation } from "../identity/hub-key-rotation/rotation.ts";
 import {
 	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
@@ -106,6 +107,7 @@ export type HubSessionErrorCode =
 	| "UNLOCK_REFUSED"
 	| "STORE_UNAVAILABLE"
 	| "IDENTITY_UNAVAILABLE"
+	| "IDENTITY_ROTATION_UNAVAILABLE"
 	| "DEVICES_UNAVAILABLE"
 	| "IDENTITY_PROVIDER_UNAVAILABLE"
 	| "EXTENSIONS_UNAVAILABLE"
@@ -159,8 +161,9 @@ export interface HubSession {
 	/** Authenticated saved drafts from this original session. Accepts no configuration arguments. */
 	draftReads(): NativeDraftReads;
 	/**
-	 * Closes the extensions, locks device authority, the PIN service and identity, destroys the audit key, closes
-	 * the store and erases the master key. Idempotent; a store close that fails is retried next call.
+	 * Closes the extensions, locks device authority, the PIN service, the key rotation and identity, destroys
+	 * the audit key, closes the store and erases the master key. Idempotent; a store close that fails is
+	 * retried next call.
 	 */
 	close(): Promise<void>;
 }
@@ -210,6 +213,7 @@ const currentDevices = DeviceRegistry.prototype.currentState;
 const destroyAudit = AuditChain.prototype.destroy;
 const lockIdentity = HubIdentity.prototype.lock;
 const lockPins = PinService.prototype.lock;
+const lockRotation = HubKeyRotation.prototype.lock;
 const lockDevices = DeviceRegistry.prototype.lock;
 const closeRuntimeLifetime = PluginActivationLifetime.prototype.close;
 const redacted = (): string => "[REDACTED]";
@@ -226,6 +230,7 @@ interface NativeOwner {
 	readonly admission: DataFolder;
 	readonly folderStat: BigIntStats;
 	readonly parts: Parts;
+	readonly rotation: HubKeyRotation;
 	phase: "open" | "closing" | "closed";
 	native?: NativePluginSessionParts;
 	rootStat?: BigIntStats;
@@ -505,6 +510,11 @@ export function nativeHubControl(session: unknown): NativeHubControlParts {
 	});
 }
 
+/** Deep consuming seam; the session opened it on a complete chain, and locks it when it closes. */
+export function nativeHubKeyRotation(session: unknown): HubKeyRotation {
+	return sessionOwner(session, "open").rotation;
+}
+
 /** Private association proof only; the cache comparison precedes key or Store work. */
 export function assertNativeBackupArtifactsOwner(
 	session: unknown,
@@ -735,8 +745,8 @@ function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	}
 }
 
-/** The handoff order before the store closes: extensions, devices, PIN service, identity, audit key. */
-function stop(parts: Partial<Parts>): boolean {
+/** The handoff order before the store closes: extensions, devices, PINs, key rotation, identity, audit key. */
+function stop(parts: Partial<Parts>, rotation: HubKeyRotation | undefined): boolean {
 	let clean = true;
 	try {
 		parts.extensions?.close();
@@ -745,6 +755,7 @@ function stop(parts: Partial<Parts>): boolean {
 	}
 	if (parts.devices) lockDevices.call(parts.devices);
 	if (parts.pins) lockPins.call(parts.pins);
+	if (rotation) lockRotation.call(rotation);
 	if (parts.identity) lockIdentity.call(parts.identity);
 	if (parts.audit) destroyAudit.call(parts.audit);
 	return clean;
@@ -755,6 +766,7 @@ function session(
 	admission: DataFolder,
 	folderStat: BigIntStats,
 	parts: Parts,
+	rotation: HubKeyRotation,
 ): HubSession {
 	const { folder, masterKey } = config;
 	const owner: NativeOwner = {
@@ -762,6 +774,7 @@ function session(
 		admission,
 		folderStat,
 		parts,
+		rotation,
 		phase: "open",
 		stopped: false,
 		drained: false,
@@ -979,7 +992,7 @@ function session(
 		if (!owner.stopped) {
 			owner.stopped = true;
 			try {
-				clean = stop(parts);
+				clean = stop(parts, rotation);
 			} catch {
 				clean = false;
 			}
@@ -1108,7 +1121,8 @@ function session(
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses.
+ * copies the existing database there once, before its first change; a failed copy refuses. An
+ * identity that doesn't end its own rotations refuses too: nothing can finish or undo those.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1139,6 +1153,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		audit: AuditChain | undefined,
 		identity: HubIdentity | undefined,
 		pins: PinService | undefined,
+		rotation: HubKeyRotation | undefined,
 		devices: DeviceRegistry | undefined,
 		extensions: ExtensionHost | undefined,
 		admission: DataFolder | undefined;
@@ -1191,6 +1206,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		code = "IDENTITY_UNAVAILABLE";
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
 		pins = new PinService(store, audit, clock);
+		code = "IDENTITY_ROTATION_UNAVAILABLE";
+		rotation = new HubKeyRotation(store, masterKey, audit, { clock });
 		code = "DEVICES_UNAVAILABLE";
 		devices = new DeviceRegistry(store, audit, pins, { identity, clock });
 		code = "EXTENSIONS_UNAVAILABLE";
@@ -1204,17 +1221,15 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
 		assertFolder(admission, folder, folderStat);
-		return session(config, admission, folderStat, {
-			store,
-			audit,
-			identity,
-			pins,
-			devices,
-			identityProvider,
-			extensions,
-		});
+		return session(
+			config,
+			admission,
+			folderStat,
+			{ store, audit, identity, pins, devices, identityProvider, extensions },
+			rotation,
+		);
 	} catch (error) {
-		stop({ extensions, devices, pins, identity, audit });
+		stop({ extensions, devices, pins, identity, audit }, rotation);
 		if (store && !tryClose(store) && admission) unclosed.add({ store, admission });
 		else if (admission) {
 			try {
