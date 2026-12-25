@@ -382,7 +382,7 @@ export async function nativePairingWindows(
 
 /** What the approvals can't find in their own session. */
 export interface NativeApprovalSources {
-	/** What a send is compared with. Without it no send can be reviewed or approved. */
+	/** What a send is compared with. Without it no send gets a challenge or an approval. */
 	readonly proposals?: NativeProposalProviders | undefined;
 	/** The channels whose accounts can be connected or disconnected. */
 	readonly channels?: readonly ChannelAccounts[];

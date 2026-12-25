@@ -356,7 +356,7 @@ describe("a hub", () => {
 			// The second store that needs a key refuses this shorter one.
 			return purpose === "drafts" && ++drafts === 2 ? key.subarray(1) : key;
 		});
-		await expect(open(POLICY)).rejects.toMatchObject({ code: "OPEN_REFUSED" });
+		await expect(open(POLICY)).rejects.toMatchObject({ code: "HUB_UNLOCK_FAILED" });
 		expect(erased()).toEqual([true, true]);
 	});
 });
