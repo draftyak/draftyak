@@ -7,7 +7,7 @@ use objc2::rc::Retained;
 use objc2_app_kit::{NSApplication, NSModalResponse, NSModalResponseOK, NSOpenPanel, NSSavePanel};
 use objc2_foundation::{NSArray, NSString};
 
-use super::{Answer, Choice, NewFile, Question, extension};
+use super::{Answer, Choice, Dialog, NewFile, Question, extension};
 use crate::PlatformError;
 
 thread_local! {
@@ -16,6 +16,7 @@ thread_local! {
 }
 
 pub(super) fn choose(
+    _: Dialog,
     _owner: isize,
     question: Question,
     answer: Answer,
@@ -36,6 +37,7 @@ pub(super) fn choose(
 }
 
 pub(super) fn save(
+    _: Dialog,
     _owner: isize,
     question: NewFile,
     name: String,
@@ -93,7 +95,7 @@ fn chosen(response: NSModalResponse, panel: Option<Retained<NSSavePanel>>) -> Ch
 }
 
 #[allow(unsafe_code)]
-pub(super) fn close() {
+pub(super) fn close(_: Dialog) {
     if let Some(panel) = PANEL.with_borrow(Clone::clone) {
         // SAFETY: the panel belongs to this thread, and the method accepts no sender.
         unsafe { panel.cancel(None) };

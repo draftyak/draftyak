@@ -1,32 +1,31 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use dbus::arg::{PropMap, Variant};
 
-use super::{Answer, Choice, NewFile, Question, extension};
+use super::{Answer, Choice, Dialog, NewFile, Question, extension};
 use crate::{PlatformError, portal};
 
 const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
 /// The portal's number for a filter that is a file name pattern.
 const PATTERN: u32 = 0;
 
-static CLOSED: AtomicBool = AtomicBool::new(false);
-
 pub(super) fn choose(
+    dialog: Dialog,
     _owner: isize,
     question: Question,
     answer: Answer,
 ) -> Result<(), PlatformError> {
     on_its_own_thread("open-file", answer, move || {
         let options = kinds(question.kind, Some(question.extension));
-        ask("OpenFile", question.title, options)
+        ask(dialog, "OpenFile", question.title, options)
     })
 }
 
 pub(super) fn save(
+    dialog: Dialog,
     _owner: isize,
     question: NewFile,
     name: String,
@@ -35,7 +34,7 @@ pub(super) fn save(
     on_its_own_thread("save-file", answer, move || {
         let mut options = kinds(question.kind, extension(&name));
         options.insert("current_name".into(), Variant(Box::new(name)));
-        ask("SaveFile", question.title, options)
+        ask(dialog, "SaveFile", question.title, options)
     })
 }
 
@@ -44,7 +43,6 @@ fn on_its_own_thread(
     answer: Answer,
     ask: impl FnOnce() -> Choice + Send + 'static,
 ) -> Result<(), PlatformError> {
-    CLOSED.store(false, Ordering::Release);
     thread::Builder::new()
         .name(name.into())
         .spawn(move || answer(ask()))
@@ -63,8 +61,8 @@ fn kinds(kind: &str, extension: Option<&str>) -> PropMap {
     options
 }
 
-fn ask(method: &str, title: &str, options: PropMap) -> Choice {
-    let wanted = || !CLOSED.load(Ordering::Acquire);
+fn ask(dialog: Dialog, method: &str, title: &str, options: PropMap) -> Choice {
+    let wanted = || dialog.is_wanted();
     match portal::ask(CHOOSER, method, title, options, wanted) {
         Ok(chosen) => chosen
             .and_then(|address| path_of(&address))
@@ -75,9 +73,8 @@ fn ask(method: &str, title: &str, options: PropMap) -> Choice {
     }
 }
 
-pub(super) fn close() {
-    CLOSED.store(true, Ordering::Release);
-}
+/// The request looks for itself whether it is still wanted.
+pub(super) fn close(_: Dialog) {}
 
 /// The file behind a `file:` address, which writes every unusual byte as a percent sign and two
 /// digits.
