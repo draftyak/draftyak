@@ -164,6 +164,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -187,6 +189,8 @@
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -210,6 +214,8 @@
       "value": {
         "state": "ready",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -233,6 +239,58 @@
       "value": {
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-ready-without-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-ready-without-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
         "files": [
           {
             "file": "mbox",
@@ -257,6 +315,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "remainingMs": 600000
       },
       "valid": false
@@ -269,6 +329,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -292,6 +354,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -317,6 +381,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -342,6 +408,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -367,6 +435,8 @@
         "state": "ready",
         "id": "01jaz3w3b6q8m2v0g5t9k4x7rj",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -391,6 +461,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01jaz3w3b6q8m2v0g5t9k4x7rh",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -415,6 +487,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": null,
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -600,7 +674,7 @@
       "valid": false
     },
     {
-      "id": "export-status-preparing-nothing-yet",
+      "id": "export-status-preparing-no-messages",
       "action": "response",
       "route": "export-status",
       "value": {
@@ -609,6 +683,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": 0,
         "bodies": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-ready-no-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 0,
+        "bodies": 0,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": true
     },
@@ -626,6 +726,32 @@
       "valid": true
     },
     {
+      "id": "export-status-ready-no-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 0,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
       "id": "export-status-preparing-all-bodies",
       "action": "response",
       "route": "export-status",
@@ -635,6 +761,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": 1200,
         "bodies": 1200
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-ready-all-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1200,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": true
     },
@@ -652,6 +804,32 @@
       "valid": false
     },
     {
+      "id": "export-status-ready-more-bodies-than-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1201,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-preparing-largest-counts",
       "action": "response",
       "route": "export-status",
@@ -661,6 +839,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": 9007199254740991,
         "bodies": 9007199254740991
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-ready-largest-counts",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 9007199254740991,
+        "bodies": 9007199254740991,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": true
     },
@@ -678,6 +882,32 @@
       "valid": false
     },
     {
+      "id": "export-status-ready-unsafe-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 9007199254740992,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-preparing-negative-messages",
       "action": "response",
       "route": "export-status",
@@ -687,6 +917,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": -1,
         "bodies": -1
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-ready-negative-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": -1,
+        "bodies": -1,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": false
     },
@@ -704,6 +960,32 @@
       "valid": false
     },
     {
+      "id": "export-status-ready-negative-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": -1,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-preparing-fraction-of-messages",
       "action": "response",
       "route": "export-status",
@@ -713,6 +995,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": 1200.5,
         "bodies": 300
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-ready-fraction-of-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200.5,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": false
     },
@@ -730,6 +1038,32 @@
       "valid": false
     },
     {
+      "id": "export-status-ready-fraction-of-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 0.5,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-preparing-text-messages",
       "action": "response",
       "route": "export-status",
@@ -743,6 +1077,32 @@
       "valid": false
     },
     {
+      "id": "export-status-ready-text-messages",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": "1200",
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-preparing-null-bodies",
       "action": "response",
       "route": "export-status",
@@ -752,6 +1112,32 @@
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
         "messages": 1200,
         "bodies": null
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-ready-null-bodies",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": null,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
       },
       "valid": false
     },
@@ -930,6 +1316,20 @@
       "valid": false
     },
     {
+      "id": "export-status-failed-with-counts",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "failed",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "reason": "limit",
+        "messages": 1200,
+        "bodies": 300
+      },
+      "valid": false
+    },
+    {
       "id": "export-status-failed-with-detail",
       "action": "response",
       "route": "export-status",
@@ -950,6 +1350,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "metadata",
@@ -974,6 +1376,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -993,6 +1397,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "metadata",
@@ -1012,6 +1418,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [],
         "remainingMs": 600000
       },
@@ -1025,6 +1433,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1049,6 +1459,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "metadata",
@@ -1073,6 +1485,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1102,6 +1516,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": {
           "mbox": {
             "file": "mbox",
@@ -1126,6 +1542,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": null,
         "remainingMs": 600000
       },
@@ -1139,6 +1557,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "byteLength": 1048676,
@@ -1162,6 +1582,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1185,6 +1607,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1208,6 +1632,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "attachments",
@@ -1232,6 +1658,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "MBOX",
@@ -1256,6 +1684,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1281,6 +1711,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1306,6 +1738,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1330,6 +1764,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1354,6 +1790,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1378,6 +1816,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1402,6 +1842,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1426,6 +1868,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1450,6 +1894,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1474,6 +1920,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1498,6 +1946,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1521,6 +1971,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1544,6 +1996,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1567,6 +2021,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1591,6 +2047,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1615,6 +2073,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1640,6 +2100,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1665,6 +2127,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1689,6 +2153,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1713,6 +2179,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1737,6 +2205,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1761,6 +2231,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1785,6 +2257,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1809,6 +2283,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1833,6 +2309,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1857,6 +2335,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1881,6 +2361,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1905,6 +2387,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1929,6 +2413,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1953,6 +2439,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -1966,32 +2454,6 @@
           }
         ],
         "remainingMs": 0.5
-      },
-      "valid": false
-    },
-    {
-      "id": "export-status-ready-with-counts",
-      "action": "response",
-      "route": "export-status",
-      "value": {
-        "state": "ready",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-        "files": [
-          {
-            "file": "mbox",
-            "byteLength": 1048676,
-            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          },
-          {
-            "file": "metadata",
-            "byteLength": 524295,
-            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-          }
-        ],
-        "remainingMs": 600000,
-        "messages": 1200,
-        "bodies": 300
       },
       "valid": false
     },
@@ -2050,6 +2512,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2077,6 +2541,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2104,6 +2570,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2176,6 +2644,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2203,6 +2673,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2229,6 +2701,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2255,6 +2729,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2282,6 +2758,8 @@
       "status": {
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2309,6 +2787,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "metadata",
@@ -2740,6 +3220,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2774,6 +3256,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2808,6 +3292,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2842,6 +3328,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2876,6 +3364,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2910,6 +3400,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2944,6 +3436,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -2978,6 +3472,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3012,6 +3508,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3046,6 +3544,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3080,6 +3580,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3114,6 +3616,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3148,6 +3652,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3182,6 +3688,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3216,6 +3724,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3250,6 +3760,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3284,6 +3796,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3318,6 +3832,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3352,6 +3868,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3386,6 +3904,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3420,6 +3940,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3454,6 +3976,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3488,6 +4012,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3522,6 +4048,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3556,6 +4084,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3590,6 +4120,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3624,6 +4156,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3658,6 +4192,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3692,6 +4228,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3726,6 +4264,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3760,6 +4300,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3794,6 +4336,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3828,6 +4372,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3862,6 +4408,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3896,6 +4444,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3930,6 +4480,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3964,6 +4516,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -3998,6 +4552,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -4032,6 +4588,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -4066,6 +4624,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -4100,6 +4660,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",
@@ -4201,6 +4763,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "metadata",
@@ -4235,6 +4799,8 @@
         "state": "ready",
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
         "files": [
           {
             "file": "mbox",

@@ -15,27 +15,33 @@ interface ExportBinding {
 	/** The device that signed it, the only one that gets the files. */
 	readonly device: string;
 }
+/** What the hub has read so far, and in `ready` what the two files hold. */
+interface ExportCounts {
+	/** The messages that `metadata` describes. */
+	readonly messages: number;
+	/** Those of them whose stored body is in `mbox`. */
+	readonly bodies: number;
+}
 export interface ExportFile<Kind extends ExportFileKind = ExportFileKind> {
 	readonly file: Kind;
 	readonly byteLength: number;
 	readonly sha256: string;
 }
 export type ExportStatus =
-	| (ExportBinding & {
-			readonly state: "preparing";
-			readonly messages: number;
-			readonly bodies: number;
-	  })
-	| (ExportBinding & {
-			readonly state: "ready";
-			/** Both files, in the order their parts are fetched. */
-			readonly files: readonly [ExportFile<"mbox">, ExportFile<"metadata">];
-			readonly remainingMs: number;
-	  })
+	| (ExportBinding & ExportCounts & { readonly state: "preparing" })
+	| (ExportBinding &
+			ExportCounts & {
+				readonly state: "ready";
+				/** Both files, in the order their parts are fetched. */
+				readonly files: readonly [ExportFile<"mbox">, ExportFile<"metadata">];
+				readonly remainingMs: number;
+			})
 	| (ExportBinding & {
 			readonly state: "failed";
 			readonly reason: "recipient" | "limit" | "cancelled" | "unavailable";
 	  });
+const count = (description: string) => z.int().min(0).meta({ description });
+const countsAgree = ({ messages, bodies }: ExportCounts): boolean => bodies <= messages;
 const contents = { byteLength: z.int().min(1).max(EXPORT_FILE_MAX_BYTES), sha256: Sha256Hex };
 export const ExportStatus: z.ZodType<ExportStatus> = z
 	.discriminatedUnion("state", [
@@ -44,24 +50,26 @@ export const ExportStatus: z.ZodType<ExportStatus> = z
 				state: z.literal("preparing"),
 				id: Ulid,
 				device: Ulid,
-				messages: z.int().min(0).meta({ description: "Messages the hub has read so far." }),
-				bodies: z.int().min(0).meta({ description: "Those of them that it has the body of." }),
+				messages: count("Messages the hub has read so far."),
+				bodies: count("Those of them that it has the body of."),
 			})
-			.refine(({ messages, bodies }) => bodies <= messages, {
-				message: "more bodies than messages",
-			}),
-		z.strictObject({
-			state: z.literal("ready"),
-			id: Ulid,
-			device: Ulid,
-			files: z.tuple([
-				z.strictObject({ file: z.literal("mbox"), ...contents }),
-				z.strictObject({ file: z.literal("metadata"), ...contents }),
-			]),
-			remainingMs: z.int().min(1).max(3_600_000).meta({
-				description: "How long the hub still keeps both files if no other part is fetched.",
-			}),
-		}),
+			.refine(countsAgree, { message: "more bodies than messages" }),
+		z
+			.strictObject({
+				state: z.literal("ready"),
+				id: Ulid,
+				device: Ulid,
+				messages: count("Messages in the metadata file."),
+				bodies: count("Those of them in the mbox file."),
+				files: z.tuple([
+					z.strictObject({ file: z.literal("mbox"), ...contents }),
+					z.strictObject({ file: z.literal("metadata"), ...contents }),
+				]),
+				remainingMs: z.int().min(1).max(3_600_000).meta({
+					description: "How long the hub still keeps both files if no other part is fetched.",
+				}),
+			})
+			.refine(countsAgree, { message: "more bodies than messages" }),
 		z.strictObject({
 			state: z.literal("failed"),
 			id: Ulid,

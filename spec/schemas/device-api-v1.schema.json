@@ -5433,6 +5433,18 @@
               "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
               "description": "A ULID: 26 upper-case Crockford base32 characters."
             },
+            "messages": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Messages in the metadata file."
+            },
+            "bodies": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Those of them in the mbox file."
+            },
             "files": {
               "type": "array",
               "prefixItems": [
@@ -5506,6 +5518,8 @@
             "state",
             "id",
             "device",
+            "messages",
+            "bodies",
             "files",
             "remainingMs"
           ],

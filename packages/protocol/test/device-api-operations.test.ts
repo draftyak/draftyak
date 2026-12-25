@@ -229,12 +229,8 @@ describe("export delivery over the device API", () => {
 	const LARGEST = api.EXPORT_FILE_MAX_BYTES;
 	const owner = { operation: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
 	const binding = { id: owner.operation, device: owner.device };
-	const preparing: api.ExportStatus = {
-		state: "preparing",
-		...binding,
-		messages: 1_200,
-		bodies: 300,
-	};
+	const counts = { messages: 1_200, bodies: 300 };
+	const preparing: api.ExportStatus = { state: "preparing", ...binding, ...counts };
 	const failed = (reason: string) => ({ state: "failed", ...binding, reason });
 	const fileOf = <Kind extends api.ExportFileKind>(
 		file: Kind,
@@ -247,6 +243,7 @@ describe("export delivery over the device API", () => {
 	const statusOf = (mbox: Buffer, metadata: Buffer) => ({
 		state: "ready" as const,
 		...binding,
+		...counts,
 		files: [fileOf("mbox", mbox), fileOf("metadata", metadata)] as const,
 		remainingMs: 1_000,
 	});
@@ -274,6 +271,24 @@ describe("export delivery over the device API", () => {
 			expect(api.checkExportStatus(unbound, owner)).toBe(false);
 		}
 		expect(api.checkRouteResponse("export-status", failed("folder"))).toBe(false);
+	});
+	it("counts the messages and their bodies while the hub works and once the files are ready", () => {
+		const ready: api.ExportStatus = statusOf(randomBytes(10), randomBytes(20));
+		for (const status of [preparing, ready]) {
+			for (const [messages, bodies, valid] of [
+				[0, 0, true],
+				[1_200, 0, true],
+				[1_200, 1_200, true],
+				[1_200, 1_201, false],
+				[1_200, undefined, false],
+				[undefined, 0, false],
+			] as const)
+				expect(
+					api.checkRouteResponseBytes("export-status", received({ ...status, messages, bodies })),
+					`${status.state} ${messages} ${bodies}`,
+				).toBe(valid);
+		}
+		expect(api.checkRouteResponse("export-status", { ...failed("limit"), ...counts })).toBe(false);
 	});
 	it("rebuilds both files of any size from exactly the parts it asked for, one after the other", () => {
 		for (const [mail, lines] of [

@@ -7,10 +7,17 @@ const PART = 524_288;
 /** 1 GiB before encryption, and 1 MiB for what encryption adds. */
 const LARGEST = 1_074_790_400;
 const binding = { id: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
-const preparing = { state: "preparing", ...binding, messages: 1_200, bodies: 300 };
+const counts = { messages: 1_200, bodies: 300 };
+const preparing = { state: "preparing", ...binding, ...counts };
 const mbox = { file: "mbox", byteLength: 2 * PART + 100, sha256: "a".repeat(64) };
 const metadata = { file: "metadata", byteLength: PART + 7, sha256: "b".repeat(64) };
-const ready = { state: "ready", ...binding, files: [mbox, metadata], remainingMs: 600_000 };
+const ready = {
+	state: "ready",
+	...binding,
+	...counts,
+	files: [mbox, metadata],
+	remainingMs: 600_000,
+};
 const failed = { state: "failed", ...binding, reason: "limit" };
 const request = { id: binding.id, file: "mbox", offset: 0 };
 const answer = { ...request, data: Buffer.from("DYTEST-export").toString("base64url") };
@@ -95,11 +102,12 @@ export function exportCases(): ApiCase[] {
 	status("preparing-as-ready", { ...preparing, state: "ready" });
 	status("failed-as-preparing", { ...failed, state: "preparing" });
 
+	// Both states count alike: so far while the hub works, and in the end what the files hold.
 	for (const [label, change, valid] of [
-		["nothing-yet", { messages: 0, bodies: 0 }, true],
+		["no-messages", { messages: 0, bodies: 0 }, true],
 		["no-bodies", { bodies: 0 }, true],
-		["all-bodies", { bodies: preparing.messages }, true],
-		["more-bodies-than-messages", { bodies: preparing.messages + 1 }, false],
+		["all-bodies", { bodies: counts.messages }, true],
+		["more-bodies-than-messages", { bodies: counts.messages + 1 }, false],
 		[
 			"largest-counts",
 			{ messages: Number.MAX_SAFE_INTEGER, bodies: Number.MAX_SAFE_INTEGER },
@@ -112,10 +120,11 @@ export function exportCases(): ApiCase[] {
 		["fraction-of-bodies", { bodies: 0.5 }, false],
 		["text-messages", { messages: "1200" }, false],
 		["null-bodies", { bodies: null }, false],
-		["with-files", { files: ready.files }, false],
-		["with-time-left", { remainingMs: 600_000 }, false],
 	] as const)
-		status(`preparing-${label}`, { ...preparing, ...change }, valid);
+		for (const value of [preparing, ready])
+			status(`${value.state}-${label}`, { ...value, ...change }, valid);
+	status("preparing-with-files", { ...preparing, files: ready.files });
+	status("preparing-with-time-left", { ...preparing, remainingMs: 600_000 });
 
 	for (const reason of ["recipient", "limit", "cancelled", "unavailable"])
 		status(`failed-${reason}`, { ...failed, reason }, true);
@@ -126,6 +135,7 @@ export function exportCases(): ApiCase[] {
 		["null-reason", { reason: null }],
 		["two-reasons", { reason: ["limit", "cancelled"] }],
 		["with-files", { files: ready.files }],
+		["with-counts", counts],
 		["with-detail", { detail: "DYTEST" }],
 	] as const)
 		status(`failed-${label}`, { ...failed, ...change });
@@ -170,7 +180,6 @@ export function exportCases(): ApiCase[] {
 		["fraction-of-time", 0.5, false],
 	] as const)
 		status(`ready-${label}`, { ...ready, remainingMs }, valid);
-	status("ready-with-counts", { ...ready, messages: 1_200, bodies: 300 });
 
 	const owner = { operation: ready.id, device: ready.device };
 	for (const [label, value] of Object.entries({ preparing, ready, failed })) {
