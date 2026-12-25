@@ -64,7 +64,7 @@ fn a_body_holds_the_values_as_they_are_and_never_outgrows_its_memory() {
     ] {
         let members = [(worst.as_str(), worst.as_str()), ("b", worst.as_str())];
         let body = object(&members);
-        assert!(body.len() <= room(&members));
+        assert!(body.len() <= room(&members) && room(&members) <= body.capacity());
         let read: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(read[&worst], json!(worst));
     }
