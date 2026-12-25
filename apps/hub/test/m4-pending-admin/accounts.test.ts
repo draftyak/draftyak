@@ -20,6 +20,7 @@ import type { ServiceFixture } from "./service-fixture.ts";
 requireLoopbackNetworkGuard();
 const { count, envelope, refusal, refusalOf, refused, row, SAS } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
+const { FakeClock, settle } = await import("../kernel/fake-clock.ts");
 const { NativeAccounts } = await import("../../src/accounts/records.ts");
 const { Authorizer } = await import("../../src/authz/authorizer.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
@@ -643,6 +644,59 @@ describe("disconnecting an account", () => {
 			expect(row(f, id)?.consumed_at).toBeNull();
 		},
 	);
+
+	it("runs one deletion when an approval that was taken back is repeated, and starts it at once", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const clock = new FakeClock(f.time.wall, f.time.mono);
+		const accountId = f.createAccount();
+		let busy: Promise<unknown> | undefined;
+		const lock = (): void => {
+			// Until this has ended, nobody can read the store.
+			busy = f.session.store.migrate("core");
+		};
+		const write: AccountDisconnectPort["write"] = (work) => {
+			if (busy) return disconnect.write(work);
+			const done = takenBack(disconnect, work);
+			lock();
+			return done;
+		};
+		const run = vi.fn(disconnect.run).mockRejectedValueOnce(new ChannelError("GMAIL_PURGE_FAILED"));
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, write, run }),
+			}),
+		);
+		const waits = () => clock.pending().map(({ ms }) => ms);
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+		await busy;
+		// The first deletion can't read the store either, twice, and rests for longer each time.
+		expect(waits()).toEqual([15_000]);
+		lock();
+		clock.elapse();
+		await busy;
+		expect(waits()).toEqual([15_000]);
+		clock.elapse();
+		await settle();
+		expect(waits()).toEqual([15_000]);
+		expect(run).not.toHaveBeenCalled();
+
+		const { promise, resolve } = Promise.withResolvers<void>();
+		purge.hold.run = promise;
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		await expect.poll(() => run.mock.calls).toHaveLength(1);
+		await settle();
+		// This try failed, so the next one comes after the first pause again.
+		for (const wait of clock.pending()) clock.elapse(wait);
+		await settle();
+		expect(purge.steps).toEqual([`run ${accountId}`]);
+		expect(waits()).toEqual([]);
+		resolve();
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+		await service.close();
+		expect(run).toHaveBeenCalledTimes(2);
+	});
 
 	it("lets the hub close when a deletion goes on after it was told to stop", async () => {
 		const f = await setup();
