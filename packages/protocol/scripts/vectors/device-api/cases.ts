@@ -1,7 +1,7 @@
 import { createECDH, createPublicKey } from "node:crypto";
 import { SendReview } from "../../../src/device-api.ts";
 import { type Flag, flagsHash } from "../../../src/flags.ts";
-import { jcsSha256 } from "../../../src/hash.ts";
+import { jcsSha256, sha256Hex } from "../../../src/hash.ts";
 import { canonicalize } from "../../../src/jcs.ts";
 import { contentHash, SendSnapshotV1, sendWindow } from "../../../src/snapshot.ts";
 import { requiredAckCodes } from "../../../src/statements.ts";
@@ -44,6 +44,8 @@ function publicPoint(scalar: number): string {
 }
 export const publicKey: string = publicPoint(1);
 const otherKey = publicPoint(2);
+/** A hub's ID: the SHA-256 of its identity key's SPKI DER. */
+export const hubOf = (key: string): string => sha256Hex(Buffer.from(key, "base64url"));
 // A fixture key only: Bech32 of the bytes 0 to 31.
 export const ageRecipient = "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m";
 // A pairing SAS with leading zeros, as the hub shows it for the fixture's candidate.
@@ -314,6 +316,7 @@ const requestIds: Readonly<Record<string, number>> = {
 	"access.advertised-addresses-set": 0,
 	"security.device-capabilities": 1,
 	"security.pin-change": 0,
+	"security.key-rotate": 0,
 	"data.export": 1,
 	"data.backup": 0,
 	"ai.credential-connect": 1,
@@ -370,6 +373,18 @@ export function apiCases(): ApiCase[] {
 			digest: "c".repeat(64),
 		}),
 	};
+	const rotation = {
+		oldKey: publicKey,
+		statement: encoded({
+			v: 1,
+			hub: hubOf(publicKey),
+			epoch: 1,
+			keyUse: "identity",
+			newKey: otherKey,
+			iat: SNAPSHOT_IAT,
+		}),
+		signature: envelope.signature,
+	};
 	const fixtures: Record<string, unknown> = {
 		DeviceStatus: pending,
 		BootstrapRequest: { pin: "123456" },
@@ -396,6 +411,8 @@ export function apiCases(): ApiCase[] {
 		...listenerValues,
 		...backupValues,
 		...exportValues,
+		HubKeyRotationsRequest: { hub: hubOf(publicKey) },
+		HubKeyRotations: { rotations: [rotation], more: false },
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -1018,6 +1035,7 @@ export function apiCases(): ApiCase[] {
 		"backup-part": fixtures.BackupPartRequest,
 		"export-part": fixtures.ExportPartRequest,
 		"export-cancel": fixtures.ExportCancelRequest,
+		"hub-key-rotations": fixtures.HubKeyRotationsRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -1040,6 +1058,7 @@ export function apiCases(): ApiCase[] {
 		"export-status": fixtures.ExportStatus,
 		"export-part": fixtures.ExportPart,
 		"export-cancel": fixtures.ExportCancelled,
+		"hub-key-rotations": fixtures.HubKeyRotations,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

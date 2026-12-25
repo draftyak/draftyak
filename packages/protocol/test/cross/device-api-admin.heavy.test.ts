@@ -103,7 +103,14 @@ describe("cross-language admin reviews and challenges", () => {
 														address,
 														recipient: `age1${Buffer.from(pin).toString("hex").replace(/[1b]/g, "q").slice(0, 58)}`,
 													}
-												: adminSubject(subjectFor(kind));
+												: kind === "security.key-rotate"
+													? {
+															...adminSubject("key-rotate"),
+															newHub: Buffer.from(pin).toString("hex"),
+															epoch,
+															devices: epoch + 1,
+														}
+													: adminSubject(subjectFor(kind));
 					const fixture = adminFixture(kind, subject);
 					const review = member(fixture, "review"),
 						challenge = member(fixture, "challenge");

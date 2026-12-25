@@ -45,6 +45,7 @@ const names: readonly SubjectName[] = [
 	"advertised-addresses",
 	"device",
 	"pin-change",
+	"key-rotate",
 	"export",
 	"backup",
 	"plugin-install",
@@ -208,6 +209,7 @@ describe("admin review kinds", () => {
 			api.AdminAutoDraftEnableSubject,
 		);
 		expect(api.DEVICE_API_SCHEMAS.AdminPinChangeSubject).toBe(api.AdminPinChangeSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminKeyRotateSubject).toBe(api.AdminKeyRotateSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginInstallSubject).toBe(api.AdminPluginInstallSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginUpgradeSubject).toBe(api.AdminPluginUpgradeSubject);
 	});
@@ -256,6 +258,9 @@ describe("admin subjects", () => {
 		expect(required("AdminBindAddressSubject")).toEqual([["address", "current"]]);
 		expect(required("AdminAdvertisedAddressesSubject")).toEqual([["addresses", "current"]]);
 		expect(required("AdminPinChangeSubject")).toEqual([["ownerUserId", "pinVersion", "scope"]]);
+		expect(required("AdminKeyRotateSubject")).toEqual([
+			["devices", "epoch", "hub", "keyUse", "newHub"],
+		]);
 		const provider = [
 			"destination",
 			"disclosureVersion",
@@ -282,6 +287,7 @@ describe("admin subjects", () => {
 			"advertised-addresses": api.AdminAdvertisedAddressesSubject,
 			device: api.AdminDeviceCapabilitiesSubject,
 			"pin-change": api.AdminPinChangeSubject,
+			"key-rotate": api.AdminKeyRotateSubject,
 			export: api.AdminDataExportSubject,
 			backup: api.AdminDataBackupSubject,
 			"plugin-install": api.AdminPluginInstallSubject,

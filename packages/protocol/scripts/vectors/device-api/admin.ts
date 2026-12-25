@@ -34,6 +34,7 @@ export const reviewKinds: readonly string[] = [
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"security.pin-change",
+	"security.key-rotate",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -75,7 +76,7 @@ function fixtureKey(scalar: number): string {
 }
 const otherKey = fixtureKey(3);
 // The canonical SPKI form of the point (1, 1), which is not on P-256.
-const offCurveKey = spki(
+export const offCurveKey: string = spki(
 	Buffer.concat([
 		Buffer.from([4]),
 		Buffer.alloc(31),
@@ -100,6 +101,7 @@ export type SubjectName =
 	| "advertised-addresses"
 	| "device"
 	| "pin-change"
+	| "key-rotate"
 	| "export"
 	| "backup"
 	| "plugin-install"
@@ -194,6 +196,14 @@ export function adminSubject(name: SubjectName): ObjectValue {
 			};
 		case "pin-change":
 			return { scope: "pin", ownerUserId: id.author, pinVersion: 1 };
+		case "key-rotate":
+			return {
+				keyUse: "identity",
+				hub: statementBase().hub,
+				newHub: "b".repeat(64),
+				epoch: statementBase().epoch,
+				devices: 2,
+			};
 		case "plugin-install":
 			return {
 				v: 1,
@@ -251,6 +261,7 @@ const subjectNames: Readonly<Record<string, SubjectName>> = {
 	"access.advertised-addresses-set": "advertised-addresses",
 	"security.device-capabilities": "device",
 	"security.pin-change": "pin-change",
+	"security.key-rotate": "key-rotate",
 	"data.export": "export",
 };
 export const subjectFor = (kind: string): SubjectName =>
@@ -275,7 +286,7 @@ export function adminFixture(
 	};
 	const statement = { ...statementBase(), op: id.op, kind: statementKind, digest };
 	if (
-		(kind === "plugin.install" || kind === "plugin.upgrade") &&
+		["plugin.install", "plugin.upgrade", "security.key-rotate"].includes(kind) &&
 		subject !== null &&
 		typeof subject === "object" &&
 		!Array.isArray(subject)
@@ -292,7 +303,7 @@ export function adminFixture(
 	};
 }
 const part = (fixture: ObjectValue, name: string): ObjectValue => fixture[name] as ObjectValue;
-function signed(fixture: ObjectValue, change: ObjectValue): ObjectValue {
+export function signed(fixture: ObjectValue, change: ObjectValue): ObjectValue {
 	const copy = clone(fixture);
 	part(copy, "challenge").statement = encoded({
 		...decode(part(copy, "challenge").statement),
@@ -512,6 +523,7 @@ export function adminCases(): ApiCase[] {
 		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
 		["pin-change", adminSubject("pin-change")],
+		["key-rotate", adminSubject("key-rotate")],
 		["export", exported],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
@@ -531,6 +543,7 @@ export function adminCases(): ApiCase[] {
 		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
 		"pin-change": "AdminPinChangeSubject",
+		"key-rotate": "AdminKeyRotateSubject",
 		export: "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
@@ -550,6 +563,7 @@ export function adminCases(): ApiCase[] {
 		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",
 		"pin-change": "security.pin-change",
+		"key-rotate": "security.key-rotate",
 		export: "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
@@ -1202,7 +1216,7 @@ export function adminCases(): ApiCase[] {
 		);
 	add("response-operation-review-refused-kind", "response", {
 		route: "operation-review",
-		value: part(adminFixture("security.key-rotate", device), "review"),
+		value: part(adminFixture("tool.enable", device), "review"),
 	});
 	add("response-operation-review-refused-export", "response", {
 		route: "operation-review",

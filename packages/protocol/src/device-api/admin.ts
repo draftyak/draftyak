@@ -9,6 +9,7 @@ import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
 import type { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import type { AdminKeyRotateSubject } from "./hub-key.ts";
 import type {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -31,6 +32,7 @@ const reviewKinds = [
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"security.pin-change",
+	"security.key-rotate",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -448,6 +450,7 @@ export type AdminOperationReview =
 	| AdminReview<"access.advertised-addresses-set", AdminAdvertisedAddressesSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
 	| AdminReview<"security.pin-change", AdminPinChangeSubject>
+	| AdminReview<"security.key-rotate", AdminKeyRotateSubject>
 	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>
 	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>

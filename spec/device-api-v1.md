@@ -49,8 +49,7 @@ The events socket upgrades with WebSocket subprotocol `draftyak.events.v1`.
 The conditional host contract adds its exclusive role and host frames later;
 ordinary device routes do not accept a host peer. Other routes for inbox, drafts,
 outbox lists/actions, settings and audit are hub-request contracts. Claim exchange,
-scheduling summaries, code relay, the Slack tokens and hub-key delivery retain
-their own contracts.
+scheduling summaries, code relay and the Slack tokens retain their own contracts.
 
 ## Requests and status
 
@@ -181,7 +180,8 @@ kind/id, review id and pinned hub/device, then:
   confirmed device with approve; they do not apply pair-confirm's preset rule.
 - Admin: the review's kind is one of `ADMIN_REVIEW_KINDS`; op equals the
   request and review ID; kind and digest equal the review's. A
-  `security.device-capabilities` subject must not name the signing device.
+  `security.device-capabilities` subject must not name the signing device, and
+  the hub and epoch of a `security.key-rotate` subject equal the statement's.
 
 The session review digest covers `target`, but the signed authorization has no
 target member. The consuming producer must derive the target from the same
@@ -200,29 +200,32 @@ Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
 `policy.routing-loosen`, `policy.auto-draft-enable`, `tool.secret-set`,
 `access.bind-address-add`, `access.advertised-addresses-set`,
-`security.device-capabilities`, `security.pin-change`, `data.export`,
-`data.backup`, `ai.credential-connect` and `ai.credential-disconnect`. Each is an
-OperationReview member of that kind with the digest and remainingMs rules above.
+`security.device-capabilities`, `security.pin-change`, `security.key-rotate`,
+`data.export`, `data.backup`, `ai.credential-connect` and
+`ai.credential-disconnect`. Each is an OperationReview member of that kind with
+the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds and `data.export`, `[account,instance]` for
 the policy kinds, `[instanceId]` for `tool.secret-set`, `[device]` for
 `security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
-address kinds, `security.pin-change` and `data.backup`. Four kinds also carry
-the wanted value, while the hub reads everything else from its own records:
-`access.bind-address-add` an `address`, `access.advertised-addresses-set` its
-`addresses` and `data.export` its `recipient`, in their subject's form, and
-`security.device-capabilities` its `capabilities`, the whole set the device
-should hold, nonempty, unique and in read/draft/organize/approve/admin order.
-OperationRequest refuses any other count, a missing wanted value and every other
-member for these kinds, so the hub answers `INVALID_REQUEST`.
+address kinds, `security.pin-change`, `security.key-rotate` and `data.backup`.
+Four kinds also carry the wanted value, while the hub reads everything else from
+its own records: `access.bind-address-add` an `address`,
+`access.advertised-addresses-set` its `addresses` and `data.export` its
+`recipient`, in their subject's form, and `security.device-capabilities` its
+`capabilities`, the whole set the device should hold, nonempty, unique and in
+read/draft/organize/approve/admin order. OperationRequest refuses any other count,
+a missing wanted value and every other member for these kinds, so the hub answers
+`INVALID_REQUEST`.
 
 An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
 still make no valid subject from the hub's current records: an address that was
 added before or would be the ninth, an unchanged list, a set the device can't be
-widened to, a key for an instance whose endpoint isn't `https`, or an export of a
-chat account. The hub then creates nothing and answers `STALE`.
+widened to, a key for an instance whose endpoint isn't `https`, an export of a
+chat account, or another new key for a hub that has changed its key 4,096 times.
+The hub then creates nothing and answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -372,6 +375,17 @@ chat account. The hub then creates nothing and answers `STALE`.
   hash. A new PIN of another form is `INVALID_REQUEST`, and the operation still
   waits for its secret. The statement is signed with the PIN that is still in
   force. A forgotten PIN isn't changed this way: that is recovery.
+- `security.key-rotate`: `{keyUse:'identity',hub,newHub,epoch,devices}`: a new
+  identity key for the hub. `hub` and `newHub` are its ID now and afterwards, each
+  the SHA-256 of an identity key's SPKI DER, the `hid` that devices pin. They
+  differ, and the window shows both as it shows a hub's ID at pairing
+  ([Pairing v1](pairing-v1.md) section 3). `epoch` is the hub's current one, which
+  the change keeps. `devices`, at least 1, counts the confirmed devices that will
+  have to follow ([Hub key changes](#device-operations)), the signing one included.
+  The request names no key: the hub makes it before the review, so the digest binds
+  exactly the key that the owner sees, and drops it if the operation ends without
+  being accepted. Only a confirmed device can ask for this operation and sign it,
+  with the PIN; the command line can't.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
   recipient}`: one mailbox, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
@@ -405,8 +419,9 @@ them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
-current set), the address kinds' `current` and the PIN's version must still match
-the hub's records. For the policy kinds so must the instance's name, profile and
+current set), the address kinds' `current`, the PIN's version and every member of
+a `security.key-rotate` subject must still match the hub's records, the prepared
+key included. For the policy kinds so must the instance's name, profile and
 endpoint, its destination as the hub classifies it at that moment, and the
 declared training posture. Automatic drafts with `cloud-no-train` still need their
 routing consent. For the AI kinds the instance must still exist, and its `name`
@@ -450,6 +465,7 @@ serve the route yet.
 | export-status | `GET /device/v1/operations/<id>/export` | confirmed admin, and the device that signed the operation | none | ExportStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | export-part | `POST /device/v1/export/parts` | confirmed admin, and the device that signed the operation | ExportPartRequest / 1 KiB | ExportPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| hub-key-rotations | `POST /device/v1/hub-key/rotations` | confirmed read | HubKeyRotationsRequest / 1 KiB | HubKeyRotations / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -608,6 +624,68 @@ No member names a folder, a file name or an address: the app chooses where the
 files go and what they are called. Mail stands in no answer except as the
 encrypted bytes of a part. These forms grant nothing by themselves, and a hub that
 doesn't serve the routes yet answers `NOT_FOUND`.
+
+**Hub key changes.** An accepted `security.key-rotate` operation gives the hub a
+new identity key, and so a new ID. The hub answers the signer first. Then it serves
+a certificate with the new key, closes every connection and ends every pairing
+window, whose code names the old ID. A device that has pinned the old ID can't
+connect any more. It follows by itself, once it has proof that the key it pinned
+chose the new one.
+
+HubKeyRotationsRequest is `{hub}`: the ID the device has pinned, or the one that
+the records it already has lead to. HubKeyRotations is `{rotations,more}`: the
+changes after that ID in the order they were made, at most 4, and whether others
+follow, which only a full answer can say. A record is
+`{oldKey,statement,signature}`: the SPKI of the outgoing key, since a device holds
+only its hash; the `hub-key-rotate.v1` statement ([Approval v1](approval-v1.md)) as
+base64url of its canonical JCS bytes, at most 512 characters; and the outgoing key's
+signature. The hub keeps the record of every change it made, at most 4,096. Asked
+about its present ID it answers an empty list, and `NOT_FOUND` for an ID that it
+never had.
+
+A device connects with its pin first, at every address it knows. Where none
+answers with the pinned key but a server proves another one, it may do this:
+
+1. It opens a connection of a kind of its own. It shows its certificate as always
+   and doesn't compare the pin, but keeps the SHA-256 of the key that the server
+   proved in the handshake. It sends this route's request and no other, and
+   believes nothing it reads.
+2. While `more` is true it asks for the records after the last one, up to 4,096 in
+   all and only ever from a server that proves the same key.
+3. It requires `checkHubKeyChain(rotations,{hub,epoch,server})`, in TypeScript and
+   Rust, of all records together: `hub` is its pin, `epoch` the one it was paired
+   in and `server` the hash from step 1. The first outgoing key must hash to the
+   pin, and every other to the ID that the record before it led to. Each
+   signature must be the outgoing key's, over a statement that names that key's
+   ID, this epoch and the use `identity`. No key may come twice, and the last new
+   key must be the one that the server proved. There are 1 to 4,096 records.
+4. Only then does it replace its pin with `server`, in one atomic write that
+   touches nothing else, and connects as usual.
+
+Otherwise it changes nothing and says that another hub answers there. After
+`NOT_FOUND` or `FORBIDDEN` it says that it may have to be paired again: a restore
+gives the hub its older key back and revokes every device. Any server can answer
+that here, so the device deletes nothing on such an answer.
+
+The epoch is what refuses an old record after a restore. Devices then pair with the
+older key again, in a new epoch, while the hub from before the restore, or whoever
+has its files, can still prove the key that followed. So a restore has to start an
+epoch that the hub was never in, also when one backup is restored twice. The rule
+holds up no confirmed device: a new epoch ends every confirmation, so each record
+that a device still needs was made in the epoch it was paired in.
+
+A server in the middle that answers with its own key learns the device's public
+certificate, by which it can recognise the device again, and the ID it has pinned.
+It learns nothing else and can't use the handshake at the hub, because the device
+signed it for that server's key alone. It can't make a record without the pinned
+key, and records it saw elsewhere are no use, because they don't end at a key that
+it can prove. One thing a change can't undo: whoever has stolen the outgoing key can
+answer as the hub to the devices that still pin it, and lead them to a key of their
+own. After a theft, a device that hasn't followed yet is paired again.
+
+No event announces a change. The closed connections already make every connected
+device look, a device that was away has to follow the same way, and an event could
+get lost and would prove nothing.
 
 ## Events and failures
 
