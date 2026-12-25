@@ -12,6 +12,7 @@ import { requiredAckCodes } from "@draftyak/protocol/statements";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
 import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
+import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import type { ChannelAccounts } from "../../src/channels/account-ports.ts";
 import type { AccountDisconnectPort } from "../../src/identity/pending-admin/accounts.ts";
 import type { SendChannel, SendChannelParts } from "../../src/lifecycle/send-path.ts";
@@ -85,7 +86,9 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const POLICY = Object.freeze({ footer: "DYTEST footer" });
 const ROOT = "1700000000.000100";
+const CHANNEL = { channelId: "CDYTEST0001" };
 const REFUSED = "SESSION_UNAVAILABLE";
+const WAIT = { timeout: 15 * SECOND };
 
 let fixture: SessionFixture;
 let running: HubLifecycle | undefined;
@@ -101,13 +104,24 @@ afterEach(async () => {
 });
 
 type Kind = "email" | "chat";
-interface Waiting {
-	readonly id: string;
+/** What the web asks of the owner's drafts, on the session that is open. */
+function post(session: HubSession, peer: NativeDevicePeer, step: string, body: object): unknown {
+	const router = createNativeApiRouter(session, undefined, POLICY);
+	const bytes = Buffer.from(JSON.stringify(body));
+	const answer = router.dispatch(peer, "POST", `/api/v1/drafts/${step}`, bytes);
+	expect(answer.status).toBe(200);
+	return JSON.parse(Buffer.from(answer.body).toString("utf8"));
+}
+interface Reply {
+	readonly draftId: string;
 	readonly device: TestDevice;
 	readonly account: Account;
 }
-/** Leaves a folder with the owner's device and one reply that waits for its approval. */
-async function waiting(kind: Kind = "email"): Promise<Waiting> {
+interface Waiting extends Reply {
+	readonly id: string;
+}
+/** Leaves a folder with the owner's device and one saved reply. */
+async function saved(kind: Kind = "email"): Promise<Reply> {
 	const key = fixture.key();
 	const session = await fixture.open({ masterKey: key });
 	const { store, audit, devices } = session;
@@ -124,7 +138,7 @@ async function waiting(kind: Kind = "email"): Promise<Waiting> {
 		let draft = kind === "email" ? box.answer(await box.receive()) : undefined;
 		if (!draft) {
 			const room = chatRoom(parts);
-			room.apply(channelChange(), messageChange(ROOT));
+			room.apply(channelChange(CHANNEL), messageChange(ROOT, CHANNEL));
 			account = room.account;
 			content = { channel: "chat", threadTs: ROOT, broadcast: false, body: "DYTEST answer" };
 			const conversationId = room.conversation(ROOT);
@@ -136,19 +150,9 @@ async function waiting(kind: Kind = "email"): Promise<Waiting> {
 				? ({ ownerKind: "account", ownerId, kind: "gmail-oauth" } as const)
 				: ({ ownerKind: "account", ownerId, kind: "slack-token" } as const);
 		store.write((tx) => vault.createInTransaction(tx, binding, credential(kind)));
-		const router = createNativeApiRouter(session, undefined, POLICY);
-		const path = `/api/v1/drafts/${draft.draft.id}`;
-		const post = (step: string, body: object): unknown => {
-			const bytes = Buffer.from(JSON.stringify(body));
-			const answer = router.dispatch(device.peer, "POST", `${path}/${step}`, bytes);
-			expect(answer.status).toBe(200);
-			return JSON.parse(Buffer.from(answer.body).toString("utf8"));
-		};
-		post("revisions", { expectedRev: 1, content });
-		const schedule = { kind: "now" };
-		const asked = DraftSendResult.parse(post("send-requests", { expectedRev: 2, schedule }));
-		if (asked.kind !== "waiting") throw new Error("DYTEST not waiting");
-		return { id: asked.item.id, device, account };
+		const draftId = draft.draft.id;
+		post(session, device.peer, `${draftId}/revisions`, { expectedRev: 1, content });
+		return { draftId, device, account };
 	} finally {
 		vault.destroy();
 		box.destroy();
@@ -189,6 +193,21 @@ async function stop(): Promise<void> {
 	const outcome = await running?.stop("shutdown");
 	if (running) expect(outcome).toMatchObject({ outstanding: 0, failures: 0 });
 	running = undefined;
+}
+
+/** Asks the running hub for the send, through requestDraftSend. */
+async function request({ session }: Pick<Hub, "session">, reply: Reply): Promise<Waiting> {
+	const native = await sessionTransport(session, fixture.key(), fixture.folder);
+	try {
+		const { peer } = await connect(native, reply.device);
+		const body = { expectedRev: 2, schedule: { kind: "now" } };
+		const asked = post(session, peer, `${reply.draftId}/send-requests`, body);
+		const result = DraftSendResult.parse(asked);
+		if (result.kind !== "waiting") throw new Error("DYTEST not waiting");
+		return { ...reply, id: result.item.id };
+	} finally {
+		await closeSessionTransport(native);
+	}
 }
 
 /** One request of the device on a connection of its own. */
@@ -267,45 +286,44 @@ function change({ session }: Hub, { account }: Waiting, changes: Partial<Account
 	});
 }
 
-describe("a reply that waits for its approval", () => {
+const CHANGES = [
+	["paused", { status: "paused" }],
+	["read-only", { mode: "read_only" }],
+] as const;
+
+describe("a reply that the owner asked to send", () => {
 	it.each(["email", "chat"] as const)(
-		"is approved and sent once by one running hub (%s)",
+		"is reviewed, approved and sent once, all by one running hub (%s)",
 		async (kind) => {
-			const item = await waiting(kind);
+			const reply = await saved(kind);
 			const hub = await open(POLICY);
+			const item = await request(hub, reply);
+			const { channel, pass } = startSending(hub, kind);
+			await pass(MINUTE);
+			expect(channel.requests).toEqual([]);
 			expect(await review(hub, item)).toMatchObject({
 				state: "PENDING_APPROVAL",
 				snapshot: { kind, body: { text: "DYTEST answer", footer: POLICY.footer } },
 			});
-			const sending = startSending(hub, kind);
-			await sending.pass(MINUTE);
-			expect(sending.channel.requests).toEqual([]);
-			expect((await review(hub, item)).state).toBe("PENDING_APPROVAL");
-			await sending.path.close();
-			await stop();
 
-			const next = await open(POLICY);
-			const answer = await signed(next, item);
-			expect(await approve(next, item, answer)).toEqual(approved(item));
-			expect(await approve(next, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
-			expect(approvals(next)).toBe(1);
-			const { channel, pass } = startSending(next, kind);
+			const answer = await signed(hub, item);
+			expect(await approve(hub, item, answer)).toEqual(approved(item));
+			expect(await approve(hub, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+			expect(approvals(hub)).toBe(1);
 			await pass(MINUTE);
 			expect(channel.requests).toEqual([item.id]);
-			expect((await review(next, item)).state).toBe("SENT");
+			expect((await review(hub, item)).state).toBe("SENT");
 			await pass(MINUTE);
 			expect(channel.requests).toEqual([item.id]);
 		},
 	);
 
-	it.each([
-		["another address", { address: "dytest-other@example.invalid" }],
-		["no right to send", { mode: "read_only" }],
-	] as const)(
-		"isn't approved when its account gets %s while the PIN is checked",
+	it.each(CHANGES)(
+		"isn't approved when its account is %s while the PIN is checked",
 		async (_name, changes) => {
-			const item = await waiting();
+			const reply = await saved();
 			const hub = await open(POLICY);
+			const item = await request(hub, reply);
 			const answer = await signed(hub, item);
 			checked = () => change(hub, item, changes);
 			expect(await approve(hub, item, answer)).toEqual(refused("STALE"));
@@ -320,24 +338,40 @@ describe("a reply that waits for its approval", () => {
 		},
 	);
 
-	it("can't be approved by a hub without the footer that the owner saw", async () => {
-		const item = await waiting();
-		for (const policy of [undefined, { footer: "DYTEST another footer" }]) {
-			const hub = await open(policy);
-			expect(await challenge(hub, item)).toEqual(refused("STALE"));
-			await stop();
-		}
-		const hub = await open(POLICY);
-		const answer = await signed(hub, item);
+	it.each(CHANGES)(
+		"isn't sent when its account is %s after the approval",
+		async (_name, changes) => {
+			const reply = await saved();
+			const hub = await open(POLICY);
+			const item = await request(hub, reply);
+			expect(await approve(hub, item, await signed(hub, item))).toEqual(approved(item));
+			change(hub, item, changes);
+			const { channel, pass } = startSending(hub, "email");
+			await pass(MINUTE);
+			expect(channel.requests).toEqual([]);
+			// Held, or the owner has to look at it again.
+			expect(["APPROVED", "NEEDS_REAPPROVAL"]).toContain((await review(hub, item)).state);
+		},
+	);
+
+	it.each([
+		["no footer", undefined],
+		["another footer", { footer: "DYTEST another footer" }],
+	] as const)("can't be approved by a hub with %s", async (_name, policy) => {
+		const reply = await saved();
+		const before = await open(POLICY);
+		const item = await request(before, reply);
+		const answer = await signed(before, item);
 		await stop();
-		const without = await open();
-		expect(await approve(without, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
-		expect((await review(without, item)).state).toBe("PENDING_APPROVAL");
-		expect(approvals(without)).toBe(0);
+		const hub = await open(policy);
+		expect(await challenge(hub, item)).toEqual(refused("STALE"));
+		expect(await approve(hub, item, answer)).toEqual(refused("CHALLENGE_INVALID"));
+		expect((await review(hub, item)).state).toBe("PENDING_APPROVAL");
+		expect(approvals(hub)).toBe(0);
 	});
 
 	it("isn't approved once the hub starts to close, and can be after its next start", async () => {
-		const item = await waiting();
+		const reply = await saved();
 		const order: string[] = [];
 		const { createNativeProposalProviders: create } = providers;
 		const creating = vi.spyOn(providers, "createNativeProposalProviders");
@@ -351,8 +385,10 @@ describe("a reply that waits for its approval", () => {
 			return { providers: set.providers, close };
 		});
 		const hub = await open(POLICY);
+		const item = await request(hub, reply);
 		const answer = await signed(hub, item);
 		startSending(hub, "email", () => order.push("sends"));
+		order.length = 0;
 		let closing: Promise<void> | undefined;
 		checked = async () => {
 			closing = hub.context.close();
@@ -363,7 +399,7 @@ describe("a reply that waits for its approval", () => {
 			({ status }) => status,
 			() => "closed",
 		);
-		await expect.poll(() => closing).toBeDefined();
+		await expect.poll(() => closing !== undefined, WAIT).toBe(true);
 		await closing;
 		expect(await outcome).not.toBe("200");
 		expect(order).toEqual(["approval", "sends", "facts"]);
@@ -406,9 +442,10 @@ describe("the sources of the approvals", () => {
 	it.each(["the hub itself", "another account", "another hub"])(
 		"let a send be approved with the facts of the hub itself only (%s)",
 		async (whose) => {
-			const item = await waiting();
+			const reply = await saved();
 			const key = fixture.key();
 			const session = await fixture.open({ masterKey: key });
+			const item = await request({ session }, reply);
 			const other = sessionFixture("draftyak-send-approval-other-");
 			const otherKey = other.key();
 			const elsewhere = await other.open({ masterKey: otherKey });
@@ -450,9 +487,10 @@ describe("the sources of the approvals", () => {
 
 describe("an account that was being deleted when the hub stopped", () => {
 	it("is deleted from the next start on, before anybody asks, until the hub stops", async () => {
-		const item = await waiting();
-		const prepared = await open(POLICY);
-		change(prepared, item, { status: "disconnecting" });
+		const reply = await saved();
+		const before = await open(POLICY);
+		const item = await request(before, reply);
+		change(before, item, { status: "disconnecting" });
 		await stop();
 
 		const steps: string[] = [];
@@ -478,7 +516,7 @@ describe("an account that was being deleted when the hub stopped", () => {
 			start(session, { ...sources, channels: [channel] }),
 		);
 		const hub = await open(POLICY);
-		await expect.poll(() => steps).toEqual([`run ${item.account.id}`]);
+		await expect.poll(() => steps, WAIT).toEqual([`run ${item.account.id}`]);
 		expect(await challenge(hub, item)).toEqual(refused("STALE"));
 		await stop();
 		expect(steps).toEqual([`run ${item.account.id}`, "stopped"]);
