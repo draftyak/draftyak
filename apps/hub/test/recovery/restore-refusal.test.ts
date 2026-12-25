@@ -29,7 +29,14 @@ import {
 	NEW_PIN,
 	requiredAuthorityResetBinding,
 } from "./authority-reset-fixture.ts";
-import { EARLIER, flipped, laterBackup, rehashed, rewrittenBackup } from "./restore-files.ts";
+import {
+	EARLIER,
+	flipped,
+	laterBackup,
+	rehashed,
+	rewrittenBackup,
+	WITH_CONTENT,
+} from "./restore-files.ts";
 
 const WINDOWS = process.platform === "win32";
 const nativeBinding = requiredAuthorityResetBinding();
@@ -156,12 +163,11 @@ describe("the reason of a refused backup file", () => {
 			"backup",
 			rewritten("DELETE FROM _migrations_revisions WHERE name='0001_native_revisions';"),
 		],
+		["the synced content", "later", rewritten(WITH_CONTENT)],
 		[
-			"migrations that no backup holds",
-			"backup",
-			rewritten(
-				'CREATE TABLE "_migrations_content" ("name" varchar(255) not null primary key, "timestamp" varchar(255) not null);',
-			),
+			"one more step of the synced content",
+			"later",
+			rewritten(`${WITH_CONTENT} INSERT INTO _migrations_content VALUES('9999_later','2027');`),
 		],
 		...EARLIER.map(
 			([lacks, change]) =>

@@ -1,11 +1,13 @@
 import { createDecipheriv, createHash, hkdfSync } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { CONTENT_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
 	decodeBackupArtifactHeader,
 	encodeBackupArtifactHeader,
 } from "../../src/recovery/backup-artifact.ts";
 import { openRecoveryBytes } from "../../src/recovery/recovery-code.ts";
+import { captureMigrationPlan, migrationTables } from "../../src/store/migrator.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 
 /** The backup's own master key, opened from the file's header by the published layout alone. */
@@ -43,6 +45,23 @@ export const EARLIER: readonly (readonly [lacks: string, change: string])[] = [
 		"DROP TABLE native_gmail_send_receipts; DELETE FROM _migrations_tickets WHERE name='0002_gmail_receipts';",
 	],
 ];
+
+/** What makes today's database that of a later version, which backs up the synced content as well. */
+export const WITH_CONTENT: string = [
+	// As the migrator runs them: in one transaction, with foreign keys off.
+	"PRAGMA foreign_keys = OFF; BEGIN;",
+	...Object.entries(CONTENT_NAMESPACES).flatMap(([namespace, folder]) => {
+		const { table, lock } = migrationTables(namespace);
+		const plan = captureMigrationPlan(folder);
+		return [
+			...plan.map(({ sql }) => sql),
+			`CREATE TABLE "${table}" ("name" varchar(255) not null primary key, "timestamp" varchar(255) not null);`,
+			`CREATE TABLE "${lock}" ("id" varchar(255) not null primary key, "is_locked" integer default 0 not null);`,
+			...plan.map(({ name }) => `INSERT INTO "${table}" VALUES('${name}','2027');`),
+		];
+	}),
+	"COMMIT;",
+].join("\n");
 
 /** Writes the backup as a later version would have made it: with one migration nobody here knows. */
 export function laterBackup(
