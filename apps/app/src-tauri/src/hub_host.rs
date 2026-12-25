@@ -223,6 +223,11 @@ impl HubHost {
         self.0.inner().client.clone()
     }
 
+    /// Why the device's keys couldn't be opened, if that was tried.
+    pub fn refusal(&self) -> Option<StoreError> {
+        self.0.inner().refused
+    }
+
     pub fn state(&self) -> HostState {
         let inner = self.0.inner();
         HostState {
@@ -234,6 +239,11 @@ impl HubHost {
     /// Wakes its owner after each change of [`Self::state`] and [`Self::device`].
     pub fn watch(&self) -> watch::Receiver<HostState> {
         self.0.state.subscribe()
+    }
+
+    /// Wakes whoever watches, for a change that only the page's answer holds.
+    pub fn announce(&self) {
+        self.0.state.send_modify(|_| ());
     }
 
     /// Where the running hub listens, once it is ready.
