@@ -18,6 +18,7 @@ use draftyak_desktop::{
         send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
     },
     device_store::DeviceStore,
+    hub_api::HubApi,
     hub_host::{HUB_ALREADY_STARTED, HubHost, Parts, Preparation},
     onboarding::{self, FirstRun},
     quit::{
@@ -591,6 +592,36 @@ fn no_request_takes_the_window_from_a_running_press() {
     for (command, body) in requests {
         assert!(ask(&main, command, body).is_ok(), "{command}");
     }
+}
+
+#[test]
+fn the_main_window_finds_no_secret_whatever_it_asks() {
+    let app = app();
+    app.manage(HubApi::default());
+    let main = shell::open_main(app.handle()).unwrap();
+    let seen = Seen::default();
+    let mut panel = Sample::new(&seen);
+    let (release, held) = oneshot::channel();
+    panel.held = Some(held);
+    let (window, serial) = open(&app, panel);
+    let listen = |when: &str| {
+        for &command in COMMANDS {
+            let heard = format!("{:?}", ask(&main, command, arguments()));
+            assert!(!heard.contains("123456"), "{when}, {command}: {heard}");
+        }
+        for &command in APPROVAL_COMMANDS.iter().chain(&PLUGIN_COMMANDS) {
+            assert_not_permitted(ask(&main, command, go(serial)));
+        }
+    };
+    let pressing = thread::spawn(move || from_approval(&window, "panel_press", go(serial)));
+    within("the press runs", || {
+        !seen.presses.lock().unwrap().is_empty()
+    });
+    listen("while it is sent");
+    release.send(()).unwrap();
+    assert_eq!(pressing.join().unwrap(), Ok(Value::Null));
+    listen("afterwards");
+    assert_eq!(*seen.presses.lock().unwrap(), ["123456"]);
 }
 
 #[test]

@@ -175,6 +175,22 @@ fn assert_hidden(text: &str) {
     }
 }
 
+/// The form as it opens, after a refused token, and while the hub may still be checking.
+pub(crate) async fn examples() -> [(&'static str, Box<dyn Panel>); 3] {
+    let opened = SlackHub::new([]).await.form().await;
+    let refused = [awaiting("wrong-permissions", "ok")];
+    let mut refused = SlackHub::new(refused).await.form().await;
+    send(&mut refused).await;
+    let lost = [fails("HUB_TIMED_OUT", true)];
+    let mut waits = SlackHub::new(lost).await.form().await;
+    send(&mut waits).await;
+    [
+        ("slackTokens", Box::new(opened)),
+        ("slackRefused", Box::new(refused)),
+        ("slackWaits", Box::new(waits)),
+    ]
+}
+
 fn is_entering(form: &Form) -> bool {
     fields(form) == [USER, APP] && actions(form) == [SEND, CLOSE] && !form.waiting
 }

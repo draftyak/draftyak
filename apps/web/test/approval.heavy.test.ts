@@ -19,6 +19,10 @@ const STATES = new URL(
 	"../../app/src-tauri/src/approval/render/page/fixtures/window.json",
 	import.meta.url,
 );
+const SECRETS = new URL(
+	"../../app/src-tauri/src/admin/fixtures/secret-forms.json",
+	import.meta.url,
+);
 const POLICY =
 	"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'none'; " +
 	"connect-src 'self' ipc: https://ipc.localhost; frame-src 'none'; worker-src 'none'; " +
@@ -33,6 +37,7 @@ const TYPES: Record<string, string> = {
 interface Block {
 	kind: string;
 	view?: Record<string, unknown>;
+	hint?: string;
 }
 interface Form {
 	title: string;
@@ -51,6 +56,12 @@ interface State {
 }
 const states = JSON.parse(readFileSync(STATES, "utf8")) as Record<
 	"hostile" | "chat" | "refused" | "form",
+	State
+>;
+
+/** The forms that take a secret, as the app sends them. */
+const secrets = JSON.parse(readFileSync(SECRETS, "utf8")) as Record<
+	"slackTokens" | "slackRefused" | "slackWaits" | "providerKey" | "providerKeyHeld" | "pinChange",
 	State
 >;
 
@@ -579,6 +590,92 @@ it("keeps a copied key for five minutes away from the window, and a PIN for none
 	await browserExpect(keyField()).toHaveValue(KEY);
 	await move("focus");
 	await browserExpect(keyField()).toHaveValue("");
+});
+
+it.each([
+	["slackTokens", ["User OAuth Token", "App-Level Token"]],
+	["slackRefused", ["User OAuth Token", "App-Level Token"]],
+	["slackWaits", []],
+	["providerKey", ["API key", "PIN"]],
+	["providerKeyHeld", ["PIN"]],
+	["pinChange", ["Current PIN", "New PIN", "New PIN again"]],
+] as const)(
+	"asks for the secrets of %s in hidden fields with a name and a hint",
+	async (name, labels) => {
+		await open(secrets[name]);
+		const shown = await text();
+		expect(strings(secrets[name]).filter((part) => !shown.includes(part))).toEqual([]);
+		const fields = page.locator("input");
+		await browserExpect(fields).toHaveCount(labels.length);
+		// The first field has the focus, and the Tab key finds the others in their order.
+		for (const label of labels) {
+			const field = page.getByLabel(label, { exact: true });
+			await browserExpect(field).toBeFocused();
+			await browserExpect(field).toHaveAttribute("type", "password");
+			await browserExpect(field).toHaveAttribute("autocomplete", "off");
+			await field.press("Tab");
+		}
+		const hints = await fields.evaluateAll((all) =>
+			all.map((input) => {
+				const id = input.getAttribute("aria-describedby") ?? "";
+				return document.getElementById(id)?.textContent;
+			}),
+		);
+		const blocks = secrets[name].review.form?.blocks ?? [];
+		expect(hints).toEqual(blocks.filter(({ kind }) => kind === "secret").map(({ hint }) => hint));
+		await page.setViewportSize({ width: 360, height: 700 });
+		const fits = await page.evaluate(() => {
+			const { clientWidth, scrollWidth } = document.documentElement;
+			return scrollWidth <= clientWidth;
+		});
+		expect(fits).toBe(true);
+	},
+);
+
+it("sends the entered secrets with one press and leaves nothing of them in the page", async () => {
+	for (const [name, action, typed, after] of [
+		[
+			"slackTokens",
+			"send",
+			{ "user-token": "xoxp-DYTEST-user", "app-token": "xapp-DYTEST-app" },
+			"slackWaits",
+		],
+		["providerKey", "confirm", { key: "DYTEST-key-1", pin: "123456" }, "providerKeyHeld"],
+		[
+			"pinChange",
+			"confirm",
+			{ pin: "123456", "new-pin": "654321", "new-pin-again": "654321" },
+			"pinChange",
+		],
+	] as const) {
+		asked = [];
+		await open(secrets[name]);
+		const fields = page.locator("input");
+		const values = Object.values(typed);
+		for (const [at, value] of values.entries()) await fields.nth(at).fill(value);
+		await fields.last().press("Enter");
+		await browserExpect.poll(() => asked.length).toBe(1);
+		expect(asked[0]).toMatchObject({
+			command: "panel_press",
+			body: { serial: secrets[name].review.serial, action, typed, checks: {} },
+		});
+		const left = async () => {
+			const held = await fields.evaluateAll((all) =>
+				all.map((input) => (input as HTMLInputElement).value),
+			);
+			return `${held.join("")}${await page.content()}${await text()}${page.url()}`;
+		};
+		const sent = await left();
+		state = again(secrets[after]);
+		asked[0]?.answer();
+		await browserExpect(formStatus()).toHaveText("");
+		const answered = await left();
+		for (const value of values) {
+			expect(sent).not.toContain(value);
+			expect(answered).not.toContain(value);
+		}
+		expect(asked).toHaveLength(1);
+	}
 });
 
 it("switches the main button off when the clock says so", async () => {

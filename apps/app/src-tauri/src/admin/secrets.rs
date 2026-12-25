@@ -141,4 +141,4 @@ pub(super) fn unsure(kind: Kind) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
