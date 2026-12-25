@@ -548,6 +548,9 @@ function settings(options: unknown): Settings {
 const hubState = (folder: string): string[] =>
 	readdirSync(folder).filter((name) => HUB_STATE.test(name.toLowerCase()));
 
+/** Hub state that isn't one of the database's own side files. */
+const besideDatabase = (name: string): boolean => !name.toLowerCase().startsWith(`${DATABASE}-`);
+
 /** What has the database's name; a missing one is a first run only without other hub state. */
 function existingDatabase(folder: string, filename: string): "missing" | "empty" | "present" {
 	const stat = lstatSync(filename, { throwIfNoEntry: false });
@@ -578,6 +581,15 @@ function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 		store.expireSnapshots();
 	} catch {
 		warn(log, "snapshots.expiry_failed");
+	}
+}
+
+/** Folds what a hard stop left in the write-ahead log. A failure is only logged: the hub still opens. */
+function foldLog(store: HubStore, log: Settings["log"]): void {
+	try {
+		store.checkpoint();
+	} catch {
+		warn(log, "store.checkpoint_failed");
 	}
 }
 
@@ -995,6 +1007,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const open = (name: string, create = false): HubStore =>
 			openHubStore({ filename: name, nativeBinding, masterKey, create });
 		const found = existingDatabase(folder, filename);
+		const logLeft = lstatSync(`${filename}-wal`, { throwIfNoEntry: false }) !== undefined;
 		try {
 			if (found === "present") store = open(filename);
 		} catch (error) {
@@ -1016,8 +1029,12 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
 		// An interrupted first run has no identity yet, and nothing worth a copy.
 		const established = existing && hasIdentity(store);
-		// The identity comes before the first audit entry, so this one was a hub and lost it.
-		if (existing && !established && store.read((db) => db.get(AUDIT_ENTRY)))
+		// The identity comes before the first audit entry and any other state: this hub lost its own.
+		if (
+			existing &&
+			!established &&
+			(store.read((db) => db.get(AUDIT_ENTRY)) || hubState(folder).some(besideDatabase))
+		)
 			throw new HubSessionError("IDENTITY_UNAVAILABLE");
 		if (established) {
 			store.enableSnapshots(snapshots);
@@ -1036,8 +1053,10 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		}
 		code = "IDENTITY_UNAVAILABLE";
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
-		// From here on a hub's database never looks unused, not even without its write-ahead log.
+		// From here on a hub's database never looks unused, not even without its write-ahead log. A
+		// start that ended before this may have left everything of a young hub in that log.
 		if (!established) store.checkpoint();
+		else if (logLeft) foldLog(store, log);
 		pins = new PinService(store, audit, clock);
 		code = "DEVICES_UNAVAILABLE";
 		devices = new DeviceRegistry(store, audit, pins, { identity, clock });
