@@ -1,19 +1,21 @@
 //! This profile's device keys and paired hub in the operating system's credential store.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use draftyak_transport::key_store::{
     HubRecord, NativeProfileScope, NativeStore, PairedHub, StoreError, StoredIdentity,
 };
 
+use crate::forget::Mark;
+
 /// Store calls can wait on the system, for example for the owner to unlock a keychain, so async
 /// callers go through [`crate::trust::HubTrust`], which keeps them off the runtime's workers.
 #[derive(Clone, Debug)]
-pub struct DeviceStore(Arc<NativeStore>);
+pub struct DeviceStore(Arc<NativeStore>, Option<Mark>);
 
 impl From<NativeStore> for DeviceStore {
     fn from(store: NativeStore) -> Self {
-        Self(Arc::new(store))
+        Self(Arc::new(store), None)
     }
 }
 
@@ -22,6 +24,16 @@ impl DeviceStore {
     /// an error with installation guidance; there is no other place to keep the keys.
     pub fn open(scope: &NativeProfileScope) -> Result<Self, StoreError> {
         NativeStore::open_profile_service(scope).map(Self::from)
+    }
+
+    /// Keeps in the profile's own `folder` that forgetting its hub has begun, for as long as it
+    /// isn't finished. No window can forget the hub of a store without such a folder.
+    pub fn marking_in(self, folder: &Path) -> Self {
+        Self(self.0, Some(Mark::in_folder(folder)))
+    }
+
+    pub(crate) fn mark(&self) -> Option<&Mark> {
+        self.1.as_ref()
     }
 
     /// The paired hub, or `None` when no pairing has completed. A record that cannot be read

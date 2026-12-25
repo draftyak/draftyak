@@ -22,9 +22,11 @@ mod pairing;
 mod panels;
 mod review;
 mod setup;
+mod small_windows;
 
 pub use pairing::PairingDoor;
 pub use panels::{open_panel, open_trusted};
+pub use small_windows::ForgetDoor;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -171,6 +173,8 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
             shell_select_mode,
             shell_state,
             shell_watch,
+            small_windows::open_link,
+            small_windows::shell_forget,
         ])
         .register_uri_scheme_protocol(TRUSTED_SCHEME, move |context, request| {
             window_security::trusted_response(

@@ -45,8 +45,16 @@
 			(body.body === null || isText(body.body)) &&
 			isNullOr(body.id, ID) &&
 			matches(body.operation, /^[A-Za-z-]{1,64}$/),
+		open_link: (body) =>
+			has(body, "host", "link", "message") &&
+			matches(body.host, /^[a-z0-9._:[\]-]{1,254}$/) &&
+			Number.isInteger(body.link) &&
+			body.link >= 1 &&
+			body.link <= 0xffffffff &&
+			matches(body.message, ID),
 		review_open: (body) =>
 			has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
+		shell_forget: (body) => has(body),
 		shell_open_pairing: (body) => has(body),
 		shell_open_setup: (body) => has(body),
 		shell_retry: (body) => has(body),

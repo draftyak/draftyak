@@ -34,6 +34,7 @@ const PRESS = {
 	typed: { pin: "123456" },
 	checks: { NEW_RECIPIENT: true },
 };
+const link = { host: "a.example", link: 1, message: "01JGDYTEST0000000000000001" };
 
 afterEach(() => {
 	vi.unstubAllGlobals();
@@ -162,6 +163,15 @@ it.each([
 });
 
 it.each([
+	call("open_link", link),
+	call("open_link", { ...link, host: "xn--bcher-kva.example", link: 0xffffffff }),
+	call("open_link", { ...link, host: "[2001:db8::1]" }),
+	call("shell_forget", {}),
+])("passes on %j", (message) => {
+	expect(hook(message)).toBe(message);
+});
+
+it.each([
 	call("plugin:app|version", {}),
 	call("plugin:event|listen", { event: "DYTEST", target: { kind: "Any" }, handler: 3 }),
 	call("plugin:event|emit", { event: "DYTEST" }),
@@ -238,6 +248,17 @@ it.each([
 	call("shell_watch", { channel: "__CHANNEL__:1\n" }),
 	call("shell_watch", { channel: ["__CHANNEL__:1"] }),
 	call("shell_watch", { channel: "__CHANNEL__:1", mode: "hub" }),
+	call("shell_forget", { confirmed: true }),
+	call("open_link", {}),
+	call("open_link", { host: link.host, message: link.message }),
+	call("open_link", { ...link, address: "https://a.example/" }),
+	...["", "https://a.example/", "a.example/b", "a@a.example", "A.example", ["a.example"], null].map(
+		(host) => call("open_link", { ...link, host }),
+	),
+	...[0, -1, 1.5, 2 ** 32, "1", null].map((number) => call("open_link", { ...link, link: number })),
+	...["", "https://a.example/", "01jgdytest0000000000000001", 1].map((message) =>
+		call("open_link", { ...link, message }),
+	),
 	null,
 	"shell_state",
 	["shell_state"],

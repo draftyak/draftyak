@@ -9,6 +9,7 @@
     "pairing",
     "review",
     "setup",
-    "shell-mode"
+    "shell-mode",
+    "small-windows"
   ]
 }
