@@ -61,8 +61,21 @@ struct Host {
     trust: Mutex<Option<HubTrust>>,
     /// Opens only when it is asked for.
     closed: Mutex<Option<HubTrust>>,
+    asked: AtomicU64,
     runs_a_hub: AtomicBool,
     changes: AtomicU64,
+}
+
+impl Host {
+    fn new(trust: Option<HubTrust>, closed: Option<HubTrust>) -> Arc<Self> {
+        Arc::new(Self {
+            trust: Mutex::new(trust),
+            closed: Mutex::new(closed),
+            asked: AtomicU64::new(0),
+            runs_a_hub: AtomicBool::new(false),
+            changes: AtomicU64::new(0),
+        })
+    }
 }
 
 impl Surroundings for Host {
@@ -76,6 +89,11 @@ impl Surroundings for Host {
         if let Some(trust) = self.closed.lock().unwrap().take() {
             *self.trust.lock().unwrap() = Some(trust);
         }
+        self.asked.fetch_add(1, SeqCst);
+    }
+    fn refusal(&self) -> Option<StoreError> {
+        let refused = self.asked.load(SeqCst) > 0 && self.trust().is_none();
+        refused.then_some(StoreError::Unavailable)
     }
     fn changed(&self) {
         self.changes.fetch_add(1, SeqCst);
@@ -98,13 +116,8 @@ impl Computer {
     }
 
     async fn start(&self) -> App {
-        let host = Arc::new(Host {
-            trust: Mutex::new(Some(opened(&self.store, PROFILE).await)),
-            closed: Mutex::new(None),
-            runs_a_hub: AtomicBool::new(false),
-            changes: AtomicU64::new(0),
-        });
-        self.start_in(host).await
+        let trust = opened(&self.store, PROFILE).await;
+        self.start_in(Host::new(Some(trust), None)).await
     }
 
     async fn start_in(&self, host: Arc<Host>) -> App {
@@ -308,14 +321,9 @@ async fn a_hub_is_trusted_only_once_it_says_that_it_confirmed_this_device() {
 #[tokio::test]
 async fn the_owners_consent_opens_the_keys_and_a_code_alone_does_not() {
     let computer = Computer::new();
+    computer.store.fail_reads(true).unwrap();
     let trust = opened(&computer.store, PROFILE).await;
-    let host = Arc::new(Host {
-        trust: Mutex::new(None),
-        closed: Mutex::new(Some(trust)),
-        runs_a_hub: AtomicBool::new(false),
-        changes: AtomicU64::new(0),
-    });
-    let app = computer.start_in(host).await;
+    let app = computer.start_in(Host::new(None, Some(trust))).await;
     let code = Code {
         addresses: vec![closed_port()],
         ..Code::of(1)
@@ -325,11 +333,46 @@ async fn the_owners_consent_opens_the_keys_and_a_code_alone_does_not() {
     assert_eq!(panel.form().title, CONSENT);
     assert!(app.host.trust().is_none());
     press(&mut panel, "connect").await;
-    assert_ended(&until(&mut panel, ENDED).await, "HUB_UNREACHABLE");
+    assert_ended(&until(&mut panel, ENDED).await, "STORE_UNAVAILABLE");
     assert!(app.host.trust().is_some());
-    // The hub never saw this code, so it stays good.
-    assert_eq!(press(&mut panel, "again").await.title, FIRST);
-    assert_eq!(app.connector.offer(&code.text()), Ok(()));
+    // Unlocked now, the keys are read again. No hub saw this code, so it stays good.
+    computer.store.fail_reads(false).unwrap();
+    for _ in 0..2 {
+        assert_eq!(press(&mut panel, "again").await.title, FIRST);
+        assert_eq!(app.connector.offer(&code.text()), Ok(()));
+        until(&mut panel, CONSENT).await;
+        press(&mut panel, "connect").await;
+        assert_ended(&until(&mut panel, ENDED).await, "HUB_UNREACHABLE");
+    }
+}
+
+#[tokio::test]
+async fn a_key_store_that_does_not_open_is_told_at_once_and_opened_only_on_request() {
+    let (computer, mut hub) = (Computer::new(), Hub::start().await);
+    let app = computer.start_in(Host::new(None, None)).await;
+    let mut panel = app.agreed(&hub.code(0)).await;
+    let told = timeout(Duration::from_secs(20), until(&mut panel, ENDED)).await;
+    assert_ended(&told.unwrap(), "STORE_UNAVAILABLE");
+    assert_eq!(hub.counts().await, [0; 3]);
+
+    let app = computer.start().await;
+    let panel = app.waiting(&hub.code(1)).await;
+    let records = Records::new(&computer.folder.join(""));
+    eventually(|| records.read(NOW).waiting).await;
+    drop((app, panel));
+    let app = computer.start_in(Host::new(None, None)).await;
+    let mut panel = app.connector.panel();
+    until_shown(&mut panel, "keeps its keys").await;
+    sleep(Duration::from_millis(100)).await;
+    let asked = app.host.asked.load(SeqCst);
+    assert!(asked <= 2, "by the start and the panel: {asked}");
+    let trust = opened(&computer.store, PROFILE).await;
+    *app.host.closed.lock().unwrap() = Some(trust);
+    hub.answer(all_rights());
+    let form = press(&mut panel, "again").await;
+    assert!(!shown(&form).contains("keeps its keys"));
+    until(&mut panel, CONNECTED).await;
+    assert_eq!(app.host.asked.load(SeqCst), asked + 1);
 }
 
 #[tokio::test]
@@ -501,18 +544,26 @@ async fn a_restart_ends_what_the_owner_had_not_agreed_to_and_keeps_the_rest() {
     drop((app, panel));
     let written = fs::read_to_string(computer.folder.join(FILE)).unwrap();
     assert_without_code(&written);
+    computer.store.fail_reads(true).unwrap();
     let app = computer.start().await;
     assert_eq!(app.connector.stage(), Stage::Unconfirmed);
     let mut panel = app.connector.panel();
     assert_eq!(panel.form().title, WAITING);
     assert_eq!(numbers(&panel.form()), None);
+    until_shown(&mut panel, "keeps its keys").await;
     panel.closed();
     assert_eq!(app.connector.stage(), Stage::Unconfirmed);
+    computer.store.fail_reads(false).unwrap();
+    let mut panel = app.connector.panel();
+    eventually(|| {
+        let _ = panel.refresh();
+        (!shown(&panel.form()).contains("keeps its keys")).then_some(())
+    })
+    .await;
 
     // The hub's word counts, but it has to be stored before it does.
     computer.store.fail_writes(true).unwrap();
     hub.answer(all_rights());
-    let mut panel = app.connector.panel();
     until_shown(&mut panel, "keeps its keys").await;
     assert_eq!(app.connector.stage(), Stage::Unconfirmed);
     computer.store.fail_writes(false).unwrap();
@@ -721,6 +772,15 @@ async fn a_link_disturbs_neither_a_running_pairing_nor_another_matter() {
     let form = window.form();
     assert_eq!(form.title, WAITING);
     assert_eq!(form.problem.as_deref(), Some(Problem::Busy.text()));
+    let mut panel = window.open.lock().unwrap().take().unwrap();
+    let stop = Press {
+        action: "stop".into(),
+        ..Press::default()
+    };
+    let _ = panel.press(stop).await;
+    let form = panel.form();
+    assert_ended(&form, "PAIR_CANCELLED");
+    assert_eq!(form.problem, None);
 }
 
 #[tokio::test]
@@ -754,6 +814,9 @@ async fn a_profile_that_has_a_hub_refuses_links_and_says_why() {
     let pairing = HubPairing::new(DEVICE, EPOCH, &[]).unwrap();
     trust.complete_pairing(keys, pairing).await.unwrap();
     assert_eq!(intake.open(&pending), Err("HUB_ALREADY_PAIRED"));
+    computer.store.replace_record(PROFILE, b"{}").unwrap();
+    assert!(trust.reload().await.is_err());
+    assert_eq!(intake.open(&pending), Err("STORE_CORRUPT"));
     assert_eq!(window.asked(), asked, "the main window shows these reasons");
 }
 
@@ -861,8 +924,16 @@ fn every_reason_has_a_fixed_code_and_plain_words() {
             "HUB_ALREADY_PAIRED",
         ),
         (
+            Problem::Trust(TrustError::Forgetting),
+            "HUB_FORGET_UNFINISHED",
+        ),
+        (
             Problem::Trust(TrustError::Store(StoreError::Unavailable)),
             StoreError::Unavailable.code(),
+        ),
+        (
+            Problem::Trust(TrustError::Store(StoreError::Corrupt)),
+            StoreError::Corrupt.code(),
         ),
         (Problem::Record, "PAIR_RECORD_UNAVAILABLE"),
         (Problem::WrongHub, "HUB_IDENTITY_MISMATCH"),

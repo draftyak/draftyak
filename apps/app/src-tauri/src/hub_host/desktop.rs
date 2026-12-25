@@ -178,6 +178,12 @@ impl<R: Runtime> pairing::Surroundings for Around<R> {
         }
     }
 
+    fn refusal(&self) -> Option<StoreError> {
+        // In any other phase the keys are being opened again.
+        let settled = self.host.state().hub == HubPhase::Off;
+        self.host.refusal().filter(|_| settled)
+    }
+
     fn changed(&self) {
         self.host.announce();
     }

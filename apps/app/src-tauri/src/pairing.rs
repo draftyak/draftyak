@@ -24,7 +24,7 @@ use draftyak_desktop_pairing::{
 };
 use draftyak_transport::{
     CodecError,
-    key_store::HubPairing,
+    key_store::{HubPairing, StoreError},
     payload::{Payload, Preview, hub_id},
     sas::SasPreview,
 };
@@ -54,6 +54,8 @@ pub trait Surroundings: Send + Sync + 'static {
     /// The owner wants this profile to connect to a hub elsewhere, so its key store has to be
     /// opened. Returns before that is done, and may be called again.
     fn open(&self);
+    /// Why the key store didn't open, or `None` while that isn't known.
+    fn refusal(&self) -> Option<StoreError>;
     /// [`Connector::stage`] may answer differently from now on.
     fn changed(&self);
 }
@@ -366,16 +368,38 @@ impl Shared {
         result
     }
 
-    /// Whether this profile can be paired, as far as that is known before its keys are open.
+    /// As [`Self::change`], for the owner's press: what the panel said about an earlier code or press
+    /// is over with it.
+    fn pressed(&self, work: impl FnOnce(&mut State)) {
+        self.change(|state| {
+            state.note = None;
+            work(state);
+        });
+    }
+
+    /// Whether this profile can be paired, as far as that is known. Keys that aren't open or can't
+    /// be read say nothing yet: the owner's consent has them opened again.
     fn ready(&self) -> Result<(), Problem> {
         if self.surroundings.runs_a_hub() {
             return Err(Problem::HubHere);
         }
         match self.surroundings.trust().map(|trust| trust.standing()) {
-            None | Some(HubStanding::Unpaired) => Ok(()),
+            None
+            | Some(
+                HubStanding::Unpaired
+                | HubStanding::Unavailable(TrustError::Store(StoreError::Unavailable)),
+            ) => Ok(()),
             Some(HubStanding::Paired(_)) => Err(TrustError::AlreadyPaired.into()),
             Some(HubStanding::Unavailable(error)) => Err(error.into()),
         }
+    }
+
+    /// Why there is no trust yet.
+    fn locked(&self) -> Problem {
+        let refusal = self.surroundings.refusal();
+        refusal.map_or(Problem::Unavailable, |error| {
+            TrustError::Store(error).into()
+        })
     }
 
     /// Writes the state down beside the caller.
@@ -560,6 +584,12 @@ impl Connector {
         self.0.ask.notify_one();
     }
 
+    /// The owner wants to hear from the hub now. What it said before no longer counts.
+    fn ask_again(&self) {
+        self.0.pressed(|state| state.heard = Heard::NotYet);
+        self.ask_now();
+    }
+
     /// Reads a code and holds it for the owner's consent. Nothing connects. The newest code takes
     /// the place of one that still waits for consent, and no code disturbs a pairing that runs.
     pub fn offer(&self, code: &str) -> Result<(), Problem> {
@@ -595,7 +625,7 @@ impl Connector {
     /// The owner's consent to connect to the hub of this attempt.
     fn consent(&self, id: AttemptId) {
         let ready = self.0.ready();
-        self.0.change(|state| {
+        self.0.pressed(|state| {
             let Some(attempt) = state.attempt(id) else {
                 return;
             };
@@ -623,7 +653,7 @@ impl Connector {
 
     /// The owner says that both screens show the same numbers. The hub still has to confirm.
     fn numbers_match(&self, id: AttemptId) {
-        self.0.change(|state| {
+        self.0.pressed(|state| {
             let Some(attempt) = state.attempt(id) else {
                 return;
             };
@@ -645,7 +675,7 @@ impl Connector {
     }
 
     fn numbers_differ(&self, id: AttemptId) {
-        self.0.change(|state| {
+        self.0.pressed(|state| {
             if let Some(attempt) = state.attempt(id) {
                 let _ = attempt.workflow.decline(id);
             }
@@ -655,7 +685,7 @@ impl Connector {
     /// Ends whatever goes on, also a device that waits for its hub. A hub whose confirmation is
     /// being stored at this moment stays.
     fn stop(&self) {
-        self.0.change(|state| {
+        self.0.pressed(|state| {
             if state.completing {
                 return;
             }
@@ -673,12 +703,11 @@ impl Connector {
 
     /// Back to the first step, for another code.
     fn begin_again(&self) {
-        self.0.change(|state| {
+        self.0.pressed(|state| {
             if !state.running() {
                 state.attempt = None;
             }
             state.outcome = None;
-            state.note = None;
         });
     }
 

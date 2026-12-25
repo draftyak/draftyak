@@ -1,7 +1,8 @@
 //! Why a pairing can't begin, or how it ended: a fixed code, and plain words for the window.
 
 use draftyak_transport::{
-    CodecError, Error, RefusalCode, device_request::ExchangeError, tls::DialError,
+    CodecError, Error, RefusalCode, device_request::ExchangeError, key_store::StoreError,
+    tls::DialError,
 };
 
 use crate::trust::TrustError;
@@ -89,6 +90,12 @@ impl Problem {
             Self::Trust(TrustError::AlreadyPaired) => {
                 "This computer is connected to a hub already. Forget that hub first."
             }
+            Self::Trust(TrustError::Forgetting) => {
+                "This computer hasn't finished forgetting its last hub. Finish that first."
+            }
+            Self::Trust(TrustError::Store(StoreError::Corrupt | StoreError::InvalidKey)) => {
+                "The keys that this computer keeps for its hub are damaged. Forget that hub first."
+            }
             Self::Trust(_) => {
                 "DraftYak can't use the place where this computer keeps its keys. Unlock it and \
                  try again."
@@ -147,6 +154,19 @@ impl Problem {
                  the hub."
             }
         }
+    }
+
+    /// Whether trying again leads to the same answer until something else has changed first.
+    pub(super) fn is_settled(self) -> bool {
+        matches!(
+            self,
+            Self::HubHere
+                | Self::Trust(
+                    TrustError::AlreadyPaired
+                        | TrustError::Forgetting
+                        | TrustError::Store(StoreError::Corrupt | StoreError::InvalidKey)
+                )
+        )
     }
 
     /// Whether the hub's confirmation can no longer come, or would no longer help.

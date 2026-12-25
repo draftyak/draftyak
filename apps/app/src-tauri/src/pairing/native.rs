@@ -10,8 +10,8 @@ use super::{
     intake::{Intake, Show},
 };
 use crate::{
-    instance::PendingLink, native_profile::desktop::data_directory, profile::ProfileChoice,
-    shell::PairingDoor, tray::native::log,
+    instance::PendingLink, link_registration, native_profile::desktop::data_directory,
+    profile::ProfileChoice, shell::PairingDoor, tray::native::log,
 };
 
 const PACE: Duration = Duration::from_secs(2);
@@ -26,6 +26,7 @@ pub fn start<R: Runtime>(
     surroundings: Arc<dyn Surroundings>,
     show: Show,
 ) {
+    link_registration::native::register(choice);
     let (app, choice) = (app.clone(), choice.clone());
     async_runtime::spawn(async move {
         let reading = app.clone();
