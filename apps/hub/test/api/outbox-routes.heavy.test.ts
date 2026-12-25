@@ -116,28 +116,6 @@ it("refuses a changed row and gives no part of its page", () => {
 	expect(page()).toEqual(kept);
 });
 
-it("knows no proposal of an account that was removed", () => {
-	const { account, accounts, database } = api.box;
-	const [accountId] = seedAccounts(api.f, 1) as [string];
-	const { id } = api.propose(api.box.create(emailContent(), { accountId }));
-	const paths = [`${PATH}/${id}`, `${PATH}?accountId=${accountId}`];
-	for (const path of paths) expect(api.get(path)).toMatchObject({ status: 200 });
-	database.write((scope) => {
-		const record = accounts.get(scope, account.userId, accountId);
-		if (!record) throw new Error("DYTEST account missing");
-		const leaving = accounts.replace(
-			scope,
-			{ ...record.account, status: "disconnecting" },
-			record.generation,
-		);
-		accounts.retire(scope, account.userId, accountId, leaving.generation);
-	});
-	const before = api.tables();
-	for (const path of paths) expect(api.get(path)).toMatchObject(NOT_FOUND);
-	expect(api.tables()).toEqual(before);
-	expect(api.stored(id).state).toBe("PENDING_APPROVAL");
-});
-
 it("takes exactly the described paths, parameters and methods", () => {
 	const { id, accountId } = propose();
 	for (const target of [
@@ -195,6 +173,25 @@ it("pages an account's proposals, newest first", () => {
 	expect(full.nextBefore).toBeNull();
 	expect(page(`&before=${all[51]}`)).toMatchObject({ status: 200, value: { items: [] } });
 }, 120_000);
+
+it("knows no proposal of an account that was removed", () => {
+	const { account, accounts, database } = api.box;
+	const second = { ...account, id: newId(), alias: "dytest-second", pluginInstanceId: newId() };
+	database.write((scope) => accounts.create(scope, second));
+	const { id } = api.propose(
+		api.box.create(emailContent(), { accountId: second.id, flags: [FLAG] }),
+	);
+	const paths = [`${PATH}/${id}`, `${PATH}?accountId=${second.id}`];
+	for (const path of paths) expect(api.get(path)).toMatchObject({ status: 200 });
+	database.write((scope) => {
+		const { generation } = accounts.replace(scope, { ...second, status: "disconnecting" }, 1);
+		accounts.retire(scope, account.userId, second.id, generation);
+	});
+	const before = api.tables();
+	for (const path of paths) expect(api.get(path)).toMatchObject(NOT_FOUND);
+	expect(api.tables()).toEqual(before);
+	expect(api.stored(id).state).toBe("PENDING_APPROVAL");
+});
 
 it("needs the read right and an open session", async () => {
 	const { id, accountId } = propose();

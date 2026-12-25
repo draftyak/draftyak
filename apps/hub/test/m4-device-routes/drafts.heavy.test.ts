@@ -237,10 +237,12 @@ it("saves nothing over a newer revision of another device", async () => {
 });
 
 it("refuses every device that may not, and changes nothing for it", async () => {
-	const { messageId, conversationId } = await box.receive();
-	const { draft } = box.create(emailContent(), { conversationId });
+	const source = await box.receive({ headers: ["Message-ID: <dytest-kept@example.invalid>"] });
+	const { messageId, conversationId } = source;
+	const { draft } = box.answer(source);
+	saved(await ask("desktop", draftPath(draft.id, "/revisions"), email("DYTEST kept")));
 	const waiting = asked(
-		await ask("desktop", draftPath(draft.id, "/send-requests"), { expectedRev: 1, schedule: NOW }),
+		await ask("desktop", draftPath(draft.id, "/send-requests"), { expectedRev: 2, schedule: NOW }),
 	);
 	if (waiting.kind !== "waiting") throw new Error("DYTEST send does not wait");
 	const read = reads(draft.id, conversationId, waiting.item.id);
@@ -250,7 +252,7 @@ it("refuses every device that may not, and changes nothing for it", async () => 
 		for (const [target, value] of [...read.map((path) => [path] as const), ...change])
 			expect(await ask(standing, target, value), `${standing} ${target}`).toEqual(FORBIDDEN);
 
-	const allow = (...capabilities: DeviceCapability[]): void =>
+	const allow = (...capabilities: DeviceCapability[]) =>
 		session.store.write((tx) =>
 			tx.run("UPDATE main.devices SET capabilities=? WHERE id=?", [
 				maskOf(capabilities),
