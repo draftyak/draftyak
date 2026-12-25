@@ -31,7 +31,10 @@ export function nativeTickPorts(
 	function modeOf({ accountId, accountMode, preclaim }: NativeOutboxDueItem): AccountModeView {
 		if (accountMode !== "full") return accountMode;
 		try {
-			return modes[preclaim.kind]?.mode(accountId) ?? "full";
+			const port = modes[preclaim.kind];
+			if (port === undefined) return "full";
+			const mode = port.mode(accountId);
+			return mode === "full" || mode === "read_only" ? mode : "unavailable";
 		} catch {
 			return "unavailable";
 		}

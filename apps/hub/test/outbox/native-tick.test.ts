@@ -360,6 +360,21 @@ describe("the mode of an account", () => {
 		expect(modes(item)).toEqual([["unavailable"], "unavailable"]);
 		expect(mode).not.toHaveBeenCalled();
 	});
+
+	it.each([undefined, null, "", "Full", "paused", { mode: "full" }])(
+		"is unavailable when its channel answers %o",
+		async (answer) => {
+			const p = await setup();
+			const { id, binding, notBefore } = await approved(p, "at", "chat");
+			const mode = vi.fn().mockReturnValue(answer);
+			const { items } = nativeTickPorts(p.f.target, p.f.clock, { chat: { mode } });
+			expect(items.item(id)?.accountMode).toBe("unavailable");
+			expect(items.page(binding.accountId, notBefore, null).items).toMatchObject([
+				{ accountMode: "unavailable" },
+			]);
+			expect(mode).toHaveBeenCalledWith(binding.accountId);
+		},
+	);
 });
 
 describe("the first tick after a start or a sleep", () => {
