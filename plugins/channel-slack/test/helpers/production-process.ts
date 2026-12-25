@@ -12,6 +12,7 @@ import {
 	type HostRequest,
 } from "@draftyak/protocol/host-channel";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import {
 	buildPluginArgv,
 	checkPluginArgv,
@@ -44,7 +45,8 @@ export interface ProductionMain {
 	waitForHost(method: HostMethod, ordinal?: number): Promise<HostRequest>;
 	respond(request: HostRequest, result: unknown): void;
 	respondError(request: HostRequest, code?: HostErrorCode): void;
-	notifySocket(socketId: string, data: string): void;
+	notify(notification: HostNotification): void;
+	notifySocket(socketId: string, data: string, listener: ListenerRef): void;
 	endInput(): void;
 	waitForExit(timeoutMs?: number): Promise<ProductionExit>;
 	close(): Promise<void>;
@@ -240,6 +242,7 @@ export async function startProductionMain(builtEntry: string): Promise<Productio
 		const raw = parseStrict(tagged ? text.slice(HOST_FRAME_TAG.length) : text);
 		if (tagged) {
 			const message = HostMessage.parse(raw);
+			if ("method" in message && message.method === "host/listener.ack") return;
 			if (!("id" in message) || !("method" in message)) throw fixed("HOST_FRAME_INVALID");
 			if (requests.length >= MAX_HOST_REQUESTS) throw fixed("HOST_REQUEST_LIMIT");
 			if (hostIds.has(message.id)) throw fixed("HOST_ID_REUSED");
@@ -420,15 +423,16 @@ export async function startProductionMain(builtEntry: string): Promise<Productio
 				true,
 			);
 		},
-		notifySocket(socketId: string, data: string) {
-			write(
-				HostNotification.parse({
-					jsonrpc: "2.0",
-					method: "host/ws.message",
-					params: { socketId, data },
-				}),
-				true,
-			);
+		notify(notification: HostNotification) {
+			write(HostNotification.parse(notification), true);
+		},
+		notifySocket(socketId: string, data: string, listener: ListenerRef) {
+			main.notify({
+				jsonrpc: "2.0",
+				listener,
+				method: "host/ws.message",
+				params: { socketId, data },
+			});
 		},
 		endInput() {
 			if (inputEnded || originalClose) return;

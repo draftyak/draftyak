@@ -5,6 +5,9 @@ import {
 	type HostMethod,
 	type HostRequest,
 } from "@draftyak/protocol/host-channel";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
+import { createPluginContext } from "@draftyak/sdk/context";
+import { beginListener } from "@draftyak/sdk/listener";
 import { type StdioHost, stdioHost } from "@draftyak/sdk/stdio";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSlackSocketLease, type SlackSocketLease } from "../src/socket-lease.ts";
@@ -13,11 +16,16 @@ const SOCKET_ID = "DYTEST-owned-socket";
 const FOREIGN_ID = "DYTEST-foreign-socket";
 const ENVELOPE_ID = "00000000-0000-4000-8000-000000000001";
 const FOREIGN_ENVELOPE_ID = "00000000-0000-4000-8000-000000000002";
+const LEASE_MS = 10_000;
+const token = (value: number): string => Buffer.alloc(32, value).toString("base64url");
+const LISTENER: ListenerRef = { version: 1, id: token(1) };
+const CONTROL_ID = token(2);
 const frame = (value: unknown): string => `${HOST_FRAME_TAG}${JSON.stringify(value)}\n`;
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 const event = (socketId = SOCKET_ID, envelopeId = ENVELOPE_ID): string =>
 	frame({
 		jsonrpc: "2.0",
+		listener: LISTENER,
 		method: "host/ws.message",
 		params: {
 			socketId,
@@ -43,8 +51,10 @@ interface StdioFixture {
 	readonly process: AbortController;
 	readonly lease: SlackSocketLease;
 	readonly requests: HostRequest[];
+	readonly acks: unknown[];
 	readonly errors: unknown[];
 	readonly operations: Promise<unknown>[];
+	/** One channel_listen call as the SDK serves it, whose listener the parent admits. */
 	listen(caller?: AbortController): Promise<Readonly<{ leaseMs: number }>>;
 	request(method: HostMethod, ordinal?: number): Promise<HostRequest>;
 	respond(request: HostRequest, result: unknown): void;
@@ -57,6 +67,7 @@ const network = vi.fn<typeof fetch>();
 function fixture(options: FixtureOptions = {}): StdioFixture {
 	const input = new PassThrough();
 	const requests: HostRequest[] = [];
+	const acks: unknown[] = [];
 	const errors: unknown[] = [];
 	const operations: Promise<unknown>[] = [];
 	const process = new AbortController();
@@ -73,7 +84,12 @@ function fixture(options: FixtureOptions = {}): StdioFixture {
 					const line = pending.slice(0, end);
 					pending = pending.slice(end + 1);
 					if (!line.startsWith(HOST_FRAME_TAG)) throw new Error("DYTEST untagged request");
+					end = pending.indexOf("\n");
 					const request = HostMessage.parse(JSON.parse(line.slice(1)));
+					if ("method" in request && request.method === "host/listener.ack") {
+						acks.push({ listener: request.listener, ...request.params });
+						continue;
+					}
 					if (!("method" in request) || !("id" in request))
 						throw new Error("DYTEST expected host request");
 					requests.push(request);
@@ -112,7 +128,6 @@ function fixture(options: FixtureOptions = {}): StdioFixture {
 						default:
 							throw new Error("DYTEST unexpected host request");
 					}
-					end = pending.indexOf("\n");
 				}
 				callback();
 			} catch (error) {
@@ -122,7 +137,34 @@ function fixture(options: FixtureOptions = {}): StdioFixture {
 		},
 	});
 	const host = stdioHost({ input, output, onerror: (error) => errors.push(error) });
-	const lease = createSlackSocketLease(host, { plugin: "channel-slack" }, process.signal);
+	const lease = createSlackSocketLease(host, process.signal);
+	const listen = async (signal: AbortSignal): Promise<Readonly<{ leaseMs: number }>> => {
+		const request = { leaseMs: LEASE_MS, listener: LISTENER };
+		const candidate = await beginListener(host, request, signal);
+		const { fetch } = createPluginContext(
+			{ plugin: "channel-slack" },
+			host,
+			signal,
+			undefined,
+			candidate.scope,
+		);
+		try {
+			const result = await lease.listen(LEASE_MS, { signal, fetch, listener: candidate.scope });
+			candidate.answer({ ...result, listener: LISTENER });
+			input.write(
+				frame({
+					jsonrpc: "2.0",
+					listener: LISTENER,
+					method: "host/listener.disposition",
+					params: { controlId: CONTROL_ID, status: "active" },
+				}),
+			);
+			return result;
+		} catch (error) {
+			candidate.cancel();
+			throw error;
+		}
+	};
 	const track = <T>(operation: Promise<T>): Promise<T> => {
 		operations.push(operation);
 		void operation.catch(() => {});
@@ -135,9 +177,10 @@ function fixture(options: FixtureOptions = {}): StdioFixture {
 		process,
 		lease,
 		requests,
+		acks,
 		errors,
 		operations,
-		listen: (caller = new AbortController()) => track(lease.listen(10_000, caller.signal)),
+		listen: (caller = new AbortController()) => track(listen(caller.signal)),
 		async request(method, ordinal = 0) {
 			for (let attempt = 0; attempt < 8; attempt++) {
 				const request = requests.filter((row) => row.method === method)[ordinal];
@@ -192,6 +235,7 @@ describe("Slack Socket lease on the SDK stdio channel", () => {
 			});
 			await expect(f.listen()).resolves.toEqual({ leaseMs: 10_000 });
 			await f.request("host/changed");
+			expect(f.acks).toEqual([{ listener: LISTENER, controlId: CONTROL_ID, status: "active" }]);
 			expect(calls(f, "host/ws.send").map((row) => row.params)).toEqual([
 				{ socketId: SOCKET_ID, envelopeId: ENVELOPE_ID },
 			]);

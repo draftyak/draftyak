@@ -68,7 +68,7 @@ function capture(raw: unknown) {
 			invalid();
 		const method = lease.listen as SlackSocketLease["listen"];
 		const receiver = data.listen;
-		listen = (args, context) => Reflect.apply(method, receiver, [args.leaseMs, context.signal]);
+		listen = (args, context) => Reflect.apply(method, receiver, [args.leaseMs, context]);
 	}
 	return { scope, account, listen };
 }

@@ -3,13 +3,10 @@ import { MAX_LEASE_MS } from "@draftyak/protocol/channel-v1";
 import { HOST_MAX_FRAME_BYTES } from "@draftyak/protocol/host-channel";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { MAX_INLINE_BYTES } from "@draftyak/protocol/normalized-change";
-import {
-	type ContextIdentity,
-	createPluginContext,
-	type HostSocket,
-	type PluginContext,
-} from "@draftyak/sdk/context";
+import type { ChannelListenContext } from "@draftyak/sdk/channel";
+import type { HostSocket } from "@draftyak/sdk/context";
 import type { HostChannel } from "@draftyak/sdk/host";
+import type { ListenerScope } from "@draftyak/sdk/listener";
 import { createSlackSocketProcessor, type SlackSocketProcessor } from "./socket-mode.ts";
 
 const CONNECTIONS_URL = "https://slack.com/api/apps.connections.open";
@@ -17,8 +14,10 @@ const MAX_MESSAGES = 16;
 const MAX_RECONNECTS = 3;
 const RECONNECT_DELAY_MS = 1_000;
 
+/** The call's own fetch opens the first connection; whatever outlives the call uses its listener. */
+export type SlackListenContext = Pick<ChannelListenContext, "signal" | "fetch" | "listener">;
 export interface SlackSocketLease {
-	listen(leaseMs: number, callerSignal: AbortSignal): Promise<Readonly<{ leaseMs: number }>>;
+	listen(leaseMs: number, context: SlackListenContext): Promise<Readonly<{ leaseMs: number }>>;
 	close(): Promise<void>;
 }
 
@@ -43,33 +42,6 @@ function fields(raw: unknown, names: readonly string[]): Record<string, unknown>
 		copy[name] = descriptor.value;
 	}
 	return copy;
-}
-function label(raw: unknown): string {
-	if (typeof raw !== "string" || raw.length < 1 || raw.length > 256) invalid();
-	for (const char of raw) if (char.charCodeAt(0) < 33 || char.charCodeAt(0) > 126) invalid();
-	return raw;
-}
-function identityCopy(raw: ContextIdentity): ContextIdentity {
-	const identity = fields(raw, ["plugin", "account", "instance"]);
-	const plugin = label(identity.plugin);
-	const account = identity.account === undefined ? undefined : label(identity.account);
-	if (identity.instance === undefined)
-		return Object.freeze({ plugin, ...(account === undefined ? {} : { account }) });
-	const instance = fields(identity.instance, ["id", "config"]);
-	const id = label(instance.id);
-	const config = instance.config;
-	if (config === null || typeof config !== "object" || isProxy(config)) invalid();
-	const keys = Reflect.ownKeys(config);
-	if (keys.length > 4096 || keys.some((key) => typeof key !== "string")) invalid();
-	const copied = fields(
-		config,
-		keys.filter((key): key is string => typeof key === "string"),
-	);
-	return Object.freeze({
-		plugin,
-		...(account === undefined ? {} : { account }),
-		instance: Object.freeze({ id, config: Object.freeze(copied) }),
-	});
 }
 function isAborted(signal: AbortSignal): boolean {
 	try {
@@ -111,8 +83,8 @@ function slackUrl(raw: unknown): string {
 		invalid();
 	return raw;
 }
-async function connectionUrl(context: PluginContext): Promise<string> {
-	const response = await context.fetch(CONNECTIONS_URL, { method: "POST", stream: false });
+async function connectionUrl(scope: Pick<ListenerScope, "signal" | "fetch">): Promise<string> {
+	const response = await scope.fetch(CONNECTIONS_URL, { method: "POST", stream: false });
 	if (
 		!response.ok ||
 		response.bodyRef !== undefined ||
@@ -127,7 +99,7 @@ async function connectionUrl(context: PluginContext): Promise<string> {
 	try {
 		while (true) {
 			const next = await reader.read();
-			if (isAborted(context.signal)) throw aborted();
+			if (isAborted(scope.signal)) throw aborted();
 			if (next.done) break;
 			bytes += next.value.byteLength;
 			if (bytes > MAX_INLINE_BYTES) invalid();
@@ -149,13 +121,11 @@ async function connectionUrl(context: PluginContext): Promise<string> {
 }
 
 interface Connection {
+	/** Each renewal hands over the same socket under its own listener. */
+	socket: HostSocket;
 	readonly abort: AbortController;
-	readonly context: PluginContext;
-	readonly early: Map<string, string[]>;
+	readonly processor: SlackSocketProcessor;
 	readonly queue: string[];
-	socket?: HostSocket;
-	processor?: SlackSocketProcessor;
-	awaitingId: boolean;
 	stopped: boolean;
 	count: number;
 	bytes: number;
@@ -164,13 +134,14 @@ interface Connection {
 }
 interface Lease {
 	phase: "opening" | "live" | "reconnecting" | "retiring";
+	scope: ListenerScope;
+	/** A renewal that the parent hasn't decided about yet. */
+	next?: ListenerScope;
 	cancelled: boolean;
-	expires: number;
 	reconnects: number;
 	connection?: Connection;
 	opening?: Promise<void>;
 	retiring?: Promise<void>;
-	timer?: ReturnType<typeof setTimeout>;
 	cancelDelay?: () => void;
 	rejectCaller?: (error: Error) => void;
 }
@@ -178,10 +149,8 @@ interface Lease {
 /** Cooperative child resources only. Native account, egress and lease authority stay with the parent. */
 export function createSlackSocketLease(
 	host: HostChannel,
-	identity: ContextIdentity,
 	processSignal: AbortSignal,
 ): SlackSocketLease {
-	const capturedIdentity = identityCopy(identity);
 	if (isAborted(processSignal)) throw aborted();
 	let terminal = false;
 	let eof = false;
@@ -202,20 +171,18 @@ export function createSlackSocketLease(
 		return !terminal && !lease.cancelled && current === lease && !isAborted(processSignal);
 	}
 	function remaining(lease: Lease): boolean {
-		return active(lease) && performance.now() < lease.expires;
+		return active(lease) && !isAborted(lease.scope.signal);
 	}
 	function closeConnection(connection: Connection): Promise<void> {
 		if (connection.closing) return connection.closing;
 		connection.stopped = true;
-		connection.processor?.dispose();
+		connection.processor.dispose();
 		connection.queue.length = 0;
-		connection.early.clear();
 		connection.closing = (async () => {
 			try {
-				// Do not pre-abort the context used by the normal close RPC.
-				if (connection.socket && !eof) await connection.socket.close();
+				if (!eof) await connection.socket.close();
 			} catch {
-				// The parent owns remote cleanup when the channel/close refuses.
+				// The parent owns remote cleanup when the channel/close refuses or the listener has ended.
 			} finally {
 				connection.abort.abort();
 			}
@@ -226,7 +193,6 @@ export function createSlackSocketLease(
 		if (lease.retiring) return lease.retiring;
 		lease.cancelled = true;
 		lease.phase = "retiring";
-		clearTimeout(lease.timer);
 		lease.cancelDelay?.();
 		lease.rejectCaller?.(reason);
 		lease.retiring = (async () => {
@@ -237,10 +203,15 @@ export function createSlackSocketLease(
 		})();
 		return track(lease.retiring);
 	}
-	function expire(lease: Lease, leaseMs: number): void {
-		clearTimeout(lease.timer);
-		lease.expires = performance.now() + leaseMs;
-		lease.timer = setTimeout(() => void retire(lease), leaseMs);
+	/** The lease lasts as long as its listener. */
+	function follow(lease: Lease, scope: ListenerScope): void {
+		lease.scope = scope;
+		const ended = (): void => {
+			// A renewal under way may be what ended this listener; the parent's decision tells.
+			if (lease.scope === scope && !lease.next) void retire(lease);
+		};
+		if (isAborted(scope.signal)) ended();
+		else onAbort(scope.signal, ended);
 	}
 	function delay(lease: Lease): Promise<boolean> {
 		return new Promise((resolve) => {
@@ -255,36 +226,30 @@ export function createSlackSocketLease(
 			};
 		});
 	}
-	async function connect(lease: Lease): Promise<void> {
-		const controller = new AbortController();
-		// Process shutdown is bridged by stop(), preserving the normal close-before-abort order.
-		const signal = controller.signal;
-		const connection: Connection = {
-			abort: controller,
-			context: createPluginContext(capturedIdentity, host, signal),
-			early: new Map(),
-			queue: [],
-			awaitingId: false,
-			stopped: false,
-			count: 0,
-			bytes: 0,
-		};
-		lease.connection = connection;
+	async function connect(
+		lease: Lease,
+		handshake: Pick<ListenerScope, "signal" | "fetch"> = lease.scope,
+	): Promise<void> {
 		const opening = (async () => {
-			const url = await connectionUrl(connection.context);
+			const url = await connectionUrl(handshake);
 			if (!active(lease)) throw aborted();
-			connection.awaitingId = true;
-			connection.socket = await connection.context.ws.open(url);
-			connection.awaitingId = false;
+			const socket = await lease.scope.ws.open(url);
+			const controller = new AbortController();
+			const connection: Connection = {
+				socket,
+				abort: controller,
+				processor: createSlackSocketProcessor(
+					{ signal: controller.signal, changed: () => lease.scope.changed() },
+					{ sendAck: (envelopeId) => connection.socket.sendAck(envelopeId) },
+				),
+				queue: [],
+				stopped: false,
+				count: 0,
+				bytes: 0,
+			};
+			lease.connection = connection;
+			socket.subscribe((data) => enqueue(lease, connection, data));
 			if (!active(lease) || connection.stopped) throw aborted();
-			const early = connection.early.get(connection.socket.id) ?? [];
-			connection.early.clear();
-			connection.count = early.length;
-			connection.bytes = early.reduce((sum, data) => sum + Buffer.byteLength(data), 0);
-			connection.queue.push(...early);
-			connection.processor = createSlackSocketProcessor(connection.context, connection.socket);
-			// This lease reads frames from the host itself. The SDK closes a socket whose own copy fills up.
-			connection.socket.subscribe(() => {});
 		})();
 		lease.opening = opening;
 		try {
@@ -317,15 +282,14 @@ export function createSlackSocketLease(
 		);
 	}
 	function drain(lease: Lease, connection: Connection): void {
-		if (connection.delivery || connection.stopped || !connection.processor) return;
-		const processor = connection.processor;
+		if (connection.delivery || connection.stopped) return;
 		connection.delivery = track(
 			(async () => {
 				while (connection.queue.length && remaining(lease) && !connection.stopped) {
 					const data = connection.queue.shift();
 					if (data === undefined) break;
 					try {
-						await processor.receive(data);
+						await connection.processor.receive(data);
 						if (!remaining(lease) || connection.stopped) break;
 						const control = fields(parseStrict(data), ["type"]);
 						if (control.type === "disconnect") {
@@ -348,27 +312,58 @@ export function createSlackSocketLease(
 				drain(lease, connection);
 		});
 	}
-	function enqueue(lease: Lease, connection: Connection, socketId: string, data: string): void {
+	function enqueue(lease: Lease, connection: Connection, data: string): void {
 		if (connection.stopped) return;
-		if (connection.socket && connection.socket.id !== socketId) return;
-		if (!connection.socket && !connection.awaitingId) return;
 		const size = Buffer.byteLength(data);
 		if (connection.count >= MAX_MESSAGES || connection.bytes + size > HOST_MAX_FRAME_BYTES) {
 			connection.stopped = true;
-			connection.processor?.dispose();
+			connection.processor.dispose();
 			if (lease.phase === "live") void retire(lease);
 			return;
 		}
 		connection.count++;
 		connection.bytes += size;
-		if (!connection.socket) {
-			const mailbox = connection.early.get(socketId) ?? [];
-			mailbox.push(data);
-			connection.early.set(socketId, mailbox);
-		} else {
-			connection.queue.push(data);
-			if (lease.phase === "live") drain(lease, connection);
+		connection.queue.push(data);
+		if (lease.phase === "live") drain(lease, connection);
+	}
+	/** Takes the open socket over from the listener that the parent replaces. */
+	function renew(lease: Lease, next: ListenerScope): void {
+		if (lease.phase !== "live" || lease.next) throw failed();
+		const { connection } = lease;
+		const socket = next.adopted.find(({ id }) => id === connection?.socket.id);
+		if (!connection || !socket) {
+			// The parent lists every socket that is still open, so the next call has to start anew.
+			void retire(lease);
+			throw failed();
 		}
+		lease.next = next;
+		void next.committed
+			.then(() => {
+				lease.next = undefined;
+				if (!active(lease)) return;
+				lease.reconnects = 0;
+				follow(lease, next);
+				if (!active(lease) || connection.stopped) return;
+				connection.socket = socket;
+				socket.subscribe((data) => enqueue(lease, connection, data));
+				drain(lease, connection);
+			})
+			.catch(() => {
+				// The old listener goes on if the parent refuses the renewal before that one has ended.
+				lease.next = undefined;
+				if (isAborted(lease.scope.signal)) void retire(lease);
+			});
+	}
+	/** Slack spreads its messages over all open sockets, so one that nobody reads has to go. */
+	function closeUnread(scope: ListenerScope): void {
+		void scope.committed.then(
+			() => {
+				for (const socket of scope.adopted)
+					if (socket !== current?.connection?.socket || current.connection.stopped)
+						void socket.close().catch(() => {});
+			},
+			() => {},
+		);
 	}
 	function stop(channelEnded: boolean): Promise<void> {
 		if (closing) return closing;
@@ -385,11 +380,7 @@ export function createSlackSocketLease(
 		return closing;
 	}
 	unsubscribe = host.subscribe(
-		(notification) => {
-			const lease = current;
-			if (terminal || !lease?.connection || notification.method !== "host/ws.message") return;
-			enqueue(lease, lease.connection, notification.params.socketId, notification.params.data);
-		},
+		() => {},
 		() => void stop(true),
 	);
 	removeProcessAbort = onAbort(processSignal, () => void stop(false));
@@ -397,42 +388,31 @@ export function createSlackSocketLease(
 	return Object.freeze({
 		async listen(
 			leaseMs: number,
-			callerSignal: AbortSignal,
+			context: SlackListenContext,
 		): Promise<Readonly<{ leaseMs: number }>> {
 			if (!Number.isSafeInteger(leaseMs) || leaseMs < 1_000 || leaseMs > MAX_LEASE_MS) invalid();
-			if (terminal || isAborted(processSignal) || isAborted(callerSignal)) throw aborted();
+			const scope = context.listener;
+			if (terminal || isAborted(processSignal) || isAborted(scope.signal)) throw aborted();
 			if (current) {
-				if (current.phase !== "live" || current.cancelled) throw failed();
-				expire(current, leaseMs);
-				current.reconnects = 0;
-				return Promise.resolve(Object.freeze({ leaseMs }));
+				renew(current, scope);
+				closeUnread(scope);
+				return Object.freeze({ leaseMs });
 			}
-			const lease: Lease = {
-				phase: "opening",
-				cancelled: false,
-				expires: Number.POSITIVE_INFINITY,
-				reconnects: 0,
-			};
+			const lease: Lease = { phase: "opening", scope, cancelled: false, reconnects: 0 };
 			current = lease;
 			const cancelled = new Promise<never>((_resolve, reject) => {
 				lease.rejectCaller = reject;
 			});
-			const cancel = (): void => {
-				lease.cancelled = true;
-				lease.rejectCaller?.(aborted());
-			};
-			const removeCallerAbort = onAbort(callerSignal, cancel);
-			if (isAborted(callerSignal)) cancel();
+			// Until the call has answered, its cancellation ends the listener too.
+			follow(lease, scope);
+			closeUnread(scope);
 			const opening = track(
 				(async () => {
 					try {
-						await connect(lease);
-						if (!active(lease) || isAborted(callerSignal)) throw aborted();
+						await connect(lease, context);
+						if (!remaining(lease)) throw aborted();
 						lease.phase = "live";
-						expire(lease, leaseMs);
-						removeCallerAbort();
 						lease.rejectCaller = undefined;
-						if (lease.connection) drain(lease, lease.connection);
 						return Object.freeze({ leaseMs });
 					} catch (error) {
 						const wasCancelled = lease.cancelled || terminal || isAborted(processSignal);
@@ -448,7 +428,7 @@ export function createSlackSocketLease(
 					}
 				})(),
 			);
-			return Promise.race([opening, cancelled]).finally(removeCallerAbort);
+			return Promise.race([opening, cancelled]);
 		},
 		close: () => stop(false),
 	});
