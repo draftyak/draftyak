@@ -1,6 +1,7 @@
 import type { EventFrame as Frame } from "@draftyak/protocol/device-api";
 import { vi } from "vitest";
 import WebSocket from "ws";
+import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
 import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
@@ -29,10 +30,18 @@ export async function closeRunning(): Promise<void> {
 	for (const close of opened.splice(0).reverse()) await close();
 }
 
-/** The product listener over a prepared folder, with the session it opened for itself. */
+/**
+ * The product listener over a prepared folder, with the session it opened for itself. Without a
+ * footer policy the hub refuses every request to send.
+ */
 export async function runHub(
 	fixture: SessionFixture,
-	options: Pick<HubSessionOptions, "bundles"> = {},
+	{
+		footerPolicy,
+		...parts
+	}: Pick<HubSessionOptions, "bundles"> & {
+		readonly footerPolicy?: NativeOutboxFooterPolicy;
+	} = {},
 ): Promise<{ readonly port: number; readonly session: HubSession }> {
 	const actual = HubSessions.openHubSession;
 	let session: HubSession | undefined;
@@ -42,8 +51,12 @@ export async function runHub(
 	});
 	try {
 		const context = await openNativeDeviceApi(
-			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key(), ...options },
-			Object.freeze({ testUpstreams: false, runtimeMode: "service" as const }),
+			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key(), ...parts },
+			Object.freeze({
+				testUpstreams: false,
+				runtimeMode: "service" as const,
+				...(footerPolicy && { footerPolicy }),
+			}),
 		);
 		opened.push(() => context.close());
 		if (!session) throw new Error("The context opened no session");
