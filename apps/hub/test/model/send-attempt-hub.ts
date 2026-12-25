@@ -76,6 +76,7 @@ export async function startSendingHub(
 			raw: new NativeRawStore(database, accounts, registry, clock),
 			database,
 			policy: { evaluateSendPolicy: (asked) => evaluateSendPolicies([], asked, clock) },
+			isPluginOn: () => true,
 			clock,
 		}),
 		transport = createNativeHttpSendTransport({
