@@ -1,7 +1,7 @@
 use draftyak_protocol::statements::hub_key_rotate::HubKeyRotateStatement;
 use serde_json::{Value, json};
 
-const ROTATE: &str = include_str!("../../../spec/vectors/statements/hub-key-rotate.v1.json");
+const ROTATE: &str = include_str!("../../../../spec/vectors/statements/hub-key-rotate.v1.json");
 
 fn recorded() -> Value {
     let document: Value = serde_json::from_str(ROTATE).unwrap();

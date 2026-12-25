@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 #[test]
 fn shared_snapshot_vectors() {
     let document: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/snapshot/snapshots.json"
+        "../../../../spec/vectors/snapshot/snapshots.json"
     ))
     .unwrap();
     assert_eq!(unicode_normalization::UNICODE_VERSION, (17, 0, 0));
@@ -39,7 +39,7 @@ fn shared_snapshot_vectors() {
 #[test]
 fn legacy_sharing_is_preserved_but_current_send_requires_the_fact() {
     let document: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/snapshot/snapshots.json"
+        "../../../../spec/vectors/snapshot/snapshots.json"
     ))
     .unwrap();
     let case = document["cases"]
@@ -118,7 +118,7 @@ fn body_and_window_boundaries() {
     assert!(!check_body_text("cafe\u{301}"));
     assert!(!check_body_text("a\r\nb"));
     let document: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/snapshot/snapshots.json"
+        "../../../../spec/vectors/snapshot/snapshots.json"
     ))
     .unwrap();
     let snapshot = parse_snapshot(
