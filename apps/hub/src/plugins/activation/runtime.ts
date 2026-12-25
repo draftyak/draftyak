@@ -1,8 +1,14 @@
+import type { HostMethod, HostMethods } from "@draftyak/protocol/host-channel";
 import { NativeAccounts } from "../../accounts/records.ts";
 import { CredentialVault } from "../../credentials/vault.ts";
+import type { ExtensionLogEntry } from "../../extensions/registry.ts";
 import { consumePluginApproval } from "../../identity/pending-admin/plugins.ts";
+import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
-import { nativePluginInputs } from "../../lifecycle/native-session-context.ts";
+import {
+	type NativePluginSessionParts,
+	nativePluginInputs,
+} from "../../lifecycle/native-session-context.ts";
 import { nativePluginRuntimeLifetime } from "../../lifecycle/session.ts";
 import { SendTicketLedger } from "../../outbox/tickets.ts";
 import { stopNativePluginOutbox } from "../../outbox/void-plugin.ts";
@@ -10,9 +16,15 @@ import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
 import type { EgressPolicy } from "../broker/network/index.ts";
 import { createProductionProviderBroker } from "../broker/provider-production.ts";
+import type { PluginHostHandler, PluginHostRequestContext } from "../supervisor/index.ts";
 import { type ChannelProcesses, createChannelProcesses } from "./channel-processes.ts";
+import { refuseActivation } from "./errors.ts";
+import type { PluginActivationLifetime } from "./lifetime.ts";
 import { type NativePluginActivationsOptions, openNativePluginActivations } from "./native.ts";
 import type { PluginActivations } from "./service.ts";
+
+/** The wait after a failed try. Each one reads the app's files or the audit log from end to end. */
+export const RETRY_PAUSE_MS = 10_000;
 
 /** What the session's channels share. A second vault or ledger wouldn't know what the first one did. */
 export interface NativeChannelHost {
@@ -21,18 +33,26 @@ export interface NativeChannelHost {
 	readonly processes: Pick<ChannelProcesses, "add">;
 }
 export interface NativePluginRuntime {
-	/**
-	 * The session's one switch. A later call tries a failed opening again. If one of the app's files
-	 * couldn't be read, that can only succeed after the hub's next start.
-	 */
+	/** The session's one switch. After a failed opening, a call tries again once a pause is over. */
 	activations(): Promise<PluginActivations>;
 	channels(): NativeChannelHost;
 	/** For the last moment before the session closes, as the plugin list can't be written after it. */
 	save(): void;
 }
+/** What answers the plugins' requests. */
+interface Services extends Pick<NativeChannelHost, "vault" | "tickets"> {
+	readonly host: PluginHostHandler;
+}
+interface Tries {
+	/** Refuses during the pause after a failure. */
+	begin(): void;
+	failed(): void;
+}
 interface Composed {
 	readonly options: NativePluginActivationsOptions;
 	readonly channels: NativeChannelHost;
+	readonly lifetime: PluginActivationLifetime;
+	readonly openings: Tries;
 }
 
 /** The hub's own services aren't providers, so plugins reach public addresses only. */
@@ -50,16 +70,40 @@ export function createNativePluginRuntime(
 	session: unknown,
 	masterKey: MasterKey,
 	proposals: () => unknown,
+	log?: (entry: ExtensionLogEntry) => void,
 ): NativePluginRuntime {
 	let composed: Composed | undefined;
 	let opening: Promise<PluginActivations> | undefined;
 	let service: PluginActivations | undefined;
 
-	const compose = (): Composed => {
-		const { store, database, devices, audit, events, clock } = nativePluginInputs(session);
-		const lifetime = nativePluginRuntimeLifetime(session);
-		const accounts = new NativeAccounts(database, events, audit, () => clock.wallMs());
-		const processes = createChannelProcesses({ database, devices, accounts });
+	/** One fixed line. A failing sink never stops the hub. */
+	const say = (action: string): void => {
+		try {
+			log?.(Object.freeze({ module: "hub", level: "warn", action, refs: Object.freeze({}) }));
+		} catch {
+			/* There is nobody else to tell. */
+		}
+	};
+	const tries = (clock: TimerClock, action: string): Tries => {
+		let next = Number.NEGATIVE_INFINITY;
+		let said = false;
+		return {
+			begin() {
+				if (clock.monotonicMs() < next) refuseActivation();
+			},
+			failed() {
+				next = clock.monotonicMs() + RETRY_PAUSE_MS;
+				if (!said) say(action);
+				said = true;
+			},
+		};
+	};
+
+	const build = (
+		{ store, audit, clock }: NativePluginSessionParts,
+		lifetime: PluginActivationLifetime,
+		processes: ChannelProcesses,
+	): Services => {
 		const vault = new CredentialVault(store, audit, masterKey, clock);
 		let tickets: SendTicketLedger;
 		try {
@@ -68,6 +112,7 @@ export function createNativePluginRuntime(
 			vault.destroy();
 			throw error;
 		}
+		if (tickets.damaged) say("plugins.attempt_damaged");
 		const provider = createProductionProviderBroker({ vault, networkPolicy: NETWORK });
 		lifetime.retainSupervisor({
 			async close() {
@@ -96,11 +141,51 @@ export function createNativePluginRuntime(
 			onChanged: processes.changed,
 			clock,
 		});
+		return { vault, tickets, host };
+	};
+	const compose = (): Composed => {
+		const inputs = nativePluginInputs(session);
+		const { database, devices, audit, events, clock } = inputs;
+		const lifetime = nativePluginRuntimeLifetime(session);
+		const accounts = new NativeAccounts(database, events, audit, () => clock.wallMs());
+		const processes = createChannelProcesses({ database, devices, accounts });
+		const builds = tries(clock, "plugins.host_failed");
+		let built: Services | undefined;
+		/** Vault and ledger read the whole audit log first, so they wait for whoever needs them. */
+		const services = (): Services => {
+			if (built) return built;
+			if (lifetime.closing) refuseActivation();
+			builds.begin();
+			try {
+				built = build(inputs, lifetime, processes);
+				return built;
+			} catch (error) {
+				builds.failed();
+				throw error;
+			}
+		};
+		const host: PluginHostHandler = Object.freeze({
+			request: <M extends HostMethod>(
+				method: M,
+				params: HostMethods[M]["params"],
+				context: PluginHostRequestContext,
+			) => services().host.request(method, params, context),
+		});
 		const switchedOff: NativePluginActivationsOptions["switchedOff"] = ({ pluginInstanceId }) =>
 			stopNativePluginOutbox(proposals(), pluginInstanceId);
 		return {
 			options: { host, approvals, switchedOff },
-			channels: Object.freeze({ vault, tickets, processes: Object.freeze({ add: processes.add }) }),
+			channels: Object.freeze({
+				get vault() {
+					return services().vault;
+				},
+				get tickets() {
+					return services().tickets;
+				},
+				processes: Object.freeze({ add: processes.add }),
+			}),
+			lifetime,
+			openings: tries(clock, "plugins.open_failed"),
 		};
 	};
 	const parts = (): Composed => {
@@ -108,8 +193,16 @@ export function createNativePluginRuntime(
 		return composed;
 	};
 	const open = async (): Promise<PluginActivations> => {
-		service = await openNativePluginActivations(session, parts().options);
-		return service;
+		const { options, lifetime, openings } = parts();
+		openings.begin();
+		try {
+			service = await openNativePluginActivations(session, options);
+			return service;
+		} catch (error) {
+			// That the session ends meanwhile is no fault.
+			if (!lifetime.closing) openings.failed();
+			throw error;
+		}
 	};
 	return Object.freeze({
 		activations(): Promise<PluginActivations> {
@@ -121,7 +214,7 @@ export function createNativePluginRuntime(
 		},
 		channels: () => parts().channels,
 		save(): void {
-			service?.save();
+			if (service?.save() === false) say("plugins.switch_off_lost");
 		},
 	});
 }

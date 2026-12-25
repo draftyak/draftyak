@@ -241,6 +241,8 @@ export function openNativePluginInstaller(session: unknown): Promise<PluginInsta
 				return value;
 			})
 			.catch(() => {
+				// Nothing was opened, so a later call can try again.
+				if (!owner.value) nativeInstallers.delete(key);
 				throw new PluginInstallError();
 			});
 		owner = { parts, opening, mode: "opening", lifetime, closing: false };
@@ -337,8 +339,8 @@ export function assertNativePluginInstallerCatalogueCurrent(
 
 /** Drains only an existing canonical resource; this never opens a replacement. */
 export function closeNativePluginInstaller(session: unknown): Promise<void> {
-	const owner =
-		session !== null && typeof session === "object" ? nativeInstallers.get(session) : undefined;
+	if (session === null || typeof session !== "object") return Promise.resolve();
+	const owner = nativeInstallers.get(session);
 	if (!owner) return Promise.resolve();
 	owner.closing = true;
 	if (owner.closePromise) return owner.closePromise;
@@ -348,6 +350,8 @@ export function closeNativePluginInstaller(session: unknown): Promise<void> {
 		.then(async () => {
 			if (immediate) await immediate;
 			else if (owner.value) await owner.value.close();
+			// A registry that couldn't be opened closes its installer, and may be opened again later.
+			if (nativeInstallers.get(session) === owner) nativeInstallers.delete(session);
 		})
 		.catch(() => {
 			owner.closePromise = undefined;
