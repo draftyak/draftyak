@@ -235,6 +235,20 @@ describe("start and stop", () => {
 		await ended(hub, 0);
 	});
 
+	it("tells the app of the hub's own log only that it began an interrupted first start again", async () => {
+		const hub = launch();
+		hub.stdin.push(initial());
+		await announced(hub);
+		const { log } = hub.open.mock.calls[0]?.[0] ?? expect.unreachable();
+		const entry = { module: "hub", level: "warn", refs: { DYTEST: "PRIVATE" } } as const;
+		log?.({ ...entry, action: "snapshots.expiry_failed" });
+		log?.({ ...entry, module: "probe", action: "first_run.restarted" });
+		expect(hub.stderr.text()).toBe("");
+		log?.({ ...entry, action: "first_run.restarted" });
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "FIRST_RUN_RESTARTED");
+	});
+
 	it("closes a store that was still opening when the stop came and never announces it", async () => {
 		const opening = Promise.withResolvers<Devices>();
 		const open = vi.fn<Open>(() => opening.promise);

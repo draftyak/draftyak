@@ -4,7 +4,6 @@ import {
 	mkdirSync,
 	readdirSync,
 	realpathSync,
-	type Stats,
 	statSync,
 } from "node:fs";
 import path from "node:path";
@@ -73,6 +72,7 @@ import {
 	type NativeMailServices,
 	type NativeMailServicesHandle,
 } from "../sync/native-mail-services.ts";
+import { neverUsed, setUnfinishedAside } from "./first-run.ts";
 import { startMaintenance } from "./maintenance.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
@@ -164,6 +164,9 @@ interface Parts {
 	readonly identityProvider: IdentityProvider;
 	readonly extensions: ExtensionHost;
 }
+
+/** The log entry of a start that began an interrupted first start again. */
+export const FIRST_RUN_RESTARTED = "first_run.restarted";
 
 const DATABASE = "draftyak.db";
 const SNAPSHOTS = "snapshots";
@@ -541,20 +544,15 @@ function settings(options: unknown): Settings {
 	};
 }
 
-/** True for an existing database; a missing one is a first run only without other hub state. */
-function existingDatabase(folder: string, filename: string): boolean {
-	let stat: Stats;
-	try {
-		stat = lstatSync(filename);
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		if (readdirSync(folder).some((name) => HUB_STATE.test(name.toLowerCase())))
-			throw new HubSessionError("HUB_STATE_INCOMPLETE");
-		return false;
-	}
-	if (stat.isFile() && stat.size === 0)
-		throw new HubSessionError("FIRST_RUN_INTERRUPTED", NEVER_INITIALIZED);
-	return true;
+const hubState = (folder: string): string[] =>
+	readdirSync(folder).filter((name) => HUB_STATE.test(name.toLowerCase()));
+
+/** What has the database's name; a missing one is a first run only without other hub state. */
+function existingDatabase(folder: string, filename: string): "missing" | "empty" | "present" {
+	const stat = lstatSync(filename, { throwIfNoEntry: false });
+	if (stat) return stat.isFile() && stat.size === 0 ? "empty" : "present";
+	if (hubState(folder).length > 0) throw new HubSessionError("HUB_STATE_INCOMPLETE");
+	return "missing";
 }
 
 const notADatabase = (error: unknown): boolean =>
@@ -564,23 +562,21 @@ const notADatabase = (error: unknown): boolean =>
 const hasIdentity = (store: HubStore): boolean =>
 	store.read((db) => db.get(IDENTITY_TABLE) && db.get(IDENTITY)) !== undefined;
 
-/** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
+/** Logs one of the hub's own fixed entries, without content. */
+function warn(log: Settings["log"], action: string): void {
+	try {
+		log?.(Object.freeze({ module: "hub", level: "warn", action, refs: Object.freeze({}) }));
+	} catch {
+		/* A failing sink never stops the hub. */
+	}
+}
+
+/** Removes old pre-upgrade copies. A failure is only logged: the hub still opens. */
 function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	try {
 		store.expireSnapshots();
 	} catch {
-		try {
-			log?.(
-				Object.freeze({
-					module: "hub",
-					level: "warn",
-					action: "snapshots.expiry_failed",
-					refs: Object.freeze({}),
-				}),
-			);
-		} catch {
-			/* A failing sink never stops the hub either. */
-		}
+		warn(log, "snapshots.expiry_failed");
 	}
 }
 
@@ -941,8 +937,9 @@ function session(
 /**
  * Opens the hub in its data folder and owns the master key from the call on. A missing database is
  * created only in a folder without other hub state, and an existing one is never created again. A
- * missing or unreadable schema file refuses before a database is created or opened. An interrupted
- * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
+ * missing or unreadable schema file refuses before a database is created or opened. A wrong key
+ * refuses before any migration, deletes nothing and creates no identity. A first run that stopped
+ * before its first schema begins again: its database is moved aside, unless it may have been a hub's.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
  * copies the existing database there once, before its first change; a failed copy refuses.
  */
@@ -994,15 +991,27 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const folderStat = lstatSync(folder, { bigint: true });
 		assertFolder(admission, folder, folderStat);
 		const filename = path.join(folder, DATABASE);
-		const existing = existingDatabase(folder, filename);
+		const open = (name: string, create = false): HubStore =>
+			openHubStore({ filename: name, nativeBinding, masterKey, create });
+		const found = existingDatabase(folder, filename);
 		try {
-			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
+			if (found === "present") store = open(filename);
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
 		// Checked before migrating: the refused migration would still write its bookkeeping tables.
-		if (existing && !store.read((db) => db.get(AUDIT_TABLE)))
-			throw new HubSessionError("FIRST_RUN_INTERRUPTED", AUDIT_INCOMPLETE);
+		if (found !== "missing" && !store?.read((db) => db.get(AUDIT_TABLE))) {
+			const unused = !store || (neverUsed(store) && tryClose(store));
+			if (!unused || !setUnfinishedAside({ folder, filename, beside: hubState(folder), open }))
+				throw new HubSessionError(
+					"FIRST_RUN_INTERRUPTED",
+					store ? AUDIT_INCOMPLETE : NEVER_INITIALIZED,
+				);
+			store = undefined;
+			warn(log, FIRST_RUN_RESTARTED);
+		}
+		const existing = store !== undefined;
+		store ??= open(filename, true);
 		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
 		// An interrupted first run has no identity yet, and nothing worth a copy.
 		const established = existing && hasIdentity(store);

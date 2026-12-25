@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { UNFINISHED_DATABASE } from "../../src/lifecycle/first-run.ts";
 import { listing, nativeBinding, type SessionFixture, sessionFixture } from "./session-helpers.ts";
 
 const child = path.join(import.meta.dirname, "fixtures", "session-child.ts");
@@ -35,7 +36,7 @@ function attempt(folder: string): unknown {
 	return JSON.parse(run.stdout);
 }
 
-it("refuses every later open after a hard kill between file creation and audit genesis", async () => {
+it("finishes the first run after a hard kill between file creation and audit genesis", async () => {
 	const holder = spawn(
 		process.execPath,
 		["--disable-sigusr1", child, "hold", f.folder, nativeBinding],
@@ -68,10 +69,10 @@ it("refuses every later open after a hard kill between file creation and audit g
 	}
 	expect(listing(f.folder)).toContain("draftyak.db");
 	expect(lstatSync(f.database).size).toBeGreaterThan(0);
-	for (let run = 0; run < 2; run++) {
-		expect(attempt(f.folder)).toEqual({ refused: "FIRST_RUN_INTERRUPTED" });
-		expect(listing(f.folder)).toContain("draftyak.db");
-	}
+	const finished = attempt(f.folder);
+	expect(finished).toEqual({ opened: expect.any(String) });
+	expect(attempt(f.folder)).toEqual(finished);
+	expect(listing(f.folder)).toEqual(["draftyak.db", UNFINISHED_DATABASE, "run"]);
 });
 
 const compiledSessionModes = [

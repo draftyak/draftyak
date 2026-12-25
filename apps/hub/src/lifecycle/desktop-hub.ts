@@ -7,6 +7,7 @@ import {
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
+import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import {
 	receiveSidecarInput,
@@ -19,7 +20,7 @@ import { type ChannelServices, ChannelServicesError } from "./channel-services.t
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
 import { type SendPath, SendPathError } from "./send-path.ts";
-import { HubSessionError } from "./session.ts";
+import { FIRST_RUN_RESTARTED, HubSessionError } from "./session.ts";
 import { bindSidecarResumes } from "./sidecar-resume.ts";
 import { bindSidecarShutdown } from "./sidecar-stop.ts";
 import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./state.ts";
@@ -124,6 +125,10 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 			stderr.write(`hub: ${code}\n`, () => resolve());
 		});
 	}
+	/** The one entry of the hub's log that the app gets: an earlier start's database was moved aside. */
+	function log({ module, action }: ExtensionLogEntry): void {
+		if (module === "hub" && action === FIRST_RUN_RESTARTED) say("FIRST_RUN_RESTARTED");
+	}
 	async function exit(code: 0 | 1): Promise<void> {
 		try {
 			await withDeadline(clock, STDERR_FLUSH_MS, () => said);
@@ -178,7 +183,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 				if (stopping()) throw new HubLifecycleError("HUB_STOPPING");
 			}
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock, lifecycle },
+				{ folder, nativeBinding: binding, masterKey, clock, log, lifecycle },
 				DEVICE_API,
 				bootstrapSecret,
 			);
