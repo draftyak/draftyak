@@ -217,6 +217,7 @@ export function createMockHost(
 		action: (signal: AbortSignal, permit?: string) => Promise<T>,
 		kind?: ToolKind | "tool_probe",
 		args?: unknown,
+		caller?: AbortSignal,
 	): Promise<T>;
 } {
 	if (types.isProxy(options)) throw new MockHubError("INVALID_MESSAGES_BINDINGS");
@@ -1227,6 +1228,7 @@ export function createMockHost(
 			action: (signal: AbortSignal, permit?: string) => Promise<T>,
 			kind?: ToolKind | "tool_probe",
 			args?: unknown,
+			caller?: AbortSignal,
 		): Promise<T> {
 			if (closed || disabled) throw new MockHubError(closed ? "HOST_CLOSED" : "PLUGIN_DISABLED");
 			// Trusted-fixture safeguard, including disposing work; no native admission bound is implied.
@@ -1258,10 +1260,12 @@ export function createMockHost(
 				requests: 0,
 				pending: 0,
 			};
+			const end = (): void => retire(scope, new HostError("DENIED"));
 			retained.add(scope);
 			if (permit !== undefined) {
 				grants.set(permit, scope);
 				reserved.add(permit);
+				caller?.addEventListener("abort", end, { once: true });
 			}
 			const timer = setTimeout(
 				() => retire(scope, new Refusal("LOOKUP_TIMEOUT", "TIMEOUT")),
@@ -1288,7 +1292,8 @@ export function createMockHost(
 				return result;
 			} finally {
 				clearTimeout(timer);
-				retire(scope, new HostError("DENIED"));
+				caller?.removeEventListener("abort", end);
+				end();
 			}
 		},
 	};

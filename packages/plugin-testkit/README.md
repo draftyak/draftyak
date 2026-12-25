@@ -60,7 +60,7 @@ The host:
   Each parsed request selects its grant once. Only GET/HEAD are available, at
   most four attempts per lookup; policy refusals consume attempts too.
   Concurrent grants retain separate counters, elapsed deadlines and audit ids.
-  Returned, timed-out, disabled or closed calls retire authority immediately.
+  Returned, cancelled, timed-out, disabled or closed calls retire authority immediately.
   Live/disposing collisions are retried at most four times; entropy failure or
   collision exhaustion refuses admission before invoking the handler.
 - Permits tools only `host/fetch`, `host/log` and memory `host/kv.*`. Tool request

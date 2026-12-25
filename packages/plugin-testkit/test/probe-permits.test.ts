@@ -237,6 +237,35 @@ it("ends the permit of a probe whose address never answers", async () => {
 	expect(silent.recorder.takeRequests()).toHaveLength(1);
 });
 
+it.each(["tool_probe", "kb.lookup"] as const)(
+	"ends the permit of a %s the moment its caller cancels it",
+	async (name) => {
+		const caller = new AbortController();
+		const running = Promise.withResolvers<void>();
+		let permit = "";
+		const { hub, upstream } = hubFor(
+			raw({
+				async [name](_args, context, metadata) {
+					permit = permitOf(metadata);
+					await read(context);
+					running.resolve();
+					return new Promise(() => {});
+				},
+			}),
+		);
+		const call = outcome(hub.call(name, calls[name].args, {}, { signal: caller.signal }));
+		await Promise.race([running.promise, call]);
+		caller.abort();
+		const late = [await request(hub, permit), await call, await request(hub, permit)];
+		expect(upstream.recorder.takeRequests()).toHaveLength(1);
+		expect(late).toEqual(["DENIED", "DENIED", "DENIED"]);
+		expect(hub.host.denials).toMatchObject([
+			{ reason: "LOOKUP_REQUIRED", lookup: null },
+			{ reason: "LOOKUP_REQUIRED", lookup: null },
+		]);
+	},
+);
+
 it("takes the first answer of a probe that answers twice, and its permit ends there", async () => {
 	let again: (() => Promise<string[]>) | undefined;
 	let late: string[] = [];
