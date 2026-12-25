@@ -107,7 +107,7 @@ export async function portFixture(
 		};
 	return p;
 }
-export const credentialOf = (item: ApprovedItem): CredentialBinding => ({
+export const credentialOf = (item: Pick<ApprovedItem, "binding">): CredentialBinding => ({
 	ownerKind: "account",
 	ownerId: item.binding.accountId,
 	kind: item.binding.channel === "email" ? "gmail-oauth" : "slack-token",
@@ -223,8 +223,8 @@ export async function attach(
 }
 /** What the scheduler asks for once its own check passed: the provider's time was read just now. */
 export function requestFor(
-	{ f }: PortFixture,
-	item: ApprovedItem,
+	{ f }: { readonly f: Pick<Fixture, "time"> },
+	item: Pick<ApprovedItem, "id" | "kind" | "binding" | "notBefore" | "deliverBy">,
 	change: Partial<ClaimRequest> & { readonly providerTime?: number } = {},
 ): ClaimRequest {
 	const { wall, mono } = f.time,
