@@ -11,7 +11,7 @@ use serde::Deserialize;
 use tauri::{Manager, Runtime, WebviewWindow, async_runtime};
 
 use super::{
-    panels::{APPROVAL_WINDOW_UNAVAILABLE, desk, present},
+    panels::{APPROVAL_WINDOW_UNAVAILABLE, desk, offer, present},
     require_main,
 };
 use crate::approval::{
@@ -56,7 +56,7 @@ pub(super) async fn review_open<R: Runtime>(
     async_runtime::spawn_blocking(move || {
         let last = |desk: &Desk, mut panel: Box<dyn Panel>| {
             if app.state::<Asked>().0.load(Ordering::Relaxed) == asked {
-                return desk.offer(panel);
+                return offer(desk, panel);
             }
             panel.closed();
             Err("REVIEW_REPLACED")

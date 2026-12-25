@@ -5,7 +5,7 @@ use std::fmt;
 
 use zeroize::Zeroizing;
 
-use super::panel::Press;
+use super::panel::{Block, Form, Press};
 
 /// One hidden value of a press.
 pub struct Secret(Zeroizing<String>);
@@ -45,6 +45,14 @@ impl fmt::Debug for Secret {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Secret(..)")
     }
+}
+
+/// Whether `form` asks for a key, a token or a new PIN. No other form takes the window from it. The
+/// setup of a new hub asks for its first PIN twice and moves its own window on.
+pub fn is_asked_for(form: &Form) -> bool {
+    form.blocks.iter().any(
+        |block| matches!(block, Block::Secret { name, .. } if !["pin", "again"].contains(name)),
+    )
 }
 
 /// The most bytes that `members` can take: six for one character that has to be escaped.

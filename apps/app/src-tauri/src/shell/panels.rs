@@ -14,9 +14,10 @@ use zeroize::Zeroizing;
 use super::confined_window;
 use crate::{
     approval::{
-        desk::{After, Desk},
+        desk::{After, Desk, PANEL_BUSY},
         panel::{Panel, Press},
         render::page::DOCUMENT,
+        secret,
         time::Clock,
     },
     window_security::{self, TRUSTED_LABEL},
@@ -37,14 +38,26 @@ fn turn() -> MutexGuard<'static, ()> {
 }
 
 /// Puts `panel` in the approval window, brings that to the front and waits until it is there. A press
-/// that is still running keeps its window: then `panel` is closed and the answer is `PANEL_BUSY`. Not
-/// from a synchronous command or an event handler, because building a window there hangs on Windows,
-/// and from async code only through `spawn_blocking`.
+/// that is still running keeps its window, and so does a form that asks for a key: then `panel` is
+/// closed and the answer is `PANEL_BUSY`. Not from a synchronous command or an event handler, because
+/// building a window there hangs on Windows, and from async code only through `spawn_blocking`.
 pub fn open_panel<R: Runtime>(
     app: &AppHandle<R>,
     panel: Box<dyn Panel>,
 ) -> Result<(), &'static str> {
-    present(app, panel, Desk::offer)
+    present(app, panel, offer)
+}
+
+/// What [`open_panel`] does on the desk.
+pub(super) fn offer(desk: &Desk, mut panel: Box<dyn Panel>) -> Result<u64, &'static str> {
+    if desk
+        .shown()
+        .is_some_and(|(_, form)| secret::is_asked_for(&form))
+    {
+        panel.closed();
+        return Err(PANEL_BUSY);
+    }
+    desk.offer(panel)
 }
 
 /// Like [`open_panel`], but only while nothing else is open.
