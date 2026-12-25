@@ -45,6 +45,7 @@ const CHALLENGES = [
 	expired("native_admin_challenges"),
 	expired("native_backup_challenges"),
 	expired("pair_confirm_operations"),
+	expired("pending_admin_operations"),
 ];
 // A scan reads the job it names, however old.
 const JOBS = [

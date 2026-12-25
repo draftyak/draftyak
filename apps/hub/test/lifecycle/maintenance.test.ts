@@ -17,6 +17,7 @@ const HOUR = 60 * 60_000,
 		"native_admin_challenges",
 		"native_backup_challenges",
 		"pair_confirm_operations",
+		"pending_admin_operations",
 	],
 	ALL = ["audit", "snapshots", "challenges", "jobs", "texts", "space"].map(
 		(name) => `maintenance.${name}`,
@@ -153,7 +154,7 @@ describe("daily maintenance of an unlocked hub", () => {
 			module: "hub",
 			level: "info",
 			action: "maintenance.challenges",
-			refs: { count: "8" },
+			refs: { count: "10" },
 		});
 	});
 	it("removes finished jobs after a week, but none that a scan names", async () => {
