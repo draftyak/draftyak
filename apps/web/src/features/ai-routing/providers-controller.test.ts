@@ -540,16 +540,25 @@ describe("a provider of a plugin that came with a billing mode", () => {
 	});
 });
 
-describe("asking for a permission", () => {
+const ASKS = [
+	[
+		"a permission",
+		({ intents }: ProvidersController) => intents.requestPermission(id(2), id(11)),
+		{ kind: "policy.routing-loosen", ids: [id(2), id(11)] },
+	],
+	[
+		"a key",
+		({ intents }: ProvidersController) => intents.enterKey(id(11)),
+		{ kind: "tool.secret-set", ids: [id(11)] },
+	],
+] as const;
+
+describe.each(ASKS)("asking for %s", (_asked, ask, review) => {
 	it("opens the approval window with the ids alone, after another look at the facts", async () => {
 		const { calls } = hub();
-		const { intents } = await opened(calls);
-		expect(await intents.requestPermission(id(2), id(11))).toBe("done");
+		expect(await ask(await opened(calls))).toBe("done");
 		expect(calls.listAiInstances).toHaveBeenCalledTimes(2);
-		expect(calls.openReview).toHaveBeenCalledExactlyOnceWith(
-			{ kind: "policy.routing-loosen", ids: [id(2), id(11)] },
-			expect.any(AbortSignal),
-		);
+		expect(calls.openReview).toHaveBeenCalledExactlyOnceWith(review, expect.any(AbortSignal));
 	});
 
 	it.each<[string, (made: ReturnType<typeof hub>) => void]>([
@@ -577,18 +586,19 @@ describe("asking for a permission", () => {
 				held.instances = [];
 			},
 		],
-		[
-			"account",
-			({ held }) => {
-				held.accounts = [record(1), record(2, "paused")];
-			},
-		],
 	])("opens nothing when the %s isn't what the page showed", async (_fact, move) => {
 		const changed = hub();
 		const controller = await opened(changed.calls);
 		move(changed);
-		expect(await controller.intents.requestPermission(id(2), id(11))).toBe("changed");
+		expect(await ask(controller)).toBe("changed");
 		expect(changed.calls.openReview).not.toHaveBeenCalled();
+	});
+
+	it("compares the account only where it matters", async () => {
+		const { calls, held } = hub();
+		const controller = await opened(calls);
+		held.accounts = [record(1), record(2, "paused")];
+		expect(await ask(controller)).toBe(review.ids.length === 1 ? "done" : "changed");
 	});
 
 	it.each([
@@ -597,8 +607,7 @@ describe("asking for a permission", () => {
 	] as const)("passes on the window's answer %s as %s", async (answer, shown, reads) => {
 		const { calls } = hub();
 		calls.openReview.mockResolvedValue(answer);
-		const { intents } = await opened(calls);
-		expect(await intents.requestPermission(id(2), id(11))).toBe(shown);
+		expect(await ask(await opened(calls))).toBe(shown);
 		await settle();
 		expect(calls.listAiInstances).toHaveBeenCalledTimes(reads);
 	});
@@ -609,9 +618,9 @@ describe("asking for a permission", () => {
 		["the hub can't be read", ({ calls }) => calls.listAiInstances.mockRejectedValue(new Error())],
 	])("claims nothing when %s", async (_case, fail) => {
 		const failing = hub();
-		const { intents } = await opened(failing.calls);
+		const controller = await opened(failing.calls);
 		fail(failing);
-		await expect(intents.requestPermission(id(2), id(11))).rejects.toThrow();
+		await expect(ask(controller)).rejects.toThrow();
 	});
 });
 

@@ -18,7 +18,6 @@ import {
 	type ProviderInstance,
 	type ProviderPort,
 	type ProviderReview,
-	type ReviewAnswer,
 	readChoice,
 	readInstanceAnswer,
 	readInstances,
@@ -92,11 +91,11 @@ function toProvider(instance: ProviderInstance): RoutingProvider {
 }
 
 /** What the owner agreed to: a different answer of the hub needs a new look at it. */
-function facts({ instances, accounts }: Found, accountId: string, providerId: string): string {
-	const instance = instances.find(({ id }) => id === providerId);
-	const account = accounts.find((known) => known.account.id === accountId)?.account;
-	return JSON.stringify([instance, account]);
-}
+const facts = ({ instances, accounts }: Found, ids: readonly string[]): string =>
+	JSON.stringify([
+		...instances.filter(({ id }) => ids.includes(id)),
+		...accounts.map(({ account }) => account).filter(({ id }) => ids.includes(id)),
+	]);
 
 type Routing = NonNullable<RoutingAccount["routing"]>;
 
@@ -287,25 +286,21 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		);
 	}
 
-	async function review(asked: ProviderReview): Promise<ReviewAnswer> {
+	async function openWindow(asked: ProviderReview): Promise<RoutingAnswer> {
 		const answer = await port.openReview?.(asked, signal);
-		if (answer === undefined || answer === "UNAVAILABLE") throw unavailable();
-		return answer;
-	}
-
-	async function requestPermission(accountId: string, providerId: string): Promise<RoutingAnswer> {
-		if (port.openReview === undefined) return "unavailable";
-		const shown = found && facts(found, accountId, providerId);
-		if (!(await fresh()) || found === undefined) throw unavailable();
-		if (facts(found, accountId, providerId) !== shown) return "changed";
-		const answer = await review({
-			kind: "policy.routing-loosen",
-			ids: [accountId, providerId],
-		});
 		if (answer === "opened") return "done";
 		if (answer === "FORBIDDEN") return "refused";
+		if (answer !== "STALE") throw unavailable();
 		void fresh();
 		return "changed";
+	}
+
+	/** Opens the approval window only if the hub still holds what the page shows. */
+	async function review(asked: ProviderReview): Promise<RoutingAnswer> {
+		if (port.openReview === undefined) return "unavailable";
+		const shown = found && facts(found, asked.ids);
+		if (!(await fresh()) || found === undefined) throw unavailable();
+		return facts(found, asked.ids) === shown ? openWindow(asked) : "changed";
 	}
 
 	async function withdrawPermission(accountId: string, providerId: string): Promise<RoutingAnswer> {
@@ -323,15 +318,6 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 			),
 		);
 		return "done";
-	}
-
-	async function enterKey(providerId: string): Promise<RoutingAnswer> {
-		if (port.openReview === undefined) return "unavailable";
-		const answer = await review({ kind: "tool.secret-set", ids: [providerId] });
-		if (answer === "opened") return "done";
-		if (answer === "FORBIDDEN") return "refused";
-		void fresh();
-		return "changed";
 	}
 
 	/** The hub's answer to a new or changed instance, shown at once. */
@@ -382,11 +368,11 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 
 	const intents: AiRoutingIntents = {
 		requestPermission: (accountId, providerId) =>
-			act(() => requestPermission(accountId, providerId)),
+			act(() => review({ kind: "policy.routing-loosen", ids: [accountId, providerId] })),
 		withdrawPermission: (accountId, providerId) =>
 			act(() => withdrawPermission(accountId, providerId)),
 		chooseProvider: (accountId, providerId) => act(() => chooseProvider(accountId, providerId)),
-		enterKey: (providerId) => act(() => enterKey(providerId)),
+		enterKey: (providerId) => act(() => review({ kind: "tool.secret-set", ids: [providerId] })),
 		addProvider: (provider) =>
 			act(async () => {
 				const choice = choiceFor(provider);
@@ -397,7 +383,8 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 				if (typeof answer === "string") return answer;
 				if (!keyed) return "added";
 				try {
-					return (await enterKey(answer.id)) === "done" ? "done" : "key-missing";
+					const opened = await openWindow({ kind: "tool.secret-set", ids: [answer.id] });
+					return opened === "done" ? "done" : "key-missing";
 				} catch {
 					return "key-missing";
 				}
