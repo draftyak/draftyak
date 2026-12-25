@@ -31,7 +31,7 @@ import {
 	type FakeBridge,
 	fakeBridge,
 	id,
-	mailbox,
+	inboxMailbox,
 	message,
 	messageBody,
 	type NativeStream,
@@ -47,9 +47,9 @@ const SCHEDULED = `${DESKTOP_API_ORIGIN}/api/v1/scheduling/outbox`;
 const signal = (): AbortSignal => new AbortController().signal;
 const api = (platform: DesktopPlatform) =>
 	createApiClient({ transport: platform, baseUrl: new URL(DESKTOP_API_ORIGIN) });
-const account = { account: mailbox, generation: 1 };
+const account = { account: inboxMailbox, generation: 1 };
 const conversationPage: ConversationPage = {
-	accountId: mailbox.id,
+	accountId: inboxMailbox.id,
 	conversations: [conversation(20)],
 	nextBefore: cursor(20),
 };
@@ -193,7 +193,7 @@ describe("desktop platform reads", () => {
 			throw new Error("DYTEST-private-native-path");
 		});
 		const platform = createDesktopPlatform(bridge);
-		expect(await failure(platform.status(signal()))).toBe("UNAVAILABLE");
+		expect(await failure(platform.status(signal()))).toBe("UNREACHABLE");
 		await platform.close();
 	});
 
@@ -516,6 +516,7 @@ describe("opening a review in the trusted window", () => {
 		["POLICY_DENIED", "FORBIDDEN"],
 		["STALE", "STALE"],
 		["NOT_FOUND", "STALE"],
+		["INVALID_REQUEST", "NOT_PROVIDED"],
 		["WINDOW_UNAVAILABLE", "UNAVAILABLE"],
 		["constructor", "UNAVAILABLE"],
 		["DYTEST-private", "UNAVAILABLE"],

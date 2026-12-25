@@ -22,7 +22,10 @@ import {
 	without,
 } from "./desktop-fixtures.ts";
 
-const SCREENS = ["Devices", "Plugins", "Security", "Audit log", "Time zone"];
+// jsdom has no layout, so it leaves this out.
+HTMLElement.prototype.scrollIntoView = () => {};
+
+const SCREENS = ["Devices", "Accounts", "Plugins", "Security", "Audit log", "Time zone"];
 const pending = device(3, {
 	name: "dytest-new-laptop",
 	capabilities: [],
@@ -87,6 +90,7 @@ describe("DesktopScreens", () => {
 	it("switches screens from the keyboard's place and says what loads", async () => {
 		open();
 		for (const [label, loading, ready] of [
+			["Accounts", "Loading accounts.", /Accounts on this page: 1/],
 			["Plugins", "Loading plugins.", /reports: 1/],
 			["Security", "Loading the security status.", /reported/],
 			["Audit log", "Loading the audit log.", /Events on this page: 1/],
@@ -126,7 +130,8 @@ describe("DesktopScreens", () => {
 		["not allowed", without("read"), 200, /does not let this device/],
 		["not provided", status, 404, /does not provide this information yet/],
 		["malformed", status, { devices: "DYTEST-private" }, /failed its checks/],
-		["unavailable", status, undefined, /not available/],
+		["locked", status, 503, /may be locked/],
+		["not answering", status, undefined, /does not answer/],
 	])(
 		"says when it is %s and recovers from the same button",
 		async (_name, access, answer, text) => {
@@ -254,6 +259,7 @@ describe("DesktopScreens", () => {
 		}
 		expect(input.bridge.reviews).toEqual([
 			{ kind: "pair-confirm", ids: [pending.id], preset: "desktop" },
+			{ kind: "account.disconnect", ids: [id(50)] },
 			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
 		]);
 	});
@@ -342,6 +348,7 @@ describe("devices", () => {
 	it.each([
 		["FORBIDDEN", /does not let this device open/],
 		["NOT_FOUND", /changed after it was shown/],
+		["INVALID_REQUEST", /hub cannot do this yet/],
 		["DYTEST-private", /could not be opened/],
 	])("shows fixed text for the native answer %s", async (answer, text) => {
 		open(({ answers, bridge }) => {

@@ -1,0 +1,86 @@
+.gmail-connection__panel,
+.gmail-connection__panel form,
+.gmail-connection__choices,
+.gmail-connection__field {
+	display: grid;
+	gap: 0.75rem;
+	min-inline-size: 0;
+}
+
+.gmail-connection__panel {
+	padding: clamp(0.75rem, 1.5vw, 1.25rem);
+	border: 0.2rem solid currentColor;
+	border-radius: 0.5rem;
+}
+
+.gmail-connection__panel :is(h4, ul) {
+	margin: 0;
+}
+
+.gmail-connection__panel h3 {
+	scroll-margin-block: 1rem;
+}
+
+/* Not a grid itself: WebKit would not wrap its legend. */
+.gmail-connection__panel fieldset {
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+}
+
+.gmail-connection__choice {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	align-items: center;
+	column-gap: 0.75rem;
+}
+
+.gmail-connection__choice input {
+	inline-size: 1.5rem;
+	block-size: 1.5rem;
+	margin: 0;
+}
+
+.gmail-connection__choice label {
+	align-content: center;
+	min-block-size: 2.75rem;
+	font-weight: 600;
+}
+
+.gmail-connection__choice p {
+	grid-column: 2;
+}
+
+.gmail-connection__field label {
+	font-weight: 600;
+}
+
+.gmail-connection__field input {
+	box-sizing: border-box;
+	inline-size: min(100%, 20rem);
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	background: #fff;
+	color: #102a43;
+	font: inherit;
+}
+
+.gmail-connection__field input[aria-invalid="true"] {
+	border-width: 0.2rem;
+}
+
+.gmail-connection__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}
+
+.gmail-connection__panel h3:focus,
+.gmail-connection__panel input:focus-visible {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.2rem;
+}

@@ -13,7 +13,7 @@ import {
 	type FakeBridge,
 	fakeBridge,
 	id,
-	mailbox,
+	inboxMailbox,
 	message,
 	messageBody,
 	reply,
@@ -59,8 +59,8 @@ function openInbox(answer: (call: DesktopCall) => DesktopReply): FakeBridge {
 	});
 	render(
 		createElement(InboxView, {
-			accounts: { status: "ready", items: [mailbox] },
-			selectedAccountId: mailbox.id,
+			accounts: { status: "ready", items: [inboxMailbox] },
+			selectedAccountId: inboxMailbox.id,
 			onSelectAccount: () => {},
 			conversations,
 			conversation: open,
@@ -101,8 +101,8 @@ it("shows the conversations, the messages and a body that the native side reads"
 	expect(listed()).toEqual(["DYTEST subject 22", "DYTEST subject 21", "DYTEST subject 20"]);
 	expect(screen.queryByRole("alert")).toBeNull();
 	expect(bridge.calls.map(({ call }) => call)).toEqual([
-		{ operation: "pageConversations", id: mailbox.id, before: null, body: null },
-		{ operation: "pageConversations", id: mailbox.id, before: cursor(21), body: null },
+		{ operation: "pageConversations", id: inboxMailbox.id, before: null, body: null },
+		{ operation: "pageConversations", id: inboxMailbox.id, before: cursor(21), body: null },
 		{ operation: "pageMessages", id: id(20), before: null, body: null },
 		{ operation: "getMessageBody", id: id(30), before: null, body: null },
 	]);
@@ -113,7 +113,7 @@ it("shows no further mail once the hub refuses the device between two pages", as
 	const bridge = openInbox(({ before }) =>
 		before === null
 			? reply({
-					accountId: mailbox.id,
+					accountId: inboxMailbox.id,
 					conversations: [conversation(22)],
 					nextBefore: cursor(22),
 				})
