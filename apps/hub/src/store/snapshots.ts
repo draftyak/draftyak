@@ -388,6 +388,19 @@ export function finishPreMigrationSnapshots(settings: SnapshotSettings): void {
 }
 
 /**
+ * Gives up the copies of upgrades that are through, for one that finds the disk full; false if there
+ * are none. The copy of an unfinished upgrade stays.
+ */
+export function giveUpFinishedSnapshots(settings: SnapshotSettings): boolean {
+	try {
+		return changeSnapshots(settings, (state) => (state === UNFINISHED ? state : undefined)) > 0;
+	} catch {
+		// The others are gone all the same; whether that is room enough, the next try shows.
+		return true;
+	}
+}
+
+/**
  * One look at the copies; the hub takes one at each start and about once a day. It removes those
  * older than SNAPSHOT_RETENTION_MS and what a process killed while copying left. The copy of an
  * unfinished upgrade has no age yet.

@@ -27,6 +27,8 @@ import { SCHEMA_REFUSED, StoreSchema } from "./schema.ts";
 import {
 	expirePreMigrationSnapshots,
 	finishPreMigrationSnapshots,
+	giveUpFinishedSnapshots,
+	isDiskFull,
 	removePreMigrationSnapshots,
 	SnapshotError,
 	type SnapshotOptions,
@@ -335,7 +337,8 @@ export class HubStore {
 	 * Runs several migrate() calls as one upgrade. The first with files to apply takes the only
 	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. If the
 	 * upgrade fails, that snapshot serves the next attempt; its retention period begins only when one
-	 * is through. Until the end, write() and the snapshot methods refuse.
+	 * is through. If the disk is full, the snapshots of earlier upgrades make way and `work` runs once
+	 * more. Until the end, write() and the snapshot methods refuse.
 	 */
 	async upgrade(work: (store: HubStore) => Promise<void>): Promise<void> {
 		if (this.#closed || this.#busy || this.#upgrade)
@@ -344,7 +347,13 @@ export class HubStore {
 		this.#upgrade = upgrade;
 		let through = false;
 		try {
-			await work(this);
+			try {
+				await work(this);
+			} catch (error) {
+				if (!this.#snapshots || !isDiskFull(error) || !giveUpFinishedSnapshots(this.#snapshots))
+					throw error;
+				await work(this);
+			}
 			through = true;
 		} finally {
 			this.#upgrade = undefined;
