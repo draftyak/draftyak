@@ -4,16 +4,18 @@ import { Authorizer } from "../authz/authorizer.ts";
 import { CredentialVault } from "../credentials/vault.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import type { DeviceRegistry } from "../identity/devices.ts";
+import type { JobKind } from "../jobs/queue.ts";
 import {
 	captureHandlers,
 	type JobHandlers,
+	type JobReference,
 	type JobRunner,
 	type JobRunnerError,
 } from "../jobs/runner.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import { destroyNativeOutboxProposals, NativeOutboxProposals } from "../outbox/propose.ts";
-import type { SchedulerLoopError } from "../outbox/scheduler-loop.ts";
+import type { Method, SchedulerLoopError } from "../outbox/scheduler-loop.ts";
 import type { SchedulerGate } from "../outbox/scheduler-ports.ts";
 import { endNativeAccountSends } from "../outbox/void-triggers.ts";
 import type { EgressPolicy } from "../plugins/broker/network/index.ts";
@@ -55,8 +57,10 @@ export type ChannelServicesFault =
 /** What a channel does by itself, such as looking for new mail. It works from the moment it is built. */
 export interface ChannelService {
 	/**
-	 * The kinds of stored jobs that it does, for the hub's one job runner. A handler has to limit its
-	 * own time: all channels share the runner's few places, and one that hangs keeps its place.
+	 * The kinds of stored jobs that it does for its channel's accounts. One whose account is gone may
+	 * come to it as well, and has to be ended. All handlers of one kind need the same `lease`. Each has
+	 * to limit its own time: all channels share the runner's few places, and one that hangs keeps its
+	 * place.
 	 */
 	readonly jobs?: JobHandlers;
 	/**
@@ -105,7 +109,10 @@ export interface ChannelServicesOptions {
 	readonly lifecycle: HubLifecycle;
 	readonly clock?: TimerClock;
 	readonly channels?: ChannelServiceFactories;
-	/** The hub's own kinds of jobs, such as drafts and retention. A hub has only one job runner. */
+	/**
+	 * The hub's own kinds of jobs, such as drafts and retention. A hub has only one job runner. If a
+	 * channel does one of these kinds as well, the jobs of its accounts go to the channel.
+	 */
 	readonly jobs?: (parts: ChannelServiceParts) => JobHandlers;
 	readonly onError?: (code: ChannelServicesFault) => void;
 }
@@ -125,6 +132,14 @@ export interface ChannelServices {
 	close(): Promise<void>;
 }
 
+/** The handlers of one kind of job: the hub's own and those of the channels. */
+interface KindHandlers {
+	readonly lease: "runner" | "handler";
+	readonly hub?: Method;
+	readonly email?: Method;
+	readonly chat?: Method;
+}
+
 const ACCOUNT_AFTER = "SELECT 1 FROM main.events WHERE seq>? AND kind='accounts.changed' LIMIT 1";
 /** How long the end waits for token exchanges. The rest of the hub's stop needs some time as well. */
 const EXCHANGE_DRAIN_MS = HUB_DRAIN_MS - 2_000;
@@ -142,14 +157,17 @@ const NOTHING: ChannelServices = Object.freeze({
  */
 export function createChannelServices(options: ChannelServicesOptions): ChannelServices {
 	const { session, masterKey, lifecycle, clock = systemClock, channels, jobs, onError } = options;
-	const factories = [channels?.email, channels?.chat].filter((create) => create !== undefined);
+	const factories = (["email", "chat"] as const).flatMap((channel) => {
+		const create = channels?.[channel];
+		return create ? [{ channel, create }] : [];
+	});
 	if (factories.length === 0 && !jobs) return NOTHING;
 
 	const { store, audit, devices } = session;
 	/** Every service that was built, also one whose jobs were refused: the end waits for all. */
 	const built: ChannelService[] = [];
 	const services: { readonly service: ChannelService; failed: boolean }[] = [];
-	let handlers: JobHandlers = {};
+	const handlers = new Map<JobKind, KindHandlers>();
 	let runner: JobRunner | undefined;
 	let ending = false;
 	let closing: Promise<void> | undefined;
@@ -268,12 +286,30 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			: new ChannelServicesError("CHANNEL_SERVICES_UNAVAILABLE");
 	}
 
-	/** Two handlers of one kind would each miss jobs, so the second one is refused. */
-	function take(more: JobHandlers = {}): void {
-		for (const kind of captureHandlers(more).keys())
-			if (Object.hasOwn(handlers, kind))
+	/** Takes all of the handlers or, if one of them doesn't fit, none. */
+	function take(by: "hub" | "email" | "chat", more: JobHandlers = {}): void {
+		const taken = captureHandlers(more);
+		// The runner claims the jobs of one kind in one way, whoever does them.
+		for (const [kind, { lease }] of taken)
+			if ((handlers.get(kind)?.lease ?? lease) !== lease)
 				throw new ChannelServicesError("CHANNEL_SERVICES_UNAVAILABLE");
-		handlers = { ...handlers, ...more };
+		for (const [kind, { lease, run }] of taken)
+			handlers.set(kind, { ...handlers.get(kind), lease, [by]: run });
+	}
+	/** Gives each job to the handler of its account's channel, as the account's record says now. */
+	function dispatch({ hub, email, chat }: KindHandlers): Method | undefined {
+		if (!email && !chat) return hub;
+		return (job, signal) => {
+			const { ownerId, accountId } = job as JobReference;
+			// The record can only be read in a write. This one changes nothing.
+			const record = store.write((sql) => parts.accounts.getInTransaction(sql, ownerId, accountId));
+			const run = record
+				? ({ email, chat }[record.account.channel] ?? hub)
+				: (hub ?? email ?? chat);
+			// Never the other channel's: the run fails, the runner tells it and asks again.
+			if (!run) throw new ChannelServicesError("CHANNEL_SERVICES_UNAVAILABLE");
+			return run(job, signal);
+		};
 	}
 	/** Whatever a failed attempt has started ends at once, and the end waits for it as well. */
 	function attempt(work: () => void): void {
@@ -285,23 +321,26 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			say("CHANNEL_SERVICE_UNAVAILABLE");
 		}
 	}
-	attempt(() => take(jobs?.(parts)));
-	for (const create of factories)
+	attempt(() => take("hub", jobs?.(parts)));
+	for (const { channel, create } of factories)
 		attempt(() => {
 			const service = create(parts);
 			built.push(service);
-			take(service.jobs);
+			take(channel, service.jobs);
 			services.push({ service, failed: false });
 		});
-	if (Object.keys(handlers).length > 0)
+	if (handlers.size > 0)
 		attempt(() => {
 			const { database, jobs: queue } = parts.mail;
+			const merged = Object.fromEntries(
+				[...handlers].map(([kind, all]) => [kind, { lease: all.lease, run: dispatch(all) }]),
+			) as JobHandlers;
 			runner = createLifecycleJobRunner({
 				lifecycle,
 				clock,
 				database,
 				queue,
-				handlers,
+				handlers: merged,
 				onError: say,
 			});
 		});
