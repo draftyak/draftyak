@@ -78,7 +78,8 @@ const projection = [
 ].join(",");
 const derive = MasterKey.prototype.derive,
 	verifyScope = AuditChain.prototype.verifyScope,
-	append = AuditChain.prototype.append;
+	append = AuditChain.prototype.append,
+	lookup = AuditChain.prototype.lookup;
 const sameMac = (left: string, right: string): boolean =>
 	Sha256Hex.safeParse(left).success &&
 	timingSafeEqual(Buffer.from(left, "hex"), Buffer.from(right, "hex"));
@@ -151,7 +152,8 @@ export class ApprovalRows {
 			row.consumed_at === null
 				? ["approval.accepted", row.accepted_at, "device", row.device_id]
 				: ["approval.consumed", row.consumed_at, "hub", null];
-		const latest = db.get<{ seq: number; mac: string; fits: number }>(
+		const log = lookup.call(this.audit, db, row.id);
+		const latest = log.get<{ seq: number; mac: string; fits: number }>(
 			`SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac,
    action=? AND at=? AND actor_kind=? AND actor_id IS ? AND refs=? AS fits
    FROM main.audit_events WHERE action IN ('approval.accepted','approval.lapsed','approval.consumed') AND json_extract(refs,'$.approval')=? ORDER BY seq DESC LIMIT 1`,
