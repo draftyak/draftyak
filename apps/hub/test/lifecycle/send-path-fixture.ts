@@ -28,6 +28,7 @@ const { approved, attemptOf, claimItem, credential, portFixture } = await import
 	"../outbox/claim-port-fixture.ts"
 );
 const { FakeClock, observe, settle } = await import("../outbox/scheduler-fixture.ts");
+const { gmailReceipt } = await import("../outbox/settle-fixture.ts");
 const { approvedPlugins, PLUGIN_NAMESPACES } = await import(
 	"../plugins/activation/approved-plugins.ts"
 );
@@ -101,7 +102,7 @@ export class FakeChannel implements ChannelSender {
 	}
 	async send(attemptId: string, order: SendOrder, signal: AbortSignal): Promise<void> {
 		const { attempts, ledger } = this.#parts,
-			{ dispatch } = ledger.beginDispatch(
+			{ dispatch, credential } = ledger.beginDispatch(
 				ledger.redeem(ticketed(attempts, attemptId), order.within),
 			),
 			id = attempts.read((db) => attempts.find(db, "id", attemptId))?.outbox_id ?? "";
@@ -114,6 +115,8 @@ export class FakeChannel implements ChannelSender {
 				signal.addEventListener("abort", () => resolve(), { once: true });
 			});
 		if (signal.aborted) this.cut.push(id);
+		else if (credential.binding.kind === "gmail-oauth")
+			ledger.completeGmailSend(dispatch, gmailReceipt());
 		else ledger.completeSlackSend(dispatch, posted());
 	}
 	/** Answers the request that is open. */
