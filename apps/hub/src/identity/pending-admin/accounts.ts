@@ -14,7 +14,7 @@ import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { EventLog } from "../../events/log.ts";
 import { isThenable } from "../../extensions/values.ts";
 import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
-import { MAX_WAIT_MS, type TimerClock } from "../../kernel/clock.ts";
+import { MAX_WAIT_MS, type TimerClock, withDeadline } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
@@ -98,11 +98,13 @@ interface Target extends ApprovalTarget {
 const WAITING_SEND = `SELECT 1 FROM main.outbox WHERE account_id=?
  AND state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT') LIMIT 1`;
 /** The account's own record goes before its purge ends, so an account without one counts too. */
-const DISCONNECTED = `SELECT id FROM main.accounts WHERE account_json IS NULL OR
- CASE WHEN json_valid(account_json) THEN json_extract(account_json,'$.status') END='disconnecting' ORDER BY id`;
+const DISCONNECTED = `SELECT id FROM main.accounts WHERE (account_json IS NULL OR
+ CASE WHEN json_valid(account_json) THEN json_extract(account_json,'$.status') END='disconnecting')`;
 /** The pause after a deletion that failed doubles from the first to the longest one. */
 const FIRST_PAUSE_MS = 15_000,
 	LONGEST_PAUSE_MS = 3_600_000;
+/** How long closing waits for a deletion that goes on after it was told to stop. */
+const STOP_MS = 5_000;
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write;
 const requireKind = Authorizer.prototype.requirePeerKind;
@@ -161,6 +163,9 @@ export function createAccountApprovals(
 	const database = new WorkDatabase(store);
 	const accounts = new NativeAccounts(database, new EventLog(database, wall), audit, wall);
 	const stop = new AbortController();
+	const stopped = new Promise<void>((resolve) => {
+		stop.signal.addEventListener("abort", () => resolve(), { once: true });
+	});
 
 	const reportFailedPurge = (account: string): boolean => {
 		try {
@@ -178,14 +183,19 @@ export function createAccountApprovals(
 			return false;
 		}
 	};
-	/** Tries until all is deleted or the hub stops, and goes on when the hub starts again. */
+	/**
+	 * Tries until all is deleted or the hub stops, and goes on when the hub starts again. It deletes
+	 * only what the store itself says is being disconnected, whatever became of the approval.
+	 */
 	const purge = (accountId: string): void => {
 		const work = Promise.resolve()
 			.then(async () => {
 				let reported = false;
 				for (let pause = FIRST_PAUSE_MS; !stop.signal.aborted; pause *= 2) {
 					try {
-						await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
+						const marked = (db: SqlReader) => db.get(`${DISCONNECTED} AND id=?`, [accountId]);
+						if (read.call(store, marked))
+							await ports.disconnect?.(accountId)?.run(accountId, stop.signal);
 						return;
 					} catch {
 						if (stop.signal.aborted) return;
@@ -197,8 +207,10 @@ export function createAccountApprovals(
 				}
 			})
 			.catch(() => undefined);
-		running.add(work);
-		void work.then(() => running.delete(work));
+		const cut = stopped.then(() => withDeadline(clock, STOP_MS, () => work));
+		const ended = Promise.race([work, cut]).catch(() => undefined);
+		running.add(ended);
+		void ended.then(() => running.delete(ended));
 	};
 	const targets: Readonly<Record<Kind, (peer: NativeDevicePeer, accountId: string) => Target>> = {
 		"account.connect"(peer, accountId) {
@@ -270,7 +282,7 @@ export function createAccountApprovals(
 	});
 	if (ports.disconnect)
 		for (const { id } of read.call(store, (db: SqlReader) =>
-			db.all<{ id: string }>(DISCONNECTED),
+			db.all<{ id: string }>(`${DISCONNECTED} ORDER BY id`),
 		) as { id: string }[])
 			purge(id);
 	const kinds: Kind[] = [];
