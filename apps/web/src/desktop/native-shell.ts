@@ -45,7 +45,7 @@ const shell: DesktopShell = Object.freeze({
 	},
 });
 
-/** The native app's side of this page, or null in a browser. Only this file calls Tauri. */
+/** The native app's side of this page, or null in a browser. */
 export function nativeShell(): DesktopShell | null {
 	return isTauri() ? shell : null;
 }
