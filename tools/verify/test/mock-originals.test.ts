@@ -146,10 +146,13 @@ describe("the load a mock factory is handed", () => {
 				expect([factory, module, refusals(mocked(factory, module))]).toEqual([factory, module, []]);
 			}
 		}
-		for (const module of ["cluster", "inspector", "module", "process", "repl", "worker_threads"]) {
-			const text = mocked("(load) => go(load)", `"node:${module}"`);
-			expect(refusals(text)).toEqual([`${module}:unread`]);
+		const other = (module: string): string[] =>
+			refusals(mocked("(load) => go(load)", `"node:${module}"`));
+		for (const module of ["cluster", "inspector", "module", "repl", "worker_threads"]) {
+			expect(other(module)).toEqual([`${module}:unread`]);
 		}
+		// A mock of node:process is refused itself too.
+		expect(other("process").toSorted()).toEqual(["mock:unread", "process:unread"]);
 	});
 
 	it("may be given back, whole or spread into the object the factory gives back", () => {

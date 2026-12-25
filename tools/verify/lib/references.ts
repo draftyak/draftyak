@@ -2520,6 +2520,18 @@ export const REVIEWED: readonly Reviewed[] = [
 		tokens:
 			"this . connector . requires . filter ( ( name ) = > ! REQUIREMENTS [ name ] ( metadata ) )",
 	},
+	// Nothing takes the process a listener call gives back: a promise drops its executor's result, and
+	// each caller of the test's stop drops its.
+	{
+		file: "spikes/s12-sms/src/hub-standin.ts",
+		call: "once",
+		tokens: '( ( resolve ) = > process . once ( "SIGINT" , resolve ) )',
+	},
+	{
+		file: "spikes/sched-clock/test/timers.test.ts",
+		call: "off",
+		tokens: '{ count : ( ) = > count , stop : ( ) = > process . off ( "warning" , listener ) }',
+	},
 	// prefetch.ts's locator of uv or gpgv, the two names toolCheck takes and is given: arrow functions
 	// of a const table that look for the program's file.
 	{

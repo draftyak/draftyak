@@ -333,6 +333,21 @@ const rows = (from: readonly (readonly [string, string])[], ...parts: string[]) 
 		}),
 	) as Record<string, string>;
 
+// The two places that keep a loading name written so a loading one: its mention there, and its scope.
+const LOADING_NAME = {
+	name: "a loading name written so stays a loading one",
+	use: {
+		file: "tools/verify/lib/imports.ts",
+		from: "const written = writtenAt(tokens, at) && !writtenPast(tokens, at);",
+		to: "const written = writtenAt(tokens, at);",
+	},
+	scope: {
+		file: "tools/verify/lib/imports.ts",
+		from: "if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;",
+		to: "if (writtenAt(tokens, at)) return true;",
+	},
+};
+
 // Each rule: its text in lib/imports.ts, what replaces it in a copy, and the modules it refuses,
 // which the copy passes.
 const RULES: readonly (readonly [string, string, string, Readonly<Record<string, string>>])[] = [
@@ -494,7 +509,7 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		"an update before a chain writes the chain's last member, and binds no name",
 		"if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;",
 		"if (updated || writeAfter(tokens, at) !== null) return true;",
-		rows(SINGLE, '++spawnSync("sh"', '--spawnSync<any>("sh"', "++eval(", "--Function("),
+		rows(SINGLE, '++spawnSync("sh"', '--spawnSync<any>("sh"'),
 	],
 	[
 		"a chain goes on past what stands around its first name",
@@ -520,16 +535,11 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		'token.value === ">") depth -= by;',
 		rows(SINGLE, "as Array<() => any>"),
 	],
-	[
-		"a loading name written so stays a loading one",
-		"if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;",
-		"if (writtenAt(tokens, at)) return true;",
-		rows(GIVEN, "(eval) = held", "Function! = held", "(process as any) = held"),
-	],
+	[LOADING_NAME.name, LOADING_NAME.use.from, LOADING_NAME.use.to, rows(GIVEN, "eval! = null")],
 	[
 		"x! = globalThis gives x the global object",
-		'(isPunct(tokens[start - 2], "=") || differs(tokens, start - 2))',
-		'(isPunct(tokens[start - 2], "=") || isPunct(tokens[start - 2], "!"))',
+		'const equals = isPunct(tokens[start - 2], "=") || differs(tokens, start - 2);',
+		'const equals = isPunct(tokens[start - 2], "=") || isPunct(tokens[start - 2], "!");',
 		rows(GIVEN, "h! = globalThis"),
 	],
 	[
@@ -546,7 +556,7 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 	],
 	[
 		"a cast's type isn't the pattern a module is given to",
-		"\t\t\t!castBefore(tokens, start - 1)\n",
+		"\t\t\t!castBefore(tokens, first - 1)\n",
 		"\t\t\ttrue\n",
 		rows(GIVEN, "h as {} = process", "h as {} = await import"),
 	],
@@ -630,6 +640,13 @@ describe("mutations: each rule taken out lets the writes it refuses through, and
 		},
 		120_000,
 	);
+
+	it(`${LOADING_NAME.name} where it is called`, async () => {
+		const files = rows(GIVEN, "(eval) = other", "Function! = other");
+		const copy = libraryCopy(copies, LOADING_NAME.use, LOADING_NAME.scope);
+		expect(await refused({ ...BESIDE, ...files })).toEqual(allRefused(files));
+		expect(await refused({ ...BESIDE, ...files }, copy)).toEqual([]);
+	}, 120_000);
 
 	it.each(GUARDS.map((guard, at) => [...guard, at] as const))(
 		"%s",
