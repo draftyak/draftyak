@@ -138,6 +138,29 @@ describe("a pass over the mailbox", () => {
 		]);
 	});
 
+	it("goes on in another pass once one has as many pages of changes as it may", async () => {
+		const { box, step, caughtUp, scans } = await setup();
+		await caughtUp();
+		box.answers.push(
+			reply(page("gh1.n.101", [mail(1)], true)),
+			reply(page("gh1.n.102", [mail(2)], true)),
+			reply(page("gh1.n.102", [mail(2)], true)),
+			reply(page("gh1.p.103", [mail(3)])),
+		);
+		expect(await step()).toEqual(MORE(1));
+		box.f.store.write((sql) => sql.run("UPDATE sync_scans SET ordinal=4095 WHERE status='active'"));
+		expect(await step()).toEqual(MORE(0));
+		expect(await step()).toEqual(MORE(1));
+		expect(await step()).toEqual(DONE(1));
+		const asked = ["gh1.p.100", "gh1.n.101", "gh1.n.101", "gh1.n.102"];
+		expect(box.calls.map(({ request }) => request)).toEqual(
+			asked.map((cursor) => ({ mode: "delta", cursor })),
+		);
+		expect(scans().map(({ status }) => status)).toEqual(["waiting", "cancelled", "waiting"]);
+		expect(box.messages()).toHaveLength(3);
+		expect(box.state().historyId).toBe("103");
+	});
+
 	it("reuses one job for an unchanged mailbox and closes it after fifteen polls", async () => {
 		const { box, step, caughtUp, jobs, scans } = await setup();
 		await caughtUp();
@@ -526,10 +549,19 @@ describe("quota and provider refusals", () => {
 		};
 		await room(GMAIL_LISTING_UNITS, more("gi1.w.one"));
 		await room(GMAIL_LISTING_UNITS, reply(page("gh1.p.100"), 0));
-		await room(22, more("gh1.n.105"));
+		await room(GMAIL_CHANGES_UNITS, more("gh1.n.105"));
 		await room(GMAIL_CHANGES_UNITS, more("gh1.c.105.110.dG9r"));
 		await room(GMAIL_CHANGES_UNITS, more("gh1.s.DYTEST.DYTEST.7"));
-		await room(22, reply(page("gh1.p.110"), 0));
+		await room(GMAIL_CHANGES_UNITS, reply(page("gh1.p.110"), 0));
+	});
+
+	it("asks for changes in a minute in which bodies were fetched ahead", async () => {
+		const { box, step, caughtUp } = await setup();
+		await caughtUp();
+		const { budget } = box.services;
+		while (budget.reserve(box.f.account.id, "background", 80));
+		box.answers.push(reply(page("gh1.p.101", [mail(1)])));
+		expect(await step()).toEqual(DONE(1));
 	});
 
 	it("reports a refusal, keeps what is stored and hands the page back", async () => {

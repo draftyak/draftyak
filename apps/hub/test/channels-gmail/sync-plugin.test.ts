@@ -67,7 +67,43 @@ async function setup(readBudget?: GmailBudget) {
 	const ids = () => box.messages().map(({ providerId }) => providerId);
 	const stored = () =>
 		box.rows<{ id: string }>("SELECT provider_id AS id FROM content_messages").map(({ id }) => id);
-	return { box, channel, fake, add, step, pass, ids, stored };
+	/** Runs the whole service over the mailbox. */
+	const serve = (paused = () => false) => {
+		const { clock, f } = box;
+		const service = createGmailSyncService({
+			database: f.database,
+			accounts: f.accounts,
+			devices: f.devices,
+			jobs: f.jobs,
+			metadata: f.model,
+			clock,
+			channel,
+			...bodyStores(box),
+			gate: { state: () => "running" },
+			served: ({ id }) => id === f.account.id,
+			paused,
+		});
+		running.push(service);
+		service.workers.start();
+		return service;
+	};
+	/** Lets the worker go on, and the real mail reader with it, until the store shows it. */
+	const until = async (done: () => boolean): Promise<void> => {
+		for (let turn = 0; turn < 2_000; turn++) {
+			if (done()) return;
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			box.clock.advance(0);
+		}
+		throw new Error("The worker did not get there");
+	};
+	/** The messages whose text is there to be shown and searched. */
+	const readable = () =>
+		box
+			.rows<{ id: string }>(
+				"SELECT provider_id AS id FROM content_parsed_messages ORDER BY provider_id",
+			)
+			.map(({ id }) => id);
+	return { box, channel, fake, add, step, pass, ids, stored, serve, until, readable };
 }
 
 describe("a mailbox behind the real plugin", () => {
@@ -108,6 +144,28 @@ describe("a mailbox behind the real plugin", () => {
 		expect(Math.max(...costs)).toBeLessThanOrEqual(GMAIL_LISTING_UNITS);
 		expect(busiestMinute(channel)).toBeLessThanOrEqual(2_400);
 		expect(channel.reads.filter((path) => path === "messages/m999")).toHaveLength(1);
+	});
+
+	it("asks what changed since a listing only once the minute has room for the answer", async () => {
+		const { box, channel, fake, add, stored } = await setup();
+		for (let id = 0; id < 110; id++) add(`m${id}`, id * 60_000);
+		const polling = new GmailPolling(box.services);
+		const { signal } = new AbortController();
+		const until = async (calls: number) => {
+			while (channel.spent.length < calls) {
+				const { waitMs, worked } = await polling.step(box.ref(), signal);
+				if (worked) continue;
+				box.clock.advance(waitMs);
+				await settle();
+			}
+		};
+		await until(2);
+		expect(stored()).toHaveLength(110);
+		for (let id = 0; id < 60; id++) fake.setLabels(`m${id}`, ["INBOX", "STARRED"]);
+		await until(3);
+		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "initial", "delta"]);
+		expect(channel.spent.at(-1)?.units).toBe(GMAIL_CHANGES_UNITS);
+		expect(busiestMinute(channel)).toBeLessThanOrEqual(2_400);
 	});
 
 	it("goes on after a restart in the middle of the first listing", async () => {
@@ -285,42 +343,14 @@ describe("a mailbox behind the real plugin", () => {
 	});
 
 	it("keeps a mailbox and its latest bodies current on its own", async () => {
-		const { box, channel, fake, add, ids } = await setup();
+		const { box, channel, fake, add, ids, serve, until, readable } = await setup();
 		add("earlier", 10 * DAY_MS);
 		add("recent", DAY_MS);
-		const { clock, f } = box;
-		const { bodies, polling, workers } = createGmailSyncService({
-			database: f.database,
-			accounts: f.accounts,
-			devices: f.devices,
-			jobs: f.jobs,
-			metadata: f.model,
-			clock,
-			channel,
-			...bodyStores(box),
-			gate: { state: () => "running" },
-			served: ({ id }) => id === f.account.id,
-		});
-		running.push({ bodies, polling, workers });
-		/** Lets the worker go on, and the real mail reader with it, until the store shows it. */
-		const until = async (done: () => boolean): Promise<void> => {
-			for (let turn = 0; turn < 2_000; turn++) {
-				if (done()) return;
-				await new Promise((resolve) => setTimeout(resolve, 5));
-				clock.advance(0);
-			}
-			throw new Error("The worker did not get there");
-		};
-		const stored = () =>
-			box
-				.rows<{ id: string }>(
-					"SELECT provider_id AS id FROM content_parsed_messages ORDER BY provider_id",
-				)
-				.map(({ id }) => id);
-		workers.start();
-		await until(() => stored().length === 1);
+		const { clock } = box;
+		const { bodies, polling } = serve();
+		await until(() => readable().length === 1);
 		expect(ids().toSorted()).toEqual(["earlier", "recent"]);
-		expect(stored()).toEqual(["recent"]);
+		expect(readable()).toEqual(["recent"]);
 
 		const earlier = box.messages().find(({ providerId }) => providerId === "earlier");
 		const result = await bodies.open(box.ref(), earlier?.id ?? "");
@@ -330,15 +360,36 @@ describe("a mailbox behind the real plugin", () => {
 		clock.advance(1_000);
 		add("late", 0);
 		clock.advance(29_000);
-		await until(() => stored().includes("late"));
+		await until(() => readable().includes("late"));
 		expect(ids().toSorted()).toEqual(["earlier", "late"]);
-		expect(stored()).toEqual(["earlier", "late"]);
+		expect(readable()).toEqual(["earlier", "late"]);
 		expect(polling.status(box.ref())).toEqual({
 			historyId: fake.historyId,
 			syncedAt: clock.wallMs(),
 			stopCode: null,
 		});
 		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "delta"]);
+	});
+
+	it("shows mail again as soon as its labels have changed, also while syncing is paused", async () => {
+		const { box, channel, fake, add, serve, until, readable } = await setup();
+		for (const id of ["one", "two", "unread"]) add(id, DAY_MS, ["INBOX", "UNREAD"]);
+		let paused = false;
+		serve(() => paused);
+		await until(() => readable().length === 3);
+		channel.reads.length = 0;
+		for (const id of ["one", "two"]) fake.setLabels(id, ["INBOX"]);
+		box.clock.advance(30_000);
+		await until(() => box.state().historyId === fake.historyId && readable().length === 3);
+		expect(box.messages().filter(({ labelIds }) => labelIds.includes("UNREAD"))).toHaveLength(1);
+		// Gmail was asked about the change alone, not about the mail again.
+		expect(channel.reads.toSorted()).toEqual(["history", "messages/one", "messages/two"]);
+
+		paused = true;
+		box.f.store.write((sql) => sql.run("DELETE FROM content_parsed_messages"));
+		box.clock.advance(60_000);
+		await until(() => readable().length === 3);
+		expect(channel.reads).toHaveLength(3);
 	});
 
 	it("reports revoked access and leaves the mailbox where it was", async () => {

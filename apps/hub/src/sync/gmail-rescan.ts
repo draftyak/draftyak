@@ -6,9 +6,10 @@ import {
 	readGmailMessage,
 	releaseGmailRead,
 } from "../channels/gmail/body-read.ts";
-import { gmailListingOpen, readGmailSyncState } from "../channels/gmail/cursor.ts";
+import { gmailInStep, gmailListingOpen, readGmailSyncState } from "../channels/gmail/cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "../channels/gmail/job.ts";
 import { type GmailSyncServices, transact } from "../channels/gmail/sync-binding.ts";
+import { JOB_MAX_RETRY_MS } from "../jobs/queue.ts";
 import { id, integer } from "../jobs/values.ts";
 import { MAX_WAIT_MS, nextTick } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
@@ -35,14 +36,23 @@ interface Row extends GmailRescan {
 	readonly pluginInstanceId: string;
 	readonly ownerEpoch: number;
 	readonly mode: string;
+	/** The failures in a row, and when Gmail may be asked again after the last one. */
 	readonly attempts: number;
 	readonly nextAt: number;
 }
 
+interface Check {
+	readonly scanId: string;
+	readonly messageId: string;
+	/** How often this message was asked about without an answer. */
+	readonly tries: number;
+}
+
 const current = NativeSyncCursors.prototype.current;
 
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 100;
 const FIRST_RETRY_MS = 30_000;
+const LONGEST_RETRY_MS = 3_600_000;
 const STALE_MS = 5_000;
 const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
@@ -109,7 +119,8 @@ export function recordGmailRescan(
  ON CONFLICT(account_id) DO UPDATE SET generation=excluded.generation,
   plugin_instance_id=excluded.plugin_instance_id,owner_epoch=excluded.owner_epoch,mode=excluded.mode,
   scan_id=excluded.scan_id,since=excluded.since,scanned_at=excluded.scanned_at,
-  attempts=0,next_at=0,removed=0,kept=0,completed_at=excluded.completed_at
+  attempts=0,next_at=CASE generation WHEN excluded.generation THEN next_at ELSE 0 END,
+  removed=0,kept=0,completed_at=excluded.completed_at
  WHERE user_id=excluded.user_id AND generation<=excluded.generation`,
 		[
 			accountId,
@@ -139,7 +150,8 @@ function discard(): JsonMemberWriter {
 /**
  * Asks Gmail about every stored message that a complete rescan did not list, one at a time. Only
  * Gmail's own answer that a message is gone removes it: a listing can miss mail that moved between
- * its pages, and it leaves out spam and trash.
+ * its pages, and it leaves out spam and trash. A message without an answer is asked about again,
+ * after the others, until there is one.
  */
 export class GmailRescanCheck implements GmailAccountTask {
 	readonly #services: GmailSyncServices;
@@ -148,15 +160,14 @@ export class GmailRescanCheck implements GmailAccountTask {
 	}
 
 	async step(account: MetadataAccountRef, signal: AbortSignal): Promise<GmailTaskStep> {
-		let next: { readonly scanId: string; readonly messageId: string } | GmailTaskStep;
+		let next: Check | GmailTaskStep;
 		try {
 			next = this.#next(account);
 		} catch {
 			return idle(STALE_MS);
 		}
 		if ("worked" in next) return next;
-		const { messageId, scanId } = next;
-		const read = await readGmailMessage(this.#services, account, messageId, {
+		const read = await readGmailMessage(this.#services, account, next.messageId, {
 			lane: "background",
 			openRaw: discard,
 			signal,
@@ -169,19 +180,20 @@ export class GmailRescanCheck implements GmailAccountTask {
 			case "cancelled":
 				return idle(0);
 			case "failed":
-				return this.#settle(account, scanId, messageId, "failed");
+				// An answer that is too large to take shows that the message is there.
+				return read.error.code === "QUOTA_EXCEEDED"
+					? this.#keep(account, next)
+					: this.#postpone(account, next, read.error.retryAfterMs);
 			case "missing":
 			case "outside":
-				return this.#settle(account, scanId, messageId, "kept");
+				return this.#keep(account, next);
 			default:
-				return this.#store(account, scanId, messageId, read);
+				return this.#store(account, next, read);
 		}
 	}
 
 	/** The next message to ask about. Marks the rescan complete once none is left. */
-	#next(
-		account: MetadataAccountRef,
-	): { readonly scanId: string; readonly messageId: string } | GmailTaskStep {
+	#next(account: MetadataAccountRef): Check | GmailTaskStep {
 		const { clock, cursors, database } = this.#services;
 		return transact(database, (scope, sql) => {
 			const { ownerId } = current.call(cursors, scope, account);
@@ -193,29 +205,33 @@ export class GmailRescanCheck implements GmailAccountTask {
 			}
 			if (scan.completedAt !== null) return idle(MAX_WAIT_MS);
 			const { accountId, generation } = account;
-			const key = { accountId, userId: ownerId, generation };
-			// The end of a listing replaces this pass with its own.
-			if (readGmailSyncState(sql, key).stopCode !== null || gmailListingOpen(sql, account))
-				return idle(MAX_WAIT_MS);
+			const { scanId } = scan;
 			const now = integer(clock.wallMs());
-			if (scan.nextAt > now) return idle(nextTick(now, scan.nextAt));
-			const next = sql.get<{ messageId: string; stored: number }>(
-				`SELECT c.message_id AS messageId,m.id IS NOT NULL AS stored
+			const state = readGmailSyncState(sql, { accountId, userId: ownerId, generation });
+			// The end of a listing replaces this pass with its own.
+			if (!gmailInStep(state, now) || gmailListingOpen(sql, account)) return idle(MAX_WAIT_MS);
+			// No pause is ever longer than this, unless the clock was set back.
+			if (scan.nextAt > now && scan.nextAt <= now + JOB_MAX_RETRY_MS)
+				return idle(nextTick(now, scan.nextAt));
+			const next = sql.get<{ messageId: string; tries: number; stored: number }>(
+				`SELECT c.message_id AS messageId,c.tries,m.id IS NOT NULL AS stored
  FROM main.gmail_rescan_checks c
  LEFT JOIN main.content_messages m ON m.id=c.message_id AND m.account_id=c.account_id AND m.generation=?
- WHERE c.account_id=? ORDER BY c.message_id LIMIT 1`,
+ WHERE c.account_id=? ORDER BY c.tries,c.message_id LIMIT 1`,
 				[generation, accountId],
 			);
-			if (next?.stored === 1) return { scanId: scan.scanId, messageId: next.messageId };
 			if (next) {
+				const { messageId, stored, tries } = next;
+				const check = { scanId, messageId, tries };
+				if (stored === 1) return check;
 				// The mailbox's own changes were faster.
-				this.#checked(sql, accountId, next.messageId);
+				this.#checked(sql, account, check);
 				return WORKED;
 			}
 			sql.run("UPDATE main.gmail_rescans SET completed_at=? WHERE account_id=? AND scan_id=?", [
 				now,
-				account.accountId,
-				scan.scanId,
+				accountId,
+				scanId,
 			]);
 			return WORKED;
 		});
@@ -233,8 +249,7 @@ export class GmailRescanCheck implements GmailAccountTask {
 
 	#store(
 		account: MetadataAccountRef,
-		scanId: string,
-		messageId: string,
+		check: Check,
 		read: Extract<GmailMessageRead, GmailMessageLease>,
 	): GmailTaskStep {
 		const { database } = this.#services;
@@ -247,48 +262,65 @@ export class GmailRescanCheck implements GmailAccountTask {
 		try {
 			transact(database, (scope, sql) => {
 				applyGmailRead(this.#services, scope, account, read, change);
-				this.#advance(sql, account, scanId, messageId, read.kind === "gone" ? "removed" : "kept");
+				this.#advance(sql, account, check, read.kind === "gone" ? "removed" : "kept");
 			});
 			return WORKED;
 		} catch {
 			releaseGmailRead(this.#services, read.lease);
-			return this.#settle(account, scanId, messageId, "failed");
+			return this.#postpone(account, check);
 		}
 	}
 
+	#keep(account: MetadataAccountRef, check: Check): GmailTaskStep {
+		return this.#settle(account, check, (sql) => {
+			this.#advance(sql, account, check, "kept");
+			return WORKED;
+		});
+	}
+
+	/** Puts a message without an answer behind the others, which wait as well: longer every time. */
+	#postpone(account: MetadataAccountRef, check: Check, retryAfterMs = 0): GmailTaskStep {
+		return this.#settle(account, check, (sql, scan) => {
+			const attempts = Math.min(MAX_ATTEMPTS, scan.attempts + 1);
+			const pauseMs = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+			const waitMs = Math.max(pauseMs, retryAfterMs);
+			sql.run(
+				"UPDATE main.gmail_rescan_checks SET tries=tries+1 WHERE account_id=? AND tries=? AND message_id=?",
+				[account.accountId, check.tries, check.messageId],
+			);
+			sql.run("UPDATE main.gmail_rescans SET attempts=?,next_at=? WHERE account_id=?", [
+				attempts,
+				integer(this.#services.clock.wallMs()) + waitMs,
+				account.accountId,
+			]);
+			return idle(waitMs);
+		});
+	}
+
+	/** Notes what became of a message, unless another pass has made its own notes meanwhile. */
 	#settle(
 		account: MetadataAccountRef,
-		scanId: string,
-		messageId: string,
-		result: "kept" | "failed",
+		{ scanId }: Check,
+		work: (sql: SqlTransaction, scan: Row) => GmailTaskStep,
 	): GmailTaskStep {
-		const { clock, database } = this.#services;
 		try {
-			return transact(database, (_scope, sql) => {
+			return transact(this.#services.database, (_scope, sql) => {
 				const scan = row(sql, account.accountId);
-				if (scan === undefined || scan.scanId !== scanId) return idle(STALE_MS);
-				const attempts = scan.attempts + 1;
-				if (result === "kept" || attempts >= MAX_ATTEMPTS) {
-					this.#advance(sql, account, scanId, messageId, "kept");
-					return WORKED;
-				}
-				const waitMs = FIRST_RETRY_MS * 2 ** (attempts - 1);
-				const nextAt = integer(clock.wallMs()) + waitMs;
-				sql.run(
-					"UPDATE main.gmail_rescans SET attempts=?,next_at=? WHERE account_id=? AND scan_id=?",
-					[attempts, nextAt, account.accountId, scanId],
-				);
-				return idle(waitMs);
+				return scan?.scanId === scanId ? work(sql, scan) : idle(STALE_MS);
 			});
 		} catch {
 			return idle(STALE_MS);
 		}
 	}
 
-	#checked(sql: SqlTransaction, accountId: string, messageId: string): void {
+	#checked(
+		sql: SqlTransaction,
+		{ accountId }: MetadataAccountRef,
+		{ messageId, tries }: Check,
+	): void {
 		const { changes } = sql.run(
-			"DELETE FROM main.gmail_rescan_checks WHERE account_id=? AND message_id=?",
-			[accountId, id(messageId)],
+			"DELETE FROM main.gmail_rescan_checks WHERE account_id=? AND tries=? AND message_id=?",
+			[accountId, tries, id(messageId)],
 		);
 		if (changes !== 1) refuse();
 	}
@@ -296,15 +328,14 @@ export class GmailRescanCheck implements GmailAccountTask {
 	#advance(
 		sql: SqlTransaction,
 		account: MetadataAccountRef,
-		scanId: string,
-		messageId: string,
+		check: Check,
 		result: "removed" | "kept",
 	): void {
-		this.#checked(sql, account.accountId, messageId);
+		this.#checked(sql, account, check);
 		const { changes } = sql.run(
 			`UPDATE main.gmail_rescans SET attempts=0,next_at=0,removed=removed+?,kept=kept+?
  WHERE account_id=? AND scan_id=?`,
-			[result === "removed" ? 1 : 0, result === "kept" ? 1 : 0, account.accountId, scanId],
+			[result === "removed" ? 1 : 0, result === "kept" ? 1 : 0, account.accountId, check.scanId],
 		);
 		if (changes !== 1) refuse();
 	}

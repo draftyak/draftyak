@@ -32,12 +32,13 @@ interface Used {
 }
 
 const MINUTE_MS = 60_000;
-// How far each lane may fill a minute. The rest stays free for the lanes before it.
+// How far each lane may fill a minute. The rest stays free for the lanes before it, so work in the
+// background always leaves room for a whole page of changes.
 const CEILING: Readonly<Record<GmailReadLane, number>> = Object.freeze({
 	claim: GMAIL_READ_UNITS_PER_MINUTE,
 	body: 2_700,
 	sync: 2_400,
-	background: 1_500,
+	background: 1_398,
 });
 
 // A call that cost more than a whole minute allows is paid off over the minutes that follow.

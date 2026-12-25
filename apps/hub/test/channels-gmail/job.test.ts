@@ -124,6 +124,27 @@ describe("polling", () => {
 		expect(box.messages()).toHaveLength(2);
 	});
 
+	it("stops a listing that has as many pages as it may, and says why", async () => {
+		const { box, polling, step, untilCall } = await setup();
+		box.answers.push(
+			reply(page("gi1.w.one", [mail(1)], true)),
+			reply(page("gi1.w.two", [mail(2)], true)),
+		);
+		expect(await step()).toEqual(WORKED);
+		box.f.store.write((sql) => sql.run("UPDATE sync_scans SET ordinal=4095"));
+		expect(await step()).toEqual(WORKED);
+		expect(polling().status(box.ref()).stopCode).toBe("QUOTA_EXCEEDED");
+		expect(await untilCall(HOUR_MS)).toBe(Number.POSITIVE_INFINITY);
+		expect(box.messages()).toHaveLength(1);
+		// Asked for again, it goes on with the same page instead of the first.
+		polling().resume(box.ref());
+		box.answers.push(reply(page("gh1.p.100", [mail(2)])));
+		expect(await untilCall(0)).toBe(0);
+		expect(box.calls.at(-1)?.request).toMatchObject({ mode: "initial", cursor: "gi1.w.one" });
+		expect(polling().status(box.ref())).toMatchObject({ historyId: "100", stopCode: null });
+		expect(box.messages()).toHaveLength(2);
+	});
+
 	it("resumes an idle poll now but never cuts a provider's wait short", async () => {
 		const { box, polling, untilCall } = await setup();
 		box.answers.push(

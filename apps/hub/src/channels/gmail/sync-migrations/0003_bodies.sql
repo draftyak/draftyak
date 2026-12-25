@@ -5,7 +5,8 @@ CREATE TABLE gmail_bodies (
  raw_ref TEXT NOT NULL UNIQUE CHECK(length(CAST(raw_ref AS BLOB))=26),
  fetched_at INTEGER NOT NULL CHECK(fetched_at BETWEEN 0 AND 9007199254740991),
  accessed_at INTEGER NOT NULL CHECK(accessed_at BETWEEN 0 AND 9007199254740991),
- eviction_id TEXT CHECK(eviction_id IS NULL OR length(CAST(eviction_id AS BLOB))=26)
+ eviction_id TEXT CHECK(eviction_id IS NULL OR length(CAST(eviction_id AS BLOB))=26),
+ unfinished INTEGER NOT NULL DEFAULT 0 CHECK(unfinished BETWEEN 0 AND 100)
 ) STRICT;
 CREATE INDEX gmail_bodies_idle ON gmail_bodies(account_id,accessed_at,message_id);
 CREATE TABLE committed_body_evictions (

@@ -74,12 +74,19 @@ interface BodyRow {
 	readonly rawRef: string;
 	readonly accessedAt: number;
 	readonly evictionId: string | null;
+	/** How often in a row reading the stored bytes was begun and never ended. */
+	readonly unfinished: number;
 }
 type Cached =
 	| GmailBodyResult
 	| { readonly kind: "absent" }
 	| { readonly kind: "evicting" }
-	| { readonly kind: "raw"; readonly rawRef: string; readonly ownerId: string };
+	| {
+			readonly kind: "raw";
+			readonly rawRef: string;
+			readonly ownerId: string;
+			readonly unfinished: number;
+	  };
 
 interface Request {
 	readonly account: MetadataAccountRef;
@@ -106,13 +113,14 @@ const HOUR_MS = 3_600_000;
 const BUSY_MS = 1_000;
 const MAX_REQUESTS = 32;
 const MAX_ATTEMPTS = 3;
+const MAX_UNFINISHED = 3;
 // A request that no worker finishes within a minute is given up.
 const REQUEST_TURNS = 4;
 const ROOM_BATCH = 32;
 const FULL_RECORDS = MAX_PARSED_ACCOUNT_RECORDS - ROOM_BATCH;
 const FULL_BYTES = MAX_PARSED_ACCOUNT_BYTES - MAX_PARSED_JSON_BYTES;
 const BODY = `SELECT message_id AS messageId,generation,raw_ref AS rawRef,accessed_at AS accessedAt,
- eviction_id AS evictionId FROM main.gmail_bodies`;
+ eviction_id AS evictionId,unfinished FROM main.gmail_bodies`;
 
 const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
@@ -241,14 +249,35 @@ export class GmailBodies implements GmailAccountTask {
 		options: { readonly lane: GmailReadLane; readonly signal: AbortSignal },
 	): Promise<GmailBodyFetch> {
 		const { lane, signal } = options;
-		if (lane !== "background") return this.#fetch(account, messageId, lane, signal);
-		const { accountId } = account;
-		if (this.#requests.has(accountId)) return wait(BUSY_MS);
+		if (lane !== "background") return this.#fetch(account, messageId, options);
+		if (this.#requests.has(account.accountId)) return wait(BUSY_MS);
+		return this.#aside(account, messageId, signal, (either) =>
+			this.#fetch(account, messageId, { lane, signal: either }),
+		);
+	}
+
+	/** Reads a message's stored bytes again once its text is gone. Never asks Gmail. */
+	reread(
+		account: MetadataAccountRef,
+		messageId: string,
+		signal: AbortSignal,
+	): Promise<GmailBodyFetch> {
+		return this.#aside(account, messageId, signal, (either) =>
+			this.#fetch(account, messageId, { lane: "background", signal: either, stored: true }),
+		);
+	}
+
+	/** Runs work nobody waits for, and breaks it off once somebody opens another message. */
+	async #aside(
+		{ accountId }: MetadataAccountRef,
+		messageId: string,
+		signal: AbortSignal,
+		work: (signal: AbortSignal) => Promise<GmailBodyFetch>,
+	): Promise<GmailBodyFetch> {
 		const ahead = { messageId, stop: new AbortController() };
 		this.#ahead.set(accountId, ahead);
 		try {
-			const either = AbortSignal.any([signal, ahead.stop.signal]);
-			return await this.#fetch(account, messageId, lane, either);
+			return await work(AbortSignal.any([signal, ahead.stop.signal]));
 		} finally {
 			if (this.#ahead.get(accountId) === ahead) this.#ahead.delete(accountId);
 		}
@@ -257,15 +286,21 @@ export class GmailBodies implements GmailAccountTask {
 	async #fetch(
 		account: MetadataAccountRef,
 		messageId: string,
-		lane: GmailReadLane,
-		signal: AbortSignal,
+		options: {
+			readonly lane: GmailReadLane;
+			readonly signal: AbortSignal;
+			/** Reads only bytes that are already here. */
+			readonly stored?: boolean;
+		},
 	): Promise<GmailBodyFetch> {
 		const { services } = this.#options;
+		const { lane, signal, stored } = options;
+		const wanted = lane !== "background";
 		let cached: Cached;
 		for (;;) {
 			if (signal.aborted) return CANCELLED;
 			try {
-				cached = this.#cached(account, id(messageId));
+				cached = this.#cached(account, id(messageId), wanted);
 				if (cached.kind !== "evicting") break;
 				this.#evict(account, messageId);
 			} catch {
@@ -275,11 +310,14 @@ export class GmailBodies implements GmailAccountTask {
 		}
 		if (cached.kind === "ready" || cached.kind === "unavailable") return cached;
 		if (cached.kind === "raw") {
+			// Mail that keeps ending the process is left alone until somebody opens it.
+			if (!wanted && cached.unfinished >= MAX_UNFINISHED) return unavailable("unreadable");
 			const lease = this.#claim(account, cached.ownerId, messageId);
 			if (lease === "stale") return unavailable("stale");
 			if (lease === undefined) return wait(BUSY_MS);
 			return this.#ingest(account, messageId, lease, cached.rawRef, lane, signal);
 		}
+		if (stored) return unavailable("missing");
 		let saved: string | undefined;
 		let refused = false;
 		const read = await readGmailMessage(services, account, messageId, {
@@ -332,8 +370,8 @@ export class GmailBodies implements GmailAccountTask {
 		}
 	}
 
-	/** What is stored for a message. Finding its body counts as opening it. */
-	#cached(account: MetadataAccountRef, messageId: string): Cached {
+	/** What is stored for a message. Finding its body counts as opening it, unless told otherwise. */
+	#cached(account: MetadataAccountRef, messageId: string, opened = true): Cached {
 		const { parsed, services } = this.#options;
 		return transact(services.database, (scope, sql): Cached => {
 			const { ownerId } = current.call(services.cursors, scope, account);
@@ -344,7 +382,8 @@ export class GmailBodies implements GmailAccountTask {
 			const now = integer(services.clock.wallMs());
 			const body = readParsed.call(parsed, scope, account, messageId);
 			if (body) {
-				if (row && Math.abs(now - row.accessedAt) >= HOUR_MS)
+				if (row && row.unfinished > 0) this.#ended(sql, messageId);
+				if (opened && row && Math.abs(now - row.accessedAt) >= HOUR_MS)
 					sql.run("UPDATE main.gmail_bodies SET accessed_at=? WHERE message_id=?", [
 						now,
 						messageId,
@@ -371,7 +410,7 @@ export class GmailBodies implements GmailAccountTask {
 						account.mode,
 					],
 				);
-				if (saved) return { kind: "raw", rawRef: row.rawRef, ownerId };
+				if (saved) return { kind: "raw", rawRef: row.rawRef, ownerId, unfinished: row.unfinished };
 				// Its bytes never arrived completely; what did arrive expires on its own.
 				sql.run("DELETE FROM main.gmail_bodies WHERE message_id=?", [messageId]);
 			}
@@ -438,33 +477,38 @@ export class GmailBodies implements GmailAccountTask {
 		lane: GmailReadLane,
 		signal: AbortSignal,
 	): Promise<GmailBodyFetch> {
+		const { ingestor, services } = this.#options;
 		try {
-			await ingestMail.call(
-				this.#options.ingestor,
-				lease,
-				account,
-				messageId,
-				{ ref: rawRef },
-				signal,
+			transact(services.database, (_scope, sql) =>
+				sql.run("UPDATE main.gmail_bodies SET unfinished=min(unfinished+1,?) WHERE message_id=?", [
+					MAX_UNFINISHED,
+					messageId,
+				]),
 			);
+			await ingestMail.call(ingestor, lease, account, messageId, { ref: rawRef }, signal);
 		} catch {
-			releaseGmailRead(this.#options.services, lease);
-			if (signal.aborted) return CANCELLED;
+			releaseGmailRead(services, lease);
 			try {
+				transact(services.database, (_scope, sql) => this.#ended(sql, messageId));
+				if (signal.aborted) return CANCELLED;
 				// A body fetched ahead never displaces one that somebody opened.
 				return lane !== "background" && this.#makeRoom(account, messageId)
 					? wait(0)
 					: unavailable("unreadable");
 			} catch {
-				return unavailable("stale");
+				return signal.aborted ? CANCELLED : unavailable("stale");
 			}
 		}
 		try {
-			const cached = this.#cached(account, messageId);
+			const cached = this.#cached(account, messageId, lane !== "background");
 			return cached.kind === "ready" ? cached : unavailable("stale");
 		} catch {
 			return unavailable("stale");
 		}
+	}
+
+	#ended(sql: SqlTransaction, messageId: string): void {
+		sql.run("UPDATE main.gmail_bodies SET unfinished=0 WHERE message_id=?", [messageId]);
 	}
 
 	/** Evicts the longest unopened bodies until the account's store is no longer almost full. */
@@ -480,7 +524,7 @@ export class GmailBodies implements GmailAccountTask {
 			let { records, bytes } = used ?? refuse();
 			const oldest = sql.all<BodyRow & { readonly parsedBytes: number }>(
 				`SELECT b.message_id AS messageId,b.generation,b.raw_ref AS rawRef,b.accessed_at AS accessedAt,
- b.eviction_id AS evictionId,length(CAST(p.parsed_json AS BLOB)) AS parsedBytes FROM main.gmail_bodies b
+ b.eviction_id AS evictionId,b.unfinished,length(CAST(p.parsed_json AS BLOB)) AS parsedBytes FROM main.gmail_bodies b
  JOIN main.content_parsed_messages p ON p.message_id=b.message_id
  WHERE b.account_id=? AND b.eviction_id IS NULL AND b.message_id<>?
  ORDER BY b.accessed_at,b.message_id LIMIT ?`,

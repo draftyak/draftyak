@@ -6,7 +6,7 @@ import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import { NativeSyncCursors } from "../../sync/cursors.ts";
 import type { GmailBodies, GmailBodyFetch } from "./body.ts";
-import { readGmailSyncState } from "./cursor.ts";
+import { gmailInStep, readGmailSyncState } from "./cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "./job.ts";
 import { type GmailSyncServices, transact } from "./sync-binding.ts";
 
@@ -33,8 +33,6 @@ export const GMAIL_PREFETCH_BYTES: number = 256 * 1024 * 1024;
 const DAY_MS = 86_400_000;
 const MAX_MESSAGE_BYTES = 5 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
-// Several polls long; a mailbox that fell further behind cannot be reached at the moment.
-const IN_STEP_MS = 120_000;
 const STALE_MS = 5_000;
 const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
@@ -86,9 +84,8 @@ export class GmailPrefetch implements GmailAccountTask {
 		return transact(database, (scope, sql) => {
 			const { ownerId } = current.call(cursors, scope, account);
 			const key = { accountId, userId: ownerId, generation };
-			const { stopCode, syncedAt } = readGmailSyncState(sql, key);
 			const now = integer(clock.wallMs());
-			if (syncedAt === null || stopCode !== null || now - syncedAt > IN_STEP_MS) return MAX_WAIT_MS;
+			if (!gmailInStep(readGmailSyncState(sql, key), now)) return MAX_WAIT_MS;
 			const limit = getAccount.call(accounts, scope, ownerId, accountId)?.account.historyLimitDays;
 			const since = Math.max(0, now - Math.min(GMAIL_PREFETCH_DAYS, integer(limit, 1)) * DAY_MS);
 			sql.run(

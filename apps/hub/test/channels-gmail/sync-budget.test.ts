@@ -31,9 +31,9 @@ describe("Gmail read budget", () => {
 
 	it("keeps room for more urgent reads in every lane", () => {
 		const { spend } = setup();
-		expect(spend("background", 1_500)).toBe(true);
+		expect(spend("background", 1_398)).toBe(true);
 		expect(spend("background", 1)).toBe(false);
-		expect(spend("sync", 900)).toBe(true);
+		expect(spend("sync", 1_002)).toBe(true);
 		expect(spend("sync", 1)).toBe(false);
 		expect(spend("body", 300)).toBe(true);
 		expect(spend("body", 1)).toBe(false);

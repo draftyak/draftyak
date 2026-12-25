@@ -3,7 +3,12 @@ import { JOB_MAX_ATTEMPTS, type JobLease } from "../../jobs/queue.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
-import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "../../sync/cursors.ts";
+import {
+	NativeSyncCursors,
+	SYNC_MAX_PAGES,
+	type SyncScan,
+	type SyncScanRef,
+} from "../../sync/cursors.ts";
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
 import { recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
@@ -11,7 +16,6 @@ import {
 	advanceGmailSyncState,
 	GmailPageError,
 	type GmailSyncPosition,
-	gmailChangesFollow,
 	gmailPagePosition,
 	readGmailSyncState,
 } from "./cursor.ts";
@@ -58,8 +62,10 @@ const CALL_DEADLINE_MS = 120_000;
 const BUSY_MS = 1_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
 const QUIET_ATTEMPTS = 15;
-const POLL_UNITS = GMAIL_READ_UNITS.history + GMAIL_READ_UNITS.metadata;
-/** What the plugin reads at most for a page of a listing, and for a page of changes. */
+/**
+ * What the plugin reads at most for a page of a listing, and for a page of changes. Only a single
+ * change that names more than fifty messages costs more.
+ */
 export const GMAIL_LISTING_UNITS: number =
 	GMAIL_READ_UNITS.profile + 8 * GMAIL_READ_UNITS.list + 55 * GMAIL_READ_UNITS.metadata;
 export const GMAIL_CHANGES_UNITS: number =
@@ -69,14 +75,13 @@ const RESCAN: GmailSyncStep = Object.freeze({ kind: "rescan" });
 const STALE: GmailSyncStep = Object.freeze({ kind: "stale" });
 const CANCELLED: GmailSyncStep = Object.freeze({ kind: "cancelled" });
 const TRANSIENT: GmailChannelError = Object.freeze({ code: "TRANSIENT" });
+const TOO_LONG: GmailChannelError = Object.freeze({ code: "QUOTA_EXCEEDED" });
 const wait = (waitMs: number): GmailSyncStep => Object.freeze({ kind: "wait", waitMs });
 const paged = (more: boolean, changes: number): GmailSyncStep =>
 	Object.freeze({ kind: "page", more, changes });
 
-function pageUnits({ cursor, requestMode }: SyncScan): number {
-	if (requestMode !== "delta") return GMAIL_LISTING_UNITS;
-	return cursor !== null && gmailChangesFollow(cursor) ? GMAIL_CHANGES_UNITS : POLL_UNITS;
-}
+const pageUnits = ({ requestMode }: SyncScan): number =>
+	requestMode === "delta" ? GMAIL_CHANGES_UNITS : GMAIL_LISTING_UNITS;
 
 /** Mail from before the scan's days isn't taken in; what is stored of it still gets its labels. */
 function limited(page: SyncPage, since: number): SyncPage {
@@ -179,6 +184,7 @@ export class GmailSync {
 				? this.#rescan(ref, scan, lease)
 				: this.#failed(ref, scan, lease, TRANSIENT);
 		}
+		if (page.more && scan.ordinal + 1 >= SYNC_MAX_PAGES) return this.#full(ref, scan, lease);
 		const advance = (sql: SqlTransaction): void => {
 			if (position !== null)
 				advanceGmailSyncState(sql, open.key, {
@@ -213,6 +219,20 @@ export class GmailSync {
 			});
 		} catch {
 			return this.#failed(ref, scan, lease, TRANSIENT);
+		}
+	}
+
+	/**
+	 * The journal takes no further page of this pass. Changes go on in the next one from where they
+	 * got to. A listing would only start over, so it ends with a reason for the owner to see.
+	 */
+	#full(ref: SyncScanRef, scan: SyncScan, lease: JobLease): GmailSyncStep {
+		if (scan.requestMode !== "delta") return this.#failed(ref, scan, lease, TOO_LONG);
+		try {
+			cancelScan.call(this.#services.engine, ref, scan.version);
+			return paged(true, 0);
+		} catch {
+			return STALE;
 		}
 	}
 

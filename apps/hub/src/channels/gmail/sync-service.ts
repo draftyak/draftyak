@@ -5,6 +5,7 @@ import type { NativeRawStore } from "../../sync/raw-store.ts";
 import { GmailBodies, GmailBodyEviction } from "./body.ts";
 import { GmailPolling, GmailSyncWorkers, type GmailSyncWorkersOptions } from "./job.ts";
 import { GmailPrefetch } from "./prefetch.ts";
+import { GmailBodyReread } from "./reread.ts";
 import { type GmailSyncServicesOptions, gmailSyncServices } from "./sync-binding.ts";
 
 export interface GmailSyncServiceOptions
@@ -39,6 +40,7 @@ export function createGmailSyncService(options: GmailSyncServiceOptions): GmailS
 		onError,
 		tasks: [
 			bodies,
+			new GmailBodyReread(services, bodies),
 			polling,
 			new GmailRescanCheck(services),
 			new GmailPrefetch({ services, bodies }),

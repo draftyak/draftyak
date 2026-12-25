@@ -44,6 +44,8 @@ const POSITION = new RegExp(`^gh1\\.p\\.${HISTORY_ID}$`);
 const HISTORY_PAGE = new RegExp(
 	`^gh1\\.(?:n\\.${HISTORY_ID}|c\\.${HISTORY_ID}\\.${HISTORY_ID}\\.[A-Za-z0-9_-]+)$`,
 );
+// Several polls long; a mailbox that fell further behind cannot be reached at the moment.
+const IN_STEP_MS = 120_000;
 const EMPTY: GmailSyncState = Object.freeze({ historyId: null, syncedAt: null, stopCode: null });
 
 function invalid(): never {
@@ -58,13 +60,9 @@ function historyId(text: string | undefined): bigint {
 	return value;
 }
 
-/** Whether a cursor asks for changes that follow the ones already read. */
-export function gmailChangesFollow(cursor: string): boolean {
-	return cursor.startsWith("gh1.n.") || cursor.startsWith("gh1.c.");
-}
-
+/** What a cursor stands for that asks for changes after the ones already read. */
 function historyPage(cursor: string): { start: bigint; reached: bigint } | undefined {
-	if (!gmailChangesFollow(cursor)) return undefined;
+	if (!cursor.startsWith("gh1.n.") && !cursor.startsWith("gh1.c.")) return undefined;
 	const [, last, start = last, reached = last] = HISTORY_PAGE.exec(cursor) ?? invalid();
 	return { start: historyId(start), reached: historyId(reached) };
 }
@@ -127,6 +125,11 @@ export function readGmailSyncState(sql: SqlReader, key: GmailSyncPosition): Gmai
 		syncedAt: row.syncedAt === null ? null : integer(row.syncedAt),
 		stopCode: row.stopCode === null ? null : PluginErrorCode.parse(row.stopCode),
 	});
+}
+
+/** Whether the mailbox answered its last polls. Until it does, nothing in the background asks it. */
+export function gmailInStep({ stopCode, syncedAt }: GmailSyncState, now: number): boolean {
+	return syncedAt !== null && stopCode === null && now - syncedAt <= IN_STEP_MS;
 }
 
 /** Whether the mailbox is being listed. Storing a change of one message would start that over. */

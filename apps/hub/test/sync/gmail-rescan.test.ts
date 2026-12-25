@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setGmailSyncStop } from "../../src/channels/gmail/cursor.ts";
+import { GmailPolling } from "../../src/channels/gmail/job.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
-import { transact } from "../../src/channels/gmail/sync-binding.ts";
+import { type GmailBodyCall, transact } from "../../src/channels/gmail/sync-binding.ts";
 import {
 	deleteGmailRescan,
 	GmailRescanCheck,
@@ -38,6 +39,12 @@ async function setup() {
 	const check = (ref = box.ref()) => new GmailRescanCheck(box.services).step(ref, stop.signal);
 	const journal = () => box.f.store.read((sql) => readGmailRescan(sql, box.f.account.id));
 	const ids = () => box.messages().map(({ providerId }) => providerId);
+	/** Lets time pass, in which the mailbox goes on answering its polls. */
+	const later = async (ms: number, cursor = "gh1.p.300") => {
+		box.clock.advance(ms);
+		box.answers.push(reply(page(cursor)));
+		await sync();
+	};
 	/** A mailbox holding messages 1 to 4 whose position expired, up to its last rescan page. */
 	const expired = async (...changes: ReturnType<typeof mail>[]) => {
 		box.answers.push(
@@ -48,7 +55,7 @@ async function setup() {
 		);
 		for (let call = 0; call < 3; call++) await sync();
 	};
-	return { box, stop, sync, check, journal, ids, expired };
+	return { box, stop, sync, check, journal, ids, later, expired };
 }
 
 function hold(box: Mailbox) {
@@ -251,27 +258,129 @@ describe("an unfinished pass", () => {
 		expect(ids()).toEqual(["DYTEST-m1"]);
 	});
 
-	it("keeps a message it could not ask about, after five slower and slower tries", async () => {
-		const { box, sync, check, journal, ids, expired } = await setup();
+	it("asks about a message until Gmail answers, slower and slower", async () => {
+		const { box, sync, check, journal, ids, later, expired } = await setup();
 		await expired(mail(1), mail(2), mail(3));
 		await sync();
 		const waits: number[] = [];
-		for (let attempt = 0; attempt < 4; attempt++) {
+		for (let tries = 0; tries < 102; tries++) {
 			box.bodyAnswers.push(refusal("TRANSIENT"));
 			const { waitMs } = await check();
-			waits.push(waitMs);
-			const asked = box.bodyCalls.length;
-			expect((await check()).worked).toBe(false);
-			expect(box.bodyCalls).toHaveLength(asked);
-			box.clock.advance(waitMs);
+			waits.push(waitMs / 1_000);
+			await later(waitMs - 1);
+			expect(await check()).toEqual({ worked: false, waitMs: 1 });
+			await later(1);
 		}
-		expect(waits).toEqual([30_000, 60_000, 120_000, 240_000]);
-		box.bodyAnswers.push(refusal("TRANSIENT"));
-		expect(await check()).toEqual(DONE);
-		expect(await check()).toEqual(DONE);
-		expect(journal()).toMatchObject({ removed: 0, kept: 1 });
-		expect(journal()?.completedAt).not.toBeNull();
+		expect(waits.slice(0, 7)).toEqual([30, 60, 120, 240, 480, 960, 1_920]);
+		expect(new Set(waits.slice(7))).toEqual(new Set([3_600]));
+		expect(journal()).toMatchObject({ completedAt: null, removed: 0, kept: 0 });
 		expect(ids()).toHaveLength(4);
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(box.bodyCalls).toHaveLength(103);
+		expect(journal()).toMatchObject({ completedAt: box.clock.wallMs(), removed: 1, kept: 0 });
+		expect(ids()).toHaveLength(3);
+	});
+
+	it("waits as long as Gmail says, also when another pass ends meanwhile", async () => {
+		const { box, sync, check, later, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		box.bodyAnswers.push(refusal("RATE_LIMITED", 3_600_000));
+		expect(await check()).toEqual({ worked: false, waitMs: 3_600_000 });
+		await later(1_800_000);
+		box.answers.push(
+			refusal("CURSOR_EXPIRED"),
+			reply(page("gh1.p.400", [mail(1), mail(2), mail(3)])),
+		);
+		await sync();
+		await sync();
+		expect((await check()).worked).toBe(false);
+		await later(1_799_999, "gh1.p.400");
+		expect((await check()).worked).toBe(false);
+		expect(box.bodyCalls).toHaveLength(1);
+		await later(1, "gh1.p.400");
+		// The hub's own pause counts when it is the longer one.
+		box.bodyAnswers.push(refusal("RATE_LIMITED", 1_000));
+		expect(await check()).toEqual({ worked: false, waitMs: 30_000 });
+	});
+
+	it("asks about the others first when one message never gets an answer", async () => {
+		const { box, sync, check, journal, later, expired } = await setup();
+		await expired(mail(1));
+		await sync();
+		let stuck: string | undefined;
+		const answer = ({ message: { providerId } }: GmailBodyCall) => {
+			stuck ??= providerId;
+			return providerId === stuck ? refusal("TRANSIENT") : GONE;
+		};
+		box.bodyAnswers.push(answer, answer, answer, answer);
+		expect(await check()).toEqual({ worked: false, waitMs: 30_000 });
+		await later(30_000);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual({ worked: false, waitMs: 30_000 });
+		expect(box.bodyCalls.map(({ message }) => message.providerId === stuck)).toEqual([
+			true,
+			false,
+			false,
+			true,
+		]);
+		expect(journal()).toMatchObject({ completedAt: null, removed: 2, kept: 0 });
+	});
+
+	it("keeps a message whose answer is too large to take", async () => {
+		const { box, sync, check, journal, ids, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		box.bodyAnswers.push(refusal("QUOTA_EXCEEDED"));
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(journal()).toMatchObject({ completedAt: NOW, removed: 0, kept: 1 });
+		expect(ids()).toHaveLength(4);
+	});
+
+	it("asks no more once the sign-in has ended", async () => {
+		const { box, stop, sync, check, journal, expired } = await setup();
+		await expired(mail(1));
+		await sync();
+		const polling = new GmailPolling(box.services);
+		box.bodyAnswers.push(refusal("AUTH_EXPIRED"), refusal("AUTH_EXPIRED"));
+		expect(await check()).toEqual({ worked: false, waitMs: 30_000 });
+		box.answers.push(refusal("AUTH_EXPIRED"));
+		for (let quarter = 0; quarter < 96; quarter++) {
+			await polling.step(box.ref(), stop.signal);
+			await check();
+			box.clock.advance(900_000);
+		}
+		expect(box.state().stopCode).toBe("AUTH_EXPIRED");
+		expect(box.bodyCalls).toHaveLength(1);
+		expect(journal()).toMatchObject({ completedAt: null });
+	});
+
+	it("rests while the mailbox itself gives no answer", async () => {
+		const { box, sync, check, later, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		box.clock.advance(120_001);
+		expect((await check()).worked).toBe(false);
+		expect(box.bodyCalls).toEqual([]);
+		await later(0);
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+	});
+
+	it("does not wait for a time that a clock set back has moved far away", async () => {
+		const { box, sync, check, later, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		box.bodyAnswers.push(refusal("TRANSIENT"));
+		await check();
+		box.clock.setWall(NOW - 2 * DAY_MS);
+		await later(0);
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
 	});
 
 	it("waits while polling is stopped", async () => {
@@ -347,7 +456,7 @@ describe("fences around a check", () => {
 		const { box, sync, check, expired } = await setup();
 		await expired(mail(1));
 		await sync();
-		box.services.budget.reserve(box.f.account.id, "sync", 1_430);
+		box.services.budget.reserve(box.f.account.id, "sync", 1_330);
 		const { worked, waitMs } = await check();
 		expect(worked).toBe(false);
 		expect(waitMs).toBeGreaterThan(0);

@@ -17,6 +17,7 @@ CREATE TABLE gmail_rescans (
 
 CREATE TABLE gmail_rescan_checks (
  account_id TEXT NOT NULL CHECK(length(CAST(account_id AS BLOB))=26),
+ tries INTEGER NOT NULL DEFAULT 0 CHECK(tries BETWEEN 0 AND 9007199254740991),
  message_id TEXT NOT NULL CHECK(length(CAST(message_id AS BLOB))=26),
- PRIMARY KEY(account_id,message_id)
+ PRIMARY KEY(account_id,tries,message_id)
 ) STRICT;
