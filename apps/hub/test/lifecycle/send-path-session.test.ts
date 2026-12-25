@@ -53,7 +53,11 @@ const openApi = (lifecycle: HubLifecycle) =>
 	lifecycle.unlock(() =>
 		openNativeDeviceApi(
 			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
-			Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" }),
+			Object.freeze({
+				testUpstreams: false,
+				runtimeMode: "sidecar",
+				footerPolicy: Object.freeze({ footer: "" }),
+			}),
 		),
 	);
 

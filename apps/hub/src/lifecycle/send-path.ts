@@ -46,7 +46,10 @@ import { HUB_DRAIN_MS, type HubLifecycle } from "./state.ts";
 
 export type SendPathErrorCode =
 	/** A new hub has no owner yet, so it has nothing to send. */
-	"SEND_PATH_NO_OWNER" | "SEND_PATH_UNAVAILABLE";
+	| "SEND_PATH_NO_OWNER"
+	/** The hub was opened without a footer policy, so it knows no facts to check an item with. */
+	| "SEND_PATH_NO_FOOTER_POLICY"
+	| "SEND_PATH_UNAVAILABLE";
 export class SendPathError extends Error {
 	readonly code: SendPathErrorCode;
 	constructor(code: SendPathErrorCode) {
