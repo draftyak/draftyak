@@ -149,8 +149,9 @@ fn closing_waits_until_the_running_app_has_let_go() {
         assert_eq!([(); 2].map(|()| requests.recv()), [Ok(true); 2]);
         drop(listener);
         thread::sleep(SOON);
+        let released = Instant::now();
         owner.dispose().expect("release the profile");
-        Instant::now()
+        released
     });
     assert_eq!(folder.close(PATIENCE), Ok(()));
     let closed = Instant::now();

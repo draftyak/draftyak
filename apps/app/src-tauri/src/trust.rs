@@ -20,7 +20,10 @@ use draftyak_transport::{
 };
 use tokio::sync::{Mutex as Turns, OwnedMutexGuard, watch};
 
-use crate::device_store::DeviceStore;
+use crate::{
+    device_store::DeviceStore,
+    forget::{ForgetSubject, Mark},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrustError {
@@ -30,6 +33,8 @@ pub enum TrustError {
     Changed,
     /// Forgetting has begun and must be finished before anything else.
     Forgetting,
+    /// Forgetting didn't begin, because a restart in between would have found a paired hub.
+    NotRecorded,
     /// The paired hub reported another device than the one pairing recorded.
     OtherDevice,
     /// The paired hub reported an earlier epoch than before: its data went back.
@@ -45,6 +50,7 @@ impl TrustError {
             Self::AlreadyPaired => "HUB_ALREADY_PAIRED",
             Self::Changed => "HUB_TRUST_CHANGED",
             Self::Forgetting => "HUB_FORGET_UNFINISHED",
+            Self::NotRecorded => "HUB_FORGET_NOT_RECORDED",
             Self::OtherDevice => "HUB_OTHER_DEVICE",
             Self::EarlierEpoch => "HUB_EARLIER_EPOCH",
             Self::Store(error) => error.code(),
@@ -60,6 +66,7 @@ impl fmt::Display for TrustError {
             Self::AlreadyPaired => f.write_str("a hub is already paired"),
             Self::Changed => f.write_str("the paired hub changed"),
             Self::Forgetting => f.write_str("the paired hub is being forgotten"),
+            Self::NotRecorded => f.write_str("forgetting the paired hub can't be recorded"),
             Self::OtherDevice => f.write_str("the hub reported another device"),
             Self::EarlierEpoch => f.write_str("the hub reported an earlier epoch"),
             Self::Store(error) => error.fmt(f),
@@ -167,7 +174,15 @@ impl Shared {
         self.changed.send_modify(|changes| *changes += 1);
     }
     fn publish_stored(&self) -> Result<(), TrustError> {
-        let (next, result) = match self.store.paired_hub() {
+        let stored = match self.store.mark().map_or(Ok(false), Mark::stands) {
+            Ok(true) => {
+                self.publish(Trusted::Forgetting);
+                return Err(TrustError::Forgetting);
+            }
+            Ok(false) => self.store.paired_hub(),
+            Err(error) => Err(error),
+        };
+        let (next, result) = match stored {
             Ok(Some(hub)) => (Trusted::Hub(Arc::new(hub)), Ok(())),
             Ok(None) => (Trusted::Nobody, Ok(())),
             Err(error) => (Trusted::Unknown(error), Err(TrustError::Store(error))),
@@ -261,6 +276,16 @@ impl HubTrust {
         }
         drop(trusted);
         self.0.changed.send_modify(|changes| *changes += 1);
+    }
+
+    /// What forgetting would end now, or `None` while no hub is paired.
+    pub fn forget_subject(&self) -> Option<ForgetSubject> {
+        match &*self.0.trusted() {
+            Trusted::Hub(hub) => Some(ForgetSubject::of(hub)),
+            Trusted::Nobody => None,
+            Trusted::Unknown(error) => Some(ForgetSubject::Unreadable(*error)),
+            Trusted::Forgetting => Some(ForgetSubject::Unfinished),
+        }
     }
 
     /// Makes this device's keys for one pairing attempt with the hub that `hub_pin` names, after
@@ -388,11 +413,20 @@ impl HubTrust {
         turn: OwnedMutexGuard<()>,
         work: impl FnOnce(&Shared) -> Result<T, TrustError> + Send + 'static,
     ) -> Result<T, TrustError> {
+        self.step(turn, work).await.map(|(done, _turn)| done)
+    }
+
+    /// As [`Self::finish`], but gives the turn back for the step that follows.
+    pub(crate) async fn step<T: Send + 'static>(
+        &self,
+        turn: OwnedMutexGuard<()>,
+        work: impl FnOnce(&Shared) -> Result<T, TrustError> + Send + 'static,
+    ) -> Result<(T, OwnedMutexGuard<()>), TrustError> {
         let shared = self.0.clone();
         tokio::task::spawn_blocking(move || {
-            let _turn = turn;
             catch_unwind(AssertUnwindSafe(|| work(&shared)))
                 .unwrap_or_else(|_| Err(shared.break_off()))
+                .map(|done| (done, turn))
         })
         .await
         .unwrap_or(Err(TrustError::Store(StoreError::Unavailable)))

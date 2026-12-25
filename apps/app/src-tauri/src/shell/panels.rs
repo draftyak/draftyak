@@ -130,7 +130,7 @@ fn build<R: Runtime>(app: &AppHandle<R>, number: u64) -> tauri::Result<WebviewWi
     let directory = app.path().app_cache_dir()?.join("webview/approval");
     let document = WebviewUrl::External(trusted_document());
     let window = confined_window(app, TRUSTED_LABEL, document)
-        .title("DraftYak review")
+        .title("DraftYak approval")
         .incognito(true)
         .data_directory(directory)
         .build()?;

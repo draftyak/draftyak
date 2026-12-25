@@ -139,7 +139,9 @@ const COMMANDS: &[&str] = &[
     "hub_events",
     "hub_events_stop",
     "hub_request",
+    "open_link",
     "review_open",
+    "shell_forget",
     "shell_open_pairing",
     "shell_open_setup",
     "shell_retry",
@@ -155,6 +157,7 @@ const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
 fn arguments() -> Value {
     json!({
         "mode": "hub", "channel": "__CHANNEL__:7", "kind": "send", "id": ITEM,
+        "message": ITEM, "link": 1, "host": "a.example",
         "ids": [], "operation": "status", "before": null, "body": null, "after": null,
         "serial": 1, "action": "go", "typed": {}, "checks": {},
     })
@@ -883,6 +886,62 @@ fn nothing_opens_before_the_app_can_reach_a_hub() {
     let refusal = admin_open(&main, json!({"kind": "data.backup", "ids": []})).unwrap_err();
     assert_eq!(refusal, json!("HUB_NOT_READY"));
     assert_eq!(app.webview_windows().len(), 1);
+}
+
+#[test]
+fn the_page_names_a_link_of_a_mail_and_cannot_send_an_address() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let open = |body: Value| {
+        invoke(&main, &window_security::main_origin(), "open_link", body)
+            .unwrap_err()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(open(arguments()), "EXTERNAL_LINK_UNKNOWN");
+    for (name, value) in [
+        ("message", json!("https://evil.example/")),
+        ("message", json!("")),
+        ("link", json!(0)),
+        ("host", json!("https://evil.example/")),
+        ("host", json!("evil.example/path")),
+        ("host", json!("owner:secret@evil.example")),
+    ] {
+        let mut body = arguments();
+        body[name] = value;
+        assert_eq!(open(body), "EXTERNAL_LINK_INVALID", "{name}");
+    }
+    for (name, value) in [
+        ("message", json!(1)),
+        ("link", json!(-1)),
+        ("link", json!("https://evil.example/")),
+        ("host", Value::Null),
+    ] {
+        let mut body = arguments();
+        body[name] = value;
+        assert!(open(body).starts_with(&format!("invalid args `{name}`")));
+    }
+    assert_eq!(app.webview_windows().len(), 1);
+}
+
+#[test]
+fn the_page_can_only_ask_for_the_forget_window() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let forget = || ask(&main, "shell_forget", json!({}));
+    assert_eq!(forget(), Err(json!("HUB_FORGET_UNAVAILABLE")));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    app.manage(shell::ForgetDoor::new(move || {
+        match count.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(()),
+            _ => Err("HUB_NOT_PAIRED"),
+        }
+    }));
+    assert_eq!(forget(), Ok(untouched()));
+    assert_eq!(forget(), Err(json!("HUB_NOT_PAIRED")));
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
 }
 
 #[test]

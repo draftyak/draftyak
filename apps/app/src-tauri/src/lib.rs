@@ -16,6 +16,8 @@ pub mod external;
 pub mod forget;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod hub_api;
+#[cfg(any(feature = "desktop", test))]
+pub mod forget_window;
 pub mod hub_child;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod hub_host;

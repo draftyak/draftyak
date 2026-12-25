@@ -1,0 +1,7 @@
+[[permission]]
+identifier = "small-windows"
+description = "Ask for a link of a mail to be opened, or for the paired hub to be forgotten. The owner decides both in the approval window."
+commands.allow = [
+  "open_link",
+  "shell_forget",
+]
