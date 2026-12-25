@@ -14,10 +14,12 @@ import {
 	withoutReservedTests,
 	workspacePackageDirs,
 } from "../../../reserved-tests.ts";
+import { ALLOWED_CRATES } from "./allowed.ts";
 import { absolutePathOnly, gitChildEnv } from "./bootstrap.ts";
 import { hookKey } from "./hooks.ts";
 import { literals } from "./imports.ts";
-import { capture, run } from "./spawn.ts";
+import { inCrate } from "./safe-fs.ts";
+import { type Captured, capture, run } from "./spawn.ts";
 import { resolveBiome, resolveTurbo, telemetryOff } from "./tools.ts";
 import {
 	exactSpec,
@@ -31,8 +33,9 @@ import {
 // workspace package holding a reserved file (git ls-files and the reserved words), opted in and
 // uncached, so ordinary suites that read reserved data run with it too. Then it checks the per-file
 // counts Vitest wrote (vitest.shared.ts) against the maintainer's inventory. It prints counts and
-// inventory row numbers, never file or test names unless --names asks. Live and device tiers never
-// run here. With --complete, a row of a tier it ran left unchecked fails the run even with --within
+// inventory row numbers, never file or test names unless --names asks. A reserved Rust crate
+// (allowed.ts) counts as a package of the unit tier that cargo lints and tests. Live and device tiers
+// never run here. With --complete, a row of a tier it ran left unchecked fails the run even with --within
 // or --filter, and so does a tier for which it selected no package.
 const usage = [
 	"usage: node tools/verify/reserved-proof.ts --tier unit|heavy [--tier ...]",
@@ -108,8 +111,8 @@ export type Problem =
 			readonly tier: ProofTier;
 			readonly count: number;
 	  }
-	| { readonly kind: "typecheck" | "lint"; readonly code: number }
-	| { readonly kind: "lint-config" | "lint-unchecked" }
+	| { readonly kind: "typecheck" | "lint" | "crate-lint"; readonly code: number }
+	| { readonly kind: "lint-config" | "lint-unchecked" | "no-cargo" }
 	| { readonly kind: "no-typecheck-script" | "no-mark"; readonly count: number }
 	| { readonly kind: "wiring"; readonly scripts: number; readonly configs: number }
 	| { readonly kind: "manifests"; readonly found: readonly ManifestProblem[] }
@@ -190,6 +193,10 @@ export function describeProblem(problem: Problem, names = false): string {
 			return `unit: ${problem.count} reserved-only package(s) wrote no typecheck mark with exit 0`;
 		case "lint":
 			return `unit: the lint and format check of the reserved files exited ${problem.code} (--names prints it)`;
+		case "crate-lint":
+			return `unit: cargo clippy over the reserved crates exited ${problem.code} (--names prints it)`;
+		case "no-cargo":
+			return "unit: cargo can't be started, so no reserved crate was linted or tested";
 		case "lint-config":
 			return "unit: biome.json can't be read as JSON or extends another config, so the reserved files went unlinted";
 		case "lint-unchecked":
@@ -227,7 +234,8 @@ const whole = (value: unknown, min: number): boolean =>
 const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 	typeof value === "object" && value !== null && !Array.isArray(value);
 
-// The inventory holds "about" and "files" only: no Rust row is proven, and no other key is read.
+// The inventory holds "about" and "files" only, a reserved crate's test files among them: no other key
+// is read.
 export function parseInventory(text: string): Inventory | string {
 	let value: unknown;
 	try {
@@ -237,7 +245,7 @@ export function parseInventory(text: string): Inventory | string {
 	}
 	if (!isRecord(value)) return 'needs a "files" array';
 	const keys = Object.keys(value);
-	if (keys.includes("rust")) return 'has a "rust" key; the proof runs no Rust rows';
+	if (keys.includes("rust")) return 'has a "rust" key; Rust test files belong in "files"';
 	if (keys.some((key) => key !== "about" && key !== "files")) {
 		return 'has keys other than "about" and "files"';
 	}
@@ -265,11 +273,27 @@ export function parseInventory(text: string): Inventory | string {
 	return { rows };
 }
 
-// Tracked test files whose path names a reserved word, with each one's tier.
+// The folder of the reserved crate that holds a file; null for any other file.
+export function crateOf(file: string): string | null {
+	const crate = ALLOWED_CRATES.find((one) => inCrate([one], file));
+	return crate === undefined ? null : crate.root.slice(0, -1);
+}
+
+const isCrate = (dir: string): boolean => ALLOWED_CRATES.some(({ root }) => root === `${dir}/`);
+
+// The test target cargo builds from a reserved crate's file: tests/<name>.rs, null for any other.
+export function crateTarget(file: string): string | null {
+	const crate = crateOf(file);
+	if (crate === null) return null;
+	return /^tests\/([^/]+)\.rs$/.exec(file.slice(crate.length + 1))?.[1] ?? null;
+}
+
+// Tracked test files whose path names a reserved word, with each one's tier. A reserved crate's are
+// of the unit tier.
 export function reservedTestFiles(tracked: readonly string[]): ReadonlyMap<string, TestTier> {
 	const found = new Map<string, TestTier>();
 	for (const file of tracked) {
-		const tier = testTier(file);
+		const tier = crateTarget(file) === null ? testTier(file) : "unit";
 		if (tier !== null && reservedWord.test(file)) found.set(file, tier);
 	}
 	return found;
@@ -290,18 +314,18 @@ export function packageOf(file: string, packages: ReadonlySet<string>): string |
 }
 
 export interface Owners {
-	// Each reserved file the proof answers for, and the package whose suites run with it.
+	// Each reserved file the proof answers for, and the package or crate whose suites run with it.
 	readonly owned: ReadonlyMap<string, string>;
 	readonly unowned: readonly string[];
 }
 
-// Every tracked reserved file but docs, and the package holding it.
+// Every tracked reserved file but docs, and the package or reserved crate holding it.
 export function reservedOwners(tracked: readonly string[], packages: ReadonlySet<string>): Owners {
 	const owned = new Map<string, string>();
 	const unowned: string[] = [];
 	for (const file of tracked) {
 		if (!reservedWord.test(file) || /\.md$/i.test(file)) continue;
-		const owner = packageOf(file, packages);
+		const owner = crateOf(file) ?? packageOf(file, packages);
 		if (owner === null) unowned.push(file);
 		else owned.set(file, owner);
 	}
@@ -646,6 +670,8 @@ export interface Deps {
 		args: readonly string[],
 		env?: NodeJS.ProcessEnv,
 	) => Promise<{ code: number; output: string }>;
+	// cargo with these arguments and env in the crates' workspace: its exit code and output.
+	readonly cargo: (args: readonly string[], env: NodeJS.ProcessEnv) => Promise<Captured>;
 	// A new empty folder for the typecheck call's marks, which main removes once it has read them.
 	readonly marksDir: () => string;
 }
@@ -697,6 +723,11 @@ export const defaults: Omit<Deps, "gate"> = {
 		);
 		return { code: result.code, output: `${result.stdout}${result.stderr}` };
 	},
+	cargo: (args, env) =>
+		capture(
+			{ command: "cargo", args },
+			{ cwd: path.join(root, "crates"), env: outside(windowsChildEnv(env)) },
+		),
 	marksDir: () => mkdtempSync(path.join(tmpdir(), "draftyak-marks-")),
 };
 
@@ -719,6 +750,49 @@ export function tierArgs(tier: ProofTier, packages: readonly string[], names: bo
 		"--",
 		"--silent",
 	];
+}
+
+// cargo's clippy call for a reserved crate: every target, with any warning an error.
+export const clippyArgs = (dir: string): string[] => [
+	...["clippy", "--package", path.posix.basename(dir), "--all-targets", "--locked"],
+	...["--", "--deny", "warnings"],
+];
+
+// cargo's calls that run a reserved crate's tests: its unit tests, its doc tests and one call per
+// test file, so that each file's one result line gives its counts.
+export function crateTestCalls(
+	dir: string,
+	files: readonly string[],
+): { readonly file: string | null; readonly args: readonly string[] }[] {
+	const call = (file: string | null, ...target: string[]) => ({
+		file,
+		args: ["test", "--package", path.posix.basename(dir), "--locked", ...target],
+	});
+	return [
+		call(null, "--lib"),
+		call(null, "--doc"),
+		...files.map((file) => call(file, "--test", crateTarget(file) ?? "")),
+	];
+}
+
+// The counts in the result line a test target ends with, or null unless there is exactly one.
+export function crateCounts(file: string, output: string): FileCounts | null {
+	const found = [
+		...output.matchAll(
+			/^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out;/gm,
+		),
+	];
+	const [, state, passed, failed, ignored, , filtered] = found[0] ?? [];
+	if (found.length !== 1) return null;
+	return {
+		file,
+		state: state === "ok" ? "passed" : "failed",
+		errors: 0,
+		passed: Number(passed),
+		failed: Number(failed),
+		skipped: Number(ignored) + Number(filtered),
+		todo: 0,
+	};
 }
 
 // The packages a default run of the tier never reaches: those whose own folder is reserved.
@@ -962,7 +1036,7 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 	const selectedPackages = new Map<ProofTier, string[]>();
 	const selected = (file: string): boolean => {
 		const tier = reserved.get(file) as ProofTier | undefined;
-		const pkg = packageOf(file, packageDirs);
+		const pkg = crateOf(file) ?? packageOf(file, packageDirs);
 		return tier !== undefined && pkg !== null && !!selectedPackages.get(tier)?.includes(pkg);
 	};
 	const problems: Problem[] = [];
@@ -970,13 +1044,21 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 	const runs = new Map<ProofTier, TierRun>();
 	let marks = { marked: 0, packages: 0 };
 	for (const tier of tiers) {
-		const packages = holders.filter((dir) => covers(tier, dir));
-		selectedPackages.set(tier, packages);
-		if (packages.length === 0) {
+		const held = holders.filter((dir) => covers(tier, dir));
+		const packages = held.filter((dir) => !isCrate(dir));
+		const crates = tier === "unit" ? held.filter(isCrate) : [];
+		selectedPackages.set(tier, [...packages, ...crates]);
+		if (packages.length + crates.length === 0) {
 			deps.print(say(`${tier}: no package holding reserved files selected`));
 			if (options.complete) problems.push({ kind: "none-selected", tier });
 			// The tier still counts as run: its rows are reported, and checked as unselected.
 			runs.set(tier, { code: 0, reports: [], packages: [] });
+			continue;
+		}
+		const cargo = await crateRuns(crates, [...reserved.keys()], deps, env, options.names);
+		problems.push(...cargo.problems);
+		if (packages.length === 0) {
+			runs.set(tier, cargo.run);
 			continue;
 		}
 		// Default runs leave reserved-only packages out entirely (tools/verify/turbo.ts), and lint
@@ -1064,7 +1146,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 			const scripts = manifestScripts(read(`${dir}/package.json`));
 			return scripts === null || typeof scripts[tasks[tier]] === "string";
 		});
-		const files = [...reserved].filter(([file, of]) => of === tier && selected(file));
+		const files = [...reserved].filter(
+			([file, of]) => of === tier && selected(file) && crateOf(file) === null,
+		);
 		deps.print(
 			say(
 				`${tier}: ${files.length} reserved test file(s); ${packages.length} package(s) holding reserved files, opted in, uncached`,
@@ -1087,9 +1171,9 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 		const own = reports.filter((report) => packages.includes(report.root));
 		deps.print(say(`${tier}: the run exited ${code}; ${own.length} count report(s)`));
 		runs.set(tier, {
-			code,
-			reports: unreadable > 0 ? [...own, broken(tier)] : own,
-			packages: expected,
+			code: code === 0 ? cargo.run.code : code,
+			reports: [...own, ...cargo.run.reports, ...(unreadable > 0 ? [broken(tier)] : [])],
+			packages: [...expected, ...crates],
 		});
 	}
 
@@ -1116,6 +1200,70 @@ export async function main(argv: readonly string[], deps: Deps): Promise<number>
 	const verdict = !filtered && runs.has("unit") ? "proven" : complete ? "complete" : "partial";
 	deps.print(say(`${verdict}: ${totals.join(", ")}${typecheck}`));
 	return 0;
+}
+
+// cargo's lints and tests of the reserved crates: the counts of each crate's test files as one
+// report, like a package's from Vitest. Its output names tests and files, so only --names prints a
+// failing call's. The library's own tests have no row, so their run fails without its one result line
+// or with a test ignored. cargo builds in this checkout's folder: one shared with another checkout may
+// pass that one's build off as this one's.
+async function crateRuns(
+	crates: readonly string[],
+	tests: readonly string[],
+	deps: Deps,
+	env: NodeJS.ProcessEnv,
+	names: boolean,
+): Promise<{ readonly run: TierRun; readonly problems: readonly Problem[] }> {
+	const reports: CountsReport[] = [];
+	const problems: Problem[] = [];
+	let failed = 0;
+	const target = path.join(deps.root, "crates", "target");
+	const folders = { CARGO_TARGET_DIR: target, CARGO_BUILD_BUILD_DIR: target };
+	const cargo = async (args: readonly string[]): Promise<Captured> => {
+		const ran = await deps.cargo(args, { ...env, ...folders });
+		const missed = args.includes("--lib") && crateCounts("", ran.stdout)?.skipped !== 0;
+		const code = ran.code === 0 && missed ? 1 : ran.code;
+		if (names && code !== 0) {
+			for (const line of `${ran.stdout}${ran.stderr}`.split(/\r?\n/)) deps.print(line);
+		}
+		return { ...ran, code };
+	};
+	for (const dir of crates) {
+		const own = tests.filter((file) => crateOf(file) === dir);
+		const files: FileCounts[] = [];
+		let lint = 0;
+		let code = 0;
+		try {
+			lint = (await cargo(clippyArgs(dir))).code;
+			for (const { file, args } of crateTestCalls(dir, own)) {
+				const ran = await cargo(args);
+				if (ran.code !== 0) code = ran.code;
+				const counts = file === null ? null : crateCounts(file, ran.stdout);
+				if (counts !== null) files.push(counts);
+			}
+		} catch {
+			problems.push({ kind: "no-cargo" });
+			break;
+		}
+		deps.print(
+			say(
+				`unit: cargo clippy of a reserved crate exited ${lint}, its tests ${code}; ${files.length} of its ${own.length} test file(s) gave counts`,
+			),
+		);
+		if (lint !== 0) problems.push({ kind: "crate-lint", code: lint });
+		if (code !== 0) failed = code;
+		const reason = code === 0 ? "passed" : "failed";
+		reports.push({
+			version: 1,
+			tier: "unit",
+			optIn: true,
+			root: dir,
+			reason,
+			unhandledErrors: 0,
+			files,
+		});
+	}
+	return { run: { code: failed, reports, packages: crates }, problems };
 }
 
 // An unreadable report fails the tier's outcome without guessing at its counts.
