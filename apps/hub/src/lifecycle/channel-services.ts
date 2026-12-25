@@ -18,14 +18,24 @@ import { destroyNativeOutboxProposals, NativeOutboxProposals } from "../outbox/p
 import type { Method, SchedulerLoopError } from "../outbox/scheduler-loop.ts";
 import type { SchedulerGate } from "../outbox/scheduler-ports.ts";
 import { endNativeAccountSends } from "../outbox/void-triggers.ts";
+import type { ChannelProcess } from "../plugins/activation/channel-processes.ts";
+import { refuseActivation } from "../plugins/activation/errors.ts";
+import type { PluginActivations } from "../plugins/activation/index.ts";
 import type { EgressPolicy } from "../plugins/broker/network/index.ts";
+import type { BundledPluginId } from "../plugins/installer/index.ts";
+import type { PluginActivation } from "../plugins/supervisor/index.ts";
 import type { HubStore, SqlReader } from "../store/store.ts";
 import type { ChannelPort, SyncJobsError } from "../sync/jobs.ts";
 import type { NativeMailServices } from "../sync/native-mail-services.ts";
 import { createLifecycleJobRunner } from "./job-runner.ts";
 import { nativeSyncPaused } from "./native-runtime-state.ts";
 import { LOG_END, NO_EXTRA_LIMITS } from "./send-path.ts";
-import { type HubSession, nativeMailServices } from "./session.ts";
+import {
+	type HubSession,
+	nativeChannelHost,
+	nativeMailServices,
+	nativePluginActivations,
+} from "./session.ts";
 import { HUB_DRAIN_MS, type HubLifecycle } from "./state.ts";
 import { createLifecycleSyncJobs } from "./sync-jobs.ts";
 
@@ -48,6 +58,8 @@ export type ChannelServicesFault =
 	| SchedulerLoopError
 	/** A service couldn't be built. Nothing runs for it until the next start. */
 	| "CHANNEL_SERVICE_UNAVAILABLE"
+	/** This hub can't run plugins now, said once until it can. A plugin that is off is no fault. */
+	| "CHANNEL_PLUGINS_UNAVAILABLE"
 	/**
 	 * A service failed when it was woken, said once until a wake gets through, or when it ended. Or
 	 * the end ran out of time: an account whose token exchange was cut has to be signed in again.
@@ -72,6 +84,13 @@ export interface ChannelService {
 	stop(): void | Promise<void>;
 }
 
+/** What a channel needs to work through its plugin. */
+export interface ChannelPlugins {
+	/** The plugin as the owner last approved it. Rejects while it is off or can't run in this hub. */
+	start(id: BundledPluginId): Promise<PluginActivation>;
+	/** Lets the hub answer the process's requests, until the returned function is called. */
+	attach(process: ChannelProcess): () => void;
+}
 /** What a channel's service is built from. All of it belongs to one session's store. */
 export interface ChannelServiceParts {
 	readonly store: HubStore;
@@ -82,6 +101,7 @@ export interface ChannelServiceParts {
 	readonly devices: DeviceRegistry;
 	/** The session's one set. Its stores and queues only work with each other. */
 	readonly mail: NativeMailServices;
+	readonly plugins: ChannelPlugins;
 	readonly ownerUserId: string;
 	readonly networkPolicy: EgressPolicy;
 	readonly clock: TimerClock;
@@ -171,6 +191,7 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 	let runner: JobRunner | undefined;
 	let ending = false;
 	let closing: Promise<void> | undefined;
+	let noPlugins = false;
 
 	/** A failing listener never stops the services. */
 	function say(code: ChannelServicesFault): void {
@@ -212,6 +233,30 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 		return closing;
 	}
 
+	async function activations(): Promise<PluginActivations> {
+		try {
+			if (ending) refuseActivation();
+			// Without the host nothing answers a process, so none may start. It is asked for each time, as
+			// a session gets one only after its owner has confirmed the desktop.
+			nativeChannelHost(session);
+			const opened = await nativePluginActivations(session);
+			noPlugins = false;
+			return opened;
+		} catch (error) {
+			if (!noPlugins && !ending) say("CHANNEL_PLUGINS_UNAVAILABLE");
+			noPlugins = true;
+			throw error;
+		}
+	}
+	const plugins: ChannelPlugins = Object.freeze({
+		async start(id: BundledPluginId) {
+			const activation = await (await activations()).start(id);
+			return ending ? refuseActivation() : activation;
+		},
+		attach: (process: ChannelProcess) =>
+			ending ? refuseActivation() : nativeChannelHost(session).processes.add(process),
+	});
+
 	/** Erases the keys of what ends an account's messages. The vault that asks for it goes first. */
 	function lock(): void {
 		if (outbox) destroyNativeOutboxProposals(outbox);
@@ -247,6 +292,7 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			accounts: mail.accounts,
 			devices,
 			mail,
+			plugins,
 			ownerUserId,
 			networkPolicy: NO_EXTRA_LIMITS,
 			clock,

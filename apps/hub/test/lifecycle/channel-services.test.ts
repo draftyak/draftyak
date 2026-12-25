@@ -710,6 +710,27 @@ describe("trouble with one channel", () => {
 		expect(h.troubles).toHaveLength(1);
 	});
 
+	it("says once that this hub can't run its plugin, and lets it go on", async () => {
+		const h = await harness();
+		const chat = fakeService();
+		const { start } = await h.launch();
+		const services = start({ channels: { chat: chat.create } });
+		const { plugins } = chat.create.mock.calls[0]?.[0] ?? expect.unreachable();
+		expect(h.troubles).toEqual([]);
+		for (let tries = 0; tries < 2; tries++)
+			await expect(plugins.start("channel-slack")).rejects.toThrow("PLUGINS_UNAVAILABLE");
+		expect(() => plugins.attach({} as never)).toThrow("PLUGINS_UNAVAILABLE");
+		expect(h.troubles).toEqual(["CHANNEL_PLUGINS_UNAVAILABLE"]);
+		const wakes = chat.wake.mock.calls.length;
+		services.wake();
+		expect(chat.wake).toHaveBeenCalledTimes(wakes + 1);
+
+		await services.close();
+		await expect(plugins.start("channel-slack")).rejects.toMatchObject({
+			name: "PluginActivationError",
+		});
+	});
+
 	it("says once that it fails, until it works again", async () => {
 		const h = await harness();
 		const email = fakePort();

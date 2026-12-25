@@ -1,4 +1,5 @@
 import type { Account } from "@draftyak/protocol/entities/account";
+import type { HostFetchParams } from "@draftyak/protocol/host-channel";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NativeAccounts } from "../../../src/accounts/records.ts";
 import { EventLog } from "../../../src/events/log.ts";
@@ -9,9 +10,11 @@ import {
 	type ChannelProcesses,
 	createChannelProcesses,
 } from "../../../src/plugins/activation/channel-processes.ts";
-import type {
-	PluginHostRequestContext,
-	SupervisedProcess,
+import type { JsonMemberWriter } from "../../../src/plugins/broker/blob/index.ts";
+import {
+	PluginHostRefusal,
+	type PluginHostRequestContext,
+	type SupervisedProcess,
 } from "../../../src/plugins/supervisor/index.ts";
 import { fixture as nativeFixture, owner } from "../../authz/native-fixture.ts";
 import { ulid } from "../supervisor-helpers.ts";
@@ -51,13 +54,7 @@ async function connected() {
 		} as Account;
 		const record = database.write((scope) => accounts.create(scope, account));
 		return {
-			ref: {
-				accountId: id,
-				generation: record.generation,
-				pluginInstanceId: account.pluginInstanceId,
-				ownerEpoch: devices.currentState().epoch,
-				mode: account.mode,
-			},
+			ref: { accountId: id, generation: record.generation, accountMode: account.mode },
 			change: (to: Changes) =>
 				database.write((scope) => accounts.replace(scope, { ...account, ...to }, 1)),
 		};
@@ -65,7 +62,7 @@ async function connected() {
 	const account = create();
 	const entry = (process: SupervisedProcess, changes: object = {}): ChannelProcess => ({
 		process,
-		account: account.ref,
+		...account.ref,
 		profile: "gmail-v1",
 		credential: newId(),
 		changed: async () => undefined,
@@ -81,6 +78,8 @@ const from = (process: SupervisedProcess, changes: object = {}): PluginHostReque
 		generation: process.generation,
 		...changes,
 	}) as PluginHostRequestContext;
+
+const refusal = (code: string) => expect.objectContaining({ name: "PluginHostRefusal", code });
 
 describe("the processes that channels start for their accounts", { concurrent: false }, () => {
 	it("have the account that the channel named, and no other process has one", async () => {
@@ -128,28 +127,98 @@ describe("the processes that channels start for their accounts", { concurrent: f
 		const elsewhere = create({ pluginInstanceId: newId() }).ref;
 		const paused = create({ status: "paused" }).ref;
 		for (const [wrong, code] of [
-			[entry(process, { account: { ...ref, generation: 2 } }), "stale"],
-			[entry(process, { account: { ...ref, mode: "read_only" } }), "stale"],
-			[entry(process, { account: { ...ref, ownerEpoch: ref.ownerEpoch + 1 } }), "stale"],
-			[entry(process, { account: { ...ref, accountId: newId() } }), "stale"],
-			[entry(process, { account: { ...ref, pluginInstanceId: newId() } }), "stale"],
-			[entry(process, { account: elsewhere }), "stale"],
-			[entry(process, { account: paused }), "stale"],
+			[entry(process, { generation: 2 }), "stale"],
+			[entry(process, { accountMode: "read_only" }), "stale"],
+			[entry(process, { accountId: newId() }), "stale"],
+			[entry(process, elsewhere), "stale"],
+			[entry(process, paused), "stale"],
 			[entry(foreign), "stale"],
 			[entry(copied as unknown as SupervisedProcess), "stale"],
 			[entry(new Proxy(process, {})), "input"],
 			[entry({} as SupervisedProcess), "input"],
 			[entry(process, { extra: 1 }), "input"],
-			[entry(process, { account: { ...ref, extra: 1 } }), "input"],
-			[{ process, account: ref }, "input"],
+			[{ process, ...ref }, "input"],
 			[undefined, "input"],
 		] as const)
 			expect(outcome(() => processes.add(wrong as ChannelProcess))).toEqual({ code });
 		expect(processes.processFor(from(process))).toBeUndefined();
 
-		processes.add(entry(process));
+		const end = processes.add(entry(process));
 		expect(outcome(() => processes.add(entry(process)))).toEqual({ code: "conflict" });
 		expect(processes.processFor(from(process))).toBe(process);
+
+		// It may remember this account, so it never gets another one.
+		end();
+		const second = create().ref;
+		expect(outcome(() => processes.add(entry(process, second)))).toEqual({ code: "conflict" });
+		processes.add(entry(process));
+		expect(processes.processFor(from(process))).toBe(process);
+	});
+
+	it("only get an answer to what the channel admits and still waits for", async () => {
+		const { world, processes, account, entry } = await connected();
+		const process = (await world.service.start(gmail.id)).instance(ulid());
+		const read = { method: "GET", url: "https://example.invalid/", headers: [] } as HostFetchParams;
+		const save = { ...read, saveAs: "blob" } as HostFetchParams;
+		const asked: unknown[][] = [];
+		let serving = false;
+		const end = processes.add(
+			entry(process, {
+				admit(...request: unknown[]) {
+					asked.push(request);
+					if (asked.length > 1) throw new PluginHostRefusal("TOO_LARGE");
+				},
+				serves: (context: PluginHostRequestContext) => serving && context === mine,
+			}),
+		);
+		const mine = from(process);
+		expect(() => processes.admit(read, mine)).toThrow(refusal("DENIED"));
+		expect(() => processes.admit(read, mine)).toThrow(refusal("TOO_LARGE"));
+		expect(asked).toEqual([
+			[read, mine],
+			[read, mine],
+		]);
+		// Without a place to save it to, the channel isn't even asked.
+		expect(() => processes.admit(save, mine)).toThrow(refusal("UNSUPPORTED"));
+		expect(() => processes.openRaw(mine)).toThrow(refusal("DENIED"));
+		expect(asked).toHaveLength(2);
+		const unknown = from(process, { instanceId: ulid() });
+		expect(() => processes.admit(read, unknown)).toThrow(refusal("DENIED"));
+		expect(processes.serves(unknown)).toBe(false);
+
+		// Whether the channel still waits is no question of whose process it is.
+		expect(processes.bindingFor(mine)?.accountId).toBe(account.ref.accountId);
+		expect(processes.serves(mine)).toBe(false);
+		serving = true;
+		expect(processes.serves(mine)).toBe(true);
+		expect(processes.serves(from(process))).toBe(false);
+
+		end();
+		expect(processes.processFor(mine)).toBeUndefined();
+		expect(processes.serves(mine)).toBe(false);
+	});
+
+	it("only save what the channel's present work asked for", async () => {
+		const { world, processes, entry } = await connected();
+		const process = (await world.service.start(gmail.id)).instance(ulid());
+		const save = { method: "GET", url: "https://example.invalid/", headers: [], saveAs: "blob" };
+		const writer = {} as JsonMemberWriter;
+		const openRaw = vi.fn(() => writer);
+		const end = processes.add(entry(process, { openRaw }));
+		const earlier = from(process);
+		processes.admit(save as unknown as HostFetchParams, earlier);
+		expect(processes.openRaw(earlier)).toBe(writer);
+		expect(openRaw).toHaveBeenCalledExactlyOnceWith(earlier);
+		expect(processes.serves(earlier)).toBe(true);
+		expect(() => processes.openRaw(from(process))).toThrow(refusal("DENIED"));
+
+		end();
+		processes.add(entry(process, { openRaw }));
+		end();
+		expect(processes.bindingFor(earlier)).toBeDefined();
+		expect(processes.serves(earlier)).toBe(false);
+		expect(() => processes.openRaw(earlier)).toThrow(refusal("DENIED"));
+		expect(openRaw).toHaveBeenCalledOnce();
 	});
 
 	it.each([
@@ -160,8 +229,8 @@ describe("the processes that channels start for their accounts", { concurrent: f
 		const process = (await world.service.start(gmail.id)).instance(ulid());
 		processes.add(entry(process));
 		account.change(to);
-		expect(processes.bindingFor(from(process))).toBeUndefined();
 		expect(processes.processFor(from(process))).toBeUndefined();
+		expect(processes.bindingFor(from(process))).toBeUndefined();
 	});
 
 	it("lose it when the plugin is approved anew, switched off or misused, and when they end", async () => {
