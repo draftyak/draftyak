@@ -21,6 +21,9 @@ mod policy;
 pub use policy::Policy;
 use policy::Restarts;
 
+/// The hub's own word for a recovery code that doesn't open what it already holds.
+pub const RECOVERY_CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
+
 /// The hub's key material could not be read. The hub stays off until the app asks again.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StartMaterialUnavailable;
@@ -61,6 +64,8 @@ pub enum HubStatus {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HubFailure {
     StartMaterial,
+    /// The hub refused the recovery code of its start. The next start would carry it again.
+    RecoveryCode,
     TooManyRestarts {
         code: Option<String>,
     },
@@ -231,6 +236,9 @@ where
                 RunEnd::GiveUp(failure) => return self.failed(failure),
                 RunEnd::Failed { ready_for, code } => (ready_for, code),
             };
+            if code.as_deref() == Some(RECOVERY_CODE_REFUSED) {
+                return self.failed(HubFailure::RecoveryCode);
+            }
             let now = Instant::now();
             // Asking the user for the keys or opening a large store can take longer than the window
             // in which restarts count, so the time until the hub was ready stays out of it.
@@ -256,9 +264,9 @@ where
     fn failed(&mut self, failure: HubFailure) -> StopOutcome {
         let outcome = match failure {
             HubFailure::Cleanup => StopOutcome::Unconfirmed,
-            HubFailure::StartMaterial | HubFailure::TooManyRestarts { .. } => {
-                StopOutcome::NotRunning
-            }
+            HubFailure::StartMaterial
+            | HubFailure::RecoveryCode
+            | HubFailure::TooManyRestarts { .. } => StopOutcome::NotRunning,
         };
         (self.on_change)(HubStatus::Failed(failure));
         outcome

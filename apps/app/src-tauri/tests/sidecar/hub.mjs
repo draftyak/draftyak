@@ -35,8 +35,11 @@ function send(text, length = Buffer.byteLength(text)) {
 	return new Promise((resolve) => process.stdout.write(frame, resolve));
 }
 
-function fail(code) {
-	return new Promise(() => process.stderr.write(`hub: ${code}\n`, () => process.exit(1)));
+const say = (code) => new Promise((resolve) => process.stderr.write(`hub: ${code}\n`, resolve));
+
+async function fail(code) {
+	await say(code);
+	process.exit(1);
 }
 
 function der(tag, ...parts) {
@@ -119,6 +122,7 @@ const opening = '{"opening":true}';
 if (run !== "never-opens" && run !== "no-opening") await send(opening);
 if (run === "opening-twice") await send(opening);
 if (run === "refuse-key") await fail("DYTEST_KEY_REFUSED");
+if (run === "refuse-code") await fail("RECOVERY_CODE_REFUSED");
 if (run === "opens-slowly" || extras.includes("slow")) block(plan.opensFor);
 if (run === "opens-forever") block();
 if (run === "partial-frame") {
@@ -135,6 +139,7 @@ if (run !== "never-opens") {
 	const own = () => (run === "deaf" ? unusedPort() : listen(tlsIdentity));
 	const l2Port = plan.peer?.port ?? (await own());
 	const ready = JSON.stringify({ ready: true, l2Port, hubId, hid });
+	if (extras.includes("remark")) await say("RECOVERY_CODE_IGNORED");
 	note({ event: "ready", hid });
 	await send(ready);
 	if (extras.includes("awake")) await send('{"keepAwake":1800000000000}');

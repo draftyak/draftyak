@@ -24,7 +24,7 @@ pub mod hub_host;
 #[cfg(any(feature = "desktop", test))]
 pub mod instance;
 pub mod link_registration;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod master_key;
 #[cfg(any(feature = "desktop", test))]
 pub mod native_profile;
@@ -75,6 +75,7 @@ pub fn run() -> Result<(), &'static str> {
         Ok(held)
     })?;
     if let Some(app) = app {
+        let mut restart = startup::Restart::default();
         app.run(move |app, event| {
             startup::when_ready(app, &event, || {
                 hub_host::desktop::begin(app, &choice, site.clone())?;
@@ -84,6 +85,7 @@ pub fn run() -> Result<(), &'static str> {
             shutdown::native::on_event(app, &event);
             instance::desktop::on_event(app, &event);
             native_profile::desktop::on_event(app, &event);
+            restart.on_event(app, &event, |env| tauri::process::restart(env));
         });
     }
     Ok(())

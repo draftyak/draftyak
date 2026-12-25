@@ -493,8 +493,12 @@ fn every_failure_has_a_fixed_code() {
         assert_eq!(ended(Some(code)), HUB_ENDED_TOO_OFTEN);
     }
     assert_eq!(ended(None), HUB_ENDED_TOO_OFTEN);
-    let left = host.0.failure_code(HubFailure::Cleanup);
-    assert_eq!(left, HUB_STOP_UNCONFIRMED);
+    for (failure, code) in [
+        (HubFailure::Cleanup, HUB_STOP_UNCONFIRMED),
+        (HubFailure::RecoveryCode, "RECOVERY_CODE_REFUSED"),
+    ] {
+        assert_eq!(host.0.failure_code(failure), code);
+    }
     assert_eq!(scene.count("started"), 0);
 }
 

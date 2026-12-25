@@ -1,8 +1,9 @@
 use std::error::Error;
 
-use tauri::{App, AppHandle, Builder, Context, RunEvent, Runtime};
+use tauri::{App, AppHandle, Builder, Context, Env, Manager, RESTART_EXIT_CODE, RunEvent, Runtime};
 
 use crate::{
+    instance,
     profile::{ProfileChoice, context::validate_app},
     shell,
 };
@@ -42,6 +43,38 @@ pub(crate) fn when_ready<R: Runtime, T>(
     if matches!(event, RunEvent::Ready) && begin().is_err() {
         eprintln!("{FAILED}");
         app.exit(1);
+    }
+}
+
+/// Starts the app again after an end that Tauri's `request_restart` asked for. Tauri itself would do
+/// that a moment later, but with the arguments of this start: an app that began in the tray would
+/// come back without a window, although its owner has just pressed a button.
+#[derive(Default)]
+pub(crate) struct Restart {
+    asked: bool,
+}
+
+impl Restart {
+    /// Comes after everything else that ends with the app, because the next one needs the profile.
+    pub(crate) fn on_event<R: Runtime>(
+        &mut self,
+        app: &AppHandle<R>,
+        event: &RunEvent,
+        start: impl FnOnce(&Env),
+    ) {
+        match event {
+            RunEvent::ExitRequested {
+                code: Some(RESTART_EXIT_CODE),
+                ..
+            } => self.asked = true,
+            RunEvent::Exit if self.asked => {
+                let mut env = app.env();
+                env.args_os = instance::again(env.args_os);
+                app.cleanup_before_exit();
+                start(&env);
+            }
+            _ => {}
+        }
     }
 }
 
