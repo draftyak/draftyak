@@ -175,9 +175,9 @@ fn a_key_is_never_used_twice() {
 fn an_answer_and_a_chain_have_the_limits_of_the_typescript_contract() {
     assert_eq!(hub_key::HUB_KEY_ROTATIONS_PER_ANSWER, 4);
     assert_eq!(hub_key::HUB_KEY_ROTATIONS_MAX, 4_096);
-    let route = api::DEVICE_API_ROUTES.last().unwrap();
-    assert_eq!(
-        (route.id, route.response_bytes),
-        ("hub-key-rotations", 4_096)
-    );
+    let route = api::DEVICE_API_ROUTES
+        .iter()
+        .find(|route| route.id == "hub-key-rotations")
+        .unwrap();
+    assert_eq!(route.response_bytes, 4_096);
 }

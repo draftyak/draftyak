@@ -469,6 +469,7 @@ serve the route yet.
 | export-part | `POST /device/v1/export/parts` | confirmed admin, and the device that signed the operation | ExportPartRequest / 1 KiB | ExportPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | hub-key-rotations | `POST /device/v1/hub-key/rotations` | confirmed read | HubKeyRotationsRequest / 1 KiB | HubKeyRotations / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| plugin-disable | `POST /device/v1/plugins/disable` | confirmed admin | PluginDisableRequest / 1 KiB | PluginDisabled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -719,6 +720,49 @@ theft, every such device is paired again.
 No event announces a change. The closed connections already make every connected
 device look, a device that was away has to follow the same way, and an event could
 get lost and would prove nothing.
+
+**Switching a plugin off.** One request switches off one plugin: a mail or chat
+channel or an AI provider. It takes no PIN, because it only takes something away,
+and it is no admin kind, so it has no operation, review or challenge. Switching
+the plugin on again stays a signed `plugin.install` with intent re-enable.
+
+PluginDisableRequest is `{registryId,versionId,registryGeneration}`: the selection
+that the person saw in the plugin list, in the forms of the plugin subjects above.
+The two ids are different ULIDs, and the generation is 1 through
+MAX_SAFE_INTEGER-1. PluginDisabled is `{registryId,versionId,registryGeneration}`:
+the same two ids and the generation after the change, which is the asked one
+plus 1. A device believes an answer only if `checkPluginDisabled(answer,request)`
+holds; any other is about another plugin, version or generation.
+
+A `registryId` for which the hub has no selection is `NOT_FOUND`. Otherwise the
+current selection decides:
+
+- It is the asked one and isn't off: the hub switches the plugin off, at the next
+  generation.
+- It has the asked version, is off and has exactly the next generation: the plugin
+  was switched off since, and nothing else has changed. The hub gives the same
+  answer again and changes nothing, so a device whose answer was lost asks again.
+- Anything else is `STALE`, and nothing changes: another version or generation, a
+  plugin that was off already when the person saw it, and one that the hub has
+  quarantined, whatever generation the request names. A quarantined plugin never
+  becomes one that is merely off.
+
+When a plugin goes off, its processes end at once. Its accounts neither fetch nor
+send, and an AI provider writes no drafts. Every message of these accounts that
+waits for its approval, its time or a retry ends and needs a new approval:
+`NEEDS_REAPPROVAL` with `plugin_quarantined`, the only reason there is for a
+plugin. One that is being sent isn't touched. Stored mail, sign-ins and settings
+stay. If the hub can't end one of the messages at once, its answer still holds:
+nothing is sent for a plugin that is off, and the hub tries again before the
+plugin can be switched on. The other devices hear of the change through the
+`plugins.changed` event with the `registryId`, as of any other change of a
+selection.
+
+Before the app sends the request it shows the plugin's name, which accounts stop
+fetching and sending, that waiting messages need a new approval, that stored mail
+and sign-ins stay, and that switching the plugin on again needs the PIN. It asks
+once and has no default button. Neither form has a member for a name, a path or an
+address.
 
 ## Events and failures
 

@@ -39,6 +39,7 @@ import {
 } from "./export.ts";
 import { AdminKeyRotateSubject, HubKeyRotations, HubKeyRotationsRequest } from "./hub-key.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
+import { PluginDisabled, PluginDisableRequest } from "./plugins.ts";
 import {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -389,6 +390,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		4096,
 		"HubKeyRotations",
 	),
+	entry(
+		"plugin-disable",
+		"POST",
+		"/device/v1/plugins/disable",
+		"admin",
+		"confirmed",
+		"PluginDisableRequest",
+		1024,
+		1024,
+		"PluginDisabled",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -475,6 +487,14 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"FORBIDDEN",
 		"NOT_FOUND",
 		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"plugin-disable": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
 		"UNAVAILABLE",
 	]),
 });
@@ -574,6 +594,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	ExportCancelled,
 	HubKeyRotationsRequest,
 	HubKeyRotations,
+	PluginDisableRequest,
+	PluginDisabled,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

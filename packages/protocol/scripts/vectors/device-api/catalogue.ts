@@ -222,6 +222,16 @@ export const routes: readonly RouteVector[] = [
 		4096,
 		"HubKeyRotations",
 	),
+	route(
+		"plugin-disable",
+		"POST",
+		"plugins/disable",
+		"admin",
+		"PluginDisableRequest",
+		1024,
+		1024,
+		"PluginDisabled",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -271,6 +281,14 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 	"export-part": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "STALE", "UNAVAILABLE"],
 	"export-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 	"hub-key-rotations": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
+	"plugin-disable": [
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	],
 };
 export const adminKinds = [
 	"plugin.install",
