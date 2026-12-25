@@ -7,6 +7,8 @@ import { parseStatement, requiredAckCodes } from "@draftyak/protocol/statements"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
 import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
+import type { CredentialValue } from "../../src/credentials/vault.ts";
+import type { ChannelServiceParts } from "../../src/lifecycle/channel-services.ts";
 import type { SendPath } from "../../src/lifecycle/send-path.ts";
 import type { HubLifecycle } from "../../src/lifecycle/state.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
@@ -23,7 +25,7 @@ const derive = vi.spyOn(MasterKey.prototype, "derive");
 const [
 	{ openNativeDeviceApi },
 	{ createNativeApiRouter },
-	{ CredentialVault },
+	{ CredentialRefreshError, CredentialVault },
 	{ ChallengeService },
 	{ systemClock },
 	{ createHubLifecycle },
@@ -283,6 +285,45 @@ describe("an approved reply", () => {
 		expect(channel.reads).toHaveLength(1);
 		expect(channel.requests).toEqual([]);
 		expect(state()).toEqual({ state: "NEEDS_REAPPROVAL", reason: "new_reply" });
+	});
+
+	it("needs a new approval once a background service has lost its account's sign-in", async () => {
+		const item = await approvedReply(NOW);
+		const { context, lifecycle } = await open();
+		let parts: ChannelServiceParts | undefined;
+		context.startServices({
+			lifecycle,
+			channels: {
+				email(given) {
+					parts = given;
+					return { wake() {}, stop() {} };
+				},
+			},
+		});
+		const { store, vault } = parts ?? expect.unreachable();
+		const owner = {
+			ownerKind: "account",
+			ownerId: item.binding.accountId,
+			kind: "gmail-oauth",
+		} as const;
+		const { reference } = store.write((tx) => vault.describeBindingInTransaction(tx, owner));
+		const signIn = (expiresAt: number): void => {
+			const token = { ...credential("email"), expiresAt } as CredentialValue;
+			store.write((tx) => vault.replaceInTransaction(tx, reference, owner, token));
+		};
+		signIn(Date.now());
+		const refresh = async (): Promise<never> => {
+			throw new CredentialRefreshError("invalid_grant");
+		};
+		const read = { requestClass: "read", refresh } as const;
+		await expect(vault.withCredential(reference, owner, read, () => {})).rejects.toThrow();
+		signIn(4_000_000_000_000);
+		await stop();
+
+		const { channel, state, pass } = await startSending(item, POLICY);
+		expect(state()).toEqual({ state: "NEEDS_REAPPROVAL", reason: "credential_lost" });
+		await pass(MINUTE);
+		expect(channel.requests).toEqual([]);
 	});
 });
 

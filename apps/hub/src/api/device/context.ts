@@ -14,6 +14,11 @@ import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority, DevicePairingRefusal } from "../../identity/devices-pairing.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
+	type ChannelServices,
+	type ChannelServicesOptions,
+	createChannelServices,
+} from "../../lifecycle/channel-services.ts";
+import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
 } from "../../lifecycle/native-runtime-state.ts";
@@ -89,6 +94,8 @@ export interface NativeDeviceApiContext extends NativeDeviceContext {
 	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
 	 */
 	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
+	/** Starts what the channels do in the background, under the same conditions. */
+	startServices(options: Omit<ChannelServicesOptions, "session" | "masterKey">): ChannelServices;
 }
 
 export type NativeDeviceContextErrorCode =
@@ -119,6 +126,7 @@ interface Owner {
 	runtime?: NativeRuntimeState;
 	events?: NativeEventWebSocket;
 	sending?: SendPath;
+	services?: ChannelServices;
 	facts?: NativeProposalProviderSet;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
@@ -168,7 +176,7 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.eventsClosed = true;
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
-		await owner.sending?.close();
+		await Promise.all([owner.services?.close(), owner.sending?.close()]);
 		owner.facts?.close();
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
@@ -313,13 +321,13 @@ async function bootstrap(
 
 /**
  * Keeps a request's work until it has settled, so that a close waits for it. Its writes have
- * committed by then, and the send loop ticks at once if they changed an item or an account.
+ * committed by then, and the send loop and the channels' services look at once at what changed.
  */
 function track<T>(owner: Owner, pending: Promise<T>): Promise<T> {
-	const changed = owner.sending?.watch();
+	const watches = [owner.sending?.watch(), owner.services?.watch()];
 	const settled = (): void => {
 		owner.pending.delete(pending);
-		changed?.();
+		for (const changed of watches) changed?.();
 	};
 	owner.pending.add(pending);
 	void pending.then(settled, settled);
@@ -346,6 +354,7 @@ function dispatch(
 		if (request.route === "sync-pause") {
 			session.store.read((db) => authorizer.requirePeerRoute(db, peer, "sync-pause"));
 			const state = (owner.runtime ?? unavailable()).pauseSync(peer, request.body.paused);
+			if (!state.syncPaused) owner.services?.wake();
 			admitted(owner);
 			return Object.freeze({ paused: state.syncPaused });
 		}
@@ -511,6 +520,18 @@ async function openContext(
 					owner.facts = facts;
 					owner.runtime?.adoptScheduler(owner.sending);
 					return owner.sending;
+				},
+				startServices(
+					options: Parameters<NativeDeviceApiContext["startServices"]>[0],
+				): ChannelServices {
+					const { session } = admitted(owner);
+					if (owner.services) return unavailable();
+					owner.services = createChannelServices({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+					});
+					return owner.services;
 				},
 			}),
 		});
