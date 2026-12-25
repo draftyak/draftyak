@@ -8,6 +8,7 @@ pub mod life;
 pub mod operation;
 pub mod panel;
 pub mod render;
+pub mod secret;
 pub mod send;
 pub mod snapshot;
 pub mod time;

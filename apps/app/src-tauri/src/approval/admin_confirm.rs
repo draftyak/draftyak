@@ -16,7 +16,10 @@ use draftyak_transport::{
 use serde_json::json;
 use zeroize::Zeroizing;
 
-use super::operation::{Asked, Kind, Operation, Refusal};
+use super::{
+    operation::{Asked, Kind, Operation, Refusal},
+    secret,
+};
 use crate::{
     transport_adapter::{HubClient, HubError},
     trust::TrustError,
@@ -247,25 +250,12 @@ async fn challenge(hub: &dyn Approver, shown: &Operation) -> Result<PreparedStat
     Ok(statement)
 }
 
-/// Built in one piece of memory that is erased, because it holds the PIN.
 fn envelope(signed: &SignedStatement, pin: &str) -> Zeroizing<Vec<u8>> {
-    let signature = base64url_encode(signed.signature());
-    let statement = base64url_encode(signed.bytes());
-    let parts = [
-        r#"{"pin":""#,
-        pin,
-        r#"","signature":""#,
-        &signature,
-        r#"","statement":""#,
-        &statement,
-        r#""}"#,
-    ];
-    let length = parts.iter().map(|part| part.len()).sum();
-    let mut body = Zeroizing::new(Vec::with_capacity(length));
-    for part in parts {
-        body.extend_from_slice(part.as_bytes());
-    }
-    body
+    secret::object(&[
+        ("pin", pin),
+        ("signature", &base64url_encode(signed.signature())),
+        ("statement", &base64url_encode(signed.bytes())),
+    ])
 }
 
 fn accepts(answer: &[u8], kind: Kind, id: &str) -> bool {
