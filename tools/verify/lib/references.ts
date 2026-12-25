@@ -4591,7 +4591,7 @@ export const REVIEWED: readonly Reviewed[] = [
 		file: "tools/verify/lib/proof.ts",
 		call: "env",
 		tokens:
-			'{ root , env : process . env , print : ( line ) = > console . log ( line ) , async tracked ( env = process . env ) { const result = await capture ( { command : "git" , args : [ "ls-files" , "-z" ] } , { cwd : root , env : outside ( gitChildEnv ( env ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `git ls-files exited ${result.code}` ) ; return result . stdout . split ( "\\0" ) . filter ( Boolean ) ; } , turbo ( args , env ) { return run ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; } , async turboDry ( args , env ) { const result = await capture ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `turbo ${args.join(" ")} exited ${result.code}` ) ; return result . stdout ; } , async biome ( args , env = process . env ) { const result = await capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , ) ; return { code : result . code , output : `${result.stdout}${result.stderr}` } ; } , marksDir : ( ) = > mkdtempSync ( path . join ( tmpdir ( ) , "draftyak-marks-" ) ) , }',
+			'{ root , env : process . env , print : ( line ) = > console . log ( line ) , async tracked ( env = process . env ) { const result = await capture ( { command : "git" , args : [ "ls-files" , "-z" ] } , { cwd : root , env : outside ( gitChildEnv ( env ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `git ls-files exited ${result.code}` ) ; return result . stdout . split ( "\\0" ) . filter ( Boolean ) ; } , turbo ( args , env ) { return run ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; } , async turboDry ( args , env ) { const result = await capture ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `turbo ${args.join(" ")} exited ${result.code}` ) ; return result . stdout ; } , async biome ( args , env = process . env ) { const result = await capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , ) ; return { code : result . code , output : `${result.stdout}${result.stderr}` } ; } , cargo : ( args , env ) = > capture ( { command : "cargo" , args } , { cwd : path . join ( root , "crates" ) , env : outside ( windowsChildEnv ( env ) ) } , ) , marksDir : ( ) = > mkdtempSync ( path . join ( tmpdir ( ) , "draftyak-marks-" ) ) , }',
 	},
 	{
 		file: "tools/verify/reserved-proof.ts",
@@ -6341,6 +6341,12 @@ export const REVIEWED: readonly Reviewed[] = [
 			'capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , )',
 	},
 	{
+		file: "tools/verify/lib/proof.ts",
+		call: "capture",
+		tokens:
+			'capture ( { command : "cargo" , args } , { cwd : path . join ( root , "crates" ) , env : outside ( windowsChildEnv ( env ) ) } , )',
+	},
+	{
 		file: "tools/verify/lib/spawn.test.ts",
 		call: "run",
 		tokens: "run ( { command : shim , args : [ ] } )",
@@ -7251,6 +7257,7 @@ export const RUNNERS: ReadonlyMap<string, ReadonlyMap<string, string | RunnerRow
 		rows(
 			["defaults", fixed("git")],
 			["defaults.biome", fixed("biome")],
+			["defaults.cargo", fixed("cargo")],
 			["defaults.tracked", fixed("git")],
 			["defaults.turbo", fixed("turbo")],
 			["defaults.turboDry", fixed("turbo")],

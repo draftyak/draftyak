@@ -6921,6 +6921,9 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 			).length === 2 &&
 			text.split(
 				'capture(\n\t\t\t{ command: resolveBiome(root), args },\n\t\t\t{ cwd: root, env: outside(windowsChildEnv({ ...env, NO_COLOR: "1" })) },\n\t\t)',
+			).length === 2 &&
+			text.split(
+				'capture(\n\t\t\t{ command: "cargo", args },\n\t\t\t{ cwd: path.join(root, "crates"), env: outside(windowsChildEnv(env)) },\n\t\t)',
 			).length === 2,
 		"tools/verify/lib/spawn.test.ts": (text: string) =>
 			text.split("run({ command: shim, args: [] })").length === 2 &&
@@ -8091,6 +8094,7 @@ function handedReasons(
 				"{ cwd: root, env: outside(gitChildEnv(env)) },",
 				"\tasync biome(args, env = process.env) {",
 				'{ cwd: root, env: outside(windowsChildEnv({ ...env, NO_COLOR: "1" })) },',
+				'{ cwd: path.join(root, "crates"), env: outside(windowsChildEnv(env)) },',
 			) &&
 			times(
 				text,
