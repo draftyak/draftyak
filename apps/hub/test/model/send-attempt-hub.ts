@@ -25,7 +25,10 @@ export type Step =
 	| "issued"
 	/** The ticket is used up. */
 	| "redeemed"
-	/** The attempt is stored as under way, and the connection is open. Nothing is written yet. */
+	/**
+	 * The attempt is stored as under way, and the connection is open on the hub's side. Nothing is
+	 * written yet, which the hub process checks itself because the provider can't.
+	 */
 	| "sending"
 	/** The provider has the whole request and says nothing. */
 	| "requested"
