@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { types } from "node:util";
 import { type Fake, type ResolvedFakeTransport, resolveFakeTransport } from "@draftyak/fakes";
 import { HOST_MAX_FRAME_BYTES, HostNotification } from "@draftyak/protocol/host-channel";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import { type ListenerRef, listenerRefEquals } from "@draftyak/protocol/listener-v1";
 import { HostError } from "@draftyak/sdk/host";
 import { MockHubError } from "./types.ts";
 
@@ -158,30 +160,51 @@ interface Socket {
 	terminationFailed: boolean;
 	unknownBackend: boolean;
 	removeLifetime: () => void;
-	lifetimeOwner: AbortSignal;
+	/** The listener that owns the socket; without one it belongs to an ordinary call. */
+	listener: ListenerRef | undefined;
+	/** Its messages run where it was opened, whoever's turn publishes them. */
+	readonly run: ReturnType<typeof AsyncLocalStorage.snapshot>;
 	backend?: CapturedConnection;
 }
 interface Event {
 	readonly socket: Socket;
-	readonly notification: HostNotification;
+	readonly data: string;
 	readonly bytes: number;
 }
+/** Every operation names the socket's owner; a socket of another owner is refused. */
 export interface MockSocketManager {
 	open(
 		url: string,
 		signal: AbortSignal,
 		lifetime?: AbortSignal,
+		listener?: ListenerRef,
 	): Promise<{ readonly socketId: string }>;
-	ack(socketId: string, envelopeId: string, signal: AbortSignal): Promise<null>;
-	closeSocket(socketId: string): Promise<null>;
-	retarget(
-		socketIds: readonly string[],
-		from: AbortSignal,
-		to: AbortSignal,
-	): readonly string[] | undefined;
+	ack(
+		socketId: string,
+		envelopeId: string,
+		signal: AbortSignal,
+		listener?: ListenerRef,
+	): Promise<null>;
+	closeSocket(socketId: string, listener?: ListenerRef): Promise<null>;
+	/** The open sockets a listener owns, oldest first. */
+	held(listener: ListenerRef): readonly string[];
+	/** Moves all of the listed sockets to another listener, or none of them. */
+	transfer(socketIds: readonly string[], from: ListenerRef, to: ListenerRef): boolean;
+	/** Closes every socket a listener owns, opening ones too, and waits for their end. */
+	release(listener: ListenerRef): Promise<void>;
 	abort(): void;
 	settled(): Promise<void>;
 }
+const owns = (listener: ListenerRef | undefined, socket: Socket): boolean =>
+	socket.listener && listener
+		? listenerRefEquals(socket.listener, listener)
+		: socket.listener === listener;
+const message = (socket: Socket, data: string): HostNotification => ({
+	jsonrpc: "2.0",
+	...(socket.listener ? { listener: socket.listener } : {}),
+	method: "host/ws.message",
+	params: { socketId: socket.id, data },
+});
 
 /** Capture original companions before another constructor option can change the array. */
 export function copyMockSocketUpstreams(raw: unknown): readonly MockSocketUpstream[] {
@@ -299,7 +322,9 @@ export function createMockSocketManager(
 			const event = events[0];
 			if (!event) return;
 			try {
-				if (!closed && !event.socket.retiring) publish(event.notification);
+				// Labelled only now: a renewal can have moved the socket since the message arrived.
+				const { socket } = event;
+				if (!closed && !socket.retiring) socket.run(publish, message(socket, event.data));
 			} catch {
 				retire(event.socket);
 			}
@@ -318,11 +343,7 @@ export function createMockSocketManager(
 			retire(socket);
 			return;
 		}
-		const notification: HostNotification = {
-			jsonrpc: "2.0",
-			method: "host/ws.message",
-			params: { socketId: socket.id, data: value },
-		};
+		const notification = message(socket, value);
 		if (!HostNotification.safeParse(notification).success) {
 			retire(socket);
 			return;
@@ -337,38 +358,38 @@ export function createMockSocketManager(
 			return;
 		}
 		queuedBytes += bytes;
-		events.push({ socket, notification, bytes });
+		events.push({ socket, data: value, bytes });
 		schedule();
 	}
-	function owned(id: string): Socket {
+	function owned(id: string, listener: ListenerRef | undefined): Socket {
 		const socket = sockets.get(id);
-		if (closed || !socket?.opened || socket.retiring) throw new HostError("DENIED");
+		if (closed || !socket?.opened || socket.retiring || !owns(listener, socket))
+			throw new HostError("DENIED");
 		return socket;
 	}
 	return {
-		retarget(socketIds, from, to) {
-			if (closed || unqualified || from.aborted || to.aborted) return undefined;
-			const selected: Socket[] = [];
+		held(listener) {
+			return [...sockets.values()]
+				.filter((socket) => socket.opened && !socket.retiring && owns(listener, socket))
+				.map((socket) => socket.id);
+		},
+		transfer(socketIds, from, to) {
+			if (closed || unqualified) return false;
+			const moving: Socket[] = [];
 			for (const socketId of socketIds) {
 				const socket = sockets.get(socketId);
-				// Settled or already retiring resources cannot be renewed.
-				if (!socket || socket.retiring) continue;
-				if (!socket.opened || socket.lifetimeOwner !== from) return undefined;
-				selected.push(socket);
+				if (!socket?.opened || socket.retiring || !owns(from, socket)) return false;
+				moving.push(socket);
 			}
-			if (!selected.length) return undefined;
-			const lifetime = nativeSignalAny([to]);
-			if (lifetime.aborted) return undefined;
-			for (const socket of selected) {
-				const abort = (): void => retire(socket);
-				lifetime.addEventListener("abort", abort, { once: true });
-				socket.removeLifetime();
-				socket.removeLifetime = () => lifetime.removeEventListener("abort", abort);
-				socket.lifetimeOwner = to;
-			}
-			return Object.freeze(selected.map((socket) => socket.id));
+			for (const socket of moving) socket.listener = to;
+			return true;
 		},
-		async open(url, signal, lifetimeInput) {
+		async release(listener) {
+			const ending = [...sockets.values()].filter((socket) => owns(listener, socket));
+			for (const socket of ending) retire(socket);
+			await Promise.allSettled(ending.map((socket) => socket.done.promise));
+		},
+		async open(url, signal, lifetimeInput, listener) {
 			let lifetime: AbortSignal | undefined;
 			try {
 				lifetime = lifetimeInput === undefined ? undefined : nativeSignalAny([lifetimeInput]);
@@ -397,7 +418,8 @@ export function createMockSocketManager(
 				terminationFailed: false,
 				unknownBackend: false,
 				removeLifetime: () => {},
-				lifetimeOwner: lifetimeInput ?? signal,
+				listener,
+				run: AsyncLocalStorage.snapshot(),
 			};
 			void socket.done.promise.catch(() => {});
 			sockets.set(socket.id, socket);
@@ -455,12 +477,15 @@ export function createMockSocketManager(
 				throw new HostError("DENIED");
 			return { socketId: socket.id };
 		},
-		async ack(socketId, envelopeId, signal) {
-			const socket = owned(socketId),
+		async ack(socketId, envelopeId, signal, listener) {
+			const socket = owned(socketId, listener),
 				backend = socket.backend;
 			if (!backend || signal.aborted) throw new HostError("DENIED");
 			if (activeAcks >= MOCK_SOCKET_LIMIT) throw new HostError("TOO_LARGE");
-			const abort = (): void => retire(socket);
+			// One that a renewal has taken over meanwhile stays open for its new owner.
+			const abort = (): void => {
+				if (owns(listener, socket)) retire(socket);
+			};
 			signal.addEventListener("abort", abort, { once: true });
 			activeAcks++;
 			const pending = invokeVoid(backend.ack, [envelopeId]);
@@ -468,7 +493,7 @@ export function createMockSocketManager(
 			try {
 				await pending;
 			} catch {
-				retire(socket);
+				abort();
 				throw new HostError("DENIED");
 			} finally {
 				activeAcks--;
@@ -479,9 +504,9 @@ export function createMockSocketManager(
 			if (closed || signal.aborted || socket.retiring) throw new HostError("DENIED");
 			return null;
 		},
-		async closeSocket(socketId) {
+		async closeSocket(socketId, listener) {
 			const socket = sockets.get(socketId);
-			if (closed || !socket) throw new HostError("DENIED");
+			if (closed || !socket || !owns(listener, socket)) throw new HostError("DENIED");
 			retire(socket);
 			try {
 				await socket.done.promise;

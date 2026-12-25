@@ -13,14 +13,27 @@ import {
 	selectedSlackReplyCountsMatch,
 	selectedSlackWorkEqual,
 } from "@draftyak/protocol/channel-v1";
+import type { ListenerListenRequest } from "@draftyak/protocol/listener-v1";
 import { SEND_TICKET_META, SendTicket } from "@draftyak/protocol/send-ticket";
 import type { PluginContext } from "./context.ts";
-import { capture, checkedTool, dataCopy, entry, type Handler, manifest } from "./definitions.ts";
+import {
+	capture,
+	checkedTool,
+	dataCopy,
+	entry,
+	fields,
+	type Handler,
+	manifest,
+} from "./definitions.ts";
 import { PluginError } from "./errors.ts";
+import type { ListenerScope } from "./listener.ts";
 import type { PluginEntry } from "./serve.ts";
 
 export interface ChannelSendContext extends PluginContext {
 	readonly sendTicket: SendTicket;
+}
+export interface ChannelListenContext extends PluginContext {
+	readonly listener: ListenerScope;
 }
 export interface ChannelPluginDefinition {
 	readonly manifest: unknown;
@@ -40,7 +53,11 @@ export interface ChannelPluginDefinition {
 	readonly mutate?: Handler<ChannelV1Tools["channel_mutate"]>;
 	readonly send: Handler<ChannelV1Tools["channel_send"], ChannelSendContext>;
 	readonly reconcileSend: Handler<ChannelV1Tools["channel_send_reconcile"]>;
-	readonly listen?: Handler<ChannelV1Tools["channel_listen"]>;
+	/** Grants at most the lease asked for. What outlives the call belongs to `context.listener`. */
+	readonly listen?: (
+		args: { readonly leaseMs: number },
+		context: ChannelListenContext,
+	) => { readonly leaseMs: number } | Promise<{ readonly leaseMs: number }>;
 }
 const names = {
 	describe: "channel_describe",
@@ -114,6 +131,24 @@ export function defineChannelPlugin(options: ChannelPluginDefinition): PluginEnt
 				const result = SyncPage.safeParse(value);
 				if (!result.success) throw new PluginError("TRANSIENT");
 				return result.data;
+			}
+			if (name === "channel_listen") {
+				if (!context.listener) throw new PluginError("UNSUPPORTED");
+				const { leaseMs, listener, adoptSockets } = args as ListenerListenRequest;
+				const granted = fields(
+					dataCopy(
+						await Reflect.apply(handler as (...args: never[]) => unknown, undefined, [
+							{ leaseMs },
+							context,
+						]),
+					),
+				);
+				if (Object.keys(granted).join() !== "leaseMs") throw new PluginError("TRANSIENT");
+				return {
+					leaseMs: granted.leaseMs?.value,
+					listener,
+					...(adoptSockets ? { adoptSockets } : {}),
+				};
 			}
 			let invocationContext: PluginContext | ChannelSendContext = context;
 			if (name === "channel_send") {

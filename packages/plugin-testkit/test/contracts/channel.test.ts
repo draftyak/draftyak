@@ -436,6 +436,14 @@ it("checks observed mutation state and refuses operations omitted from describe"
 	});
 });
 
+it("passes a plugin that grants its lease to the listener the hub issued", async () => {
+	const plugin = contractChannel({
+		description: { channel: "chat", mutations: [], attachments: false, listen: true },
+		listen: async (args) => args,
+	});
+	expect(await checkChannelListen(options(plugin))).toEqual({ status: "pass" });
+});
+
 it("checks listen declaration and rejects a lease beyond ten minutes", async () => {
 	const plugin = contractChannel({
 		description: { channel: "chat", mutations: [], attachments: false, listen: true },

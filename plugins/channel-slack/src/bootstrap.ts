@@ -121,7 +121,7 @@ export function bootstrapSlackPlugin(options: SlackBootstrapOptions = {}): Slack
 		return closing;
 	}
 	try {
-		lease = createSlackSocketLease(host, input.identity, lifetime.signal);
+		lease = createSlackSocketLease(host, lifetime.signal);
 		const entry = createSlackPlugin({
 			scope: input.scope,
 			...(input.account === undefined ? {} : { account: input.account }),

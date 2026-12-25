@@ -51,6 +51,7 @@
     "./index": "./src/index.ts",
     "./jcs": "./src/jcs.ts",
     "./json-template": "./src/json-template.ts",
+    "./listener-v1": "./src/listener-v1.ts",
     "./manifest": "./src/manifest.ts",
     "./manifest/ai-http": "./src/manifest/ai-http.ts",
     "./manifest/auth": "./src/manifest/auth.ts",
@@ -292,6 +293,10 @@
       "./json-template": {
         "types": "./dist/json-template.d.mts",
         "default": "./dist/json-template.mjs"
+      },
+      "./listener-v1": {
+        "types": "./dist/listener-v1.d.mts",
+        "default": "./dist/listener-v1.mjs"
       },
       "./manifest": {
         "types": "./dist/manifest.d.mts",

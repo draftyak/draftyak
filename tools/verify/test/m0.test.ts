@@ -1,9 +1,13 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it, vi } from "vitest";
-import { loadSteps, type StepContext } from "../lib/registry.ts";
-import { type Captured, capture } from "../lib/spawn.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { RESERVED_TESTS, reservedTestsOn } from "../../../reserved-tests.ts";
+import { gitChildEnv } from "../lib/bootstrap.ts";
+import { context as realContext } from "../lib/context.ts";
+import { loadSteps, type Step, type StepContext } from "../lib/registry.ts";
+import { type Captured, capture, type Invocation, type RunOptions, run } from "../lib/spawn.ts";
 import {
 	bounded,
 	type Exec,
@@ -11,9 +15,22 @@ import {
 	label,
 	type NodeTarget,
 	nodeTargets,
+	pinnedImages,
 	prefetch,
+	spikesWithPrefetch,
+	workspacePackages,
 } from "../prefetch.ts";
-import { browsersDir, checkPrerequisites, profile } from "../profiles/m0.ts";
+import { browsersDir, checkPrerequisites, heavyFilters, profile } from "../profiles/m0.ts";
+import {
+	mutatedLibrary,
+	PLANTED,
+	plantedPath,
+	plantTools,
+	reachedIn,
+	scrub,
+	tempRepo,
+	word,
+} from "./temp-repo.ts";
 
 const here = path.resolve(import.meta.dirname, "..");
 const tmp = mkdtempSync(path.join(tmpdir(), "draftyak-m0-"));
@@ -71,9 +88,12 @@ async function quietly<T>(work: () => Promise<T>): Promise<{ result: T; output: 
 }
 
 const never = async (): Promise<number> => 1;
+// A step context as verify makes one: its env is gitChildEnv's, and the parent's opt-in is
+// reservedTests.
 const context = (root: string, env: NodeJS.ProcessEnv, exec: Exec): StepContext => ({
 	root,
-	env,
+	env: gitChildEnv(env),
+	reservedTests: reservedTestsOn(env),
 	profile: "m0",
 	node: never,
 	pnpm: never,
@@ -96,9 +116,12 @@ const versions: Record<string, string> = {
 };
 
 describe("verify:m0", () => {
-	it("checks prerequisites first, then the default steps, heavy tests after build, then adr", async () => {
+	it("checks prerequisites first, then the default steps, the reserved step, heavy tests, then adr", async () => {
 		const steps = profile.select(await loadSteps(path.join(here, "steps")));
-		const known = ["prerequisites", "lint", "typecheck", "test", "build", "test:heavy", "adr"];
+		const known = [
+			...["prerequisites", "lint", "typecheck", "test", "build"],
+			...["reserved", "test:heavy", "adr"],
+		];
 		expect(steps.map((step) => step.name).filter((name) => known.includes(name))).toEqual(known);
 		expect(steps[0]?.name).toBe("prerequisites");
 	});
@@ -146,8 +169,96 @@ describe("verify:m0", () => {
 		expect(await heavyStep?.run(ctx)).toEqual({ status: "passed" });
 		const filters = "--filter=./spikes/* --filter=./tools/*";
 		const args = `run test:heavy ${filters} --concurrency=1 --continue=dependencies-successful`;
-		const options = { env: { DRAFTYAK_STRICT_SKIPS: "1" } };
-		expect(turbo).toEqual([{ args: args.split(" "), options }]);
+		// Without DRAFTYAK_RESERVED_TESTS: verify's reserved step runs those suites.
+		const options = { env: { DRAFTYAK_STRICT_SKIPS: "1", [RESERVED_TESTS]: undefined } };
+		expect(turbo).toStrictEqual([{ args: args.split(" "), options }]);
+	});
+
+	// verify sets ctx.heavyFilters from the profile, for the heavy step and the reserved step.
+	it("filters the heavy tier to the folders that exist, through ctx.heavyFilters, without the flag", async () => {
+		expect(profile.heavyFilters).toBe(heavyFilters);
+		const both = fakeRoot({
+			"spikes/s01-sqlite3mc/package.json": "{}",
+			"tools/x/package.json": "{}",
+		});
+		expect(heavyFilters(both)).toEqual(["./spikes/*", "./tools/*"]);
+		expect(heavyFilters(fakeRoot({ "tools/x/package.json": "{}" }))).toEqual(["./tools/*"]);
+		expect(heavyFilters(fakeRoot())).toEqual([]);
+		const [prerequisites, heavyStep] = profile.select([]);
+		const runs: { args: readonly string[]; env?: NodeJS.ProcessEnv }[] = [];
+		const env = { PATH: fakeBin("bin-filters"), [RESERVED_TESTS]: "1" };
+		const ctx: StepContext = {
+			...context(both, env, readyExec().exec),
+			heavyFilters: ["./tools/*"],
+			turbo: async (args, options) => {
+				runs.push({ args, env: options?.env });
+				return 0;
+			},
+		};
+		const { result } = await quietly(async () => [
+			await prerequisites?.run(ctx),
+			await heavyStep?.run(ctx),
+		]);
+		expect(result).toEqual([{ status: "passed" }, { status: "passed" }]);
+		expect(runs).toStrictEqual([
+			{
+				args: [
+					"run",
+					"test:heavy",
+					"--filter=./tools/*",
+					"--concurrency=1",
+					"--continue=dependencies-successful",
+				],
+				env: { DRAFTYAK_STRICT_SKIPS: "1", [RESERVED_TESTS]: undefined },
+			},
+		]);
+	});
+
+	it("selects the reserved step, which is incomplete without the flag", async () => {
+		const steps = profile.select(await loadSteps(path.join(here, "steps")));
+		const reserved = steps.find((step) => step.name === "reserved");
+		const root = fakeRoot({
+			"spikes/s01-sqlite3mc/package.json": "{}",
+			"tools/x/package.json": "{}",
+		});
+		const ctx: StepContext = {
+			...context(root, { PATH: fakeBin("bin-reserved") }, readyExec().exec),
+			heavyFilters: heavyFilters(root),
+		};
+		const { result } = await quietly(async () => [
+			await steps[0]?.run(ctx),
+			await reserved?.run(ctx),
+		]);
+		expect(result).toEqual([
+			{ status: "passed" },
+			{
+				status: "incomplete",
+				reason: `the gate needs the reserved files' maintainer's run with ${RESERVED_TESTS}=1`,
+			},
+		]);
+	});
+
+	it("proves the reserved suites with the flag set on each proof call, the whole heavy tier whatever the profile's own filters select", async () => {
+		const steps = await loadSteps(path.join(here, "steps"));
+		const reserved = steps.find((step) => step.name === "reserved") as Step;
+		const calls: { args: readonly string[]; env?: NodeJS.ProcessEnv }[] = [];
+		const ctx: StepContext = {
+			...context(fakeRoot(), { [RESERVED_TESTS]: "1" }, fakeExec().exec),
+			heavyFilters: ["./spikes/*", "./tools/*"],
+			node: async (args, options) => {
+				calls.push({ args, env: options?.env });
+				return 0;
+			},
+		};
+		expect(await reserved.run(ctx)).toEqual({ status: "passed" });
+		const proof = "tools/verify/reserved-proof.ts";
+		expect(calls).toStrictEqual([
+			{ args: [proof, "--tier", "unit"], env: { [RESERVED_TESTS]: "1" } },
+			{
+				args: [proof, "--tier", "heavy", "--complete"],
+				env: { [RESERVED_TESTS]: "1", DRAFTYAK_STRICT_SKIPS: "1" },
+			},
+		]);
 	});
 
 	it("turns a probe that throws into its own row, and takes only files from overrides", async () => {
@@ -255,6 +366,57 @@ describe("verify:m0", () => {
 	});
 });
 
+// Docker, uv and gpgv all answer, so the prerequisites pass.
+function readyExec(): { exec: Exec } {
+	return fakeExec((name) => ({ code: 0, stdout: versions[name] ?? "" }));
+}
+
+// Whether an env sets the flag in any spelling.
+const flagged = (env: NodeJS.ProcessEnv): boolean =>
+	Object.entries(env).some(
+		([name, value]) => value !== undefined && name.toUpperCase() === RESERVED_TESTS,
+	);
+
+// The env of every child an opted-in verify:m0's prerequisites step starts or captures, through
+// `make`'s step context with a recording start and take, in a fake root with fake tools on PATH:
+// the spike kit's ensure() and docker info first, which the step forwards ctx.env to.
+async function prerequisiteChildren(make: typeof realContext): Promise<NodeJS.ProcessEnv[]> {
+	const envs: NodeJS.ProcessEnv[] = [];
+	const start = async (_: Invocation, options?: RunOptions): Promise<number> => {
+		envs.push(options?.env ?? {});
+		return 0;
+	};
+	const take = async (_: Invocation, options?: RunOptions): Promise<Captured> => {
+		envs.push(options?.env ?? {});
+		return { code: 0, stdout: "", stderr: "" };
+	};
+	const parent = { PATH: fakeBin("bin-children"), [RESERVED_TESTS]: "1" };
+	const root = fakeRoot({ "spikes/kit/docker.ts": "" });
+	const ctx = { ...make(profile, start, parent, undefined, take), root };
+	const [prerequisites] = profile.select([]);
+	await quietly(async () => prerequisites?.run(ctx));
+	return envs;
+}
+
+describe("verify:m0's children", () => {
+	it("starts an opted-in verify:m0's Docker prerequisite children without the flag", async () => {
+		const envs = await prerequisiteChildren(realContext);
+		expect(envs.length).toBeGreaterThanOrEqual(2);
+		expect(envs.filter(flagged).length).toBe(0);
+	});
+
+	it("starts them with the flag once ctx.env is the parent's again", async () => {
+		const copied = mutatedLibrary(tmp, [
+			{ file: "tools/verify/lib/context.ts", from: "env: base,", to: "env," },
+		]);
+		const { context: forwarding } = (await import(
+			copied("tools/verify/lib/context.ts")
+		)) as typeof import("../lib/context.ts");
+		const envs = await prerequisiteChildren(forwarding);
+		expect(envs.map(flagged).slice(0, 2)).toEqual([true, true]);
+	});
+});
+
 describe("m0:prefetch", () => {
 	it("skips, with a note, whatever isn't in the tree yet", async () => {
 		const { exec, calls } = fakeExec();
@@ -310,14 +472,14 @@ describe("m0:prefetch", () => {
 	});
 
 	it.each(["-h", "--help"])("prints only its usage for %s", async (flag) => {
-		const args = [path.join(here, "prefetch.ts"), flag];
+		const args = [path.join(here, "m0-prefetch.ts"), flag];
 		const { code, stdout } = await capture({ command: process.execPath, args });
 		expect(code).toBe(0);
 		expect(stdout).toMatch(/^usage: pnpm m0:prefetch \[-h \| --help\] .*\n$/);
 	});
 
-	it("refuses an unknown argument on stderr", async () => {
-		const args = [path.join(here, "prefetch.ts"), "--", "--bogus"];
+	it("refuses an unknown argument on stderr, before its start check", async () => {
+		const args = [path.join(here, "m0-prefetch.ts"), "--", "--bogus"];
 		const { code, stderr } = await capture({ command: process.execPath, args });
 		expect(code).toBe(2);
 		expect(stderr).toMatch(/^m0:prefetch: unknown argument --bogus\nusage: pnpm m0:prefetch /);
@@ -328,5 +490,195 @@ describe("m0:prefetch", () => {
 		const imports = source.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)/g);
 		const bare = [...imports].map((m) => m[1] ?? "").filter((id) => !/^(?:node:|\.\.?\/)/.test(id));
 		expect(bare).toEqual([]);
+	});
+});
+
+// Unless DRAFTYAK_RESERVED_TESTS=1, prefetch and verify:m0's checks never read a reserved
+// file or package manifest, and never run a reserved spike's prefetch.ts. The flag is set only
+// through vi.stubEnv, and the reserved names are built here.
+describe("m0:prefetch and verify:m0's checks without the reserved files", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+	const digest = `sha256:${"0123456789abcdef".repeat(4)}`;
+	const ordinary = `docker.io/library/node:26-alpine@${digest}`;
+	const reserved = `debian:bookworm-slim@${digest}`;
+	const spike = `spikes/s98-${word()}`;
+	const off = () => vi.stubEnv(RESERVED_TESTS, undefined);
+	const on = () => vi.stubEnv(RESERVED_TESTS, "1");
+
+	it("reads pinned images from reserved files only with the flag", async () => {
+		const root = fakeRoot({
+			"tools/x/images.ts": `const image = "${ordinary}";`,
+			[`${spike}/images.ts`]: `const image = "${reserved}";`,
+		});
+		const listing = `tools/x/images.ts\0${spike}/images.ts\0`;
+		const { exec } = fakeExec((name) => (name === "git" ? { stdout: listing } : {}));
+		off();
+		expect(await pinnedImages(root, exec)).toEqual([ordinary]);
+		on();
+		expect(await pinnedImages(root, exec)).toEqual([reserved, ordinary]);
+	});
+
+	it("never opens a reserved file without the flag", async () => {
+		// A folder where the listing names a file: reading it would throw.
+		const root = fakeRoot({ "tools/x/images.ts": `const image = "${ordinary}";` });
+		mkdirSync(path.join(root, spike, "images.ts"), { recursive: true });
+		const listing = `tools/x/images.ts\0${spike}/images.ts\0`;
+		const { exec } = fakeExec((name) => (name === "git" ? { stdout: listing } : {}));
+		off();
+		expect(await pinnedImages(root, exec)).toEqual([ordinary]);
+		on();
+		await expect(pinnedImages(root, exec)).rejects.toThrow("EISDIR");
+	});
+
+	it("runs a reserved spike's prefetch.ts only with the flag", async () => {
+		const root = fakeRoot({
+			"spikes/s99-probe/prefetch.ts": "",
+			[`${spike}/prefetch.ts`]: "",
+		});
+		const runs = async (): Promise<string[]> => {
+			const { exec, calls } = fakeExec();
+			expect((await quietly(() => prefetch(root, exec, process.env))).result).toBe(0);
+			return calls.map(scrub);
+		};
+		const probe = `${node} prefetch.ts @${path.join(root, "spikes", "s99-probe")}`;
+		off();
+		expect(spikesWithPrefetch(root).map(scrub)).toEqual(["s99-probe"]);
+		expect(await runs()).toEqual([scrub(probe)]);
+		on();
+		expect(spikesWithPrefetch(root).map(scrub)).toEqual([scrub(path.basename(spike)), "s99-probe"]);
+		const reservedRun = `${node} prefetch.ts @${path.join(root, spike)}`;
+		expect(await runs()).toEqual([scrub(reservedRun), scrub(probe)]);
+	});
+
+	it("reads a reserved package's manifest only with the flag", () => {
+		const heavy = JSON.stringify({ scripts: { "test:heavy": "vitest run --mode heavy" } });
+		const root = fakeRoot({ "tools/x/package.json": heavy });
+		// A folder where the package's manifest would be: reading it would throw.
+		mkdirSync(path.join(root, spike, "package.json"), { recursive: true });
+		off();
+		expect(workspacePackages(root).map(({ dir }) => dir)).toEqual(["tools/x"]);
+		expect(workspacePackages(root, {}).map(({ dir }) => dir)).toEqual(["tools/x"]);
+		on();
+		expect(() => workspacePackages(root)).toThrow("EISDIR");
+	});
+});
+
+// m0:prefetch reads the packages: list with the shared workspace parser, which fails closed.
+describe("m0:prefetch's workspace packages", () => {
+	it.each([
+		["no packages: list", "engineStrict: true\n"],
+		["an empty packages: list", "packages:\n\nengineStrict: true\n"],
+		["a quoted entry", "packages:\n  - 'spikes/*'\n"],
+		["a flow-style list", "packages: [spikes/*, tools/*]\n"],
+		["an entry at the wrong indent", "packages:\n- spikes/*\n"],
+	])("refuses a pnpm-workspace.yaml with %s", (_, text) => {
+		const root = fakeRoot({ "pnpm-workspace.yaml": text, "spikes/a/package.json": "{}" });
+		expect(() => workspacePackages(root, {})).toThrow(
+			"pnpm-workspace.yaml has no readable packages: list",
+		);
+	});
+
+	it("refuses a checkout without pnpm-workspace.yaml", () => {
+		const root = fakeRoot();
+		rmSync(path.join(root, "pnpm-workspace.yaml"));
+		expect(() => workspacePackages(root, {})).toThrow(
+			"pnpm-workspace.yaml has no readable packages: list",
+		);
+	});
+});
+
+// pinnedImages' git lists this checkout, whatever repository a caller's GIT_DIR names, as a git hook,
+// rebase -x or bisect run exports it.
+describe("pinnedImages' git", () => {
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+	const ownImage = `alpine:3@sha256:${"a".repeat(64)}`;
+	const otherImage = `busybox:1@sha256:${"b".repeat(64)}`;
+	const exec: Exec = {
+		run: (command, args, options) => run({ command, args }, options),
+		capture: (command, args, options) => capture({ command, args }, options),
+	};
+
+	// This checkout tracks a file naming its own image and holds, untracked, the file another
+	// repository tracks, naming another. The caller's GIT_DIR names that other repository.
+	async function imagesWith(images: typeof pinnedImages): Promise<string[]> {
+		const own = tempRepo();
+		const other = tempRepo();
+		try {
+			own.write("tools/own.json", `"${ownImage}"\n`);
+			own.commit();
+			own.write("tools/other.json", `"${otherImage}"\n`);
+			other.write("tools/other.json", "{}\n");
+			other.commit();
+			vi.stubEnv("GIT_DIR", path.join(other.dir, ".git"));
+			return await images(own.dir, exec);
+		} finally {
+			vi.unstubAllEnvs();
+			own.remove();
+			other.remove();
+		}
+	}
+
+	it("lists the pinned images of its own checkout when GIT_DIR names another repository", async () => {
+		expect(await imagesWith(pinnedImages)).toEqual([ownImage]);
+	});
+
+	it("lists the other repository's images once its git gets the caller's environment", async () => {
+		const parts = readFileSync(path.join(here, "prefetch.ts"), "utf8").split(
+			"\t\tenv: gitChildEnv(env),\n",
+		);
+		expect(parts.length).toBe(2);
+		const file = fileURLToPath(mutatedLibrary(tmp, [])("tools/verify/prefetch.ts"));
+		writeFileSync(file, parts.join(""));
+		const copy = (await import(pathToFileURL(file).href)) as typeof import("../prefetch.ts");
+		expect(await imagesWith(copy.pinnedImages)).toEqual([otherImage]);
+	});
+
+	// Both Nodes, the image listing and a spike's prefetch.ts, with programs named node, git and pnpm
+	// in the root's node_modules/.bin first on PATH, as pnpm m0:prefetch puts it there: what each
+	// child's env reaches of them.
+	async function plantedChildren(run: typeof prefetch): Promise<string[][]> {
+		const root = fakeRoot({
+			"tools/fetch-node/fetch-node.mjs": "",
+			"tools/fetch-node/versions.json": JSON.stringify({ minimum: "26.5.1", bundled: "26.12.0" }),
+			"spikes/s99-probe/prefetch.ts": "",
+		});
+		const bin = path.join(root, "node_modules", ".bin");
+		plantTools(bin);
+		const envs: NodeJS.ProcessEnv[] = [];
+		const exec: Exec = {
+			run: async (_command, _args, options) => {
+				envs.push(options?.env ?? {});
+				return 0;
+			},
+			capture: async (_command, _args, options) => {
+				envs.push(options?.env ?? {});
+				return { code: 0, stdout: "", stderr: "" };
+			},
+		};
+		const { result } = await quietly(() => run(root, exec, plantedPath(bin)));
+		expect(result).toBe(0);
+		return envs.map((env) => reachedIn(bin, env, tmp));
+	}
+
+	it("starts no child on a node, git or pnpm in the root's node_modules/.bin", async () => {
+		const reached = await plantedChildren(prefetch);
+		expect(reached.length).toBeGreaterThanOrEqual(4);
+		expect(reached).toEqual(reached.map(() => []));
+	});
+
+	it("starts its children on the root's node, git and pnpm once PATH is handed on as given", async () => {
+		const parts = readFileSync(path.join(here, "prefetch.ts"), "utf8").split(
+			"absolutePathOnly(given, undefined, root)",
+		);
+		expect(parts.length).toBe(2);
+		const file = fileURLToPath(mutatedLibrary(tmp, [])("tools/verify/prefetch.ts"));
+		writeFileSync(file, parts.join("given"));
+		const copy = (await import(pathToFileURL(file).href)) as typeof import("../prefetch.ts");
+		const reached = await plantedChildren(copy.prefetch);
+		expect(reached).toEqual(reached.map(() => PLANTED));
 	});
 });

@@ -1,0 +1,1932 @@
+{
+  "format": "draftyak.vectors.listener.v1",
+  "description": "One listener's messages. `requests` are channel_listen arguments; `results` are answers to their `request`; `dispositions` are the parent's decision on their `request`; `acknowledgements` compare a disposition with the child's reply; `leases` give what is left at `now` of a grant whose call was sent at `sentAt`, and whether the parent may commit it.",
+  "requests": [
+    {
+      "id": "initial",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "maximum-lease",
+      "value": {
+        "leaseMs": 600000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "renewal-with-sockets",
+      "value": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "renewal-without-sockets",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "64-sockets",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-0"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-3"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-4"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-5"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-6"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-7"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-8"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-9"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-10"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-11"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-12"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-13"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-14"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-15"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-16"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-17"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-18"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-19"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-20"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-21"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-22"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-23"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-24"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-25"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-26"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-27"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-28"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-29"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-30"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-31"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-32"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-33"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-34"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-35"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-36"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-37"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-38"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-39"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-40"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-41"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-42"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-43"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-44"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-45"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-46"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-47"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-48"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-49"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-50"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-51"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-52"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-53"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-54"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-55"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-56"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-57"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-58"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-59"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-60"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-61"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-62"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-63"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "65-sockets",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-0"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-3"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-4"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-5"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-6"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-7"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-8"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-9"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-10"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-11"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-12"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-13"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-14"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-15"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-16"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-17"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-18"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-19"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-20"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-21"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-22"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-23"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-24"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-25"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-26"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-27"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-28"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-29"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-30"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-31"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-32"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-33"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-34"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-35"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-36"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-37"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-38"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-39"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-40"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-41"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-42"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-43"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-44"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-45"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-46"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-47"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-48"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-49"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-50"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-51"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-52"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-53"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-54"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-55"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-56"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-57"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-58"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-59"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-60"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-61"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-62"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-63"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-64"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "short-lease",
+      "value": {
+        "leaseMs": 999,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "long-lease",
+      "value": {
+        "leaseMs": 600001,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "fractional-lease",
+      "value": {
+        "leaseMs": 1000.5,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "no-listener",
+      "value": {
+        "leaseMs": 1000
+      },
+      "valid": false
+    },
+    {
+      "id": "unknown-version",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 2,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "unknown-member",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "account": "DYTEST-account"
+      },
+      "valid": false
+    },
+    {
+      "id": "own-predecessor",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-without-predecessor",
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "empty-socket-list",
+      "value": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": []
+      },
+      "valid": false
+    },
+    {
+      "id": "socket-of-another-listener",
+      "value": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "socket-listed-twice",
+      "value": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          }
+        ]
+      },
+      "valid": false
+    }
+  ],
+  "results": [
+    {
+      "id": "initial",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "shorter-grant",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "longer-grant",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "leaseMs": 1001,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "another-listener",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "no-listener",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "leaseMs": 1000
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-left-out",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-added",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-reordered",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          }
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "socket-of-another-listener",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "valid": false
+    }
+  ],
+  "dispositions": [
+    {
+      "id": "active",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "valid": true
+    },
+    {
+      "id": "active-with-sockets",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active",
+        "adoptedSocketIds": [
+          "DYTEST-socket-1",
+          "DYTEST-socket-2"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "refused",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "refused"
+      },
+      "valid": true
+    },
+    {
+      "id": "retired",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "retired"
+      },
+      "valid": true
+    },
+    {
+      "id": "unknown-status",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "paused"
+      },
+      "valid": false
+    },
+    {
+      "id": "no-control-id",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "status": "active"
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-left-out",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-added",
+      "request": {
+        "leaseMs": 1000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        }
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active",
+        "adoptedSocketIds": [
+          "DYTEST-socket-1"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "sockets-reordered",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active",
+        "adoptedSocketIds": [
+          "DYTEST-socket-2",
+          "DYTEST-socket-1"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "refused-with-sockets",
+      "request": {
+        "leaseMs": 2000,
+        "listener": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+        },
+        "predecessor": {
+          "version": 1,
+          "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "adoptSockets": [
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-1"
+          },
+          {
+            "listener": {
+              "version": 1,
+              "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            },
+            "socketId": "DYTEST-socket-2"
+          }
+        ]
+      },
+      "value": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "refused",
+        "adoptedSocketIds": [
+          "DYTEST-socket-1"
+        ]
+      },
+      "valid": false
+    }
+  ],
+  "acknowledgements": [
+    {
+      "id": "active",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "valid": true
+    },
+    {
+      "id": "refused",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "refused"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "refused"
+      },
+      "valid": true
+    },
+    {
+      "id": "retired",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "retired"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "retired"
+      },
+      "valid": true
+    },
+    {
+      "id": "another-listener",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "valid": false
+    },
+    {
+      "id": "another-control",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAI",
+        "status": "active"
+      },
+      "valid": false
+    },
+    {
+      "id": "another-status",
+      "listener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "disposition": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "retired"
+      },
+      "ackListener": {
+        "version": 1,
+        "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE"
+      },
+      "ack": {
+        "controlId": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM",
+        "status": "active"
+      },
+      "valid": false
+    }
+  ],
+  "leases": [
+    {
+      "id": "just-sent",
+      "sentAt": 5000,
+      "grantedMs": 1000,
+      "now": 5000,
+      "remainingMs": 1000,
+      "commit": true
+    },
+    {
+      "id": "setup-spends-it",
+      "sentAt": 5000,
+      "grantedMs": 1000,
+      "now": 5999,
+      "remainingMs": 1,
+      "commit": true
+    },
+    {
+      "id": "at-the-deadline",
+      "sentAt": 5000,
+      "grantedMs": 1000,
+      "now": 6000,
+      "remainingMs": 0,
+      "commit": false
+    },
+    {
+      "id": "past-the-deadline",
+      "sentAt": 5000,
+      "grantedMs": 1000,
+      "now": 6001,
+      "remainingMs": 0,
+      "commit": false
+    }
+  ]
+}
