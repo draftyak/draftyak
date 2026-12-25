@@ -1,3 +1,4 @@
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import { afterEach, describe, expect, it } from "vitest";
 import { type ProductionMain, startProductionMain } from "./production-process.ts";
 
@@ -6,7 +7,9 @@ const NEXT_SOCKET = "DYTEST-production-next-socket";
 const FOREIGN_SOCKET = "DYTEST-production-foreign-socket";
 const CONNECTIONS = "https://slack.com/api/apps.connections.open";
 const SOCKET_URL = "wss://wss-primary.slack.com/link/?ticket=DYTEST-production";
-const LEASE_MS = 10_000;
+const token = (value: number): string => Buffer.alloc(32, value).toString("base64url");
+const LISTENER: ListenerRef = { version: 1, id: token(1) };
+const LISTEN = { leaseMs: 10_000, listener: LISTENER };
 
 function event(envelope: string, identity: string): string {
 	return JSON.stringify({
@@ -71,7 +74,7 @@ export function productionSocketCases(entry: () => string): void {
 		}
 
 		async function beginListen(child: ProductionMain) {
-			const reply = child.call("channel_listen", { leaseMs: LEASE_MS });
+			const reply = child.call("channel_listen", LISTEN);
 			// A deliberately held opening can be refused by EOF before this function's caller awaits it.
 			void reply.catch(() => {});
 			const fetch = await child.waitForHost("host/fetch");
@@ -86,10 +89,22 @@ export function productionSocketCases(entry: () => string): void {
 			return { reply, opening };
 		}
 
-		async function listen(child: ProductionMain): Promise<void> {
-			const pending = await beginListen(child);
+		async function admit(
+			child: ProductionMain,
+			pending: Awaited<ReturnType<typeof beginListen>>,
+		): Promise<void> {
 			child.respond(pending.opening, { socketId: SOCKET });
-			expect(await pending.reply).toEqual({ leaseMs: LEASE_MS });
+			expect(await pending.reply).toEqual(LISTEN);
+			child.notify({
+				jsonrpc: "2.0",
+				listener: LISTENER,
+				method: "host/listener.disposition",
+				params: { controlId: token(2), status: "active" },
+			});
+		}
+
+		async function listen(child: ProductionMain): Promise<void> {
+			await admit(child, await beginListen(child));
 		}
 
 		async function acknowledge(
@@ -141,14 +156,13 @@ export function productionSocketCases(entry: () => string): void {
 		it("queues an owned notification before the open reply and then delivers later notifications", async () => {
 			const child = await start();
 			const pending = await beginListen(child);
-			child.notifySocket(FOREIGN_SOCKET, event("DYTEST-early-foreign", "DYTEST-foreign"));
-			child.notifySocket(SOCKET, event("DYTEST-early-owned", "DYTEST-early-event"));
+			child.notifySocket(FOREIGN_SOCKET, event("DYTEST-early-foreign", "DYTEST-foreign"), LISTENER);
+			child.notifySocket(SOCKET, event("DYTEST-early-owned", "DYTEST-early-event"), LISTENER);
 			// These are ordered writes to the real parent pipe, without a same-chunk assumption.
-			child.respond(pending.opening, { socketId: SOCKET });
-			expect(await pending.reply).toEqual({ leaseMs: LEASE_MS });
+			await admit(child, pending);
 			await acknowledge(child, 0, "DYTEST-early-owned");
 			await changed(child, 0);
-			child.notifySocket(SOCKET, event("DYTEST-late-owned", "DYTEST-late-event"));
+			child.notifySocket(SOCKET, event("DYTEST-late-owned", "DYTEST-late-event"), LISTENER);
 			await acknowledge(child, 1, "DYTEST-late-owned");
 			await changed(child, 1);
 			await naturalEof(child);
@@ -159,7 +173,7 @@ export function productionSocketCases(entry: () => string): void {
 		it("keeps changed behind the actual parent acknowledgement reply", async () => {
 			const child = await start();
 			await listen(child);
-			child.notifySocket(SOCKET, event("DYTEST-held-ack", "DYTEST-held-event"));
+			child.notifySocket(SOCKET, event("DYTEST-held-ack", "DYTEST-held-event"), LISTENER);
 			const acknowledgement = await child.waitForHost("host/ws.send");
 			expect(acknowledgement.params).toEqual({
 				socketId: SOCKET,
@@ -178,13 +192,17 @@ export function productionSocketCases(entry: () => string): void {
 			const child = await start();
 			await listen(child);
 			const repeated = event("DYTEST-repeated-envelope", "DYTEST-repeated-event");
-			child.notifySocket(SOCKET, repeated);
+			child.notifySocket(SOCKET, repeated, LISTENER);
 			await acknowledge(child, 0, "DYTEST-repeated-envelope");
 			await changed(child, 0);
-			child.notifySocket(SOCKET, repeated);
+			child.notifySocket(SOCKET, repeated, LISTENER);
 			await acknowledge(child, 1, "DYTEST-repeated-envelope");
 			// A subsequent distinct event is a processor-order barrier after the duplicate.
-			child.notifySocket(SOCKET, event("DYTEST-envelope-barrier", "DYTEST-event-barrier"));
+			child.notifySocket(
+				SOCKET,
+				event("DYTEST-envelope-barrier", "DYTEST-event-barrier"),
+				LISTENER,
+			);
 			await acknowledge(child, 2, "DYTEST-envelope-barrier");
 			await changed(child, 1);
 			await naturalEof(child);
@@ -195,12 +213,16 @@ export function productionSocketCases(entry: () => string): void {
 		it("acknowledges distinct envelopes sharing one event id but changes only once for that event", async () => {
 			const child = await start();
 			await listen(child);
-			child.notifySocket(SOCKET, event("DYTEST-first-envelope", "DYTEST-shared-event"));
+			child.notifySocket(SOCKET, event("DYTEST-first-envelope", "DYTEST-shared-event"), LISTENER);
 			await acknowledge(child, 0, "DYTEST-first-envelope");
 			await changed(child, 0);
-			child.notifySocket(SOCKET, event("DYTEST-second-envelope", "DYTEST-shared-event"));
+			child.notifySocket(SOCKET, event("DYTEST-second-envelope", "DYTEST-shared-event"), LISTENER);
 			await acknowledge(child, 1, "DYTEST-second-envelope");
-			child.notifySocket(SOCKET, event("DYTEST-distinct-envelope", "DYTEST-distinct-event"));
+			child.notifySocket(
+				SOCKET,
+				event("DYTEST-distinct-envelope", "DYTEST-distinct-event"),
+				LISTENER,
+			);
 			await acknowledge(child, 2, "DYTEST-distinct-envelope");
 			await changed(child, 1);
 			await naturalEof(child);
@@ -211,8 +233,12 @@ export function productionSocketCases(entry: () => string): void {
 		it("discards a foreign socket notification before an owned message barrier", async () => {
 			const child = await start();
 			await listen(child);
-			child.notifySocket(FOREIGN_SOCKET, event("DYTEST-foreign-envelope", "DYTEST-foreign-event"));
-			child.notifySocket(SOCKET, event("DYTEST-owned-envelope", "DYTEST-owned-event"));
+			child.notifySocket(
+				FOREIGN_SOCKET,
+				event("DYTEST-foreign-envelope", "DYTEST-foreign-event"),
+				LISTENER,
+			);
+			child.notifySocket(SOCKET, event("DYTEST-owned-envelope", "DYTEST-owned-event"), LISTENER);
 			await acknowledge(child, 0, "DYTEST-owned-envelope");
 			await changed(child, 0);
 			await naturalEof(child);
@@ -238,7 +264,7 @@ export function productionSocketCases(entry: () => string): void {
 		it("joins natural EOF with an acknowledgement pending without publishing changed", async () => {
 			const child = await start();
 			await listen(child);
-			child.notifySocket(SOCKET, event("DYTEST-eof-envelope", "DYTEST-eof-event"));
+			child.notifySocket(SOCKET, event("DYTEST-eof-envelope", "DYTEST-eof-event"), LISTENER);
 			const acknowledgement = await child.waitForHost("host/ws.send");
 			expect(acknowledgement.params).toEqual({
 				socketId: SOCKET,
@@ -254,7 +280,7 @@ export function productionSocketCases(entry: () => string): void {
 		it("reconnects through a fresh provider open and ignores the retired socket", async () => {
 			const child = await start();
 			await listen(child);
-			child.notifySocket(SOCKET, JSON.stringify({ type: "disconnect" }));
+			child.notifySocket(SOCKET, JSON.stringify({ type: "disconnect" }), LISTENER);
 			const closing = await child.waitForHost("host/ws.close");
 			expect(closing.params).toEqual({ socketId: SOCKET });
 			child.respond(closing, null);
@@ -265,8 +291,16 @@ export function productionSocketCases(entry: () => string): void {
 			const opening = await child.waitForHost("host/ws.open", 1);
 			expect(opening.params).toEqual({ url: SOCKET_URL });
 			child.respond(opening, { socketId: NEXT_SOCKET });
-			child.notifySocket(SOCKET, event("DYTEST-retired-envelope", "DYTEST-retired-event"));
-			child.notifySocket(NEXT_SOCKET, event("DYTEST-reconnected-envelope", "DYTEST-new-event"));
+			child.notifySocket(
+				SOCKET,
+				event("DYTEST-retired-envelope", "DYTEST-retired-event"),
+				LISTENER,
+			);
+			child.notifySocket(
+				NEXT_SOCKET,
+				event("DYTEST-reconnected-envelope", "DYTEST-new-event"),
+				LISTENER,
+			);
 			await acknowledge(child, 0, "DYTEST-reconnected-envelope", NEXT_SOCKET);
 			await changed(child, 0);
 			await naturalEof(child);

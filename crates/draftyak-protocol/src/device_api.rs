@@ -20,6 +20,7 @@ use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 pub mod admin;
+pub mod ai_credential;
 
 pub const STATEMENT_BYTES: usize = 16_384;
 pub const FRAME_BYTES: usize = 65_536;
@@ -319,6 +320,8 @@ fn operation_review(value: &Value) -> bool {
             "account.mode-full" => admin::account_subject(&value["subject"]),
             "security.device-capabilities" => admin::device_capabilities_subject(&value["subject"]),
             "data.backup" => admin::data_backup_subject(&value["subject"]),
+            "ai.credential-connect" => ai_credential::connect_subject(&value["subject"]),
+            "ai.credential-disconnect" => ai_credential::disconnect_subject(&value["subject"]),
             _ => false,
         }
         && jcs_sha256(&value["subject"]).is_ok_and(|h| value["digest"] == h)
@@ -452,6 +455,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "AdminAccountSubject" => admin::account_subject(value),
         "AdminDeviceCapabilitiesSubject" => admin::device_capabilities_subject(value),
         "AdminDataBackupSubject" => admin::data_backup_subject(value),
+        "AdminAiConnectSubject" => ai_credential::connect_subject(value),
+        "AdminAiDisconnectSubject" => ai_credential::disconnect_subject(value),
         "OperationReview" => operation_review(value),
         "ChallengeRequest" => challenge_request(value),
         "Challenge" => challenge(value),

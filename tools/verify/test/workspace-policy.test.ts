@@ -1,16 +1,36 @@
-import { existsSync, globSync, readFileSync } from "node:fs";
+import {
+	existsSync,
+	globSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { reservedWord } from "../../../reserved-tests.ts";
 import {
 	joinInventoryExecution,
 	observeInventoryFailure,
 	startInventoryAfter,
 } from "../lib/inventory-process.ts";
 import { capture } from "../lib/spawn.ts";
-import { approvedWorkspace } from "../lib/workspace-policy.ts";
+import {
+	approvedWorkspace,
+	exactSpec,
+	flagExempt,
+	importsSpikeCode,
+	onSpike,
+	SPIKE_IMPORT_EXTENSIONS,
+	SPIKE_IMPORT_SKIPS,
+	spikeImportChecked,
+} from "../lib/workspace-policy.ts";
 
 // ADR 0001's kept test. It reads the whole repo, so tools/verify/turbo.json keeps `test` uncached.
-// It imports nothing but lib/, so it doesn't depend on the M0-only prefetch.ts and profiles/m0.ts.
+// It imports nothing but lib/ and reserved-tests.ts, so it doesn't depend on the M0-only
+// prefetch.ts and profiles/m0.ts.
 const root = path.resolve(import.meta.dirname, "..", "..", "..");
 const read = (file: string): string => readFileSync(path.join(root, file), "utf8");
 
@@ -26,25 +46,40 @@ interface Manifest {
 	readonly peerDependencies?: Deps;
 }
 
-// pnpm-workspace.yaml's `packages:` list, then the root and every workspace package.
+// pnpm-workspace.yaml's `packages:` list, then the root and every workspace package but the
+// reserved ones.
 const workspaceYaml = read("pnpm-workspace.yaml").split(/\r?\n/);
 const listed = workspaceYaml.slice(workspaceYaml.indexOf("packages:") + 1);
 const end = listed.findIndex((line) => !line.startsWith("  - "));
 const globs = listed.slice(0, end === -1 ? listed.length : end).map((line) => line.slice(4));
 const rootManifest = JSON.parse(read("package.json")) as Manifest;
-const workspaceDirs = globSync(
-	globs.map((glob) => `${glob}/package.json`),
-	{ cwd: root },
-)
-	.map((file) => path.dirname(file).split(path.sep).join("/"))
-	.toSorted();
-const packages = [
-	{ dir: ".", manifest: rootManifest },
-	...workspaceDirs.map((dir) => ({
-		dir,
-		manifest: JSON.parse(read(`${dir}/package.json`)) as Manifest,
-	})),
-];
+
+// The workspace packages below `at`, with their manifests. The walk never enters a reserved
+// folder, so a default run reads and parses no reserved manifest. `walked` sees each path the walk
+// offers.
+function workspacePackages(
+	at: string,
+	readText: (file: string) => string,
+	walked: (name: string) => void = () => {},
+): { dir: string; manifest: Manifest }[] {
+	const skipped = (name: string): boolean => {
+		walked(name);
+		return reservedWord.test(name);
+	};
+	return globSync(
+		globs.map((glob) => `${glob}/package.json`),
+		{ cwd: at, exclude: skipped },
+	)
+		.map((file) => path.dirname(file).split(path.sep).join("/"))
+		.toSorted()
+		.map((dir) => ({ dir, manifest: JSON.parse(readText(`${dir}/package.json`)) as Manifest }));
+}
+const packages = [{ dir: ".", manifest: rootManifest }, ...workspacePackages(root, read)];
+
+// The tracked package.json files the private-flag case reads besides the workspace's: fixtures,
+// vectors, vendored code and templates aside, and no reserved path, which a default run never
+// reads.
+const flagChecked = (file: string): boolean => !flagExempt(file) && !reservedWord.test(file);
 const exact = /^\d+\.\d+\.\d+$/;
 
 async function git(...args: string[]): Promise<{ code: number; stdout: string }> {
@@ -64,16 +99,27 @@ function dependencies(manifest: Manifest): [string, string][] {
 	return groups.flatMap((group) => Object.entries(group ?? {}));
 }
 
-// An exact version, an exact npm: alias, or a workspace package.
-const pinned = (spec: string): boolean =>
-	spec.startsWith("workspace:") ||
-	/^(?:npm:(?:@[\w.-]+\/)?[\w.-]+@)?\d+\.\d+\.\d+(?:-[\w.]+)?$/.test(spec);
-
-// By name, through a workspace: or npm: alias, or by a path into spikes/.
-const onSpike = ([name, spec]: [string, string]): boolean =>
-	name.startsWith("@draftyak/spike-") ||
-	spec.includes("@draftyak/spike-") ||
-	/(?:^|[:/])spikes\//.test(spec);
+// The module files in apps/, packages/ and plugins/ below `at` that import spike code. The walk
+// never enters a reserved folder, and a reserved path is dropped before anything reads it: the
+// opted-in proof checks those files. `walked` sees each name and path the walk offers.
+function spikeImporters(
+	at: string,
+	readText: (file: string) => string,
+	walked: (name: string) => void = () => {},
+): string[] {
+	const globs = ["apps", "packages", "plugins"].map(
+		(dir) => `${dir}/**/*.{${SPIKE_IMPORT_EXTENSIONS.join(",")}}`,
+	);
+	const skipped = (name: string): boolean => {
+		walked(name);
+		return SPIKE_IMPORT_SKIPS.includes(name) || reservedWord.test(name);
+	};
+	return globSync(globs, { cwd: at, exclude: skipped })
+		.map((file) => file.split(path.sep).join("/"))
+		.filter((file) => !reservedWord.test(file) && spikeImportChecked(file))
+		.filter((file) => importsSpikeCode(readText(file)))
+		.toSorted();
+}
 
 describe("workspace policy", () => {
 	const nodeVersion = read(".node-version").trim();
@@ -114,17 +160,17 @@ describe("workspace policy", () => {
 	it("pins every dependency to an exact version", () => {
 		const loose = packages.flatMap(({ dir, manifest }) =>
 			dependencies(manifest)
-				.filter(([, spec]) => !pinned(spec))
+				.filter(([, spec]) => !exactSpec(spec))
 				.map(([name, spec]) => `${dir}: ${name}@${spec}`),
 		);
 		expect(loose).toEqual([]);
 	});
 
-	it('marks every package.json "private": true, fixtures and templates aside', async () => {
+	it('marks every package.json "private": true, fixtures, templates and reserved packages aside', async () => {
 		const tracked = (await git("ls-files", "-z", "--", "package.json", "*/package.json")).stdout
 			.split("\0")
 			.filter((file) => file !== "")
-			.filter((file) => !/(?:^|\/)(?:vendor|fixtures|vectors|templates?)\//.test(file));
+			.filter(flagChecked);
 		const inWorkspace = packages.map(({ dir }) => path.posix.join(dir, "package.json"));
 		const open = [...new Set([...inWorkspace, ...tracked])]
 			.filter((file) => existsSync(path.join(root, file)))
@@ -155,18 +201,101 @@ describe("workspace policy", () => {
 	});
 
 	it("never imports spike code from apps/, packages/ or plugins/", () => {
-		const sources = globSync(
-			["apps", "packages", "plugins"].map((dir) => `${dir}/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}`),
-			{ cwd: root, exclude: (name) => name === "node_modules" || name === "dist" },
-		);
-		const imports = sources
-			.filter((file) =>
-				/(?:from|import|require)\s*\(?\s*["'](?:@draftyak\/spike-|[^"']*\bspikes\/)/.test(
-					readFileSync(path.join(root, file), "utf8"),
-				),
-			)
-			.map((file) => file.split(path.sep).join("/"));
-		expect(imports).toEqual([]);
+		expect(spikeImporters(root, read)).toEqual([]);
+	});
+
+	it("leaves reserved folders and files out of the spike-import scan, unread", () => {
+		const at = mkdtempSync(path.join(tmpdir(), "dy-spike-imports-"));
+		const word = ["si", "wc"].join("");
+		const scrub = (files: readonly string[]): string[] =>
+			files.map((file) => (reservedWord.test(file) ? "<reserved>" : file));
+		const off = 'import { reservedOffConfig } from "../../spikes/kit/off.ts";\n';
+		const files: Readonly<Record<string, string>> = {
+			"apps/a/src/plain.ts": "export const a = 1;\n",
+			"apps/a/src/uses.ts": 'import { x } from "../../../spikes/s01/src/x.ts";\n',
+			"packages/b/src/kit.mts": 'export * from "@draftyak/spike-kit";\n',
+			"plugins/c/node_modules/d/index.js": 'require("../../../../../spikes/s01/x.js");\n',
+			"plugins/c/dist/index.js": 'require("../../../spikes/s01/x.js");\n',
+			[`apps/hub-${word}/vitest.config.ts`]: off,
+			[`apps/hub-${word}/src/deep/a.ts`]: off,
+			[`apps/hub-${word}/unentered/b.ts`]: off,
+			[`plugins/c/src/x-${word}.ts`]: off,
+			[`packages/b/src/X-${word.toUpperCase()}.ts`]: off,
+		};
+		try {
+			for (const [file, text] of Object.entries(files)) {
+				mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
+				writeFileSync(path.join(at, file), text);
+			}
+			const reads: string[] = [];
+			const walked: string[] = [];
+			const found = spikeImporters(
+				at,
+				(file) => {
+					reads.push(file);
+					return readFileSync(path.join(at, file), "utf8");
+				},
+				(name) => walked.push(name),
+			);
+			expect(scrub(found)).toEqual(["apps/a/src/uses.ts", "packages/b/src/kit.mts"]);
+			expect(scrub(reads).toSorted()).toEqual([
+				"apps/a/src/plain.ts",
+				"apps/a/src/uses.ts",
+				"packages/b/src/kit.mts",
+			]);
+			// The reserved folder is offered and refused, so nothing inside it is offered.
+			expect(walked.some((name) => reservedWord.test(name))).toBe(true);
+			expect(scrub(walked.filter((name) => name.includes("unentered")))).toEqual([]);
+		} finally {
+			rmSync(at, { recursive: true, force: true });
+		}
+	});
+
+	it("leaves reserved packages out of the manifests it checks, unread", () => {
+		const at = mkdtempSync(path.join(tmpdir(), "dy-workspace-packages-"));
+		const word = ["si", "wc"].join("");
+		const scrub = (files: readonly string[]): string[] =>
+			files.map((file) => (reservedWord.test(file) ? "<reserved>" : file));
+		const plain = '{ "name": "@draftyak/a", "private": true }\n';
+		// A reserved manifest that is read fails to parse.
+		const files: Readonly<Record<string, string>> = {
+			"apps/a/package.json": plain,
+			"spikes/s01/package.json": plain,
+			[`apps/hub-${word}/package.json`]: "not JSON\n",
+			[`spikes/s70-${word}/package.json`]: "not JSON\n",
+			[`plugins/X-${word.toUpperCase()}/package.json`]: "not JSON\n",
+		};
+		try {
+			for (const [file, text] of Object.entries(files)) {
+				mkdirSync(path.dirname(path.join(at, file)), { recursive: true });
+				writeFileSync(path.join(at, file), text);
+			}
+			const reads: string[] = [];
+			const walked: string[] = [];
+			const found = workspacePackages(
+				at,
+				(file) => {
+					reads.push(file);
+					return readFileSync(path.join(at, file), "utf8");
+				},
+				(name) => walked.push(name),
+			);
+			expect(scrub(found.map(({ dir }) => dir))).toEqual(["apps/a", "spikes/s01"]);
+			expect(scrub(reads)).toEqual(["apps/a/package.json", "spikes/s01/package.json"]);
+			// Each reserved folder is offered and refused by the walk itself.
+			expect(new Set(walked.filter((name) => reservedWord.test(name))).size).toBe(3);
+		} finally {
+			rmSync(at, { recursive: true, force: true });
+		}
+		const tracked = [
+			"package.json",
+			"apps/a/package.json",
+			`apps/hub-${word}/package.json`,
+			`spikes/s70-${word}/nested/package.json`,
+			`packages/X-${word.toUpperCase()}/package.json`,
+			"packages/b/test/fixtures/c/package.json",
+		];
+		expect(scrub(tracked.filter(flagChecked))).toEqual(["package.json", "apps/a/package.json"]);
 	});
 
 	it("applies the .gitattributes rules", async () => {

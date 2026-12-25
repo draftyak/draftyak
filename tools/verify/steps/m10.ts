@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { withoutReservedTests } from "../../../reserved-tests.ts";
 import { cacheDir } from "../../../spikes/kit/repo.ts";
 import type { Step, StepContext } from "../lib/registry.ts";
 
@@ -87,18 +88,14 @@ export const cells: readonly Cell[] = Object.freeze([
 		pending("M10.5"),
 	),
 	heavy("installer-upgrade", "M10.5", "tools/installers", "upgrade", pending("M10.5")),
-	unit(
-		"hub-restore",
-		"M10.7",
-		"apps/hub",
-		"test/recovery/backup-install.test.ts",
-		pending("M10.7"),
-	),
+	unit("hub-restore", "M10.7", "apps/hub", "test/recovery/backup-install.test.ts"),
 	unit("cli-restore-unit", "M10.7", "apps/cli", "test/recovery/restore.test.ts", pending("M10.7")),
 	heavy("cli-restore", "M10.7", "apps/cli", "recovery/restore", pending("M10.7")),
 	unit("web-backup", "M10.7", "apps/web", "test/recovery/backup.test.ts", pending("M10.7")),
 	unit("web-restore", "M10.7", "apps/web", "test/recovery/restore.test.ts", pending("M10.7")),
-	unit("workflow-policy", "M10.8", "tools/ci-checks", "src/workflow-policy.test.ts"),
+	unit("workflow-policy-1", "M10.8", "tools/ci-checks", "src/workflow-policy.1.test.ts"),
+	unit("workflow-policy-2", "M10.8", "tools/ci-checks", "src/workflow-policy.2.test.ts"),
+	unit("workflow-policy-3", "M10.8", "tools/ci-checks", "src/workflow-policy.3.test.ts"),
 	unit("release-workflow", "M10.8", "tools/ci-checks", "src/release-workflow.test.ts"),
 	unit("guard-pilot-surfaces", "M10.8", "tools/release-guard", "test/pilot-surfaces.test.ts"),
 	unit("guard-desktop-scope", "M10.8", "tools/release-guard", "test/desktop-scope.test.ts"),
@@ -112,15 +109,9 @@ export const cells: readonly Cell[] = Object.freeze([
 	unit("launcher-renderer", "M10.10", "tools/packaging", "test/launcher-renderer.test.ts"),
 	heavy("npm-launcher", "M10.10", "tools/packaging", "npm"),
 	heavy("installed-cli-argv", "M10.10", "tools/packaging", "installed-cli-argv", pending("M10.10")),
-	heavy("compiled-doctor", "M10.11", "tools/doctor", "compiled-consumer", pending("M10.11")),
+	heavy("compiled-doctor", "M10.11", "tools/doctor", "compiled-consumer"),
 	unit("verify-m10", "M10.12", "tools/verify", "test/m10.test.ts"),
-	unit(
-		"hub-dev-key-class",
-		"M10.14",
-		"apps/hub",
-		"test/authz/dev-key-class.test.ts",
-		pending("M10.14"),
-	),
+	unit("hub-dev-key-class", "M10.14", "apps/hub", "test/authz/dev-key-class.test.ts"),
 	unit(
 		"desktop-assertions-unit",
 		"M10.14",
@@ -175,7 +166,8 @@ const passed = (tests: number): Verdict => ({
 
 const slashed = (file: string): string => file.replaceAll("\\", "/");
 
-// The release-guard suites read the bundled Node from fetch-node's cache and never download it.
+// The release-guard suites read the bundled Node from fetch-node's cache and never download it. Without
+// DRAFTYAK_RESERVED_TESTS, as in every gate's heavy step.
 function suiteEnv({ root, env }: StepContext): NodeJS.ProcessEnv {
 	const versions = readFileSync(path.join(root, "tools/fetch-node/versions.json"), "utf8");
 	const { bundled } = JSON.parse(versions) as { bundled: string };
@@ -184,6 +176,7 @@ function suiteEnv({ root, env }: StepContext): NodeJS.ProcessEnv {
 		DRAFTYAK_STRICT_SKIPS: "1",
 		DRAFTYAK_CACHE_DIR: cache,
 		DRAFTYAK_TEST_NODE_CACHE: path.join(cache, "node", bundled),
+		...withoutReservedTests(env),
 	};
 }
 

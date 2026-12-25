@@ -14,13 +14,18 @@ if (scenario === undefined || process.permission?.has("net") !== false)
 	throw new Error("DYTEST production invocation required");
 
 const host = stdioHost();
-if (scenario === "error-flag") {
+// The SDK lets neither of these out, so they are forged where the answer leaves the child.
+if (scenario === "error-flag" || scenario === "overlong") {
 	const send = host.transport.send.bind(host.transport);
 	host.transport.send = async (message, options) => {
 		if ("result" in message && message.result && typeof message.result === "object" &&
 			"structuredContent" in message.result && message.result.structuredContent &&
 			typeof message.result.structuredContent === "object" && "leaseMs" in message.result.structuredContent) {
-			return send({ ...message, result: { ...message.result, isError: true } }, options);
+			const forged = scenario === "error-flag" ? { isError: true } : { structuredContent: {
+				...message.result.structuredContent,
+				leaseMs: Number(message.result.structuredContent.leaseMs) + 1_000,
+			} };
+			return send({ ...message, result: { ...message.result, ...forged } }, options);
 		}
 		return send(message, options);
 	};

@@ -5,6 +5,7 @@ import {
 	type HostMethod,
 	type HostRequest,
 } from "@draftyak/protocol/host-channel";
+import type { ListenerRef } from "@draftyak/protocol/listener-v1";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	bootstrapSlackPlugin,
@@ -17,6 +18,9 @@ const meta = {
 	"io.modelcontextprotocol/clientCapabilities": {},
 };
 const SOCKET = "DYTEST-bootstrap-socket";
+const token = (value: number): string => Buffer.alloc(32, value).toString("base64url");
+const LISTENER: ListenerRef = { version: 1, id: token(1) };
+const LISTEN = { leaseMs: 10_000, listener: LISTENER };
 const frame = (value: unknown): string => `${HOST_FRAME_TAG}${JSON.stringify(value)}\n`;
 interface Reply {
 	readonly result?: { readonly isError?: boolean; readonly structuredContent?: unknown };
@@ -28,6 +32,8 @@ interface Peer {
 	readonly requests: HostRequest[];
 	readonly errors: unknown[];
 	call(name: string, args?: Record<string, unknown>): Promise<Reply>;
+	/** A channel_listen call whose listener the parent admits. */
+	listen(): Promise<Reply>;
 	request(method: HostMethod): Promise<HostRequest>;
 	respond(request: HostRequest, result: unknown): void;
 	message(): void;
@@ -64,8 +70,13 @@ function peer(
 					buffer = buffer.slice(end + 1);
 					if (line.startsWith(HOST_FRAME_TAG)) {
 						const request = HostMessage.parse(JSON.parse(line.slice(1)));
-						if (!("method" in request) || !("id" in request))
-							throw new Error("DYTEST request expected");
+						if (!("method" in request)) throw new Error("DYTEST request expected");
+						if (!("id" in request)) {
+							if (request.method !== "host/listener.ack")
+								throw new Error("DYTEST request expected");
+							end = buffer.indexOf("\n");
+							continue;
+						}
 						requests.push(request);
 						if (request.method === "host/fetch")
 							respond(request, {
@@ -121,6 +132,18 @@ function peer(
 			void reply.catch(() => {});
 			return reply;
 		},
+		async listen() {
+			const reply = await result.call("channel_listen", LISTEN);
+			input.write(
+				frame({
+					jsonrpc: "2.0",
+					listener: LISTENER,
+					method: "host/listener.disposition",
+					params: { controlId: token(2), status: "active" },
+				}),
+			);
+			return reply;
+		},
 		request(method) {
 			return vi.waitFor(() => {
 				const found = requests.find((request) => request.method === method);
@@ -132,6 +155,7 @@ function peer(
 			input.write(
 				frame({
 					jsonrpc: "2.0",
+					listener: LISTENER,
 					method: "host/ws.message",
 					params: {
 						socketId: SOCKET,
@@ -181,10 +205,10 @@ describe("Slack process bootstrap", () => {
 		const value = peer({
 			identity: { account: "DYTEST-account", instance: { id: "DYTEST-instance", config: {} } },
 		});
-		const reply = await value.call("channel_listen", { leaseMs: 10_000 });
+		const reply = await value.listen();
 		expect(reply.error).toBeUndefined();
 		expect(reply.result?.isError).not.toBe(true);
-		expect(reply.result?.structuredContent).toEqual({ leaseMs: 10_000 });
+		expect(reply.result?.structuredContent).toEqual(LISTEN);
 		value.message();
 		const ack = await value.request("host/ws.send");
 		await value.request("host/changed");
@@ -198,7 +222,7 @@ describe("Slack process bootstrap", () => {
 	});
 	it("joins normal socket close before closing the shared host and completion", async () => {
 		const value = peer({ holdClose: true });
-		await value.call("channel_listen", { leaseMs: 10_000 });
+		await value.listen();
 		let finished = false;
 		const closing = value.runtime.close().then(() => {
 			finished = true;
@@ -215,7 +239,7 @@ describe("Slack process bootstrap", () => {
 	});
 	it("joins local EOF cleanup during opening without asserting a remote close", async () => {
 		const value = peer({ holdOpen: true });
-		void value.call("channel_listen", { leaseMs: 10_000 });
+		void value.call("channel_listen", LISTEN);
 		await value.request("host/ws.open");
 		value.input.end();
 		await value.runtime.closed;
@@ -223,7 +247,7 @@ describe("Slack process bootstrap", () => {
 	});
 	it("joins EOF cleanup after a committed lease without another host request", async () => {
 		const value = peer();
-		await value.call("channel_listen", { leaseMs: 10_000 });
+		await value.listen();
 		const count = value.requests.length;
 		value.input.end();
 		await value.runtime.closed;
