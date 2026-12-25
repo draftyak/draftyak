@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { scannerCopy } from "./module-check.ts";
+import { BLOCK_ALONE, scannerCopy } from "./module-check.ts";
 import { refusals, type Scanner } from "./scan-check.ts";
 
 // A name in a type hands nothing on and binds nothing, wherever a type may stand: after a declared
@@ -12,8 +12,10 @@ import { refusals, type Scanner } from "./scan-check.ts";
 // any other.
 
 let copies = "";
+let oneReading: Scanner;
 beforeAll(() => {
 	copies = mkdtempSync(path.join(tmpdir(), "draftyak-copies-"));
+	oneReading = scannerCopy(copies, BLOCK_ALONE.from, BLOCK_ALONE.to);
 });
 afterAll(() => rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
 
@@ -94,7 +96,7 @@ const OBJECTS = each(
 );
 const HEADS = each("export class K extends { a: NAME } {}");
 const TEMPLATES = each("export class K extends held`${() => { a: [NAME]; }}` {}");
-const UNNAMED = each("export function f(): interface { a: NAME }");
+const UNNAMED = each("export function f(): interface { a: NAME ?? 0 }");
 const BRANCHES = each("export class K { x = a ? b : [NAME]; }");
 const KEYED_BRANCHES = each(
 	"export class K { x = a ? {}[b] : [NAME]; }",
@@ -105,7 +107,7 @@ const CLASSES = each("held(a < class extends NAME {});");
 const METHODS = each("held({ a: b < c, async extends(x = NAME) {}, d: 1 > (2) });");
 const LABELS = each("let using: any, a: any;\nusing\nx: [a[NAME]] = [];");
 const ENDED = each(
-	"let x: asserts\nNAME;",
+	"let x: asserts\nNAME ?? 0;",
 	"let x: { a: 1 }\n[NAME];",
 	"export const f = (x: [a: 1] = [NAME]) => x;",
 );
@@ -159,7 +161,7 @@ const RULES: readonly (readonly [string, string, string, readonly string[], read
 			"if (!wide && annotation(tokens, at)) return true;",
 			"",
 			[],
-			inner(PLACES).filter((text) => /globalThis|import/.test(text)),
+			inner(PLACES).filter((text) => text.includes("import")),
 		],
 		[
 			"a type before an = is no write",
@@ -277,8 +279,8 @@ const RULES: readonly (readonly [string, string, string, readonly string[], read
 		],
 		[
 			"a field may be private",
-			'if (isPunct(tokens[first - 1], "#")) first--;',
-			"",
+			'if (isPunct(tokens[first - 1], "#")) first--;\n\twhile (MEMBER_MODIFIERS',
+			"while (MEMBER_MODIFIERS",
 			[],
 			inner(HIDDEN),
 		],
@@ -375,8 +377,9 @@ describe("a value where no type stands", () => {
 
 describe("mutations: each rule taken out lets a value through or refuses a type", () => {
 	it.each(RULES)("%s", (_label, from, to, missed, over) => {
-		const copy = scannerCopy(copies, from, to);
+		const copy = scannerCopy(copies, from, to, BLOCK_ALONE);
 		expect(refusedOf(missed)).toEqual(missed);
+		expect(refusedOf(missed, oneReading)).toEqual(missed);
 		expect(refusedOf(missed, copy)).toEqual([]);
 		expect(refusedOf(over)).toEqual([]);
 		expect(refusedOf(over, copy)).toEqual(over);

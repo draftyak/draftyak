@@ -6668,6 +6668,70 @@ export const REVIEWED: readonly Reviewed[] = [
 // branch also judges those branches' checkouts (gate.ts --root), so they stand here and travel with every merge; `on`
 // is the first branch with the use, and `uses` the file's whole count there.
 export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
+	// The cases read which servers their spy on Node's own listen was called on, to close them, and let one
+	// listen fail with an error they make. Neither reaches a file or a program.
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "mock",
+		tokens: "contexts = ( ) = > listen . mock . contexts",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "mock",
+		tokens: "const server = listen . mock . contexts [ 0 ]",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "this",
+		tokens:
+			'listen . mockImplementationOnce ( function ( this : Server ) { process . nextTick ( ( ) = > this . emit ( "error" , new Error ( "DYTEST listen failure" ) ) ) ; return this ; } )',
+	},
+	// The case counts the receiver's calls of four of Buffer's own allocators, by the names its list holds,
+	// hands each on to the real one and puts all of them back.
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens: "[ name , buffer [ name ] ]",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens:
+			"buffer [ name ] = function ( this : unknown , . . . args : unknown [ ] ) : unknown { if ( fromReceiver ( ) ) observation . others ++ ; return Reflect . apply ( original as ( . . . values : unknown [ ] ) = > unknown , this , args ) ; }",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens: "for ( const [ name , original ] of originals ) buffer [ name ] = original",
+	},
+	// The browser's page counts its calls of window.open and hands each on to the real one.
+	{
+		on: "m3",
+		file: "apps/web/e2e/flags.spec.ts",
+		call: "this",
+		tokens:
+			'window . open = function ( this : Window , . . . args : Parameters < Window [ "open" ] > ) { attempts . push ( "window.open" ) ; return Reflect . apply ( open , this , args ) ; }',
+	},
+	// The case's window is an event target it has just made, and it puts the real one back.
+	{
+		on: "m3",
+		file: "apps/web/test/inbox-workspace-observer.test.ts",
+		call: "stubGlobal",
+		tokens: 'vi . stubGlobal ( "window" , fixtureWindow )',
+	},
+	// The case takes the listener it has just added off again.
+	{
+		on: "m1",
+		file: "packages/sdk/test/socket-buffering.test.ts",
+		call: "off",
+		tokens: 'releases . push ( ( ) = > process . off ( "unhandledRejection" , listener ) )',
+	},
 	// The case runs a workflow step's own text in bash with an empty PATH. A function named node takes
 	// every command of that text and runs a script the case has just written, which only records the
 	// arguments: no Turbo, test or app command starts.

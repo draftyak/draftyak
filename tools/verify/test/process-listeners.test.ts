@@ -88,7 +88,6 @@ const HELD = {
 };
 const GIVEN = {
 	arrow: `const get = () => process.on("exit", f);\nget()${SET}`,
-	"arrow-void": 'const get = () => void process.on("exit", f);',
 	return: 'function get() {\n\treturn process.on("exit", f);\n}',
 	throw: 'function get() {\n\tthrow process.on("exit", f);\n}',
 	yield: 'function* get() {\n\tyield process.on("exit", f);\n}',
@@ -127,6 +126,7 @@ describe("a call of process that returns process", () => {
 			while: 'while (ready) process.on("exit", f);',
 			do: 'do process.on("exit", f);\nwhile (ready);',
 			void: 'void process.once("exit", f);',
+			"void-in-an-arrow": 'const get = () => void process.on("exit", f);',
 			await: 'await process.on("exit", f);',
 			if: 'if (ready) process.once("exit", f);\nelse process.once("SIGINT", f);',
 			arrow: 'const start = () => {\n\tprocess.once("exit", f);\n};',

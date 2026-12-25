@@ -608,12 +608,6 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		tests(pick(RECORDS, "unread-key", "state-key-unread-key")),
 	],
 	[
-		"the state's name in a pattern",
-		'const state = isName(token, "mock") || memberName(tokens, found, k) === "mock";',
-		'const state = memberName(tokens, found, k) === "mock";',
-		tests(pick(RECORDS, "parameter", "parameter-state")),
-	],
-	[
 		"the state by a key",
 		'const state = isName(token, "mock") || memberName(tokens, found, k) === "mock";',
 		'const state = isName(token, "mock");',

@@ -190,7 +190,7 @@ const RULES: readonly (readonly [string, string, string, readonly string[], read
 		],
 		[
 			"a declared pattern may have a type",
-			"if (written || declaringWord(tokens, open) >= 0) return open;",
+			"if (written || later || declaringWord(tokens, open) >= 0) return open;",
 			"if (written) return open;",
 			LATER,
 			[],

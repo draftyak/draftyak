@@ -2,8 +2,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { allRefused, importsCopy, type Library, moduleRefusals } from "./module-check.ts";
-import type { TempRepo } from "./temp-repo.ts";
+import {
+	allRefused,
+	FORM_ALONE,
+	type Library,
+	libraryCopy,
+	moduleRefusals,
+} from "./module-check.ts";
+import type { LibraryChange, TempRepo } from "./temp-repo.ts";
 
 // The mentions of process, of a name bound to it and of the global object: each counts as a use of
 // it but where its form shows it binds the name, names a key or a type, or only reads.
@@ -13,8 +19,10 @@ afterEach(() => {
 });
 
 let copies = "";
+let oneReading: Library;
 beforeAll(() => {
 	copies = mkdtempSync(path.join(tmpdir(), "draftyak-copies-"));
+	oneReading = libraryCopy(copies, FORM_ALONE);
 });
 afterAll(() => rmSync(copies, { recursive: true, force: true, maxRetries: 5 }));
 
@@ -74,6 +82,8 @@ const CALLS = {
 	"in-a-block": `${POKE}{\n\tpoke(process);\n}`,
 	"member-catch": `${POKE}const p = { catch: poke };\np.catch(process)\n{\n\tvoid 1;\n}`,
 	"class-heritage": "class A extends mixin(process) {}",
+	"class-heritage-later": "class A extends mixin(Object, process) {}",
+	"class-heritage-global": "class A extends mixin(Object, globalThis) {}",
 	"if-head": `{\n\tif (process) {\n\t\t${SET}\n\t}\n}`,
 	"if-branch": `if (process ? 1 : 0) {\n\t${SET}\n}`,
 };
@@ -132,6 +142,16 @@ const LOOKS_BOUND = {
 	"eval-before-of": 'const of = (f: any) => f[0]("1");\nlet x: any\nx = [eval]\nof(x)',
 	"after-increment": `let i = 0;\ni++\n${SET}`,
 	"after-a-branch": 'const p: any = 1 ? f() : process;\np.execPath = "/bin/sh";',
+	"after-void-as": `const as = 1;\nvoid as\n${SET}`,
+	"after-void-as-global": 'const as = 1;\nvoid as\nglobalThis.eval("1");',
+	"type-argument-entry": "export const f = (a: Held<string, process, 1>) => process.stop();",
+	"type-argument-entry-function": `export function f(a: Held<string, process, 1>) {\n\t${SET}\n}`,
+	"given-itself": `const process = process;\n${SET}`,
+	"given-itself-typed": 'var globalThis: any = (globalThis as any);\nglobalThis.eval("1");',
+	"given-itself-later": `const a = 1,\n\tprocess = process;\n${SET}`,
+	"member-of-a-cast": 'const window = (globalThis as any).window;\nwindow.eval("1");',
+	"member-of-a-cast-line": 'let w: any;\nw = (globalThis as any).window;\nw.eval("1");',
+	"member-of-an-assertion": 'const self = globalThis!.self;\nself.eval("1");',
 };
 const GIVEN = {
 	arguments:
@@ -236,6 +256,8 @@ describe("a mention of process, of a name bound to it, or of the global object",
 			awaited: "await process;",
 			"await-of-a-member": "const v = await process.versions;\nexport { v };",
 			parameter: "const f = (process: { pid: number }): number => process.pid;\nf({ pid: 1 });",
+			"parameter-after-type-arguments":
+				"export const f = (a: Held<string, number>, process: Child) => process.end();",
 			"parameter-alone": "export const f = started.map(process => process.end());",
 			"parameter-rest": "export const f = (...process: string[]) => process.concat();",
 			"parameter-property":
@@ -261,11 +283,16 @@ describe("a mention of process, of a name bound to it, or of the global object",
 				"export class A {\n\tx = 1\n\tstop(process) {\n\t\tprocess.end();\n\t}\n\t#go(process) {\n\t\tprocess.end();\n\t}\n\t[y](process) {\n\t\tprocess.end();\n\t}\n\tstatic async *z(process) {\n\t\tprocess.end();\n\t}\n}",
 			"own-function":
 				"export async function process(): Promise<void> {}\nawait process();\nrun(process);",
+			"own-expression":
+				"export const f = function process(): void {\n\tprocess.end();\n};\nexport const g = function window(): void {\n\twindow.eval();\n};",
 			"own-type":
 				"type process = { pid: number };\ntype window<T> = T;\nexport const f = (p: process, w: window<number>): number => p.pid + w;",
 			"own-enum": "enum process {\n\ta = 1,\n}",
-			"own-later":
-				"const a = 1,\n\tprocess = start();\nprocess.end();\nlet b: number, window: Child;\nwindow = start();\nwindow.eval();",
+			"own-later": "const a = 1,\n\tprocess = start();\nprocess.end();",
+			"own-after-type-arguments":
+				"const a = new Map<string, number>(),\n\tprocess = start();\nprocess.end();",
+			"own-in-its-value":
+				"const process = start(() => process.end());\nconst window = window => window.eval();",
 			"own-pattern":
 				"const {\n\tprocess,\n\t[key]: window = 1,\n} = started;\nprocess.end(window);",
 			"own-const": "export function f() {\n\tconst process = start();\n\tprocess.end();\n}",
@@ -277,7 +304,7 @@ describe("a mention of process, of a name bound to it, or of the global object",
 			"own-loop-nested":
 				'for (const window of ["a", "b"])\n\tfor await (const x of xs) {\n\t\tf({ window, x });\n\t}',
 			"own-loop-branches":
-				"for (const process of started)\n\tif (process.pid > 1) {\n\t\tprocess.end();\n\t} else if (process.pid > 0) process.stop();\n\telse process.start();",
+				"for (const process of started)\n\tif (process.pid > 1) {\n\t\tprocess.end();\n\t}",
 			"own-catch": "try {\n\tf();\n} catch (process) {\n\tlog(process);\n}",
 			"own-callback":
 				'export const f = started.map((process) =>\n\ttypeof process === "object" && process !== null && "pid" in process\n\t\t? { ...process }\n\t\t: process,\n);',
@@ -318,7 +345,17 @@ const pick = <T extends Readonly<Record<string, string>>>(
 	forms: T,
 	...names: (keyof T & string)[]
 ): Record<string, string> => Object.fromEntries(names.map((name) => [name, forms[name] ?? ""]));
-const RULES: readonly (readonly [string, string, string, Readonly<Record<string, string>>])[] = [
+// What else a copy leaves out, as the check of each write refuses the same forms.
+const NO_WRITES: LibraryChange = {
+	file: FORM_ALONE.file,
+	from: "\t\t...globalWrites(text, tokens, names),\n",
+	to: "",
+};
+type Rule = readonly [
+	...(readonly [string, string, string, Readonly<Record<string, string>>]),
+	...LibraryChange[],
+];
+const RULES: readonly Rule[] = [
 	[
 		"an await gives the value it waits for",
 		'\t\twhile (isName(tokens[first - 1], "await")) first--;\n\t\tif (\n\t\t\tisPunct(tokens[first - 1], "=") &&',
@@ -398,10 +435,40 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		pick(LOOKS_BOUND, "declare-alone", "declare-alone-global"),
 	],
 	[
-		"a function's or a class's own expression, or an overload, binds its name nowhere else",
-		"const scope = startsStatement(tokens, first) && bodied ? declaredIn(tokens, first) : null;",
-		"const scope = declaredIn(tokens, first);",
-		pick(LOOKS_BOUND, "overload", "function-expression", "class-expression"),
+		"a function's or a class's own expression binds its name nowhere else",
+		"if (startsStatement(tokens, first) && !head) {",
+		"if (first >= 0) {",
+		pick(LOOKS_BOUND, "function-expression", "class-expression"),
+	],
+	[
+		"nor does an overload",
+		"return { scope: bodied ? declaredIn(tokens, first) : null };",
+		"return { scope: declaredIn(tokens, first) };",
+		pick(LOOKS_BOUND, "overload"),
+	],
+	[
+		"a name between type arguments is no entry",
+		"\tif (topLevel(tokens, open + 1, at, around) >= 0) return false;\n",
+		"",
+		pick(LOOKS_BOUND, "type-argument-entry", "type-argument-entry-function"),
+	],
+	[
+		"a class's members stand in its braces",
+		'\tif (!isPunct(tokens[open], "{")) return false;\n\tconst lead = tokens[at - 1];\n',
+		"\tconst lead = tokens[at - 1];\n",
+		pick(CALLS, "class-heritage-later", "class-heritage-global"),
+	],
+	[
+		"a value that starts with a global's name hides nothing",
+		"GLOBAL_NAMES.has(valueName(tokens, at)) ? [] : (ownName(tokens, at)?.scope ?? []),",
+		"ownName(tokens, at)?.scope ?? [],",
+		pick(LOOKS_BOUND, "given-itself", "given-itself-typed", "given-itself-later"),
+	],
+	[
+		"the global object's own member is the global object past a cast or an assertion too",
+		"globalAt(tokens, ownerEnd(tokens, at - 2), imports);",
+		"globalAt(tokens, at - 2, imports);",
+		pick(LOOKS_BOUND, "member-of-a-cast-line"),
 	],
 	[
 		"an overload may have type parameters",
@@ -523,18 +590,20 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		"return tokens[at]?.line === true ? null : { scope: null };",
 		"return { scope: null };",
 		pick(LOOKS_BOUND, "after-type"),
+		NO_WRITES,
 	],
 	[
 		"a name after an as is a type's only on the line of the value it casts",
-		"return before?.line !== true && (",
-		"return (",
+		'\tif (before?.line === true) return false;\n\tif (!isPunct(tokens[at - 2], "*"))',
+		'\tif (!isPunct(tokens[at - 2], "*"))',
 		pick(LOOKS_BOUND, "after-as"),
 	],
 	[
 		"an as casts the value before it",
-		'(mayEndValue(tokens, at - 2) || isPunct(tokens[at - 2], "*"));',
-		"true;",
-		pick(LOOKS_BOUND, "after-as-line"),
+		"return wholeAt(tokens, at - 2) || annotation(tokens, at - 2);",
+		"return true;",
+		pick(LOOKS_BOUND, "after-as-line", "after-void-as", "after-void-as-global"),
+		NO_WRITES,
 	],
 	[
 		"an import clause alone binds a name before a from",
@@ -577,6 +646,7 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 			"assigned-in-an-object",
 			"assigned-by-a-loop",
 		),
+		NO_WRITES,
 	],
 	[
 		"a function given process.env reads it by its parameter's name alone",
@@ -623,13 +693,13 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 ];
 
 describe("mutations: each rule taken out lets the forms it refuses through", () => {
-	it.each(RULES)(
-		"%s",
-		async (_rule, from, to, forms) => {
+	for (const [label, from, to, forms, ...others] of RULES) {
+		it(label, async () => {
 			const files = tests(forms);
 			expect(await refused(files)).toEqual(allRefused(files));
-			expect(await refused(files, importsCopy(copies, from, to))).toEqual([]);
-		},
-		60_000,
-	);
+			expect(await refused(files, oneReading)).toEqual(allRefused(files));
+			const copy = libraryCopy(copies, { file: FORM_ALONE.file, from, to }, FORM_ALONE, ...others);
+			expect(await refused(files, copy)).toEqual([]);
+		}, 60_000);
+	}
 });

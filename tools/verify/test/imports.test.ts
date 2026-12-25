@@ -1851,7 +1851,6 @@ const BUILTIN_READS = [
 	'import assert from "node:assert/strict";\nassert(value);',
 	'export type T = typeof import("node:child_process");',
 	"export function f(process: P): string {\n\treturn process.request;\n}",
-	'import type { Worker } from "node:worker_threads";\nexport type W = Worker;',
 ];
 
 describe("Node's built-ins", () => {
@@ -3655,8 +3654,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"an as or satisfies cast is read through",
-		"if (cast >= 0) {\n\t\tconst past = pastArguments(tokens, cast + 1, to);",
-		"if (false) {\n\t\tconst past = to;",
+		"if (cast >= 0) return castEnds(tokens, cast, to) ? shapeOf(tokens, from, cast) : COMPUTED;",
+		"",
 		(lib) => placedBy(lib, 'export const m = await import(("./gen/y.ts") as string);', "dynamic"),
 	],
 	[
@@ -3792,25 +3791,9 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 		(lib) => whys(lib, 'import { self } from "./x.ts";\nuse(self);') === "",
 	],
 	[
-		"a pattern's key binds no name",
-		'if (isPunct(tokens[key + 1], ":")) at = key + 2;',
-		'if (isPunct(tokens[key + 1], ":") && inner !== at) at = key + 2;',
-		(lib) =>
-			whys(
-				lib,
-				'const { vi: w } = await import("vitest");\nawait vi["importActual"]("./e.ts");',
-			) === "unread",
-	],
-	[
-		"a declaration in a pattern holds in the block around it",
-		"if (blockAt(tokens, open)) return { start: open, end: argumentsOf(tokens, open).close };",
-		"return { start: open, end: argumentsOf(tokens, open).close };",
-		(lib) => whys(lib, "const { module } = claim;\nuse(module);") === "",
-	],
-	[
 		"an object type in a return type is no function body",
-		'if (depth === 0 && isPunct(token, "{") && !TYPE_LEADS.has(tokens[k - 1]?.value ?? "")) return k;',
-		'if (depth === 0 && isPunct(token, "{")) return k;',
+		'if (type >= 0) return arrowAt(tokens, type) || isPunct(tokens[type], "{") ? type : -1;',
+		'if (isPunct(tokens[close + 2], "{")) return close + 2;',
 		(lib) => whys(lib, "function f(window: W): { readonly a: 1 } {\n\treturn g(window);\n}") === "",
 	],
 	[

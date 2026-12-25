@@ -9135,6 +9135,43 @@ function laterReasons(
 	const bash =
 		'const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";';
 	return {
+		// The spy is on the real server's method, and the servers it was called on are only closed or asked
+		// for their port.
+		"apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts": (text) =>
+			once(
+				text,
+				'import { Server } from "node:net";',
+				"for (const server of contexts?.() ?? [])\n\t\tif (server instanceof Server && server.listening) server.close();",
+				'const listen = vi.spyOn(Server.prototype, "listen");\n\tcontexts = () => listen.mock.contexts;',
+				'const server = listen.mock.contexts[0];\n\t\t\tif (!(server instanceof Server)) throw new Error("Native listener not started");\n\t\t\treturn server;',
+				'listen.mockImplementationOnce(function (this: Server) {\n\t\tprocess.nextTick(() => this.emit("error", new Error("DYTEST listen failure")));\n\t\treturn this;\n\t});',
+			),
+		// Only the four names of the list are written, each with the real allocator behind it.
+		"apps/hub/test/kernel/sidecar-input.test.ts": (text) =>
+			once(
+				text,
+				'const WATCHED = ["allocUnsafe", "allocUnsafeSlow", "from", "concat"] as const;',
+				"const buffer = Buffer as unknown as Record<string, unknown>;\n\tconst alloc = Buffer.alloc;\n\tconst originals = WATCHED.map((name) => [name, buffer[name]] as const);",
+				"for (const [name, original] of originals) {\n\t\tbuffer[name] = function (this: unknown, ...args: unknown[]): unknown {\n\t\t\tif (fromReceiver()) observation.others++;\n\t\t\treturn Reflect.apply(original as (...values: unknown[]) => unknown, this, args);\n\t\t};\n\t}",
+				"for (const [name, original] of originals) buffer[name] = original;",
+			) && boundOnce(text, "WATCHED", "buffer", "originals"),
+		"apps/web/e2e/flags.spec.ts": (text) =>
+			once(
+				text,
+				"await page.addInitScript(() => {\n\t\t\t\tconst attempts: string[] = [];\n\t\t\t\tconst open = window.open;",
+				'window.open = function (this: Window, ...args: Parameters<Window["open"]>) {\n\t\t\t\t\tattempts.push("window.open");\n\t\t\t\t\treturn Reflect.apply(open, this, args);\n\t\t\t\t};',
+			),
+		"apps/web/test/inbox-workspace-observer.test.ts": (text) =>
+			once(
+				text,
+				'const fixtureWindow = new EventTarget() as EventTarget & {\n\t\treadonly inboxWorkspaceCspCountForTest: number;\n\t};\n\tvi.stubGlobal("window", fixtureWindow);',
+				"vi.unstubAllGlobals();",
+			),
+		"packages/sdk/test/socket-buffering.test.ts": (text) =>
+			once(
+				text,
+				'const listener = (reason: unknown): void => {\n\t\tunhandled.push(reason);\n\t};\n\tprocess.on("unhandledRejection", listener);\n\treleases.push(() => process.off("unhandledRejection", listener));',
+			),
 		// Before the workflow step's own text stands only a function named node, which nothing can
 		// define again; the script it runs is the text the case has just written, whole.
 		"tools/ci-checks/src/app-heavy-workflow.test.ts": (text) => {
@@ -9193,6 +9230,16 @@ function laterReasons(
 				'const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;\n\t\twrite(\n\t\t\tpath.join(folder, "vitest.config.mjs"),\n\t\t\t`import { vitestConfig } from ${JSON.stringify(shared)};\nexport default (env) => {\n\tconst config = vitestConfig(env);\n\treturn { ...config, test: { ...config.test, globals: true } };\n};\n`,\n\t\t);\n\n\t\tconst manifest = createRequire(import.meta.url).resolve("vitest/package.json");\n\t\tconst { bin } = JSON.parse(readFileSync(manifest, "utf8")) as { bin: { vitest: string } };\n\t\tconst script = [path.join(path.dirname(manifest), bin.vitest), "run", "--mode", "heavy"];',
 				"const inherited = /^(?:VITEST|TEST$|NODE_ENV$|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;\n\t\tconst clean = Object.fromEntries(\n\t\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t\t);",
 				'const passed = args.slice(args.indexOf("--") + 1);\n\t\t\tconst command = {\n\t\t\t\tcommand: process.execPath,\n\t\t\t\targs: [...script, "--configLoader", "native", ...passed],\n\t\t\t};\n\t\t\treturn (await capture(command,',
+			) && boundOnce(text, "shared", "script", "inherited", "clean"),
+		// The same on the two packages of a workspace, with their settings and tests.
+		"tools/verify/test/m5.test.ts": (text) =>
+			once(
+				text,
+				'const tmp = mkdtempSync(path.join(tmpdir(), "draftyak-m5-"));',
+				"const { root, ctx } = workspace();\n\t\tconst tests = {",
+				'const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;\n\t\tconst config = `import { heavyVitestConfig } from ${JSON.stringify(shared)};\nexport default (env) => {\n\tconst nothing = { description: "never there", detect: () => false };\n\tconst config = heavyVitestConfig(env, { nothing });\n\treturn { ...config, test: { ...config.test, globals: true } };\n};\n`;\n\t\tfor (const [file, source] of Object.entries(tests)) write(path.join(root, file), source);\n\t\tfor (const { folder } of table) write(path.join(root, folder, "vitest.config.mjs"), config);\n\n\t\tconst manifest = createRequire(import.meta.url).resolve("vitest/package.json");\n\t\tconst { bin } = JSON.parse(readFileSync(manifest, "utf8")) as { bin: { vitest: string } };\n\t\tconst script = [path.join(path.dirname(manifest), bin.vitest), "run"];',
+				"const inherited = /^(?:VITEST|TEST$|NODE_ENV$|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;\n\t\tconst clean = Object.fromEntries(\n\t\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t\t);",
+				'const passed = args.slice(args.indexOf("--") + 1);\n\t\t\tconst command = {\n\t\t\t\tcommand: process.execPath,\n\t\t\t\targs: [...script, ...mode, "--configLoader", "native", ...passed],\n\t\t\t};\n\t\t\tconst cwd = path.join(root, args[2]?.replace("--filter=./", "") ?? "");\n\t\t\treturn (await capture(command,',
 			) && boundOnce(text, "shared", "script", "inherited", "clean"),
 		// The factory hands on the real module with one function replaced by a step that starts nothing.
 		"tools/verify/test/m1b.test.ts": (text) =>
@@ -9705,6 +9752,11 @@ describe("the reviewed table", () => {
 			"tools/verify/test/m10.test.ts",
 			"a script that isn't the package's own",
 			[["path.dirname(manifest), bin.vitest)", 'folder, "run.mjs")']],
+		],
+		[
+			"tools/verify/test/m5.test.ts",
+			"a script that isn't the package's own",
+			[["path.dirname(manifest), bin.vitest)", 'root, "run.mjs")']],
 		],
 		[
 			"tools/verify/test/m1b.test.ts",
