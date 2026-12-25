@@ -20,6 +20,7 @@ import {
 	type NativeOutboxReadContext,
 } from "../api/device/outbox-context.ts";
 import { AuditChain } from "../audit/chain.ts";
+import { accountPorts, type ChannelAccounts } from "../channels/account-ports.ts";
 import { EventLog } from "../events/log.ts";
 import { singleOwnerIdentity } from "../extensions/free/identity.ts";
 import {
@@ -55,6 +56,7 @@ import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
+import type { NativeProposalProviders } from "../outbox/propose.ts";
 import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import {
 	createNativePluginRuntime,
@@ -378,6 +380,31 @@ export async function nativePairingWindows(
 	}
 }
 
+/** What the approvals can't find in their own session. */
+export interface NativeApprovalSources {
+	/** What a send is compared with. Without it no send can be reviewed or approved. */
+	readonly proposals?: NativeProposalProviders | undefined;
+	/** The channels whose accounts can be connected or disconnected. */
+	readonly channels?: readonly ChannelAccounts[];
+}
+/**
+ * Deep consuming seam for the start of the hub, which gives the approvals their sources. Only once,
+ * and before anything else asks for them: they are built with what is there at their first use.
+ */
+export function startNativeApprovals(
+	session: unknown,
+	{ proposals, channels = [] }: NativeApprovalSources,
+): NativeApprovalsHandle {
+	const owner = sessionOwner(session, "open");
+	if (owner.approvals) throw new HubSessionError("SESSION_UNAVAILABLE");
+	owner.approvals = createNativeApprovalsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+		owner.config.clock,
+		{ ...approvalPorts(session as HubSession, owner.config, channels), proposals },
+	);
+	return owner.approvals;
+}
 /** Deep consuming seam; the original Session owns and drains its one set of approval services. */
 export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 	const owner = sessionOwner(session, "open");
@@ -389,10 +416,15 @@ export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 	);
 	return owner.approvals;
 }
-/** All that the approvals get from the hub's other parts. The channels' `accountPorts` go here too. */
-function approvalPorts(session: HubSession, { bundles }: Settings): NativeApprovalPorts {
+/** All that the approvals get from the hub's other parts. */
+function approvalPorts(
+	session: HubSession,
+	{ bundles }: Settings,
+	channels: readonly ChannelAccounts[] = [],
+): NativeApprovalPorts {
 	return {
 		pairConfirmSas: nativePairingSas(session),
+		...accountPorts(channels),
 		...(bundles && { plugins: () => nativePluginActivations(session) }),
 	};
 }
