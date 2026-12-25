@@ -13,7 +13,7 @@ const [{ parseMail }, { newId }, { HubStore }, { clearRemovedTexts }, { nativeBi
 
 const LONGEST = 40_000;
 /** So many of the longest texts leave the index in one step. */
-const IN_ONE_STEP = 7;
+const IN_ONE_STEP = 3;
 
 let f: NativeParsedFixture;
 beforeEach(async () => {
@@ -67,7 +67,7 @@ const check = (): void =>
 describe("the texts of deleted mails", () => {
 	it("are found no more at once, and leave the search index in short steps", async () => {
 		const mails = await receiveMany(IN_ONE_STEP + 2);
-		expect([found("longword0"), found("longword8"), indexed()]).toEqual([1, 1, 9]);
+		expect([found("longword0"), found("longword4"), indexed()]).toEqual([1, 1, 5]);
 
 		f.apply(mails.map(deleted));
 		expect([waiting(), indexed()]).toEqual([2, 2]);
@@ -86,11 +86,11 @@ describe("the texts of deleted mails", () => {
 		expect(waiting()).toBe(2);
 
 		await receive("newword");
-		expect([found("newword"), found("longword7"), found("longword8")]).toEqual([1, 1, 0]);
+		expect([found("newword"), found("longword3"), found("longword4")]).toEqual([1, 1, 0]);
 		check();
 		f.apply([]);
 		expect([waiting(), indexed()]).toEqual([0, 2]);
-		expect([found("newword"), found("longword7"), found("longword8")]).toEqual([1, 1, 0]);
+		expect([found("newword"), found("longword3"), found("longword4")]).toEqual([1, 1, 0]);
 		check();
 	});
 
