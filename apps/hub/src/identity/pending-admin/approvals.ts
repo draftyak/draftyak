@@ -29,7 +29,14 @@ import {
 	adminOperationPinScope,
 	delegateAdminApprovals,
 } from "../challenges-admin.ts";
-import { type ClockSample, failure, guard, refuse, sample } from "../challenges-support.ts";
+import {
+	ChallengeError,
+	type ClockSample,
+	failure,
+	guard,
+	refuse,
+	sample,
+} from "../challenges-support.ts";
 import type { DeviceGrant } from "../devices.ts";
 import { type PinProof, PinService } from "../pin.ts";
 import type { PendingAdminChallenge, PendingAdminRecords } from "./records.ts";
@@ -230,12 +237,13 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 			const actor = { kind: "device", id: challenge.device } as const;
 			append.call(audit, tx, { id: newId(), at: wall(), action, actor, refs });
 		};
-		/** Whether the approval was stored, whatever failed after that. */
-		const stands = (): boolean => {
+		/** Whether the store holds the used-up approval. If it can't say, a deletion looks for itself. */
+		const saved = (target: ApprovalTarget): boolean => {
 			try {
-				return read.call(store, (db: SqlReader) => db.get(SPENT, [id]) !== undefined) as boolean;
-			} catch {
-				return refuse("UNAVAILABLE");
+				return read.call(store, (db: SqlReader) => db.get(SPENT, [id])) !== undefined;
+			} catch (error) {
+				target.committed?.();
+				throw error;
 			}
 		};
 		// Taken out while it is checked, so that a second attempt at the same time finds none.
@@ -255,6 +263,7 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 				ready();
 			}
 			let accepted: Accepted | undefined;
+			let fault: unknown;
 			try {
 				target.write((scope, sql) => {
 					const grant = approver(sql);
@@ -278,10 +287,10 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 					accepted = Object.freeze({ kind: STATEMENT, id });
 				});
 			} catch (error) {
-				// It can still fail after its commit. The change stands then, and so does this.
-				if (!accepted || !stands()) throw error;
+				fault = error;
 			}
-			if (!accepted) return refuse("UNAVAILABLE");
+			// It can still fail after its commit, or not say that it took the change back.
+			if (!accepted || !saved(target)) throw fault ?? new ChallengeError("UNAVAILABLE");
 			operations.delete(id);
 			target.committed?.();
 			return accepted;
