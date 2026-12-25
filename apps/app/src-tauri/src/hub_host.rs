@@ -27,7 +27,10 @@ use crate::{
     hub_child::{HubLaunch, wire::HubEndpoint},
     shell::Mode,
     shutdown::{DRAIN, HUB_STOP_UNCONFIRMED},
-    sidecar::{HubFailure, HubStatus, HubSupervisor, Policy, StartMaterial, StopOutcome},
+    sidecar::{
+        HubFailure, HubStatus, HubSupervisor, Policy, RECOVERY_CODE_REFUSED, StartMaterial,
+        StopOutcome,
+    },
     transport_adapter::HubClient,
     tray::hub::{HUB_UNAVAILABLE, HubEvents, HubLink, HubState},
     trust::{DeviceReport, HubStanding, HubTrust, TrustError},
@@ -684,6 +687,7 @@ impl Shared {
             HubFailure::StartMaterial => {
                 (self.parts.refusal)().unwrap_or(HUB_KEY_UNAVAILABLE).into()
             }
+            HubFailure::RecoveryCode => RECOVERY_CODE_REFUSED.into(),
             HubFailure::TooManyRestarts { code } => code
                 .filter(|code| is_code(code))
                 .unwrap_or_else(|| HUB_ENDED_TOO_OFTEN.into()),

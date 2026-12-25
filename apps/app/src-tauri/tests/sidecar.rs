@@ -63,8 +63,9 @@ struct Scene {
 
 impl Scene {
     /// Each entry says what one run of the hub does. The last one repeats. `+child` makes the hub
-    /// start another process, `+slow` makes it open its store like `opens-slowly`, and `+awake`
-    /// makes it ask for a computer that stays awake.
+    /// start another process, `+slow` makes it open its store like `opens-slowly`, `+remark` makes
+    /// it say that it goes on without a recovery code, and `+awake` makes it ask for a computer that
+    /// stays awake.
     fn new(runs: &[&str]) -> Self {
         Self::opening_for(OPENS_FOR, runs)
     }
@@ -489,6 +490,18 @@ fn a_hub_that_refuses_to_start_is_given_up_after_five_restarts() {
     );
     assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
     assert_eq!(scene.events(), ["started"; 6]);
+}
+
+#[test]
+fn a_refused_recovery_code_is_not_tried_again_and_an_ignored_one_ends_no_hub() {
+    let scene = Scene::new(&["crash+remark", "refuse-code"]);
+    let running = scene.start(quick());
+    running.ready();
+    assert_eq!(running.restarting().1, None);
+    running.opening();
+    assert_eq!(running.next(), HubStatus::Failed(HubFailure::RecoveryCode));
+    assert_eq!(running.supervisor.stop(PATIENCE), StopOutcome::NotRunning);
+    assert_eq!(scene.starts().len(), 2);
 }
 
 #[test]

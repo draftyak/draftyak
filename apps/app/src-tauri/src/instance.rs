@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 
 use zeroize::Zeroizing;
 
-use crate::autostart::launch::How;
+use crate::autostart::launch::{How, MINIMIZED};
 use crate::profile::{ProfileChoice, selection::select_native_profile};
 
 #[cfg(feature = "desktop")]
@@ -138,6 +138,13 @@ impl Launch {
     pub fn is_quiet(&self) -> bool {
         matches!(self.request, LaunchRequest::Quiet)
     }
+}
+
+/// The arguments for a start that takes the place of this one because its owner asked for that: the
+/// same profile, with the window and without the link that this start came with.
+pub(crate) fn again(mut arguments: Vec<OsString>) -> Vec<OsString> {
+    arguments.retain(|argument| argument != MINIMIZED && !is_link(argument));
+    arguments
 }
 
 fn is_link(argument: &OsString) -> bool {

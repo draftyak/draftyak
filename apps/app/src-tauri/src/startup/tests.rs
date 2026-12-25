@@ -1,4 +1,4 @@
-use super::{start, when_ready};
+use super::{Restart, start, when_ready};
 use crate::{
     profile::{ProfileChoice, ProfileName, context::configure_context},
     shell::{self, OpeningMain},
@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{cell::Cell, fs, path::PathBuf};
 use tauri::{
-    App, Builder, Context, Manager, RunEvent,
+    App, Builder, Context, Env, Manager, RunEvent,
     plugin::Builder as PluginBuilder,
     test::{MockRuntime, mock_builder},
 };
@@ -193,4 +193,29 @@ fn a_part_that_needs_the_event_loop_starts_once_it_is_ready() {
         });
     }
     assert_eq!(begun.get(), 1);
+}
+
+#[test]
+fn only_an_end_that_asked_for_a_restart_starts_the_app_again_and_with_its_window() {
+    let mut env = Env::default();
+    env.args_os = ["DYTEST", "--profile", "work", "--minimized"]
+        .map(Into::into)
+        .into();
+    let app = mock_builder()
+        // Tauri keeps this one instead of its own.
+        .manage(env)
+        .build(compiled_context(&named("dytest-startup-again")))
+        .expect("DYTEST mock application refused");
+    let started = Cell::new(0);
+    let start = |env: &Env| {
+        assert_eq!(env.args_os, ["DYTEST", "--profile", "work"]);
+        started.set(started.get() + 1);
+    };
+    for (asked, starts) in [(false, 0), (true, 1)] {
+        let mut restart = Restart { asked };
+        for event in [RunEvent::Ready, RunEvent::Exit] {
+            restart.on_event(app.handle(), &event, start);
+        }
+        assert_eq!(started.get(), starts);
+    }
 }

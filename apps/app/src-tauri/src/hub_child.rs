@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use draftyak_native_profile_resource::{ContainedChild, ContainedCommand};
 
@@ -18,6 +18,17 @@ use wire::{ControlFrame, HubFrame, StartFrame, read_frame};
 
 const MAX_LOG_LINE_BYTES: u64 = 4096;
 const MAX_CODE_BYTES: usize = 64;
+/// The hub says these at its start and goes on. So they are never why it ended.
+const REMARKS: [&[u8]; 3] = [
+    b"FIRST_RUN_RESTARTED",
+    b"RECOVERY_CODE_IGNORED",
+    b"TEMPORAL_MISSING",
+];
+/// As [`REMARKS`], for a control channel that didn't open.
+const CONTROL_REMARKS: &[u8] = b"CONTROL_";
+/// A hub that gives up says why and is gone within its own ten seconds. What it said longer ago was
+/// a remark too, such as an error of a service that it runs.
+const GONE_WITHIN: Duration = Duration::from_secs(12);
 const CODE_WITHIN: Duration = Duration::from_secs(1);
 const DATA_DIRECTORY: &str = "DRAFTYAK_DATA_DIR";
 /// The hub's store in the data directory, and what SQLite has yet to write into it.
@@ -194,7 +205,7 @@ impl HubProcess {
         })?;
         let (last_code, code) = mpsc::channel();
         serve("hub-log", move || {
-            let _ = last_code.send(read_code(stderr));
+            let _ = last_code.send(read_code(stderr, Instant::now));
         })?;
         Ok(Self {
             child,
@@ -224,11 +235,11 @@ impl HubProcess {
     }
 }
 
-/// Reads the hub's log to its end and returns the code of the last `hub: <CODE>` line. Everything
-/// else in the log is dropped here.
-fn read_code(log: impl Read) -> Option<String> {
+/// Reads the hub's log to its end and returns the code of the last `hub: <CODE>` line, unless the
+/// hub went on after it. Everything else in the log is dropped here.
+fn read_code(log: impl Read, now: impl Fn() -> Instant) -> Option<String> {
     let mut log = BufReader::new(log);
-    let mut last = None;
+    let mut last: Option<(String, Instant)> = None;
     let mut line = Vec::new();
     loop {
         line.clear();
@@ -237,12 +248,18 @@ fn read_code(log: impl Read) -> Option<String> {
             .read_until(b'\n', &mut line)
             .is_ok_and(|read| read > 0)
         {
-            return last;
+            let (code, said) = last?;
+            return (now().duration_since(said) <= GONE_WITHIN).then_some(code);
         }
         if let Some(code) = line.trim_ascii_end().strip_prefix(b"hub: ") {
             let known = |byte: &u8| byte.is_ascii_uppercase() || b"_0123456789".contains(byte);
-            if (1..=MAX_CODE_BYTES).contains(&code.len()) && code.iter().all(known) {
-                last = String::from_utf8(code.to_vec()).ok();
+            if (1..=MAX_CODE_BYTES).contains(&code.len())
+                && code.iter().all(known)
+                && !REMARKS.contains(&code)
+                && !code.starts_with(CONTROL_REMARKS)
+                && let Ok(code) = String::from_utf8(code.to_vec())
+            {
+                last = Some((code, now()));
             }
         }
     }

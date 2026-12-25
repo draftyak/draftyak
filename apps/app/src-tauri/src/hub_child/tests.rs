@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
@@ -228,7 +229,7 @@ fn a_link_that_leads_to_the_whole_installation_is_followed() {
 }
 
 #[test]
-fn only_the_last_fixed_code_of_the_log_is_kept() {
+fn only_the_last_fixed_code_that_is_no_remark_is_kept_of_the_log() {
     let long = format!("{}\n", "x".repeat(3 * MAX_LOG_LINE_BYTES as usize));
     let longest = "A".repeat(MAX_CODE_BYTES);
     for (log, code) in [
@@ -243,10 +244,78 @@ fn only_the_last_fixed_code_of_the_log_is_kept() {
         ("hub: could not open C:\\Users\n", None),
         ("hub: \n", None),
         ("  hub: INDENTED\n", None),
+        (
+            "hub: TEMPORAL_MISSING\nhub: FIRST_RUN_RESTARTED\nhub: RECOVERY_CODE_IGNORED\n",
+            None,
+        ),
+        (
+            "hub: OPEN_REFUSED\nhub: RECOVERY_CODE_IGNORED\nhub: CONTROL_FOLDER\n",
+            Some("OPEN_REFUSED"),
+        ),
+        (
+            "hub: RECOVERY_CODE_REFUSED\n",
+            Some("RECOVERY_CODE_REFUSED"),
+        ),
         (format!("hub: {longest}\n").as_str(), Some(longest.as_str())),
         (format!("hub: {longest}A\n").as_str(), None),
         (format!("{long}hub: AFTER\n").as_str(), Some("AFTER")),
     ] {
-        assert_eq!(read_code(log.as_bytes()).as_deref(), code, "{log:?}");
+        let read = read_code(log.as_bytes(), Instant::now);
+        assert_eq!(read.as_deref(), code, "{log:?}");
+    }
+}
+
+/// A log whose clock goes on by so many seconds before each line. An empty one is its end.
+struct Slow<'a> {
+    now: &'a Cell<Instant>,
+    lines: std::slice::Iter<'a, (u64, &'a str)>,
+}
+
+impl Read for Slow<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let (seconds, line) = self.lines.next().expect("nobody reads past the end");
+        self.now.set(self.now.get() + Duration::from_secs(*seconds));
+        buffer[..line.len()].copy_from_slice(line.as_bytes());
+        Ok(line.len())
+    }
+}
+
+#[test]
+fn a_code_counts_only_if_the_hub_ended_soon_after_it() {
+    let failed = "hub: CHANNEL_FAILED\n";
+    for (lines, code) in [
+        (
+            &[(60, "hub: UNEXPECTED_ERROR\n"), (11, "")][..],
+            Some("UNEXPECTED_ERROR"),
+        ),
+        (&[(60, failed), (13, "")], None),
+        (&[(60, failed), (9, "said by a package\n"), (9, "")], None),
+        (
+            &[(60, failed), (60, "hub: UNEXPECTED_ERROR\n"), (1, "")],
+            Some("UNEXPECTED_ERROR"),
+        ),
+    ] {
+        let now = Cell::new(Instant::now());
+        let log = Slow {
+            now: &now,
+            lines: lines.iter(),
+        };
+        assert_eq!(read_code(log, || now.get()).as_deref(), code, "{lines:?}");
+    }
+}
+
+/// By the hub's own code, so that a new one there fails here.
+#[test]
+fn every_code_that_the_hub_goes_on_after_is_a_remark() {
+    let hub = include_str!("../../../../hub/src/lifecycle/desktop-hub.ts");
+    let launch = include_str!("../../../../hub/src/lifecycle/preflight.ts");
+    let said = hub.split(" say(\"").skip(1);
+    let codes: Vec<_> = said
+        .chain(launch.split("warning: \"").skip(1))
+        .filter_map(|code| code.split('"').next())
+        .collect();
+    assert!(codes.contains(&"TEMPORAL_MISSING"), "{codes:?}");
+    for code in codes {
+        assert!(REMARKS.contains(&code.as_bytes()), "{code}");
     }
 }

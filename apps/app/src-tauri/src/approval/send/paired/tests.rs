@@ -98,7 +98,7 @@ async fn an_approval_carries_this_devices_signature_over_the_hubs_own_statement(
     assert_eq!((form.title, form.problem), ("Approved", None));
 
     let requests: Vec<Value> = (0..11).map(|_| hub.event("request")).collect();
-    assert_eq!(requests[5]["path"], "/device/v1/challenge");
+    assert_eq!(requests[5]["path"], "/device/v1/challenges");
     assert_eq!(requests[6]["path"], "/device/v1/approval/send");
     let envelope: Value = serde_json::from_str(requests[6]["body"].as_str().unwrap()).unwrap();
     assert_eq!(envelope["pin"], "493817");

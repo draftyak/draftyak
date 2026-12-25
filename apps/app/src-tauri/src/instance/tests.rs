@@ -74,6 +74,20 @@ fn a_quiet_start_and_a_shutdown_go_with_a_profile_and_a_link() {
 }
 
 #[test]
+fn a_start_in_place_of_this_one_keeps_only_the_profile() {
+    let link = format!("draftyak://pair#{CODE}");
+    let link = link.as_str();
+    for profile in [&[][..], &["--profile", "work"]] {
+        let kept = [&["DYTEST"][..], profile].concat();
+        for more in [&[][..], &["--minimized"], &[link], &["--minimized", link]] {
+            let started = [&kept[..], more].concat();
+            let arguments = again(started.iter().map(OsString::from).collect());
+            assert_eq!(arguments, kept);
+        }
+    }
+}
+
+#[test]
 fn reads_no_more_arguments_than_it_can_accept() {
     let mut read = 0;
     let endless = std::iter::repeat_with(|| {

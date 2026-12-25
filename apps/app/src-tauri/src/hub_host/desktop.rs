@@ -2,6 +2,7 @@
 //! page and its approval window.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -26,7 +27,7 @@ use crate::pairing::{self, intake::Place};
 use crate::profile::ProfileChoice;
 use crate::quit::site::Site;
 use crate::shell::{self, Mode};
-use crate::sidecar::{self, Policy};
+use crate::sidecar::{self, Policy, RECOVERY_CODE_REFUSED};
 use crate::transport_adapter::HubClient;
 use crate::tray;
 use crate::tray::hub::HubEvents;
@@ -34,8 +35,6 @@ use crate::trust::HubTrust;
 
 const UNAVAILABLE: &str = "HUB_HOST_UNAVAILABLE";
 const ASK_AGAIN: Duration = Duration::from_secs(30);
-/// The hub's own word for a recovery code that it does not take.
-const CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
 
 /// Before the main window opens, whose commands ask for the host.
 pub(crate) fn manage<R: Runtime>(
@@ -48,9 +47,11 @@ pub(crate) fn manage<R: Runtime>(
     let recovery = Box::new(move |hub_there: bool| code.code_for_start(hub_there));
     let (material, on_ready) = bootstrap::for_app(app, choice, recovery)?;
     let refusal = material.last_refusal();
-    let own = app.clone();
+    let (own, holder) = (app.clone(), app.clone());
     let parts = Parts {
-        store: Box::new(move || DeviceStore::open(&scope)),
+        store: Box::new(move || {
+            device_store(data_directory(&holder), || DeviceStore::open(&scope))
+        }),
         launch: Box::new(move || sidecar::desktop::launch(&own)),
         refusal: Box::new(move || refusal.code()),
         policy: Policy::default(),
@@ -60,6 +61,16 @@ pub(crate) fn manage<R: Runtime>(
     app.manage(keeper);
     app.manage(Arc::new(host));
     Ok(())
+}
+
+/// The profile's device keys, with its folder as the place that says when forgetting the hub isn't
+/// finished. They stay closed once the folder isn't this app's any more.
+fn device_store(
+    folder: Option<PathBuf>,
+    open: impl FnOnce() -> Result<DeviceStore, StoreError>,
+) -> Result<DeviceStore, StoreError> {
+    let folder = folder.ok_or(StoreError::Unavailable)?;
+    Ok(open()?.marking_in(&folder))
 }
 
 pub(crate) fn host<R: Runtime>(app: &AppHandle<R>) -> Option<Arc<HubHost>> {
@@ -116,7 +127,7 @@ impl onboarding::steps::Host for HubHost {
         let state = self.state();
         match (state.mode, &state.hub) {
             (Some(Mode::Hub), HubPhase::Ready) => HubStage::Ready,
-            (Some(Mode::Hub), HubPhase::Failed(code)) if code == CODE_REFUSED => {
+            (Some(Mode::Hub), HubPhase::Failed(code)) if code == RECOVERY_CODE_REFUSED => {
                 HubStage::CodeRefused
             }
             (Some(Mode::Hub), HubPhase::Failed(_)) => HubStage::Failed,
