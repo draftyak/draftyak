@@ -5,10 +5,18 @@ import {
 	type MountedApplication,
 	mountApplication,
 } from "../../src/app/mount-application.tsx";
+import type { KnownPage } from "../../src/desktop/desktop-bridge.ts";
+import { createDesktopPlatform, DESKTOP_API_ORIGIN } from "../../src/desktop/desktop-platform.ts";
 import { aiModes } from "../../src/features/ai-mode-store.ts";
 import type { AiModeSlots } from "../../src/features/ai-modes.ts";
-import type { AiModuleHost, AiModuleLoader } from "../../src/features/ai-module.ts";
+import {
+	AI_CREDENTIAL_OPERATIONS,
+	type AiCredentialOperation,
+	type AiModuleHost,
+	type AiModuleLoader,
+} from "../../src/features/ai-module.ts";
 import type { SpaPlatform } from "../../src/platform/spa-platform.ts";
+import { type FakeBridge, fakeBridge, reply } from "../desktop/desktop-fixtures.ts";
 
 vi.hoisted(() => {
 	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
@@ -17,6 +25,7 @@ vi.hoisted(() => {
 });
 
 const INSTANCE = "00000000000000000000000011";
+const OTHER = "00000000000000000000000012";
 const STATE = `/api/v1/ai/instances/${INSTANCE}/state`;
 const MODE = "dytest-mode";
 const slots: AiModeSlots = {
@@ -62,6 +71,18 @@ function lent(adapter: { mock: { calls: [AiModuleHost][] } }): AiModuleHost {
 	return host;
 }
 
+/** The application as the desktop app's page mounts it, over a scripted native bridge. */
+async function openInDesktop(): Promise<{ bridge: FakeBridge; host: AiModuleHost }> {
+	const bridge = fakeBridge(() => reply({ dytest: "DYTEST state" }));
+	const adapter = vi.fn((_: AiModuleHost) => slots);
+	await open({
+		platform: createDesktopPlatform(bridge),
+		baseUrl: new URL(DESKTOP_API_ORIGIN),
+		load: async () => ({ default: adapter }),
+	});
+	return { bridge, host: lent(adapter) };
+}
+
 beforeEach(() => {
 	requests = [];
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -100,21 +121,40 @@ describe("the application's optional module", () => {
 	});
 
 	it("gives the desktop app names and ids only, until the application ends", async () => {
-		const adapter = vi.fn((_: AiModuleHost) => slots);
-		const desktop = {
-			openReview: vi.fn(async (_review: unknown, _signal: AbortSignal) => "opened" as const),
-			openLink: vi.fn(async (_id: string) => {}),
-		};
-		await open({ load: async () => ({ default: adapter }), desktop });
-		const { approvals, openLink } = lent(adapter);
-		await expect(approvals?.adminOpen("ai.credential-connect", [INSTANCE])).resolves.toBe("opened");
-		const [review, active] = desktop.openReview.mock.calls[0] ?? [];
-		expect(review).toEqual({ kind: "ai.credential-connect", ids: [INSTANCE] });
-		await openLink?.("dytest-page");
-		expect(desktop.openLink.mock.calls).toEqual([["dytest-page"]]);
-		expect(active?.aborted).toBe(false);
+		const { bridge, host } = await openInDesktop();
+		await expect(host.readState(INSTANCE, signal())).resolves.toEqual({ dytest: "DYTEST state" });
+		expect(bridge.calls.map(({ call }) => call)).toContainEqual({
+			operation: "getAiInstanceState",
+			id: INSTANCE,
+			body: null,
+		});
+		const reviews = AI_CREDENTIAL_OPERATIONS.map((kind) => ({ kind, ids: [INSTANCE] }));
+		for (const kind of AI_CREDENTIAL_OPERATIONS)
+			await expect(host.approvals?.adminOpen(kind, [INSTANCE])).resolves.toBe("opened");
+		await host.openLink?.("manage-usage");
+		expect([bridge.reviews, bridge.pages]).toEqual([reviews, ["manage-usage"]]);
 		await close();
-		expect(active?.aborted).toBe(true);
+		await expect(host.approvals?.adminOpen("ai.credential-connect", [INSTANCE])).rejects.toThrow();
+		await expect(host.openLink?.("manage-usage")).rejects.toThrow();
+		expect([bridge.reviews, bridge.pages]).toEqual([reviews, ["manage-usage"]]);
+	});
+
+	it("passes on no other operation and no address", async () => {
+		const { bridge, host } = await openInDesktop();
+		const others: readonly [kind: string, ...ids: string[]][] = [
+			["plugin.install", INSTANCE, OTHER],
+			["account.connect", INSTANCE],
+			["send", INSTANCE],
+			["ai.credential-connect", INSTANCE, OTHER],
+			["ai.credential-connect", "https://dytest.example.invalid/"],
+		];
+		for (const [kind, ...ids] of others)
+			await expect(
+				host.approvals?.adminOpen(kind as AiCredentialOperation, ids as unknown as [string]),
+			).rejects.toThrow();
+		for (const page of ["https://dytest.example.invalid/", "javascript:alert(1)", "dytest-page"])
+			await expect(host.openLink?.(page as KnownPage)).rejects.toThrow();
+		expect([bridge.reviews, bridge.pages]).toEqual([[], []]);
 	});
 
 	it("isn't needed: without it, or if it can't be loaded, the application works", async () => {

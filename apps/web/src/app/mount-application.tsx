@@ -3,8 +3,13 @@ import { createApiClient } from "@draftyak/client";
 import { createHashHistory } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import type { DesktopHub } from "../desktop/desktop-platform.ts";
-import { type AiModuleHost, type AiModuleLoader, startAiModule } from "../features/ai-module.ts";
+import type { DesktopPlatform } from "../desktop/desktop-platform.ts";
+import {
+	AI_CREDENTIAL_OPERATIONS,
+	type AiModuleHost,
+	type AiModuleLoader,
+	startAiModule,
+} from "../features/ai-module.ts";
 import { openAddProvider } from "../features/ai-routing/add-provider.ts";
 import { createEventSession } from "../platform/event-session.ts";
 import { createHubConnection } from "../platform/hub-connection.ts";
@@ -15,16 +20,14 @@ import { createApplicationController } from "./application-controller.ts";
 import { addressedView, createAppRouter } from "./router.tsx";
 
 export interface MountApplicationOptions {
-	/** The application owns its platform from here on and closes it. */
-	readonly platform: SpaPlatform;
+	/**
+	 * The application owns its platform from here on and closes it. Only through the desktop app's can
+	 * anything be approved from this page.
+	 */
+	readonly platform: SpaPlatform | DesktopPlatform;
 	readonly baseUrl: URL;
 	/** Imports the optional module. The application neither waits for it nor needs it. */
 	readonly load?: AiModuleLoader;
-	/** What only the desktop app can do. Without it nothing can be approved from this page. */
-	readonly desktop?: Pick<DesktopHub, "openReview"> & {
-		/** Opens a page in the system browser by its id in the app. */
-		openLink(id: string): Promise<void>;
-	};
 }
 
 export interface MountedApplication {
@@ -34,21 +37,28 @@ export interface MountedApplication {
 
 type Refetch = (signal: AbortSignal) => Promise<void>;
 
+/** What the module may use of the desktop app. A browser's platform has neither part. */
 function desktopParts(
-	desktop: MountApplicationOptions["desktop"],
+	platform: MountApplicationOptions["platform"],
 	signal: AbortSignal,
 ): Pick<AiModuleHost, "approvals" | "openLink"> {
-	if (desktop === undefined) return { approvals: null, openLink: null };
+	if (!("openReview" in platform)) return { approvals: null, openLink: null };
 	return {
-		approvals: { adminOpen: (kind, ids) => desktop.openReview({ kind, ids }, signal) },
-		openLink: (id) => desktop.openLink(id),
+		approvals: {
+			async adminOpen(kind, ids) {
+				// The desktop app opens more reviews than these, and no other is the module's to ask for.
+				if (!AI_CREDENTIAL_OPERATIONS.includes(kind)) throw new Error("Operation refused");
+				return platform.openReview({ kind, ids }, signal);
+			},
+		},
+		openLink: (page) => platform.openPage(page, signal),
 	};
 }
 
 /** Joins the client, the controllers, the live updates and the views of one page. */
 export function mountApplication(
 	element: HTMLElement,
-	{ platform, baseUrl, load, desktop }: MountApplicationOptions,
+	{ platform, baseUrl, load }: MountApplicationOptions,
 ): MountedApplication {
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
@@ -72,7 +82,7 @@ export function mountApplication(
 		startAiModule(load, {
 			readState: instanceStateReader(hub.platform, baseUrl),
 			openAddProvider,
-			...desktopParts(desktop, ended.signal),
+			...desktopParts(platform, ended.signal),
 		});
 	let closing: Promise<void> | undefined;
 

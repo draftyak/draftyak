@@ -1,9 +1,14 @@
+import type { KnownPage } from "../desktop/desktop-bridge.ts";
 import type { DesktopReviewResult } from "../desktop/desktop-platform.ts";
 import { type AiModeSlots, addAiMode, publishAiModes } from "./ai-mode-store.ts";
 import type { AddProviderRequest } from "./ai-routing/add-provider.ts";
 
 /** The operations that give an AI instance its credential and take it away, by the hub's names. */
 export type AiCredentialOperation = "ai.credential-connect" | "ai.credential-disconnect";
+export const AI_CREDENTIAL_OPERATIONS: readonly AiCredentialOperation[] = Object.freeze([
+	"ai.credential-connect",
+	"ai.credential-disconnect",
+]);
 
 /** What the app lends the module. Ids and names go out through it, never an address or a secret. */
 export interface AiModuleHost {
@@ -17,8 +22,11 @@ export interface AiModuleHost {
 			ids: readonly [instanceId: string],
 		): Promise<DesktopReviewResult>;
 	} | null;
-	/** Opens a page in the system browser by its id in the app. Null where an ordinary link does it. */
-	readonly openLink: ((id: string) => Promise<void>) | null;
+	/**
+	 * Asks the owner, then opens a page in the system browser, by its name in the app. Null where an
+	 * ordinary link does it.
+	 */
+	readonly openLink: ((page: KnownPage) => Promise<void>) | null;
 	/** Only opens the add-provider flow. False when no screen is there to show it. */
 	openAddProvider(request: AddProviderRequest): boolean;
 }
