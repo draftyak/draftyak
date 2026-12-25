@@ -75,6 +75,12 @@ export function textSha256(text: string): string {
 		.digest("hex");
 }
 
+// Sent as it is, such a subject would be shown decoded, or folding it would leave a line of nothing
+// but white space, which some readers take for the end of the headers.
+function subjectText(subject: string): string {
+	return /=\?|^[ \t]|[ \t]{2}|[ \t]$/.test(subject) ? encodeWord(subject, "Q", 52) : subject;
+}
+
 export function normalizeSubject(subject: string): string {
 	if (typeof subject !== "string") throw new MimeError("BAD_INPUT");
 	if (
@@ -83,12 +89,6 @@ export function normalizeSubject(subject: string): string {
 	)
 		throw new MimeError("TOO_LARGE");
 	return subject.replace(/\s+/g, " ").trim();
-}
-
-// Sent as it is, such a subject would be shown decoded, or folding it would leave a line of nothing
-// but white space, which some readers take for the end of the headers.
-function subjectText(subject: string): string {
-	return /=\?|^[ \t]|[ \t]{2}|[ \t]$/.test(subject) ? encodeWord(subject, "Q", 52) : subject;
 }
 
 function messageId(value: string): void {
