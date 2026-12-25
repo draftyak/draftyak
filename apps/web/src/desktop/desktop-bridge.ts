@@ -15,15 +15,27 @@ export type DesktopOperation =
 	| "getSchedulingNotice"
 	| "acknowledgeSchedulingNotice"
 	| "pageScheduledSends"
-	| "cancelOutboxItem";
+	| "cancelOutboxItem"
+	| "listConversationDrafts"
+	| "getCurrentDraft"
+	| "pageDraftRevisions"
+	| "saveDraftRevision"
+	| "startReplyDraft"
+	| "discardDraft"
+	| "requestDraftSend"
+	| "pageOutboxItems"
+	| "getOutboxItem";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
-	/** The record to read, cancel or list from, or the last id of the page before; null without one. */
+	/** The record to read, change or list from, or the last id of the page before; null without one. */
 	readonly id: string | null;
-	/** Where an older page of mail starts, as the hub named it; null for every other call. */
+	/**
+	 * Where a further page starts: the hub's cursor for older mail, the last id for older sends or,
+	 * for a draft's revisions, the number of the one before it. Null for every other call.
+	 */
 	readonly before: string | null;
-	/** Owner settings as the typed client serialized them; null for every other operation. */
+	/** Owner settings or a change to a draft as the typed client serialized it; null otherwise. */
 	readonly body: Uint8Array | null;
 }
 
