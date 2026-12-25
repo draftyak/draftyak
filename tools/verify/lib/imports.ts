@@ -4768,7 +4768,7 @@ function childUses(
 ): Unplaced[] {
 	const items: Unplaced[] = [];
 	const bindings = childBindings(tokens, found, names, runners);
-	const programs = programReader(tokens, found);
+	const programs = programReader(tokens, found, bindings);
 	const registered = registers(tokens);
 	for (const [k, token] of tokens.entries()) {
 		// A shell turned on for a child by options built elsewhere: { shell: true }.
@@ -5240,10 +5240,12 @@ function shellOption(
 // and UNPLACED_PROGRAM for a value that is none of these, and beside each file named by a path,
 // which the reader doesn't read and the module may have made or copied there. words(start, end): the
 // strings of an array literal, or of a name bound once to one, through spreads of such names,
-// UNPLACED_PROGRAM for any other element; null where the value is no such array.
+// UNPLACED_PROGRAM for any other element; null where the value is no such array, or a use of the
+// name may change it, as any call given it may but one of `children` (childBindings).
 function programReader(
 	tokens: readonly Token[],
 	found: readonly Scanned[],
+	children: ReadonlyMap<string, readonly ChildBinding[]> = new Map(),
 ): {
 	readonly names: (start: number, end: number) => readonly string[];
 	readonly words: (start: number, end: number) => readonly string[] | null;
@@ -5456,11 +5458,23 @@ function programReader(
 		}
 		return found;
 	};
+	// Whether the call whose callee ends at tokens[at] is a child process function's: by a name the
+	// file binds once, in an import clause, to one or, for a member by name, to the whole module. Any
+	// other callee may be a function or a method of the file's own, whatever its name.
+	const startsChild = (at: number): boolean => {
+		const member = memberDot(tokens, at - 1);
+		const name = member ? at - 2 : at;
+		if (memberDot(tokens, name - 1) || isPunct(tokens[name - 1], "#")) return false;
+		if (!sole(name) || !imported(tokens, sitesAt(name)[0] ?? -1)) return false;
+		const held = childHeld(children, tokens[name]?.value ?? "", name)?.call;
+		if (member) return held === null && CHILD_CALLS.has(tokens[at]?.value ?? "");
+		return CHILD_CALLS.has(held ?? "");
+	};
 	// Whether a module may change the array a name holds at tokens[use]: any use, in the block of the
 	// declaration that holds there and where that declaration holds, of the name but that one, a
 	// member read by a name of ARRAY_READS that hands the array to no callback that may change it
 	// (handsArray), and a keyed member that changes nothing (keyedChange), neither written nor
-	// deleted, a spread, and another child process call's argument list.
+	// deleted, a spread, and the argument list of another child's call (startsChild).
 	const changed = (name: string, use: number): boolean => {
 		const declaration = innermost(name, use);
 		const block = scopes.get(declaration);
@@ -5491,9 +5505,8 @@ function programReader(
 				return keyedChange(tokens, keys, close) || memberWritten(tokens, close);
 			}
 			const open = openerBefore(tokens, k);
-			const callee = tokens[open - 1]?.value ?? "";
 			const listed = argumentsOf(tokens, open).args[1];
-			const child = isPunct(tokens[open], "(") && CHILD_CALLS.has(callee);
+			const child = isPunct(tokens[open], "(") && startsChild(open - 1);
 			return !(child && listed?.[0] === k && listed[1] === k + 1);
 		});
 	};
@@ -7577,16 +7590,16 @@ function handsArray(
 
 // Whether a keyed member of an array whose ] is tokens[close], by a key that gives `keys` (null for
 // a key the reader can't read), may change the array, written or not: a call of it in place, through
-// parentheses, a non-null assertion, an optional call's ?. or type arguments, or a template, which
-// hands a method the array as its this, but of an index, a key that names a member but one of
+// parentheses, a cast, a non-null assertion, an optional call's ?. or type arguments, or a template,
+// which hands a method the array as its this, but of an index, a key that names a member but one of
 // ARRAY_READS, and one of those that hands the array to a callback that may change it (handsArray).
 function keyedChange(
 	tokens: readonly Token[],
 	keys: readonly string[] | null,
 	close: number,
 ): boolean {
-	let after = close + 1;
-	while (isPunct(tokens[after], ")") || isPunct(tokens[after], "!")) after++;
+	let after = wrappedEnd(tokens, close) + 1;
+	while (isPunct(tokens[after], ")")) after = wrappedEnd(tokens, after) + 1;
 	// The scanner reads ?. as a dot before type arguments or a spaced (: a[k]?.<T>(b), a[k]?. (b).
 	if (isPunct(tokens[after], ".") && ["<", "("].some((mark) => isPunct(tokens[after + 1], mark))) {
 		after++;
@@ -8527,16 +8540,20 @@ function prototypeWrites(
 			}
 		}
 	}
-	// The last token of the member chain that starts at tokens[at], past calls and brackets; a keyed
+	// The last token of the member chain from the member at tokens[at] on of the value that starts at
+	// tokens[start], past calls, brackets and the parentheses and casts around a part of it; a keyed
 	// member's from its bracket's end.
-	const chainEnd = (at: number): number => {
+	const chainEnd = (start: number, at: number): number => {
+		let from = start;
 		let k = isPunct(tokens[at], "[") ? argumentsOf(tokens, at).close : at;
 		for (;;) {
-			if (isPunct(tokens[k + 1], "!") && !isPunct(tokens[k + 2], "=")) k++;
-			if (isPunct(tokens[k + 1], ".") && tokens[k + 2]?.type === "name") k += 2;
-			else if (isPunct(tokens[k + 1], "[") || isPunct(tokens[k + 1], "(")) {
-				k = argumentsOf(tokens, k + 1).close;
+			const part = unwrapped(tokens, from, k, names);
+			const next = part.end + 1;
+			if (isPunct(tokens[next], ".") && tokens[next + 1]?.type === "name") k = next + 1;
+			else if (isPunct(tokens[next], "[") || isPunct(tokens[next], "(")) {
+				k = argumentsOf(tokens, next).close;
 			} else return k;
+			from = part.start;
 		}
 	};
 	// The first token of the value that ends at tokens[end]: a member chain past calls and brackets.
@@ -8779,7 +8796,7 @@ function prototypeWrites(
 			const spelled = close < 0 ? null : keys.spelling(read.at + 1, close - 1, -1).words;
 			const words = spelled ?? [read.name ?? ""];
 			const defines = words.some((word) => ACCESSOR_SETTERS.has(word));
-			if (defines || memberWritten(tokens, chainEnd(read.at))) report(call, at);
+			if (defines || memberWritten(tokens, chainEnd(s, read.at))) report(call, at);
 			return;
 		}
 		if (["typeof", "compare", "expect"].includes(read.place)) return;
@@ -9090,7 +9107,7 @@ function prototypeWrites(
 			report(callee, at);
 			return;
 		}
-		const start = chainStart(tokens, open - 1);
+		let start = chainStart(tokens, open - 1);
 		for (const key of new Set(named)) {
 			if (key === "prototype" && ownClass(owner) && !builtin(owner)) continue;
 			origin = key === "prototype" && !builtin(owner) ? originOf(owner) : null;
@@ -9103,7 +9120,7 @@ function prototypeWrites(
 		// A key the reader can't read: the value it gives, or its descriptor's, used in place.
 		let value = close;
 		if (callee !== "Reflect.get") {
-			while (isPunct(tokens[value + 1], "!")) value++;
+			({ start, end: value } = unwrapped(tokens, start, close, names));
 			const held = ["value", "get"].includes(tokens[value + 2]?.value ?? "");
 			if (!isPunct(tokens[value + 1], ".") || !held) return;
 			value += 2;
@@ -9199,7 +9216,8 @@ function scriptUrls(tokens: readonly Token[], range: readonly [number, number]):
 
 // Whether a child's script, tokens[range], is a path made from one literal against import.meta.url
 // (fileURLToPath(new URL(…, import.meta.url)) or new URL(…, import.meta.url).pathname), or a name
-// that one const declaration of the file binds to one and nothing binds again (bindingSites).
+// that one const declaration of the file, whose block holds the use, binds to one and nothing binds
+// again (bindingSites).
 function placedScript(tokens: readonly Token[], range: readonly [number, number]): boolean {
 	const made = (start: number, end: number): boolean => {
 		const shape = urlShape(tokens, start, end);
@@ -9221,6 +9239,10 @@ function placedScript(tokens: readonly Token[], range: readonly [number, number]
 		return false;
 	if (!isPunct(tokens[only + 1], "=")) return false;
 	if (bindingSites(tokens, name.value).some((site) => site !== only)) return false;
+	// A const in a loop's head holds in its loop alone.
+	const block = blockOf(tokens, only);
+	const head = isPunct(tokens[openerBefore(tokens, only)], "(");
+	if (head || range[0] < block.start || range[0] > block.end) return false;
 	return made(only + 2, valueEnd(tokens, only + 2));
 }
 
