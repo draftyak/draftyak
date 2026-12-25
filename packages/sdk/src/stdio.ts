@@ -122,6 +122,8 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 		input.off("data", data);
 		input.off("end", end);
 		input.off("error", fail);
+		// Nothing else reads the process's own input, so an open one must not keep the process.
+		if (input === process.stdin) process.stdin.unref?.();
 		output.off("error", fail);
 		for (const request of pending.values()) {
 			request.cleanup();
