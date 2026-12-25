@@ -98,7 +98,8 @@ const workWrite = WorkDatabase.prototype.write,
 	workSql = WorkDatabase.prototype.sql,
 	workAbort = WorkDatabase.prototype.abort;
 const auditVerify = AuditChain.prototype.verify,
-	auditAppend = AuditChain.prototype.append;
+	auditAppend = AuditChain.prototype.append,
+	auditLookup = AuditChain.prototype.lookup;
 const registryStore = DeviceRegistry.prototype.assertStore,
 	registryIdentity = DeviceRegistry.prototype.assertIdentity;
 const registryState = DeviceRegistry.prototype.state;
@@ -384,7 +385,8 @@ export class NativeAccountModeOperations {
 			row.state !== record.state
 		)
 			refuse();
-		const latest = tx.get<{ seq: number; mac: string }>(
+		const log = auditLookup.call(this.#audit, tx, record.id);
+		const latest = log.get<{ seq: number; mac: string }>(
 			"SELECT seq,mac FROM main.audit_events NOT INDEXED WHERE action IN ('admin.account_mode.opened','admin.account_mode.applied') AND refs=? ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ account: record.account.id, operation: record.id })],
 		);

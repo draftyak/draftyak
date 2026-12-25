@@ -10,10 +10,12 @@ import {
 	isStoreReader,
 	type SqlReader,
 	type SqlTransaction,
+	type SqlValue,
 	type StoreProof,
 	storeProof,
 } from "../store/store.ts";
 import { auditHeadTag } from "./head.ts";
+import { NamedRows } from "./named-rows.ts";
 
 export type AuditInput = AuditEvent;
 interface AuditRow {
@@ -43,6 +45,9 @@ interface Segment {
 	readonly mac: string;
 	/** Monotonic time at which the read that these rows belong to began. */
 	readonly readAt: number;
+	/** The ids that the rows name are the first `named` in here. */
+	readonly names: NamedRows;
+	readonly named: number;
 }
 export interface AuditExportOptions {
 	readonly afterSeq?: number;
@@ -61,6 +66,8 @@ export interface AuditExportPage {
 export const AUDIT_VERIFY_BATCH_SIZE: number = 128;
 /** The first check this long after the last full read began reads every row again. */
 export const AUDIT_FULL_READ_MS: number = 24 * 60 * 60_000;
+/** A look-up with more places than this reads the whole log instead. */
+export const AUDIT_LOOKUP_MAX_PLACES: number = 1000;
 export const AUDIT_EXPORT_MAX_EVENTS: number = 1000;
 export const AUDIT_EXPORT_MAX_BYTES: number = 2 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
@@ -87,6 +94,8 @@ const ROW_SQL = [
 const BATCH_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq>? AND main.audit_events.seq<=? ORDER BY main.audit_events.seq LIMIT ?`;
 const ANCHOR_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq=?`;
 const SURPLUS_SQL = "SELECT 1 FROM main.audit_events WHERE seq<1 OR seq>? LIMIT 1";
+const UNREAD_SQL = `SELECT seq FROM main.audit_events WHERE seq<1 OR seq>? LIMIT ${AUDIT_LOOKUP_MAX_PLACES + 1}`;
+const LOOKUP_SOURCE = /\bFROM main\.audit_events(?: NOT INDEXED)?(?= WHERE )/;
 // As 0001_chain.sql creates them: no statement of this connection can change or remove a row.
 const GUARDS = ["audit_no_update BEFORE UPDATE", "audit_no_delete BEFORE DELETE"].map(
 	(guard) =>
@@ -364,9 +373,12 @@ export class AuditChain {
 		if (known && known.seq > head.audit_seq) throw headFailure();
 		const kept = known && proof && !whole && this.#unchanged(known, proof) ? known : undefined,
 			from = Math.min(fromSeq ?? 1, known?.from ?? Number.POSITIVE_INFINITY),
-			readAt = kept ? kept.readAt : this.#clock.monotonicMs();
-		const accept = (row: AuditRow): void => {
+			readAt = kept ? kept.readAt : this.#clock.monotonicMs(),
+			names = kept ? kept.names : new NamedRows();
+		if (kept) names.keep(kept.named);
+		const accept = (row: AuditRow, { refs }: AuditEvent): void => {
 			if (row.seq === known?.seq && row.mac !== known.mac) throw headFailure();
+			for (const id of Object.values(refs)) names.add(row.seq, id);
 		};
 		const span = (end: number): { previous: string; mac: string } => {
 			const first = from === 1 ? { previous: "", mac: "" } : this.#first(db, from, accept);
@@ -403,6 +415,8 @@ export class AuditChain {
 				seq: head.audit_seq,
 				mac: head.audit_head,
 				readAt,
+				names,
+				named: names.size,
 			});
 	}
 	/** Checks the whole log, or from `fromSeq` on if that isn't null. */
@@ -437,6 +451,43 @@ export class AuditChain {
 	/** The same check as verify, for callers that repeat it in one scope. */
 	verifyScope(db: SqlReader): void {
 		this.#check(db, null);
+	}
+	/** The places of the rows that name the id and of those not read yet; undefined means all rows. */
+	#places(db: SqlReader, id: string): number[] | undefined {
+		const proof = storeProof(db),
+			known = this.#known(db, proof);
+		if (!proof || known?.from !== 1 || !this.#unchanged(known, proof)) return undefined;
+		const places = known.names.find(id, known.named);
+		for (const { seq } of db.all<{ seq: number }>(UNREAD_SQL, [known.seq])) places.push(seq);
+		if (places.length > AUDIT_LOOKUP_MAX_PLACES || !places.every(Number.isSafeInteger))
+			return undefined;
+		return places.length ? places : [0];
+	}
+	/**
+	 * A reader for look-ups of one id in the log. Its queries `FROM main.audit_events` read only the
+	 * rows that name the id, and those that no check has read yet. They find them by their places in
+	 * the table: the MACs cover rows, not indexes, so no index is asked. A query must need no other
+	 * rows. Without checked rows to go by it reads the whole log.
+	 */
+	lookup(db: SqlReader, id: string): SqlReader {
+		const run = <T>(sql: string, read: (sql: string) => T): T => {
+			if (!LOOKUP_SOURCE.test(sql)) return read(sql);
+			try {
+				const places = this.#places(db, id);
+				if (!places) return read(sql);
+				const rows = `FROM (SELECT * FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()}))`;
+				return read(sql.replace(LOOKUP_SOURCE, rows));
+			} catch (error) {
+				this.#forget(db);
+				throw error;
+			}
+		};
+		return Object.freeze({
+			get: <T>(sql: string, bindings?: readonly SqlValue[]): T | undefined =>
+				run(sql, (text) => db.get<T>(text, bindings)),
+			all: <T>(sql: string, bindings?: readonly SqlValue[]): T[] =>
+				run(sql, (text) => db.all<T>(text, bindings)),
+		});
 	}
 	/** A page is released only after its pinned chain and final authenticated head verify. */
 	exportVerifiedJsonl(db: SqlReader, options: AuditExportOptions = {}): AuditExportPage {
