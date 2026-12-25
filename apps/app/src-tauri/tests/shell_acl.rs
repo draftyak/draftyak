@@ -10,7 +10,7 @@ use std::{
 };
 
 use draftyak_desktop::{
-    admin::door::Door,
+    admin::{door::Door, removal_door::RemovalDoor},
     approval::{
         desk::Desk,
         operation::Asked,
@@ -138,6 +138,7 @@ fn invoke(
 /// Everything the main window's page may ask.
 const COMMANDS: &[&str] = &[
     "admin_open",
+    "device_removal_open",
     "hub_events",
     "hub_events_stop",
     "hub_request",
@@ -563,6 +564,11 @@ fn no_request_takes_the_window_from_a_running_press() {
     };
     app.manage(shell::ForgetDoor::new(opens.clone()));
     app.manage(shell::PairingDoor::new(opens.clone(), || false));
+    let removes = opens.clone();
+    app.manage(RemovalDoor::new(move |_| {
+        let opened = removes();
+        async move { opened }
+    }));
     app.manage(Door::new(move |_| {
         let opened = opens();
         async move { opened }
@@ -577,6 +583,7 @@ fn no_request_takes_the_window_from_a_running_press() {
     });
     let requests = [
         ("admin_open", json!({"kind": "data.backup", "ids": []})),
+        ("device_removal_open", json!({"id": ITEM})),
         ("shell_forget", json!({})),
         ("shell_open_pairing", json!({})),
     ];
@@ -589,7 +596,7 @@ fn no_request_takes_the_window_from_a_running_press() {
         Err("APPROVAL_WINDOW_BUSY")
     );
     assert_eq!(seen.closed.load(Ordering::SeqCst), 0);
-    assert_eq!(late.closed.load(Ordering::SeqCst), 4);
+    assert_eq!(late.closed.load(Ordering::SeqCst), 5);
     release.send(()).unwrap();
     assert_eq!(pressing.join().unwrap(), Ok(Value::Null));
     for (command, body) in requests {
@@ -1183,6 +1190,81 @@ fn nothing_opens_before_the_app_can_reach_a_hub() {
     app.manage(Door::new(|_| async { Ok(()) }));
     assert_eq!(tokens(), Err(json!("HUB_NOT_READY")));
     assert_eq!(app.webview_windows().len(), 1);
+}
+
+fn removal_open(window: &WebviewWindow<MockRuntime>, body: Value) -> Result<Value, Value> {
+    ask(window, "device_removal_open", body)
+}
+
+#[test]
+fn a_device_is_named_by_its_id_and_the_page_learns_only_that_its_form_opened() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let (notes, answers) = (asked.clone(), Mutex::new(vec![Err("NOT_FOUND"), Ok(())]));
+    let refused = removal_open(&main, json!({"id": ITEM}));
+    assert_eq!(refused, Err(json!("HUB_NOT_READY")));
+
+    app.manage(RemovalDoor::new(move |id: String| {
+        notes.lock().unwrap().push(id);
+        let answer = answers.lock().unwrap().pop().unwrap();
+        async move { answer }
+    }));
+    for id in [
+        "",
+        "../status",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7R",
+        "81JAZ3W3B6Q8M2V0G5T9K4X7RC",
+        "01jaz3w3b6q8m2v0g5t9k4x7rc",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RI",
+    ] {
+        let refused = removal_open(&main, json!({"id": id}));
+        assert_eq!(refused, Err(json!("DEVICE_ID_INVALID")), "{id}");
+    }
+    for body in [json!({}), json!({"id": null}), json!({"id": [ITEM]})] {
+        let refusal = removal_open(&main, body).unwrap_err();
+        assert!(
+            refusal
+                .as_str()
+                .is_some_and(|text| text.starts_with("invalid args `id`")),
+            "{refusal}"
+        );
+    }
+    assert!(asked.lock().unwrap().is_empty());
+
+    let named = || removal_open(&main, json!({"id": ITEM}));
+    assert_eq!(named(), Ok(json!("opened")));
+    assert_eq!(named(), Err(json!("NOT_FOUND")));
+    assert_eq!(*asked.lock().unwrap(), [ITEM, ITEM]);
+}
+
+#[test]
+fn one_device_is_asked_about_at_a_time() {
+    let app = app();
+    let (begun, begins) = mpsc::channel();
+    let (finish, finishes) = watch::channel(false);
+    app.manage(RemovalDoor::new(move |_| {
+        begun.send(()).unwrap();
+        let mut finishes = finishes.clone();
+        async move {
+            let finished = finishes.wait_for(|finished| *finished).await;
+            finished.map(drop).map_err(|_| "DYTEST")
+        }
+    }));
+    let main = shell::open_main(app.handle()).unwrap();
+    let first = thread::spawn({
+        let main = main.clone();
+        move || removal_open(&main, json!({"id": ITEM}))
+    });
+    begins.recv().unwrap();
+    let refused = removal_open(&main, json!({"id": ITEM}));
+    assert_eq!(refused, Err(json!("OPERATION_BUSY")));
+    finish.send(true).unwrap();
+    assert_eq!(first.join().unwrap(), Ok(json!("opened")));
+    assert_eq!(
+        removal_open(&main, json!({"id": ITEM})),
+        Ok(json!("opened"))
+    );
 }
 
 #[test]

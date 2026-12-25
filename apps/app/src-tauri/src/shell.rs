@@ -171,6 +171,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
         .invoke_handler(tauri::generate_handler![
             admin::door::admin_open,
             admin::door::slack_tokens_open,
+            admin::removal_door::device_removal_open,
             hub_api::hub_events,
             hub_api::hub_events_stop,
             hub_api::hub_request,

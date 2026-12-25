@@ -39,6 +39,7 @@
 			body.ids.length <= 2 &&
 			body.ids.every((id) => matches(id, ID)) &&
 			(!Object.hasOwn(body, "preset") || ["desktop", "mobile", "cli"].includes(body.preset)),
+		device_removal_open: (body) => has(body, "id") && matches(body.id, ID),
 		hub_events: (body) =>
 			has(body, "after", "channel") &&
 			isNullOr(body.after, /^\p{ASCII}{0,512}$/u) &&

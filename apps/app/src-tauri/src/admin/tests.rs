@@ -10,8 +10,8 @@ use serde_json::{Map, Value, json};
 use tauri::{Manager, test::mock_app};
 
 use super::{
-    Reach, has_to_wait, install, open, open_slack_tokens, panel::tests::actions, secrets,
-    slack_tokens,
+    Reach, devices::tests::Listed, has_to_wait, install, open, open_slack_tokens,
+    panel::tests::actions, removal, secrets, slack_tokens,
 };
 use crate::{
     approval::{
@@ -19,7 +19,7 @@ use crate::{
         desk::Desk,
         operation::{
             Asked, Kind,
-            tests::{asked, named},
+            tests::{ACCOUNT, CANDIDATE, asked, named},
         },
         panel::{Block, Button, Form, Panel, Style},
         time::Clock,
@@ -173,6 +173,27 @@ async fn the_tray_opens_the_pairing_form_and_hears_why_not() {
 
     broken.store(false, Ordering::Relaxed);
     assert_eq!(pairing_hub::open(app.handle()), Err("PANEL_BUSY"));
+}
+
+#[tokio::test]
+async fn the_form_that_removes_a_device_opens_for_the_listed_one_alone() {
+    let (hub, shown) = (Listed::new().await, Shown::default());
+    let window = shown.clone();
+    let reach = Reach::new(
+        || None,
+        move |panel| {
+            if window.lock().unwrap().len() == 1 {
+                return Err("PANEL_BUSY");
+            }
+            window.lock().unwrap().push(panel);
+            Ok(())
+        },
+    );
+    let open = |id: &str| removal::open(Arc::new(hub.clone()), reach.clone(), id.to_owned());
+    assert_eq!(open(ACCOUNT).await, Err("NOT_FOUND"));
+    assert_eq!(open(CANDIDATE).await, Ok(()));
+    assert_eq!(titles(&shown), ["Remove a device's access"]);
+    assert_eq!(open(CANDIDATE).await, Err("PANEL_BUSY"));
 }
 
 #[cfg(feature = "desktop")]

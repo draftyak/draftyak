@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "device-removal"
+description = "Ask native code to show one paired device, named by its ID, in the approval window, where its access can be taken away with the PIN."
+commands.allow = ["device_removal_open"]

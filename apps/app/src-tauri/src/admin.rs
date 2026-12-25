@@ -2,6 +2,8 @@
 //! and IDs; everything that is shown comes from the paired hub.
 
 #[cfg(any(feature = "desktop", test))]
+pub mod devices;
+#[cfg(any(feature = "desktop", test))]
 pub mod differing;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod door;
@@ -9,6 +11,10 @@ pub mod door;
 pub mod extensions;
 #[cfg(any(feature = "desktop", test))]
 pub mod panel;
+#[cfg(any(feature = "desktop", test))]
+pub mod removal;
+#[cfg(any(feature = "desktop", feature = "desktop-tests"))]
+pub mod removal_door;
 #[cfg(any(feature = "desktop", test))]
 mod secrets;
 #[cfg(any(feature = "desktop", test))]
@@ -134,6 +140,8 @@ pub fn install<R: tauri::Runtime>(
     use tauri::Manager;
 
     let handle = app.clone();
+    let hub = std::sync::Arc::new(hub);
+    let listing = hub.clone();
     let reach = Reach::new(
         move || Some(hub()? as std::sync::Arc<dyn crate::pairing_hub::PairingHub>),
         move |panel| {
@@ -154,6 +162,11 @@ pub fn install<R: tauri::Runtime>(
     app.manage(door.with_slack_tokens(move |flow| {
         let reach = tokens.clone();
         async move { open_slack_tokens(&reach, flow).await }
+    }));
+    let behind = reach.clone();
+    app.manage(removal_door::RemovalDoor::new(move |id| {
+        let (hub, reach) = (listing(), behind.clone());
+        async move { removal::open(hub.ok_or("HUB_NOT_READY")?, reach, id).await }
     }));
     app.manage(reach);
 }

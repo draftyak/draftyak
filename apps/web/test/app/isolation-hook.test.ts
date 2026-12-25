@@ -177,6 +177,7 @@ it.each([
 	call("open_link", { ...link, host: "xn--bcher-kva.example", link: 0xffffffff }),
 	call("open_link", { ...link, host: "[2001:db8::1]" }),
 	call("shell_forget", {}),
+	call("device_removal_open", { id: ITEM }),
 ])("passes on %j", (message) => {
 	expect(hook(message)).toBe(message);
 });
@@ -220,6 +221,15 @@ it.each([
 	call("admin_open", { kind: "pair-confirm", ids: [adminId("C")], preset: undefined }),
 	call("admin_open", { kind: "pair-confirm", ids: [adminId("C")], address: "127.0.0.1:1" }),
 	call("approve", {}),
+	call("device_removal_open", {}),
+	call("device_removal_open", { ids: [ITEM] }),
+	call("device_removal_open", { id: [ITEM] }),
+	call("device_removal_open", { id: ITEM.toLowerCase() }),
+	call("device_removal_open", { id: `${ITEM}\n` }),
+	call("device_removal_open", { id: `../${ITEM}` }),
+	call("device_removal_open", { id: "" }),
+	call("device_removal_open", { id: ITEM, name: "DYTEST" }),
+	call("device_removal_open", { id: ITEM, pin: "123456" }),
 	call("open_trusted", {}),
 	call("review_open", {}),
 	call("review_open", { kind: "send" }),
