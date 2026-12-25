@@ -8,6 +8,7 @@ import { NativeAccounts } from "../../src/accounts/records.ts";
 import { cliConfirmPinScope, pairConfirmPinScope } from "../../src/authz/scopes.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
 import { EventLog } from "../../src/events/log.ts";
+import { insertCandidate } from "../../src/identity/devices-rows.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { type HubSession, nativePairingWindows } from "../../src/lifecycle/session.ts";
@@ -65,6 +66,29 @@ async function confirmCli(f: native.NativeFixture, client: native.TestDevice): P
 	const id = native.idOf(client);
 	const proof = await f.pins.verify(native.owner(f), native.PIN, cliConfirmPinScope(id));
 	f.store.write((tx) => f.registry.confirmFromCli(tx, id, proof));
+}
+
+/** A device confirmed as the bundled CLI is, on a store that has no pairing windows. */
+export async function commandLine(f: native.NativeFixture): Promise<native.TestDevice> {
+	const { store, registry } = f;
+	const client = await native.device(f);
+	const id = newId();
+	const { epoch, ownerUserId } = registry.currentState();
+	store.write((tx) =>
+		insertCandidate(store, tx, {
+			id,
+			userId: ownerUserId,
+			name: "DYTEST command line",
+			spkiSha256: client.transportSpkiSha256,
+			approvalKey: client.signingKey,
+			window: "pairing",
+			epoch,
+			at: Date.now(),
+		}),
+	);
+	client.id = id;
+	await confirmCli(f, client);
+	return client;
 }
 
 async function confirmDevice(
