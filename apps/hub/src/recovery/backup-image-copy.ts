@@ -178,7 +178,7 @@ export const SYNCED_CONTENT: Inventory = {
 	triggers: nameSet(
 		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_removed_ad",
 	),
-	limit: 128,
+	limit: 160,
 };
 // One row more than both limits together: a catalog cut off here always exceeds one of them.
 const catalogSql = `SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT ${HUB_STATE.limit + SYNCED_CONTENT.limit + 1}`;

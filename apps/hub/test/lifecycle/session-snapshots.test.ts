@@ -290,7 +290,12 @@ describe("without an upgrade", () => {
 	it("copies before a later migration of the session, and removes that copy on request", async () => {
 		const session = await openWithoutLast();
 		expect(session.store.removeSnapshots()).toBe(0);
-		expect(await session.store.migrate(LAST)).toEqual(["0001_chat", "0002_message_tokens"]);
+		expect(await session.store.migrate(LAST)).toEqual([
+			"0001_sync_state",
+			"0002_rescans",
+			"0003_bodies",
+			"0004_prefetch",
+		]);
 		expect(namespaces(copies())).toEqual([LAST]);
 		expect(session.store.removeSnapshots()).toBe(1);
 		expect(copies()).toEqual([]);

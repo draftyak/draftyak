@@ -234,7 +234,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		removed: 0,
 		kept: 0,
 	});
-	put("gmail_rescan_checks", { ...account, message_id: message });
+	put("gmail_rescan_checks", { account_id: account.account_id, message_id: message });
 	put("gmail_bodies", {
 		message_id: message,
 		...account,

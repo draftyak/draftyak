@@ -8,7 +8,7 @@ import { DeviceRegistry } from "../../src/identity/devices.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../../src/outbox/propose.ts";
 import { readExpiryCandidatePage } from "../../src/outbox/scheduler-expiry-candidates.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
@@ -26,6 +26,7 @@ export const FOLDERS: Readonly<Record<string, string>> = Object.freeze({
 	content: CONTENT_MIGRATIONS,
 	rawcontent: RAW_CONTENT_MIGRATIONS,
 	chatcontent: CHAT_CONTENT_MIGRATIONS,
+	gmailsync: CONTENT_NAMESPACES.gmailsync,
 });
 /** A namespace's migrations by the names the migrator records. */
 export const delivered = (namespace: string): string[] =>
@@ -310,6 +311,54 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 			{ ...channel, id: id(82), ts: "1.2", deleted: 1 },
 		],
 		chatcontent_message_tokens: [{ message_id: id(81), token: "dytest@example.invalid" }],
+		gmail_sync_state: [
+			{ ...scope, user_id: userId, history_id: "1000", synced_at: T0, stop_code: null },
+		],
+		gmail_rescans: [
+			{
+				...owner,
+				owner_epoch: 0,
+				scan_id: id(31),
+				since: T0,
+				scanned_at: T0,
+				attempts: 0,
+				next_at: 0,
+				removed: 0,
+				kept: 0,
+				completed_at: null,
+			},
+		],
+		gmail_rescan_checks: [{ account_id: accountId, message_id: id(21) }],
+		gmail_bodies: [
+			{
+				...scope,
+				message_id: id(20),
+				raw_ref: id(40),
+				fetched_at: T0,
+				accessed_at: T0,
+				eviction_id: id(41),
+			},
+		],
+		committed_body_evictions: [
+			{
+				...owner,
+				eviction_id: id(41),
+				message_id: id(20),
+				raw_ref: id(40),
+				owner_epoch: 0,
+				raw_sha256: sha(canaries.raw),
+				raw_bytes: canaries.raw.length,
+				chunk_count: 1,
+				raw_created_at: T0,
+				raw_expires_at: T0 + 60_000,
+				raw_max_bytes: 1024,
+				phase: "discarding",
+				refetch_state: "pending",
+			},
+		],
+		gmail_prefetch: [
+			{ ...scope, message_id: id(20), internal_date: T0 + 20, attempts: 1, next_at: null },
+		],
 	};
 }
 

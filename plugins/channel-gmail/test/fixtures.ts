@@ -161,7 +161,7 @@ export function gmailContractFixture(mode: AccountMode): ChannelContractFixture 
 				backend.setLabels("question", ["INBOX"]);
 				backend.expireHistory(backend.historyId);
 			},
-			resync: () => [message("question"), message("second")],
+			resync: () => [message("second"), message("question")],
 		},
 		body: {
 			message: { kind: "email", providerId: "question" },
