@@ -891,6 +891,16 @@ const CALLED: Samples = [
 		"Object.getOwnPropertyDescriptor",
 	],
 	[
+		"a descriptor's value called through a cast",
+		inside('(Object.getOwnPropertyDescriptor(o, k) as any).value("x");'),
+		"Object.getOwnPropertyDescriptor",
+	],
+	[
+		"a descriptor's value written through parentheses",
+		inside("(Reflect.getOwnPropertyDescriptor(o, k)!).value.x = 1;"),
+		"Reflect.getOwnPropertyDescriptor",
+	],
+	[
 		"a descriptor's getter called",
 		inside("Reflect.getOwnPropertyDescriptor(o, k)!.get!.call(o).x = 1;"),
 		"Reflect.getOwnPropertyDescriptor",
@@ -910,6 +920,10 @@ const CALLED_READS = passed([
 		inside(
 			"return [Object.getOwnPropertyDescriptor(o, k), Object.getOwnPropertyDescriptor(o, n)?.value];",
 		),
+	],
+	[
+		"a descriptor read through a cast",
+		inside("return (Object.getOwnPropertyDescriptor(o, k) as any).value === 1;"),
 	],
 ]);
 
@@ -1357,6 +1371,16 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 		"const held = false;",
 		CALLED,
 		["a descriptor's value called", "a descriptor's getter called"],
+	],
+	[
+		"a descriptor past parentheses and casts",
+		"({ start, end: value } = unwrapped(tokens, start, close, names));",
+		'while (isPunct(tokens[value + 1], "!")) value++;',
+		CALLED,
+		[
+			"a descriptor's value called through a cast",
+			"a descriptor's value written through parentheses",
+		],
 	],
 	[
 		"a descriptor's getter",

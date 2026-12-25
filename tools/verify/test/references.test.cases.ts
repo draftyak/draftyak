@@ -53,6 +53,7 @@ import {
 } from "../lib/references.ts";
 import { Checkout, type FsOps, fold, nodeFs } from "../lib/safe-fs.ts";
 import { dependencySpec, type WorkspacePackage, workspacePackages } from "../reserved-tripwire.ts";
+import { step as reservedStep } from "../steps/reserved.ts";
 import { ANY_GIT_WORD, PLACES_ALL } from "./module-rows.ts";
 import { afterAll, afterEach, beforeAll, describe, it } from "./parts.ts";
 import {
@@ -7097,6 +7098,7 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 		programReasons(once, own),
 		loadReasons(once, own),
 		heldReasons(once),
+		laterReasons(once),
 		cache,
 		environments,
 		typedEnvironments,
@@ -9125,6 +9127,83 @@ function heldReasons(
 	};
 }
 
+// The reasons of the files that only LATER_USES names, checked where a branch holds the file.
+function laterReasons(
+	once: (text: string, ...snippets: string[]) => boolean,
+): Readonly<Record<string, (text: string) => boolean>> {
+	// biome-ignore-start lint/suspicious/noTemplateCurlyInString: source text with templates.
+	const bash =
+		'const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";';
+	return {
+		// Before the workflow step's own text stands only a function named node, which nothing can
+		// define again; the script it runs is the text the case has just written, whole.
+		"tools/ci-checks/src/app-heavy-workflow.test.ts": (text) => {
+			const browsers =
+				'\t\t\t\t"if(process.env.PLAYWRIGHT_BROWSERS_PATH!==process.env.CAPTURE_BROWSER_EXPECTED)process.exit(24);",\n';
+			const steps = [
+				[
+					"commandStep?.run",
+					'const step = ordinary.steps.find((entry) => entry.id === "heavy-test");\nconst shardStep = shard.steps.find((entry) => entry.id === "heavy-test");',
+					"const commandStep = sharded ? shardStep : step;",
+				],
+				[
+					"run",
+					'const step = steps.find((entry) => entry.name?.startsWith("test:heavy for"));',
+					"const run = step.run;",
+				],
+			];
+			return (
+				once(
+					text.replace(browsers, ""),
+					bash,
+					'const workflow = parseYaml(readFileSync(path.join(repository, ".github/workflows/ci.yml"), "utf8"))',
+					'const root = mkdtempSync(path.join(tmpdir(), "draftyak-app-heavy-shell-"));',
+					'const capture = path.join(root, "capture.mjs");\n\t\tconst output = path.join(root, "calls.jsonl");\n\t\twriteFileSync(\n\t\t\tcapture,\n\t\t\t[\n\t\t\t\t\'import {appendFileSync} from "node:fs";\',\n\t\t\t\t\'appendFileSync(process.env.CAPTURE_OUTPUT, JSON.stringify({args:process.argv.slice(2), strict:process.env.DRAFTYAK_STRICT_SKIPS})+"\\\\n");\',\n\t\t\t\t\'if(process.env.CAPTURE_FAIL==="1")process.exit(23);\',\n\t\t\t].join("\\n"),\n\t\t);',
+				) &&
+				steps.some(([run, ...read]) =>
+					once(
+						text,
+						...read,
+						`const command = \`node() { "$CAPTURE_NODE" "$CAPTURE_SCRIPT" "$@"; }\\nreadonly -f node\\n\${${run}}\`;\n\t\tconst result = spawnSync(\n\t\t\tbash,`,
+					),
+				) &&
+				boundOnce(text, "bash", "root", "capture", "command")
+			);
+		},
+		// Before the release step's own text stand only the functions that take pnpm and node.
+		"tools/ci-checks/src/release-workflow.test.ts": (text) =>
+			once(
+				text,
+				'const file = ".github/workflows/release.yml";\nconst source = read(file);',
+				`${bash}\n\tconst steps = parse(source).jobs.windows?.steps ?? [];\n\tconst script = (id: string): string => steps.find((step) => step.id === id)?.run ?? "";`,
+				'temp = mkdtempSync(path.join(tmpdir(), "draftyak-release-workflow-"));',
+				'const standIn = `() { echo "$PRINTS"; return "$EXITS"; }`;\n\t\tconst command = `PATH=/usr/bin:/bin\\npnpm${standIn}\\nnode${standIn}\\n${text}`;\n\t\tconst child = spawnSync(\n\t\t\tbash,',
+			) &&
+			boundOnce(text, "bash", "standIn", "source", "run") &&
+			[...text.matchAll(/(?<!function )\brun\(([^,]+),/g)].every(([, step = ""]) =>
+				["script(name)", 'script("node")', 'steps.at(-1)?.run ?? ""'].includes(step),
+			),
+		// The installed vitest's own command line, as its manifest names it, on a package and settings the
+		// case has just written.
+		"tools/verify/test/m10.test.ts": (text) =>
+			once(
+				text,
+				'const tmp = mkdtempSync(path.join(tmpdir(), "draftyak-m10-"));',
+				'const { root, ctx } = workspace(table);\n\t\tconst folder = path.join(root, "apps/cli");',
+				'const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;\n\t\twrite(\n\t\t\tpath.join(folder, "vitest.config.mjs"),\n\t\t\t`import { vitestConfig } from ${JSON.stringify(shared)};\nexport default (env) => {\n\tconst config = vitestConfig(env);\n\treturn { ...config, test: { ...config.test, globals: true } };\n};\n`,\n\t\t);\n\n\t\tconst manifest = createRequire(import.meta.url).resolve("vitest/package.json");\n\t\tconst { bin } = JSON.parse(readFileSync(manifest, "utf8")) as { bin: { vitest: string } };\n\t\tconst script = [path.join(path.dirname(manifest), bin.vitest), "run", "--mode", "heavy"];',
+				"const inherited = /^(?:VITEST|TEST$|NODE_ENV$|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;\n\t\tconst clean = Object.fromEntries(\n\t\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t\t);",
+				'const passed = args.slice(args.indexOf("--") + 1);\n\t\t\tconst command = {\n\t\t\t\tcommand: process.execPath,\n\t\t\t\targs: [...script, "--configLoader", "native", ...passed],\n\t\t\t};\n\t\t\treturn (await capture(command,',
+			) && boundOnce(text, "shared", "script", "inherited", "clean"),
+		// The factory hands on the real module with one function replaced by a step that starts nothing.
+		"tools/verify/test/m1b.test.ts": (text) =>
+			once(
+				text,
+				'vi.mock("../profiles/m1.ts", async (importOriginal) => {\n\tconst actual = await importOriginal<typeof import("../profiles/m1.ts")>();\n\treturn {\n\t\t...actual,\n\t\tbenchLockWait: () => ({\n\t\t\tname: "bench-lock",\n\t\t\torder: 1,\n\t\t\tprofiles: [],\n\t\t\trun: async () => ({ status: "passed" as const }),\n\t\t}),\n\t};\n});',
+			) && text.split("vi.mock(").length === 2,
+	};
+	// biome-ignore-end lint/suspicious/noTemplateCurlyInString: source text with templates.
+}
+
 // Every group's reasons, a file's held together where more than one group names it.
 function joined(
 	...groups: readonly Readonly<Record<string, (text: string) => boolean>>[]
@@ -9174,6 +9253,31 @@ function nextToEachOther(
 		}
 	}
 	return pairs;
+}
+
+const holdsFile = (rel: string): boolean => existsSync(path.join(ownRepo, ...rel.split("/")));
+
+// A file that only the uses of later branches name and that isn't here yet: its reason is checked on
+// the branches that hold it.
+function notHereYet(file: string): boolean {
+	const named = (uses: readonly Reviewed[]): boolean => uses.some((use) => use.file === file);
+	return named(LATER_USES) && !named(REVIEWED) && !holdsFile(file);
+}
+
+// The later uses whose branch is wrong: no milestone's after m0, of the gate profiles the reserved
+// step lists, or one whose profile is here already, but not the use's file.
+function misplaced(
+	uses: readonly { readonly on: string; readonly file: string }[],
+	holds: (rel: string) => boolean,
+): string[] {
+	const { profiles } = reservedStep;
+	const milestones = profiles.slice(profiles.indexOf("m0") + 1);
+	return uses
+		.filter(
+			({ on, file }) =>
+				!milestones.includes(on) || (holds(`tools/verify/profiles/${on}.ts`) && !holds(file)),
+		)
+		.map(({ on, file }) => `${on}: ${file}`);
 }
 
 describe("the reviewed table", () => {
@@ -9267,13 +9371,32 @@ describe("the reviewed table", () => {
 		}
 	}, 300_000);
 
-	it.each(Object.entries(REVIEW_REASONS))("holds each reason of %s's entries", (file, holds) => {
+	it("names in each later use a milestone whose branch has its file", () => {
+		expect(misplaced(LATER_USES, holdsFile)).toEqual([]);
+		const use = (on: string) => [{ on, file: "a.test.ts" }];
+		const holding =
+			(...files: string[]) =>
+			(rel: string): boolean =>
+				files.includes(rel);
+		const profile = "tools/verify/profiles/m10.ts";
+		expect(misplaced(use("m10"), holding())).toEqual([]);
+		expect(misplaced(use("m10"), holding(profile, "a.test.ts"))).toEqual([]);
+		expect(misplaced(use("m10"), holding(profile))).toEqual(["m10: a.test.ts"]);
+		for (const on of ["", "m0", "m12", "main", "reserved"]) {
+			expect(misplaced(use(on), holding("a.test.ts"))).toEqual([`${on}: a.test.ts`]);
+		}
+	});
+
+	const reasons = Object.entries(REVIEW_REASONS).filter(([file]) => !notHereYet(file));
+	it.each(reasons)("holds each reason of %s's entries", (file, holds) => {
 		const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 		expect(holds(text)).toBe(true);
 	});
 
 	it("gives every entry's file a reason", () => {
-		for (const { file } of REVIEWED) expect([file, file in REVIEW_REASONS]).toEqual([file, true]);
+		for (const { file } of [...REVIEWED, ...LATER_USES]) {
+			expect([file, file in REVIEW_REASONS]).toEqual([file, true]);
+		}
 	});
 
 	// A reason's snippets that stand next to each other in a file are pinned as one span, so nothing
@@ -9287,6 +9410,7 @@ describe("the reviewed table", () => {
 		const found: string[] = [];
 		for (const group of reviewReasons(record).groups) {
 			for (const [file, holds] of Object.entries(group)) {
+				if (notHereYet(file)) continue;
 				const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 				pins = [];
 				expect([file, holds(text)]).toEqual([file, true]);
@@ -9299,7 +9423,7 @@ describe("the reviewed table", () => {
 	// Edits that break a reason, each in the file it names: each text an edit replaces stands there
 	// once, and the edited text fails the file's reason, and its copy check by the folders given.
 	// biome-ignore-start lint/suspicious/noTemplateCurlyInString: source text with templates.
-	it.each<[string, string, (readonly [string, string])[], string[]?]>([
+	const breaking: [string, string, (readonly [string, string])[], string[]?][] = [
 		[
 			"spikes/s05-desktop/test/sidecar.test.ts",
 			"a line the copy's join adds",
@@ -9562,7 +9686,39 @@ describe("the reviewed table", () => {
 				],
 			],
 		],
-	])("fails the reason of %s with %s", (file, _label, edits, folders) => {
+		[
+			"tools/ci-checks/src/app-heavy-workflow.test.ts",
+			"a command before the function named node",
+			[["const command = `node() {", "const command = `pnpm build\\nnode() {"]],
+		],
+		[
+			"tools/ci-checks/src/release-workflow.test.ts",
+			"a text that is no step's",
+			[
+				[
+					'run(script("node"), { PRINTS, EXITS: "2" })',
+					'run("pnpm build", { PRINTS, EXITS: "2" })',
+				],
+			],
+		],
+		[
+			"tools/verify/test/m10.test.ts",
+			"a script that isn't the package's own",
+			[["path.dirname(manifest), bin.vitest)", 'folder, "run.mjs")']],
+		],
+		[
+			"tools/verify/test/m1b.test.ts",
+			"a second module replaced",
+			[
+				[
+					"\nconst here = path.resolve(",
+					'\nvi.mock("../lib/spawn.ts");\nconst here = path.resolve(',
+				],
+			],
+		],
+	];
+	const broken = breaking.filter(([file]) => !notHereYet(file));
+	it.each(broken)("fails the reason of %s with %s", (file, _label, edits, folders) => {
 		const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 		const edited = edits.reduce((before, [from, to]) => {
 			expect([from, before.split(from).length]).toEqual([from, 2]);
@@ -13624,7 +13780,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in's prototype written by a member",
-			"if (defines || memberWritten(tokens, chainEnd(read.at))) report(call, at);",
+			"if (defines || memberWritten(tokens, chainEnd(s, read.at))) report(call, at);",
 			"",
 			'Object.prototype.execArgv = ["--import", "./gen/x.mjs"];',
 		],
@@ -16294,8 +16450,8 @@ const MODULE_RULES: readonly (readonly [
 			'const args = ["--version"];\nconst k = "forEach";\nargs[k]((_, i, a) => {\n\ta[i] = "-e";\n});\nspawnSync("ps", args);',
 		],
 		[
-			"an argument list's keyed member called through parentheses or a non-null assertion",
-			'while (isPunct(tokens[after], ")") || isPunct(tokens[after], "!")) after++;',
+			"an argument list's keyed member called through parentheses",
+			'while (isPunct(tokens[after], ")")) after = wrappedEnd(tokens, after) + 1;',
 			"",
 			'const args = ["--version"];\nconst k = "push";\n(args[k])("-e", "1");\nspawnSync("ps", args);',
 		],
