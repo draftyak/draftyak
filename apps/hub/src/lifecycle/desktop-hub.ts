@@ -7,6 +7,7 @@ import {
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
+import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import {
 	receiveSidecarInput,
@@ -27,12 +28,12 @@ import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./stat
 /** How long an exit waits for the last line on stderr, which a pipe may take a moment to accept. */
 const STDERR_FLUSH_MS = 500;
 
-const DEVICE_API = Object.freeze({
+const DEVICE_API = {
 	testUpstreams: false,
 	runtimeMode: "sidecar",
 	// The desktop app adds nothing below what the owner wrote.
 	footerPolicy: Object.freeze({ footer: "" }),
-} as const);
+} as const;
 const CODED_ERRORS = [
 	StartupRefusal,
 	SidecarInputError,
@@ -57,6 +58,8 @@ export interface DesktopHubOptions extends LaunchInput {
 	readonly entryFolder: string;
 	/** Where signals and uncaught errors arrive: the process. */
 	readonly events: Pick<NodeJS.EventEmitter, "on">;
+	/** The release that `draftyak status` names. */
+	readonly version: string;
 	readonly exit: (code: 0 | 1) => void;
 	readonly clock?: TimerClock;
 	readonly lifecycle?: HubLifecycle;
@@ -110,6 +113,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		stdout,
 		stderr,
 		events,
+		version,
 		clock = systemClock,
 		open = openNativeDeviceApi,
 		restore: restoreBackup = restoreFromBackup,
@@ -124,6 +128,10 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		said = new Promise((resolve) => {
 			stderr.write(`hub: ${code}\n`, () => resolve());
 		});
+	}
+	/** The one entry of the hub's own that says why `draftyak` in a terminal finds no hub. */
+	function log({ module, action, refs }: ExtensionLogEntry): void {
+		if (module === "hub" && action === "control.open_failed" && refs.code) say(refs.code);
 	}
 	async function exit(code: 0 | 1): Promise<void> {
 		try {
@@ -179,8 +187,8 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 				if (stopping()) throw new HubLifecycleError("HUB_STOPPING");
 			}
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock, lifecycle },
-				DEVICE_API,
+				{ folder, nativeBinding: binding, masterKey, clock, lifecycle, log },
+				Object.freeze({ ...DEVICE_API, version }),
 				bootstrapSecret,
 				recoveryCode,
 			);

@@ -38,10 +38,14 @@ export interface RunningHubOptions extends Partial<HubSessionOptions> {
 	/** Without one the hub refuses every request to send. */
 	readonly footerPolicy?: NativeOutboxFooterPolicy;
 }
-/** The product listener over a prepared folder, with the session it opened for itself. */
+/**
+ * The product listener over a prepared folder, with the session it opened for itself. With a version
+ * it opens its control channel too.
+ */
 export async function openRunningHub(
 	fixture: Pick<SessionFixture, "folder" | "key">,
 	{ footerPolicy, ...parts }: RunningHubOptions = {},
+	version?: string,
 ): Promise<RunningHub & { close(): Promise<void> }> {
 	const actual = HubSessions.openHubSession;
 	let session: HubSession | undefined;
@@ -56,6 +60,7 @@ export async function openRunningHub(
 				testUpstreams: false,
 				runtimeMode: "service" as const,
 				...(footerPolicy && { footerPolicy }),
+				...(version === undefined ? {} : { version }),
 			}),
 		);
 		if (!session) throw new Error("The context opened no session");
