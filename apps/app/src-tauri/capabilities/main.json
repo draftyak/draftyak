@@ -10,6 +10,7 @@
     "review",
     "setup",
     "shell-mode",
+    "slack-tokens",
     "small-windows"
   ]
 }

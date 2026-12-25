@@ -67,6 +67,7 @@
 			has(body, "mode") && (body.mode === "hub" || body.mode === "connect"),
 		shell_state: (body) => has(body),
 		shell_watch: (body) => has(body, "channel") && matches(body.channel, CHANNEL),
+		slack_tokens_open: (body) => has(body, "flow") && matches(body.flow, ID),
 	};
 	const APPROVAL = {
 		panel_close: (body) => has(body, "serial") && isSerial(body.serial),

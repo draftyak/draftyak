@@ -149,6 +149,7 @@ const COMMANDS: &[&str] = &[
     "shell_select_mode",
     "shell_state",
     "shell_watch",
+    "slack_tokens_open",
 ];
 
 /// Everything the approval window's page may ask.
@@ -158,7 +159,7 @@ const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
 fn arguments() -> Value {
     json!({
         "mode": "hub", "channel": "__CHANNEL__:7", "kind": "send", "id": ITEM,
-        "message": ITEM, "link": 1, "host": "a.example",
+        "message": ITEM, "link": 1, "host": "a.example", "flow": ITEM,
         "ids": [], "operation": "status", "before": null, "body": null, "after": null,
         "serial": 1, "action": "go", "typed": {}, "checks": {},
     })
@@ -980,6 +981,54 @@ fn one_request_is_taken_at_a_time() {
 }
 
 #[test]
+fn a_form_for_slacks_tokens_is_asked_for_by_its_connection_and_the_page_never_gets_a_token() {
+    let app = app();
+    let (begun, begins) = mpsc::channel();
+    let (finish, finishes) = watch::channel(false);
+    let door = Door::new(|_| async { Ok(()) }).with_slack_tokens(move |flow: String| {
+        begun.send(flow).unwrap();
+        let mut finishes = finishes.clone();
+        async move {
+            let finished = finishes.wait_for(|finished| *finished).await;
+            finished.map(drop).map_err(|_| "DYTEST")
+        }
+    });
+    app.manage(door);
+    let main = shell::open_main(app.handle()).unwrap();
+    let tokens = |body: Value| ask(&main, "slack_tokens_open", body);
+    for flow in [
+        json!(""),
+        json!("01jaz3w3b6q8m2v0g5t9k4x7rc"),
+        json!("../../admin"),
+        json!(format!("{ITEM}\n")),
+    ] {
+        assert_eq!(
+            tokens(json!({ "flow": flow })),
+            Err(json!("SLACK_FLOW_INVALID"))
+        );
+    }
+
+    let first = thread::spawn({
+        let main = main.clone();
+        move || ask(&main, "slack_tokens_open", json!({ "flow": ITEM }))
+    });
+    assert_eq!(begins.recv().unwrap(), ITEM);
+    let backup = json!({"kind": "data.backup", "ids": []});
+    assert_eq!(
+        tokens(json!({ "flow": ITEM })),
+        Err(json!("OPERATION_BUSY"))
+    );
+    assert_eq!(
+        admin_open(&main, backup.clone()),
+        Err(json!("OPERATION_BUSY"))
+    );
+    finish.send(true).unwrap();
+    assert_eq!(first.join().unwrap(), Ok(json!("opened")));
+    assert_eq!(admin_open(&main, backup), Ok(json!("opened")));
+    assert!(begins.try_recv().is_err());
+}
+
+#[test]
 fn other_kinds_and_ids_never_reach_the_hub() {
     let (app, asked) = with_door(Ok(()));
     let main = shell::open_main(app.handle()).unwrap();
@@ -1057,6 +1106,10 @@ fn nothing_opens_before_the_app_can_reach_a_hub() {
     let main = shell::open_main(app.handle()).unwrap();
     let refusal = admin_open(&main, json!({"kind": "data.backup", "ids": []})).unwrap_err();
     assert_eq!(refusal, json!("HUB_NOT_READY"));
+    let tokens = || ask(&main, "slack_tokens_open", json!({ "flow": ITEM }));
+    assert_eq!(tokens(), Err(json!("HUB_NOT_READY")));
+    app.manage(Door::new(|_| async { Ok(()) }));
+    assert_eq!(tokens(), Err(json!("HUB_NOT_READY")));
     assert_eq!(app.webview_windows().len(), 1);
 }
 

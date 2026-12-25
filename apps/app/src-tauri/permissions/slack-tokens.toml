@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "slack-tokens"
+description = "Open the form for the two tokens of one Slack connection in the approval window. The page never gets a token."
+commands.allow = ["slack_tokens_open"]

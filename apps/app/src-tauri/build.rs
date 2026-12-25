@@ -18,6 +18,7 @@ fn main() {
                 "shell_select_mode",
                 "shell_state",
                 "shell_watch",
+                "slack_tokens_open",
             ]),
         );
         // The manifest linked below goes into the app as well, which can hold only one.

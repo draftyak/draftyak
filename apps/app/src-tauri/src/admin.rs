@@ -10,6 +10,8 @@ pub mod extensions;
 #[cfg(any(feature = "desktop", test))]
 pub mod panel;
 #[cfg(any(feature = "desktop", test))]
+pub mod slack_tokens;
+#[cfg(any(feature = "desktop", test))]
 pub mod wanted;
 
 #[cfg(any(feature = "desktop", test))]
@@ -21,11 +23,15 @@ mod reach {
 
     use super::{
         differing::Differing,
-        panel::{AdminPanel, Timer},
+        panel::{AdminPanel, CLOSE, PIN, Timer},
+        slack_tokens::SlackTokens,
         wanted::WantedPanel,
     };
     use crate::{
-        approval::{operation::Asked, panel::Panel},
+        approval::{
+            operation::Asked,
+            panel::{Block, Form, Panel},
+        },
         pairing_hub::PairingHub,
     };
 
@@ -77,10 +83,36 @@ mod reach {
         } else {
             Box::new(AdminPanel::open(hub, timer, differing, asked).await?)
         };
+        present(reach, panel).await
+    }
+
+    /// Opens the approval window for the two tokens that the hub's Slack connection `flow` needs.
+    pub async fn open_slack_tokens(reach: &Reach, flow: String) -> Result<(), &'static str> {
+        let panel = SlackTokens::open(reach.hub()?, Timer::system(), flow).await?;
+        present(reach, Box::new(panel)).await
+    }
+
+    async fn present(reach: &Reach, panel: Box<dyn Panel>) -> Result<(), &'static str> {
         let reach = reach.clone();
         tokio::task::spawn_blocking(move || reach.show(panel))
             .await
             .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
+    }
+
+    /// Whether `next` has to wait until the window is free. A form that asks for more than the PIN
+    /// takes the place of a finished one at most, and gives its own to none.
+    pub(super) fn has_to_wait(next: &Form, shown: Option<&Form>) -> bool {
+        let takes_a_secret = |form: &Form| {
+            form.blocks
+                .iter()
+                .any(|block| matches!(block, Block::Secret { name, .. } if *name != PIN))
+        };
+        let is_over =
+            |form: &Form| !form.waiting && form.buttons.iter().all(|button| button.action == CLOSE);
+        match shown {
+            Some(shown) => takes_a_secret(shown) || takes_a_secret(next) && !is_over(shown),
+            None => takes_a_secret(next),
+        }
     }
 }
 
@@ -107,12 +139,24 @@ pub fn install<R: tauri::Runtime>(
     let handle = app.clone();
     let reach = Reach::new(
         move || Some(hub()? as std::sync::Arc<dyn crate::pairing_hub::PairingHub>),
-        move |panel| show(&handle, panel),
+        move |panel| {
+            let desk = handle.try_state::<crate::approval::desk::Desk>();
+            let shown = desk.and_then(|desk| desk.shown()).map(|(_, form)| form);
+            if has_to_wait(&panel.form(), shown.as_deref()) {
+                crate::shell::open_panel_if_free(&handle, panel)
+            } else {
+                show(&handle, panel)
+            }
+        },
     );
-    let behind = reach.clone();
-    app.manage(door::Door::new(move |asked| {
+    let (behind, tokens) = (reach.clone(), reach.clone());
+    let door = door::Door::new(move |asked| {
         let reach = behind.clone();
         async move { open(&reach, asked).await }
+    });
+    app.manage(door.with_slack_tokens(move |flow| {
+        let reach = tokens.clone();
+        async move { open_slack_tokens(&reach, flow).await }
     }));
     app.manage(reach);
 }
