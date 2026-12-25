@@ -185,6 +185,8 @@ describe("a cancellation across failures and restarts", () => {
 			const lock = revisions.current(item.binding).lockId;
 			const before = stored(f);
 			for (const [table, event, action] of [
+				["audit_events", "INSERT", "approval.lapsed"],
+				["approvals", "UPDATE"],
 				["audit_events", "INSERT", "draft.freeze_released"],
 				["native_draft_locks", "UPDATE"],
 				["audit_events", "INSERT", "draft.unlocked"],

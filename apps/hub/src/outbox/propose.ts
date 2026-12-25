@@ -1205,7 +1205,7 @@ export class NativeOutboxProposals {
 		action: "outbox.superseded" | "outbox.missed" | "outbox.cancelled" | "outbox.voided",
 		reason: StateReason,
 		now: number,
-	): void {
+	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			item = loaded.record,
 			{ state } = moves[action],
@@ -1218,7 +1218,7 @@ export class NativeOutboxProposals {
 				outcome: "returned",
 			});
 		else freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-		this.#save(
+		return this.#save(
 			scope,
 			{
 				...item,
@@ -1739,8 +1739,9 @@ export class NativeOutboxProposals {
 		return this.write((_tx, scope) => this.cancelInTransaction(scope, peer, outboxId));
 	}
 	/**
-	 * A desktop or CLI device withdraws its owner's send. The draft's active lock decides between
-	 * this and a claim: only one of them can end it, and the other one changes nothing.
+	 * A desktop or CLI device withdraws its owner's send, and none of its approvals counts any more.
+	 * The draft's active lock decides between this and a claim: only one of them can end it, and the
+	 * other one changes nothing.
 	 */
 	cancelInTransaction(
 		scope: WorkScope,
@@ -1748,8 +1749,7 @@ export class NativeOutboxProposals {
 		outboxId: string,
 	): NativeOutboxCancellation | undefined {
 		return this.#mutate(scope, (tx) => {
-			const at = this.#now(),
-				grant = requireNativeOutboxCancelPermission(
+			const grant = requireNativeOutboxCancelPermission(
 					this.#store,
 					this.#registry,
 					this.#authorizer,
@@ -1758,20 +1758,12 @@ export class NativeOutboxProposals {
 				),
 				loaded = this.#load(tx, id(outboxId));
 			if (!loaded || loaded.record.userId !== grant.ownerUserId) return undefined;
-			const item = loaded.record,
-				open: readonly OutboxState[] = moves["outbox.cancelled"].from;
-			// The claim has used up the lock of a waiting retry, so there is none left to win here.
-			if (item.state === "RETRY_WAIT" || !open.includes(item.state))
-				return Object.freeze({ cancelled: false, record: item });
-			freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-			const saved = this.#save(
-				scope,
-				{ ...item, state: "CANCELLED", updatedAt: Math.max(at, item.updatedAt) },
-				"outbox.cancelled",
-				false,
-				loaded,
-			);
-			return Object.freeze({ cancelled: true, record: saved.record });
+			const open: readonly OutboxState[] = moves["outbox.cancelled"].from;
+			if (!open.includes(loaded.record.state))
+				return Object.freeze({ cancelled: false, record: loaded.record });
+			// No void reason says "cancelled". Ending an item's approvals with it is the hub's own policy.
+			const { record } = this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now());
+			return Object.freeze({ cancelled: true, record });
 		});
 	}
 	/** Spends a due item's sealed approvals and its draft lock, and moves it on to SENDING. */
