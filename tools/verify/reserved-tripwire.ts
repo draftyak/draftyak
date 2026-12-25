@@ -10,10 +10,11 @@ import {
 	specifierAnchor,
 	stylesheet,
 } from "./lib/imports.ts";
+import type { PinnedLink, Pins } from "./lib/pins.ts";
 import { parseToml, readRust, type Toml } from "./lib/rust-source.ts";
 import { anyCase } from "./lib/safe-fs.ts";
 
-export { ALLOWED_DOCS, ALLOWED_ROOTS } from "./lib/allowed.ts";
+export { ALLOWED_DOCS, ALLOWED_ROOTS, PINNED_FILES } from "./lib/allowed.ts";
 
 // The tree rules G1 to G7, G8a, G9, G10a and G10b, each path and config anchored where its tool
 // reads it. tripwire() is pure: the gate (lib/gate.ts) hands it the index, the untracked files git
@@ -45,6 +46,8 @@ export interface TreeInput {
 	// How a listed path is spelled on disk, where that is known (the gate's Checkout.spelling); null
 	// where it isn't.
 	readonly spelling?: (rel: string) => string | null;
+	// The pinned files that are as pinned (lib/pins.ts), for rules 6 and 9; none unless set.
+	readonly pins?: Pick<Pins, "held" | "links">;
 	// The rules to run, for the mutation tests; every rule unless set.
 	readonly rules?: readonly TripwireKind[];
 }
@@ -124,6 +127,8 @@ const REGULAR = new Set(["100644", "100755"]);
 const LINKS = new Set(["120000", "160000"]);
 const WORKSPACE = "pnpm-workspace.yaml";
 const ROOT_LOCKFILE = "pnpm-lock.yaml";
+// The list of pinned files, which names each reserved package they connect.
+const PINNED_LIST = "tools/verify/lib/allowed.ts";
 
 // A path compared with an allowed root's, in lower case, for which files the content rules read. One
 // that meets a root only through anyCase is read: where names don't fold so it is a folder of its
@@ -205,6 +210,7 @@ function byKind<T>(make: (kind: TripwireKind) => T): Record<TripwireKind, T> {
 
 export function tripwire(input: TreeInput): Problems {
 	const { entries, untracked, allowedRoots, allowedDocs } = input;
+	const { held: pinned, links } = input.pins ?? { held: [], links: [] };
 	const found = byKind(() => new Set<string>());
 	const checked = { paths: 0, untracked: 0, cargo: 0, rust: 0, modules: 0 };
 	const result = (gitExit: number | null): Problems => ({
@@ -326,6 +332,14 @@ export function tripwire(input: TreeInput): Problems {
 	const layered = new Set(projects.flatMap(({ layers }) => layers.map(({ file }) => file)));
 
 	const reach: Reach = (value, anchor) => reaches(value, anchor, roots);
+	// Once a pinned file connects a reserved package, other ordinary code takes such a package's name
+	// from a pinned file alone, so a string of its own that holds a reserved package's folder name
+	// counts as a pointer. A spike's doesn't: no other code loads one, and tools name its files.
+	const packaged = pinned.length === 0 ? [] : roots.filter((root) => !root.startsWith("spikes/"));
+	const folders = packaged.map((root) => anyCase(posix.basename(root)));
+	const names = ({ literals }: ScannedModule): boolean =>
+		folders.length > 0 &&
+		literals.some(({ value }) => folders.some((name) => anyCase(value).includes(name)));
 	for (const file of readable) {
 		const kind = fileKind(file);
 		const dir = dirOf(file);
@@ -347,19 +361,24 @@ export function tripwire(input: TreeInput): Problems {
 		} else if (kind === "lockfile") {
 			const text = read(file);
 			if (text === null) continue;
-			const own = file === ROOT_LOCKFILE ? roots.map((root) => root.slice(0, -1)) : [];
-			for (const line of lockLines(text, own)) add("G9", `${file}:${line}`);
+			const root = file === ROOT_LOCKFILE;
+			const own = root ? roots.map((folder) => folder.slice(0, -1)) : [];
+			for (const line of lockLines(text, own, root ? links : [])) add("G9", `${file}:${line}`);
 		} else if (kind === "module" || kind === "config") {
 			const text = read(file);
 			if (text === null) continue;
 			// A scan that ends open read the file only in part, as JSON that doesn't parse.
 			const scanned = scanModule(text, moduleOptions(file));
+			const pin = pinned.find((item) => item.file === file);
+			const own: Reach = (value, anchor, field) =>
+				!(field === "module:dynamic" && pin?.specifiers.includes(value)) &&
+				reach(value, anchor, field);
 			if (scanned.open) add("G10a", file);
 			else if (
-				kind === "module" ? moduleReaches(scanned, dir, reach) : configReaches(scanned, dir, reach)
+				kind === "module" ? moduleReaches(scanned, dir, own) : configReaches(scanned, dir, reach)
 			) {
 				add("G6", file);
-			}
+			} else if (pin === undefined && file !== PINNED_LIST && names(scanned)) add("G6", file);
 		} else if (kind === "html") {
 			const text = read(file);
 			if (text === null) continue;
@@ -378,7 +397,7 @@ export function tripwire(input: TreeInput): Problems {
 			const json = object(file);
 			if (json === null) continue;
 			let points: boolean;
-			if (kind === "manifest") points = manifestReaches(json, dir, reach);
+			if (kind === "manifest") points = manifestReaches(withoutLinks(json, dir, links), dir, reach);
 			else if (kind === "tsconfig") points = tsconfigReaches(json, dir, reach, layered.has(file));
 			else points = turboReaches(json, { dir, packages, anchors: packageDirs, reach });
 			if (points) add("G6", file);
@@ -674,6 +693,35 @@ function cssReaches(urls: readonly string[], dir: string, reach: Reach): boolean
 	});
 }
 
+// Rule 6 for a file that a pinned one leads to, which lies in an allowed root itself: whether it
+// names a reserved word in anything but a path or glob that stays in the allowed roots. A package's
+// name is no such path, so a reserved package loads neither another nor a vendor's by its name.
+export function pinnedReaches(file: string, text: string, roots: readonly string[]): boolean {
+	const kind = fileKind(file);
+	const dir = dirOf(file);
+	const within = (value: string, anchor: string): boolean =>
+		expandBraces(value.replaceAll(COMPUTED, OPAQUE).replaceAll("\\", "/"))?.every((each) => {
+			const target = resolved(anchor, each);
+			return target !== null && roots.some((root) => `${target.join("/")}/`.startsWith(root));
+		}) ?? false;
+	// A page's or a stylesheet's URL is read as a name first; one that is a path is read as that next.
+	const url = (value: string, field: string): boolean =>
+		(field === "css" || field === "html") && !ABSOLUTE.test(value);
+	const reach: Reach = (value, anchor, field) => {
+		if (!reaches(value, anchor, roots)) return false;
+		return anchor === null ? !url(value, field) : ABSOLUTE.test(value) || !within(value, anchor);
+	};
+	if (kind === "module") return moduleReaches(scanModule(text, moduleOptions(file)), dir, reach);
+	if (kind === "config") return configReaches(scanModule(text, moduleOptions(file)), dir, reach);
+	if (kind === "html") return htmlReaches(page(text), dir, reach);
+	if (kind === "css") return cssReaches(stylesheet(text).urls, dir, reach);
+	const json = kind === "manifest" || kind === "tsconfig" ? parseJson(text) : undefined;
+	if (!isObject(json)) return false;
+	return kind === "manifest"
+		? manifestReaches(json, dir, reach)
+		: tsconfigReaches(json, dir, reach, false);
+}
+
 // The fields that name a package's entry points (Vite reads browser, module, jsnext:main and jsnext
 // before main), its bins and its imports map.
 export const ENTRY_FIELDS: ReadonlySet<string> = new Set([
@@ -775,6 +823,26 @@ function manifestReaches(json: JsonObject, dir: string, reach: Reach): boolean {
 		}
 		return false;
 	});
+}
+
+// The package.json of folder `dir` without the links to a reserved package that a pinned file allows
+// it: each a workspace:* entry of its dependencies, under no other field and with no other spec.
+function withoutLinks(json: JsonObject, dir: string, links: readonly PinnedLink[]): JsonObject {
+	const names = links.filter(({ importer }) => importer === dir).map(({ name }) => name);
+	const kept = (value: Json): Json =>
+		isObject(value)
+			? {
+					object: value.object.filter(
+						([name, spec]) => spec !== "workspace:*" || !names.includes(name),
+					),
+				}
+			: value;
+	return {
+		object: json.object.map(([field, value]) => [
+			field,
+			field === "dependencies" ? kept(value) : value,
+		]),
+	};
 }
 
 // biome-ignore lint/suspicious/noTemplateCurlyInString: tsconfig's placeholder for its own folder.
@@ -946,18 +1014,34 @@ function turboReaches(json: JsonObject, scope: TurboScope): boolean {
 
 const IMPORTER_KEY = /^ {2}(['"]?)(.+)\1:(?: \{\})?[ \t]*$/;
 
-// The lines that name a reserved word, other than an allowed root's own importer key.
-function lockLines(text: string, own: readonly string[]): number[] {
-	const lines: number[] = [];
+// The lines that name a reserved word, other than an allowed root's own importer key and the lines
+// pnpm writes for a link a pinned file allows: the dependency's key, workspace:* and its folder,
+// under dependencies of the importer that may have it.
+function lockLines(text: string, own: readonly string[], links: readonly PinnedLink[]): number[] {
+	const found: number[] = [];
+	const linked = new Set<number>();
 	let importers = false;
-	for (const [index, raw] of text.split("\n").entries()) {
-		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+	let importer = "";
+	let field = "";
+	const lines = text.split("\n").map((raw) => (raw.endsWith("\r") ? raw.slice(0, -1) : raw));
+	for (const [index, line] of lines.entries()) {
 		if (/^\S/.test(line)) importers = line.trimEnd() === "importers:";
-		if (!reservedWord.test(line)) continue;
 		const key = importers ? IMPORTER_KEY.exec(line)?.[2] : undefined;
-		if (key === undefined || !own.includes(key)) lines.push(index + 1);
+		if (/^ {2}\S/.test(line)) [importer, field] = [key ?? "", ""];
+		if (/^ {4}\S/.test(line)) field = line.trim();
+		for (const { name, link } of links.filter((item) => item.importer === importer)) {
+			const block = [
+				`      '${name}':`,
+				"        specifier: workspace:*",
+				`        version: link:${link}`,
+			];
+			const same = block.every((written, at) => lines[index + at] === written);
+			if (importers && field === "dependencies:" && same) linked.add(index).add(index + 2);
+		}
+		if (!reservedWord.test(line) || linked.has(index)) continue;
+		if (key === undefined || !own.includes(key)) found.push(index + 1);
 	}
-	return lines;
+	return found;
 }
 
 // --- Cargo and Rust words (rules 3 and 4) ---
