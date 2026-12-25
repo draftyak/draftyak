@@ -26,24 +26,32 @@ export const unitSuites: readonly Suite[] = Object.freeze([
 
 interface Row {
 	readonly id: string;
-	readonly text: string;
+	readonly cells: readonly string[];
+	readonly threat: boolean;
 }
 
+const underHeader = /^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?$/;
+
 // The rows of all tables below the heading that composes M2's acceptance: the deliverables, the
-// acceptance and suites, the threats, and the CI obligations. A row goes by its first cell.
+// acceptance and suites, the threats, and the CI obligations. A row goes by its first cell. As in
+// Markdown, a table goes on until an empty line, whether or not its lines start with a bar.
 export function roadmapClauses(markdown: string): Row[] {
+	const lines = markdown.split(/\r?\n/).map((line) => line.trim());
 	const rows: Row[] = [];
 	let within = false;
-	let header = false;
-	for (const line of markdown.split(/\r?\n/)) {
+	let table: string | undefined;
+	for (const [index, line] of lines.entries()) {
 		if (line.startsWith("## ")) within = line === coverage;
-		if (!within || !line.startsWith("|")) {
-			header = false;
-			continue;
+		if (line === "") table = undefined;
+		if (!within || line === "" || underHeader.test(line)) continue;
+		const [id = "", ...others] = line
+			.replace(/^\||(?<!\\)\|$/g, "")
+			.split(/(?<!\\)\|/)
+			.map((cell) => cell.trim());
+		if (underHeader.test(lines[index + 1] ?? "")) table = id;
+		else if (table !== undefined || line.startsWith("|")) {
+			rows.push({ id, cells: [id, ...others], threat: /^threat\b/i.test(table ?? "") });
 		}
-		const id = line.split(/(?<!\\)\|/)[1]?.trim() ?? "";
-		if (header && !/^:?-+:?$/.test(id)) rows.push({ id, text: line });
-		header = true;
 	}
 	return rows;
 }
@@ -55,6 +63,8 @@ const repeated = (ids: readonly string[]): string[] =>
 const isPostponed = ({ id }: Row): boolean =>
 	/^postponed for pilot\b|\(postponed for pilot\)$/i.test(id);
 
+const itemsFirst = /^(?:M\d+\w*(?:\.\d+\w*)?[\s,–/]*)+/;
+
 function placeProblem(markdown: string, row: Row, clause: Clause): string | undefined {
 	if (isPostponed(row) && clause.state !== "postponed") {
 		return `${roadmap} postpones it, so it can't be ${clause.state}`;
@@ -62,12 +72,36 @@ function placeProblem(markdown: string, row: Row, clause: Clause): string | unde
 	if (!("place" in clause)) return undefined;
 	const { state, place } = clause;
 	if (!markdown.includes(place)) return `${roadmap} doesn't say "${place}"`;
+	if (place.replace(itemsFirst, "") === "") return "its place names an item and gives no reason";
 	if (state === "postponed" && !(isPostponed(row) && /postponed/i.test(place))) {
 		return `${roadmap} doesn't postpone it`;
 	}
-	return state === "outside" && !row.text.includes(place)
+	return state === "outside" && !row.cells.some((cell) => cell.includes(place))
 		? "its place is in another row"
 		: undefined;
+}
+
+const givenAway = /\bpostponed(?:$| with )|\b(?:is|are) M\d|^retained M\d/;
+
+// What the tests of a row have to show: its name, or for a threat, whose name is only the attack,
+// the rest of the row. What is postponed or belongs to another milestone is left out.
+const asked = ({ cells, threat }: Row): string =>
+	(threat ? cells.slice(1) : cells.slice(0, 1))
+		.flatMap((cell) => cell.replace(itemsFirst, "").split("; "))
+		.filter((piece) => piece !== "" && !givenAway.test(piece))
+		.join("; ");
+
+function partsProblem(row: Row, clause: Clause): string | undefined {
+	if (clause.state !== "proven") return undefined;
+	const words = asked(row);
+	let rest = words;
+	for (const { part, tests } of clause.parts) {
+		if (tests.length === 0) return `no test shows "${part}"`;
+		if (!rest.startsWith(part)) break;
+		rest = rest.slice(part.length).replace(/^(?:,? and | plus |[,;]? |\/)/, "");
+	}
+	if (rest !== "") return `its parts leave out "${rest}"`;
+	return clause.parts.length === 0 ? "the map names no test" : undefined;
 }
 
 // Where the map and the roadmap disagree, by clause id.
@@ -76,7 +110,9 @@ export function mapProblems(markdown: string, map: readonly Clause[]): ReadonlyM
 	const problems = new Map<string, string>();
 	for (const row of rows) {
 		const clause = map.find(({ id }) => id === row.id);
-		const problem = clause ? placeProblem(markdown, row, clause) : "the map has no entry for it";
+		const problem = clause
+			? (placeProblem(markdown, row, clause) ?? partsProblem(row, clause))
+			: "the map has no entry for it";
 		if (problem !== undefined) problems.set(row.id, problem);
 	}
 	for (const { id } of map) {
@@ -87,7 +123,10 @@ export function mapProblems(markdown: string, map: readonly Clause[]): ReadonlyM
 	return problems;
 }
 
-const testsOf = (clause: Clause): readonly Proof[] => ("tests" in clause ? clause.tests : []);
+export function testsOf(clause: Clause): readonly Proof[] {
+	if (clause.state === "proven") return clause.parts.flatMap(({ tests }) => tests);
+	return clause.state === "waiting" ? clause.tests : [];
+}
 const awaited = (clause: Clause): readonly string[] =>
 	clause.state === "waiting" ? (clause.files ?? []) : [];
 
@@ -146,17 +185,20 @@ const tagged: Readonly<Record<string, readonly System[]>> = {
 	posix: ["linux", "darwin"],
 };
 
-// The systems a test belongs to, unless this is one of them.
+// The systems a test belongs to, unless this is one of them. One that no system can run has none, so
+// its skip counts.
 export function elsewhere(
 	{ file, title, requires }: SuiteTest,
 	platform: string = process.platform,
 ): string | undefined {
 	const untagged = selfSkipping.filter((test) => test.file === file && test.title.test(title));
-	const on = [...requires.map((name) => tagged[name]), ...untagged.map((test) => test.on)];
-	return on
-		.find((list) => list !== undefined && !list.some((system) => system === platform))
-		?.map((system) => systems[system])
-		.join(" or ");
+	const [first = [], ...others] = [
+		...requires.map((name) => tagged[name]),
+		...untagged.map((test) => test.on),
+	].filter((list) => list !== undefined);
+	const on = first.filter((system) => others.every((list) => list.includes(system)));
+	if (on.some((system) => system === platform)) return undefined;
+	return on.length === 0 ? undefined : on.map((system) => systems[system]).join(" or ");
 }
 
 const isOpen = (test: SuiteTest): boolean =>
@@ -168,6 +210,7 @@ interface Verdict {
 }
 
 const failed = (detail: string): Verdict => ({ status: "failed", detail });
+const named = ({ file, title }: Proof): string => `${file} "${title}"`;
 
 interface Lookup {
 	readonly problems: readonly string[];
@@ -194,15 +237,16 @@ function settle(root: string, clause: Clause, tests: readonly SuiteTest[]): Verd
 	if (problems.length > 0) return failed([...new Set(problems)].join("; "));
 	switch (clause.state) {
 		case "proven": {
-			if (clause.tests.length === 0) return failed("the map names no test");
 			const open = lookups.flatMap((lookup) => lookup.open);
 			if (open.length > 0) {
-				const waits = open.map((test) => `${test.file} "${test.title}" (${elsewhere(test)})`);
+				const waits = open.map((test) => `${named(test)} (${elsewhere(test)})`);
 				return { status: "open", detail: `needs another system: ${waits.join("; ")}` };
 			}
 			return {
 				status: "proven",
-				detail: clause.tests.map(({ file, title }) => `${file} "${title}"`).join("; "),
+				detail: clause.parts
+					.map(({ part, tests }) => `${part}: ${tests.map(named).join(", ")}`)
+					.join("; "),
 			};
 		}
 		case "waiting": {

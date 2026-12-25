@@ -6,8 +6,14 @@ export interface Proof {
 
 export type System = "win32" | "linux" | "darwin";
 
+// One thing that a clause asks for, in the words of the roadmap, and the tests that show it.
+export interface Part {
+	readonly part: string;
+	readonly tests: readonly Proof[];
+}
+
 export type Clause = { readonly id: string } & (
-	| { readonly state: "proven"; readonly tests: readonly Proof[] }
+	| { readonly state: "proven"; readonly parts: readonly Part[] }
 	| {
 			readonly state: "waiting";
 			// The backlog item that owes it, and what no test shows yet. The tests show a part.
@@ -34,10 +40,13 @@ const cli = testsUnder("apps/cli/test");
 const boundedFiles = testsUnder("packages/bounded-files/test");
 const recorder = testsUnder("tools/egress-recorder/test");
 
-const proven = (id: string, ...tests: readonly (readonly Proof[])[]): Clause => ({
+const proven = (
+	id: string,
+	...parts: readonly (readonly [part: string, ...tests: (readonly Proof[])[]])[]
+): Clause => ({
 	id,
 	state: "proven",
-	tests: tests.flat(),
+	parts: parts.map(([part, ...tests]) => ({ part, tests: tests.flat() })),
 });
 
 interface Gap {
@@ -63,16 +72,16 @@ const noVoids =
 const noDayRecovery = "a hub without an approver has no recovery after 24 hours with alerts yet";
 const ownRequests =
 	"only an unticketed request comes from a real plugin process; the tests build the changed, swapped, replayed and batch ones themselves";
-const oneNode =
-	"the escape suite runs on one Node only, not on the minimum and the bundled one, and has no control for ATTACH";
+const macControls =
+	"no test sends SIGUSR1 or uses _debugProcess, and none tries to write LaunchAgents or shell startup files on macOS";
 const attempts = {
 	files: ["apps/hub/test/model/send-attempt-crash.heavy.test.ts"],
 	item: "M2.21",
 } as const;
 const limits = "apps/hub/test/outbox/propose-schedule-limits.test.ts";
 
-// Every clause of the tables in docs/roadmap/m2.md, by its first cell. An entry is proven only when
-// the named tests assert the clause; a clause that they show in part waits.
+// Every clause of the tables in docs/roadmap/m2.md, by its first cell. A clause is proven only when
+// each of its parts has a test that fails without it; a clause that the tests show in part waits.
 export const clauses: readonly Clause[] = [
 	// Deliverables
 	waiting(
@@ -101,166 +110,317 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Encrypted store, native key verification and atomic per-module migrator",
-		hub(
-			"store/store",
-			"persists encrypted pages, verifies the key and refuses overwrite",
-			"does not turn plaintext, missing or empty databases into a new hub",
-			"runs migration files atomically, including complete trigger bodies",
-			"rejects a newer schema and migration transaction escapes",
-		),
-		hub(
-			"store/compiled-native-storage.heavy",
-			"opens the built native storage export with delivered SQL, audit first and bare reopen",
-		),
-		hub(
-			"lifecycle/session-rawcontent.heavy",
-			"registers rawcontent on the original Session without applying it until explicitly requested",
-		),
+		[
+			"Encrypted store",
+			hub("store/store", "persists encrypted pages, verifies the key and refuses overwrite"),
+			hub(
+				"store/compiled-native-storage.heavy",
+				"opens the built native storage export with delivered SQL, audit first and bare reopen",
+			),
+		],
+		[
+			"native key verification",
+			hub(
+				"store/store",
+				"persists encrypted pages, verifies the key and refuses overwrite",
+				"does not turn plaintext, missing or empty databases into a new hub",
+			),
+		],
+		[
+			"atomic per-module migrator",
+			hub(
+				"store/store",
+				"runs migration files atomically, including complete trigger bodies",
+				"rejects a newer schema and migration transaction escapes",
+			),
+			hub(
+				"lifecycle/session-rawcontent.heavy",
+				"registers rawcontent on the original Session without applying it until explicitly requested",
+			),
+		],
 	),
 	proven(
 		"Full-sync requests and verified settings for native encrypted connection opening",
-		hub(
-			"store/durability",
-			"native defaults stay off while every created or reopened encrypted connection enables both flags",
-		),
-		hub(
-			"store/open-security",
-			"sets both native full-sync flags before opening-time database configuration",
-		),
+		[
+			"Full-sync requests",
+			hub(
+				"store/durability",
+				"native defaults stay off while every created or reopened encrypted connection enables both flags",
+			),
+			hub(
+				"store/open-security",
+				"sets both native full-sync flags before opening-time database configuration",
+			),
+		],
+		[
+			"verified settings for native encrypted connection opening",
+			hub(
+				"store/open-security",
+				"refuses a real native fullfsync mismatch and closes the unverified connection",
+				"refuses a real native checkpoint_fullfsync mismatch and closes the unverified connection",
+			),
+		],
 	),
 	proven(
 		"Append-only authenticated audit chain, bounded verified JSONL",
-		hub(
-			"store/audit",
-			"appends within the caller's transaction and aborts update/delete",
-			"detects row tampering and truncation against the committed head",
-			"rejects the wrong HMAC key and arbitrary content metadata",
-		),
-		hub(
-			"store/audit-export",
-			"exports immutable deterministic allowlisted JSONL only after real HMAC verification",
-			"uses bounded keyset batches and selects only audit metadata, including beyond the requested page",
-		),
+		[
+			"Append-only",
+			hub("store/audit", "appends within the caller's transaction and aborts update/delete"),
+		],
+		[
+			"authenticated audit chain",
+			hub(
+				"store/audit",
+				"detects row tampering and truncation against the committed head",
+				"rejects the wrong HMAC key and arbitrary content metadata",
+			),
+		],
+		[
+			"bounded",
+			hub(
+				"store/audit-export",
+				"uses bounded keyset batches and selects only audit metadata, including beyond the requested page",
+				"bounds a maximum-width page to 1000 events and 2 MiB while retaining an actual continuation",
+			),
+		],
+		[
+			"verified JSONL",
+			hub(
+				"store/audit-export",
+				"exports immutable deterministic allowlisted JSONL only after real HMAC verification",
+				"refuses late tampering outside the selected output page and shares verification with verify",
+			),
+		],
 	),
 	proven(
 		"Durable jobs, leases, crash recovery, ID-only events",
-		hub("jobs/core", "joins consumer state, enqueue, event and actual audit in one native commit"),
-		hub(
-			"jobs/processes.heavy",
-			"serializes concurrent same-account claims across two native processes",
-			"recovers a killed durable claimant only at persisted expiry after a backward restart clock",
-		),
-		hub("jobs/runner.heavy", "finishes the job of a killed process once, when its lease has ended"),
-		hub(
-			"jobs/compiled.heavy",
-			"runs compiled native jobs/events using only staged SQL with distinct migration directories",
-		),
-		hub(
-			"events/core",
-			"copies native ID metadata, isolates owner pages and persists sequences across reopen",
-		),
+		[
+			"Durable jobs",
+			hub(
+				"jobs/core",
+				"joins consumer state, enqueue, event and actual audit in one native commit",
+			),
+			hub(
+				"jobs/compiled.heavy",
+				"runs compiled native jobs/events using only staged SQL with distinct migration directories",
+			),
+		],
+		[
+			"leases",
+			hub(
+				"jobs/core",
+				"serializes one account while a second account makes progress",
+				"recovers wall-expired leases and fences the old capability after handoff",
+			),
+			hub(
+				"jobs/processes.heavy",
+				"serializes concurrent same-account claims across two native processes",
+			),
+		],
+		[
+			"crash recovery",
+			hub(
+				"jobs/processes.heavy",
+				"recovers a killed durable claimant only at persisted expiry after a backward restart clock",
+			),
+			hub(
+				"jobs/runner.heavy",
+				"finishes the job of a killed process once, when its lease has ended",
+			),
+		],
+		[
+			"ID-only events",
+			hub(
+				"events/core",
+				"copies native ID metadata, isolates owner pages and persists sequences across reopen",
+			),
+			hub("events/adversarial", "refuses extra field without a persisted event"),
+		],
 	),
 	proven(
 		"Statement verifier, challenge consumption and PIN outside transactions",
-		hub(
-			"identity/challenges",
-			"accepts a native TLS owner's exact signed send once with the real PIN",
-			"allows only one simultaneous accept and one Argon2 attempt",
-		),
-		hub("identity/pin", "checks a real Argon2 PIN outside a transaction and issues one scoped use"),
-		hub(
-			"identity/pin-admission.heavy",
-			"enforces prepared and verified admission caps before and after genuine native hashing",
-		),
-		hub(
-			"identity/native-account-approvals.heavy",
-			"refuses another original session's genuine owner peer before PIN or account effects",
-		),
-		hub(
-			"identity/compiled-admin.heavy",
-			"loads compiled native admin exports and reopens both delivered migrations",
-		),
-		hub(
-			"authz/admin-ops-public.heavy",
-			"builds the admin-op service and runs a CLI op through the package root",
-		),
-		hub(
-			"lifecycle/native-account-approvals-compiled.heavy",
-			"owns the compiled account approval graph through the original session (cached)",
-		),
-		hub(
-			"lifecycle/native-account-approvals-lifetime.heavy",
-			"fences account approvals immediately and drains real PIN acceptance before releasing the session",
-		),
-		hub(
-			"outbox/compiled-approval.heavy",
-			"loads the compiled approval services and reopens all three delivered native migrations",
-		),
+		[
+			"Statement verifier",
+			hub(
+				"identity/challenges",
+				"checks ES256 before spending the PIN and burns a wrong-domain signature",
+				"binds issued bytes, audience, epoch, device, nonce and the entire send window",
+			),
+			hub(
+				"identity/fake-device",
+				"refuses a different approval key on the owner's native transport before PIN work",
+			),
+			hub(
+				"model/send-approval-integrity",
+				"send approval integrity email fault=signature-bit repair=correct-first",
+			),
+			hub(
+				"identity/native-account-approvals.heavy",
+				"refuses another original session's genuine owner peer before PIN or account effects",
+			),
+			hub(
+				"identity/compiled-admin.heavy",
+				"loads compiled native admin exports and reopens both delivered migrations",
+			),
+			hub(
+				"authz/admin-ops-public.heavy",
+				"builds the admin-op service and runs a CLI op through the package root",
+			),
+			hub(
+				"outbox/compiled-approval.heavy",
+				"loads the compiled approval services and reopens all three delivered native migrations",
+			),
+		],
+		[
+			"challenge consumption",
+			hub(
+				"identity/challenges",
+				"accepts a native TLS owner's exact signed send once with the real PIN",
+				"allows only one simultaneous accept and one Argon2 attempt",
+			),
+			hub(
+				"lifecycle/native-account-approvals-compiled.heavy",
+				"owns the compiled account approval graph through the original session (cached)",
+			),
+		],
+		[
+			"PIN outside transactions",
+			hub(
+				"identity/challenges",
+				"requires a new challenge after a real wrong PIN and counts exactly one attempt",
+				"keeps Argon2 outside the store transaction and rechecks revocation after awaiting policy",
+			),
+			hub(
+				"identity/pin",
+				"checks a real Argon2 PIN outside a transaction and issues one scoped use",
+			),
+			hub(
+				"identity/pin-admission.heavy",
+				"enforces prepared and verified admission caps before and after genuine native hashing",
+			),
+			hub(
+				"lifecycle/native-account-approvals-lifetime.heavy",
+				"fences account approvals immediately and drains real PIN acceptance before releasing the session",
+			),
+		],
 	),
 	proven(
 		"Immutable revision freeze, snapshot/flags, acknowledgements, draft lock and owner-counted N-of-M",
-		hub(
-			"drafts/freeze",
-			"allows at most one live outbox lock and refuses stale rev or altered source binding",
-			"invalidates old data proofs on release and edit, then freezes the actual next revision",
-		),
-		hub(
-			"outbox/propose",
-			"takes the real draft lock at propose and persists exact immutable data with ID-only audit/events",
-		),
-		hub(
-			"outbox/verifier",
-			"requires acknowledgements before issuing authority and preserves their exact hash",
-		),
-		hub(
-			"outbox/propose-approvals",
-			"counts users once and always requires the owner and every frozen required user",
-		),
-		hub(
-			"drafts/compiled-revisions.heavy",
-			"runs compiled revisions and one-use freeze using only actual staged exports and SQL",
-		),
-		hub(
-			"drafts/compiled-revision-immutability.heavy",
-			"ships and applies revision immutability through the compiled hub and its actual SQL assets",
-		),
-		hub(
-			"drafts/compiled-draft-corrections.heavy",
-			"runs corrected draft flags, clock transitions and applicability through the built root",
-		),
+		[
+			"Immutable revision freeze",
+			hub(
+				"drafts/freeze",
+				"allows at most one live outbox lock and refuses stale rev or altered source binding",
+				"invalidates old data proofs on release and edit, then freezes the actual next revision",
+			),
+			hub(
+				"drafts/revision-immutability",
+				"aborts the enclosing write so changes made before a refused update do not commit",
+			),
+			hub(
+				"drafts/compiled-revisions.heavy",
+				"runs compiled revisions and one-use freeze using only actual staged exports and SQL",
+			),
+			hub(
+				"drafts/compiled-revision-immutability.heavy",
+				"ships and applies revision immutability through the compiled hub and its actual SQL assets",
+			),
+		],
+		[
+			"snapshot",
+			hub(
+				"drafts/freeze",
+				"refuses snapshot body changes beyond actual immutable revision",
+				"refuses snapshot recipients changes beyond actual immutable revision",
+				"refuses snapshot subject changes beyond actual immutable revision",
+				"refuses snapshot attachments changes beyond actual immutable revision",
+			),
+		],
+		[
+			"flags",
+			hub(
+				"drafts/freeze",
+				"authenticates stored frozen flags and refuses old active-lock resurrection after consumption",
+			),
+			hub("outbox/propose", "requires independently recomputed native flags DATA"),
+			hub(
+				"drafts/compiled-draft-corrections.heavy",
+				"runs corrected draft flags, clock transitions and applicability through the built root",
+			),
+		],
+		[
+			"acknowledgements",
+			hub(
+				"outbox/verifier",
+				"requires acknowledgements before issuing authority and preserves their exact hash",
+			),
+		],
+		[
+			"draft lock",
+			hub(
+				"outbox/propose",
+				"takes the real draft lock at propose and persists exact immutable data with ID-only audit/events",
+			),
+		],
+		[
+			"owner-counted N-of-M",
+			hub(
+				"outbox/propose-approvals",
+				"counts users once and always requires the owner and every frozen required user",
+			),
+			hub(
+				"outbox/verifier",
+				"stores the owner vote without passing a two-user threshold or counting it twice",
+			),
+		],
 	),
 	proven(
 		"One injected clock with separate wall and monotonic sources, and bounded timers",
-		hub(
-			"kernel/clock",
-			"reads the native wall clock each time",
-			"reads the separate native monotonic clock without rounding",
-		),
-		hub(
-			"kernel/clock.heavy",
-			"keeps the 2**31 - 1 timer pending without an overflow warning",
-			"refuses invalid waits synchronously while accepting both bounded edges",
-			"times out real work at its deadline and returns work that finishes first",
-		),
+		[
+			"One injected clock with separate wall and monotonic sources",
+			hub(
+				"kernel/clock",
+				"reads the native wall clock each time",
+				"reads the separate native monotonic clock without rounding",
+			),
+		],
+		[
+			"bounded timers",
+			hub(
+				"kernel/clock.heavy",
+				"keeps the 2**31 - 1 timer pending without an overflow warning",
+				"refuses invalid waits synchronously while accepting both bounded edges",
+				"times out real work at its deadline and returns work that finishes first",
+			),
+		],
 	),
 	proven(
 		"Scheduler use of the clock, `nextTick` and the GritQL timer ban",
-		hub(
-			"kernel/clock",
-			"waits whole ms up to a full tick, at once when due, and a full tick without a usable time",
-		),
-		hub(
-			"outbox/scheduler.heavy",
-			"drives planTick over rows 2^31 ms and 30 days ahead with no overflow and no wait over 15 s",
-		),
-		hub(
-			"outbox/timer-rule",
-			"reports all26 kept raw forms as real errors through the production root scope",
-		),
-		hub(
-			"outbox/suppression-scan",
-			"root lint runs the scan, which passes the actual outbox and fails a copy with a planted token",
-		),
+		[
+			"Scheduler use of the clock",
+			hub(
+				"outbox/scheduler.heavy",
+				"drives planTick over rows 2^31 ms and 30 days ahead with no overflow and no wait over 15 s",
+			),
+		],
+		[
+			"`nextTick`",
+			hub(
+				"kernel/clock",
+				"waits whole ms up to a full tick, at once when due, and a full tick without a usable time",
+			),
+		],
+		[
+			"the GritQL timer ban",
+			hub(
+				"outbox/timer-rule",
+				"reports all26 kept raw forms as real errors through the production root scope",
+			),
+			hub(
+				"outbox/suppression-scan",
+				"root lint runs the scan, which passes the actual outbox and fails a copy with a planted token",
+			),
+		],
 	),
 	waiting(
 		"Static outbox timer diagnostics, suppression refusal and external policy cache inputs",
@@ -302,60 +462,103 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Two-clock rule, DST refusal, Temporal check and no early/late send",
-		hub(
-			"outbox/verifier",
-			"rechecks a late scheduled approval after the PIN and never turns it into an immediate send",
-		),
-		hub(
-			"outbox/claim",
-			"waits if the provider's time is not this account's, too old or far from the hub's",
-		),
-		hub(
-			"outbox/scheduler",
-			"refuses new-york-gap-0230 with its own code",
-			"refuses london-overlap-0130 with its own code",
-			"refuses lord-howe-gap-0215 with its own code",
-			"fails new schedules with SCHEDULING_UNAVAILABLE while Temporal is missing",
-		),
-		hub("lifecycle/preflight", "only warns when Temporal is missing"),
-		hub(
-			"outbox/tick",
-			"never ask for a claim outside the window, and do ask when both are inside it",
-			"send late but inside the window when the hub clock was set back for a while",
-		),
+		[
+			"Two-clock rule",
+			hub(
+				"outbox/claim",
+				"waits if the provider's time is not this account's, too old or far from the hub's",
+			),
+			hub(
+				"outbox/tick",
+				"never ask for a claim outside the window, and do ask when both are inside it",
+			),
+		],
+		[
+			"DST refusal",
+			hub(
+				"outbox/scheduler",
+				"refuses new-york-gap-0230 with its own code",
+				"refuses london-overlap-0130 with its own code",
+				"refuses lord-howe-gap-0215 with its own code",
+			),
+		],
+		[
+			"Temporal check",
+			hub(
+				"outbox/scheduler",
+				"fails new schedules with SCHEDULING_UNAVAILABLE while Temporal is missing",
+			),
+			hub("lifecycle/preflight", "only warns when Temporal is missing"),
+		],
+		[
+			"no early/late send",
+			hub(
+				"outbox/tick",
+				"never ask for a claim outside the window, and do ask when both are inside it",
+				"send late but inside the window when the hub clock was set back for a while",
+			),
+			hub(
+				"outbox/verifier",
+				"rechecks a late scheduled approval after the PIN and never turns it into an immediate send",
+			),
+		],
 	),
 	proven(
 		"Guarded claim, current approvers/epoch/SendPolicy, serial pacing and executor",
-		hub(
-			"outbox/claim",
-			"moves it to SENDING and stores its only ticket in the same write",
-			"asks the send policy last, about exactly this message, with no transaction open",
-		),
-		hub(
-			"outbox/claim-state",
-			"spends its approvals and its draft lock and moves it on, once",
-			"refuses while the approving device may not approve",
-			"refuses after the epoch moved on",
-			"refuses an item that asks for less than today's rule for approvals",
-		),
-		hub(
-			"outbox/claim-state-model.heavy",
-			"claims every item at most once, whatever happens in between",
-		),
-		hub(
-			"outbox/executor",
-			"claims the item, sends it once and ends the attempt together with the item",
-			"keeps the pace of one account while other accounts go on",
-		),
-		hub(
-			"outbox/executor-outbox",
-			"claims an approved item, sends it once and ends it in the write that ended its attempt",
-		),
-		hub(
-			"outbox/executor.heavy",
-			"sends a mail once and has its receipt when the item moves",
-			"ends FAILED when no connection comes about",
-		),
+		[
+			"Guarded claim",
+			hub("outbox/claim", "moves it to SENDING and stores its only ticket in the same write"),
+			hub("outbox/claim-state", "spends its approvals and its draft lock and moves it on, once"),
+			hub(
+				"outbox/claim-state-model.heavy",
+				"claims every item at most once, whatever happens in between",
+			),
+		],
+		[
+			"current approvers",
+			hub(
+				"outbox/claim-state",
+				"refuses while the approving device may not approve",
+				"refuses an item that asks for less than today's rule for approvals",
+			),
+		],
+		[
+			"epoch",
+			hub(
+				"outbox/claim-state",
+				"refuses after the epoch moved on",
+				"refuses an approval that signed something else",
+			),
+		],
+		[
+			"SendPolicy",
+			hub(
+				"outbox/claim",
+				"asks the send policy last, about exactly this message, with no transaction open",
+				"stores nothing if the policy denies",
+				"does not trust the policy service's own decision beyond its two words",
+			),
+		],
+		[
+			"serial pacing",
+			hub("outbox/executor", "keeps the pace of one account while other accounts go on"),
+		],
+		[
+			"executor",
+			hub(
+				"outbox/executor",
+				"claims the item, sends it once and ends the attempt together with the item",
+			),
+			hub(
+				"outbox/executor-outbox",
+				"claims an approved item, sends it once and ends it in the write that ended its attempt",
+			),
+			hub(
+				"outbox/executor.heavy",
+				"sends a mail once and has its receipt when the item moves",
+				"ends FAILED when no connection comes about",
+			),
+		],
 	),
 	waiting(
 		"Renderer-specific classifiers, no-effect-only retries, UNKNOWN reconciliation",
@@ -381,36 +584,72 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"CLI package, one file per command/check and inert self-contained payload",
-		cli(
-			"payload-build.heavy",
-			"discovers added command/check files in source and actual compiled closure without registration",
-		),
-		cli(
-			"payload-adversarial.heavy",
-			"imports the staged ESM entries without output, process hooks or active native resources",
-		),
-		cli(
-			"build-provenance.heavy",
-			"binds real compiled CLI sources, dependency membership, chunks and lock to its payload catalogue",
-		),
-		cli(
-			"runtime-parent-loader.heavy",
-			"rejects a legacy runtime loader reachable from a CommonJS entry",
-		),
-		cli(
-			"runtime-loaders.heavy",
-			"rejects direct node:module import before creating a staged payload",
-		),
+		[
+			"CLI package",
+			cli(
+				"build-provenance.heavy",
+				"binds real compiled CLI sources, dependency membership, chunks and lock to its payload catalogue",
+			),
+		],
+		[
+			"one file per command/check",
+			cli(
+				"payload-build.heavy",
+				"discovers added command/check files in source and actual compiled closure without registration",
+			),
+		],
+		[
+			"inert self-contained payload",
+			cli(
+				"payload-adversarial.heavy",
+				"imports the staged ESM entries without output, process hooks or active native resources",
+			),
+			cli(
+				"runtime-parent-loader.heavy",
+				"rejects a legacy runtime loader reachable from a CommonJS entry",
+			),
+			cli(
+				"runtime-loaders.heavy",
+				"rejects direct node:module import before creating a staged payload",
+			),
+		],
 	),
 	proven(
 		"Shared bounded reader and portable path/tree/record validation",
-		boundedFiles(
-			"reader",
-			"keeps exact maximum and expected-size neighbors distinct",
-			"refuses nonregular, missing and multiply-linked files",
-			"refuses directory junctions or symlinks instead of canonicalizing through them",
-		),
-		boundedFiles("portable", "keeps independent total, component and depth bound neighbors"),
+		[
+			"Shared bounded reader",
+			boundedFiles(
+				"reader",
+				"keeps exact maximum and expected-size neighbors distinct",
+				"refuses nonregular, missing and multiply-linked files",
+				"refuses directory junctions or symlinks instead of canonicalizing through them",
+			),
+		],
+		[
+			"portable path",
+			boundedFiles(
+				"portable",
+				'refuses nonportable path input without coercion: "a/../b"',
+				'refuses nonportable path input without coercion: "CON"',
+				"keeps independent total, component and depth bound neighbors",
+			),
+		],
+		[
+			"tree",
+			boundedFiles(
+				"portable",
+				"refuses duplicate, case or ancestor collision [ 'A', 'a' ]",
+				"keeps consistent siblings, caller order and empty-tree policy unchanged",
+			),
+		],
+		[
+			"record validation",
+			boundedFiles(
+				"portable",
+				"projects only the selected bytes byte field into a frozen copy",
+				"refuses invalid selected file size -1",
+			),
+		],
 	),
 	waiting(
 		"Recovery, epoch, bootstrap-once, restore semantics, maintenance and MK/database rotation",
@@ -430,11 +669,21 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"FakeDevice over real signed Node TLS requests",
-		hub(
-			"identity/fake-device",
-			"uses the owner's real reconnected TLS identity for an exact signed effect and refuses replay",
-			"refuses a genuine challenge shown under a different native operation",
-		),
+		[
+			"FakeDevice",
+			hub(
+				"identity/fake-device",
+				"refuses a genuine challenge shown under a different native operation",
+			),
+		],
+		[
+			"over real signed Node TLS requests",
+			hub(
+				"identity/fake-device",
+				"uses the owner's real reconnected TLS identity for an exact signed effect and refuses replay",
+				"refuses a different approval key on the owner's native transport before PIN work",
+			),
+		],
 	),
 	waiting(
 		"Hub-identity rotation and old identity/TLS retirement",
@@ -456,22 +705,48 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"ExtensionRegistry/config loader, sha512 pins, isolated module databases, restrict-only failure",
-		hub(
-			"extensions/registry",
-			"loads modules in config order and keeps only their declared registrations",
-			"fails when module evaluation throws, has a syntax error or never finishes",
-		),
-		hub("extensions/artifacts", "checks every pin before any configured module runs"),
-		hub(
-			"extensions/database",
-			"gives each module its own encrypted file, keyed for that module only",
-			"keeps a module inside its own tables",
-		),
-		hub(
-			"extensions/policy",
-			"AND-s every policy: require takes the most approvals, deny wins",
-			"denies a policy still running after two seconds",
-		),
+		[
+			"ExtensionRegistry",
+			hub(
+				"extensions/registry",
+				"loads modules in config order and keeps only their declared registrations",
+			),
+		],
+		[
+			"config loader",
+			hub(
+				"extensions/registry",
+				"loads modules in config order and keeps only their declared registrations",
+				"fails when module evaluation throws, has a syntax error or never finishes",
+			),
+		],
+		[
+			"sha512 pins",
+			hub(
+				"extensions/artifacts",
+				"checks every pin before any configured module runs",
+				"refuses an entry whose bytes changed after it was pinned",
+				"refuses a migration whose bytes do not match its pin",
+			),
+		],
+		[
+			"isolated module databases",
+			hub(
+				"extensions/database",
+				"gives each module its own encrypted file, keyed for that module only",
+				"keeps a module inside its own tables",
+			),
+		],
+		[
+			"restrict-only failure",
+			hub(
+				"extensions/policy",
+				"AND-s every policy: require takes the most approvals, deny wins",
+				"denies an allow result",
+				"denies a rejection",
+				"denies a policy still running after two seconds",
+			),
+		],
 	),
 	waiting(
 		"Eight free extension implementations and hostile fake-commercial variants",
@@ -495,124 +770,255 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Installer exact integrity/per-file hashes, no scripts, no extra/missing/tampered/linked files",
-		hub(
-			"plugins/installer",
-			"admits exactly the five pinned first-party packages without executing them",
-			"snapshots native release pins and archive bytes instead of trusting later mutation",
-			"refuses install script without running package scripts",
-		),
-		hub(
-			"plugins/installer-inspect",
-			"refuses a rewritten file and leaves that tree untouched",
-			"refuses a extra file and leaves that tree untouched",
-			"refuses a missing file and leaves that tree untouched",
-			"refuses a hard-linked file and leaves that tree untouched",
-			"refuses an existing target replaced by a directory link",
-		),
-		hub(
-			"plugins/installer-writer.heavy",
-			"holds a native writer across completed installs until its child closes the factory",
-		),
-		hub(
-			"installer/native-app-files-resource.heavy",
-			"resource content refuses same-size member tampering after verification",
-		),
-		hub(
-			"installer/native-sqlite-content.heavy",
-			"checks the descriptor's signed hash against the real file bytes",
-		),
+		[
+			"Installer exact integrity",
+			hub(
+				"plugins/installer",
+				"checks exact compressed integrity before unpack or filesystem writes",
+				"admits exactly the five pinned first-party packages without executing them",
+				"snapshots native release pins and archive bytes instead of trusting later mutation",
+			),
+			hub(
+				"plugins/installer-inspect",
+				"uses only its captured native catalog and original archive, never a caller's record",
+			),
+			hub(
+				"plugins/installer-writer.heavy",
+				"holds a native writer across completed installs until its child closes the factory",
+			),
+		],
+		[
+			"per-file hashes",
+			hub("plugins/installer-inspect", "refuses a rewritten file and leaves that tree untouched"),
+			hub(
+				"installer/native-app-files-resource.heavy",
+				"resource content refuses same-size member tampering after verification",
+			),
+			hub(
+				"installer/native-sqlite-content.heavy",
+				"checks the descriptor's signed hash against the real file bytes",
+			),
+		],
+		[
+			"no scripts",
+			hub("plugins/installer", "refuses install script without running package scripts"),
+		],
+		[
+			"no extra",
+			hub("plugins/installer-inspect", "refuses a extra file and leaves that tree untouched"),
+		],
+		[
+			"missing",
+			hub("plugins/installer-inspect", "refuses a missing file and leaves that tree untouched"),
+		],
+		[
+			"tampered",
+			hub("plugins/installer-inspect", "refuses a rewritten file and leaves that tree untouched"),
+		],
+		[
+			"linked files",
+			hub(
+				"plugins/installer-inspect",
+				"refuses a hard-linked file and leaves that tree untouched",
+				"refuses an existing target replaced by a directory link",
+			),
+		],
 	),
 	proven(
 		"Supervisor exact argv/minimum Node, rehash before spawn, RSS/timeout kills, idle exit and leases",
-		hub(
-			"plugins/supervisor",
-			"spawns the exact production argv, with the data grant only when declared",
-			"checks the Node floor and refuses shim executables",
-			"verifies again at every spawn, not only at activation",
-			"stops after exactly ten idle minutes; liveness and host requests do not count",
-			"keep the process past idle and resume idle accounting at expiry",
-		),
-		hub(
-			"plugins/supervisor.heavy",
-			"kills a growing plugin above 512 MiB within two ticks",
-			"times out a silent call and kills after the grace",
-		),
-		hub(
-			"plugins/supervisor/configuration.heavy",
-			"answers each instance from its own, again after a crash and an idle stop",
-		),
+		[
+			"Supervisor exact argv",
+			hub(
+				"plugins/supervisor",
+				"spawns the exact production argv, with the data grant only when declared",
+			),
+		],
+		[
+			"minimum Node",
+			hub("plugins/supervisor", "checks the Node floor and refuses shim executables"),
+		],
+		[
+			"rehash before spawn",
+			hub(
+				"plugins/supervisor",
+				"refuses the next spawn after a same-size rewrite",
+				"verifies again at every spawn, not only at activation",
+			),
+			hub(
+				"plugins/supervisor/configuration.heavy",
+				"answers each instance from its own, again after a crash and an idle stop",
+			),
+		],
+		[
+			"RSS",
+			hub(
+				"plugins/supervisor",
+				"kills strictly above 512 MiB and when a reading stays unobservable",
+			),
+			hub("plugins/supervisor.heavy", "kills a growing plugin above 512 MiB within two ticks"),
+		],
+		[
+			"timeout kills",
+			hub("plugins/supervisor", "times out, cancels and kills after the grace"),
+			hub("plugins/supervisor.heavy", "times out a silent call and kills after the grace"),
+		],
+		[
+			"idle exit",
+			hub(
+				"plugins/supervisor",
+				"stops after exactly ten idle minutes; liveness and host requests do not count",
+			),
+		],
+		[
+			"leases",
+			hub(
+				"plugins/supervisor",
+				"keep the process past idle and resume idle accounting at expiry",
+				"end with the process, at revoke and at close",
+			),
+		],
 	),
 	proven(
 		"Selected tagged stdio/FIFO host channel, limits, no handles, exit drain/cleanup",
-		hub(
-			"plugins/supervisor.heavy",
-			"serve the channel contract and attribute host fetches to the call in flight",
-		),
-		hub(
-			"plugins/supervisor-frames",
-			"accepts only the four strict JSON-RPC envelopes and the host request channel",
-		),
-		hub(
-			"plugins/supervisor-platform.heavy",
-			"processes a flood of small notifications with bounded hub memory",
-			"a _forkChild(1) handle send aborts the plugin before sending",
-			"gives the plugin only unlinked FIFOs and leaves nothing in the stdio root",
-			"refuses handle sends on both reinstated FIFO descriptors with ENOTSOCK",
-			"bounds the exit drain when another writer holds the stdout FIFO",
-		),
+		[
+			"Selected tagged stdio/FIFO host channel",
+			hub(
+				"plugins/supervisor.heavy",
+				"serve the channel contract and attribute host fetches to the call in flight",
+			),
+			hub(
+				"plugins/supervisor-frames",
+				"accepts only the four strict JSON-RPC envelopes and the host request channel",
+			),
+			hub(
+				"plugins/supervisor-platform.heavy",
+				"gives the plugin only unlinked FIFOs and leaves nothing in the stdio root",
+			),
+		],
+		[
+			"limits",
+			hub(
+				"plugins/supervisor-frames",
+				"refuses one byte more on the mcp channel before the LF arrives",
+				"refuses one byte more on the host channel before the LF arrives",
+				"never buffers more than the limit plus one byte",
+			),
+			hub(
+				"plugins/supervisor-platform.heavy",
+				"processes a flood of small notifications with bounded hub memory",
+			),
+		],
+		[
+			"no handles",
+			hub(
+				"plugins/supervisor",
+				"gives the plugin exactly three stdio descriptors and no IPC channel",
+			),
+			hub(
+				"plugins/supervisor-platform.heavy",
+				"a _forkChild(1) handle send aborts the plugin before sending",
+				"refuses handle sends on both reinstated FIFO descriptors with ENOTSOCK",
+			),
+		],
+		[
+			"exit drain",
+			hub("plugins/supervisor", "still resolves a reply written just before the plugin exits"),
+			hub(
+				"plugins/supervisor-platform.heavy",
+				"bounds the exit drain when another writer holds the stdout FIFO",
+			),
+		],
+		[
+			"cleanup",
+			hub(
+				"plugins/supervisor-platform.heavy",
+				"gives the plugin only unlinked FIFOs and leaves nothing in the stdio root",
+			),
+		],
 	),
 	proven(
 		"Broker canonicalization/header allowlists, batch/hub/inspector denial, DNS pinning",
-		hub(
-			"plugins/broker/channel/decision",
-			"denies invalid methods and non-canonical URLs",
-			"refuses method override headers and invalid header lists",
-		),
-		hub(
-			"plugins/broker/channel/headers",
-			"refuses a repeated forwarded header in any case and ignores repeated dropped ones",
-		),
-		hub(
-			"plugins/broker/channel/profiles",
-			"denies POST https://gmail.googleapis.com/batch as batch",
-		),
-		hub(
-			"plugins/broker/addresses",
-			"keeps fixed and current-bind ports denied without caller additions",
-		),
-		hub(
-			"plugins/broker/pinned-https",
-			"pins one DNS resolution and checks the original TLS name and Host before sending",
-		),
+		[
+			"Broker canonicalization",
+			hub("plugins/broker/channel/decision", "denies invalid methods and non-canonical URLs"),
+		],
+		[
+			"header allowlists",
+			hub(
+				"plugins/broker/channel/headers",
+				"forwards only the content headers for gmail-v1, lower-cased and in order",
+				"forwards only the content headers for gmail-readonly-v1, lower-cased and in order",
+				"forwards only the content headers for slack-v1, lower-cased and in order",
+				"refuses a repeated forwarded header in any case and ignores repeated dropped ones",
+			),
+			hub(
+				"plugins/broker/channel/decision",
+				"allows a read with only the allowlisted plugin headers",
+				"refuses method override headers and invalid header lists",
+			),
+		],
+		[
+			"batch",
+			hub(
+				"plugins/broker/channel/profiles",
+				"denies POST https://gmail.googleapis.com/batch as batch",
+			),
+		],
+		[
+			"hub/inspector denial",
+			hub(
+				"plugins/broker/addresses",
+				"keeps fixed and current-bind ports denied without caller additions",
+			),
+		],
+		[
+			"DNS pinning",
+			hub(
+				"plugins/broker/pinned-https",
+				"pins one DNS resolution and checks the original TLS name and Host before sending",
+			),
+		],
 	),
 	proven(
 		"Common encrypted credential references, per-credential refresh, durable rotation, no send refresh",
-		hub(
-			"credentials/sealing",
-			"stores every kind as a versioned AES-256-GCM value under the secrets subkey",
-			"binds each value to its reference, owner, kind and generation",
-		),
-		hub(
-			"credentials/vault",
-			"shares one refresh across vaults/adapters and lets other credentials progress",
-		),
-		hub(
-			"credentials/refresh",
-			"never refreshes a send or a read without an adapter, and expires them on the clock",
-		),
-		hub(
-			"credentials/refresh-failure",
-			"keeps the previous value sealed for the next generation and unusable during the exchange",
-			"keeps interrupted refreshes unavailable across reopens until authorized replacement",
-		),
-		hub(
-			"credentials/compiled-vault.heavy",
-			"runs the compiled vault's sealing, refresh, restore and revoke using only actual staged exports and SQL",
-		),
-		hub(
-			"identity/native-slack-connect-probe.heavy",
-			"uses the fixed POST and captured token, then transfers one-use response DATA",
-		),
+		[
+			"Common encrypted credential references",
+			hub(
+				"credentials/sealing",
+				"stores every kind as a versioned AES-256-GCM value under the secrets subkey",
+				"binds each value to its reference, owner, kind and generation",
+			),
+			hub(
+				"credentials/compiled-vault.heavy",
+				"runs the compiled vault's sealing, refresh, restore and revoke using only actual staged exports and SQL",
+			),
+			hub(
+				"identity/native-slack-connect-probe.heavy",
+				"uses the fixed POST and captured token, then transfers one-use response DATA",
+			),
+		],
+		[
+			"per-credential refresh",
+			hub(
+				"credentials/vault",
+				"shares one refresh across vaults/adapters and lets other credentials progress",
+			),
+		],
+		[
+			"durable rotation",
+			hub(
+				"credentials/refresh-failure",
+				"keeps the previous value sealed for the next generation and unusable during the exchange",
+				"keeps interrupted refreshes unavailable across reopens until authorized replacement",
+			),
+		],
+		[
+			"no send refresh",
+			hub(
+				"credentials/refresh",
+				"never refreshes a send or a read without an adapter, and expires them on the clock",
+			),
+		],
 	),
 	waiting(
 		"Every attempted outbound connection, refused/failed attempts, one result and positive control",
@@ -630,35 +1036,83 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Retained renderer/digest pinning, exact approved request and one-shot broker ticket; JSON-template renderer/classifier/corpus postponed",
-		hub(
-			"outbox/renderers/gmail-rfc5322",
-			"matches the independently pinned ASCII MIME and entire outer-wire hash",
-		),
-		hub(
-			"outbox/renderers/catalog",
-			"uses exact delivered UTF-8 wire bytes, one footer LF and no MIME stamp fields",
-		),
-		hub(
-			"outbox/renderers/native",
-			"recomputes a mutated owned output rather than accepting its earlier projection",
-		),
-		hub("outbox/claim", "is refused if a second build differs from the first"),
-		hub(
-			"outbox/tickets",
-			"allows exactly one redemption and one dispatch across concurrent facades of the same real store",
-		),
-		hub(
-			"plugins/broker/host-fetch",
-			"refuses a ticket for other bytes, and burns it for the right ones",
-		),
+		[
+			"Retained renderer",
+			hub(
+				"outbox/renderers/gmail-rfc5322",
+				"matches the independently pinned ASCII MIME and entire outer-wire hash",
+			),
+			hub(
+				"outbox/renderers/catalog",
+				"uses exact delivered UTF-8 wire bytes, one footer LF and no MIME stamp fields",
+			),
+		],
+		[
+			"digest pinning",
+			hub(
+				"outbox/renderers/gmail-rfc5322",
+				"matches the independently pinned ASCII MIME and entire outer-wire hash",
+			),
+			hub("outbox/claim", "is refused if a second build differs from the first"),
+		],
+		[
+			"exact approved request",
+			hub(
+				"outbox/renderers/native",
+				"recomputes a mutated owned output rather than accepting its earlier projection",
+				"refuses a changed approved bodySha256 field",
+				"refuses changed actual body bytes against the approved projection",
+			),
+			hub("outbox/tickets", "durably burns a found ticket after body mismatch before refusing"),
+			hub(
+				"plugins/broker/host-fetch",
+				"refuses a ticket for other bytes, and burns it for the right ones",
+			),
+		],
+		[
+			"one-shot broker ticket",
+			hub(
+				"outbox/tickets",
+				"allows exactly one redemption and one dispatch across concurrent facades of the same real store",
+			),
+		],
 	),
 	proven(
 		"Neutral request profile registry, field/value allowlists, separately owned verifier seam",
-		hub(
-			"plugins/broker/ai/verification",
-			"requires each merged profile exactly once and rejects malformed registrations",
-			"pins Responses stateless streaming and optional effort without widening settings",
-		),
+		[
+			"Neutral request profile registry",
+			hub(
+				"plugins/broker/ai/verification",
+				"requires each merged profile exactly once and rejects malformed registrations",
+				"refuses endpoint, method and profile substitution for messages-api-v1",
+			),
+		],
+		[
+			"field",
+			hub(
+				"plugins/broker/ai/verification",
+				"refuses unknown executable and disclosure fields in messages-api-v1",
+				"refuses unknown executable and disclosure fields in responses-api-v1",
+				"refuses unknown executable and disclosure fields in chat-completions-v1",
+			),
+		],
+		[
+			"value allowlists",
+			hub(
+				"plugins/broker/ai/verification",
+				"pins Responses stateless streaming and optional effort without widening settings",
+				"pins Messages stream omission, token budget, beta and model-supported fallback",
+			),
+		],
+		[
+			"separately owned verifier seam",
+			hub(
+				"plugins/broker/ai/verification",
+				"binds exact model, instructions and prompt for messages-api-v1",
+				"binds exact model, instructions and prompt for responses-api-v1",
+				"binds exact model, instructions and prompt for chat-completions-v1",
+			),
+		],
 	),
 	postponed(
 		"Postponed for pilot: tool host canonical discovery, per-job recheck, lookup-bound GET/HEAD, secret substitution and caps",
@@ -864,7 +1318,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Hostile plugin sockets, keys, ATTACH, FFI, unlisted hosts, unpermissioned Worker and inspector",
-		{ item: "M2.21", gap: oneNode },
+		{ item: "M2.21", gap: macControls },
 		hub(
 			"plugins/supervisor-escape.heavy",
 			"refuses TCP to a loopback listener that a bare process reaches",
@@ -880,30 +1334,48 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Memory/timeout watchdog, tampered/extra/linked files, hostile env/argv and runtime V8 flags",
-		hub(
-			"plugins/supervisor-memory",
-			"kills strictly above the limit, retries an unreadable pid once, then fails closed",
-		),
-		hub(
-			"plugins/supervisor.heavy",
-			"kills a growing plugin above 512 MiB within two ticks",
-			"times out a silent call and kills after the grace",
-		),
-		hub(
-			"plugins/installer-inspect",
-			"refuses a rewritten file and leaves that tree untouched",
-			"refuses a extra file and leaves that tree untouched",
-			"refuses an existing target replaced by a directory link",
-		),
-		hub(
-			"plugins/supervisor",
-			"passes exactly the scrubbed environment",
-			"spawns the exact production argv, with the data grant only when declared",
-		),
-		hub(
-			"plugins/supervisor-escape.heavy",
-			"aborts a plugin that changes V8 flags after start, as a crash",
-		),
+		[
+			"Memory",
+			hub(
+				"plugins/supervisor-memory",
+				"kills strictly above the limit, retries an unreadable pid once, then fails closed",
+			),
+			hub("plugins/supervisor.heavy", "kills a growing plugin above 512 MiB within two ticks"),
+		],
+		[
+			"timeout watchdog",
+			hub("plugins/supervisor.heavy", "times out a silent call and kills after the grace"),
+		],
+		[
+			"tampered",
+			hub("plugins/installer-inspect", "refuses a rewritten file and leaves that tree untouched"),
+			hub("plugins/supervisor", "refuses the next spawn after a same-size rewrite"),
+		],
+		[
+			"extra",
+			hub("plugins/installer-inspect", "refuses a extra file and leaves that tree untouched"),
+			hub("plugins/supervisor", "refuses the next spawn after an extra file"),
+		],
+		[
+			"linked files",
+			hub("plugins/installer-inspect", "refuses an existing target replaced by a directory link"),
+			hub("plugins/supervisor", "refuses the next spawn after a hard link to a member"),
+		],
+		["hostile env", hub("plugins/supervisor", "passes exactly the scrubbed environment")],
+		[
+			"argv",
+			hub(
+				"plugins/supervisor",
+				"spawns the exact production argv, with the data grant only when declared",
+			),
+		],
+		[
+			"runtime V8 flags",
+			hub(
+				"plugins/supervisor-escape.heavy",
+				"aborts a plugin that changes V8 flags after start, as a crash",
+			),
+		],
 	),
 	waiting(
 		"Unticketed/mutated/swapped/replayed/batch/method-override requests blocked; hostile-template corpus postponed",
@@ -928,16 +1400,23 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Audit tampering detected; no SQLite header; wrong key fail closed",
-		hub(
-			"store/audit",
-			"detects row tampering and truncation against the committed head",
-			"rejects the wrong HMAC key and arbitrary content metadata",
-		),
-		hub("store/store", "persists encrypted pages, verifies the key and refuses overwrite"),
-		hub(
-			"store/kept-native",
-			"refuses an encrypted-to-unkeyed online backup while a real plaintext control succeeds",
-		),
+		[
+			"Audit tampering detected",
+			hub("store/audit", "detects row tampering and truncation against the committed head"),
+		],
+		[
+			"no SQLite header",
+			hub("store/store", "persists encrypted pages, verifies the key and refuses overwrite"),
+			hub(
+				"store/kept-native",
+				"refuses an encrypted-to-unkeyed online backup while a real plaintext control succeeds",
+			),
+		],
+		[
+			"wrong key fail closed",
+			hub("store/store", "persists encrypted pages, verifies the key and refuses overwrite"),
+			hub("store/audit", "rejects the wrong HMAC key and arbitrary content metadata"),
+		],
 	),
 	waiting(
 		"Core claim-time SendPolicy holds with and without fake-commercial; hostile module cannot skip approval or reach secrets/core",
@@ -1026,23 +1505,60 @@ export const clauses: readonly Clause[] = [
 	// Threats
 	proven(
 		"Agent proposes an exfiltrating send",
-		hub(
-			"outbox/propose",
-			"refuses SMS, agent proposals and fractional schedule minutes without mutation",
-		),
-		hub(
-			"identity/challenges",
-			"accepts a native TLS owner's exact signed send once with the real PIN",
-		),
-		hub(
-			"outbox/verifier",
-			"requires acknowledgements before issuing authority and preserves their exact hash",
-		),
-		hub(
-			"outbox/claim-state",
-			"refuses while the approving device may not approve",
-			"refuses an item that asks for less than today's rule for approvals",
-		),
+		[
+			"enforce refusal of postponed proposals",
+			hub(
+				"outbox/propose",
+				"refuses SMS, agent proposals and fractional schedule minutes without mutation",
+			),
+		],
+		[
+			"no unauthorized claim",
+			hub(
+				"identity/challenges",
+				"checks ES256 before spending the PIN and burns a wrong-domain signature",
+			),
+			hub(
+				"outbox/claim-state",
+				"refuses while the approving device may not approve",
+				"refuses an item that asks for less than today's rule for approvals",
+				"refuses an approval that is missing, settled or was added later",
+			),
+		],
+		[
+			"flags",
+			hub("outbox/propose", "requires independently recomputed native flags DATA"),
+			hub(
+				"outbox/verifier",
+				"requires acknowledgements before issuing authority and preserves their exact hash",
+			),
+		],
+		[
+			"PIN",
+			hub(
+				"identity/challenges",
+				"accepts a native TLS owner's exact signed send once with the real PIN",
+				"requires a new challenge after a real wrong PIN and counts exactly one attempt",
+			),
+		],
+		[
+			"Retained hub authz",
+			hub("outbox/claim-state", "refuses while the approving device may not approve"),
+		],
+		[
+			"verifier",
+			hub(
+				"outbox/verifier",
+				"stores the owner vote without passing a two-user threshold or counting it twice",
+			),
+		],
+		[
+			"model",
+			hub(
+				"model/send-approval-integrity",
+				"send approval integrity email fault=signature-bit repair=correct-first",
+			),
+		],
 	),
 	waiting(
 		"Malicious plugin sends or alters a send",
@@ -1055,7 +1571,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Plugin sandbox escape",
-		{ item: "M2.21", gap: oneNode },
+		{ item: "M2.21", gap: macControls },
 		hub(
 			"plugins/supervisor-escape.heavy",
 			"refuses DNS, resolver queries and UDP, even to test-owned loopback ports",
@@ -1065,30 +1581,39 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Memory exhaustion",
-		hub(
-			"plugins/supervisor-memory",
-			"kills strictly above the limit, retries an unreadable pid once, then fails closed",
-		),
-		hub(
-			"plugins/supervisor.heavy",
-			"kills a growing plugin above 512 MiB within two ticks",
-			"times out a silent call and kills after the grace",
-		),
+		[
+			"Required three-OS memory",
+			hub(
+				"plugins/supervisor-memory",
+				"kills strictly above the limit, retries an unreadable pid once, then fails closed",
+			),
+			hub("plugins/supervisor.heavy", "kills a growing plugin above 512 MiB within two ticks"),
+		],
+		[
+			"timeout heavy suite",
+			hub("plugins/supervisor.heavy", "times out a silent call and kills after the grace"),
+		],
 	),
 	proven(
 		"Worker permission escape",
-		hub(
-			"plugins/supervisor",
-			"spawns the exact production argv, with the data grant only when declared",
-		),
-		hub(
-			"plugins/supervisor.heavy",
-			"holds no write, network, child-process, thread, addon or WASI permission, and no inspector",
-		),
-		hub(
-			"plugins/supervisor-escape.heavy",
-			"refuses addons, FFI, child processes, threads and SQLite",
-		),
+		[
+			"No-worker-grant argv snapshot",
+			hub(
+				"plugins/supervisor",
+				"spawns the exact production argv, with the data grant only when declared",
+			),
+		],
+		[
+			"native Worker refusal control",
+			hub(
+				"plugins/supervisor.heavy",
+				"holds no write, network, child-process, thread, addon or WASI permission, and no inspector",
+			),
+			hub(
+				"plugins/supervisor-escape.heavy",
+				"refuses addons, FFI, child processes, threads and SQLite",
+			),
+		],
 	),
 	waiting(
 		"Plugin opens/signals inspector",
@@ -1101,25 +1626,42 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Malicious package or rug-pull update",
-		hub(
-			"plugins/installer",
-			"refuses an unpinned version or unknown install id before archive parsing",
-		),
-		hub(
-			"plugins/activation/service",
-			"needs the review, a fresh file check and the owner's approval, in that order",
-			"refuses a file changed after the review",
-			"refuses a release that now expects another surface than the reviewed one",
-		),
-		hub("plugins/discovery/surface", "distinguishes the first pin from a stable pin and drift"),
-		hub(
-			"plugins/activation/switched-off",
-			"hear of quarantine once it is committed and the processes have lost their authority",
-		),
-		hub(
-			"installer/native-app-admission.heavy",
-			"switches a signed release's plugin on, over to its candidate and off",
-		),
+		[
+			"Integrity",
+			hub(
+				"plugins/installer",
+				"checks exact compressed integrity before unpack or filesystem writes",
+				"refuses an unpinned version or unknown install id before archive parsing",
+			),
+		],
+		[
+			"discovery digests",
+			hub("plugins/discovery/surface", "distinguishes the first pin from a stable pin and drift"),
+			hub(
+				"plugins/activation/service",
+				"refuses a release that now expects another surface than the reviewed one",
+				"quarantines a plugin that answers with another surface than the approved one",
+			),
+		],
+		[
+			"reviewed generation",
+			hub(
+				"plugins/activation/service",
+				"needs the review, a fresh file check and the owner's approval, in that order",
+				"refuses a file changed after the review",
+			),
+			hub(
+				"installer/native-app-admission.heavy",
+				"switches a signed release's plugin on, over to its candidate and off",
+			),
+		],
+		[
+			"quarantine suites",
+			hub(
+				"plugins/activation/switched-off",
+				"hear of quarantine once it is committed and the processes have lost their authority",
+			),
+		],
 	),
 	postponed("Tool poisoning/rug pull (postponed for pilot)", toolHost),
 	postponed("Tool plugin exfiltrates/beacons (postponed for pilot)", toolHost),
@@ -1162,21 +1704,34 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Schedule manipulation by agents/inbound",
-		hub(
-			"outbox/propose",
-			"takes the real draft lock at propose and persists exact immutable data with ID-only audit/events",
-			"refuses SMS, agent proposals and fractional schedule minutes without mutation",
-		),
-		hub(
-			"drafts/freeze",
-			"freezes actual email revision hashes and keeps the lock through one-use consumption",
-			"freezes actual chat revision hashes and keeps the lock through one-use consumption",
-		),
-		hub(
-			"outbox/tick",
-			"needs approval again after a new reply, unless its owner chose to send anyway",
-		),
-		hub("outbox/native-tick", "needs a new approval after a reply that only its claim finds"),
+		[
+			"Retained draft lock",
+			hub(
+				"outbox/propose",
+				"takes the real draft lock at propose and persists exact immutable data with ID-only audit/events",
+			),
+			hub(
+				"drafts/freeze",
+				"freezes actual email revision hashes and keeps the lock through one-use consumption",
+				"freezes actual chat revision hashes and keeps the lock through one-use consumption",
+			),
+		],
+		[
+			"authority/principal refusals",
+			hub(
+				"outbox/propose",
+				"requires the actual current TLS peer for proposals and edits",
+				"refuses SMS, agent proposals and fractional schedule minutes without mutation",
+			),
+		],
+		[
+			"inbound-only-holds rule",
+			hub(
+				"outbox/tick",
+				"needs approval again after a new reply, unless its owner chose to send anyway",
+			),
+			hub("outbox/native-tick", "needs a new approval after a reply that only its claim finds"),
+		],
 	),
 	waiting(
 		"Restore rollback",
@@ -1204,58 +1759,103 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Canonicalization tricks",
-		hub(
-			"identity/challenges",
-			"replays the shared strict codec vectors used before native challenge admission",
-		),
-		hub(
-			"outbox/renderers/gmail-rfc5322",
-			"matches the independently pinned ASCII MIME and entire outer-wire hash",
-		),
-		hub(
-			"outbox/renderers/catalog",
-			"uses exact delivered UTF-8 wire bytes, one footer LF and no MIME stamp fields",
-		),
+		[
+			"use merged codecs",
+			hub(
+				"identity/challenges",
+				"replays the shared strict codec vectors used before native challenge admission",
+			),
+		],
+		[
+			"Hub verifier",
+			hub(
+				"identity/challenges",
+				"replays the shared strict codec vectors used before native challenge admission",
+			),
+		],
+		[
+			"renderer vectors",
+			hub(
+				"outbox/renderers/gmail-rfc5322",
+				"matches the independently pinned ASCII MIME and entire outer-wire hash",
+			),
+			hub(
+				"outbox/renderers/catalog",
+				"uses exact delivered UTF-8 wire bytes, one footer LF and no MIME stamp fields",
+			),
+		],
 	),
 	proven(
 		"Stolen device/key",
-		hub(
-			"identity/pin",
-			"counts concurrent failures without lost updates and locks for fifteen minutes",
-		),
-		hub(
-			"authz/native-authority.heavy",
-			"CLI cannot revoke the last approver; PIN-scoped native revocation is terminal and immediate",
-		),
-		hub("outbox/claim-state", "refuses while the approving device may not approve"),
-		hub("authz/dev-key-class.heavy", "gives a stored dev key no authority in the built hub"),
-		hub(
-			"authz/native-peer-adversarial.heavy",
-			"refuses forged peers, candidate copies, cross-registry peers and native facades",
-			"refuses a valid wire claim after its actual native TLS peer closes",
-		),
-		hub(
-			"authz/native-peer-close-handshake.heavy",
-			"issues no native peer when accepted TCP completes TLS after shutdown begins",
-		),
-		hub(
-			"authz/native-peer-lifecycle.heavy",
-			"refuses a listen after close without starting a listener",
-		),
+		[
+			"PIN",
+			hub(
+				"identity/challenges",
+				"requires a new challenge after a real wrong PIN and counts exactly one attempt",
+			),
+		],
+		[
+			"lockout",
+			hub(
+				"identity/pin",
+				"counts concurrent failures without lost updates and locks for fifteen minutes",
+			),
+		],
+		[
+			"current-device tests",
+			hub(
+				"authz/native-authority.heavy",
+				"CLI cannot revoke the last approver; PIN-scoped native revocation is terminal and immediate",
+			),
+			hub("outbox/claim-state", "refuses while the approving device may not approve"),
+			hub("authz/dev-key-class.heavy", "gives a stored dev key no authority in the built hub"),
+			hub(
+				"authz/native-peer-adversarial.heavy",
+				"refuses forged peers, candidate copies, cross-registry peers and native facades",
+				"refuses a valid wire claim after its actual native TLS peer closes",
+			),
+			hub(
+				"authz/native-peer-close-handshake.heavy",
+				"issues no native peer when accepted TCP completes TLS after shutdown begins",
+			),
+			hub(
+				"authz/native-peer-lifecycle.heavy",
+				"refuses a listen after close without starting a listener",
+			),
+		],
 	),
 	proven(
 		"SSRF/DNS rebinding",
-		hub(
-			"plugins/broker/addresses",
-			"checks every DNS answer, refusing mixed scope or one forbidden member",
-			"refuses a failed family rather than using partial DNS success",
-		),
-		hub("plugins/broker/endpoint", "resolves again on every invocation when DNS changes"),
-		hub(
-			"plugins/broker/pinned-https",
-			"pins one DNS resolution and checks the original TLS name and Host before sending",
-			"refuses a real redirect without opening its destination",
-		),
+		[
+			"Shared resolve-then-connect",
+			hub(
+				"plugins/broker/addresses",
+				"checks every DNS answer, refusing mixed scope or one forbidden member",
+				"refuses a failed family rather than using partial DNS success",
+			),
+			hub("plugins/broker/endpoint", "resolves again on every invocation when DNS changes"),
+			hub(
+				"plugins/broker/pinned-https",
+				"pins one DNS resolution and checks the original TLS name and Host before sending",
+				"refuses a real redirect without opening its destination",
+			),
+		],
+		[
+			"address matrix",
+			hub(
+				"plugins/broker/addresses",
+				"reports ::1 as loopback without granting a connection",
+				"reports 10.1.2.3 as private without granting a connection",
+				"reports fd12::1 as private without granting a connection",
+				"reports 100.64.1.2 as carrier-grade-nat without granting a connection",
+				"reports fe80::1 as link-local without granting a connection",
+				"folds ::ffff:8.8.8.8 for native deny comparisons but refuses mapped DNS answers",
+				"refuses special-use 198.18.0.1 even under a local rule",
+				"refuses special-use :: even under a local rule",
+				"classifies metadata 169.254.169.254 before local admission",
+				"classifies metadata fd00:ec2::254 before local admission",
+			),
+		],
 	),
 	waiting(
 		"Theft of disk/backups/logs",
@@ -1279,20 +1879,34 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Extension weakens gate",
-		hub(
-			"extensions/policy",
-			"AND-s every policy: require takes the most approvals, deny wins",
-			"denies a policy still running after two seconds",
-		),
-		hub(
-			"extensions/free",
-			"never decides or grants more than the free floor at propose, claim and retry",
-		),
-		hub(
-			"extensions/hostile",
-			"receives only the frozen contract surface",
-			"gives a hostile module nothing through constructors, callers or this",
-		),
+		[
+			"Restrict-only",
+			hub(
+				"extensions/policy",
+				"AND-s every policy: require takes the most approvals, deny wins",
+				"denies an allow result",
+			),
+			hub(
+				"extensions/free",
+				"never decides or grants more than the free floor at propose, claim and retry",
+			),
+		],
+		[
+			"fail-closed",
+			hub(
+				"extensions/policy",
+				"denies a rejection",
+				"denies a policy still running after two seconds",
+			),
+		],
+		[
+			"hostile fake-commercial suites",
+			hub(
+				"extensions/hostile",
+				"receives only the frozen contract surface",
+				"gives a hostile module nothing through constructors, callers or this",
+			),
+		],
 	),
 	outside("Other §9.2 rows", "Explicitly outside M2"),
 
@@ -1327,12 +1941,31 @@ export const clauses: readonly Clause[] = [
 	}),
 	proven(
 		"Pure known-sync-folder name classification",
-		hub(
-			"kernel/data-directory",
-			"keeps the Hub shim bound to the one canonical predicate",
-			"recognizes adjacent Apple managed-container components",
-			"does not turn lookalikes, unrelated names or isolated Apple names into matches",
-		),
+		[
+			"Pure",
+			hub(
+				"kernel/data-directory",
+				"keeps the Hub shim bound to the one canonical predicate",
+				"bounds the input in UTF-16 code units without requiring native path spelling",
+			),
+		],
+		[
+			"known-sync-folder name classification",
+			hub(
+				"kernel/data-directory",
+				"recognizes the complete OneDrive family component",
+				"recognizes the complete Dropbox family component",
+				"recognizes the complete Google Drive family component",
+				"recognizes the complete iCloud family component",
+				"recognizes the complete Nextcloud family component",
+				"recognizes the complete Syncthing family component",
+				"recognizes the complete Box family component",
+				"recognizes the complete My Drive family component",
+				"recognizes the complete Shared drives family component",
+				"recognizes adjacent Apple managed-container components",
+				"does not turn lookalikes, unrelated names or isolated Apple names into matches",
+			),
+		],
 	),
 	waiting(
 		"Interrupted first-run recovery and synced-data-folder startup refusal",
@@ -1349,7 +1982,7 @@ export const clauses: readonly Clause[] = [
 			"refuses a second process at once and frees the lock when the holder is killed",
 		),
 	),
-	outside("FTS kept-test absorption", "M3.3"),
+	outside("FTS kept-test absorption", "land with the content namespace"),
 ];
 
 const windowsOnly: readonly System[] = ["win32"];
