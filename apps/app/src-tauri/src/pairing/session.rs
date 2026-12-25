@@ -17,7 +17,7 @@ use draftyak_transport::{
 use tokio::time::{sleep, timeout};
 
 use super::{Follow, Heard, Problem, Shared, Waiting, Window};
-use crate::trust::HubTrust;
+use crate::trust::{HubStanding, HubTrust, TrustError};
 
 const ON_MACOS: bool = cfg!(target_os = "macos");
 /// Shared equally by the hub's addresses, so that dead ones can't starve a working one.
@@ -51,6 +51,7 @@ async fn claim(
     window: &Window,
 ) -> Result<(HubPairing, SasPreview), Problem> {
     let trust = opened(shared).await?;
+    read_again(&trust).await?;
     let keys = trust.begin_pairing(code.hub_pin()).await?;
     let (attempt, reached) = reach(shared, &keys, code).await?;
     let accepted = attempt.claim().await?;
@@ -89,6 +90,8 @@ async fn opened(shared: &Weak<Shared>) -> Result<HubTrust, Problem> {
                 }
                 if !mem::replace(&mut asked, true) {
                     shared.surroundings.open();
+                } else if shared.surroundings.refusal().is_some() {
+                    return Err(shared.locked());
                 }
             }
             sleep(OPENING_PAUSE).await;
@@ -97,6 +100,14 @@ async fn opened(shared: &Weak<Shared>) -> Result<HubTrust, Problem> {
     timeout(OPENING, opened)
         .await
         .unwrap_or(Err(Problem::Unavailable))
+}
+
+/// Reads the keys once more if that failed the last time.
+async fn read_again(trust: &HubTrust) -> Result<(), TrustError> {
+    match trust.standing() {
+        HubStanding::Unavailable(TrustError::Store(_)) => trust.reload().await,
+        _ => Ok(()),
+    }
 }
 
 /// Connects to the first of the code's addresses that holds the hub's key.
@@ -132,9 +143,10 @@ pub(super) async fn wait(shared: Weak<Shared>, turn: u64, waiting: Waiting) {
     let mut asked = 0;
     loop {
         let Some((trust, wake, pace)) = shared.upgrade().map(|shared| {
-            let trust = shared.surroundings.trust();
-            // After a restart the owner's consent still holds.
-            if trust.is_none() && !shared.surroundings.runs_a_hub() {
+            let trust = shared.surroundings.trust().ok_or_else(|| shared.locked());
+            // After a restart the owner's consent still holds. Opening the keys can make the system
+            // ask for a password, so it is tried once and then again whenever this is woken.
+            if asked == 0 && trust.is_err() && !shared.surroundings.runs_a_hub() {
                 shared.surroundings.open();
             }
             (trust, shared.ask.clone(), shared.pace)
@@ -142,14 +154,19 @@ pub(super) async fn wait(shared: Weak<Shared>, turn: u64, waiting: Waiting) {
             return;
         };
         let heard = match &trust {
-            Some(trust) => ask(trust, &waiting).await,
-            None => Heard::Failed(Problem::Unavailable),
+            Ok(trust) => {
+                if asked == 0 {
+                    let _ = read_again(trust).await;
+                }
+                ask(trust, &waiting).await
+            }
+            Err(problem) => Heard::Failed(*problem),
         };
         let Some(follow) = shared.upgrade().map(|shared| shared.heard(turn, heard)) else {
             return;
         };
         let follow = match (follow, &trust) {
-            (Follow::Complete, Some(trust)) => {
+            (Follow::Complete, Ok(trust)) => {
                 let stored = complete(trust, &waiting).await;
                 match shared.upgrade() {
                     Some(shared) => shared.completed(stored),

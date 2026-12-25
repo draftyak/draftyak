@@ -17,7 +17,7 @@ use crate::autostart::entry::exec_argument;
 /// The same in every profile: the installed app's own identifier.
 pub const OWNER: &str = "com.draftyak.client";
 const DESKTOP_MARK: &str = "X-DraftYak-Owner=com.draftyak.client";
-/// The longest command that every version of the Windows shell takes.
+/// Windows documents no length for a link's command. It gets the one that a Run value has.
 const LONGEST_COMMAND: usize = 260;
 
 /// Why the links stay with whoever has them.

@@ -7,12 +7,9 @@ use draftyak_desktop_pairing::AttemptId;
 use draftyak_transport::RefusalCode;
 
 use super::{Connector, Heard, Look, Problem, View};
-use crate::{
-    approval::{
-        panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
-        render::text::Text,
-    },
-    trust::TrustError,
+use crate::approval::{
+    panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
+    render::text::Text,
 };
 
 const CODE: &str = "code";
@@ -68,14 +65,6 @@ fn numbers(numbers: &str) -> Block {
     }
 }
 
-/// Whether trying again leads to the same answer until something else has changed first.
-fn is_settled(problem: Problem) -> bool {
-    matches!(
-        problem,
-        Problem::HubHere | Problem::Trust(TrustError::AlreadyPaired)
-    )
-}
-
 fn tone(problem: Problem) -> Tone {
     match problem {
         Problem::NumbersDiffer
@@ -114,6 +103,7 @@ impl Connect {
             (MATCH, Some(attempt)) => connector.numbers_match(attempt),
             (DIFFER, Some(attempt)) => connector.numbers_differ(attempt),
             (STOP, _) => connector.stop(),
+            (AGAIN, _) if matches!(self.look.view, View::Waiting { .. }) => connector.ask_again(),
             (AGAIN | ANOTHER, _) => connector.begin_again(),
             // Closing the window ends what the owner hasn't agreed to.
             _ => return Next::Close,
@@ -214,19 +204,18 @@ impl Panel for Connect {
                     ),
                     Heard::Failed(problem) => Some(problem.text()),
                 };
-                blocks.extend(notice.map(|notice| Block::Notice {
-                    tone: Tone::Warning,
-                    text: notice.to_owned(),
-                }));
-                (
-                    "Waiting for the hub",
-                    blocks,
-                    vec![
-                        button(CLOSE, "Close", Style::Plain),
-                        button(STOP, "Stop pairing", Style::Danger),
-                    ],
-                    true,
-                )
+                let mut buttons = vec![
+                    button(CLOSE, "Close", Style::Plain),
+                    button(STOP, "Stop pairing", Style::Danger),
+                ];
+                if let Some(notice) = notice {
+                    blocks.push(Block::Notice {
+                        tone: Tone::Warning,
+                        text: notice.to_owned(),
+                    });
+                    buttons.insert(0, button(AGAIN, "Try again", Style::Main));
+                }
+                ("Waiting for the hub", blocks, buttons, true)
             }
             View::Paired { hub_id } => (
                 "Connected",
@@ -241,7 +230,7 @@ impl Panel for Connect {
             ),
             View::Ended(problem) => {
                 let mut buttons = vec![button(CLOSE, "Close", Style::Plain)];
-                if !is_settled(*problem) {
+                if !problem.is_settled() {
                     buttons.insert(0, button(AGAIN, "Try again", Style::Main));
                 }
                 (

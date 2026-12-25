@@ -17,7 +17,7 @@ fn the_windows_command_is_quoted_or_refused() {
         assert_eq!(command(&format!(r"\\?\{program}")), Ok(expected));
     }
     let long = |letters| format!(r"C:\{}\draftyak-desktop.exe", "a".repeat(letters));
-    assert_eq!(command(&long(228)).unwrap().len(), 260);
+    assert_eq!(command(&long(229)).unwrap().len(), 260);
     for refused in [
         "",
         "C:",
@@ -33,7 +33,7 @@ fn the_windows_command_is_quoted_or_refused() {
         "C:\\Draft\nYak\\draftyak-desktop.exe",
         r"C:\100%1\draftyak-desktop.exe",
         r"C:\%USERPROFILE%\draftyak-desktop.exe",
-        &long(229),
+        &long(230),
     ] {
         assert_eq!(command(refused), Err(Refused::Path), "{refused}");
     }
