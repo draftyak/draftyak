@@ -1,6 +1,5 @@
 import {
 	HOST_MAX_ACTIVE_REQUESTS,
-	HOST_REQUEST_TIMEOUT_MS,
 	type HostErrorCode,
 	type HostMethod,
 	type HostMethods,
@@ -11,6 +10,7 @@ import {
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
 import type { ListenerAck, ListenerRef } from "@draftyak/protocol/listener-v1";
+import { type DraftCall, isStreamedFetch, requestLimit, startDeadline } from "./deadline.ts";
 
 export class HostError extends Error {
 	readonly code: HostErrorCode;
@@ -22,6 +22,8 @@ export class HostError extends Error {
 export interface HostRequestOptions {
 	readonly signal?: AbortSignal;
 	readonly timeoutMs?: number;
+	/** The draft a streamed fetch belongs to, which gives it the draft's limits. */
+	readonly draft?: DraftCall;
 	/** The listener whose authority the request presents; only the parent can grant it. */
 	readonly listener?: ListenerRef;
 }
@@ -112,18 +114,29 @@ export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}
 			} catch {
 				throw new HostError("BAD_REQUEST");
 			}
+			let draft: DraftCall | undefined;
+			let limitMs: number;
 			let timeoutMs: number;
 			try {
-				timeoutMs = options.timeoutMs ?? HOST_REQUEST_TIMEOUT_MS;
+				draft = options.draft;
+				limitMs = requestLimit(draft);
+				timeoutMs = options.timeoutMs ?? limitMs;
 			} catch {
 				throw new HostError("BAD_REQUEST");
 			}
-			if (!Number.isFinite(timeoutMs) || timeoutMs <= 0 || timeoutMs > HOST_REQUEST_TIMEOUT_MS) {
+			if (
+				!Number.isFinite(timeoutMs) ||
+				timeoutMs <= 0 ||
+				timeoutMs > limitMs ||
+				(draft && !isStreamedFetch(method, parsed))
+			) {
 				throw new HostError("BAD_REQUEST");
 			}
 			if (closed || isAborted(requestedSignal)) throw new HostError("DENIED");
 			if (active.size >= HOST_MAX_ACTIVE_REQUESTS) throw new HostError("TOO_LARGE");
 			const controller = new AbortController();
+			const expire = (): void => controller.abort(new HostError("TIMEOUT"));
+			const deadline = draft?.request(expire, timeoutMs) ?? startDeadline(expire, timeoutMs);
 			active.add(controller);
 			const checkCancellation = (): void => {
 				if (isAborted(controller.signal)) throw abortReason(controller.signal);
@@ -131,7 +144,6 @@ export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}
 			};
 			const abort = (): void => controller.abort(new HostError("DENIED"));
 			signal?.addEventListener("abort", abort, { once: true });
-			const timer = setTimeout(() => controller.abort(new HostError("TIMEOUT")), timeoutMs);
 			// A cancelled or timed-out request keeps its capacity until its handler's own work settles.
 			let running = true;
 			let returned = false;
@@ -167,7 +179,7 @@ export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}
 				checkCancellation();
 				return parsedResult;
 			} finally {
-				clearTimeout(timer);
+				deadline.clear();
 				signal?.removeEventListener("abort", abort);
 				returned = true;
 				if (!running) active.delete(controller);

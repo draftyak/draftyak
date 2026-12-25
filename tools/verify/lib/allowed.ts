@@ -1,7 +1,9 @@
-// The allowed set: reserved code may sit only below ALLOWED_ROOTS, and ALLOWED_DOCS are the only
-// other paths that may name a reserved word. Only the reserved files' maintainer changes them; a
-// test pins both lists whole. A package below one root can't depend on one below another: the gate
-// and the pre-install check refuse that link in the lockfile.
+// The allowed set: reserved code may sit only below ALLOWED_ROOTS and in ALLOWED_CRATES, ALLOWED_DOCS
+// are the only other paths that may name a reserved word, and PINNED_FILES the only ordinary files
+// that may connect to a reserved package or crate. Only the reserved files' maintainer changes them;
+// a test pins each list whole.
+// A package below one root can't depend on one below another: the gate and the pre-install check
+// refuse that link in the lockfile.
 export const ALLOWED_ROOTS: readonly string[] = Object.freeze([
 	"apps/hub-siwc/",
 	"packages/fakes-siwc/",
@@ -12,5 +14,46 @@ export const ALLOWED_ROOTS: readonly string[] = Object.freeze([
 ]);
 export const ALLOWED_DOCS: readonly string[] = Object.freeze([
 	"docs/roadmap/m7-siwc.md",
+	"docs/runbooks/m7-siwc.md",
 	"docs/adr/0009-s07-siwc-sign-in-with-chatgpt.md",
 ]);
+
+// One reserved Rust crate: a library whose files the gate reads as ordinary Rust, but for what its
+// name needs (reserved-tripwire.ts's rules for a crate).
+export interface ReservedCrate {
+	// Its folder, directly below the Cargo workspace's, ending in "/". Its last part is the crate's name.
+	readonly root: string;
+	// The crates it may depend on: one of this repository with its path as the crate's Cargo.toml
+	// gives it, an installed one with the features the crate may turn on.
+	readonly dependencies: Readonly<Record<string, string | readonly string[]>>;
+}
+export const ALLOWED_CRATES: readonly ReservedCrate[] = Object.freeze([
+	{
+		root: "crates/draftyak-siwc/",
+		dependencies: {
+			"draftyak-protocol": "../draftyak-protocol",
+			serde: ["derive"],
+			serde_json: [],
+			thiserror: [],
+		},
+	},
+]);
+
+// One ordinary file that connects to one reserved package and does nothing else, or one ordinary Rust
+// file that uses one reserved crate (lib/pins.ts).
+export interface PinnedFile {
+	// The first branch that holds the file, by the name of its roadmap page: m7 for docs/roadmap/m7.md.
+	readonly on: string;
+	// Below the repository root, with / separators, exactly as git and the disk spell it.
+	readonly file: string;
+	// The SHA-256 of its bytes as they are on disk.
+	readonly sha256: string;
+	// The reserved package's or crate's folder, one of ALLOWED_ROOTS or of ALLOWED_CRATES.
+	readonly root: string;
+	// Its name, which the package that holds the file may then depend on.
+	readonly name: string;
+}
+
+// In the order of their paths. The entries of later branches stand here too, as LATER_USES do
+// (lib/references.ts): this branch's gate judges those branches' checkouts as well.
+export const PINNED_FILES: readonly PinnedFile[] = Object.freeze([]);

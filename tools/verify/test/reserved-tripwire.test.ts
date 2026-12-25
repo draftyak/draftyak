@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reservedWord, tierFiles, workspaceGlobs } from "../../../reserved-tests.ts";
 import * as allowed from "../lib/allowed.ts";
 import { literals } from "../lib/imports.ts";
+import { inCrate } from "../lib/safe-fs.ts";
 import { capture } from "../lib/spawn.ts";
 import {
 	ALLOWED_DOCS,
@@ -16,8 +17,10 @@ import {
 	isObject,
 	type Json,
 	type JsonObject,
+	PINNED_FILES,
 	type Problems,
 	parseJson,
+	pinnedReaches,
 	pointersOf,
 	STOP_LINE,
 	TRIPWIRE_RULES,
@@ -117,6 +120,8 @@ interface Tree {
 	readonly without?: readonly string[];
 	// How a listed path is spelled on disk.
 	readonly spelling?: (rel: string) => string | null;
+	// The pinned files held and the links they allow.
+	readonly pins?: TreeInput["pins"];
 }
 
 interface Fixture extends TreeInput {
@@ -143,6 +148,7 @@ function fixture(tree: Tree = {}): Fixture {
 		allowedRoots: roots,
 		allowedDocs: tree.docs ?? [doc],
 		...(tree.spelling === undefined ? {} : { spelling: tree.spelling }),
+		...(tree.pins === undefined ? {} : { pins: tree.pins }),
 		reads,
 		text: (rel) => {
 			reads.push(rel);
@@ -397,7 +403,6 @@ const G4_FORMS: readonly (readonly [string, string])[] = [
 	["a capital after a lower-case letter", "#[cfg(fooReserved)]\nmod m;\n"],
 	["a digit before the word", "#[cfg(x9reserved)]\nmod m;\n"],
 	["a cfg group passed to a macro", "gated!(cfg(reserved), fn f() {});\n"],
-	["a bare reserved word", `#[cfg(${word})]\nfn f() {}\n`],
 	[
 		"a cfg metavariable in a macro body",
 		"macro_rules! gated {\n    ($cfg:meta) => {\n        #[cfg($cfg)]\n        fn f() {}\n    };\n}\n",
@@ -621,8 +626,9 @@ describe("G4: cfgs named reserved in ordinary Rust", () => {
 		expect(source(text)).toEqual({ G4: 1 });
 	});
 
-	it("counts a reserved word in a feature under G4 and G5", () => {
+	it("counts a reserved word in a feature, or as a cfg of its own, under G4 and G5", () => {
 		expect(source(`#[cfg(feature = "zz-${word}")]\nfn f() {}\n`)).toEqual({ G4: 1, G5: 1 });
+		expect(source(`#[cfg(${word})]\nfn f() {}\n`)).toEqual({ G4: 1, G5: 1 });
 	});
 
 	it("counts the same G4 rows in a source with CRLF line ends", () => {
@@ -708,6 +714,14 @@ const G5_FORMS: readonly (readonly [string, string, string])[] = [
 
 describe("G5: reserved words in ordinary Rust strings and Cargo values", () => {
 	const escaped = `${word.slice(0, 1)}\\x${word.charCodeAt(1).toString(16)}${word.slice(2)}`;
+
+	it("counts a name that holds a reserved word, in any case and as a raw one", () => {
+		const names = [`x_${word}::f()`, `X${word.toUpperCase()}`, `r#x_${word}`, `m!(x_${word})`];
+		for (const name of names) {
+			const text = `fn f() {\n    ${name};\n}\n`;
+			expect(counts({ files: { "pkgs/r/src/lib.rs": text } })).toEqual({ G5: 1 });
+		}
+	});
 
 	it("leaves a reserved word in Rust comments alone", () => {
 		const text = `// see zz-${word}\n/// zz-${word}\n/* zz-${word} */\nfn f() {}\n`;
@@ -1561,6 +1575,232 @@ describe("G9: lockfile lines", () => {
 	});
 });
 
+describe("G6 and G9: what a pinned file connects", () => {
+	const name = `@x/held-${word}`;
+	const file = "pkgs/a/src/held.ts";
+	const pins = {
+		held: [{ file, root, name, specifiers: [`${name}/x`] }],
+		links: [{ importer: "pkgs/a", name, link: `../zz-${word}` }],
+	};
+	const manifest = (json: unknown, dir = "pkgs/a") => ({
+		[`${dir}/package.json`]: JSON.stringify(json),
+	});
+	const lockfile = (importer: string, field: string, spec: string, link: string, own = name) => ({
+		"pnpm-lock.yaml": `lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n  ${importer}:\n    ${field}:\n      '${own}':\n        specifier: ${spec}\n        version: link:${link}\n\npackages:\n`,
+	});
+
+	// Each with the pins and without them.
+	it.each<[string, Readonly<Record<string, string>>, object, object]>([
+		[
+			"the file's import() of its package",
+			{ [file]: `export const load = () => import("${name}/x");\n` },
+			{},
+			{ G6: 1 },
+		],
+		[
+			"the package's name in the dependencies of the package that holds the file",
+			manifest({ dependencies: { [name]: "workspace:*", y: "1.0.0" } }),
+			{},
+			{ G6: 1 },
+		],
+		[
+			"the lines of that link in the root lockfile",
+			lockfile("pkgs/a", "dependencies", "workspace:*", `../zz-${word}`),
+			{},
+			{ G9: 2 },
+		],
+		[
+			"the package's folder name in the list itself",
+			{ "tools/verify/lib/allowed.ts": `export const ROOTS = ["zz-${word}/"];\n` },
+			{},
+			{},
+		],
+	])("lets through %s", (_label, files, held, without) => {
+		expect(counts({ files, pins })).toEqual(held);
+		expect(counts({ files })).toEqual(without);
+	});
+
+	it.each<[string, Readonly<Record<string, string>>, object]>([
+		["another module of the package", { [file]: `void import("${name}/y");\n` }, { G6: 1 }],
+		["a static import of it", { [file]: `import { x } from "${name}/x";\n` }, { G6: 1 }],
+		["a re-export of it", { [file]: `export { x } from "${name}/x";\n` }, { G6: 1 }],
+		["a require of it", { [file]: `require("${name}/x");\n` }, { G6: 1 }],
+		["a path into its folder", { [file]: `void import("../../zz-${word}/x.ts");\n` }, { G6: 1 }],
+		["a longer name than its own", { [file]: `void import("${name}/xy");\n` }, { G6: 1 }],
+		["its import() in another file", { "pkgs/a/src/x.ts": `import("${name}/x");\n` }, { G6: 1 }],
+		[
+			"the name in a dev dependency",
+			manifest({ devDependencies: { [name]: "workspace:*" } }),
+			{ G6: 1 },
+		],
+		[
+			"the name under another spec",
+			manifest({ dependencies: { [name]: "workspace:^" } }),
+			{ G6: 1 },
+		],
+		[
+			"the name as a script",
+			manifest({ dependencies: {}, scripts: { x: `node ${name}` } }),
+			{ G6: 1 },
+		],
+		["another name", manifest({ dependencies: { [`@x/y-${word}`]: "workspace:*" } }), { G6: 1 }],
+		[
+			"another package's dependency",
+			manifest({ dependencies: { [name]: "workspace:*" } }, "pkgs/b"),
+			{ G6: 1 },
+		],
+		[
+			"another importer's link",
+			lockfile("pkgs/b", "dependencies", "workspace:*", `../zz-${word}`),
+			{ G9: 2 },
+		],
+		[
+			"the link under another field",
+			lockfile("pkgs/a", "devDependencies", "workspace:*", `../zz-${word}`),
+			{ G9: 2 },
+		],
+		[
+			"the link with another spec",
+			lockfile("pkgs/a", "dependencies", "workspace:^", `../zz-${word}`),
+			{ G9: 2 },
+		],
+		[
+			"the link to another folder",
+			lockfile("pkgs/a", "dependencies", "workspace:*", `../y-${word}`),
+			{ G9: 2 },
+		],
+		[
+			"a link by another name",
+			lockfile("pkgs/a", "dependencies", "workspace:*", `../zz-${word}`, `@x/y-${word}`),
+			{ G9: 2 },
+		],
+	])("still counts %s", (_label, files, found) => {
+		expect(counts({ files, pins })).toEqual(found);
+		expect(counts({ files })).toEqual(found);
+	});
+
+	it("lets the link's lines through in the root lockfile alone, whatever its line ends, below the importer's own field", () => {
+		const lines = (at: string): string =>
+			`${at}'${name}':\n${at}  specifier: workspace:*\n${at}  version: link:../zz-${word}\n`;
+		const start = "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n\n";
+		const y = "    dependencies:\n      y:\n        specifier: 1.0.0\n        version: 1.0.0\n\n";
+		const own = `${start}  pkgs/a:\n    dependencies:\n${lines("      ")}\npackages:\n`;
+		for (const [path, text, found] of [
+			["pnpm-lock.yaml", own, {}],
+			["pnpm-lock.yaml", own.replaceAll("\n", "\r\n"), {}],
+			["docs/pnpm-lock.yaml", own, { G9: 2 }],
+			// Without a field, after an importer that has one.
+			["pnpm-lock.yaml", `${start}  pkgs/b:\n${y}  pkgs/a:\n${lines("      ")}`, { G9: 2 }],
+			// Under a key that is no importer's, after the one that may have them.
+			[
+				"pnpm-lock.yaml",
+				`${start}  pkgs/a: {}\n\n  ? pkgs/b\n  :\n    dependencies:\n${lines("      ")}`,
+				{ G9: 2 },
+			],
+			// Outside the importers, below none and below a key of the importer's name.
+			["pnpm-lock.yaml", `${start}  pkgs/a:\n${y}packages:\n${lines("      ")}`, { G9: 2 }],
+			[
+				"pnpm-lock.yaml",
+				`${start}packages:\n\n  pkgs/a:\n    dependencies:\n${lines("      ")}`,
+				{ G9: 2 },
+			],
+		] as const) {
+			const files = { [path]: text };
+			expect([text, counts({ files, pins })]).toEqual([text, found]);
+			expect([text, counts({ files })]).toEqual([text, { G9: 2 }]);
+		}
+	});
+
+	it("counts a reserved package's folder name in a string of any other module, once one is connected", () => {
+		for (const [other, text] of [
+			["pkgs/a/src/allowed.ts", `export const ROOTS = ["zz-${word}/"];\n`],
+			["pkgs/a/src/ids.ts", `export const IDS = ["x", "zz-${word}"];\n`],
+			["pkgs/a/src/ids.ts", `export const at = \`plugins/ZZ-${word.toUpperCase()}/src\`;\n`],
+			["pkgs/a/test/ids.test.ts", `expect(ids).toEqual(["zz-${word}"]);\n`],
+		] as const) {
+			const files = { [other]: text };
+			expect([other, counts({ files, pins })]).toEqual([other, { G6: 1 }]);
+			expect([other, counts({ files })]).toEqual([other, {}]);
+		}
+		const files = { "pkgs/a/src/ids.ts": `// zz-${word}\nexport const id = "zz-x";\n` };
+		expect(counts({ files, pins })).toEqual({});
+	});
+});
+
+describe("pinnedReaches: a file a pinned one leads to", () => {
+	const roots = [root, `pkgs/yy-${word}/`];
+	const at = (file: string): string => `${root}${file}`;
+
+	it.each([
+		["a path in its package", "src/a.ts", 'import "./b.ts";\n'],
+		["its package's folder by path", "src/a.ts", `import "../../zz-${word}/src/b.ts";\n`],
+		["a path into another allowed root", "src/a.ts", `import "../../yy-${word}/src/b.ts";\n`],
+		[
+			"an ordinary path and an ordinary name",
+			"src/a.ts",
+			'import "../../a/src/b.ts";\nimport "y";\n',
+		],
+		["the word in plain text", "src/a.ts", `export const title = "The ${word} plan";\n`],
+		[
+			"a tsconfig that extends one in it",
+			"tsconfig.json",
+			`{ "extends": "../zz-${word}/base.json" }\n`,
+		],
+		["its own name in its package.json", "package.json", `{ "name": "@x/zz-${word}" }\n`],
+		["a stylesheet's URL in it", "src/a.css", `@import url("../../zz-${word}/b.css");\n`],
+		["its own folder, without a file", "src/a.ts", `import "../../zz-${word}";\n`],
+		["a page's script in it", "src/a.html", `<script src="../../zz-${word}/b.js"></script>\n`],
+		["a file no reader reads", "src/a.sql", `-- @x/yy-${word}\n`],
+	])("names no reserved package by %s", (_label, file, text) => {
+		expect(pinnedReaches(at(file), text, roots)).toBe(false);
+	});
+
+	it.each([
+		["a reserved package's name", "src/a.ts", `import "@x/zz-${word}/b";\n`],
+		["a vendor's package of a reserved name", "src/a.ts", `import "@${word}/sdk";\n`],
+		["a reserved path outside the allowed roots", "src/a.ts", `import "../../xx-${word}/b.ts";\n`],
+		["a path past a root's own name", "src/a.ts", `import "../../zz-${word}-x/b.ts";\n`],
+		["an absolute path", "src/a.ts", `import "/pkgs/zz-${word}/src/b.ts";\n`],
+		[
+			"a glob that also leaves them",
+			"src/a.ts",
+			`import.meta.glob("../../{zz,xx}-${word}/*.ts");\n`,
+		],
+		[
+			"a reserved dependency",
+			"package.json",
+			`{ "dependencies": { "@x/yy-${word}": "workspace:*" } }\n`,
+		],
+		[
+			"a tsconfig that extends one outside",
+			"tsconfig.json",
+			`{ "extends": "../xx-${word}/base.json" }\n`,
+		],
+		["a page's script outside", "src/a.html", `<script src="../../xx-${word}/b.js"></script>\n`],
+		["a stylesheet's URL outside", "src/a.css", `@import url("../../xx-${word}/b.css");\n`],
+		["an absolute URL", "src/a.css", `@import url("/pkgs/zz-${word}/b.css");\n`],
+		["a path with backslashes", "src/a.ts", `import "..\\..\\xx-${word}\\b.ts";\n`],
+		["a glob that climbs", "src/a.ts", `import.meta.glob("./**/../../xx-${word}/*.ts");\n`],
+		[
+			"a runner config's folder",
+			"vitest.config.ts",
+			`export default { test: { dir: "../xx-${word}/a" } };\n`,
+		],
+		[
+			"a runner config's absolute one",
+			"vitest.config.ts",
+			`export default { test: { dir: "/var/${word}/a" } };\n`,
+		],
+		[
+			"a tsconfig's folder placeholder",
+			"tsconfig.json",
+			`{ "include": ["\${configDir}/../xx-${word}/a.ts"] }\n`,
+		],
+	])("names one by %s", (_label, file, text) => {
+		expect(pinnedReaches(at(file), text, roots)).toBe(true);
+	});
+});
+
 describe("G10: failing closed", () => {
 	it("passes a tracked file the working tree doesn't hold, which the gate checks itself", () => {
 		expect(counts({ modes: { "pkgs/a/src/gone.ts": "100644" } })).toEqual({});
@@ -1757,12 +1997,12 @@ describe("tripwire lines", () => {
 		};
 		expect(tripwireLines(problems, false)).toEqual([
 			"reserved tripwire: 1 path(s) name a reserved word outside the allowed reserved roots, or spell it in upper case",
-			"reserved tripwire: 1 Rust or Cargo file(s) have a reserved name; no reserved Rust may land, in an allowed root or elsewhere",
+			"reserved tripwire: 1 Rust or Cargo file(s) have a reserved name outside the allowed reserved crates; no other reserved Rust may land, in an allowed root or elsewhere",
 			'reserved tripwire: 1 Cargo file(s) contain "reserved"; no Cargo feature whose name contains it may be defined or enabled',
 			'reserved tripwire: 1 Rust source(s) use a cfg named "reserved" or by a reserved word, or one this check can\'t name',
-			"reserved tripwire: 1 ordinary Rust or Cargo file(s) name a reserved word in a string or Cargo value",
+			"reserved tripwire: 1 ordinary Rust or Cargo file(s) name a reserved word in a string, a name or a Cargo value",
 			"reserved tripwire: 1 ordinary file(s) point at a reserved path or into an allowed reserved root",
-			"reserved tripwire: 1 allowed reserved root(s) or document(s) fail the integrity check",
+			"reserved tripwire: 1 allowed reserved root(s), crate(s) or document(s) fail the integrity check",
 			"reserved tripwire: 1 tracked symlink(s) or submodule(s); none may be tracked",
 			"reserved tripwire: 1 lockfile line(s) link a reserved package into an ordinary one",
 			"reserved tripwire: 1 file(s) or folder(s) couldn't be read; nothing about them was checked",
@@ -2046,7 +2286,8 @@ describe("the reserved-tripwire.ts module", () => {
 		expect([
 			ALLOWED_ROOTS === allowed.ALLOWED_ROOTS,
 			ALLOWED_DOCS === allowed.ALLOWED_DOCS,
-		]).toEqual([true, true]);
+			PINNED_FILES === allowed.PINNED_FILES,
+		]).toEqual([true, true, true]);
 		const spike = `${spikeNumber}-${word}`;
 		same(
 			[...ALLOWED_ROOTS, ...ALLOWED_DOCS],
@@ -2058,6 +2299,7 @@ describe("the reserved-tripwire.ts module", () => {
 				`plugins/ai-responses-${word}/`,
 				`spikes/${spike}/`,
 				`docs/roadmap/m7-${word}.md`,
+				`docs/runbooks/m7-${word}.md`,
 				`docs/adr/0009-${spike}-sign-in-with-chatgpt.md`,
 			],
 		);
@@ -2124,8 +2366,10 @@ describe("the repository's own tree", () => {
 			untracked: others.stdout.split("\0").filter(Boolean),
 			allowedRoots: ALLOWED_ROOTS,
 			allowedDocs: ALLOWED_DOCS,
+			crates: allowed.ALLOWED_CRATES,
 			text: (rel) => {
-				if (reservedWord.test(rel) || inRoot(rel, ALLOWED_ROOTS)) {
+				const own = inCrate(allowed.ALLOWED_CRATES, rel);
+				if (!own && (reservedWord.test(rel) || inRoot(rel, ALLOWED_ROOTS))) {
 					refused++;
 					return "absent";
 				}

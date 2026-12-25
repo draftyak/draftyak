@@ -27,21 +27,21 @@ untrusted input; the SDK neither forwards a ticket automatically nor treats it
 as native authorization. The hub's broker authenticates and consumes tickets.
 
 On a tool server, the three canonical kind lookups (`calendar.freebusy`,
-`contact.notes`, `kb.lookup`) capture `_meta['io.github.draftyak/lookup-permit']`
-once per call. A present malformed value returns typed `INVALID_INPUT` before
-the handler runs. With no permit, non-network computation may run, but
-`context.fetch` refuses locally with `HostError("DENIED")`. A valid captured
-value is echoed only in `host/fetch.params.lookupPermit`, never an HTTP header,
-URL, body, other host method or log. Cancellation and call settlement retire the
-cooperative fetch scope. There is no retry that strips the control field.
+`contact.notes`, `kb.lookup`) and the setup check `tool_probe` capture
+`_meta['io.github.draftyak/lookup-permit']` once per call. A present malformed
+value returns typed `INVALID_INPUT` before the handler runs. With no permit,
+non-network computation may run, but `context.fetch` refuses locally with
+`HostError("DENIED")`. A valid captured value is echoed only in
+`host/fetch.params.lookupPermit`, never an HTTP header, URL, body, other host
+method or log. Cancellation and call settlement retire the cooperative fetch
+scope. There is no retry that strips the control field.
 
 The scope argument in `createPluginContext`/`hostFetch` is internal serving
 plumbing, not a plugin option or authority source. Neither `PluginContext` nor
 `HostFetchInit` exposes a permit field. Calls retain the same shared host channel
 and stream router; no ambient latest-call binding is used. Other call metadata
 still reaches the third handler argument as a detached copy. Channel/provider
-calls and tool probe/setup calls do not inherit a lookup permit; this feature
-does not define their admission, timeout or compatibility.
+calls and `tool_describe` do not inherit a lookup permit.
 
 Only a conforming parent ledger authorizes presented grants and enforces the
 actual instance/process generation, account, deadline, request budget and
@@ -84,7 +84,8 @@ Stream responses check ordering, total bytes, cancellation and completion.
 Fetches share one stream subscription per host channel, with at most 16 total
 pending or established streams. Chunks for an established stream reach only its
 owner. Before replies identify their streams, a shared mailbox stores at most
-16 stream IDs with 16 chunks and 1 MiB encoded data per ID. A mailbox overflow
+16 stream IDs with 1 MiB per ID: the encoded data and 512 bytes for each chunk.
+The number of chunks has no limit of its own. A mailbox overflow
 refuses that ID; exhaustion by unknown IDs refuses unresolved fetches while
 established streams continue. Completion, cancellation and closure release the
 leases and their buffers. Each listener's fetches have a subscription, a mailbox and
@@ -159,7 +160,9 @@ own tokens; tokens correlate notifications and grant no authority. Other
 handlers retain `PluginContext.progress(token, value, total?)` for host messages.
 Provider handlers must report at least every 10 seconds while drafting; M1.15's
 long-running provider contract fixture checks cadence. The SDK creates neither
-tokens nor automatic progress intervals.
+tokens nor automatic progress intervals. A draft and its `fetch` calls with
+`stream: true` end 30 seconds after the last report or received chunk, and after
+10 minutes in any case. Every other request keeps its 30 seconds.
 
 `defineToolPlugin({manifest, probe, lookup: {'kb.lookup': (args, context) => result}})`
 requires exactly the manifest's declared lookup kinds. Its arguments and results

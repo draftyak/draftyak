@@ -13,6 +13,7 @@ import {
 	leadingConfigDir,
 	ENTRY_FIELDS as MANIFEST_ENTRIES,
 	parseJson,
+	pinnedReaches,
 	pointersOf,
 	SCRIPT_PATH,
 	SCRIPT_SPLIT,
@@ -50,7 +51,8 @@ import {
 	type Unplaced,
 	type UnplacedWhy,
 } from "./imports.ts";
-import { BIOME_CONFIGS } from "./listing.ts";
+import { BABEL_CONFIG, BIOME_CONFIGS, ENV_FILE, POSTCSS_CONFIG, TSCONFIGS } from "./listing.ts";
+import type { HeldPin } from "./pins.ts";
 import {
 	isTable,
 	parseToml,
@@ -60,7 +62,7 @@ import {
 	type TomlTable,
 	tableAt,
 } from "./rust-source.ts";
-import { anyCase, type Checkout, fold, type Kind } from "./safe-fs.ts";
+import { anyCase, type Checkout, fold, inCrate, type Kind } from "./safe-fs.ts";
 
 export type { Toml, TomlTable };
 export { parseToml, tableAt };
@@ -107,6 +109,10 @@ export interface ReferenceInput {
 	readonly text: (rel: string) => string | null;
 	// The allowed reserved roots, each ending in "/": no walk here enters one.
 	readonly allowedRoots: readonly string[];
+	// Whether a path lies in an allowed root whose files this run reads as ordinary code (pinnedClosure),
+	// or is a reserved crate's, in the checks of Rust and Cargo files: a reserved word in one is no
+	// refusal there. None unless set.
+	readonly inside?: (rel: string) => boolean;
 	// The workspace package folders, each with its manifest's name and exports flag: the one list
 	// every reference check takes package names from (the gate's workspacePackages).
 	readonly packages: readonly WorkspacePackage[];
@@ -382,8 +388,10 @@ export function outDirTail(value: string): boolean {
 // whose package.json has a build script. A regular file there that git ignores counts as missing
 // where a listed file names it (Candidates.kindOf), so a checkout has one verdict before and after a
 // build: a clean one holds none, and the build makes it from sources held as every listed file is.
+// Nothing is one in an allowed root this run reads (ReferenceInput.inside): nobody holds the sources
+// of a build there.
 export function buildOutput(
-	input: Pick<ReferenceInput, "packages" | "text">,
+	input: Pick<ReferenceInput, "packages" | "text" | "inside">,
 ): (rel: string) => boolean {
 	const builds = (dir: string): boolean => {
 		const json = parseJson(input.text(`${dir}/package.json`) ?? "");
@@ -391,8 +399,15 @@ export function buildOutput(
 		const scripts = json.object.findLast(([key]) => key === "scripts")?.[1];
 		return isObject(scripts) && scripts.object.some(([key]) => key === "build");
 	};
-	const folders = input.packages.flatMap(({ dir }) => (builds(dir) ? [fold(`${dir}/dist/`)] : []));
-	return (rel) => folders.some((folder) => fold(rel).startsWith(folder));
+	// A package.json is read once, and only for a path below that package's dist folder.
+	const known = new Map<string, boolean>();
+	const folders = input.packages.map(({ dir }) => [dir, fold(`${dir}/dist/`)] as const);
+	return (rel) => {
+		const dir = folders.find(([, folder]) => fold(rel).startsWith(folder))?.[0];
+		if (dir === undefined || input.inside?.(rel) === true) return false;
+		if (!known.has(dir)) known.set(dir, builds(dir));
+		return known.get(dir) === true;
+	};
 }
 
 // The candidates one check names, each checked once as the platform compares paths, and what it
@@ -403,18 +418,23 @@ export class Candidates {
 	readonly #seen = new Set<string>();
 	#unreviewed: ((rel: string) => boolean) | undefined;
 	readonly #built: ((rel: string) => boolean) | undefined;
+	readonly #inside: ((rel: string) => boolean) | undefined;
 	readonly refused: Refusal[] = [];
+	// The regular, listed files named in an allowed root this run reads (ReferenceInput.inside).
+	readonly reached: string[] = [];
 
 	constructor(
 		checkout: Checkout,
 		listed: (rel: string) => boolean,
 		unreviewed?: (rel: string) => boolean,
 		built?: (rel: string) => boolean,
+		inside?: (rel: string) => boolean,
 	) {
 		this.#checkout = checkout;
 		this.#listed = listed;
 		this.#unreviewed = unreviewed;
 		this.#built = built;
+		this.#inside = inside;
 	}
 
 	// From here on, every folder is held alike.
@@ -434,8 +454,10 @@ export class Candidates {
 	file(rel: string): void {
 		if (!this.#first(`f:${fold(rel)}`) || this.#reserved(rel)) return;
 		const kind = this.kindOf(rel);
-		if (kind === "missing" || (kind === "file" && this.#listed(rel))) return;
-		this.refuse(rel, kind === "file" ? "unlisted" : kind);
+		if (kind === "missing") return;
+		if (kind !== "file" || !this.#listed(rel)) {
+			this.refuse(rel, kind === "file" ? "unlisted" : kind);
+		} else if (this.#inside?.(rel) === true) this.reached.push(rel);
 	}
 
 	// A path tsc writes its output to and reads its build info back from: fine when missing, a
@@ -445,7 +467,7 @@ export class Candidates {
 	// back, and takes a project whose file records no error and no newer input for up to date, so it
 	// checks none of its files. Only tsc's own file, which no listing holds, may be there.
 	output(rel: string, owner: string, buildInfo = false): void {
-		if (reservedWord.test(rel)) {
+		if (this.reserved(rel)) {
 			this.refuse(owner, "reserved");
 			return;
 		}
@@ -474,8 +496,13 @@ export class Candidates {
 		return true;
 	}
 
+	// Whether a path names a reserved word, outside the allowed roots this run reads.
+	reserved(rel: string): boolean {
+		return reservedWord.test(rel) && this.#inside?.(rel) !== true;
+	}
+
 	#reserved(rel: string): boolean {
-		if (!reservedWord.test(rel)) return false;
+		if (!this.reserved(rel)) return false;
 		this.refuse(rel, "reserved");
 		return true;
 	}
@@ -499,7 +526,7 @@ export function references(check: ReferenceCheck, input: ReferenceInput): Candid
 	const lenient = check === "refs-modules" || check === "refs-config";
 	const unread = lenient ? input.unreviewed : undefined;
 	const built = lenient ? buildOutput(input) : undefined;
-	const candidates = new Candidates(input.checkout, input.listed, unread, built);
+	const candidates = new Candidates(input.checkout, input.listed, unread, built, input.inside);
 	const read = (kinds: readonly string[], each: (file: string, text: string) => void): void => {
 		for (const file of input.files) {
 			if (!kinds.includes(fileKind(file) ?? "")) continue;
@@ -560,6 +587,98 @@ export function references(check: ReferenceCheck, input: ReferenceInput): Candid
 		sharedNames(input, candidates);
 	}
 	return candidates;
+}
+
+// --- what pinned files lead to ---
+
+// The files in the allowed roots that pinned files lead to, and what reading them refused.
+export interface Closure {
+	readonly files: readonly string[];
+	readonly refused: readonly Refusal[];
+}
+
+// Every file in an allowed root that a pinned file (lib/pins.ts) can lead to, read as ordinary code
+// is: by refs-modules, refs-config and rule 6 (pinnedReaches), with no reviewed use and no folder
+// left to a later review. It starts at the file the reserved package's exports map gives for what
+// the pinned file imports, one TypeScript module alone, since another tool could take another of
+// several targets, or a source beside a .js one. It goes on to each file in an allowed root that a
+// reader names from there, and to the package.json and tsconfig files on the way up to the package's
+// folder. A package.json's own entries, which nothing loads from there, are held but not followed.
+// An imports or browser map there is refused, and so is a tsconfig paths target that is no
+// declaration file: each gives a module another file than its specifier names. `text` reads in the
+// allowed roots too (Checkout.openPinned).
+export function pinnedClosure(given: ReferenceInput, pins: readonly HeldPin[]): Closure {
+	const { checkout, allowedRoots } = given;
+	const rootOf = (rel: string): string => allowedRoots.find((root) => rel.startsWith(root)) ?? "";
+	const inside = (rel: string): boolean => rootOf(rel) !== "";
+	const input: ReferenceInput = { ...given, inside, unreviewed: () => false };
+	const files = new Set<string>();
+	const own = new Candidates(checkout, input.listed, undefined, undefined, inside);
+	for (const { root, name, specifiers } of pins) {
+		for (const specifier of specifiers) {
+			const targets = exportTargets(input, root.slice(0, -1), specifier.slice(name.length + 1));
+			const [entry = "", ...others] = targets;
+			const module = /(?<!\.d)\.tsx?$/.test(entry) && own.kindOf(entry) !== "missing";
+			if (module && others.length === 0) own.file(entry);
+			else own.refuse(`${root}package.json`, "unsupported");
+		}
+	}
+	const folders = new Set<string>();
+	const above = (file: string): void => {
+		const root = rootOf(file);
+		for (let dir = dirOf(file); `${dir}/`.startsWith(root); dir = dirOf(dir)) {
+			if (folders.has(dir)) return;
+			folders.add(dir);
+			// The package's own folder is the checks' that read each package folder by name.
+			const below = `${dir}/` !== root;
+			checkout.walk(dir, (rel, kind) => {
+				const name = anyCase(baseOf(rel));
+				const unread = BABEL_CONFIG(name) || POSTCSS_CONFIG(name) || ENV_FILE(name);
+				if (name === "package.json" || TSCONFIGS.has(name)) own.file(rel);
+				else if (below && (unread || name === "node_modules")) own.refuse(rel, kind);
+				return false;
+			});
+		}
+	};
+	const refuse = (items: readonly Refusal[]): void => {
+		for (const { rel, kind } of items) own.refuse(rel, kind);
+	};
+	for (let next = [...own.reached]; next.length > 0; ) {
+		for (const file of next) {
+			files.add(file);
+			above(file);
+			const kind = fileKind(file);
+			const text = kind === null ? "" : input.text(file);
+			if (text === null) own.refuse(file, "unreadable");
+			else if (pinnedReaches(file, text, allowedRoots)) own.refuse(file, "reserved");
+			if (redirects(kind, text ?? "")) own.refuse(file, "unsupported");
+		}
+		const config = (file: string): boolean =>
+			fileKind(file) === "manifest" || fileKind(file) === "tsconfig";
+		const code = next.filter((file) => !config(file));
+		const modules = references("refs-modules", { ...input, files: code });
+		const pages = references("refs-config", { ...input, files: code });
+		const configs = references("refs-config", { ...input, files: [...files].filter(config) });
+		for (const { refused } of [modules, pages, configs]) refuse(refused);
+		const extended = configs.reached.filter((file) => fileKind(file) === "tsconfig");
+		const reached = [...own.reached, ...modules.reached, ...pages.reached, ...extended];
+		next = [...new Set(reached)].filter((file) => !files.has(file));
+	}
+	return { files: [...files], refused: own.refused };
+}
+
+// Whether a package.json or tsconfig a pinned file leads to gives a specifier another file.
+function redirects(kind: string | null, text: string): boolean {
+	const json = kind === "manifest" || kind === "tsconfig" ? parseJson(text) : undefined;
+	const values = (value: Json | undefined, wanted: string): readonly Json[] =>
+		isObject(value) ? value.object.filter(([key]) => key === wanted).map(([, inner]) => inner) : [];
+	if (kind === "manifest") {
+		return ["imports", "browser"].some((field) => values(json, field).length > 0);
+	}
+	const paths = values(json, "compilerOptions").flatMap((options) => values(options, "paths"));
+	return paths
+		.flatMap((map) => (isObject(map) ? map.object.flatMap(([, targets]) => targets) : []))
+		.some((target) => typeof target === "string" && !target.endsWith(".d.ts"));
 }
 
 // A git repository's HEAD, in any case. A listed folder that holds one may be a repository of its
@@ -655,7 +774,7 @@ function rustRefs(
 			fold(`${rel}/`, input.platform).startsWith(fold(root, input.platform)),
 		);
 		const missing = candidates.kindOf(rel) === "missing";
-		return !reservedWord.test(rel) && !held && !missing && input.listed(rel);
+		return !candidates.reserved(rel) && !held && !missing && input.listed(rel);
 	};
 	// rustc reads the modules and includes of an include!'s target from the including module, not
 	// from the target's own folder: a target that declares a file module or includes another refuses
@@ -1206,7 +1325,7 @@ function moduleTarget(
 			for (const extension of EXTENSIONS) added(`${rel}${extension}`);
 		}
 		// A reserved-named path is refused already, and each of its fallbacks names the same word.
-		if (!reservedWord.test(rel)) {
+		if (!candidates.reserved(rel)) {
 			for (const next of tscCandidates(rel)) {
 				candidates.file(next);
 				if (candidates.kindOf(next) !== "missing") break;
@@ -2401,6 +2520,18 @@ export const REVIEWED: readonly Reviewed[] = [
 		call: "[computed]",
 		tokens:
 			"this . connector . requires . filter ( ( name ) = > ! REQUIREMENTS [ name ] ( metadata ) )",
+	},
+	// Nothing takes the process a listener call gives back: a promise drops its executor's result, and
+	// each caller of the test's stop drops its.
+	{
+		file: "spikes/s12-sms/src/hub-standin.ts",
+		call: "once",
+		tokens: '( ( resolve ) = > process . once ( "SIGINT" , resolve ) )',
+	},
+	{
+		file: "spikes/sched-clock/test/timers.test.ts",
+		call: "off",
+		tokens: '{ count : ( ) = > count , stop : ( ) = > process . off ( "warning" , listener ) }',
 	},
 	// prefetch.ts's locator of uv or gpgv, the two names toolCheck takes and is given: arrow functions
 	// of a const table that look for the program's file.
@@ -4460,7 +4591,7 @@ export const REVIEWED: readonly Reviewed[] = [
 		file: "tools/verify/lib/proof.ts",
 		call: "env",
 		tokens:
-			'{ root , env : process . env , print : ( line ) = > console . log ( line ) , async tracked ( env = process . env ) { const result = await capture ( { command : "git" , args : [ "ls-files" , "-z" ] } , { cwd : root , env : outside ( gitChildEnv ( env ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `git ls-files exited ${result.code}` ) ; return result . stdout . split ( "\\0" ) . filter ( Boolean ) ; } , turbo ( args , env ) { return run ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; } , async turboDry ( args , env ) { const result = await capture ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `turbo ${args.join(" ")} exited ${result.code}` ) ; return result . stdout ; } , async biome ( args , env = process . env ) { const result = await capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , ) ; return { code : result . code , output : `${result.stdout}${result.stderr}` } ; } , marksDir : ( ) = > mkdtempSync ( path . join ( tmpdir ( ) , "draftyak-marks-" ) ) , }',
+			'{ root , env : process . env , print : ( line ) = > console . log ( line ) , async tracked ( env = process . env ) { const result = await capture ( { command : "git" , args : [ "ls-files" , "-z" ] } , { cwd : root , env : outside ( gitChildEnv ( env ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `git ls-files exited ${result.code}` ) ; return result . stdout . split ( "\\0" ) . filter ( Boolean ) ; } , turbo ( args , env ) { return run ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; } , async turboDry ( args , env ) { const result = await capture ( { command : resolveTurbo ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , . . . telemetryOff } ) ) } , ) ; if ( result . code ! = = 0 ) throw new Error ( `turbo ${args.join(" ")} exited ${result.code}` ) ; return result . stdout ; } , async biome ( args , env = process . env ) { const result = await capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , ) ; return { code : result . code , output : `${result.stdout}${result.stderr}` } ; } , cargo : ( args , env ) = > capture ( { command : "cargo" , args } , { cwd : path . join ( root , "crates" ) , env : outside ( windowsChildEnv ( env ) ) } , ) , marksDir : ( ) = > mkdtempSync ( path . join ( tmpdir ( ) , "draftyak-marks-" ) ) , }',
 	},
 	{
 		file: "tools/verify/reserved-proof.ts",
@@ -6210,6 +6341,12 @@ export const REVIEWED: readonly Reviewed[] = [
 			'capture ( { command : resolveBiome ( root ) , args } , { cwd : root , env : outside ( windowsChildEnv ( { . . . env , NO_COLOR : "1" } ) ) } , )',
 	},
 	{
+		file: "tools/verify/lib/proof.ts",
+		call: "capture",
+		tokens:
+			'capture ( { command : "cargo" , args } , { cwd : path . join ( root , "crates" ) , env : outside ( windowsChildEnv ( env ) ) } , )',
+	},
+	{
 		file: "tools/verify/lib/spawn.test.ts",
 		call: "run",
 		tokens: "run ( { command : shim , args : [ ] } )",
@@ -6538,6 +6675,70 @@ export const REVIEWED: readonly Reviewed[] = [
 // branch also judges those branches' checkouts (gate.ts --root), so they stand here and travel with every merge; `on`
 // is the first branch with the use, and `uses` the file's whole count there.
 export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
+	// The cases read which servers their spy on Node's own listen was called on, to close them, and let one
+	// listen fail with an error they make. Neither reaches a file or a program.
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "mock",
+		tokens: "contexts = ( ) = > listen . mock . contexts",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "mock",
+		tokens: "const server = listen . mock . contexts [ 0 ]",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts",
+		call: "this",
+		tokens:
+			'listen . mockImplementationOnce ( function ( this : Server ) { process . nextTick ( ( ) = > this . emit ( "error" , new Error ( "DYTEST listen failure" ) ) ) ; return this ; } )',
+	},
+	// The case counts the receiver's calls of four of Buffer's own allocators, by the names its list holds,
+	// hands each on to the real one and puts all of them back.
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens: "[ name , buffer [ name ] ]",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens:
+			"buffer [ name ] = function ( this : unknown , . . . args : unknown [ ] ) : unknown { if ( fromReceiver ( ) ) observation . others ++ ; return Reflect . apply ( original as ( . . . values : unknown [ ] ) = > unknown , this , args ) ; }",
+	},
+	{
+		on: "m2",
+		file: "apps/hub/test/kernel/sidecar-input.test.ts",
+		call: "[computed]",
+		tokens: "for ( const [ name , original ] of originals ) buffer [ name ] = original",
+	},
+	// The browser's page counts its calls of window.open and hands each on to the real one.
+	{
+		on: "m3",
+		file: "apps/web/e2e/flags.spec.ts",
+		call: "this",
+		tokens:
+			'window . open = function ( this : Window , . . . args : Parameters < Window [ "open" ] > ) { attempts . push ( "window.open" ) ; return Reflect . apply ( open , this , args ) ; }',
+	},
+	// The case's window is an event target it has just made, and it puts the real one back.
+	{
+		on: "m3",
+		file: "apps/web/test/inbox-workspace-observer.test.ts",
+		call: "stubGlobal",
+		tokens: 'vi . stubGlobal ( "window" , fixtureWindow )',
+	},
+	// The case takes the listener it has just added off again.
+	{
+		on: "m1",
+		file: "packages/sdk/test/socket-buffering.test.ts",
+		call: "off",
+		tokens: 'releases . push ( ( ) = > process . off ( "unhandledRejection" , listener ) )',
+	},
 	// The case runs a workflow step's own text in bash with an empty PATH. A function named node takes
 	// every command of that text and runs a script the case has just written, which only records the
 	// arguments: no Turbo, test or app command starts.
@@ -6589,6 +6790,13 @@ export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
 		file: "tools/verify/test/m10.test.ts",
 		call: "capture",
 		tokens: "capture ( command , { cwd : folder , env : { . . . clean , . . . options ?. env } } )",
+	},
+	// The same case of verify:m5, on a workspace with two packages it has just made.
+	{
+		on: "m5",
+		file: "tools/verify/test/m5.test.ts",
+		call: "capture",
+		tokens: "capture ( command , { cwd , env : { . . . clean , . . . options ?. env } } )",
 	},
 	// The factory loads the real m1 profile and replaces one function, benchLockWait, by a step that
 	// passes; it names no other file.
@@ -7049,6 +7257,7 @@ export const RUNNERS: ReadonlyMap<string, ReadonlyMap<string, string | RunnerRow
 		rows(
 			["defaults", fixed("git")],
 			["defaults.biome", fixed("biome")],
+			["defaults.cargo", fixed("cargo")],
 			["defaults.tracked", fixed("git")],
 			["defaults.turbo", fixed("turbo")],
 			["defaults.turboDry", fixed("turbo")],
@@ -7240,7 +7449,8 @@ function runnerExports(input: ReferenceInput): (module: string) => RunnerSpace {
 			const space = exportedRows(to);
 			read.set(to, { space });
 			for (const name of space.keys()) named.add(pointerKey(to, name));
-			const text = reservedWord.test(to) ? null : input.text(to);
+			const held = reservedWord.test(to) && input.inside?.(to) !== true;
+			const text = held ? null : input.text(to);
 			if (text === null) continue;
 			const options = { ...moduleOptions(to), esm: esModule(input, to, text) };
 			for (const { local, imported, specifier, kind } of forwardedNames(text, options).reexports) {
@@ -7410,7 +7620,8 @@ function patternTarget(
 		candidates.refuse(file, "unsupported");
 		return;
 	}
-	if (reservedWord.test(prefix) || reservedWord.test(suffix)) {
+	const own = input.inside?.(file) === true;
+	if (!own && (reservedWord.test(prefix) || reservedWord.test(suffix))) {
 		candidates.refuse(file, "reserved");
 		return;
 	}
@@ -7440,7 +7651,8 @@ function patternTarget(
 	const within = fold(base === "" ? "" : `${base}/`);
 	const allowed = (rel: string): boolean =>
 		input.allowedRoots.some((root) => fold(`${rel}/`).startsWith(fold(root)));
-	if (input.allowedRoots.some((root) => fold(root).startsWith(within)) || allowed(base)) {
+	const enters = input.allowedRoots.some((root) => fold(root).startsWith(within)) || allowed(base);
+	if (!own && enters) {
 		candidates.refuse(file, "reserved");
 		return;
 	}
@@ -7456,7 +7668,7 @@ function patternTarget(
 		// As a folder, it could hold a match.
 		const holds = `${name}/`.startsWith(lead);
 		if (!match && !holds) return false;
-		if (reservedWord.test(rel) || allowed(rel)) {
+		if (!own && (reservedWord.test(rel) || allowed(rel))) {
 			candidates.refuse(rel, "reserved");
 			return false;
 		}
@@ -8602,7 +8814,7 @@ export function tsPath(
 // reserved, and every other form is unsupported, as is a config listed only under another spelling
 // than the one the value resolves to, which tsc reads on Windows and macOS and not on Linux.
 export function extendsTarget(
-	input: Pick<ReferenceInput, "checkout" | "files" | "platform">,
+	input: Pick<ReferenceInput, "checkout" | "files" | "platform" | "inside">,
 	config: string,
 	value: Json,
 ): { readonly rel: string } | { readonly refuse: "outside" | "unsupported" | "reserved" } {
@@ -8613,7 +8825,7 @@ export function extendsTarget(
 	if ("refuse" in path) return path;
 	if ("installed" in path) return { refuse: "unsupported" };
 	const { rel } = path;
-	if (reservedWord.test(rel)) return { refuse: "reserved" };
+	if (reservedWord.test(rel) && input.inside?.(rel) !== true) return { refuse: "reserved" };
 	const other =
 		!input.files.includes(rel) && input.files.some((file) => spelled(file) === spelled(rel));
 	return other ? { refuse: "unsupported" } : { rel };
@@ -8623,7 +8835,7 @@ export function extendsTarget(
 // extendsTarget follows, to a listed, regular tsconfig they can parse; none for a missing one, and
 // "broken" for every other target and form.
 export function tsconfigFollow(
-	input: Pick<ReferenceInput, "checkout" | "listed" | "files" | "platform">,
+	input: Pick<ReferenceInput, "checkout" | "listed" | "files" | "platform" | "inside">,
 	object: (rel: string) => JsonObject | null,
 ): TsconfigFollow {
 	return (config, value) => {
@@ -8724,7 +8936,8 @@ function outputEntries(
 	owner: string,
 	folder: string,
 ): void {
-	const held = (rel: string): boolean => reservedWord.test(rel) || inAllowedRoot(input, rel);
+	const held = (rel: string): boolean =>
+		input.inside?.(rel) !== true && (reservedWord.test(rel) || inAllowedRoot(input, rel));
 	if (held(folder)) {
 		candidates.refuse(owner, "reserved");
 		return;
@@ -9148,7 +9361,8 @@ function besideSource(candidates: Candidates, file: string): void {
 // same. A JavaScript one counts only where some project reads JavaScript (`js`). Refused as its
 // kind: an unlisted link in a source's place, or that isn't shown to lead to a file, and a folder
 // that is a redirect or can't be listed, as sources may lie behind each. An unlisted path that names
-// a reserved word is refused as reserved, and isn't entered.
+// a reserved word is refused as reserved, and isn't entered, but for a reserved crate's folder and what
+// cargo builds of it in its workspace's target folder.
 function unlistedSources(input: ReferenceInput, candidates: Candidates, js: boolean): void {
 	const compiled = (rel: string): boolean => {
 		const extension = SOURCE.exec(rel)?.[0].toLowerCase() ?? "";
@@ -9161,10 +9375,13 @@ function unlistedSources(input: ReferenceInput, candidates: Candidates, js: bool
 			real.rel === null ? input.checkout.kindOutside(real.abs) : input.checkout.kindOf(real.rel);
 		return kind === "file" || kind === "hardlink";
 	};
+	const { crates } = input.checkout;
+	const builds = crates.map(({ root }) => `${dirOf(root.slice(0, -1))}/target/`);
 	input.checkout.walk("", (rel, kind) => {
 		if (UNFOLLOWED.has(baseOf(rel).toLowerCase()) || inAllowedRoot(input, rel)) return false;
 		if (input.listed(rel)) return true;
-		if (reservedWord.test(rel)) {
+		const own = inCrate(crates, `${rel}/`) || builds.some((folder) => rel.startsWith(folder));
+		if (reservedWord.test(rel) && !own) {
 			candidates.refuse(rel, "reserved");
 			return false;
 		}

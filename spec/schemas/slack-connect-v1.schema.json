@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://draftyak.com/spec/schemas/slack-connect-v1.schema.json",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/draftyak.slack-connect.SlackFlowTokensRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.slack-connect.SlackFlowView"
+    }
+  ],
+  "title": "DraftYak Slack connect v1",
+  "description": "The L2 request that hands a Slack app's two tokens to the hub, and the flow view's outer form. Byte caps and admission are in slack-connect-v1.md.",
+  "$defs": {
+    "draftyak.slack-connect.SlackFlowTokensRequest": {
+      "type": "object",
+      "properties": {
+        "flowId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "userToken": {
+          "type": "string",
+          "maxLength": 1029,
+          "pattern": "^xoxp-[!-~]{1,1024}$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "The user token of the owner's own Slack app: visible ASCII, refused rather than trimmed."
+        },
+        "appToken": {
+          "type": "string",
+          "maxLength": 1029,
+          "pattern": "^xapp-[!-~]{1,1024}$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "The app-level token of the same Slack app: visible ASCII, refused rather than trimmed."
+        }
+      },
+      "required": [
+        "flowId",
+        "userToken",
+        "appToken"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.slack-connect.SlackFlowView": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {},
+      "description": "The hub's flow view, which carries no token. This contract checks only that it is a JSON object within the cap."
+    }
+  }
+}

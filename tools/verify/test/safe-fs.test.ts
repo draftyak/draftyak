@@ -1119,6 +1119,52 @@ describe("the allowed root's manifest", () => {
 	});
 });
 
+describe("the files of an allowed root that a pinned file leads to", () => {
+	const root = `pkgs/zz-${w}/`;
+
+	it("opens a file below an allowed root as spelled, and nothing outside one, installed or of git's", () => {
+		const repo = fixture({
+			[`${root}src/a.ts`]: "a",
+			[`${root}node_modules/x/index.js`]: "x",
+			[`pkgs/other-${w}/src/a.ts`]: "a",
+			"pkgs/b/src/b.ts": "b",
+		});
+		const spy = readerSpy(repo.dir);
+		const checkout = new Checkout(repo.dir, spy.fs, { allowedRoots: [root] });
+		const others = [
+			"pkgs/b/src/b.ts",
+			`pkgs/other-${w}/src/a.ts`,
+			`${root.toUpperCase()}src/a.ts`,
+			`${root}../b/src/b.ts`,
+			`${root}node_modules/x/index.js`,
+			`${root}NODE_MODULES/x/index.js`,
+			`${root}.git/config`,
+			root,
+			root.slice(0, -1),
+		];
+		expect(others.map((rel) => checkout.openPinned(rel))).toEqual(unreadable(others));
+		expect(spy.opens).toEqual([]);
+		expect([checkout.openPinned(`${root}src/a.ts`), checkout.readText(`${root}src/a.ts`)]).toEqual([
+			"a",
+			"unreadable",
+		]);
+		expect(spy.opens).toEqual(["pkgs/zz-<reserved>/src/a.ts"]);
+	});
+
+	it("opens it only as a regular file with one link, below real folders", () => {
+		const linked = fixture({ [`${root}src/a.ts`]: "a" });
+		linked.hardlink("pkgs/b/copy.ts", `${root}src/a.ts`);
+		const reached = fixture({ "pkgs/real/a.ts": "a" });
+		reached.link(`${root}src`, "pkgs/real", "junction");
+		const answers = [linked, reached].map((repo) => {
+			const spy = readerSpy(repo.dir);
+			const checkout = new Checkout(repo.dir, spy.fs, { allowedRoots: [root] });
+			return [checkout.openPinned(`${root}src/a.ts`), ...spy.opens];
+		});
+		expect(answers).toEqual([["unreadable"], ["unreadable"]]);
+	});
+});
+
 describe("real paths and paths outside the checkout", () => {
 	it("follows links to where they lead, inside or outside the checkout, from metadata alone", () => {
 		const repo = fixture({ "pkgs/b/x.ts": "x" });

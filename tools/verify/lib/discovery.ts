@@ -71,6 +71,8 @@ export interface ScanInput {
 		readonly refused: readonly { rel: string; kind: Kind | "unlisted" | "unsupported" }[];
 	};
 	readonly walks: Walks;
+	// lib/references.ts's ReferenceInput.inside, for Cargo's scan alone.
+	readonly inside?: (rel: string) => boolean;
 	// lib/references.ts's ReferenceInput.packages: the workspace packages, by name.
 	readonly workspace?: readonly WorkspacePackage[];
 	// lib/references.ts's ReferenceInput.platform.
@@ -171,7 +173,8 @@ class Scan {
 
 	constructor(input: ScanInput) {
 		this.#input = input;
-		this.candidates = new Candidates(input.checkout, input.listed);
+		const { checkout, listed, inside } = input;
+		this.candidates = new Candidates(checkout, listed, undefined, undefined, inside);
 	}
 
 	allowed(rel: string): boolean {

@@ -1,0 +1,130 @@
+//! Delivery of an export's two encrypted files, in parts, to the device that signed its operation.
+use super::{
+    backup::{BACKUP_PART_BYTES, is_part, part_data},
+    is_text, safe, shape, text,
+};
+use crate::statements::common::{id, sha};
+use serde_json::Value;
+
+/// Every part of an export's file but its last holds exactly this many bytes, as in a backup.
+pub const EXPORT_PART_BYTES: u64 = BACKUP_PART_BYTES;
+/// The most bytes in each file: 1 GiB before encryption, and 1 MiB for what encryption adds.
+pub const EXPORT_FILE_MAX_BYTES: u64 = 1_074_790_400;
+/// Both files, in the order their parts are fetched.
+const FILES: [&str; 2] = ["mbox", "metadata"];
+
+fn files(value: &Value) -> bool {
+    value.as_array().is_some_and(|files| {
+        files.len() == FILES.len()
+            && files.iter().zip(FILES).all(|(each, file)| {
+                shape(each, &["file", "byteLength", "sha256"])
+                    && each["file"] == file
+                    && each["byteLength"]
+                        .as_u64()
+                        .is_some_and(|length| (1..=EXPORT_FILE_MAX_BYTES).contains(&length))
+                    && is_text(each, "sha256", sha)
+            })
+    })
+}
+
+/// How many messages, and how many of them with a stored body, so never more.
+fn counts(value: &Value) -> bool {
+    safe(&value["messages"])
+        && safe(&value["bodies"])
+        && value["bodies"].as_u64() <= value["messages"].as_u64()
+}
+
+pub(super) fn status(value: &Value) -> bool {
+    is_text(value, "id", id)
+        && is_text(value, "device", id)
+        && match text(value, "state") {
+            "preparing" => {
+                shape(value, &["state", "id", "device", "messages", "bodies"]) && counts(value)
+            }
+            "ready" => {
+                shape(
+                    value,
+                    &[
+                        "state",
+                        "id",
+                        "device",
+                        "messages",
+                        "bodies",
+                        "files",
+                        "remainingMs",
+                    ],
+                ) && counts(value)
+                    && files(&value["files"])
+                    && value["remainingMs"]
+                        .as_u64()
+                        .is_some_and(|left| (1..=3_600_000).contains(&left))
+            }
+            "failed" => {
+                shape(value, &["state", "id", "device", "reason"])
+                    && ["recipient", "limit", "cancelled", "unavailable"]
+                        .contains(&text(value, "reason"))
+            }
+            _ => false,
+        }
+}
+
+fn names_a_part(value: &Value) -> bool {
+    is_text(value, "id", id) && FILES.contains(&text(value, "file")) && safe(&value["offset"])
+}
+
+pub(super) fn part_request(value: &Value) -> bool {
+    shape(value, &["id", "file", "offset"]) && names_a_part(value)
+}
+
+/// The decoded data of a strict part, which names its file: at one offset, parts of the two files
+/// look alike.
+fn export_part(value: &Value) -> Option<Vec<u8>> {
+    if !shape(value, &["id", "file", "offset", "data"]) || !names_a_part(value) {
+        return None;
+    }
+    part_data(value)
+}
+
+pub(super) fn part(value: &Value) -> bool {
+    export_part(value).is_some()
+}
+
+/// The cancellation's request and its answer both hold only the operation's id.
+pub(super) fn cancellation(value: &Value) -> bool {
+    shape(value, &["id"]) && is_text(value, "id", id)
+}
+
+/// Whether `status` is the export of this operation, made for this device.
+pub fn check_export_status(status: &Value, context: &Value) -> bool {
+    self::status(status)
+        && shape(context, &["operation", "device"])
+        && status["id"] == context["operation"]
+        && status["device"] == context["device"]
+}
+
+/// Whether `part` is exactly what `request` asked of the ready export `status`, which was checked
+/// before.
+pub fn check_export_part(part: &Value, request: &Value, status: &Value) -> bool {
+    let Some(data) = export_part(part) else {
+        return false;
+    };
+    if !part_request(request) || !self::status(status) || status["state"] != "ready" {
+        return false;
+    }
+    let whole = status["files"]
+        .as_array()
+        .and_then(|files| files.iter().find(|each| each["file"] == request["file"]));
+    let (Some(offset), Some(length)) = (
+        request["offset"].as_u64(),
+        whole.and_then(|each| each["byteLength"].as_u64()),
+    ) else {
+        return false;
+    };
+    status["id"] == request["id"]
+        && part["id"] == request["id"]
+        && part["file"] == request["file"]
+        && part["offset"] == request["offset"]
+        // Only the last file is asked for at its end: the first part of `metadata` follows `mbox`.
+        && (offset < length || request["file"] == "metadata")
+        && is_part(&data, offset, length)
+}

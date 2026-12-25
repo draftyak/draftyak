@@ -123,17 +123,17 @@ Every lookup also needs an active consent for the account, the tool instance and
 
 ## Egress
 
-Canonical kind lookups use the parent-granted membership contract in
+Lookup jobs use the parent-granted membership contract in
 [Host channel v1](../host-channel-v1.md#parent-granted-lookup-membership): the parent
-binds a fresh permit to each native admitted lookup and the SDK echoes it on fetch.
+binds a fresh permit to each native admitted call and the SDK echoes it on fetch.
 Active grant B selects B's native account/policy, four-attempt budget and absolute
 5 s or 15 s deadline; it does not prove which internal callback originated work or
 isolate memory/data across calls in the same process. Retired grants do not revive
 when another lookup is active. A well-formed token or SDK scope alone authorizes
 nothing. Missing, retired, foreign or exhausted grants cannot dispatch, and no
 unbound/current-call fallback exists. Canonical tool entries/digests are unchanged;
-runtime consumers require actual host-contract conformance. Probe/setup/re-probe
-admission and finite native resource bounds remain separate consumer prerequisites.
+runtime consumers require actual host-contract conformance. Finite native resource
+bounds remain a separate consumer prerequisite.
 
 A tool plugin's egress rules follow the `tool-*` profile. Each rule is:
 
@@ -153,6 +153,25 @@ The hub enforces the rest on every request:
 - It matches a rule exactly, follows no redirects and stays within the rule's caps.
 - Request headers other than `Accept`, `If-None-Match` and `If-Modified-Since` are stripped. The plugin gets back only `Content-Type`, `ETag`, `Last-Modified` and `Content-Length`.
 - A tool plugin's host channel is `host/fetch` (GET or HEAD, no `saveAs`), `host/log` and a memory-only `host/kv.*`, nothing else.
+
+### Setup check
+
+`tool_probe` tells the owner, while they set an instance up, whether it works. It may have to read the address they entered, so its call gets a permit too.
+
+What differs from a kind's lookup:
+
+- **Who starts it.** Only the hub, when the owner runs the check on the instance's setup screen. No preset, draft, message, model or plugin starts one; it takes no arguments and belongs to no account or draft. The hub's own probe of an address, before it saves one and after `AUTH_REVOKED`, isn't a `tool_probe` call.
+- **What the hub checks first.** That the instance is ready, the plugin isn't quarantined and its tool list is canonical, as before every lookup job, but no account, consent or routing. A [consent](#context-presets) is for an account and a draft's AI destination, and the routing rules are for an argument's data class; a probe has none of these.
+- **Deadline.** 15 s from the moment its call reaches a ready instance, whatever the timeouts of the plugin's kinds.
+- **Result.** A status and sizes, as [Tools](#tools) says, never what the plugin read. When the check fails, the owner gets the error's code; its `detail` is the plugin's own text, so the hub neither shows nor logs it.
+
+What doesn't:
+
+- **Budget.** At most 4 requests.
+- **Permit.** A fresh one for each call. It ends with the call's first answer, which is the only one that counts, or with an error, cancellation or the deadline. A probe and a lookup that run at the same time in one plugin each have their own permit and their own 4 requests.
+- **Requests.** Everything else in this section holds. The hub never takes a request without a permit for a probe's: it denies and audits it, even while a probe runs.
+
+`tool_describe` gets no permit, so a request made during it is denied.
 
 ### url-secret
 
