@@ -33,7 +33,7 @@ import {
 } from "./tool-provenance.ts";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
-const GRAPH = "680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86";
+const GRAPH = "61cb9e64b491ecea358aa4d5794bdf558994d08e565f7605a392f19584a4c5a0";
 const LOCK = "d7b2eb941236880fcdf472edf5e011cc875dfd98829abd50d034c32035a31356";
 const POLICY = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
 const MEMBERS = [
