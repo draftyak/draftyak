@@ -84,7 +84,8 @@ Stream responses check ordering, total bytes, cancellation and completion.
 Fetches share one stream subscription per host channel, with at most 16 total
 pending or established streams. Chunks for an established stream reach only its
 owner. Before replies identify their streams, a shared mailbox stores at most
-16 stream IDs with 16 chunks and 1 MiB encoded data per ID. A mailbox overflow
+16 stream IDs with 1 MiB per ID: the encoded data and 512 bytes for each chunk.
+The number of chunks has no limit of its own. A mailbox overflow
 refuses that ID; exhaustion by unknown IDs refuses unresolved fetches while
 established streams continue. Completion, cancellation and closure release the
 leases and their buffers. Each listener's fetches have a subscription, a mailbox and
