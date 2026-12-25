@@ -136,12 +136,13 @@ const json =
 			.writeHead(status, { "content-type": "application/json", ...headers })
 			.end(JSON.stringify(value));
 	};
-const completion = (content: string, finish_reason = "stop", model = MODEL): Answer =>
-	json({
-		model,
-		choices: [{ finish_reason, message: { role: "assistant", content } }],
-		usage: { prompt_tokens: 7, completion_tokens: 3 },
-	});
+const chat = (content: string, finish_reason = "stop", model = MODEL) => ({
+	model,
+	choices: [{ finish_reason, message: { role: "assistant", content } }],
+	usage: { prompt_tokens: 7, completion_tokens: 3 },
+});
+const completion = (content: string, finish_reason?: string, model?: string): Answer =>
+	json(chat(content, finish_reason, model));
 const good = (output: Partial<DraftOutputV1> = {}): Answer =>
 	completion(JSON.stringify({ ...REPLY, ...output }));
 const silent: Answer = () => {};
@@ -389,8 +390,8 @@ describe("a model server on this computer", () => {
 		expect(f.run(run.runId)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
 	});
 
-	it("is cut off by the host channel after 30 s, although its plugin shows signs of work", async () => {
-		const server = await modelServer([silent, good()]);
+	it("is cut off after ten minutes, although its plugin shows signs of work", async () => {
+		const server = await modelServer([silent]);
 		// In this child a sign of work comes every 5 ms, not every 5 s.
 		const hurry = "globalThis.setInterval=((set)=>(run,ms)=>set(run,ms/1000))(setInterval)";
 		const { child, drafting } = open(`${server.origin}/v1/chat/completions`, {
@@ -399,17 +400,41 @@ describe("a model server on this computer", () => {
 		stopTime();
 		const run = ask(drafting);
 		await until(() => server.received.length === 1);
-		await pass(29, async () => {
+		await pass(599, async () => {
 			const before = printed(child);
 			await until(() => printed(child) > before);
 		});
 		expect(f.run(run.runId).state).toBe("RUNNING");
 		await pass(2);
+		vi.useRealTimers();
 		await failed(run, "TIMED_OUT");
 		await server.received[0]?.over;
-		vi.useRealTimers();
-		// The plugin itself is fine.
-		await ask(drafting).result;
+	});
+
+	it("goes on for minutes while only parts of the answer come", async () => {
+		const asked = Promise.withResolvers<ServerResponse>();
+		const server = await modelServer([(response) => asked.resolve(response)]);
+		// This child shows no sign of work of its own.
+		const still = "globalThis.setInterval=()=>({unref(){}})";
+		const { child, drafting } = open(`${server.origin}/v1/chat/completions`, {
+			args: [...FLAGS, "--import", `data:text/javascript,${encodeURIComponent(still)}`, ENTRY],
+		});
+		stopTime();
+		const run = ask(drafting);
+		const response = await asked.promise;
+		response.writeHead(200, { "content-type": "application/json" });
+		const answer = JSON.stringify(chat(JSON.stringify(REPLY)));
+		const size = Math.ceil(answer.length / 6);
+		const read = (): number => (child.stdin as Socket).bytesWritten;
+		for (let from = 0; from < answer.length; from += size) {
+			const before = read();
+			response.write(answer.slice(from, from + size));
+			await until(() => read() > before);
+			await pass(25);
+		}
+		response.end();
+		await run.result;
+		expect(f.run(run.runId)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
 	});
 
 	it("answers in vain once the owner has edited the draft", async () => {

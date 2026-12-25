@@ -2,8 +2,9 @@ import { Buffer } from "node:buffer";
 import { ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { DraftOutcome, DraftRequest } from "@draftyak/protocol/ai-provider-v1";
 import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_FRAME_BYTES,
-	HOST_REQUEST_TIMEOUT_MS,
 	HostFetchParams,
 } from "@draftyak/protocol/host-channel";
 import { PluginManifestV1 } from "@draftyak/protocol/manifest";
@@ -22,7 +23,7 @@ import {
 	type ProviderHttpBroker,
 	type ProviderHttpStream,
 } from "../plugins/broker/provider-http.ts";
-import { watchPluginCall } from "../plugins/supervisor/call-watchdog.ts";
+import { type PluginCallWatch, watchPluginCall } from "../plugins/supervisor/call-watchdog.ts";
 import { createPluginOutputPump } from "../plugins/supervisor/output-pump.ts";
 import {
 	encodePluginBootstrapFrame,
@@ -66,6 +67,9 @@ interface Call {
 	readonly resolve: (value: unknown) => void;
 	readonly reject: (error: DraftProviderError) => void;
 	readonly streams: Set<ProviderHttpStream>;
+	watch: PluginCallWatch<unknown> | undefined;
+	/** The monotonic time of the last sign of work, once the child has the call. */
+	progressAt: number;
 	fetched: boolean;
 	responseDelivered: boolean;
 	disclosed: boolean;
@@ -73,6 +77,8 @@ interface Call {
 	/** The hub ended the call, or the child broke it off. */
 	stopped: boolean;
 }
+/** The child's own timers can end a call this much before the hub's do. */
+const TIMER_SKEW_MS = 1_000;
 const sqlFor = WorkDatabase.prototype.sql;
 const killChild = ChildProcess.prototype.kill;
 const describeCredential = CredentialVault.prototype.describeInTransaction;
@@ -229,6 +235,14 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 		call.stopped = true;
 		call.controller.abort();
 	}
+	/** The call's report counts for its streams too, a delivered chunk only for the stream it is from. */
+	#progress(call: Call, reported: boolean): void {
+		if (call.controller.signal.aborted) return;
+		call.progressAt = performance.now();
+		call.host.onProgress();
+		call.watch?.progress();
+		if (reported) for (const stream of call.streams) stream.progress?.();
+	}
 	#fail(): void {
 		this.#failed = true;
 		if (this.#call) {
@@ -344,6 +358,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 							Promise.resolve().then(async () => {
 								await this.#current(call);
 								await this.#hostFrame(notification, call);
+								this.#progress(call, false);
 							}),
 						),
 					assertNativeCurrent,
@@ -388,7 +403,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 		const call = this.#call;
 		if (message.method === "notifications/progress") {
 			const params = message.params as { progressToken?: unknown } | null | undefined;
-			if (call && params?.progressToken === call.id) call.host.onProgress();
+			if (call && params?.progressToken === call.id) this.#progress(call, true);
 			return;
 		}
 		if (
@@ -426,6 +441,8 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			resolve,
 			reject,
 			streams: new Set(),
+			watch: undefined,
+			progressAt: Number.POSITIVE_INFINITY,
 			fetched: false,
 			responseDelivered: false,
 			disclosed: false,
@@ -435,7 +452,6 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 		this.#call = call;
 		this.#keyGeneration = undefined;
 		let askedAt = Number.POSITIVE_INFINITY;
-		let watch: ReturnType<typeof watchPluginCall<unknown>> | undefined;
 		void terminal.catch(() => {});
 		const onAbort = () => {
 			for (const stream of call.streams) stream.cancel();
@@ -480,10 +496,11 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			}
 			// Bootstrap/pipe IO is an await: revalidate before disclosing the actual prompt frame.
 			await this.#current(call);
-			// Without progress the hub ends the call sooner, through the signal it lent.
-			watch = watchPluginCall(controller, terminal, "draft", () => closeProcess.call(this));
+			const watch = watchPluginCall(controller, terminal, "draft", () => closeProcess.call(this));
+			call.watch = watch;
 			call.disclosed = true;
 			askedAt = performance.now();
+			call.progressAt = askedAt;
 			await this.#write(
 				Buffer.from(
 					`${JSON.stringify({
@@ -520,9 +537,12 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			return outcome;
 		} catch (error) {
 			const failure = error instanceof DraftProviderError ? error : new DraftProviderError();
-			// The host channel ends a request after 30 s, whatever the progress. The plugin reports that
-			// like any other failure.
-			const late = !call.stopped && performance.now() - askedAt >= HOST_REQUEST_TIMEOUT_MS;
+			// The plugin reports the end of its time like any other failure.
+			const now = performance.now() + TIMER_SKEW_MS;
+			const late =
+				!call.stopped &&
+				(now - askedAt >= HOST_DRAFT_TOTAL_TIMEOUT_MS ||
+					now - call.progressAt >= HOST_DRAFT_IDLE_TIMEOUT_MS);
 			for (const stream of call.streams) stream.cancel();
 			// The plugin can take another request after it reported an error, but not after a cut call.
 			if (!call.answered) {
@@ -537,7 +557,7 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			controller.signal.removeEventListener("abort", onAbort);
 			// An early SDK/RPC answer never releases retained underlying HTTP work.
 			await Promise.allSettled([...call.streams].map((stream) => stream.completion));
-			await watch?.close();
+			await call.watch?.close();
 			if (this.#call === call) this.#call = undefined;
 		}
 	}
