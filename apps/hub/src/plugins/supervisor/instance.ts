@@ -11,6 +11,7 @@ import {
 	type SupervisedRun,
 } from "./channel.ts";
 import type { InstanceSettings } from "./configuration.ts";
+import { DraftProgress } from "./draft-progress.ts";
 import { pluginEnvironment } from "./environment.ts";
 import { PluginSupervisorError, type SupervisorErrorCode } from "./errors.ts";
 import { deepFreeze, type GenerationSnapshot, inertRecord, type PluginKind } from "./generation.ts";
@@ -18,6 +19,7 @@ import { ensureDataDir, launchArgv, verifiedAgain } from "./launch.ts";
 import type { Watchdog } from "./memory.ts";
 import {
 	CANCEL_GRACE_MS,
+	callIdleMs,
 	callLimitMs,
 	END_BOUND_MS,
 	IDLE_MS,
@@ -35,7 +37,7 @@ import {
 } from "./policy.ts";
 import { type LaunchPlan, PluginProcess, type ProcessEnd } from "./process.ts";
 import type { CheckedRuntime } from "./runtime.ts";
-import { schedule, type Timer, within } from "./timers.ts";
+import { type IdleTimer, schedule, scheduleIdle, type Timer, within } from "./timers.ts";
 
 const MINT = Symbol("supervised-process");
 
@@ -72,7 +74,10 @@ export interface ActivationCore {
 
 export interface CallToolOptions {
 	readonly signal?: AbortSignal;
-	/** 1 up to the tool's limit (120 000 for channel_sync, else 30 000); the limit by default. */
+	/**
+	 * 1 up to the tool's limit (600 000 for ai_draft_generate, 120 000 for channel_sync, else
+	 * 30 000); the limit by default. A draft also ends after 30 000 without progress.
+	 */
 	readonly timeoutMs?: number;
 	/** Opaque native invocation that host requests made during this call are attributed to. */
 	readonly invocation?: unknown;
@@ -134,6 +139,9 @@ interface CallEntry {
 	settled: boolean;
 	sent: string | undefined;
 	deadline: Timer | undefined;
+	readonly draft: DraftProgress | undefined;
+	/** The draft's 30 s without progress, from the moment it is sent. */
+	idle: IdleTimer | undefined;
 	grace: Timer | undefined;
 	detach: (() => void) | undefined;
 }
@@ -359,6 +367,9 @@ export class Instance {
 			settled: false,
 			sent: undefined,
 			deadline: undefined,
+			draft:
+				callIdleMs(name) === undefined ? undefined : new DraftProgress(() => entry.idle?.restart()),
+			idle: undefined,
 			grace: undefined,
 			detach: undefined,
 		};
@@ -422,6 +433,7 @@ export class Instance {
 		if (entry.settled) return;
 		entry.settled = true;
 		entry.deadline?.cancel();
+		entry.idle?.cancel();
 		entry.detach?.();
 		entry.controller.abort();
 		if (entry.sent !== undefined) this.#endpoint?.forget(entry.sent);
@@ -456,11 +468,18 @@ export class Instance {
 			// In flight before the write, so host requests it causes are attributed to it.
 			this.#inFlight = entry;
 			let request: ReturnType<Endpoint["request"]>;
+			const { draft, onProgress } = entry;
 			try {
 				request = endpoint.request(
 					"tools/call",
 					{ name: entry.name, arguments: entry.args },
-					entry.onProgress,
+					// A draft always gets a progress token, as its reports decide how long it may run.
+					draft === undefined
+						? onProgress
+						: (update) => {
+								draft.reported();
+								return onProgress?.(update);
+							},
 				);
 			} catch (error) {
 				this.#inFlight = undefined;
@@ -471,6 +490,11 @@ export class Instance {
 				continue;
 			}
 			entry.sent = request.id;
+			const idleMs = callIdleMs(entry.name);
+			if (idleMs !== undefined && !entry.settled)
+				entry.idle = scheduleIdle(this.#clock, idleMs, this.#lifetime.signal, () =>
+					this.#expire(entry, "CALL_TIMEOUT"),
+				);
 			void request.outcome.then((outcome) => this.#answered(entry, outcome));
 			return;
 		}
@@ -743,7 +767,7 @@ export class Instance {
 			!call.settled &&
 			(call.sent === undefined || this.#endpoint?.outstanding(call.sent) === true)
 		)
-			return { invocation: call.invocation, signal: call.controller.signal };
+			return { invocation: call.invocation, signal: call.controller.signal, draft: call.draft };
 		const lease = this.#scoped;
 		if (lease !== undefined && !lease.ended && lease.run === run)
 			return { invocation: lease.scope, signal: lease.controller.signal };
