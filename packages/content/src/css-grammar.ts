@@ -1,4 +1,4 @@
-import { fork, type Lexer, type LexerMatchResult } from "css-tree";
+import { fork, type Lexer, type LexerMatchResult, type SyntaxConfig } from "css-tree";
 import { ContentError } from "./limits.ts";
 
 const LAYER =
@@ -6,7 +6,7 @@ const LAYER =
 // The pinned grammar for values whose colours are resolved, with the image and
 // display forms that both engines take and without those that both drop. Only one
 // engine takes a form whose type starts with "one-engine".
-export const lexer: Lexer = fork({
+const GRAMMAR = {
 	types: {
 		color: "<hex-color> | <system-color> | inactivecaptiontext | currentcolor",
 		"color-interpolation-method":
@@ -38,7 +38,12 @@ export const lexer: Lexer = fork({
 		"-webkit-background-clip": "[ <visual-box> | text | <one-engine-box> ]#",
 		"-webkit-background-size": "<bg-size>#",
 	},
-}).lexer;
+} satisfies SyntaxConfig;
+
+// The hub's own file has no css-tree data beside it. A pure call lets the bundler leave the
+// grammar out there; only the parser's worker uses it. The calls of `remembered` are marked
+// for the same reason.
+export const lexer: Lexer = /* @__PURE__ */ (() => fork(GRAMMAR).lexer)();
 
 export type Match = { syntax: { name: string } | null; match?: Match[]; token?: string };
 

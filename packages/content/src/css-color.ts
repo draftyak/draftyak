@@ -78,7 +78,8 @@ export function remembered<Result>(compute: (text: string) => Result): (text: st
 }
 
 // A value's components without whitespace and comments, each block with its own.
-export const componentParts: (value: string) => readonly Part[] = remembered((value) => {
+type Components = (value: string) => readonly Part[];
+export const componentParts: Components = /* @__PURE__ */ remembered((value) => {
 	const result: Part[] = [];
 	const open: Part[] = [];
 	tokenize(value, (type, start, end) => {
