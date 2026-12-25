@@ -577,8 +577,8 @@ function validateStore(owner: RestoreOwner, header: BackupArtifactHeader): void 
 				if (applied.some((row, index) => row.name !== plan[index]?.name)) refuse("backup");
 				if (!present || applied.length < plan.length) earlier = true;
 			}
-			// What no backup holds isn't an earlier version's either.
-			if (ledgers.size > 0) refuse("backup");
+			// Known here, but in no backup of this version: a later version made this one.
+			if (ledgers.size > 0) refuse("later");
 			if (earlier) refuse("earlier");
 			verifyAudit.call(chain, db);
 			const recovery = db.get<{ binding: unknown }>(
