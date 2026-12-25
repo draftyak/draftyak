@@ -24,12 +24,8 @@ use crate::{
     hub_child::wire::HubEndpoint,
     master_key::LaunchSecret,
     transport_adapter::{HubClient, HubError},
-    trust::{HubStanding, HubTrust, TrustError},
+    trust::{HubStanding, HubTrust, NEEDS_NEXT_LAUNCH, TrustError},
 };
-
-/// The hub accepted a claim of this launch, but the pairing broke off before the hub knew this
-/// device. Only the next start of the app has another secret to claim with.
-pub const NEEDS_NEXT_LAUNCH: &str = "HUB_PAIRING_NEEDS_RESTART";
 
 /// How the hub's other devices see this one.
 const DEVICE_NAME: &str = if cfg!(windows) {

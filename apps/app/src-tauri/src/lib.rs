@@ -12,7 +12,7 @@ pub mod device_store;
 pub mod events_adapter;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod external;
-#[cfg(any(feature = "desktop", test))]
+#[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod forget;
 #[cfg(any(feature = "desktop", test))]
 pub mod forget_window;

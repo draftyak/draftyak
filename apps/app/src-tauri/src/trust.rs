@@ -25,6 +25,10 @@ use crate::{
     forget::{ForgetSubject, Mark},
 };
 
+/// The hub accepted a claim of this launch, but the pairing broke off before the hub knew this
+/// device. Only the next start of the app has another secret to claim with.
+pub const NEEDS_NEXT_LAUNCH: &str = "HUB_PAIRING_NEEDS_RESTART";
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TrustError {
     NotPaired,
