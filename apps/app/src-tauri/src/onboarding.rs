@@ -12,6 +12,8 @@ mod key_store;
 #[cfg(feature = "desktop")]
 pub mod native;
 #[cfg(any(feature = "desktop", test))]
+mod new_hub;
+#[cfg(any(feature = "desktop", test))]
 pub mod recovery;
 #[cfg(any(feature = "desktop", test))]
 pub mod setup;

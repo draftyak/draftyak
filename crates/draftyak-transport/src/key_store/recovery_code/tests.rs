@@ -201,3 +201,9 @@ fn a_build_without_a_native_store_refuses_without_a_fallback() {
     let refused = NativeRecoveryCodeStore::open_profile(&scope);
     assert_eq!(failure(refused), StoreError::Unavailable);
 }
+
+#[test]
+fn a_random_code_is_a_new_one_each_time() {
+    let codes = [(); 2].map(|()| RecoveryCode::random().unwrap());
+    assert_ne!(codes[0].bytes(), codes[1].bytes());
+}

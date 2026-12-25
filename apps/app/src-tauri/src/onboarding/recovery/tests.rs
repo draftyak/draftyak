@@ -2,7 +2,7 @@ use std::fs;
 
 use serde_json::json;
 
-use super::{RecoveryKeeper, RecoveryPanel, question, unconfirmed};
+use super::{Binding, RecoveryKeeper, RecoveryPanel, after_pin, question, unconfirmed};
 use crate::{
     approval::panel::Panel,
     onboarding::fixture::{CODES, Scene, again, closed, followed, press, shown, vector_code},
@@ -64,29 +64,105 @@ fn a_store_that_fails_stops_a_first_start_and_damage_stops_no_later_one() {
 }
 
 #[test]
-fn a_hub_is_ready_for_an_owner_only_with_its_own_recovery_file() {
+fn a_hub_without_its_recovery_file_starts_once_more_before_it_gets_an_owner() {
     let scene = Scene::new();
     let file = scene.folder.join("mk.recovery");
-    assert_eq!(scene.keeper().ready_for_owner(), Ok(true));
-    // A hub from a backup has its file, and its code isn't kept here.
-    scene.codes.remove_record(CODES).unwrap();
-    assert_eq!(scene.keeper().ready_for_owner(), Ok(true));
-    assert_eq!(scene.kept(), None);
+    assert_eq!(scene.keeper().binding(), Ok(Binding::Bound));
     for length in [0, 93, 95] {
         scene.hub_file(length);
-        assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+        assert_eq!(scene.keeper().binding(), Ok(Binding::StartAgain));
     }
     fs::remove_file(&file).unwrap();
-    assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+    scene.codes.remove_record(CODES).unwrap();
+    let keeper = scene.keeper();
+    assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
     let kept = scene.kept().expect("a code waits for the next start");
-    assert_eq!((kept[0], kept.len()), (1, 21));
+    let sent = keeper.code_for_start(true).unwrap().unwrap();
+    assert_eq!(kept, [&[1], sent.as_slice()].concat());
     fs::create_dir(&file).unwrap();
-    assert_eq!(scene.keeper().ready_for_owner(), Ok(false));
+    assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
     assert_eq!(scene.kept(), Some(kept));
 
     let codes = scene.codes.clone();
     let lost = RecoveryKeeper::new(move || codes.open_recovery_code(CODES), || None);
-    assert_eq!(lost.ready_for_owner(), Err("DESKTOP_PROFILE_UNAVAILABLE"));
+    assert_eq!(lost.binding(), Err("DESKTOP_PROFILE_UNAVAILABLE"));
+}
+
+#[test]
+fn a_hub_whose_code_is_gone_shows_at_its_next_start_whether_it_has_an_owner() {
+    let scene = Scene::new();
+    for damaged in [false, true] {
+        scene.codes.remove_record(CODES).unwrap();
+        if damaged {
+            scene.keep(9, &[1; 20]);
+        }
+        let (kept, keeper) = (scene.kept(), scene.keeper());
+        assert!(keeper.code_for_start(true).unwrap().is_none());
+        assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
+        // The supervisor tries a start that fails several times, and each has to ask.
+        let asked = [(); 3].map(|()| keeper.code_for_start(true).unwrap().unwrap());
+        assert!(asked[0] != asked[1] && asked[1] != asked[2]);
+        assert_eq!(scene.kept(), kept);
+        assert_eq!(keeper.binding(), Ok(Binding::Owned));
+
+        // The hub lost its file meanwhile, so it could take a code, and gets none that is unknown.
+        fs::remove_file(scene.folder.join("mk.recovery")).unwrap();
+        assert!(keeper.code_for_start(true).unwrap().is_none());
+        scene.hub_file(94);
+    }
+}
+
+#[test]
+fn a_new_hub_starts_beside_the_files_of_the_old_one() {
+    let scene = Scene::new();
+    let hub = [
+        ".backup-image-1",
+        "DraftYak.db",
+        "draftyak.db-wal",
+        "ext-gmail.db",
+        "ext-gmail.db-shm",
+    ];
+    let others = ["draftyak.db.txt", "ext-notes.txt", "hub-mode.json"];
+    for name in hub.iter().chain(&others) {
+        fs::write(scene.folder.join(name), name).unwrap();
+    }
+    fs::create_dir(scene.folder.join("plugins")).unwrap();
+    fs::write(scene.folder.join("plugins/one"), "").unwrap();
+    fs::create_dir(scene.folder.join("replaced-hub-1")).unwrap();
+    let keeper = scene.keeper();
+    keeper.begin_anew();
+    let code = keeper.code_for_start(true).unwrap().unwrap();
+    assert_ne!(*code, vector_code().0);
+    let place = scene.folder.join("replaced-hub-2");
+    for name in hub.iter().chain(&["mk.recovery", "plugins/one"]) {
+        assert!(!scene.folder.join(name).exists(), "{name}");
+        assert!(place.join(name).exists(), "{name}");
+    }
+    assert!(others.iter().all(|name| scene.folder.join(name).exists()));
+
+    // That was for one start only.
+    scene.hub_file(94);
+    assert_eq!(keeper.code_for_start(true).unwrap(), Some(code));
+    assert!(scene.folder.join("mk.recovery").exists());
+}
+
+#[test]
+fn a_hub_that_can_not_be_moved_does_not_start() {
+    let scene = Scene::new();
+    let (codes, kept) = (scene.codes.clone(), scene.kept());
+    let keeper = RecoveryKeeper::new(move || codes.open_recovery_code(CODES), || None);
+    keeper.begin_anew();
+    let refused = keeper.code_for_start(true).map(|_| ());
+    assert_eq!(refused, Err("DESKTOP_PROFILE_UNAVAILABLE"));
+    let (codes, missing) = (scene.codes.clone(), scene.folder.join("missing"));
+    let keeper = RecoveryKeeper::new(
+        move || codes.open_recovery_code(CODES),
+        move || Some(missing.clone()),
+    );
+    keeper.begin_anew();
+    let refused = keeper.code_for_start(true).map(|_| ());
+    assert_eq!(refused, Err("HUB_FOLDER_NOT_CLEARED"));
+    assert_eq!(scene.kept(), kept);
 }
 
 #[tokio::test]
@@ -165,6 +241,11 @@ async fn a_code_that_the_hub_never_took_is_not_shown() {
     assert!(scene.kept().is_some());
     scene.hub_file(94);
     panel(&scene).await;
+
+    // It vanished while the hub took the PIN.
+    scene.codes.remove_record(CODES).unwrap();
+    let end = shown(&*after_pin(&scene.keeper(), Vec::new()).await).to_string();
+    assert!(end.contains("no longer holds the recovery code"));
 }
 
 #[tokio::test]

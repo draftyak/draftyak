@@ -223,6 +223,24 @@ async fn a_missing_password_store_brings_help_instead_of_a_pin() {
 }
 
 #[tokio::test]
+async fn a_hub_that_refused_its_code_can_be_replaced() {
+    let scene = Scene::new();
+    let (client, _hub) = scene.client(json!([])).await;
+    let app = App::new(&scene, Some(client), HubStage::CodeRefused);
+    for _ in 0..2 {
+        app.steps.changed().await.unwrap();
+    }
+    let mut panel = app.panels.lock().unwrap().pop().unwrap();
+    assert_eq!(app.opened(), Vec::<Value>::new());
+    assert_eq!(shown(&*panel)["title"], "Your hub needs a fresh start");
+    panel.press(press("new", &[], &[])).await;
+    assert_eq!(app.calls(), ["restart"]);
+    // It was refused again.
+    app.steps.changed().await.unwrap();
+    assert_eq!(app.opened(), ["Your hub needs a fresh start"]);
+}
+
+#[tokio::test]
 async fn a_choice_is_kept_for_the_next_launch_and_starts_its_hub() {
     let scene = Scene::new();
     let app = App::new(&scene, None, HubStage::Elsewhere);
