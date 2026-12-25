@@ -14,6 +14,7 @@ import {
 } from "../../src/channels/gmail/readback-http.ts";
 import { CredentialRefreshError } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { HUB_DRAIN_MS } from "../../src/lifecycle/state.ts";
 import { MAX_GMAIL_RECEIPT_METADATA_BYTES } from "../../src/outbox/gmail-receipt.ts";
 import { isGmailSentMail } from "../../src/outbox/gmail-send-data.ts";
 import { sampleOfRead } from "../../src/outbox/scheduler-rules.ts";
@@ -222,6 +223,18 @@ describe("Gmail reads", () => {
 		}
 	});
 
+	it("searches the bin and spam too", async () => {
+		gmail.fake.addMessage({
+			id: "binned",
+			labelIds: ["SENT", "TRASH"],
+			raw: Buffer.from("Message-ID: <binned@mail.example>\r\n\r\nDYTEST"),
+		});
+		for (const query of ["rfc822msgid:binned@mail.example", "in:sent after:1 before:9999999999"])
+			expect(await read({ kind: "search", query })).toMatchObject({
+				json: { messages: [{ id: "binned" }] },
+			});
+	});
+
 	it("reads with the account's own sign-in and binds Gmail's Date to the read", async () => {
 		const readId = newId(),
 			{ wall, mono } = gmail.hub.clock,
@@ -243,6 +256,9 @@ describe("Gmail reads", () => {
 		["a missing permission", 403, "{}", {}, "auth"],
 		["a missing message", 404, "{}", {}, "not_found"],
 		["a refused request", 400, "{}", {}, "rejected"],
+		["a timeout", 408, "{}", {}, "unavailable"],
+		["a conflict", 409, "{}", {}, "unavailable"],
+		["a cancelled request", 499, "{}", {}, "unavailable"],
 		["a server error", 503, "{}", {}, "unavailable"],
 		["a redirect", 302, "", { location: "https://elsewhere.example/" }, "unavailable"],
 		["a compressed answer", 200, "{}", { "content-encoding": "gzip" }, "unavailable"],
@@ -356,6 +372,57 @@ describe("Gmail reads", () => {
 		expect(refreshed).toBe(0);
 		expect((await read(profile, { refreshAheadMs: 300_000 })).ok).toBe(true);
 		expect(refreshed).toBe(1);
+	});
+
+	it("never cuts a renewal that has begun, and waits for it when it is drained", async () => {
+		const other = await gmail.approve(),
+			begun = Promise.withResolvers<AbortSignal>(),
+			google = Promise.withResolvers<void>();
+		renewToken(gmail.hub.port, other, 60_000);
+		gmail.google.refresh = async (value, { signal }) => {
+			begun.resolve(signal);
+			await google.promise;
+			return { ...value, expiresAt: Date.now() + 3_600_000 } as typeof value;
+		};
+		const result = read(profile, { refreshAheadMs: 300_000 }, undefined, other.binding.accountId),
+			exchange = await begun.promise;
+		let drained = false;
+		const draining = reader.drain().then(() => {
+			drained = true;
+		});
+		// The read itself ends at once.
+		expect(await result).toEqual({ ok: false, failure: "unavailable" });
+		await gmail.pass(2_000);
+		expect(drained).toBe(false);
+		expect(exchange.aborted).toBe(false);
+		expect(gmail.signIn(other)).toBe("refreshing");
+		google.resolve();
+		await draining;
+		expect(gmail.signIn(other)).toBe("active");
+		// Nobody waits for the answer any more, so nothing is asked with the new token.
+		expect(gmail.wire).toEqual([]);
+	});
+
+	it("waits for a renewal that never ends only as long as the hub may take to stop", async () => {
+		const other = await gmail.approve(),
+			begun = Promise.withResolvers<void>(),
+			never = Promise.withResolvers<never>();
+		renewToken(gmail.hub.port, other, 60_000);
+		gmail.google.refresh = () => {
+			begun.resolve();
+			return never.promise;
+		};
+		void read(profile, { refreshAheadMs: 300_000 }, undefined, other.binding.accountId);
+		await begun.promise;
+		let drained = false;
+		const draining = reader.drain().then(() => {
+			drained = true;
+		});
+		await gmail.pass(HUB_DRAIN_MS - 1_000);
+		expect(drained).toBe(false);
+		await gmail.pass(1_000);
+		await draining;
+		never.reject(new CredentialRefreshError("temporary"));
 	});
 
 	it.each([

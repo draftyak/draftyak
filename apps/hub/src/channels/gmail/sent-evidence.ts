@@ -9,7 +9,12 @@ import type { NativeOutboxProposals } from "../../outbox/propose.ts";
 import { settleNativeOutboxAttempt } from "../../outbox/settle.ts";
 import type { SendTicketStorage, StoredAttempt } from "../../outbox/ticket-storage.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../../store/store.ts";
-import { GmailSendError, type GmailSendEvidence, gmailSendEvidence } from "./send-evidence.ts";
+import {
+	GmailSendError,
+	type GmailSendEvidence,
+	gmailSendEvidence,
+	isSameGmailMail,
+} from "./send-evidence.ts";
 
 /** Why a look at the sent mail didn't prove a send. */
 export type GmailUnproven = "not_found" | "copies" | "partial" | "unreadable";
@@ -53,6 +58,12 @@ const COUNTED = `SELECT s.attempt_id AS attemptId,s.claimed_at AS claimedAt,s.na
  WHERE s.account_id=? AND s.claimed_at>?
  AND (o.state IN ('SENDING','UNKNOWN','SENT') OR s.ended IN ('copies','partial','unreadable'))
  ORDER BY s.claimed_at DESC LIMIT ${MAX_COUNTED_SENDS}`;
+/** Sends of about the same time that may have a copy in the mailbox which nobody has named. */
+const NEAR_MS = 240_000;
+const UNNAMED = `SELECT s.attempt_id AS id
+ FROM main.native_gmail_sends s JOIN main.outbox o ON o.id=s.outbox_id
+ WHERE s.account_id=? AND s.attempt_id<>? AND s.claimed_at BETWEEN ? AND ? AND s.named_id IS NULL
+ AND (o.state IN ('SENDING','UNKNOWN') OR s.ended IS NOT NULL)`;
 const unavailable = (): GmailSendError => new GmailSendError();
 
 /**
@@ -170,6 +181,19 @@ export class GmailSends {
 			);
 			return other !== undefined && this.#row(db, other.id).named_id === providerId;
 		});
+	}
+	/** Whether an equal copy could just as well be that of another send. */
+	hasTwin({ accountId, attemptId, evidence, endedBy }: UncertainGmailSend): boolean {
+		return this.#store.read((db) =>
+			db
+				.all<{ id: string }>(UNNAMED, [
+					accountId,
+					attemptId,
+					evidence.dateMs - NEAR_MS,
+					endedBy + NEAR_MS,
+				])
+				.some(({ id }) => isSameGmailMail(evidence, JSON.parse(this.#row(db, id).evidence))),
+		);
 	}
 	/**
 	 * Ends an uncertain send, its item and its draft in one write: as sent with the receipt that a

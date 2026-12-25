@@ -184,6 +184,37 @@ describe("the id in Gmail's answer", () => {
 	});
 });
 
+describe("a send whose equal copy could be that of another one", () => {
+	it("is one of the same account that says the same, while nobody has named its message", async () => {
+		const first = await uncertain(),
+			own = sameAccount(first),
+			twin = await uncertain(own),
+			other = await uncertain({ ...own, mail: { subject: "DYTEST other" } }),
+			elsewhere = await uncertain(),
+			hasTwin = (item: ApprovedItem): boolean => sends.hasTwin(found(item));
+		expect([first, twin, other, elsewhere].map(hasTwin)).toEqual([true, true, false, false]);
+		// One that ended without a proof can still have a copy.
+		sends.end(attemptId(twin), "copies");
+		expect(hasTwin(first)).toBe(true);
+		gmail.hub.clock.advance(3_600_000);
+		const later = await uncertain(own);
+		expect(hasTwin(later)).toBe(false);
+		const next = await uncertain(own);
+		expect(hasTwin(later)).toBe(true);
+		sends.name(attemptId(next), "sent_1");
+		expect(hasTwin(later)).toBe(false);
+	});
+
+	it.each(["FAILED", "EXPIRED"] as const)("isn't one that never arrived: %s", async (state) => {
+		const first = await uncertain(),
+			other = await gmail.approve("now", sameAccount(first));
+		await gmail.leave(other, "SENDING");
+		expect(sends.hasTwin(found(first))).toBe(true);
+		finish(other, state);
+		expect(sends.hasTwin(found(first))).toBe(false);
+	});
+});
+
 describe("the end of an uncertain send", () => {
 	it("is one write for the attempt, the item and the draft", async () => {
 		const item = await uncertain();

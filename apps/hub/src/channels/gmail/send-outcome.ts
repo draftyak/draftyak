@@ -5,6 +5,8 @@ import { parseGmailRetryAfter } from "@draftyak/protocol/retry-after";
 /** What an answer to a send proves. Only a read-back or a look at the sent mail proves the send. */
 export type GmailSendVerdict = "accepted" | "refused" | "limited" | "uncertain";
 
+/** The answers that prove that Gmail took nothing. */
+const REFUSALS: ReadonlySet<number> = new Set([400, 401, 403, 404, 413, 429]);
 const MAX_ANSWER_BYTES = 65_536;
 const MAX_ERROR_ROWS = 32;
 const RETRY_AFTER_TEXT =
@@ -70,7 +72,7 @@ export function gmailRetryAt(
 /** A refusal that comes from a limit isn't tried again either. The owner decides when. */
 export function classifyGmailSend(status: number, body: Uint8Array): GmailSendVerdict {
 	if (status >= 200 && status < 300) return "accepted";
-	// A timeout and a cancelled request don't prove that Gmail did nothing with it.
-	if (status < 400 || status > 499 || status === 408 || status === 499) return "uncertain";
+	// Any other answer, such as a conflict or a timeout, can follow a message that Gmail took.
+	if (!REFUSALS.has(status)) return "uncertain";
 	return isGmailRateLimit(status, gmailErrorDetails(body).reasons) ? "limited" : "refused";
 }

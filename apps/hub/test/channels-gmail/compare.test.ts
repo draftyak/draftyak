@@ -4,12 +4,13 @@ import type { ApprovedItem } from "../outbox/claim-fixture.ts";
 import type { GmailHub as Gmail, Intercept, WireRequest } from "./send-fixture.ts";
 
 requireLoopbackNetworkGuard();
-const { answer, FRIEND, GmailHub, isContent, isReadBack, isSearch, isSend, OWNER } = await import(
-	"./send-fixture.ts"
-);
+const { answer, FRIEND, GmailHub, isContent, isReadBack, isSearch, isSend, OWNER, refuse } =
+	await import("./send-fixture.ts");
 const { MINUTE, SECOND } = await import("../lifecycle/send-path-fixture.ts");
 const { attach } = await import("../outbox/claim-port-fixture.ts");
-const { GMAIL_INDEX_DELAY_MS } = await import("../../src/channels/gmail/reconcile.ts");
+const { GMAIL_INDEX_DELAY_MS, GMAIL_SECOND_LOOK_MS } = await import(
+	"../../src/channels/gmail/look-rules.ts"
+);
 
 let gmail: Gmail;
 beforeEach(async () => {
@@ -40,7 +41,7 @@ function add(mail: Mail = {}): string {
 		id,
 		...(mail.threadId && { threadId: mail.threadId }),
 		labelIds: mail.labelIds ?? ["SENT"],
-		internalDate: gmail.hub.clock.wall + (mail.laterMs ?? 0),
+		internalDate: gmail.now() + (mail.laterMs ?? 0),
 		raw: Buffer.from(
 			[
 				`From: ${OWNER}`,
@@ -58,6 +59,13 @@ function add(mail: Mail = {}): string {
 }
 const delivered = async (request: WireRequest): Promise<true> => {
 	if (!(await gmail.deliver(request)).ok) throw new Error("DYTEST mail not taken");
+	return true;
+};
+/** Gmail takes the message as it is, and the hub never hears its answer. */
+const keepAndLose: Intercept = async (request, _response, socket) => {
+	if (!isSend(request)) return false;
+	await delivered(request);
+	socket.destroy();
 	return true;
 };
 /** Gmail takes the message, gives it another Message-ID, and the hub never hears its answer. */
@@ -91,7 +99,12 @@ async function lose(
 	then();
 	ready = true;
 }
-const pastDelay = (): Promise<void> => gmail.pass(GMAIL_INDEX_DELAY_MS + 2 * MINUTE, 5 * SECOND);
+const pastDelay = (): Promise<void> =>
+	gmail.pass(GMAIL_INDEX_DELAY_MS + GMAIL_SECOND_LOOK_MS + 2 * MINUTE, 5 * SECOND);
+const expectOpen = (item: ApprovedItem): void => {
+	expect(gmail.hub.state(item)).toEqual({ state: "UNKNOWN", reason: null });
+	expect(gmail.draft(item).locked).toBe(true);
+};
 function expectProven(item: ApprovedItem, providerId: string): void {
 	expect(gmail.hub.state(item)).toEqual({ state: "SENT", reason: null });
 	expect(gmail.draft(item)).toEqual({ state: "sent", locked: false });
@@ -137,19 +150,10 @@ describe("a send whose end the hub didn't see", () => {
 
 	it("is found by its own Message-ID, whatever else the mailbox holds", async () => {
 		const item = await gmail.approve();
-		await lose(
-			item,
-			async (request, _response, socket) => {
-				if (!isSend(request)) return false;
-				await delivered(request);
-				socket.destroy();
-				return true;
-			},
-			() => {
-				add();
-				add();
-			},
-		);
+		await lose(item, keepAndLose, () => {
+			add();
+			add();
+		});
 		await gmail.pass(MINUTE);
 		expectProven(item, "sent_1");
 		expect(gmail.wire.some(isContent)).toBe(false);
@@ -200,14 +204,77 @@ describe("a send whose end the hub didn't see", () => {
 		add({ id: "gone" });
 		gmail.intercept = (request, response) =>
 			request.path.startsWith("/messages/gone") && answer(response, 404);
-		await lose(item, async (request, _response, socket) => {
-			if (!isSend(request)) return false;
-			await delivered(request);
-			socket.destroy();
-			return true;
-		});
+		await lose(item, keepAndLose);
 		await gmail.pass(MINUTE);
 		expectProven(item, "sent_1");
+	});
+});
+
+describe("a mail that went out", () => {
+	const cases: Readonly<Record<string, { before?: () => void; after?: () => void }>> = {
+		"Gmail's clock is three minutes ahead": {
+			before: () => {
+				gmail.aheadMs = 3 * MINUTE;
+			},
+		},
+		"Gmail's clock is three minutes behind": {
+			before: () => {
+				gmail.aheadMs = -3 * MINUTE;
+			},
+		},
+		"the computer's clock is set forward right after it": {
+			after: () => gmail.setClock(3 * MINUTE),
+		},
+		"the owner moves it to the bin": {
+			after: () => gmail.fake.setLabels("sent_1", ["SENT", "TRASH"]),
+		},
+	};
+	const rows = Object.entries(cases).flatMap(([name, change]) => [
+		["keeps", name, keepAndLose, change] as const,
+		["replaces", name, loseAnswer, change] as const,
+	]);
+
+	it.each(rows)(
+		"is found when Gmail %s its Message-ID and %s",
+		async (_id, _name, lost, { before, after }) => {
+			const item = await gmail.approve();
+			before?.();
+			gmail.intercept = async (...request) => {
+				const isLost = await lost(...request);
+				if (isLost) after?.();
+				return isLost;
+			};
+			await gmail.start();
+			await gmail.passDue(item);
+			await gmail.pass(5 * MINUTE, 5 * SECOND);
+			expectProven(item, "sent_1");
+			expect(gmail.sends()).toHaveLength(1);
+		},
+	);
+
+	it("is looked for when Gmail answers with a conflict", async () => {
+		const item = await gmail.approve();
+		gmail.intercept = async (request, response) =>
+			isSend(request) && (await delivered(request)) && refuse(response, 409, "conflict");
+		await gmail.start();
+		await gmail.pass(item.notBefore - gmail.hub.clock.wall + MINUTE);
+		expectProven(item, "sent_1");
+		expect(gmail.sends()).toHaveLength(1);
+	});
+
+	it("stays open when Gmail had named it and nobody can read it any more", async () => {
+		const item = await gmail.approve();
+		let isGone = false;
+		gmail.intercept = (request, response) =>
+			!isGone && isReadBack(request) && answer(response, 503);
+		await gmail.start();
+		await gmail.passDue(item);
+		expect(gmail.kept(item)).toMatchObject({ namedId: "sent_1", ended: null });
+		gmail.fake.deleteMessage("sent_1");
+		isGone = true;
+		await gmail.pass(30 * MINUTE, 15 * SECOND);
+		expect(gmail.wire.some(isSearch)).toBe(true);
+		expectOpen(item);
 	});
 });
 
@@ -340,16 +407,20 @@ describe("mail that proves nothing", () => {
 					payload: { mimeType: "text/plain", filename: "", body: { size: 70_000 } },
 				}),
 		],
-	])("includes a mailbox that could be read only in part: %s", async (_name, intercept) => {
+	])("includes a mailbox that can be read only in part: %s", async (_name, intercept) => {
 		const item = await gmail.approve();
+		let isPart = true;
 		await lose(item, loseRequest, () => {
 			add({ id: "copy" });
 			const before = gmail.intercept;
 			gmail.intercept = async (...request) =>
-				(await intercept(...request)) || (before?.(...request) ?? false);
+				(isPart && (await intercept(...request))) || (before?.(...request) ?? false);
 		});
 		await pastDelay();
-		expectUnproven(item, "partial");
+		expectOpen(item);
+		isPart = false;
+		await gmail.pass(9 * MINUTE, 15 * SECOND);
+		expectProven(item, "copy");
 		expect(gmail.sends()).toHaveLength(1);
 	});
 });
@@ -362,39 +433,46 @@ describe("two sends that say the same", () => {
 	};
 
 	it.each([
-		["keeps", undefined],
-		["replaces", "<other@mail.example>"],
-	])("aren't both proven by one message when Gmail %s its Message-ID", async (_name, messageId) => {
-		const items = await twins();
-		let taken = 0;
-		gmail.intercept = async (request, _response, socket) => {
-			if (!isSend(request)) return false;
-			if (++taken === 1) {
-				if (messageId) gmail.fake.queueSend({ kind: "accept", messageId });
-				await delivered(request);
-			}
-			socket.destroy();
-			return true;
-		};
-		await gmail.start();
-		await gmail.pass(30 * SECOND);
-		await pastDelay();
-		const states = items.map((item) => gmail.hub.state(item).state).sort();
-		expect(states).toEqual(["NEEDS_REAPPROVAL", "SENT"]);
-		expect(gmail.sends()).toHaveLength(2);
-	});
+		["keeps", undefined, ["not_found", "proven"]],
+		// It could be the message of either one.
+		["replaces", "<other@mail.example>", ["copies", "copies"]],
+	])(
+		"aren't both proven by one message when Gmail %s its Message-ID",
+		async (_name, messageId, ended) => {
+			const items = await twins();
+			let taken = 0;
+			gmail.intercept = async (request, _response, socket) => {
+				if (!isSend(request)) return false;
+				if (++taken === 1) {
+					if (messageId) gmail.fake.queueSend({ kind: "accept", messageId });
+					await delivered(request);
+				}
+				socket.destroy();
+				return true;
+			};
+			await gmail.start();
+			await gmail.pass(30 * SECOND);
+			await pastDelay();
+			expect(items.map((item) => gmail.kept(item)?.ended).sort()).toEqual(ended);
+			for (const item of items)
+				expect(gmail.hub.state(item).state).toBe(
+					gmail.kept(item)?.ended === "proven" ? "SENT" : "NEEDS_REAPPROVAL",
+				);
+			expect(gmail.sends()).toHaveLength(2);
+		},
+	);
 });
 
 describe("when the owner is asked again", () => {
-	it("is once Gmail's search has caught up, and not before", async () => {
+	it("is once two looks that count have found nothing, and not before", async () => {
 		const item = await gmail.approve();
 		gmail.intercept = loseRequest;
 		await gmail.start();
 		await gmail.passDue(item);
-		await gmail.pass(GMAIL_INDEX_DELAY_MS - 10 * SECOND);
+		await gmail.pass(GMAIL_INDEX_DELAY_MS + GMAIL_SECOND_LOOK_MS - 10 * SECOND, 5 * SECOND);
 		expect(gmail.hub.state(item)).toEqual({ state: "UNKNOWN", reason: null });
 		expect(gmail.draft(item).locked).toBe(true);
-		await gmail.pass(20 * SECOND);
+		await gmail.pass(30 * SECOND);
 		expectUnproven(item, "not_found");
 		await gmail.pass(10 * MINUTE, 5 * SECOND);
 		expect(gmail.sends()).toHaveLength(1);
@@ -411,7 +489,7 @@ describe("when the owner is asked again", () => {
 		expect(gmail.wire).toEqual([]);
 		expect(gmail.hub.state(item).state).toBe("UNKNOWN");
 		lease.release();
-		await gmail.pass(MINUTE);
+		await gmail.pass(GMAIL_SECOND_LOOK_MS + MINUTE, 5 * SECOND);
 		expectUnproven(item, "not_found");
 	});
 });

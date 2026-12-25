@@ -12,11 +12,15 @@ const { attach, renewToken } = await import("../outbox/claim-port-fixture.ts");
 const { GMAIL_UNITS, GMAIL_UNITS_PER_MINUTE, GmailUnitBudget } = await import(
 	"../../src/channels/gmail/quota.ts"
 );
-const { GMAIL_INDEX_DELAY_MS } = await import("../../src/channels/gmail/reconcile.ts");
+const { GMAIL_INDEX_DELAY_MS, GMAIL_SECOND_LOOK_MS } = await import(
+	"../../src/channels/gmail/look-rules.ts"
+);
 const { createGmailSender } = await import("../../src/channels/gmail/send.ts");
 const { GmailSends } = await import("../../src/channels/gmail/sent-evidence.ts");
 
 const HOUR = 60 * MINUTE;
+/** By then the hub knows that a send isn't in the mailbox. */
+const LOOKED = GMAIL_INDEX_DELAY_MS + GMAIL_SECOND_LOOK_MS + MINUTE;
 let gmail: Gmail;
 beforeEach(async () => {
 	gmail = await GmailHub.open();
@@ -164,7 +168,7 @@ describe("Gmail's answer", () => {
 		},
 	);
 
-	it.each([408, 499, 500, 503])(
+	it.each([408, 409, 422, 499, 500, 503])(
 		"leaves the end open when it proves nothing: %i",
 		async (status) => {
 			const item = await gmail.approve();
@@ -173,7 +177,7 @@ describe("Gmail's answer", () => {
 			await gmail.start();
 			await gmail.passDue(item);
 			expectUnknown(item);
-			await gmail.pass(GMAIL_INDEX_DELAY_MS + MINUTE, 5 * SECOND);
+			await gmail.pass(LOOKED, 5 * SECOND);
 			expectOpen(item, "NEEDS_REAPPROVAL", "not_found");
 			expect(gmail.sends()).toHaveLength(1);
 		},
@@ -194,7 +198,7 @@ describe("Gmail's answer", () => {
 			expectUnknown(item);
 			expect(gmail.kept(item)).toMatchObject({ namedId: "sent_1", ended: null });
 			ready = true;
-			await gmail.pass(GMAIL_INDEX_DELAY_MS + MINUTE, 5 * SECOND);
+			await gmail.pass(LOOKED, 5 * SECOND);
 			expectSent(item);
 		},
 	);
@@ -224,24 +228,57 @@ describe("a hub that stops on the way", () => {
 		},
 	);
 
-	it.each([true, false])("looks for a request that may have left: arrived %s", async (arrived) => {
+	/** The hub is killed during the request, and Gmail gets it all the same. */
+	async function arrive(item: ApprovedItem): Promise<void> {
+		await gmail.leave(item, "SENDING");
+		await gmail.deliver({
+			method: "POST",
+			url: "/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
+			path: "",
+			contentType: String(
+				/multipart[^"]*"[^"]*"/.exec(gmail.attempt(item)?.contentType ?? "")?.[0],
+			),
+			body: Buffer.from(gmail.attempt(item)?.body ?? []),
+		});
+	}
+
+	it("looks for a request that may have left, and asks again when it isn't there", async () => {
 		const item = await gmail.approve();
 		await gmail.leave(item, "SENDING");
-		if (arrived)
-			await gmail.deliver({
-				method: "POST",
-				url: "/upload/gmail/v1/users/me/messages/send?uploadType=multipart",
-				path: "",
-				contentType: String(
-					/multipart[^"]*"[^"]*"/.exec(gmail.attempt(item)?.contentType ?? "")?.[0],
-				),
-				body: Buffer.from(gmail.attempt(item)?.body ?? []),
-			});
 		await gmail.start({ session: await gmail.hub.reopen() });
-		await gmail.pass(GMAIL_INDEX_DELAY_MS + MINUTE, 5 * SECOND);
-		if (arrived) expect(gmail.hub.state(item)).toEqual({ state: "SENT", reason: null });
-		else expectOpen(item, "NEEDS_REAPPROVAL", "not_found");
+		await gmail.pass(LOOKED, 5 * SECOND);
+		expectOpen(item, "NEEDS_REAPPROVAL", "not_found");
 		expect(gmail.sends()).toEqual([]);
+	});
+
+	it.each<[string, () => void]>([
+		["its message is among the sent mail", () => {}],
+		[
+			"the owner has put its message into the bin",
+			() => gmail.fake.setLabels("sent_1", ["SENT", "TRASH"]),
+		],
+		[
+			"Gmail answers the first search with 404",
+			() => {
+				let isFirst = true;
+				gmail.intercept = (request, response) => {
+					if (!isFirst || !isSearch(request)) return false;
+					isFirst = false;
+					return answer(response, 404);
+				};
+			},
+		],
+	])("finds the message an hour later when %s", async (_name, change) => {
+		const item = await gmail.approve();
+		await arrive(item);
+		change();
+		gmail.hub.clock.advance(HOUR);
+		await gmail.start({ session: await gmail.hub.reopen() });
+		await gmail.pass(LOOKED, 5 * SECOND);
+		expect(gmail.hub.state(item)).toEqual({ state: "SENT", reason: null });
+		expect(gmail.draft(item)).toEqual({ state: "sent", locked: false });
+		expect(gmail.sends()).toEqual([]);
+		expect(() => gmail.sent(2)).toThrow();
 	});
 
 	it.each([
@@ -329,6 +366,26 @@ describe("an account that can't send", () => {
 		gmail.google.signedOut.clear();
 		await gmail.pass(MINUTE);
 		expectSent(item);
+	});
+
+	it("keeps its sign-in when the hub stops while a check ahead renews it", async () => {
+		const item = await gmail.approve("at"),
+			cut: boolean[] = [];
+		let isBegun = false;
+		renewToken(gmail.hub.port, item, 20 * MINUTE);
+		gmail.google.refresh = async (value, { signal }) => {
+			isBegun = true;
+			await gmail.hub.clock.after(2 * SECOND);
+			cut.push(signal.aborted);
+			return { ...value, expiresAt: Date.now() + HOUR } as typeof value;
+		};
+		const run = await gmail.start();
+		for (let turn = 0; turn < 60 && !isBegun; turn++) await gmail.pass(SECOND);
+		expect(gmail.signIn(item)).toBe("refreshing");
+		await gmail.stop(run);
+		expect(cut).toEqual([false]);
+		expect(gmail.signIn(item)).toBe("active");
+		expect(gmail.hub.state(item).state).toBe("SCHEDULED");
 	});
 
 	it("gets a new token for its send from the stored sign-in", async () => {

@@ -6,6 +6,7 @@ import { parseStrict } from "@draftyak/protocol/jcs";
 import type { CredentialRefresh, CredentialVault } from "../../credentials/vault.ts";
 import { MAX_WAIT_MS, type TimerClock, withDeadline } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
+import { HUB_DRAIN_MS } from "../../lifecycle/state.ts";
 import { MAX_GMAIL_RECEIPT_METADATA_BYTES } from "../../outbox/gmail-receipt.ts";
 import { type BrokerDateSample, observeBrokerDate } from "../../outbox/scheduler-rules.ts";
 import {
@@ -22,6 +23,8 @@ const HOST = "gmail.googleapis.com";
 const MAX_CONTENT_BYTES = 8 * 1_048_576;
 const PART = "mimeType,filename,body(data,size)";
 const HEADERS = "id,threadId,labelIds,internalDate,payload(headers(name,value)";
+/** A conflict, a timeout and a cancelled request say nothing about what was asked. */
+const NOT_ASKED: ReadonlySet<number> = new Set([408, 409, 499]);
 
 /** The only requests the hub itself makes to Gmail besides an approved send. None changes anything. */
 export type GmailReadRequest =
@@ -61,7 +64,10 @@ export interface GmailReader {
 		signal: AbortSignal,
 		options: GmailReadOptions,
 	): Promise<GmailReadResult>;
-	/** Refuses new reads and resolves once every started one has ended. */
+	/**
+	 * Refuses new reads and ends the running ones. A renewal of the sign-in that has begun is waited
+	 * for, at most HUB_DRAIN_MS, because one that is cut off costs the account its sign-in.
+	 */
 	drain(): Promise<void>;
 }
 interface Plan {
@@ -129,6 +135,8 @@ export function planGmailRead(read: GmailReadRequest): Plan {
 				{
 					q: read.query,
 					maxResults: String(GMAIL_SEARCH_PAGE),
+					// The owner may have deleted a sent message already.
+					includeSpamTrash: "true",
 					fields: "messages(id,threadId),nextPageToken",
 					...(read.pageToken === undefined ? {} : { pageToken: read.pageToken }),
 				},
@@ -176,21 +184,36 @@ export function createGmailReader(options: {
 		const { accountId } = source,
 			reference = referenceOf(accountId);
 		if (reference === undefined) return failure("auth");
-		const pin = await resolveEgress(HOST, 443, networkPolicy, signal);
+		const pin = await resolveEgress(HOST, 443, networkPolicy, signal),
+			waiting = new AbortController(),
+			link = addAbortListener(signal, () => waiting.abort());
 		let answer: Answer;
 		try {
 			answer = await vault.withCredential(
 				reference,
 				{ ownerKind: "account", ownerId: accountId, kind: "gmail-oauth" },
-				{ requestClass: "read", refresh, refreshAheadMs, signal },
+				{
+					requestClass: "read",
+					refreshAheadMs,
+					signal: waiting.signal,
+					refresh: (value, context) => {
+						// From here on the vault's own time limit is the only one.
+						link[Symbol.dispose]();
+						return refresh(value, context);
+					},
+				},
 				(value, use) => {
-					if (value.kind !== "gmail-oauth") throw unavailable();
-					return get(plan, pin, networkPolicy, value.accessToken, use.signal, source);
+					// A read that has ended meanwhile starts no request with the new token.
+					if (value.kind !== "gmail-oauth" || signal.aborted) throw unavailable();
+					const either = AbortSignal.any([signal, use.signal]);
+					return get(plan, pin, networkPolicy, value.accessToken, either, source);
 				},
 			);
 		} catch {
 			// A sign-in that Google has ended is gone here. Anything else may work again later.
 			return failure(referenceOf(accountId) === reference ? "unavailable" : "auth");
+		} finally {
+			link[Symbol.dispose]();
 		}
 		const { status, headers, date, body } = answer;
 		if (status < 300)
@@ -199,7 +222,7 @@ export function createGmailReader(options: {
 			} catch {
 				return failure("malformed");
 			}
-		if (status >= 500) return failure("unavailable");
+		if (status >= 500 || NOT_ASKED.has(status)) return failure("unavailable");
 		const { messages, reasons } = gmailErrorDetails(body);
 		if (isGmailRateLimit(status, reasons))
 			return failure("quota", gmailRetryAt(messages, headers, clock.wallMs()));
@@ -242,7 +265,7 @@ export function createGmailReader(options: {
 		},
 		async drain(): Promise<void> {
 			stop.abort();
-			await Promise.allSettled([...active]);
+			await withDeadline(clock, HUB_DRAIN_MS, () => Promise.allSettled([...active]));
 		},
 	});
 }

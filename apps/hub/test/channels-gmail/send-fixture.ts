@@ -93,6 +93,8 @@ export class GmailHub {
 		},
 	};
 	intercept: Intercept | undefined;
+	/** How far Gmail's clock is ahead of the hub's. */
+	aheadMs = 0;
 	/** Runs when a connection to Gmail is about to be opened. */
 	beforeDial: (() => void) | undefined;
 	channel: GmailSendChannel | undefined;
@@ -108,10 +110,19 @@ export class GmailHub {
 		this.fake = createGmailFake({
 			accessGrant: (token) =>
 				token === TOKEN
-					? { scopes: [GMAIL_MODIFY_SCOPE], expiresAt: hub.clock.wall + 3_600_000 }
+					? { scopes: [GMAIL_MODIFY_SCOPE], expiresAt: this.now() + 3_600_000 }
 					: undefined,
-			clock: { now: () => hub.clock.wall },
+			clock: { now: () => this.now() },
 		});
+	}
+	/** The time by Gmail's clock. */
+	now(): number {
+		return this.hub.clock.wall + this.aheadMs;
+	}
+	/** Sets the computer's clock. Gmail's stays as it is. */
+	setClock(byMs: number): void {
+		this.hub.clock.wall += byMs;
+		this.aheadMs -= byMs;
 	}
 	static async open(): Promise<GmailHub> {
 		const gmail = new GmailHub(await SendHub.open());
@@ -158,7 +169,7 @@ export class GmailHub {
 			};
 		if (incoming.headers.authorization !== `Bearer ${TOKEN}`) throw new Error("DYTEST token");
 		this.wire.push(request);
-		response.setHeader("date", new Date(this.hub.clock.wall).toUTCString());
+		response.setHeader("date", new Date(this.now()).toUTCString());
 		if (await this.intercept?.(request, response, incoming.socket)) return;
 		if (request.path.startsWith("/profile")) {
 			answer(response, 200, { emailAddress: OWNER });
@@ -322,6 +333,15 @@ export class GmailHub {
 				[id],
 			),
 		);
+	}
+	/** The state of the account's stored sign-in. */
+	signIn({ binding }: ApprovedItem): string | undefined {
+		return this.hub.f.native.store.read((db) =>
+			db.get<{ status: string }>(
+				"SELECT status FROM main.credentials WHERE owner_id=? ORDER BY id DESC LIMIT 1",
+				[binding.accountId],
+			),
+		)?.status;
 	}
 	draft({ binding }: ApprovedItem): { readonly state: string; readonly locked: boolean } {
 		const { draft, lockId } = this.hub.f.revisions.current(binding);

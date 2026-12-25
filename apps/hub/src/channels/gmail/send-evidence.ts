@@ -34,6 +34,19 @@ export const gmailFilesSha256 = (files: readonly GmailFile[]): string =>
 		canonicalize(files.map(({ filename, size }) => `${size} ${filename.normalize("NFC")}`).sort()),
 	);
 
+/** Whether nothing but the Message-ID and the time tells the sent copies of two messages apart. */
+export const isSameGmailMail = (one: GmailSendEvidence, other: GmailSendEvidence): boolean =>
+	(
+		[
+			"threadId",
+			"toSha256",
+			"ccSha256",
+			"subjectSha256",
+			"textSha256",
+			"attachmentsSha256",
+		] as const
+	).every((key) => one[key] === other[key]);
+
 /** True for a Message-ID that some claim of a hub made up. */
 export const isHubMessageId = (value: string): boolean =>
 	/^<[0-9a-f]{40}@draftyak\.invalid>$/.test(value);
