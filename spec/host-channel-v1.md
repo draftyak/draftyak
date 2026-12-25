@@ -118,7 +118,9 @@ memory isolation. Retired A's grant cannot be revived by calling while B is acti
 
 ### Admission and accounting
 
-Parents implementing lookup membership must establish all of these boundaries:
+Parents implementing lookup membership must establish all of these boundaries. A
+probe has no account, consent or routing, so what they say about those is for the
+three kinds only:
 
 - Before sending a lookup to a ready, discovered instance, reserve a native
   invocation/resource slot and validate the canonical tool, hub-bound arguments,
