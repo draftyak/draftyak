@@ -34,12 +34,16 @@ const { signStatement } = await import("@draftyak/protocol/sign");
 const MINUTE = 60_000,
 	DAY = 86_400_000,
 	CHALLENGE_MS = 120_000,
+	PROPOSAL_MS = DAY,
 	SEND_MS = 900_000,
 	UNDO_MS = 10_000,
 	HORIZON_MS = 30 * DAY,
 	PIN_TRIES = 5;
 
-/** What can be the only thing wrong with an answer, and then what can happen to an item. */
+/**
+ * What can be the only thing wrong with an answer, up to the policy, and then with a request for a
+ * challenge or with a proposal. After that, what can happen to an item.
+ */
 export const CASES = [
 	"valid",
 	"forged",
@@ -47,22 +51,37 @@ export const CASES = [
 	"other item",
 	"other device",
 	"replayed",
+	"challenge already ended",
+	"before its challenge",
 	"expired on the wall clock",
 	"expired on the monotonic clock",
-	"time",
+	"before its item",
+	"item expired",
+	"item ended",
+	"item already approved",
+	"same person again",
 	"revoked",
 	"epoch",
+	"challenge of an older epoch",
 	"wrong PIN",
 	"PIN lock",
 	"policy",
+	"schedule too far ahead",
+	"proposed before the last change",
+	"draft locked",
 	"superseded",
+	"old challenge deleted",
+	"approval lapsed",
 	"missed",
+	"schedule missed",
 	"proposal expired",
 	"voided",
 	"claimed",
+	"claimed again",
 	"claimed too early",
 	"claimed too late",
 	"claimed without its approver",
+	"claimed in a later epoch",
 ] as const;
 type Case = (typeof CASES)[number];
 export type Counts = Record<Case, number>;
@@ -146,8 +165,7 @@ interface Approval {
 	reason: string | null;
 }
 interface Fault {
-	/** Null for an item or a challenge that has already come to its end. */
-	readonly kind: Case | null;
+	readonly kind: Case;
 	readonly code: string;
 	/** What had passed before: a right signature spends the challenge, a right PIN ends the count. */
 	readonly passed?: "signature" | "PIN";
@@ -182,9 +200,17 @@ class Oracle implements Calls {
 	propose(draft: number, device: number, { schedule, approvals, expiresAt }: Plan): string {
 		this.#drafts[draft] ??= { updatedAt: this.wall, strict: false };
 		const known = at(this.#drafts, draft),
-			mine = this.items.filter((item) => item.draft === draft);
-		if (this.#refusal(device) || this.wall < known.updatedAt) return "PROPOSAL_STALE";
-		if (mine.some(({ state }) => LIVE.includes(state))) return "DRAFT_LOCKED";
+			mine = this.items.filter((item) => item.draft === draft),
+			live = mine.some(({ state }) => LIVE.includes(state));
+		if (this.#refusal(device)) return "PROPOSAL_STALE";
+		if (this.wall < known.updatedAt) {
+			if (!live) this.#seen["proposed before the last change"]++;
+			return "PROPOSAL_STALE";
+		}
+		if (live) {
+			this.#seen["draft locked"]++;
+			return "DRAFT_LOCKED";
+		}
 		for (const old of mine)
 			if (PENDING.includes(old.state)) {
 				this.#end(old, "SUPERSEDED", null, "policy");
@@ -195,7 +221,11 @@ class Oracle implements Calls {
 			epoch: this.#epoch,
 			approvals,
 			schedule,
-			expiresAt: schedule === null ? expiresAt : Math.min(expiresAt, schedule - UNDO_MS),
+			expiresAt: Math.min(
+				expiresAt,
+				this.wall + PROPOSAL_MS,
+				schedule === null ? expiresAt : schedule - UNDO_MS,
+			),
 			state: "PENDING_APPROVAL",
 			reason: null,
 			updatedAt: this.wall,
@@ -207,14 +237,19 @@ class Oracle implements Calls {
 	}
 	issue(item: number, device: number): string {
 		for (const old of this.challenges) if (this.mono - old.mono > CHALLENGE_MS) old.held = false;
-		const fault = this.#refusal(device) ?? this.#itemFaults(at(this.items, item))[0];
+		const refusal = this.#refusal(device),
+			[fault, ...others] = refusal ? [refusal] : this.#itemFaults(at(this.items, item));
+		if (fault?.kind === "schedule too far ahead" && others.length === 0) this.#seen[fault.kind]++;
 		if (fault) return fault.code;
 		for (const old of this.challenges) {
 			if (old.consumedAt !== null || old.burnedAt !== null) continue;
 			if (old.held && old.item === item && old.device === device) {
 				old.held = false;
 				if (!old.removed) old.burnedAt = this.wall;
-			} else if (old.wall + CHALLENGE_MS < this.wall - DAY) old.removed = true;
+			} else if (!old.removed && old.wall + CHALLENGE_MS < this.wall - DAY) {
+				old.removed = true;
+				this.#seen["old challenge deleted"]++;
+			}
 		}
 		this.challenges.push({
 			item,
@@ -234,7 +269,14 @@ class Oracle implements Calls {
 			faults = this.#faults(asked, peer, how),
 			[first] = faults;
 		if (!first) this.#seen.valid++;
-		else if (first.kind && faults.every(({ kind }) => kind === first.kind))
+		else if (
+			faults.every(
+				({ kind }) =>
+					kind === first.kind ||
+					// A device that isn't confirmed again has only challenges from the older epoch.
+					(first.kind === "epoch" && kind === "challenge of an older epoch"),
+			)
+		)
 			this.#seen[first.kind]++;
 		if (first?.kind === "wrong PIN") this.#failures++;
 		else if (!first || first.passed === "PIN") this.#failures = 0;
@@ -252,8 +294,10 @@ class Oracle implements Calls {
 			{ schedule } = item,
 			deliverBy = (schedule ?? asked.wall) + SEND_MS;
 		for (const old of this.#live(item))
-			if (old.notBefore === null && old.deliverBy < this.wall + UNDO_MS)
+			if (old.notBefore === null && old.deliverBy < this.wall + UNDO_MS) {
 				Object.assign(old, { voidedAt: this.wall, reason: "missed" });
+				this.#seen["approval lapsed"]++;
+			}
 		this.#approvals.push({
 			challenge,
 			acceptedAt: this.wall,
@@ -279,11 +323,11 @@ class Oracle implements Calls {
 			},
 			spent = asked.consumedAt !== null;
 		invalid(peer !== asked.device, "other device");
-		invalid(asked.epoch !== this.#epoch, "epoch");
+		invalid(asked.epoch !== this.#epoch, "challenge of an older epoch");
 		invalid(how === "other item", "other item");
 		invalid(spent && !this.#replayCounts, "replayed");
-		invalid(asked.burnedAt !== null || asked.removed, null);
-		invalid(this.wall < asked.wall, "time");
+		invalid(asked.burnedAt !== null || asked.removed, "challenge already ended");
+		invalid(this.wall < asked.wall, "before its challenge");
 		invalid(this.wall > asked.wall + CHALLENGE_MS, "expired on the wall clock");
 		invalid(this.mono > asked.mono + CHALLENGE_MS, "expired on the monotonic clock");
 		if (how === "forged" || how === "other key")
@@ -311,22 +355,22 @@ class Oracle implements Calls {
 			stale = (wrong: boolean, kind: Fault["kind"]) => {
 				if (wrong) faults.push({ kind, code: "STALE" });
 			};
-		stale(item.epoch !== this.#epoch, "epoch");
-		stale(!PENDING.includes(item.state), null);
+		stale(item.epoch !== this.#epoch, "challenge of an older epoch");
+		stale(
+			!PENDING.includes(item.state),
+			LIVE.includes(item.state) ? "item already approved" : "item ended",
+		);
 		if (faults.length > 0) return faults;
 		if (answered && at(this.#drafts, item.draft).strict && item.approvals < 2)
 			faults.push({ kind: "policy", code: "POLICY_DENIED" });
-		stale(
-			this.wall >= item.expiresAt ||
-				(answered && this.wall < item.updatedAt) ||
-				(schedule !== null && schedule > this.wall + HORIZON_MS),
-			"time",
-		);
+		stale(this.wall >= item.expiresAt, "item expired");
+		stale(answered && this.wall < item.updatedAt, "before its item");
+		stale(schedule !== null && schedule > this.wall + HORIZON_MS, "schedule too far ahead");
 		stale(
 			this.#live(item).some(
 				({ notBefore, deliverBy }) => notBefore !== null || deliverBy >= this.wall + UNDO_MS,
 			),
-			null,
+			"same person again",
 		);
 		return faults;
 	}
@@ -355,14 +399,19 @@ class Oracle implements Calls {
 			approval.reason = voided;
 		}
 	}
+	/**
+	 * What `claimApprovedSend` checks by itself. Its caller in the hub also asks the policy again, so
+	 * here an approved item passes although its policy has become stricter since.
+	 */
 	claim(index: number): string {
 		const item = at(this.items, index),
 			{ notBefore, deliverBy } = item,
 			live = this.#live(item),
 			wrong: Case[] = [];
-		if (notBefore === null || deliverBy === null || !APPROVED.includes(item.state))
+		if (notBefore === null || deliverBy === null || !LIVE.includes(item.state))
 			return "PROPOSAL_STALE";
-		if (item.epoch !== this.#epoch) return "PROPOSAL_STALE";
+		if (item.state === "SENDING") wrong.push("claimed again");
+		if (item.epoch !== this.#epoch) wrong.push("claimed in a later epoch");
 		if (this.wall < notBefore) wrong.push("claimed too early");
 		if (this.wall > deliverBy) wrong.push("claimed too late");
 		if (live.some(({ challenge }) => this.#refusal(at(this.challenges, challenge).device)))
@@ -379,7 +428,7 @@ class Oracle implements Calls {
 		const item = at(this.items, index);
 		if (!APPROVED.includes(item.state) || this.wall <= (item.deliverBy ?? this.wall)) return false;
 		this.#end(item, "NEEDS_REAPPROVAL", "missed", "missed");
-		this.#seen.missed++;
+		this.#seen[item.schedule === null ? "missed" : "schedule missed"]++;
 		return true;
 	}
 	expired(index: number): boolean {
@@ -479,16 +528,15 @@ class Oracle implements Calls {
 		};
 	}
 
-	/** Sets the clocks to an edge of the newest challenge or item, or a step away from it. */
-	move({ to, by, clocks }: ClockMove): void {
+	/** Sets the clocks to an edge of the newest challenge or of an item, or a step away from it. */
+	move({ to, by, clocks }: ClockMove, item: Item | undefined = this.due): void {
 		const asked = this.challenges.at(-1),
-			{ due } = this,
 			edge = {
 				now: this.wall,
 				"challenge start": asked?.wall,
 				"challenge end": asked && asked.wall + CHALLENGE_MS,
-				due: due?.notBefore,
-				late: due?.deliverBy,
+				due: item?.notBefore,
+				late: item?.deliverBy,
 				expiry: this.items.findLast(({ state }) => PENDING.includes(state))?.expiresAt,
 			}[to],
 			wall = (edge ?? this.wall) + by - this.wall,
@@ -851,8 +899,8 @@ class Run {
 		}
 		return expected === "done";
 	}
-	move(move: ClockMove): void {
-		this.oracle.move(move);
+	move(move: ClockMove, item?: Item): void {
+		this.oracle.move(move, item);
 		const { wall, mono } = this.oracle;
 		Object.assign(this.#world.f.time, { wall, mono });
 		this.#note(`clocks ${JSON.stringify(move)}`);
@@ -912,7 +960,7 @@ const choice = fc.oneof(
 		device: choice,
 		inMinutes: fc.constantFrom(0, 0, 0, 2, 3, 60, HORIZON_MS / MINUTE),
 		approvals: fc.constantFrom(1, 1, 1, 1, 2),
-		lifetime: fc.constantFrom(DAY, DAY, 10 * MINUTE, MINUTE),
+		lifetime: fc.constantFrom(DAY, 2 * DAY, 10 * MINUTE, MINUTE),
 	});
 type Proposal = typeof proposal extends fc.Arbitrary<infer T> ? T : never;
 
@@ -932,18 +980,17 @@ function suggest(run: Run, draft: number, given: Proposal): Promise<boolean> {
 	);
 }
 /** The position of the new challenge. */
-async function ask(
+async function askFor(run: Run, item: number, device: number): Promise<number | undefined> {
+	const asked = await run.call(`device ${device} asks for item ${item}`, (hub) =>
+		hub.issue(item, device),
+	);
+	return asked ? run.oracle.challenges.length - 1 : undefined;
+}
+const ask = (
 	run: Run,
 	given: { readonly item: number; readonly device: number },
-): Promise<number | undefined> {
-	const { oracle } = run,
-		item = oracle.item(given.item),
-		device = oracle.device(given.device),
-		asked = await run.call(`device ${device} asks for item ${item}`, (hub) =>
-			hub.issue(item, device),
-		);
-	return asked ? oracle.challenges.length - 1 : undefined;
-}
+): Promise<number | undefined> =>
+	askFor(run, run.oracle.item(given.item), run.oracle.device(given.device));
 async function answer(run: Run, challenge: number, how: How): Promise<void> {
 	const { oracle } = run,
 		{ item, device } = at(oracle.challenges, challenge),
@@ -961,11 +1008,26 @@ async function advance(run: Run): Promise<void> {
 	if (!run.oracle.locked)
 		await run.call("a new epoch starts with a new device", (hub) => hub.advance());
 }
-async function confirm(run: Run): Promise<void> {
+/** Whether there was an older device to confirm. */
+async function confirm(run: Run): Promise<boolean> {
 	const { approvers, former, locked } = run.oracle,
 		[by] = approvers;
-	if (locked || by === undefined || former < 0) return;
-	await run.call(`device ${by} confirms device ${former}`, (hub) => hub.confirm(former, by));
+	if (locked || by === undefined || former < 0) return false;
+	return run.call(`device ${by} confirms device ${former}`, (hub) => hub.confirm(former, by));
+}
+/** A new epoch in which all older devices may approve again. */
+async function restore(run: Run): Promise<void> {
+	await advance(run);
+	while (await confirm(run));
+}
+/** Another device asks for the same item and answers first. */
+async function overtake(run: Run): Promise<void> {
+	const { approvers, challenges } = run.oracle,
+		asked = challenges.at(-1),
+		other = approvers.find((device) => device !== asked?.device);
+	if (!asked || other === undefined) return;
+	const challenge = await askFor(run, asked.item, other);
+	if (challenge !== undefined) await answer(run, challenge, "right");
 }
 /** Makes sure that an item waits for its approval and that a device may give it. */
 async function prepare(run: Run, given: Proposal): Promise<void> {
@@ -982,16 +1044,9 @@ async function approved(run: Run, given: Proposal): Promise<void> {
 const clocks = (
 	to: fc.Arbitrary<ClockMove["to"]>,
 	by: fc.Arbitrary<number>,
+	which = fc.constantFrom<ClockMove["clocks"][]>("both", "wall", "monotonic"),
 ): fc.Arbitrary<Command> =>
-	command(
-		"clocks",
-		fc.record({
-			to,
-			by,
-			clocks: fc.constantFrom<ClockMove["clocks"][]>("both", "wall", "monotonic"),
-		}),
-		(run, move) => run.move(move),
-	);
+	command("clocks", fc.record({ to, by, clocks: which }), (run, move) => run.move(move));
 
 const claimAt = (
 	to: ClockMove["to"],
@@ -999,16 +1054,34 @@ const claimAt = (
 	...by: number[]
 ) => fc.record({ between, to: fc.constant(to), by: fc.constantFrom(...by) });
 
-const propose = command("propose", fc.record({ draft: choice, proposal }), (run, given) =>
+const nothing = fc.constant<Command | undefined>(undefined),
+	/** Often some time has passed before, and now and then the wall clock was set back. */
+	pause = fc.oneof(
+		{ weight: 5, arbitrary: nothing },
+		{
+			weight: 3,
+			arbitrary: clocks(
+				fc.constant("now"),
+				fc.constantFrom(1_000, 1_000, 1_000, -1, -MINUTE),
+				fc.constant("both"),
+			),
+		},
+	),
+	propose = command("propose", fc.record({ draft: choice, proposal }), (run, given) =>
 		suggest(run, run.oracle.draft(given.draft), given.proposal),
 	),
-	replace = command("propose again", fc.record({ item: choice, proposal }), (run, given) => {
-		const { items } = run.oracle,
-			{ draft } = at(items, run.oracle.item(given.item, PENDING));
-		return suggest(run, draft, given.proposal);
-	}),
+	replace = command(
+		"propose again",
+		fc.record({ item: choice, proposal, before: pause }),
+		async (run, given) => {
+			const { items } = run.oracle,
+				{ draft } = at(items, run.oracle.item(given.item, PENDING));
+			await given.before?.run(run);
+			await suggest(run, draft, given.proposal);
+		},
+	),
 	challengeEnd = clocks(fc.constant("challenge end"), fc.constantFrom(1, 1, 0)),
-	challengeStart = clocks(fc.constant("challenge start"), fc.constantFrom(-1, 0)),
+	challengeStart = clocks(fc.constant("challenge start"), fc.constantFrom(-1, -1, 0)),
 	itemTime = clocks(fc.constantFrom("due", "late", "expiry"), edge),
 	drift = clocks(
 		fc.constant("now"),
@@ -1031,6 +1104,7 @@ const propose = command("propose", fc.record({ draft: choice, proposal }), (run,
 		},
 	),
 	epoch = command("epoch", fc.constant({}), advance),
+	restored = command("restore", fc.constant({}), restore),
 	tighten = command("tighten", fc.record({ item: choice }), (run, given) => {
 		const { draft } = at(run.oracle.items, run.oracle.item(given.item, PENDING));
 		return run.call(`the policy asks for two approvals of draft ${draft}`, (hub) =>
@@ -1072,7 +1146,6 @@ const propose = command("propose", fc.record({ draft: choice, proposal }), (run,
 			await run.call(`is item ${old} expired`, (hub) => hub.expired(old));
 		},
 	),
-	nothing = fc.constant<Command | undefined>(undefined),
 	send = command(
 		"claim",
 		fc.record({
@@ -1084,14 +1157,17 @@ const propose = command("propose", fc.record({ draft: choice, proposal }), (run,
 				{ weight: 1, arbitrary: claimAt("late", nothing, 0) },
 				{ weight: 2, arbitrary: claimAt("late", nothing, 1) },
 				{ weight: 3, arbitrary: claimAt("due", revoke, 0, 1) },
+				{ weight: 3, arbitrary: claimAt("due", restored, 0, 1) },
 			),
 		}),
 		async (run, { item: which, proposal: given, course: { between, to, by } }) => {
 			await approved(run, given);
-			await between?.run(run);
-			run.move({ to, by, clocks: "both" });
+			// Picked before the change, because `due` knows only the items of the current epoch.
 			const item = run.oracle.item(which, APPROVED);
-			await run.call(`item ${item} is claimed`, (hub) => hub.claim(item));
+			await between?.run(run);
+			run.move({ to, by, clocks: "both" }, at(run.oracle.items, item));
+			const claimed = () => run.call(`item ${item} is claimed`, (hub) => hub.claim(item));
+			if (await claimed()) await claimed();
 		},
 	),
 	challenge = command("challenge", fc.record({ item: choice, device: choice }), ask),
@@ -1116,15 +1192,33 @@ const propose = command("propose", fc.record({ draft: choice, proposal }), (run,
 			if (asked !== undefined) await answer(run, asked, "right");
 		},
 	),
+	/** The first of two approvals lapses, or is about to, when the same person approves again. */
+	renew = command(
+		"renew",
+		fc.record({ proposal, by: fc.constantFrom(1, 1, 0) }),
+		async (run, { proposal: given, by }) => {
+			const { oracle } = run,
+				two: Proposal = { ...given, inMinutes: 0, approvals: 2, lifetime: DAY };
+			if (!(await suggest(run, oracle.draft(0), two))) return;
+			const item = oracle.items.length - 1;
+			for (const wait of [0, SEND_MS - UNDO_MS + by]) {
+				run.move({ to: "now", by: wait, clocks: "both" });
+				const asked = await askFor(run, item, oracle.device(0));
+				if (asked !== undefined) await answer(run, asked, "right");
+			}
+		},
+	),
 	change: fc.Arbitrary<Command | undefined> = oneOf(
 		[4, challengeEnd],
-		[1, challengeStart],
-		[1, itemTime],
+		[2, challengeStart],
+		[2, itemTime],
 		[1, revoke],
 		[1, epoch],
+		[1, restored],
 		[1, tighten],
 		[1, replace],
 		[1, stop],
+		[2, command("overtake", fc.constant({}), overtake)],
 	),
 	/** A challenge and its answer, often with one mistake or with one change in between. */
 	approve = command(
@@ -1139,10 +1233,12 @@ const propose = command("propose", fc.record({ draft: choice, proposal }), (run,
 				{ weight: 9, arbitrary: fc.record({ between: change, how: right }) },
 				{ weight: 2, arbitrary: fc.record({ between: change, how: mistake }) },
 			),
+			before: pause,
 			replay: fc.boolean(),
 		}),
-		async (run, { proposal: given, course: { between, how }, replay, ...target }) => {
+		async (run, { proposal: given, course: { between, how }, before, replay, ...target }) => {
 			await prepare(run, given);
+			await before?.run(run);
 			const asked = await ask(run, target);
 			if (asked === undefined) return;
 			await between?.run(run);
@@ -1156,33 +1252,36 @@ export interface History {
 	readonly first: Command;
 	readonly commands: Iterable<fc.AsyncCommand<Run, unknown>>;
 }
-export const histories: fc.Arbitrary<History> = fc.record({
-	approvers: fc.constantFrom(1, 2),
-	first: propose,
-	commands: fc.commands<Run, unknown, false>(
-		[
-			oneOf(
-				[36, approve],
-				[8, propose],
-				[3, replace],
-				[4, challenge],
-				[6, reply],
-				[2, challengeEnd],
-				[3, itemTime],
-				[3, drift],
-				[12, send],
-				[6, sweep],
-				[3, stop],
-				[2, tighten],
-				[1, revoke],
-				[1, epoch],
-				[2, command("confirm", fc.constant({}), confirm)],
-				[3, guess],
-			),
-		],
-		{ maxCommands: 20, size: "max" },
-	),
-});
+const anything = oneOf(
+	[36, approve],
+	[8, propose],
+	[3, replace],
+	[4, challenge],
+	[6, reply],
+	[2, challengeEnd],
+	[3, itemTime],
+	[3, drift],
+	[12, send],
+	[6, sweep],
+	[3, stop],
+	[2, tighten],
+	[1, revoke],
+	[1, epoch],
+	[2, command("confirm", fc.constant({}), confirm)],
+	[3, guess],
+	[2, renew],
+);
+/** Every search needs its own, because fast-check keeps the search's replay path in it. */
+export const histories = (replayPath?: string): fc.Arbitrary<History> =>
+	fc.record({
+		approvers: fc.constantFrom(1, 2),
+		first: propose,
+		commands: fc.commands<Run, unknown, false>([anything], {
+			maxCommands: 20,
+			size: "max",
+			...(replayPath === undefined ? {} : { replayPath }),
+		}),
+	});
 /** Plays one history on a new hub. Closing the hub checks its audit log. */
 export async function play(
 	{ approvers, first, commands }: History,
@@ -1193,10 +1292,7 @@ export async function play(
 		run = new Run(world, seen, replayCounts);
 	let finished = false;
 	try {
-		if (approvers > 1) {
-			await advance(run);
-			await confirm(run);
-		}
+		if (approvers > 1) await restore(run);
 		await first.run(run);
 		await fc.asyncModelRun(() => ({ model: run, real: undefined }), commands);
 		finished = true;

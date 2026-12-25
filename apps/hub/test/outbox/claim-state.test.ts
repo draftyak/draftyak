@@ -398,6 +398,13 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		expect(refusal(f, item.input)).toBe("STALE");
 		await native.bootstrap(f.native);
 		expect(refusal(f, item.input)).toBe("STALE");
+		// Only the item is from the older epoch now: its approver is confirmed again.
+		run(
+			f,
+			"UPDATE main.devices SET confirmed_epoch=confirmed_epoch+1 WHERE id=?",
+			native.idOf(f.device),
+		);
+		expect(refusal(f, item.input)).toBe("STALE");
 	});
 
 	it("refuses an item that asks for less than today's rule for approvals", async () => {
