@@ -249,6 +249,27 @@ describe("a file that may have been a hub's", () => {
 		}
 	});
 
+	it("is known by its main file alone once its first start is done", async () => {
+		const { hid } = await f.open();
+		const folder = f.scratch();
+		// A hard stop, and another program removes the file with the latest changes.
+		copyFileSync(f.database, path.join(folder, DATABASE));
+		const session = await f.open({ folder, log });
+		expect([session.hid, logged]).toEqual([hid, []]);
+		await session.close();
+		expect(listing(folder)).toEqual([DATABASE, "run"]);
+	});
+
+	it("stays the same hub when its first start couldn't fold the log in", async () => {
+		const fold = vi
+			.spyOn(HubStore.prototype, "checkpoint")
+			.mockImplementationOnce(failing("SQLITE_FULL"));
+		await refused("IDENTITY_UNAVAILABLE", "IDENTITY_UNAVAILABLE");
+		await starts([]);
+		// Only a start that makes the identity folds, so the next ones found it.
+		expect(fold).toHaveBeenCalledTimes(1);
+	});
+
 	it("gets no other identity when it has an audit entry but lost its own", async () => {
 		const session = await f.open();
 		session.store.write((tx) =>
