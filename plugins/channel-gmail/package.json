@@ -66,6 +66,7 @@
   "scripts": {
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:heavy": "vitest run --mode heavy",
     "build": "tsdown && node scripts/artifact.ts"
   },
   "dependencies": {
