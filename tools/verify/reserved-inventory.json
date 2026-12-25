@@ -158,6 +158,36 @@
       "minPassed": 2
     },
     {
+      "file": "packages/web-siwc/test/billing-slot.test.tsx",
+      "tier": "unit",
+      "minPassed": 27
+    },
+    {
+      "file": "packages/web-siwc/test/destinations.test.tsx",
+      "tier": "unit",
+      "minPassed": 1
+    },
+    {
+      "file": "packages/web-siwc/test/loading.test.tsx",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
+      "file": "packages/web-siwc/test/plan-choice.test.ts",
+      "tier": "unit",
+      "minPassed": 2
+    },
+    {
+      "file": "packages/web-siwc/test/plan-plugin.test.tsx",
+      "tier": "unit",
+      "minPassed": 1
+    },
+    {
+      "file": "packages/web-siwc/test/provider-slot.test.tsx",
+      "tier": "unit",
+      "minPassed": 53
+    },
+    {
       "file": "plugins/ai-responses-siwc/test/siwc/broker-refused.test.ts",
       "tier": "unit",
       "minPassed": 127
