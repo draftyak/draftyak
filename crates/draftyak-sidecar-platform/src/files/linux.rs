@@ -6,7 +6,7 @@ use std::thread;
 
 use dbus::arg::{PropMap, Variant};
 
-use super::{Answer, Choice, Question};
+use super::{Answer, Choice, NewFile, Question, extension};
 use crate::{PlatformError, portal};
 
 const CHOOSER: &str = "org.freedesktop.portal.FileChooser";
@@ -20,21 +20,52 @@ pub(super) fn choose(
     question: Question,
     answer: Answer,
 ) -> Result<(), PlatformError> {
+    on_its_own_thread("open-file", answer, move || {
+        let options = kinds(question.kind, Some(question.extension));
+        ask("OpenFile", question.title, options)
+    })
+}
+
+pub(super) fn save(
+    _owner: isize,
+    question: NewFile,
+    name: String,
+    answer: Answer,
+) -> Result<(), PlatformError> {
+    on_its_own_thread("save-file", answer, move || {
+        let mut options = kinds(question.kind, extension(&name));
+        options.insert("current_name".into(), Variant(Box::new(name)));
+        ask("SaveFile", question.title, options)
+    })
+}
+
+fn on_its_own_thread(
+    name: &str,
+    answer: Answer,
+    ask: impl FnOnce() -> Choice + Send + 'static,
+) -> Result<(), PlatformError> {
     CLOSED.store(false, Ordering::Release);
     thread::Builder::new()
-        .name("open-file".into())
-        .spawn(move || answer(ask(question)))
+        .name(name.into())
+        .spawn(move || answer(ask()))
         .map(drop)
         .map_err(|_| PlatformError::Unavailable)
 }
 
-fn ask(question: Question) -> Choice {
-    let patterns = vec![(PATTERN, format!("*.{}", question.extension))];
-    let filters = vec![(question.kind.to_owned(), patterns)];
+/// The one kind of file on offer. Without an extension every file is.
+fn kinds(kind: &str, extension: Option<&str>) -> PropMap {
     let mut options = PropMap::new();
-    options.insert("filters".into(), Variant(Box::new(filters)));
+    if let Some(extension) = extension {
+        let patterns = vec![(PATTERN, format!("*.{extension}"))];
+        let filters = vec![(kind.to_owned(), patterns)];
+        options.insert("filters".into(), Variant(Box::new(filters)));
+    }
+    options
+}
+
+fn ask(method: &str, title: &str, options: PropMap) -> Choice {
     let wanted = || !CLOSED.load(Ordering::Acquire);
-    match portal::ask(CHOOSER, "OpenFile", question.title, options, wanted) {
+    match portal::ask(CHOOSER, method, title, options, wanted) {
         Ok(chosen) => chosen
             .and_then(|address| path_of(&address))
             .map(Some)

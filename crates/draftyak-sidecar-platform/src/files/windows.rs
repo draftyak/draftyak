@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
+use std::ptr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -8,15 +9,17 @@ use std::time::Duration;
 use windows_sys::Win32::Foundation::{HWND, LPARAM};
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::Controls::Dialogs::{
-    CommDlgExtendedError, GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST,
-    OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    CommDlgExtendedError, GetOpenFileNameW, GetSaveFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER,
+    OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_NODEREFERENCELINKS,
+    OFN_NOREADONLYRETURN, OFN_NOTESTFILECREATE, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST,
+    OPEN_FILENAME_FLAGS, OPENFILENAMEW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumThreadWindows, IsWindowVisible, PostMessageW, WM_CLOSE,
 };
 use windows_sys::core::BOOL;
 
-use super::{Answer, Choice, Question};
+use super::{Answer, Choice, NewFile, Question, extension};
 use crate::PlatformError;
 use crate::apartment::Apartment;
 
@@ -36,6 +39,17 @@ impl Drop for Shown {
     }
 }
 
+/// What the dialogs for opening and for saving differ in.
+struct Dialog<'a> {
+    call: unsafe extern "system" fn(*mut OPENFILENAMEW) -> BOOL,
+    flags: OPEN_FILENAME_FLAGS,
+    title: &'static str,
+    kind: &'static str,
+    /// Without one, files of every kind are on offer.
+    extension: Option<&'a str>,
+    name: &'a str,
+}
+
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
@@ -45,25 +59,68 @@ pub(super) fn choose(
     question: Question,
     answer: Answer,
 ) -> Result<(), PlatformError> {
-    // The call returns with the user's choice, so it gets a thread of its own.
+    on_its_own_thread("open-file", answer, move || {
+        let dialog = Dialog {
+            call: GetOpenFileNameW,
+            flags: OFN_FILEMUSTEXIST,
+            title: question.title,
+            kind: question.kind,
+            extension: Some(question.extension),
+            name: "",
+        };
+        ask(owner, &dialog)
+    })
+}
+
+pub(super) fn save(
+    owner: isize,
+    question: NewFile,
+    name: String,
+    answer: Answer,
+) -> Result<(), PlatformError> {
+    on_its_own_thread("save-file", answer, move || {
+        let dialog = Dialog {
+            call: GetSaveFileNameW,
+            // Whether the folder takes the file shows when it is written, so the dialog doesn't try
+            // it out with a file of its own. A shortcut stands for itself, not for its target.
+            flags: OFN_OVERWRITEPROMPT
+                | OFN_NOTESTFILECREATE
+                | OFN_NOREADONLYRETURN
+                | OFN_NODEREFERENCELINKS,
+            title: question.title,
+            kind: question.kind,
+            extension: extension(&name),
+            name: &name,
+        };
+        ask(owner, &dialog)
+    })
+}
+
+/// The call returns with the user's choice, so it gets a thread of its own.
+fn on_its_own_thread(
+    name: &str,
+    answer: Answer,
+    ask: impl FnOnce() -> Choice + Send + 'static,
+) -> Result<(), PlatformError> {
     thread::Builder::new()
-        .name("open-file".into())
-        .spawn(move || answer(ask(owner, question)))
+        .name(name.into())
+        .spawn(move || answer(ask()))
         .map(drop)
         .map_err(|_| PlatformError::Unavailable)
 }
 
 #[allow(unsafe_code)]
-fn ask(owner: isize, question: Question) -> Choice {
+fn ask(owner: isize, wanted: &Dialog) -> Choice {
     let _apartment = Apartment::enter();
+    let pattern = format!("*.{}", wanted.extension.unwrap_or("*"));
     // A name and a pattern, each with its end, and one more end after the last pair.
-    let filter = wide(&format!(
-        "{} (*.{extension})\0*.{extension}\0",
-        question.kind,
-        extension = question.extension
-    ));
-    let title = wide(question.title);
-    let mut path = vec![0u16; PATH_UNITS];
+    let filter = wide(&format!("{} ({pattern})\0{pattern}\0", wanted.kind));
+    let title = wide(wanted.title);
+    // A name that is typed without an extension gets the suggested one.
+    let typed = extension(wanted.name).map(wide);
+    // The dialog starts with this name, and leaves the chosen path in its place.
+    let mut path = wide(wanted.name);
+    path.resize(PATH_UNITS, 0);
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: owner as HWND,
@@ -72,20 +129,22 @@ fn ask(owner: isize, question: Question) -> Choice {
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: PATH_UNITS as u32,
         lpstrTitle: title.as_ptr(),
+        lpstrDefExt: typed.as_ref().map_or(ptr::null(), |text| text.as_ptr()),
         Flags: OFN_EXPLORER
-            | OFN_FILEMUSTEXIST
             | OFN_PATHMUSTEXIST
             | OFN_HIDEREADONLY
             | OFN_NOCHANGEDIR
-            | OFN_DONTADDTORECENT,
+            | OFN_DONTADDTORECENT
+            | wanted.flags,
         ..Default::default()
     };
     // SAFETY: the call takes nothing and only reads this thread's number.
     DIALOG.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
     let shown = Shown;
-    // SAFETY: the structure has its own size, its texts end with a zero and outlive the call, and
-    // the path's buffer is writable over the length given. Windows checks the owner's handle.
-    let chosen = unsafe { GetOpenFileNameW(&mut dialog) } != 0;
+    // SAFETY: the call is one of the system's two dialogs. The structure has its own size, its texts
+    // end with a zero and outlive the call, and the path's buffer is writable over the length given.
+    // Windows checks the owner's handle.
+    let chosen = unsafe { (wanted.call)(&mut dialog) } != 0;
     drop(shown);
     if !chosen {
         // SAFETY: the call takes nothing. Zero says that the user chose no file.
