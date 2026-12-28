@@ -11,6 +11,8 @@ import {
 	takeNativeSlackConnectProbeResult,
 } from "../../src/identity/native-slack-connect-probe.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
+import { captureEgressPolicy } from "../../src/plugins/broker/network/index.ts";
+import { createTestRoutes } from "../../src/plugins/broker/network/test-routes.ts";
 import { device } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import {
@@ -626,4 +628,49 @@ describe("original Session Slack connect transport", () => {
 			}
 		});
 	});
+});
+
+describe("a hub under test", () => {
+	/** Asks who the token belongs to in a hub whose only route leads from this host to the server. */
+	async function probing(
+		host: string,
+		check: (
+			f: NativeSlackConnectFixture,
+			probe: NativeSlackConnectProbe,
+			pending: Promise<NativeSlackConnectProbeResult>,
+		) => Promise<void>,
+	): Promise<void> {
+		const { signal } = new AbortController();
+		const f = await nativeSlackConnectFixture({
+			networkPolicy: ({ ca, port }) =>
+				captureEgressPolicy({
+					deniedAddresses: [],
+					deniedPorts: [],
+					testRoutes: createTestRoutes({ ports: { [host]: port }, ca, signal }),
+				}),
+		});
+		try {
+			const probe = createNativeSlackConnectProbe(f.session, f.clock);
+			const pending = probeNativeSlackConnect(probe, f.owner.peer, Buffer.from(TOKEN), signal);
+			void pending.catch(() => undefined);
+			await check(f, probe, pending);
+		} finally {
+			await f.close();
+		}
+	}
+
+	it("asks the server that its routes name for Slack", () =>
+		probing("slack.com", async (f, probe, pending) => {
+			const request = await nextRequest(f, pending);
+			expect(request.headers).toContainEqual(["Host", "slack.com"]);
+			await request.end(response());
+			checkResponse(probe, await pending);
+			expect(f.provider.resolutions).toEqual([]);
+		}));
+
+	it("reaches nobody when its routes don't name Slack", () =>
+		probing("gmail.googleapis.com", async (f, _probe, pending) => {
+			await denied(pending);
+			expect(f.provider.requests).toEqual([]);
+		}));
 });

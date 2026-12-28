@@ -8,7 +8,7 @@ import type { TimerClock } from "../../src/kernel/clock.ts";
 import { systemClock } from "../../src/kernel/clock.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
-import type { PinnedAddress } from "../../src/plugins/broker/network/index.ts";
+import type { EgressPolicy, PinnedAddress } from "../../src/plugins/broker/network/index.ts";
 import { withNetworkTestHooks } from "../../src/plugins/broker/network/test-context.ts";
 import { bootstrap, type NativeFixture, type TestDevice } from "../authz/native-fixture.ts";
 import {
@@ -72,6 +72,8 @@ export interface SlackWireRequest {
 
 export interface SlackWireServer {
 	readonly port: number;
+	/** The authority that signed its certificate for slack.com. */
+	readonly ca: string;
 	readonly requests: readonly SlackWireRequest[];
 	readonly failures: readonly string[];
 	readonly resolutions: readonly string[];
@@ -222,6 +224,7 @@ export async function slackWireServer(): Promise<SlackWireServer> {
 	};
 	return Object.freeze({
 		port,
+		ca: certificates.ca,
 		requests,
 		failures,
 		resolutions,
@@ -274,7 +277,11 @@ export interface NativeSlackConnectFixture {
 
 /** Real public Session/TLS setup; no pending credential or enrollment authority. */
 export async function nativeSlackConnectFixture(
-	options: { readonly clock?: TimerClock } = {},
+	options: {
+		readonly clock?: TimerClock;
+		/** What the hub may connect to, once the server's port is known. */
+		readonly networkPolicy?: (provider: SlackWireServer) => EgressPolicy;
+	} = {},
 ): Promise<NativeSlackConnectFixture> {
 	requireLoopbackNetworkGuard();
 	const fixture = sessionFixture(PREFIX);
@@ -335,6 +342,7 @@ export async function nativeSlackConnectFixture(
 			masterKey,
 			clock,
 			bundles: [{ id: bundled.id, package: { ...bundled.lock } }],
+			...(options.networkPolicy && { networkPolicy: options.networkPolicy(provider) }),
 		});
 		transport = await sessionTransport(session, masterKey, folder);
 		opening = false;
