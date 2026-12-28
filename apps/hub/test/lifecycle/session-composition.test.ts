@@ -247,7 +247,14 @@ describe("opening", () => {
 		}
 		const composed = new Composed();
 		const module = noteModule(f, { answer: () => composed });
-		const composition = services(await f.open({ composition: module.composition }));
+		const known = newId();
+		const composition = services(
+			await f.open({
+				composition: module.composition,
+				instanceLookup: (id) =>
+					id === known ? { name: "DYTEST instance", auth: null } : undefined,
+			}),
+		);
 		expect(Object.keys(composition)).toEqual([
 			"registry",
 			"wrap",
@@ -290,8 +297,11 @@ describe("opening", () => {
 			status: 200,
 			body: { id, device, mode, registry },
 		});
-		const ask = { instance: newId(), caller: { kind: "session" }, mode } as const;
+		const ask = { instance: known, caller: { kind: "session" }, mode } as const;
 		expect(composition.readState(ask)).toEqual({ ask, registry });
+		expect(() => composition.readState({ ...ask, instance: newId() })).toThrow(
+			expect.objectContaining({ code: "NOT_FOUND" }),
+		);
 	});
 
 	it("takes credential kinds until the module is composed, and keeps those it has", async () => {

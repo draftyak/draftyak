@@ -119,7 +119,10 @@ export interface HubComposed {
 	closeCall(call: HubCallHandle): void;
 	/** Serves the approval window for the operations the module registered. */
 	approvalWindow(ports: HubReviewPorts): HubApprovalWindow;
-	/** What the owner may see of one instance, without a secret. It refuses as a review builder does. */
+	/**
+	 * What the owner may see of one instance, without a secret. The hub asks only for an instance that
+	 * `lookup` finds. It refuses as a review builder does.
+	 */
 	readState(ask: HubStateAsk): object;
 	/** The store closes only after this settles, whether it resolves or rejects. */
 	close(): Promise<void>;
