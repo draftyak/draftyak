@@ -83,6 +83,22 @@ describe("the texts of deleted mails", () => {
 		check();
 	});
 
+	it("leave no word behind in the index's own pages", async () => {
+		const held = (word: string): boolean =>
+			f.store
+				.read((sql) =>
+					sql.all<{ block: Uint8Array }>("SELECT block FROM main.content_parsed_fts_data"),
+				)
+				.some(({ block }) => Buffer.from(block).includes(word));
+		await receive("aardvark");
+		const mail = await receive("zebrafinch", { subject: "quokkasubject" });
+		expect(["aardvark", "zebrafinch", "quokkasubject"].map(held)).toEqual([true, true, true]);
+		f.apply([deleted(mail)]);
+		expect([waiting(), indexed()]).toEqual([0, 1]);
+		expect(["aardvark", "zebrafinch", "quokkasubject"].map(held)).toEqual([true, false, false]);
+		check();
+	});
+
 	it("are short steps too when a name begins with a NUL", async () => {
 		const names = Array.from({ length: 100 }, () => ({
 			address: "somebody@example.invalid",
