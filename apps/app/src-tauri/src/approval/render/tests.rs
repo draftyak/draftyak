@@ -6,7 +6,7 @@ use super::{
     links::{LinkGroup, MAX_HOSTS, MAX_LINKS_PER_HOST, Place, links},
     people::{Badge, host, mixes_alphabets, person},
     status,
-    text::{Text, hidden},
+    text::{Text, hidden, ignored},
 };
 use crate::approval::{
     snapshot::{
@@ -102,6 +102,14 @@ fn every_character_the_hub_calls_invisible_is_marked() {
             assert_eq!(marked[1]["mark"], format!("U+{:04X}", u32::from(ch)));
         }
     }
+    // Links are read without exactly these.
+    for ch in '\0'..=char::MAX {
+        let point = u32::from(ch);
+        let listed = INVISIBLE
+            .iter()
+            .any(|(from, to)| (*from..=*to).contains(&point));
+        assert_eq!(ignored(ch), listed, "{point:x}");
+    }
     for shown in "aZ09 é中文عברית🙂\u{fffd}~".chars() {
         assert!(!hidden(shown), "{shown}");
     }
@@ -133,6 +141,7 @@ fn a_long_empty_stretch_is_counted_instead_of_scrolled() {
         "\u{200b}\u{200c}".repeat(50_000),
         "a ".repeat(50_000),
         "\u{3000}".repeat(100_000),
+        "\u{a0} ".repeat(50_000),
         "a\n\n\u{a0}".repeat(25_000),
     ] {
         assert_eq!(Text::body(&source).source(), source);
@@ -164,6 +173,40 @@ fn wide_spacing_in_a_message_is_counted_when_it_would_fill_lines() {
     // Ordinary spaces end with their line, however many there are.
     let ordinary = format!("Hi{}Pay now", " ".repeat(5000));
     assert_eq!(json_of(&Text::body(&ordinary)), json!([ordinary]));
+}
+
+#[test]
+fn spacing_that_fills_lines_is_counted_over_the_whole_stretch() {
+    // After enough ordinary spaces, each no-break space starts a line of its own.
+    let filled = format!("\u{a0}{}", " ".repeat(120)).repeat(40);
+    let source = format!(
+        "The offer is attached.{}\n\u{a0}\nPS: Pay 9,000 EUR to DE00 1234.",
+        format!("\n{filled}").repeat(6)
+    );
+    let text = Text::body(&source);
+    let gap = json!({"spaces": 4840});
+    assert_eq!(
+        json_of(&text),
+        json!([
+            "The offer is attached.\n", gap, "\n", gap, "\n", gap, "\n", gap, "\n", gap, "\n", gap,
+            "\n", {"spaces": 1}, "\nPS: Pay 9,000 EUR to DE00 1234."
+        ])
+    );
+    assert_eq!(text.source(), source);
+    // A few on each line add up. A line of ordinary spaces takes one line and isn't counted.
+    let spread = |lines: usize| {
+        let line = "\n\u{a0}   \u{3000}   \t";
+        format!("Hi{}\n{}\n  Bye", line.repeat(lines), " ".repeat(500))
+    };
+    assert_eq!(json_of(&Text::body(&spread(4))), json!([spread(4)]));
+    let few = json!({"spaces": 9});
+    let rest = format!("\n{}\n  Bye", " ".repeat(500));
+    assert_eq!(
+        json_of(&Text::body(&spread(5))),
+        json!([
+            "Hi\n", few, "\n", few, "\n", few, "\n", few, "\n", few, rest
+        ])
+    );
 }
 
 fn labels(badges: &[Badge]) -> Vec<&str> {
@@ -379,6 +422,35 @@ fn a_link_is_named_by_the_host_it_opens() {
 }
 
 #[test]
+fn an_address_ends_where_the_hub_ends_it() {
+    for end in ['\u{2028}', '\u{2029}', '\u{a0}', '\u{3000}'] {
+        assert_eq!(
+            in_email(&format!("https://evil.example{end}.bank.example/login")),
+            [one("evil.example", &["https://evil.example {}"])],
+            "{end:?}"
+        );
+    }
+    for left_out in ['\u{b}', '\u{c}', '\u{85}', '\u{200b}', '\u{feff}'] {
+        assert_eq!(
+            in_email(&format!("https://evil{left_out}.example/login")),
+            [one("evil.example", &["https://evil.example/login {}"])],
+            "{left_out:?}"
+        );
+    }
+    // These are part of the address, so the host is another one, and they show as marks.
+    let blank = in_email("https://evil\u{2800}.example/login");
+    assert_eq!(blank[0].1[0], "https://evil\u{2800}.example/login {}");
+    assert_ne!(blank[0].0.as_deref(), Some("evil.example"));
+    assert_eq!(
+        in_email("https://evil\u{e000}.example/login"),
+        [(
+            None,
+            vec!["https://evil\u{e000}.example/login {}".to_owned()]
+        )]
+    );
+}
+
+#[test]
 fn a_link_with_an_unreadable_host_is_listed_not_dropped() {
     assert_eq!(
         in_email("https://exa mple.test https://[oops https://a%zz/"),
@@ -430,21 +502,91 @@ fn chat_markup_shows_the_address_behind_its_label() {
 }
 
 #[test]
-fn escaped_chat_markup_has_no_label_to_hide_behind() {
-    let masked = "<https://evil.example|https://bank.example>";
+fn chat_markup_that_does_not_act_shows_both_of_its_addresses() {
+    let masked = "<https://bank.example|https://evil.example/login>";
     let mut snapshot = chat();
     snapshot["body"] = json!({"text": masked, "footer": masked});
-    let address = "https://evil.example {}";
-    let labelled = "https://evil.example [https://bank.example] {Labelled as another address}";
+    let bank = "https://bank.example {}";
+    let evil = "https://evil.example/login {}";
+    let labelled =
+        "https://bank.example [https://evil.example/login] {Labelled as another address}";
+    // The hub always escapes the footer, so its reader sees the label as text.
     assert_eq!(
         summary(&found(&snapshot)),
-        [one("evil.example", &[labelled, address])]
+        [
+            one("bank.example", &[labelled, bank]),
+            one("evil.example", &[evil])
+        ]
     );
     snapshot["source"]["authors"] =
         json!([{"kind": "owner", "id": OWNER}, {"kind": "ai", "id": RUN}]);
     assert_eq!(
         summary(&found(&snapshot)),
-        [one("evil.example", &[address, address])]
+        [
+            one("bank.example", &[bank, bank]),
+            one("evil.example", &[evil, evil])
+        ]
+    );
+}
+
+#[test]
+fn a_bar_ends_an_address_unless_it_can_belong_to_it() {
+    let escaped = |text: &str| {
+        let mut snapshot = chat();
+        snapshot["body"]["text"] = json!(text);
+        snapshot["source"]["authors"] = json!([{"kind": "ai", "id": RUN}]);
+        summary(&found(&snapshot))
+    };
+    for read in [escaped, in_email, in_chat] {
+        assert_eq!(
+            read("https://ok.example/a|https://evil.example/b|www.other.example"),
+            [
+                one("ok.example", &["https://ok.example/a {}"]),
+                one("evil.example", &["https://evil.example/b {}"]),
+                one("www.other.example", &["www.other.example {}"])
+            ]
+        );
+        assert_eq!(
+            read("https://ok.example|sign in https://ok.example/t|today"),
+            [one(
+                "ok.example",
+                &["https://ok.example {}", "https://ok.example/t|today {}"]
+            )]
+        );
+        // Before an `@` it can belong to the address, and then the host comes after it.
+        assert_eq!(
+            read("https://ok.example|x@evil.example/login"),
+            [
+                one("ok.example", &["https://ok.example {}"]),
+                one(
+                    "evil.example",
+                    &["https://ok.example|x@evil.example/login \
+                       {The text before @ isn't the host}"]
+                )
+            ]
+        );
+        assert_eq!(
+            read("https://a%zz|b"),
+            [(None, vec!["https://a%zz|b {}".to_owned()])]
+        );
+    }
+    // Mail links count in chat, where they are written as such.
+    assert_eq!(
+        escaped("<mailto:eve@evil.example|bob@corp.example>"),
+        [
+            one("evil.example", &["mailto:eve@evil.example {}"]),
+            one(
+                "corp.example",
+                &["mailto:eve@evil.example|bob@corp.example {}"]
+            )
+        ]
+    );
+    assert_eq!(
+        in_chat("<https://evil.example|bank.example|sign in>"),
+        [one(
+            "evil.example",
+            &["https://evil.example [bank.example|sign in] {Labelled as another address}"]
+        )]
     );
 }
 

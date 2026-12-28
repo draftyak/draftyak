@@ -27,7 +27,7 @@
 	const mark = (label) => directed("ltr", make("span", "mark", label));
 	const markLabel = ({ mark: point, times, emptyLines, spaces }) => {
 		if (emptyLines) return `${emptyLines} empty lines`;
-		if (spaces) return `${spaces} spaces`;
+		if (spaces) return spaces > 1 ? `${spaces} spaces` : "1 space";
 		if (point === "U+0020") return `${times} spaces`;
 		return times > 1 ? `${point} ×${times}` : point;
 	};
