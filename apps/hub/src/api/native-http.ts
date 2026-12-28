@@ -11,7 +11,7 @@ import {
 } from "./device-capabilities-paths.ts";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
-import { isMailPath } from "./mail-paths.ts";
+import { isMailPath, mailRequestBytes } from "./mail-paths.ts";
 import { POLICY_BASE, takenBack } from "./policy-paths.ts";
 import {
 	isBodylessSchedulingWrite,
@@ -92,7 +92,7 @@ export async function readNativeHttpOperation(
 		throw new NativeHttpRequestError();
 	const maxBytes = hasGmailFlowBody(method, path)
 		? GMAIL_FLOW_REQUEST_BYTES
-		: bodyLimit(method, path);
+		: mailRequestBytes(method, path) || bodyLimit(method, path);
 	const length = request.headers["content-length"];
 	let expected = 0;
 	if (maxBytes > 0) {

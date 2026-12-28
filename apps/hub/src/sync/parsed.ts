@@ -32,7 +32,7 @@ import {
 } from "./raw-store.ts";
 import { messageMetadataDigest, readMetadataReceipt } from "./receipt.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
-import { SEARCH, searchMatch, searchWords } from "./search.ts";
+import { SEARCH, scopeStart, searchMatch, searchWords } from "./search.ts";
 
 export const MAX_PARSED_JSON_BYTES = 4_194_304;
 export const MAX_PARSED_ACCOUNT_BYTES = 67_108_864;
@@ -369,16 +369,7 @@ const mailboxOf = (
 	{ ownerAddress: address }: Context,
 ): OwnMailbox => ({ accountId, address });
 function parsedScope(input: MetadataAccountRef, context: Context): string {
-	const hex = (value: string): string => Buffer.from(value, "utf8").toString("hex");
-	return [
-		"dyparsedv1",
-		hex(context.ownerId),
-		hex(input.accountId),
-		String(input.generation),
-		hex(input.pluginInstanceId),
-		hex(input.mode),
-		context.accountDigest,
-	].join("z");
+	return `${scopeStart({ ...input, userId: context.ownerId })}${context.accountDigest}`;
 }
 /** What a page shows of a mail's header. 0009_search_headers.sql fills older rows the same way. */
 function searchedHeader(mail: ParsedMail): { subject: string; addresses: string } {

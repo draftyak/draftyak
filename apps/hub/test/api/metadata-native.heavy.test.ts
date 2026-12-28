@@ -211,6 +211,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"requestDraftSend",
 		"saveDraftRevision",
 		"startGmailFlow",
+		"searchMail",
 		"startReplyDraft",
 		"stopAutoDraft",
 		"withdrawProvider",
