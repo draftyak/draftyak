@@ -10,6 +10,7 @@ import {
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
 } from "../../src/api/device/context.ts";
+import { openGmailSendChannel } from "../../src/channels/gmail/send-runtime.ts";
 import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { ChannelServicesError } from "../../src/lifecycle/channel-services.ts";
@@ -338,6 +339,8 @@ describe("start and stop", () => {
 		hub.stdin.push(initial());
 		await until(() => expect(start).toHaveBeenCalledTimes(1));
 		expect(hub.stdout.frames()).toEqual([READY, { keepAwake: 1_800_000_000_000 }]);
+		// Chat has no sender yet, so its items are held.
+		expect(start.mock.calls[0]?.[0].channels).toEqual({ email: openGmailSendChannel });
 		hub.stdin.push(shutdown());
 		await ended(hub, 0);
 		expect(order).toEqual(["started while ready", "drained", "stop steps", "devices closed"]);

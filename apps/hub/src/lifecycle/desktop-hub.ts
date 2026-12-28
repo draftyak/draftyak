@@ -7,6 +7,7 @@ import {
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
+import { openGmailSendChannel } from "../channels/gmail/send-runtime.ts";
 import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import {
@@ -243,7 +244,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		};
 		let sending: SendPath | undefined;
 		let services: ChannelServices | undefined;
-		void started(() => context.startSending({ ...shared, keepAwake }))
+		void started(() =>
+			context.startSending({ ...shared, keepAwake, channels: { email: openGmailSendChannel } }),
+		)
 			.then((path) => {
 				sending = path;
 				return terminal.then(() => path.drain());

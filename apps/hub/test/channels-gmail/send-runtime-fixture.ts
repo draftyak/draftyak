@@ -377,7 +377,9 @@ export function inMinutes(minutes: number): Extract<Schedule, { kind: "at" }> {
  */
 export class RuntimeHub {
 	readonly clock: TestClock = new FakeClock(Date.now());
-	readonly google: Google = new Google(() => this.clock.wall);
+	/** How far Google's clock is ahead of the hub's. */
+	googleAheadMs = 0;
+	readonly google: Google = new Google(() => this.clock.wall + this.googleAheadMs);
 	readonly mailboxes: ConnectedMailbox[] = [];
 	readonly #files = sessionFixture("draftyak-gmail-runtime-");
 	#device: TestDevice | undefined;
