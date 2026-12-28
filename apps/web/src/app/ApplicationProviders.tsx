@@ -1,9 +1,20 @@
-import { type ReactElement, useEffect, useSyncExternalStore } from "react";
+import {
+	type ReactElement,
+	type RefObject,
+	useCallback,
+	useEffect,
+	useRef,
+	useSyncExternalStore,
+} from "react";
 import { AiRoutingScreen } from "../features/ai-routing/AiRoutingScreen.tsx";
 import type { ApplicationViewProps } from "./Application.tsx";
 
-/** The owner's AI providers, and what each account allows them. */
-export function ApplicationProviders({ providers }: ApplicationViewProps): ReactElement {
+function Providers({
+	providers,
+	view,
+}: Pick<ApplicationViewProps, "providers"> & {
+	readonly view: RefObject<HTMLElement | null>;
+}): ReactElement {
 	const snapshot = useSyncExternalStore(providers.subscribe, providers.getSnapshot);
 	const { can, intents, open, refetch, retry } = providers;
 	useEffect(() => {
@@ -20,8 +31,15 @@ export function ApplicationProviders({ providers }: ApplicationViewProps): React
 			left.abort();
 		};
 	}, [open, refetch]);
+	// The button is gone once the hub has answered.
+	const passFocusOn = useCallback(
+		(button: HTMLButtonElement) => () => {
+			if (document.activeElement === button) view.current?.focus();
+		},
+		[view],
+	);
 	const again = (
-		<button type="button" onClick={retry}>
+		<button type="button" ref={passFocusOn} onClick={retry}>
 			Try again
 		</button>
 	);
@@ -63,4 +81,14 @@ export function ApplicationProviders({ providers }: ApplicationViewProps): React
 		default:
 			return <p role="status">Loading your AI providers.</p>;
 	}
+}
+
+/** The owner's AI providers, and what each account allows them. */
+export function ApplicationProviders({ providers }: ApplicationViewProps): ReactElement {
+	const view = useRef<HTMLDivElement>(null);
+	return (
+		<div className="application__providers" ref={view} tabIndex={-1}>
+			<Providers providers={providers} view={view} />
+		</div>
+	);
 }
