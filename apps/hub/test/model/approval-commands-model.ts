@@ -8,14 +8,18 @@ import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 import type { Candidate } from "../outbox/propose-fixture.ts";
+import type { Sends } from "../outbox/settle-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { closeFixture, envelope, fixture, native } = await import(
 	"../identity/challenges-fixture.ts"
 );
-const { claim, itemRow, version } = await import("../outbox/claim-fixture.ts");
+const { version } = await import("../outbox/claim-fixture.ts");
+const { credential, gmailReceipt, move } = await import("../outbox/settle-fixture.ts");
+const { sendMigrations, SLACK_CHANNEL, ticketFor } = await import("../outbox/settle-hub.ts");
 const { AuthzError } = await import("../../src/authz/errors.ts");
 const { pairConfirmPinScope, revokePinScope } = await import("../../src/authz/scopes.ts");
+const { CredentialVault } = await import("../../src/credentials/vault.ts");
 const { ChallengeError } = await import("../../src/identity/challenges.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
@@ -23,6 +27,9 @@ const { expireNativeOutboxMissed, expireNativeOutboxPending } = await import(
 	"../../src/outbox/propose.ts"
 );
 const { ProposalError } = await import("../../src/outbox/propose-errors.ts");
+const { settleNativeOutboxSend } = await import("../../src/outbox/settle.ts");
+const { SendTicketStorage } = await import("../../src/outbox/ticket-storage.ts");
+const { claimApprovedSend, readSendClaim } = await import("../../src/outbox/verifier.ts");
 const { voidNativeOutboxItem, voidNativeOutboxItems } = await import("../../src/outbox/void.ts");
 const { CONFIRMATION_PRESETS } = await import("@draftyak/protocol/entities/device");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
@@ -40,6 +47,15 @@ const MINUTE = 60_000,
 	UNDO_MS = 10_000,
 	HORIZON_MS = 30 * DAY,
 	PIN_TRIES = 5;
+/** How the request of a claimed item can end. The last two only follow an uncertain end. */
+const ENDS = {
+	sent: "SENT",
+	failed: "FAILED",
+	uncertain: "UNKNOWN",
+	"proved later": "SENT",
+	"not found later": "NEEDS_REAPPROVAL",
+} as const;
+type End = keyof typeof ENDS;
 
 /**
  * What can be the only thing wrong with an answer, up to the policy, and then with a request for a
@@ -70,8 +86,10 @@ export const CASES = [
 	"asked for an expired item",
 	"schedule too far ahead",
 	"proposed before the last change",
+	"proposed after it was sent",
 	"draft locked",
 	"draft locked by a send",
+	"draft locked by an uncertain send",
 	"superseded",
 	"old challenge deleted",
 	"approval lapsed",
@@ -82,10 +100,16 @@ export const CASES = [
 	"voided",
 	"claimed",
 	"claimed again",
+	"claimed after its end",
 	"claimed too early",
 	"claimed too late",
 	"claimed without its approver",
 	"claimed in a later epoch",
+	"sent",
+	"failed",
+	"uncertain",
+	"proved later",
+	"not found later",
 ] as const;
 type Case = (typeof CASES)[number];
 export type Counts = Record<Case, number>;
@@ -97,13 +121,18 @@ type State =
 	| "APPROVED"
 	| "SCHEDULED"
 	| "SENDING"
+	| "UNKNOWN"
+	| "SENT"
+	| "FAILED"
 	| "NEEDS_REAPPROVAL"
 	| "SUPERSEDED"
 	| "EXPIRED";
 const PENDING: readonly State[] = ["PENDING_APPROVAL"],
 	APPROVED: readonly State[] = ["APPROVED", "SCHEDULED"],
 	OPEN: readonly State[] = [...PENDING, ...APPROVED],
-	LIVE: readonly State[] = [...APPROVED, "SENDING"];
+	CLAIMED: readonly State[] = ["SENDING", "UNKNOWN"],
+	/** Nobody can propose the draft again. */
+	LIVE: readonly State[] = [...APPROVED, ...CLAIMED];
 interface Plan {
 	readonly schedule: number | null;
 	readonly approvals: number;
@@ -123,6 +152,8 @@ interface Calls {
 	issue(item: number, device: number): unknown;
 	accept(challenge: number, peer: number, how: How): unknown;
 	claim(item: number): unknown;
+	/** Tells how a claimed item's request ended, and lets the item and its draft follow. */
+	settle(item: number, end: End): unknown;
 	missed(item: number): unknown;
 	expired(item: number): unknown;
 	void(item: number, reason: NativeOutboxVoidReason): unknown;
@@ -145,6 +176,9 @@ interface Item extends Plan {
 	updatedAt: number;
 	notBefore: number | null;
 	deliverBy: number | null;
+	claimedAt: number | null;
+	/** Whether the claim could issue a ticket, without which there is no request. */
+	ticket: boolean;
 }
 interface Asked {
 	readonly item: number;
@@ -184,7 +218,7 @@ function at<T>(list: readonly T[], index: number): T {
 class Oracle implements Calls {
 	readonly #seen: Counts;
 	readonly #replayCounts: boolean;
-	readonly #drafts: { updatedAt: number; strict: boolean }[] = [];
+	readonly #drafts: { updatedAt: number; strict: boolean; sent: boolean }[] = [];
 	readonly #devices: { epoch: number; revoked: boolean }[];
 	readonly #approvals: Approval[] = [];
 	readonly items: Item[] = [];
@@ -202,18 +236,24 @@ class Oracle implements Calls {
 	}
 
 	propose(draft: number, device: number, { schedule, approvals, expiresAt }: Plan): string {
-		this.#drafts[draft] ??= { updatedAt: this.wall, strict: false };
+		this.#drafts[draft] ??= { updatedAt: this.wall, strict: false, sent: false };
 		const known = at(this.#drafts, draft),
 			mine = this.items.filter((item) => item.draft === draft),
 			live = mine.find(({ state }) => LIVE.includes(state));
 		if (this.#refusal(device)) return "PROPOSAL_STALE";
 		if (this.wall < known.updatedAt) {
-			if (!live) this.#seen["proposed before the last change"]++;
+			if (!live && !known.sent) this.#seen["proposed before the last change"]++;
 			return "PROPOSAL_STALE";
 		}
 		if (live) {
-			this.#seen[live.state === "SENDING" ? "draft locked by a send" : "draft locked"]++;
+			if (live.state === "SENDING") this.#seen["draft locked by a send"]++;
+			else if (live.state === "UNKNOWN") this.#seen["draft locked by an uncertain send"]++;
+			else this.#seen["draft locked"]++;
 			return "DRAFT_LOCKED";
+		}
+		if (known.sent) {
+			this.#seen["proposed after it was sent"]++;
+			return "PROPOSAL_STALE";
 		}
 		for (const old of mine)
 			if (PENDING.includes(old.state)) {
@@ -235,6 +275,8 @@ class Oracle implements Calls {
 			updatedAt: this.wall,
 			notBefore: null,
 			deliverBy: null,
+			claimedAt: null,
+			ticket: false,
 		});
 		known.updatedAt = this.wall;
 		return "done";
@@ -422,9 +464,9 @@ class Oracle implements Calls {
 			{ notBefore, deliverBy } = item,
 			live = this.#live(item),
 			wrong: Case[] = [];
-		if (notBefore === null || deliverBy === null || !LIVE.includes(item.state))
-			return "PROPOSAL_STALE";
-		if (item.state === "SENDING") wrong.push("claimed again");
+		if (notBefore === null || deliverBy === null) return "PROPOSAL_STALE";
+		if (CLAIMED.includes(item.state)) wrong.push("claimed again");
+		else if (!APPROVED.includes(item.state)) wrong.push("claimed after its end");
 		if (item.epoch !== this.#epoch) wrong.push("claimed in a later epoch");
 		if (this.wall < notBefore) wrong.push("claimed too early");
 		if (this.wall > deliverBy) wrong.push("claimed too late");
@@ -435,7 +477,24 @@ class Oracle implements Calls {
 		if (wrong.length > 0) return "PROPOSAL_STALE";
 		item.state = "SENDING";
 		item.updatedAt = Math.max(this.wall, item.updatedAt);
-		for (const approval of live) approval.consumedAt = item.updatedAt;
+		item.claimedAt = item.updatedAt;
+		item.ticket = this.wall < deliverBy;
+		for (const approval of live) approval.consumedAt = item.claimedAt;
+		return "done";
+	}
+	settle(index: number, end: End): string {
+		const item = at(this.items, index),
+			draft = at(this.#drafts, item.draft),
+			state = ENDS[end];
+		// A request can't end before it began. Only a later proof may come with a clock that was set back.
+		if (item.state === "SENDING" && this.wall < item.updatedAt) return "PROPOSAL_STALE";
+		item.state = state;
+		item.reason = state === "NEEDS_REAPPROVAL" ? "not_found" : null;
+		item.updatedAt = Math.max(this.wall, item.updatedAt);
+		if (state !== "UNKNOWN")
+			draft.updatedAt = Math.max(this.wall, draft.updatedAt, item.claimedAt ?? 0);
+		draft.sent = state === "SENT";
+		this.#seen[end]++;
 		return "done";
 	}
 	missed(index: number): boolean {
@@ -496,7 +555,7 @@ class Oracle implements Calls {
 			devices: this.#devices.map(({ epoch, revoked }) => ({ epoch, revoked })),
 			pin: { failures: this.#failures, locked: this.locked },
 			items: this.items.map(
-				({ state, reason, updatedAt, notBefore, deliverBy, expiresAt }, index) => ({
+				({ state, reason, updatedAt, notBefore, deliverBy, expiresAt, claimedAt }, index) => ({
 					index,
 					state,
 					reason,
@@ -504,7 +563,7 @@ class Oracle implements Calls {
 					notBefore,
 					deliverBy,
 					expiresAt,
-					lock: state === "SENDING" ? "consumed" : OPEN.includes(state) ? "active" : "released",
+					lock: claimedAt !== null ? "consumed" : OPEN.includes(state) ? "active" : "released",
 				}),
 			),
 			challenges: this.challenges
@@ -603,7 +662,9 @@ class Oracle implements Calls {
 	draft(choice: number): number {
 		const all = this.#drafts.map((_, draft) => draft),
 			free = all.filter(
-				(draft) => !this.items.some((item) => item.draft === draft && LIVE.includes(item.state)),
+				(draft) =>
+					!at(this.#drafts, draft).sent &&
+					!this.items.some((item) => item.draft === draft && LIVE.includes(item.state)),
 			),
 			from = choice === 7 ? all : free;
 		return choice < 4 || from.length === 0 ? all.length : at(from, choice % from.length);
@@ -628,33 +689,51 @@ interface Known {
 /** The hub's own services over one encrypted store. */
 class World implements Calls {
 	readonly f: Fixture;
+	readonly #sends: Sends;
 	readonly #strict: Set<string>;
 	readonly #drafts: Candidate[] = [];
+	/** Each draft's account has a stored token, which the ticket for a request names. */
+	readonly #tokens: string[] = [];
 	readonly #devices: TestDevice[];
-	readonly #items: { readonly id: string; readonly version: number }[] = [];
+	readonly #items: { readonly id: string; readonly version: number; readonly draft: number }[] = [];
 	readonly #challenges: Known[] = [];
 	constructor(f: Fixture, strict: Set<string>) {
+		const { store, audit, key } = f.native,
+			vault = new CredentialVault(store, audit, key);
 		this.f = f;
+		this.#sends = { f, vault, storage: new SendTicketStorage(store, audit, vault, key, f.clock) };
 		this.#strict = strict;
 		this.#devices = [f.device];
 	}
 	static async open(): Promise<World> {
 		const strict = new Set<string>(),
-			f = await fixture({
-				id: "dytest",
-				evaluate: async ({ accountId }) => ({
-					kind: "require",
-					approvals: strict.has(accountId) ? 2 : 1,
-				}),
-			});
+			f = await fixture(
+				{
+					id: "dytest",
+					evaluate: async ({ accountId }) => ({
+						kind: "require",
+						approvals: strict.has(accountId) ? 2 : 1,
+					}),
+				},
+				{},
+				{ extraMigrations: sendMigrations },
+			);
 		// Schedules start at a full minute, so every history has to start at one too.
 		f.time.wall = Math.ceil(f.time.wall / MINUTE) * MINUTE;
 		return new World(f, strict);
 	}
+	/** Closing the hub checks its audit log. */
+	close(): Promise<void> {
+		this.#sends.storage.destroy();
+		return closeFixture(this.f);
+	}
 	/** Mails and chat messages in turn. */
 	propose(draft: number, device: number, { schedule, approvals, expiresAt }: Plan): void {
 		const { f } = this;
-		this.#drafts[draft] ??= f.candidate({ channel: draft % 2 === 0 ? "email" : "chat" });
+		if (!this.#drafts[draft]) {
+			this.#drafts[draft] = f.candidate({ channel: draft % 2 === 0 ? "email" : "chat" });
+			this.#signIn(draft);
+		}
 		const { input } = at(this.#drafts, draft),
 			id = newId(f.time.wall),
 			when: Schedule =
@@ -675,7 +754,7 @@ class World implements Calls {
 				expiresAt,
 				snapshot: { ...input.snapshot, epoch, outbox: id, schedule: when },
 			});
-		this.#items.push({ id, version: record.targetVersion });
+		this.#items.push({ id, version: record.targetVersion, draft });
 	}
 	issue(item: number, by: number): void {
 		const device = at(this.#devices, by),
@@ -715,13 +794,63 @@ class World implements Calls {
 	}
 	claim(item: number): void {
 		const { f } = this,
-			{ id } = at(this.#items, item),
-			account = f.readAccount(String(itemRow(f, id).account_id));
-		claim(f, {
-			outboxId: id,
-			version: version(f, id),
-			accountGeneration: account?.generation ?? 0,
+			{ id, draft } = at(this.#items, item),
+			{ ownerId, kind } = this.#ownerOf(draft),
+			input = {
+				outboxId: id,
+				version: version(f, id),
+				accountGeneration: f.readAccount(ownerId)?.generation ?? 0,
+			};
+		f.target.write((tx, scope) => {
+			const facts = readSendClaim(
+				f.verifier,
+				tx,
+				scope,
+				claimApprovedSend(f.verifier, tx, scope, input),
+			);
+			// At its very last moment an item can be claimed, but no ticket can be issued any more.
+			if (f.time.wall < facts.deliverBy)
+				this.#sends.storage.insertInTransaction(
+					tx,
+					ticketFor(facts, at(this.#tokens, draft), kind),
+				);
 		});
+	}
+	settle(item: number, end: End): void {
+		const { f, storage } = this.#sends,
+			{ id, draft } = at(this.#items, item),
+			state = ENDS[end];
+		f.target.write((tx, scope) => {
+			const found = () => storage.find(tx, "outbox_id", id);
+			if (found()?.state === "ISSUED")
+				for (const step of ["REDEEMED", "SENDING"] as const) move(this.#sends, tx, id, step);
+			const attempt = found();
+			if (!attempt) throw new Error("DYTEST attempt missing");
+			if (state !== "SENT") move(this.#sends, tx, id, state);
+			else if (this.#ownerOf(draft).kind === "slack-token")
+				storage.completeSlackSendInTransaction(tx, attempt, {
+					channelId: SLACK_CHANNEL,
+					ts: `${1_800_000_000 + item}.000100`,
+				});
+			else {
+				const receipt = gmailReceipt(),
+					message = { ...receipt.message, providerId: `DYTEST-message-${item}` };
+				storage.completeGmailSendInTransaction(tx, attempt, { ...receipt, message });
+			}
+			settleNativeOutboxSend(f.target, tx, scope, id);
+		});
+	}
+	#ownerOf(draft: number) {
+		const { accountId, channel } = at(this.#drafts, draft).binding;
+		return {
+			ownerKind: "account",
+			ownerId: accountId,
+			kind: channel === "chat" ? "slack-token" : "gmail-oauth",
+		} as const;
+	}
+	#signIn(draft: number): void {
+		const { ownerId, kind } = this.#ownerOf(draft);
+		this.#tokens[draft] = credential(this.#sends, ownerId, kind);
 	}
 	missed(item: number): boolean {
 		return expireNativeOutboxMissed(this.f.target, at(this.#items, item).id);
@@ -1161,11 +1290,36 @@ const nothing = fc.constant<Command | undefined>(undefined),
 			await run.call(`is item ${old} expired`, (hub) => hub.expired(old));
 		},
 	),
+	/** A claimed item's request ends, often uncertainly. Before and after, its draft is proposed. */
+	settle = command(
+		"settle",
+		fc.record({
+			item: choice,
+			proposal,
+			before: pause,
+			end: fc.constantFrom<End[]>("sent", "failed", "uncertain", "uncertain"),
+			proof: fc.constantFrom<End[]>("proved later", "not found later"),
+			times: fc.constantFrom(1, 2),
+		}),
+		async (run, { item: which, proposal: given, before, end, proof, times }) => {
+			const { oracle } = run,
+				index = oracle.item(which, CLAIMED),
+				item = at(oracle.items, index);
+			for (let n = 0; n < times && item.ticket && CLAIMED.includes(item.state); n++) {
+				const how = item.state === "UNKNOWN" ? proof : end;
+				await suggest(run, item.draft, given);
+				await before?.run(run);
+				await run.call(`the request of item ${index} is ${how}`, (hub) => hub.settle(index, how));
+				await suggest(run, item.draft, given);
+			}
+		},
+	),
 	send = command(
 		"claim",
 		fc.record({
 			item: choice,
 			proposal,
+			after: fc.oneof({ weight: 2, arbitrary: nothing }, { weight: 1, arbitrary: settle }),
 			course: fc.oneof(
 				{ weight: 4, arbitrary: claimAt("due", nothing, 0, 1) },
 				{ weight: 2, arbitrary: claimAt("due", nothing, -1) },
@@ -1175,7 +1329,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 				{ weight: 3, arbitrary: claimAt("due", restored, 0, 1) },
 			),
 		}),
-		async (run, { item: which, proposal: given, course: { between, to, by } }) => {
+		async (run, { item: which, proposal: given, course: { between, to, by }, after }) => {
 			await approved(run, given);
 			// Picked before the change, because `due` knows only the items of the current epoch.
 			const item = run.oracle.item(which, APPROVED);
@@ -1183,6 +1337,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 			run.move({ to, by, clocks: "both" }, at(run.oracle.items, item));
 			const claimed = () => run.call(`item ${item} is claimed`, (hub) => hub.claim(item));
 			if (await claimed()) await claimed();
+			await after?.run(run);
 		},
 	),
 	challenge = command("challenge", fc.record({ item: choice, device: choice }), ask),
@@ -1277,6 +1432,7 @@ const anything = oneOf(
 	[3, itemTime],
 	[3, drift],
 	[12, send],
+	[5, settle],
 	[6, sweep],
 	[3, stop],
 	[2, tighten],
@@ -1297,7 +1453,7 @@ export const histories = (replayPath?: string): fc.Arbitrary<History> =>
 			...(replayPath === undefined ? {} : { replayPath }),
 		}),
 	});
-/** Plays one history on a new hub. Closing the hub checks its audit log. */
+/** Plays one history on a new hub. */
 export async function play(
 	{ approvers, first, commands }: History,
 	seen: Counts,
@@ -1312,7 +1468,7 @@ export async function play(
 		await fc.asyncModelRun(() => ({ model: run, real: undefined }), commands);
 		finished = true;
 	} finally {
-		await closeFixture(world.f).catch((error: unknown) => {
+		await world.close().catch((error: unknown) => {
 			if (finished) throw error;
 		});
 	}
