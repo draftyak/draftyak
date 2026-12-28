@@ -1,0 +1,366 @@
+[
+	{
+		"contract": "product-api",
+		"id": "acknowledgeSchedulingNotice",
+		"method": "PUT",
+		"path": "/api/v1/scheduling/notice",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/notice"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "cancelOutboxItem",
+		"method": "POST",
+		"path": "/api/v1/scheduling/outbox/{outboxId}/cancel",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "outboxId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": "/outboxId",
+		"targets": [
+			"/api/v1/scheduling/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH/cancel"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "discardDraft",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/discard",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "draftId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 4096,
+		"responseBytes": 2162688,
+		"item": "/current/draft/id",
+		"targets": [
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH/discard"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getCurrentDraft",
+		"method": "GET",
+		"path": "/api/v1/drafts/{draftId}",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "draftId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 2162688,
+		"item": "/draft/id",
+		"targets": [
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getOutboxItem",
+		"method": "GET",
+		"path": "/api/v1/outbox/{outboxId}",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "outboxId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/id",
+		"targets": [
+			"/api/v1/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "getSchedulingNotice",
+		"method": "GET",
+		"path": "/api/v1/scheduling/notice",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/notice"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "listConversationDrafts",
+		"method": "GET",
+		"path": "/api/v1/drafts",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "conversationId",
+				"in": "query",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 2162688,
+		"item": "/conversationId",
+		"targets": [
+			"/api/v1/drafts?conversationId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "listPlugins",
+		"method": "GET",
+		"path": "/api/v1/plugins",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 65536,
+		"item": null,
+		"targets": [
+			"/api/v1/plugins"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageAudit",
+		"method": "GET",
+		"path": "/api/v1/audit",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "beforeId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 262144,
+		"item": null,
+		"targets": [
+			"/api/v1/audit",
+			"/api/v1/audit?beforeId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageDevices",
+		"method": "GET",
+		"path": "/api/v1/devices",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "afterId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 65536,
+		"item": null,
+		"targets": [
+			"/api/v1/devices",
+			"/api/v1/devices?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageDraftRevisions",
+		"method": "GET",
+		"path": "/api/v1/drafts/{draftId}/revisions",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "draftId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			},
+			{
+				"name": "afterRev",
+				"in": "query",
+				"required": false,
+				"form": "revision"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 2162688,
+		"item": "/draftId",
+		"targets": [
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH/revisions",
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH/revisions?afterRev=7"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageOutboxItems",
+		"method": "GET",
+		"path": "/api/v1/outbox",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "accountId",
+				"in": "query",
+				"required": true,
+				"form": "id"
+			},
+			{
+				"name": "before",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 1048576,
+		"item": "/accountId",
+		"targets": [
+			"/api/v1/outbox?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+			"/api/v1/outbox?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH&before=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageScheduledSends",
+		"method": "GET",
+		"path": "/api/v1/scheduling/outbox",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "afterId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 262144,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/outbox",
+			"/api/v1/scheduling/outbox?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "requestDraftSend",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/send-requests",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "draftId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 1024,
+		"responseBytes": 2162688,
+		"item": null,
+		"targets": [
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH/send-requests"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "saveDraftRevision",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/revisions",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "draftId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 1048576,
+		"responseBytes": 2162688,
+		"item": "/current/draft/id",
+		"targets": [
+			"/api/v1/drafts/01JAZ3W3B6Q8M2V0G5T9K4X7RH/revisions"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "startReplyDraft",
+		"method": "POST",
+		"path": "/api/v1/messages/{messageId}/drafts",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "messageId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 4096,
+		"responseBytes": 2162688,
+		"item": "/messageId",
+		"targets": [
+			"/api/v1/messages/01JAZ3W3B6Q8M2V0G5T9K4X7RH/drafts"
+		]
+	}
+]

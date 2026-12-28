@@ -35,8 +35,12 @@ pub const MAX_READ_BYTES: usize = 16_384;
 const MAX_READ_PATH: usize = 256;
 const DEVICE_API: &str = "/device/v1/";
 const PARAMETER: &str = "<id>";
-const SETTINGS_BYTES: usize = 4096;
+/// The hub's limits for one message, by what it carries.
+const SMALL_BYTES: usize = 4096;
+const LIST_BYTES: usize = 65_536;
+const LONG_LIST_BYTES: usize = 262_144;
 const RECORDS_BYTES: usize = 1_048_576;
+const DRAFT_BYTES: usize = 2_162_688;
 /// The hub keeps this answer's connection open and ends the pairing window with it.
 const HELD_ROUTE: &str = "pairing-window";
 /// Read through [`crate::device_events`], never as a request.
@@ -112,19 +116,24 @@ impl std::error::Error for ExchangeError {}
 pub enum ParameterForm {
     /// A record's id.
     Id,
-    /// Where an older page starts, as the hub named it.
+    /// Where an older page of mail starts, as the hub named it.
     Cursor,
+    /// The number of a draft's revision, or 0 for the place before the first one.
+    Revision,
 }
 impl ParameterForm {
     fn admits(self, value: &str) -> bool {
+        let number = |text: &str, digits: usize| {
+            (1..=digits).contains(&text.len())
+                && text.bytes().all(|byte| byte.is_ascii_digit())
+                && (text == "0" || !text.starts_with('0'))
+        };
         match self {
             Self::Id => common::id(value),
-            Self::Cursor => value.split_once('.').is_some_and(|(time, id)| {
-                (1..=16).contains(&time.len())
-                    && time.bytes().all(|byte| byte.is_ascii_digit())
-                    && (time == "0" || !time.starts_with('0'))
-                    && common::id(id)
-            }),
+            Self::Cursor => value
+                .split_once('.')
+                .is_some_and(|(time, id)| number(time, 16) && common::id(id)),
+            Self::Revision => number(value, 15),
         }
     }
 }
@@ -155,8 +164,8 @@ impl Parameter {
     }
 }
 
-/// A route of the hub's product API that a paired device may use. A request has at most one
-/// parameter of each form.
+/// A route of the hub's product API that a paired device may use. Its first parameter takes the
+/// `id` of a request and its second one, where there is one, takes `before`.
 #[derive(Clone, Copy, Debug)]
 pub struct ProductRoute {
     pub id: &'static str,
@@ -165,7 +174,7 @@ pub struct ProductRoute {
     pub parameters: &'static [Parameter],
     pub request_bytes: usize,
     pub response_bytes: usize,
-    /// Where an answer about one item names it: a JSON pointer.
+    /// Where every answer about one item names it: a JSON pointer.
     pub item: Option<&'static str>,
 }
 impl ProductRoute {
@@ -186,18 +195,22 @@ impl ProductRoute {
             item,
         }
     }
+    /// The same route as one that changes something, with a body of at most `request_bytes`.
+    const fn change(self, method: &'static str, request_bytes: usize) -> Self {
+        Self {
+            method,
+            request_bytes,
+            ..self
+        }
+    }
     /// The path and query for `id` and `before`, unless one of them is missing, malformed or
     /// without a place here.
     fn target(&self, id: Option<&str>, before: Option<&str>) -> Option<String> {
         let mut path = self.path.to_owned();
         let mut query = String::new();
-        let (mut id, mut before) = (id, before);
+        let mut values = [id, before].into_iter();
         for parameter in self.parameters {
-            let value = match parameter.form {
-                ParameterForm::Id => id.take(),
-                ParameterForm::Cursor => before.take(),
-            };
-            let Some(value) = value else {
+            let Some(value) = values.next()? else {
                 if parameter.required {
                     return None;
                 }
@@ -215,17 +228,49 @@ impl ProductRoute {
                 query.push_str(value);
             }
         }
-        (id.is_none() && before.is_none()).then(|| path + &query)
+        values.all(|value| value.is_none()).then(|| path + &query)
     }
 }
-/// Compared with the hub's own descriptors through `tests/fixtures/device-routes.json`.
+/// Compared with the hub's own descriptors through `tests/fixtures/device-routes.json`, and through
+/// `device-routes-awaited.json` beside it for what the hub gets next.
 pub const PRODUCT_ROUTES: &[ProductRoute] = &[
+    ProductRoute::read(
+        "acknowledgeSchedulingNotice",
+        "/api/v1/scheduling/notice",
+        &[],
+        SMALL_BYTES,
+        None,
+    )
+    .change("PUT", 0),
+    ProductRoute::read(
+        "cancelOutboxItem",
+        "/api/v1/scheduling/outbox/{outboxId}/cancel",
+        &[Parameter::path("outboxId")],
+        SMALL_BYTES,
+        Some("/outboxId"),
+    )
+    .change("POST", 0),
+    ProductRoute::read(
+        "discardDraft",
+        "/api/v1/drafts/{draftId}/discard",
+        &[Parameter::path("draftId")],
+        DRAFT_BYTES,
+        Some("/current/draft/id"),
+    )
+    .change("POST", SMALL_BYTES),
     ProductRoute::read(
         "getAccount",
         "/api/v1/accounts/{accountId}",
         &[Parameter::path("accountId")],
         RECORDS_BYTES,
         Some("/account/id"),
+    ),
+    ProductRoute::read(
+        "getCurrentDraft",
+        "/api/v1/drafts/{draftId}",
+        &[Parameter::path("draftId")],
+        DRAFT_BYTES,
+        Some("/draft/id"),
     ),
     ProductRoute::read(
         "getMessageBody",
@@ -235,17 +280,46 @@ pub const PRODUCT_ROUTES: &[ProductRoute] = &[
         Some("/messageId"),
     ),
     ProductRoute::read(
+        "getOutboxItem",
+        "/api/v1/outbox/{outboxId}",
+        &[Parameter::path("outboxId")],
+        RECORDS_BYTES,
+        Some("/id"),
+    ),
+    ProductRoute::read(
         "getOwnerSettings",
         "/api/v1/settings",
         &[],
-        SETTINGS_BYTES,
+        SMALL_BYTES,
         None,
     ),
+    ProductRoute::read(
+        "getSchedulingNotice",
+        "/api/v1/scheduling/notice",
+        &[],
+        SMALL_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "listConversationDrafts",
+        "/api/v1/drafts",
+        &[Parameter::query("conversationId", ParameterForm::Id, true)],
+        DRAFT_BYTES,
+        Some("/conversationId"),
+    ),
+    ProductRoute::read("listPlugins", "/api/v1/plugins", &[], LIST_BYTES, None),
     ProductRoute::read(
         "pageAccounts",
         "/api/v1/accounts",
         &[Parameter::query("afterId", ParameterForm::Id, false)],
         RECORDS_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "pageAudit",
+        "/api/v1/audit",
+        &[Parameter::query("beforeId", ParameterForm::Id, false)],
+        LONG_LIST_BYTES,
         None,
     ),
     ProductRoute::read(
@@ -259,6 +333,23 @@ pub const PRODUCT_ROUTES: &[ProductRoute] = &[
         Some("/accountId"),
     ),
     ProductRoute::read(
+        "pageDevices",
+        "/api/v1/devices",
+        &[Parameter::query("afterId", ParameterForm::Id, false)],
+        LIST_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "pageDraftRevisions",
+        "/api/v1/drafts/{draftId}/revisions",
+        &[
+            Parameter::path("draftId"),
+            Parameter::query("afterRev", ParameterForm::Revision, false),
+        ],
+        DRAFT_BYTES,
+        Some("/draftId"),
+    ),
+    ProductRoute::read(
         "pageMessages",
         "/api/v1/conversations/{conversationId}/messages",
         &[
@@ -268,15 +359,56 @@ pub const PRODUCT_ROUTES: &[ProductRoute] = &[
         RECORDS_BYTES,
         Some("/conversationId"),
     ),
-    ProductRoute {
-        id: "putOwnerSettings",
-        method: "PUT",
-        path: "/api/v1/settings",
-        parameters: &[],
-        request_bytes: SETTINGS_BYTES,
-        response_bytes: SETTINGS_BYTES,
-        item: None,
-    },
+    ProductRoute::read(
+        "pageOutboxItems",
+        "/api/v1/outbox",
+        &[
+            Parameter::query("accountId", ParameterForm::Id, true),
+            Parameter::query("before", ParameterForm::Id, false),
+        ],
+        RECORDS_BYTES,
+        Some("/accountId"),
+    ),
+    ProductRoute::read(
+        "pageScheduledSends",
+        "/api/v1/scheduling/outbox",
+        &[Parameter::query("afterId", ParameterForm::Id, false)],
+        LONG_LIST_BYTES,
+        None,
+    ),
+    ProductRoute::read(
+        "putOwnerSettings",
+        "/api/v1/settings",
+        &[],
+        SMALL_BYTES,
+        None,
+    )
+    .change("PUT", SMALL_BYTES),
+    // Without an item, because a refusal to send names no draft.
+    ProductRoute::read(
+        "requestDraftSend",
+        "/api/v1/drafts/{draftId}/send-requests",
+        &[Parameter::path("draftId")],
+        DRAFT_BYTES,
+        None,
+    )
+    .change("POST", 1024),
+    ProductRoute::read(
+        "saveDraftRevision",
+        "/api/v1/drafts/{draftId}/revisions",
+        &[Parameter::path("draftId")],
+        DRAFT_BYTES,
+        Some("/current/draft/id"),
+    )
+    .change("POST", RECORDS_BYTES),
+    ProductRoute::read(
+        "startReplyDraft",
+        "/api/v1/messages/{messageId}/drafts",
+        &[Parameter::path("messageId")],
+        DRAFT_BYTES,
+        Some("/messageId"),
+    )
+    .change("POST", SMALL_BYTES),
 ];
 fn is_object(bytes: &[u8]) -> bool {
     jcs::parse_strict(bytes).is_ok_and(|value| value.is_object())
@@ -441,8 +573,8 @@ impl DeviceRequest {
             body: body.map(|bytes| Zeroizing::new(bytes.to_vec())),
         })
     }
-    /// `operation` is a name in [`PRODUCT_ROUTES`]. `id` is the record to read or to list from, or
-    /// the last one of the page before; `before` is where an older page starts. Each is refused
+    /// `operation` is a name in [`PRODUCT_ROUTES`]. `id` is the record to read, change or list from,
+    /// or the last one of the page before; `before` is where a further page starts. Each is refused
     /// where the route has no place for it.
     pub fn product(
         operation: &str,

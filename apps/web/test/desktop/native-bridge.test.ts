@@ -96,6 +96,9 @@ describe("requests", () => {
 		const requests: readonly [DesktopCall, unknown][] = [
 			[call(), body.slice().buffer],
 			[call({ operation: "pageMessages", id: id(3), before: OLDER }), [...body]],
+			[call({ id: id(3), before: id(4) }), body.slice().buffer],
+			[call({ id: id(3), before: "0" }), body.slice().buffer],
+			[call({ id: id(3), before: "999999999999999" }), body.slice().buffer],
 			[call({ operation: "putOwnerSettings", body }), body.slice().buffer],
 		];
 		for (const [request, answer] of requests) {
@@ -149,6 +152,24 @@ describe("requests", () => {
 		}
 	});
 
+	it("may carry a long body only where a whole draft is saved", async () => {
+		const save = "saveDraftRevision" as "putOwnerSettings";
+		const draft = new Uint8Array(1_048_576).fill(32);
+		const reply = bridge().request(call({ operation: save, id: id(3), body: draft }), live());
+		expect(last("hub_request").args?.body).toHaveLength(1_048_576);
+		last("hub_request").answer([123, 125]);
+		await expect(reply).resolves.toMatchObject({ status: 200 });
+		for (const [operation, length] of [
+			[save, 1_048_577],
+			["putOwnerSettings", 4097],
+			["discardDraft" as "putOwnerSettings", 4097],
+		] as const)
+			await expect(
+				bridge().request(call({ operation, body: new Uint8Array(length) }), live()),
+			).rejects.toMatchObject({ code: "HUB_REQUEST_INVALID" });
+		expect(asked).toHaveLength(1);
+	});
+
 	it("are refused at once in a form that the isolation frame would drop", async () => {
 		for (const refused of [
 			call({ operation: "../settings" as "status" }),
@@ -156,6 +177,8 @@ describe("requests", () => {
 			call({ id: "1" }),
 			call({ id: "01jaz3w3b6q8m2v0g5t9k4x7rh" }),
 			call({ before: "older" }),
+			call({ before: "01" }),
+			call({ before: "1000000000000000" }),
 			call({ body: new Uint8Array(4097) }),
 			call({ body: Uint8Array.of(0xff) }),
 		])

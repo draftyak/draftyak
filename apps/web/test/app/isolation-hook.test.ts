@@ -88,10 +88,15 @@ it("passes on every call that the page's bridge makes for the hub", async () => 
 	const body = new TextEncoder().encode("\u00e9".repeat(2048));
 	const [message, before] = [id(3), `1700000000000.${id(4)}`];
 	const none = { id: null, before: null, body: null };
+	const save = "saveDraftRevision" as "putOwnerSettings";
 	for (const request of [
 		{ operation: "status", ...none },
 		{ operation: "putOwnerSettings", ...none, body },
 		{ operation: "pageMessages", id: message, before, body: null },
+		{ operation: "pageMessages", id: message, before: id(4), body: null },
+		{ operation: "pageMessages", id: message, before: "0", body: null },
+		{ operation: "pageMessages", id: message, before: "999999999999999", body: null },
+		{ operation: save, id: message, before: null, body: new Uint8Array(1_048_576).fill(32) },
 	] as const)
 		expect((await bridge?.request(request, signal))?.status).toBe(200);
 	for (const after of [null, "", "c".repeat(512), "\u0000\n~"])
@@ -125,7 +130,12 @@ it("refuses hub calls in any other form", () => {
 		["hub_request", { ...request, operation: ["status"] }],
 		["hub_request", { ...request, id: "1" }],
 		["hub_request", { ...request, before: "older" }],
+		["hub_request", { ...request, before: "-1" }],
+		["hub_request", { ...request, before: "1000000000000000" }],
+		["hub_request", { ...request, before: `${ITEM}&limit=1000` }],
 		["hub_request", { ...request, body: "x".repeat(4097) }],
+		["hub_request", { ...request, operation: "discardDraft", body: "x".repeat(4097) }],
+		["hub_request", { ...request, operation: "saveDraftRevision", body: "x".repeat(1_048_577) }],
 		["hub_request", { ...request, body: {} }],
 	] as const)
 		expect(() => hook(call(cmd, payload)), JSON.stringify([cmd, payload])).toThrow(
@@ -202,7 +212,10 @@ it.each([
 	call("admin_open", { kind: "account.disconnect", ids: [adminId("U")] }),
 	call("admin_open", { kind: "account.disconnect", ids: [`${adminId("C")}\n`] }),
 	call("admin_open", { kind: "account.disconnect", ids: [[adminId("C")]] }),
-	call("admin_open", { kind: "account.disconnect", ids: [adminId("C"), adminId("D"), adminId("E")] }),
+	call("admin_open", {
+		kind: "account.disconnect",
+		ids: [adminId("C"), adminId("D"), adminId("E")],
+	}),
 	call("admin_open", { kind: "pair-confirm", ids: [adminId("C")], preset: "admin" }),
 	call("admin_open", { kind: "pair-confirm", ids: [adminId("C")], preset: undefined }),
 	call("admin_open", { kind: "pair-confirm", ids: [adminId("C")], address: "127.0.0.1:1" }),

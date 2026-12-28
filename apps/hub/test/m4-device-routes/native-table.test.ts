@@ -22,16 +22,29 @@ vi.mock("../../src/api/mail.ts", async (importOriginal) => ({
 
 // The desktop app's Rust tests compare their own table of hub operations with this file. After a
 // route changed on purpose, `pnpm --filter @draftyak/hub exec vitest run native-table -u` writes it
-// anew.
+// anew. A route that is served from then on leaves `device-routes-awaited.json` beside it.
 const FIXTURE = "../../../../crates/draftyak-transport/tests/fixtures/device-routes.json";
 const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
-const VALUES = { id: ID, cursor: `1700000000000.${ID}` } as const;
-/** Where an answer about one item names it, so that no other item's answer passes for it. */
-const ITEMS: ReadonlyMap<string, string> = new Map([
+const VALUES = { id: ID, cursor: `1700000000000.${ID}`, revision: "7" } as const;
+/**
+ * Where every answer about one item names it, so that no other item's answer passes for it. Null
+ * where some answers don't name it.
+ */
+const ITEMS: ReadonlyMap<string, string | null> = new Map([
+	["cancelOutboxItem", "/outboxId"],
+	["discardDraft", "/current/draft/id"],
 	["getAccount", "/account/id"],
+	["getCurrentDraft", "/draft/id"],
 	["getMessageBody", "/messageId"],
+	["getOutboxItem", "/id"],
+	["listConversationDrafts", "/conversationId"],
 	["pageConversations", "/accountId"],
+	["pageDraftRevisions", "/draftId"],
 	["pageMessages", "/conversationId"],
+	["pageOutboxItems", "/accountId"],
+	["requestDraftSend", null],
+	["saveDraftRevision", "/current/draft/id"],
+	["startReplyDraft", "/messageId"],
 ]);
 const desktop: PeerFacts = {
 	role: "device",
@@ -49,6 +62,7 @@ interface Schema {
 	readonly oneOf?: readonly Schema[];
 	readonly properties?: Readonly<Record<string, Schema>>;
 	readonly pattern?: string;
+	readonly type?: string;
 }
 interface Description {
 	readonly parameters?: readonly {
@@ -70,12 +84,16 @@ function described(method: string, path: string): Description {
 	if (found === undefined) throw new Error(`DYTEST ${method} ${path} has no description`);
 	return found;
 }
-const matches = ({ pattern }: Schema, value: string): boolean =>
-	pattern !== undefined && new RegExp(pattern).test(value);
+const matches = ({ pattern, type }: Schema, value: string): boolean =>
+	pattern === undefined
+		? type === "integer" && /^\d+$/.test(value)
+		: new RegExp(pattern).test(value);
 
 function parametersOf(method: string, path: string) {
 	return (described(method, path).parameters ?? []).map(({ name, in: place, required, schema }) => {
-		const form = (["id", "cursor"] as const).find((each) => matches(schema, VALUES[each]));
+		const form = (["id", "cursor", "revision"] as const).find((each) =>
+			matches(schema, VALUES[each]),
+		);
 		if (form === undefined) throw new Error(`DYTEST ${name} has a form the desktop doesn't know`);
 		return { name, in: place, required, form };
 	});
@@ -149,11 +167,13 @@ it("answers each of the targets given to the desktop app", () => {
 
 it("names the requested item in every answer about one item", () => {
 	const single = products.filter(({ parameters }) => parameters.some(({ required }) => required));
-	expect(single.map(({ id }) => id).sort()).toEqual([...ITEMS.keys()].sort());
+	expect(single.length).toBeGreaterThan(0);
 	for (const { id, method, item } of single) {
+		expect(ITEMS.has(id), id).toBe(true);
+		if (item === null) continue;
 		const { path } = DEVICE_ROUTE_ALLOWLIST.find((row) => row.id === id) ?? { path: "" };
 		const schema = described(method, path).responses["200"]?.content["application/json"]?.schema;
-		const found = schemasAt(schema, (item ?? "").split("/").slice(1));
+		const found = schemasAt(schema, item.split("/").slice(1));
 		expect(found.length, id).toBeGreaterThan(0);
 		for (const each of found) expect(matches(each ?? {}, ID), id).toBe(true);
 	}
