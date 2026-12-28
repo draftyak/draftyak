@@ -65,6 +65,16 @@ const KEYED = {
 		'import { Socket } from "node:net";\nconst all = Object.getOwnPropertyDescriptors(Socket);\nvoid all;',
 };
 
+// A member of what the prototype's member holds, written past the parentheses and casts around it.
+const THROUGH = {
+	cast: 'import { Socket } from "node:net";\n(Socket.prototype.connect as any).apply = connect;',
+	grouped: 'import { Socket } from "node:net";\n(Socket.prototype.connect).apply = connect;',
+	asserted: 'import net from "node:net";\n(net.Socket.prototype["connect"]! as any).a.b = connect;',
+	called:
+		'import { Socket } from "node:net";\n((Socket.prototype.address() as any) satisfies any).port = 1;',
+	global: "(Object.prototype.toString as any).call = connect;",
+};
+
 describe("the prototype of a class one of Node's built-ins exports", () => {
 	it("refuses a write of it by a named, renamed or awaited import, and by a whole module's name", async () => {
 		const files = modules({
@@ -83,6 +93,11 @@ describe("the prototype of a class one of Node's built-ins exports", () => {
 		expect(await refused(files)).toEqual(allRefused(files));
 	});
 
+	it("refuses a write of what a member of it holds, past parentheses and casts", async () => {
+		const files = modules(THROUGH);
+		expect(await refused(files)).toEqual(allRefused(files));
+	});
+
 	it("refuses an export that hands the class on", async () => {
 		const files = modules({
 			clause: 'import { Socket } from "node:net";\nexport { Socket };',
@@ -96,6 +111,8 @@ describe("the prototype of a class one of Node's built-ins exports", () => {
 		const files = modules({
 			member:
 				'import { Socket } from "node:net";\nexport const connect = Socket.prototype.connect;\nexport const kind = typeof Socket.prototype;',
+			through:
+				'import { Socket } from "node:net";\nexport const arity = (Socket.prototype.connect as any).length;\nexport const kept = [Socket.prototype.connect as any, (1)];',
 			compared:
 				'import { Readable } from "node:stream";\nexpect(Object.getPrototypeOf(stream)).toBe(Readable.prototype);',
 			keys: 'import { Server } from "node:net";\nexport const names = Object.keys(Server.prototype);',
@@ -127,6 +144,12 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 		'if (!/^[A-Z]/.test(use.member ?? "")) continue;',
 		'if (!LOADING_BUILTINS.has(use.module) || !/^[A-Z]/.test(use.member ?? "")) continue;',
 		KEYED,
+	],
+	[
+		"a member's chain goes on past parentheses and casts",
+		"const part = unwrapped(tokens, from, k, names);",
+		"const part = { start: from, end: k };",
+		THROUGH,
 	],
 ];
 

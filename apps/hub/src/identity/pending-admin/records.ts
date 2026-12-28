@@ -123,7 +123,12 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.preset === request.preset
 		);
 	if (request.kind !== review.kind) return false;
-	if (review.kind === "account.mode-full") return review.subject.account === request.ids[0];
+	if (
+		review.kind === "account.connect" ||
+		review.kind === "account.disconnect" ||
+		review.kind === "account.mode-full"
+	)
+		return review.subject.account === request.ids[0];
 	// A registered kind's subject names every id that was asked for.
 	return request.ids.every((id) => names(review.subject, id));
 }

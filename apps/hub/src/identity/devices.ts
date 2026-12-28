@@ -40,6 +40,7 @@ import {
 	deviceConflict,
 	insertCandidate,
 	readAuthority,
+	readDevicePage,
 	readFacts,
 	readSetup,
 	renewCandidate,
@@ -88,6 +89,7 @@ export interface DeviceFacts {
 	readonly bootstrapDone: boolean;
 	readonly window: "sidecar" | "pairing";
 	readonly pairedEpoch: number;
+	readonly pairedAt: number;
 	readonly confirmedEpoch: number | null;
 	readonly confirmedPreset: ConfirmationPreset | null;
 	/** Transport proof does not attest the peer's credential store. */
@@ -96,6 +98,12 @@ export interface DeviceFacts {
 	readonly spkiSha256: string;
 	readonly approvalKey: string;
 	readonly name: string;
+}
+export interface DeviceFactsPage {
+	readonly epoch: number;
+	readonly devices: readonly DeviceFacts[];
+	/** More devices follow the last one. */
+	readonly more: boolean;
 }
 export interface DeviceGrant {
 	readonly deviceId: string;
@@ -280,6 +288,13 @@ export class DeviceRegistry {
 			return typeof spkiSha256 === "string" && Sha256Hex.safeParse(spkiSha256).success
 				? readFacts(db, "transport", spkiSha256).facts
 				: undefined;
+		});
+	}
+	/** The owner's devices in id order: the first ones, or those after an id. */
+	page(db: SqlReader, afterId: string | null): DeviceFactsPage {
+		return guard(() => {
+			this.#reader(db);
+			return readDevicePage(db, afterId);
 		});
 	}
 	/** The id a device keeps when it pairs again with the same keys before anyone confirmed it. */

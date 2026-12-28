@@ -104,6 +104,7 @@ export {
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
 export * from "./channels/slack/index.ts";
+export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {
 	type CredentialKindRegistration,
@@ -384,6 +385,15 @@ export type {
 	SendApprovalPolicyResult,
 } from "./outbox/verifier-types.ts";
 export {
+	type ActivePluginInstance,
+	activePluginInstance,
+	PluginActivationError,
+	type PluginActivationErrorCode,
+	type PluginActivations,
+	type PluginApprovals,
+	type PluginReview,
+} from "./plugins/activation/index.ts";
+export {
 	type AiCandidateRequest,
 	type AiMetadataVerifierInput,
 	type AiProfileRegistration,
@@ -460,6 +470,7 @@ export {
 	PluginRegistryError,
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
+	type PluginSelection,
 } from "./plugins/registry/index.ts";
 export {
 	captureProviderConsentTarget,
@@ -487,6 +498,7 @@ export * from "./sync/apply.ts";
 export * from "./sync/chat-store.ts";
 export * from "./sync/cursors.ts";
 export * from "./sync/engine.ts";
+export * from "./sync/jobs.ts";
 export * from "./sync/pages.ts";
 export * from "./sync/parsed.ts";
 export * from "./sync/raw-store.ts";

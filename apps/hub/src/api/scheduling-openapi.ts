@@ -20,7 +20,7 @@ export interface DescribedOperation {
 	readonly route: Readonly<Record<string, unknown>>;
 	readonly description: string;
 	readonly parameter?: Readonly<{
-		name: "outboxId" | "afterId" | "instanceId";
+		name: "outboxId" | "afterId" | "beforeId";
 		in: "path" | "query";
 	}>;
 }

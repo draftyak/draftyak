@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { types } from "node:util";
 import { Cursor, SyncPage } from "@draftyak/protocol/channel-v1";
 import { MAX_CHANGES, ProviderId } from "@draftyak/protocol/normalized-change";
@@ -13,7 +12,12 @@ import {
 	NativeMetadataStore,
 	NativeSyncError,
 } from "./apply.ts";
-import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "./cursors.ts";
+import {
+	continuationDigest,
+	NativeSyncCursors,
+	type SyncScan,
+	type SyncScanRef,
+} from "./cursors.ts";
 
 const sqlFor = WorkDatabase.prototype.sql;
 const abort = WorkDatabase.prototype.abort;
@@ -64,6 +68,20 @@ export interface RecordedSyncPage {
 	readonly cursor: string;
 	readonly revision: number;
 	readonly observationCount: number;
+}
+
+export interface SyncPageReceiptKey {
+	readonly pageJobId: string;
+	readonly pageOrdinal: number;
+}
+
+export interface SyncPageReceipt extends SyncPageReceiptKey {
+	readonly scanId: string;
+	readonly cursor: string;
+	readonly revision: number;
+	readonly observationCount: number;
+	readonly reportedMore: boolean;
+	readonly resyncCount: 0 | 1;
 }
 
 function refuse(): never {
@@ -242,12 +260,14 @@ export class NativeSyncPages {
 			? Object.freeze({ messageId: id(row.messageId), threadId: providerId(row.threadId) })
 			: undefined;
 	}
+	/** The next page gets as many attempts as this one, unless the caller names another number. */
 	record(
 		scope: WorkScope,
 		lease: JobLease,
 		input: SyncScanRef,
 		expectedVersion: number,
 		untrustedPage: unknown,
+		nextAttempts?: number,
 	): RecordedSyncPage {
 		return this.#work(scope, (sql) => {
 			const page = checkedSyncPage(untrustedPage);
@@ -299,7 +319,7 @@ export class NativeSyncPages {
 					scan.revision,
 					page.more ? 1 : 0,
 					scan.resyncCount,
-					createHash("sha256").update(applied.cursor).digest("hex"),
+					continuationDigest(applied.cursor, page.more),
 				],
 			);
 			for (const [index, change] of changes.entries()) {
@@ -353,7 +373,7 @@ export class NativeSyncPages {
 					ownerId: scan.ownerId,
 					kind: "sync",
 					refId: scan.scanId,
-					maxAttempts: completed.maxAttempts,
+					maxAttempts: nextAttempts ?? completed.maxAttempts,
 				});
 			}
 			const next = advanceScan.call(this.#cursors, scope, ref, {
@@ -373,6 +393,52 @@ export class NativeSyncPages {
 			});
 		});
 	}
+	readPageReceipt(
+		scope: WorkScope,
+		input: SyncScanRef,
+		expectedVersion: number,
+		key: SyncPageReceiptKey,
+	): Readonly<SyncPageReceipt> {
+		return this.#work(scope, (sql) => {
+			const { ref, scanId } = reference(input);
+			const value = fields(key, ["pageJobId", "pageOrdinal"]);
+			const pageJobId = id(value.pageJobId);
+			const pageOrdinal = integer(value.pageOrdinal, 0, 4095);
+			checkScan.call(this.#cursors, scope, ref, scanId, integer(expectedVersion, 1));
+			const row = sql.get<{
+				pageJobId: string;
+				pageOrdinal: number;
+				cursor: string;
+				revision: number;
+				observationCount: number;
+				reportedMore: number;
+				resyncCount: number;
+			}>(
+				`SELECT p.job_id AS pageJobId,p.ordinal AS pageOrdinal,c.cursor,c.revision,
+ p.reported_more AS reportedMore,p.resync_count AS resyncCount,
+ (SELECT count(*) FROM main.sync_page_observations o
+  WHERE o.scan_id=p.scan_id AND o.page_ordinal=p.ordinal
+  AND o.account_id=p.account_id AND o.generation=p.generation) AS observationCount
+ FROM main.sync_scan_pages p
+ JOIN main.content_pages c ON c.account_id=p.account_id AND c.generation=p.generation AND c.job_id=p.job_id
+ WHERE p.scan_id=? AND p.account_id=? AND p.generation=?
+ AND p.ordinal=? AND p.job_id=? AND c.revision=p.previous_revision+1`,
+				[scanId, ref.accountId, ref.generation, pageOrdinal, pageJobId],
+			);
+			if (!row || !Cursor.safeParse(row.cursor).success) refuse();
+			return Object.freeze({
+				scanId,
+				pageJobId: id(row.pageJobId),
+				pageOrdinal: integer(row.pageOrdinal, 0, 4095),
+				cursor: row.cursor,
+				revision: integer(row.revision, 1),
+				observationCount: integer(row.observationCount, 0, MAX_CHANGES),
+				reportedMore: integer(row.reportedMore, 0, 1) === 1,
+				resyncCount: integer(row.resyncCount, 0, 1) as 0 | 1,
+			});
+		});
+	}
+
 	observations(
 		scope: WorkScope,
 		input: SyncScanRef,

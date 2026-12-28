@@ -202,7 +202,6 @@ describe("reviewed static email CSS", () => {
 		"display:none;display:block",
 		"font-size:0;font-size:14px",
 		"font:0/0 a;font:14px serif",
-		"font-size:0;font:calc(14px * progress(5, 0, 10)) serif",
 		"color:white;color:black",
 	])("keeps a valid visible overriding declaration in %s", (style) => {
 		expect(cleanHtml(`<span style='${style}'>Visible</span>`).text).toBe("Visible");
@@ -217,7 +216,6 @@ describe("reviewed static email CSS", () => {
 		"line-height:0;font:oblique 90grad 14px serif",
 		"line-height:0;font:oblique .25turn 14px serif",
 		"line-height:0;font:oblique calc(91deg) 14px serif",
-		"line-height:0;font:calc(14px * sibling-index()) serif",
 		"line-height:0;font:clamp(14px, 2vw, 20px)/1.5 serif",
 		"line-height:0;font:calc(1em + 2px) serif",
 		"line-height:0;font:90%/1.4 serif",
@@ -251,7 +249,6 @@ describe("reviewed static email CSS", () => {
 		"calc(14px + anchor(top)) serif",
 		"calc(14px + anchor-size(width)) serif",
 		"14px/calc(1px + calc-size(auto, size)) serif",
-		"calc(random(element-shared, 14px, 15px)) serif",
 		"14px generic(kai)",
 		"14px revert-rule",
 	])("retains a zero line height that browsers keep over font:%s", expectZeroLineHeight);
@@ -269,7 +266,6 @@ describe("reviewed static email CSS", () => {
 		"attr(data-x px, 0px) serif",
 		"calc(1rem - 16px) serif",
 		"calc(1em - 16px) serif",
-		"calc(14px * (sibling-index() - 1)) serif",
 		"0.01px serif",
 		"1% serif",
 		"1e39px serif",
@@ -277,14 +273,22 @@ describe("reviewed static email CSS", () => {
 		"var(--font);--font:0 a initial",
 		"14px serif;font:env(x, 0px) serif",
 		"14px serif;font:0 a initial",
-		"14px serif;font-size:if(else: 0px)",
-		"14px serif;font-size:var(--size);--size:random(0px, 0px)",
 	])("retains a zero line height under the uncertain size of font:%s", expectZeroLineHeight);
 	it.each([
-		"14px/calc(1 * progress(1, 0, 2)) serif",
-		"var(--font);--font:14px/calc(1 * progress(1, 0, 2)) serif",
-		"14px serif;font:--size() serif",
-	])("retains a zero line height under an unevaluated function in font:%s", expectZeroLineHeight);
+		"font-size:0;font:calc(14px * progress(5, 0, 10)) serif",
+		"line-height:0;font:calc(14px * sibling-index()) serif",
+		"line-height:0;font:calc(14px * (sibling-index() - 1)) serif",
+		"line-height:0;font:calc(random(element-shared, 14px, 15px)) serif",
+		"line-height:0;font:14px/calc(1 * progress(1, 0, 2)) serif",
+		"line-height:0;font:var(--font);--font:14px/calc(1 * progress(1, 0, 2)) serif",
+		"line-height:0;font:14px serif;font-size:if(else: 0px)",
+		"line-height:0;font:14px serif;font-size:var(--size);--size:random(0px, 0px)",
+		"line-height:0;font:14px serif;font:--size() serif",
+	])("refuses the unevaluated function in %s", (style) => {
+		expect(() => cleanHtml(`<span style='${style}'>Sample</span>Visible`)).toThrowError(
+			expect.objectContaining({ code: "STRUCTURE_LIMIT" }),
+		);
+	});
 	it.each([
 		["14px serif", "SampleVisible", 0],
 		["1em serif", "Visible", 6],
@@ -556,23 +560,29 @@ describe("text-node colors and separate media branches", () => {
 			).text,
 		).toBe("");
 	});
-	it.each(
-		"ActiveBorder ActiveCaption AppWorkspace Background ButtonHighlight ButtonShadow CaptionText InactiveBorder InactiveCaption InactiveCaptionText InfoBackground InfoText Menu MenuText Scrollbar ThreeDDarkShadow ThreeDFace ThreeDHighlight ThreeDLightShadow ThreeDShadow Window WindowFrame WindowText".split(
-			" ",
-		),
-	)("keeps the required legacy system color %s as an unknown cascade winner", (system) => {
-		expect(cleanHtml(`<span style='color:white;color:${system}'>Visible</span>`).text).toBe(
-			"Visible",
+	// Both engines paint the legacy names of the first two groups alike.
+	it.each([
+		..."ActiveCaption AppWorkspace Background InactiveCaption InfoBackground Menu Scrollbar Window"
+			.split(" ")
+			.map((system) => [system, "ffffff"] as const),
+		..."CaptionText InfoText MenuText WindowText"
+			.split(" ")
+			.map((system) => [system, "000000"] as const),
+		..."ActiveBorder ButtonHighlight ButtonShadow InactiveBorder InactiveCaptionText ThreeDDarkShadow ThreeDFace ThreeDHighlight ThreeDLightShadow ThreeDShadow WindowFrame"
+			.split(" ")
+			.map((system) => [system, undefined] as const),
+	])("applies the required legacy system color %s with the pixels %s", (system, pixels) => {
+		const text = (style: string): string => cleanHtml(`<span style='${style}'>Visible</span>`).text;
+		for (const property of ["color", "-webkit-text-fill-color"]) {
+			const onWhite = `${property}:red;${property}:${system};background:white`;
+			const onBlack = `${property}:red;${property}:${system};background:black`;
+			expect(text(onWhite)).toBe(pixels === "ffffff" ? "" : "Visible");
+			expect(text(onBlack)).toBe(pixels === "000000" ? "" : "Visible");
+			expect(text(`${property}:${system};background:${system}`)).toBe("");
+		}
+		expect(text(`color:black;background:black;background:${system}`)).toBe(
+			pixels === "000000" ? "" : "Visible",
 		);
-		expect(
-			cleanHtml(`<span style='color:black;background:black;background:${system}'>Visible</span>`)
-				.text,
-		).toBe("Visible");
-		expect(
-			cleanHtml(
-				`<span style='-webkit-text-fill-color:white;-webkit-text-fill-color:${system}'>Visible</span>`,
-			).text,
-		).toBe("Visible");
 	});
 	it.each([
 		"color:white;color:WindowText potato",
@@ -582,16 +592,16 @@ describe("text-node colors and separate media branches", () => {
 		expect(cleanHtml(`<span style='${style}'>CANARY</span>Keep`).text).toBe("Keep");
 	});
 	it.each(Object.entries(named.colors))("resolves normative named color %s", (name, hex) => {
-		const opposite = (0xffffff ^ Number.parseInt(hex, 16)).toString(16).padStart(6, "0");
+		const contrast = Number.parseInt(hex.slice(2, 4), 16) < 128 ? "ffffff" : "000000";
 		expect(cleanHtml(`<span style='color:${name};background:#${hex}'>CANARY</span>`).text).toBe("");
 		expect(
-			cleanHtml(`<font color='${name}' style='background:#${opposite}'>Visible</font>`).text,
+			cleanHtml(`<font color='${name}' style='background:#${contrast}'>Visible</font>`).text,
 		).toBe("Visible");
 	});
 	it.each([
 		"color:windowtext",
 		"color:darkgreen",
-		"color:hsl(0 0% 100%);background:white",
+		"color:hsl(0 0% 89%);background:white",
 		"background:url(hero.jpg) center / cover no-repeat",
 		"color:white;background:url(hero.jpg) center / cover no-repeat",
 		"width:calc(100% - 40px)",
@@ -606,7 +616,8 @@ describe("text-node colors and separate media branches", () => {
 		"width:1px - 1px",
 		"width:calc(1px-1px)",
 		"width:calc(1px) - (1px)",
-		`--large:${"x".repeat(5_000)};font-size:var(--large)`,
+		`--large:${"x".repeat(4_000)};font-size:var(--large)`,
+		`--large:${"x".repeat(5_000)};--size:14px;font-size:var(--size)`,
 		"color:rgb(255x,255x,255x)",
 		"color:rgba(255,255,255,2px)",
 		"color:rgb(255,255 255)",

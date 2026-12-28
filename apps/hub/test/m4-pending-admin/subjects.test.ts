@@ -2,7 +2,7 @@ import { ADMIN_KINDS } from "@draftyak/protocol/statements/admin";
 import { expect, it, vi } from "vitest";
 import { createAdminSubjects } from "../../src/identity/pending-admin/subjects.ts";
 
-const KIND = "account.disconnect";
+const KIND = "ai.credential-disconnect";
 const DEVICE = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const subject = () => ({ shown: true });
 
@@ -18,7 +18,12 @@ it("takes one builder for each kind that the hub doesn't review itself", () => {
 		}
 		expect(subjects.has(kind)).toBe(!refused.includes(kind));
 	}
-	expect(refused).toEqual(["account.mode-full", "data.backup"]);
+	expect(refused).toEqual([
+		"account.connect",
+		"account.disconnect",
+		"account.mode-full",
+		"data.backup",
+	]);
 	const other = vi.fn(subject);
 	expect(() => subjects.registerAdminSubject(KIND, other)).toThrow(
 		new TypeError("Admin subject kind already registered"),

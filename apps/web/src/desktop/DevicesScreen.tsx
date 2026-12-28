@@ -30,8 +30,9 @@ function deviceName(name: string): string {
 	return BLANK.test(shown) ? "Unnamed device" : shown;
 }
 
-function deviceState({ capabilities, confirmedEpoch, revoked }: DeviceRecord): string {
+function deviceState({ capabilities, confirmedEpoch, keyClass, revoked }: DeviceRecord): string {
 	if (revoked) return "Revoked. It has no access.";
+	if (keyClass === "dev") return "It has test keys, so it has no access.";
 	if (capabilities.length > 0) return "Confirmed.";
 	return confirmedEpoch === null
 		? "Not confirmed yet. It has no access."

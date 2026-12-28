@@ -52,6 +52,7 @@ const {
 	credentialOf,
 	portFixture,
 	refused,
+	renewToken,
 	requestFor,
 } = await import("./claim-port-fixture.ts");
 const { ACCOUNT_B, observe, OUTBOX_1, READ_1 } = await import("./scheduler-fixture.ts");
@@ -349,6 +350,32 @@ describe("a claim that is refused", () => {
 		expectUntouched(p, item);
 		expectClaimed(p, item, await claimItem(p, item));
 		expect(attemptOf(p, item.id)).toMatchObject(stored);
+	});
+
+	it("needs the account's plugin to be on, from the first look to the write", async () => {
+		const p = await setup(),
+			item = await approved(p, "at", "email"),
+			plugin = p.f.readAccount(item.binding.accountId)?.account.pluginInstanceId,
+			asked: string[] = [];
+		let on: unknown;
+		const port = createSendClaims({
+			...p.options,
+			isPluginOn: (tx, pluginInstanceId) => {
+				tx.get("SELECT 1");
+				asked.push(pluginInstanceId);
+				return on as boolean;
+			},
+		});
+		for (on of [false, undefined, "true"])
+			expect(await refused(p, () => claimItem(p, item, {}, port))).toEqual(STATE);
+		on = true;
+		const off = () => {
+			on = false;
+		};
+		expect(await claimDuring(p, item, off, port)).toEqual(STATE);
+		on = true;
+		expect(await claimItem(p, item, {}, port)).toMatchObject({ kind: "claimed" });
+		expect(new Set(asked)).toEqual(new Set([plugin]));
 	});
 
 	it("reports the winner's attempt if another claim finished while it waited", async () => {
@@ -701,24 +728,9 @@ describe("the request that a claim builds", () => {
 });
 
 describe("a credential that a send can't use yet", () => {
-	/** Stores a new token for the item's account, which ends this long from now. */
-	function renew({ f, options: { vault } }: Port, item: Item, lifetimeMs: number): string {
-		const owner = credentialOf(item),
-			value: CredentialValue = {
-				kind: "gmail-oauth",
-				accessToken: "DYTEST-token",
-				refreshToken: "DYTEST-refresh",
-				expiresAt: Date.now() + lifetimeMs,
-			};
-		return f.native.store.write((tx) => {
-			const { reference } = vault.describeBindingInTransaction(tx, owner);
-			vault.replaceInTransaction(tx, reference, owner, value);
-			return reference;
-		});
-	}
 	/** Starts a refresh that waits until the test ends it. */
 	async function refresh(p: Port, item: Item) {
-		const reference = renew(p, item, 120_000),
+		const reference = renewToken(p, item, 120_000),
 			started = Promise.withResolvers<void>(),
 			answer = Promise.withResolvers<CredentialValue>(),
 			request = {
@@ -760,14 +772,14 @@ describe("a credential that a send can't use yet", () => {
 		const p = await shared(),
 			item = await approved(p, "now", "email");
 		for (const lifetimeMs of [-1_000, 30_000]) {
-			renew(p, item, lifetimeMs);
+			renewToken(p, item, lifetimeMs);
 			expect(await refused(p, () => claimItem(p, item))).toEqual({
 				kind: "busy",
 				retryInMs: 15_000,
 			});
 		}
 		expectUntouched(p, item);
-		renew(p, item, 3_600_000);
+		renewToken(p, item, 3_600_000);
 		expectClaimed(p, item, await claimItem(p, item));
 	});
 });
@@ -917,7 +929,7 @@ describe("the claim port", () => {
 		expect(p.asked).toEqual([]);
 	});
 
-	it("only connects parts of one store, and no issuer that works later", async () => {
+	it("only connects parts of one store, and no issuer or plugin check that works later", async () => {
 		const p = await setup(),
 			q = await setup();
 		for (const change of [
@@ -927,7 +939,9 @@ describe("the claim port", () => {
 			{ attempts: q.options.attempts },
 			{ store: q.f.native.store },
 			{ issuers: { chat: async () => undefined } },
-		])
+			{ isPluginOn: async () => true },
+			{ isPluginOn: undefined },
+		] as unknown as Partial<typeof p.options>[])
 			expect(await code(() => createSendClaims({ ...p.options, ...change }))).toBe(
 				"SCHEDULER_CONFIG",
 			);

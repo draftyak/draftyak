@@ -186,10 +186,13 @@ export function createRegisteredAdminOperations(
 
 	const operations: RegisteredAdminOperations = Object.freeze({
 		serves,
-		open(peer: NativeDevicePeer, { kind, ids }: OperationRequest): OperationReview {
+		open(peer: NativeDevicePeer, request: OperationRequest): OperationReview {
 			return guard(() => {
 				active();
-				if (kind === "pair-confirm" || !serves(kind)) return refuse("KIND_UNAVAILABLE");
+				const { kind, ids, ...wanted } = request;
+				// A builder gets the ids alone, so it couldn't show whatever else the request wants.
+				if (kind === "pair-confirm" || Object.keys(wanted).length > 0 || !serves(kind))
+					return refuse("KIND_UNAVAILABLE");
 				const now = sample(clock);
 				for (const [id, op] of live) if (ended(op, now)) live.delete(id);
 				if (live.size >= MAX_LIVE) refuse("UNAVAILABLE");

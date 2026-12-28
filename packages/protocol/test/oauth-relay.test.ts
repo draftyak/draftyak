@@ -481,6 +481,22 @@ describe("peer member admission", () => {
 		}
 	});
 
+	it("refuses a revoked proxy as capabilities without asking whether it is an array", () => {
+		for (const { id } of relay.OAUTH_RELAY_ROUTES) {
+			const peer = confirmed();
+			const { proxy, revoke } = Proxy.revocable(peer.capabilities, {});
+			revoke();
+			peer.capabilities = proxy;
+			const isArray = vi.spyOn(Array, "isArray");
+			try {
+				expect(relay.oauthRelayRouteAllows(id, peer)).toBe(false);
+				expect(isArray.mock.results.filter(({ type }) => type === "throw")).toEqual([]);
+			} finally {
+				isArray.mockRestore();
+			}
+		}
+	});
+
 	it("bounds capability length before inspecting any entries", () => {
 		for (const { id } of relay.OAUTH_RELAY_ROUTES) {
 			const peer = confirmed();

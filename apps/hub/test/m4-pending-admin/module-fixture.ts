@@ -10,13 +10,13 @@ import { noteModule } from "../lifecycle/composition-helpers.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
 
 /** The made-up module's one kind, which the hub itself neither reviews nor runs. */
-export const KIND = "account.disconnect";
-export const subjectOf = (account: string | undefined): Readonly<Record<string, unknown>> => ({
-	channel: "email",
-	account,
-	alias: "dytest",
-	address: "dytest-owner@example.invalid",
-	createdAt: 1,
+export const KIND = "ai.credential-disconnect";
+/** What the audit records call it. */
+export const ACTION = "admin.ai.credential_disconnect";
+export const subjectOf = (instance: string | undefined): Readonly<Record<string, unknown>> => ({
+	instance,
+	name: "DYTEST",
+	account: "dytest-owner@example.invalid",
 });
 export const finished = (): AdminOpRun => ({
 	notices: [],

@@ -4,6 +4,7 @@ import { captureRecoveryCapsule } from "./backup-capsule.ts";
 
 export const BACKUP_ARTIFACT_HEADER_SIZE: number = 208;
 const MAGIC = Buffer.from([0x44, 0x59, 0x42, 0x41, 1]);
+const VERSION_AT = 4;
 const LENGTH_AT = 5;
 const DIGEST_AT = 13;
 const CAPSULE_AT = 45;
@@ -89,6 +90,13 @@ export function encodeBackupArtifactHeader(
 		capturedBinding?.fill(0);
 		digest?.fill(0);
 	}
+}
+
+/** Whether these bytes begin a backup in a later format, which nothing here can read or check. */
+export function isLaterBackupArtifact(encoded: Uint8Array): boolean {
+	return MAGIC.every((byte, index) =>
+		index === VERSION_AT ? (encoded[index] ?? 0) > byte : encoded[index] === byte,
+	);
 }
 
 /** Decodes an owned snapshot. Its digest and binding remain unauthenticated DATA. */
