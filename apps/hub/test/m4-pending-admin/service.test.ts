@@ -243,6 +243,9 @@ describe("what the device channel refuses", () => {
 			"security.pin-change",
 			"access.bind-address-add",
 			"access.advertised-addresses-set",
+			"policy.routing-loosen",
+			"policy.auto-draft-enable",
+			"tool.secret-set",
 		];
 		const kinds = ADMIN_KINDS.filter((kind) => !executed.includes(kind));
 		expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "data.export"]));
@@ -250,11 +253,8 @@ describe("what the device channel refuses", () => {
 		const idCount: Readonly<Record<string, number>> = {
 			"plugin.install": 2,
 			"plugin.upgrade": 2,
-			"policy.routing-loosen": 2,
-			"policy.auto-draft-enable": 2,
 			"account.connect": 1,
 			"account.disconnect": 1,
-			"tool.secret-set": 1,
 			"data.export": 1,
 			"ai.credential-connect": 1,
 			"ai.credential-disconnect": 1,
@@ -337,6 +337,35 @@ describe("what the device channel refuses", () => {
 			refused("INVALID_REQUEST"),
 		);
 		expect(row(f, id)?.challenge_id).toBeNull();
+	});
+
+	it("takes a secret only for an operation that asks for one", async () => {
+		const f = await setup();
+		const service = f.create();
+		const { id } = service.open(f.device.peer, modeFull(f.createAccount()));
+		const body = { secret: "DYTEST-one-secret" };
+		const trap = vi.fn(() => body.secret);
+		for (const target of [id, newId()])
+			expect(refusal(() => service.secret(f.device.peer, target, body))).toEqual(
+				refused("NOT_FOUND"),
+			);
+		for (const [target, sent] of [
+			[`${id}/`, body],
+			[id, undefined],
+			[id, body.secret],
+			[id, {}],
+			[id, { secret: "" }],
+			[id, { secret: "DYTEST secret" }],
+			[id, { secret: "1".repeat(8193) }],
+			[id, { ...body, pin: native.PIN }],
+			[id, Object.defineProperty({}, "secret", { enumerable: true, get: trap })],
+			[id, new Proxy(body, { get: trap })],
+		] as const)
+			expect(refusal(() => service.secret(f.device.peer, target, sent))).toEqual(
+				refused("INVALID_REQUEST"),
+			);
+		expect(trap).not.toHaveBeenCalled();
+		await service.accept(f.device.peer, "admin.v1", approval(f, service, id).signed);
 	});
 
 	it("refuses an approval without a PIN and leaves the operation pending", async () => {

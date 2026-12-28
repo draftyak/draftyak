@@ -98,6 +98,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		pluginChanges,
 		deviceChanges,
 		addressChanges,
+		providerKeys,
 	} = guard(() => approvals.get());
 	// A composed module may bring more kinds. Any other one refuses with one fixed code.
 	const executors: ReadonlyMap<string, Executor | PluginExecutor> = new Map<
@@ -157,6 +158,7 @@ export function createPendingAdminService(approvals: NativeApprovalsHandle): Pen
 		]),
 		...deviceChanges,
 		...addressChanges,
+		...(providerKeys?.executors ?? []),
 	]);
 	const composed: Executor = {
 		statement: "admin.v1",

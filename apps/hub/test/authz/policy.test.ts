@@ -97,7 +97,6 @@ it("postponed kinds remain closed even for a desktop admin or native CLI", () =>
 	for (const kind of [
 		"send-receipt.v1",
 		"tool.instance-create",
-		"tool.secret-set",
 		"tool.enable",
 		"tool.posture-no-train",
 		"access.token-mint",
@@ -128,7 +127,7 @@ it("postponed kinds remain closed even for a desktop admin or native CLI", () =>
 });
 
 it("admits the ai kinds to the CLI with the PIN and to a confirmed desktop admin only", () => {
-	for (const kind of ["ai.credential-connect", "ai.credential-disconnect"]) {
+	for (const kind of ["ai.credential-connect", "ai.credential-disconnect", "tool.secret-set"]) {
 		expect(decidePrincipal({ kind: "cli" }, kind)).toEqual({ pin: "required" });
 		expect(decideKind(peer, kind)).toBeUndefined();
 		expect(decideRoute(peer, "new-operation", { kind })).toBeUndefined();

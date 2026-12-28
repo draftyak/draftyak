@@ -9,8 +9,10 @@ import {
 	type AiProfileRegistry,
 	createBuiltinAiProfileRegistry,
 } from "../../plugins/broker/ai/index.ts";
+import { BUNDLED_PLUGINS, type BundledPlugin } from "../../plugins/installer/policy.ts";
 import { HubStore, type SqlTransaction } from "../../store/store.ts";
 import { refuse } from "./configuration.ts";
+import { type AiInstanceKeys, createAiInstanceKeys } from "./keys.ts";
 import {
 	createInstanceLifecycleRegistry,
 	type InstanceDestinationData,
@@ -23,6 +25,8 @@ import { type AiInstance, type AiInstances, createAiInstances } from "./store.ts
 export interface NativeAiInstances {
 	/** Reads and changes in the caller's own transaction. Only `remove` below deletes. */
 	readonly records: Omit<AiInstances, "remove">;
+	/** For the approval of a key: what it would be for, and the one place that stores it. */
+	readonly keys: AiInstanceKeys;
 	/**
 	 * Where a credential kind registers what it finishes before a removal, and the hosts it calls,
 	 * for this session. What it registers with lifecycle.ts itself is asked in every session.
@@ -76,6 +80,8 @@ export interface NativeAiInstancesParts {
 	readonly clock: TimerClock;
 	/** Undefined without one. Required, so that a session can't leave its module out unnoticed. */
 	readonly module: NativeAiInstancesModule | undefined;
+	/** The hub's own plugins and those of its module. Without them the hub's own count. */
+	readonly plugins?: readonly BundledPlugin[];
 }
 
 const writeStore = HubStore.prototype.write;
@@ -83,7 +89,7 @@ const writeStore = HubStore.prototype.write;
 export function createNativeAiInstancesHandle(
 	parts: NativeAiInstancesParts,
 ): NativeAiInstancesHandle {
-	const { masterKey, clock, module } = parts;
+	const { masterKey, clock, module, plugins = BUNDLED_PLUGINS } = parts;
 	const pending = new Set<Promise<unknown>>();
 	const rounds = new Map<string, Promise<readonly string[]>>();
 	const stopping = new AbortController();
@@ -141,14 +147,26 @@ export function createNativeAiInstancesHandle(
 		if (facade) return facade;
 		vault ??= new CredentialVault(store, audit, masterKey, clock, module?.credentialKinds);
 		const lifecycle = module?.lifecycle ?? createInstanceLifecycleRegistry<Ulid>();
+		const profiles = module?.profiles ?? createBuiltinAiProfileRegistry();
 		const instances = createAiInstances({
 			store,
 			audit,
 			masterKey,
 			vault,
-			profiles: module?.profiles ?? createBuiltinAiProfileRegistry(),
+			profiles,
 			clock,
 			...(module && { credentialKinds: module.credentialKinds }),
+		});
+
+		const keys = createAiInstanceKeys({
+			instances,
+			vault,
+			credentialKinds: module?.credentialKinds,
+			serves: (pluginId, profile) =>
+				plugins.some(
+					({ id, kind, profiles: served }) =>
+						id === pluginId && kind === "ai-provider" && served.includes(profile),
+				),
 		});
 
 		/** Removals of one instance that wait at the same time share one round of calls. */
@@ -181,6 +199,7 @@ export function createNativeAiInstancesHandle(
 				configure: whileOpen(instances.configure),
 				setState: whileOpen(instances.setState),
 			}),
+			keys: Object.freeze({ find: whileOpen(keys.find), set: whileOpen(keys.set) }),
 			lifecycle: Object.freeze({
 				registerBeforeRemove: whileOpen(lifecycle.registerBeforeRemove),
 				registerInstanceHosts: whileOpen(lifecycle.registerInstanceHosts),

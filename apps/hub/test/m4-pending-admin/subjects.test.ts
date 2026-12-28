@@ -26,6 +26,7 @@ it("takes one builder for each kind that the hub doesn't review itself", () => {
 		"account.mode-full",
 		"policy.routing-loosen",
 		"policy.auto-draft-enable",
+		"tool.secret-set",
 		"access.bind-address-add",
 		"access.advertised-addresses-set",
 		"security.device-capabilities",

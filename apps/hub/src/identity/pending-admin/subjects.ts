@@ -31,6 +31,7 @@ const HUB_KINDS: ReadonlySet<string> = new Set([
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"security.pin-change",
+	"tool.secret-set",
 	"data.backup",
 ]);
 const KINDS: ReadonlySet<string> = new Set<string>(ADMIN_KINDS);

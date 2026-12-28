@@ -491,6 +491,7 @@ function approvalPorts(
 		}),
 		...accountPorts(channels),
 		...(bundles && { plugins: () => nativePluginActivations(session) }),
+		aiInstances: () => nativeAiInstances(session),
 	};
 }
 
@@ -666,6 +667,7 @@ export function nativeAiInstances(session: unknown): NativeAiInstances {
 			credentialKinds: composed.credentialKinds,
 			lifecycle: composed.services.lifecycle,
 		},
+		plugins: config.plugins,
 	});
 	const facade = owner.aiInstances.get();
 	if (sessionOwner(session, "open") !== owner || owner.aiInstancesClosed)
