@@ -37,6 +37,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	["providerconsents", delivered("policy/consent-migrations", "consent-migrations")],
 	["content", delivered("sync/migrations", "sync/migrations")],
 	["pluginregistry", delivered("plugins/registry/migrations", "plugins/registry/migrations")],
+	["pluginactivation", delivered("plugins/activation/migrations", "plugins/activation/migrations")],
 	["outbox", delivered("outbox/propose-migrations", "outbox/propose-migrations")],
 	["challenges", delivered("identity/challenges-migrations", "identity/challenges-migrations")],
 	["verifier", delivered("outbox/verifier-migrations", "outbox/verifier-migrations")],

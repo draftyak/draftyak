@@ -42,7 +42,7 @@ export const EARLIER: readonly (readonly [lacks: string, change: string])[] = [
 	],
 	[
 		"the last step of a namespace",
-		"DROP TABLE native_gmail_send_receipts; DELETE FROM _migrations_tickets WHERE name='0002_gmail_receipts';",
+		"DROP TABLE native_slack_send_receipts; DELETE FROM _migrations_tickets WHERE name='0003_slack_receipts';",
 	],
 ];
 

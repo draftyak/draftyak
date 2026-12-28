@@ -218,6 +218,10 @@ export class ApprovalRows {
 			if (old.not_before === null && old.deliver_by < at + undo)
 				this.#void(tx, old, at, "missed", actor);
 	}
+	/** Refuses if an unused approval of the item is damaged, as ending or spending it would. */
+	assertIntact(db: SqlReader, outbox: string): void {
+		this.#live(db, outbox);
+	}
 	/** Ends every approval of an item that is still unused. None of them can count again. */
 	end(tx: SqlTransaction, outbox: string, at: number, reason: StateReason): void {
 		assertStoreTransaction(this.store, tx);
