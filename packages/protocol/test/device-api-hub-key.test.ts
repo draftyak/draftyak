@@ -1,31 +1,9 @@
-import { createHash, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import * as api from "../src/device-api.ts";
 import { CONFIRMATION_PRESETS } from "../src/entities/device.ts";
-import { canonicalize } from "../src/jcs.ts";
-import { exportSpki, signStatement } from "../src/sign.ts";
+import { chainOf, type HubKey, hubKey, rotation } from "./hub-key-fixtures.ts";
 
-interface HubKey {
-	readonly privateKey: KeyObject;
-	readonly spki: string;
-	readonly hub: string;
-}
-function hubKey(): HubKey {
-	const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-	const spki = exportSpki(publicKey);
-	const hub = createHash("sha256").update(Buffer.from(spki, "base64url")).digest("hex");
-	return { privateKey, spki, hub };
-}
-function rotation(from: HubKey, to: HubKey, epoch = 1): api.HubKeyRotation {
-	const statement = { v: 1, hub: from.hub, epoch, keyUse: "identity", newKey: to.spki, iat: 1 };
-	return {
-		oldKey: from.spki,
-		statement: Buffer.from(canonicalize(statement)).toString("base64url"),
-		signature: signStatement("hub-key-rotate.v1", statement, from.privateKey),
-	};
-}
-const chainOf = (keys: readonly HubKey[]): api.HubKeyRotation[] =>
-	keys.slice(1).map((key, index) => rotation(keys[index] as HubKey, key));
 const MAX = api.HUB_KEY_ROTATIONS_MAX;
 const PAGE = api.HUB_KEY_ROTATIONS_PER_ANSWER;
 
