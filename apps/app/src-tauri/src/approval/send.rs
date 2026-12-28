@@ -33,6 +33,7 @@ const STATEMENT: &str = "approval.send.v1";
 const APPROVE: &str = "approve";
 const LOOK: &str = "look";
 const PIN: &str = "pin";
+const PENDING: &str = "PENDING_APPROVAL";
 const MIN_PIN: usize = 6;
 const MAX_PIN: usize = 64;
 /// The hub's own rule: the fifth wrong PIN in a row locks it for a quarter of an hour.
@@ -108,8 +109,11 @@ enum Stage {
     Open(Item),
     /// Nothing can be shown, and why.
     Refused(Refusal),
-    /// The hub may have taken the approval.
-    Unknown,
+    /// The hub may have taken the approval of `item`. `why` says why that can't be read now.
+    Unknown {
+        item: Item,
+        why: Option<Refusal>,
+    },
     /// The hub took it, or already had one. `known` says whether the item was read since.
     Done {
         item: Item,
@@ -150,6 +154,8 @@ pub struct SendPanel {
     stage: Stage,
     change: Option<Change>,
     problem: Option<String>,
+    /// The answer to an approval was lost, so an approval of this item may count already.
+    lost: bool,
     ticked: Vec<FlagCode>,
     wrong: u8,
     locked_until: Option<u64>,
@@ -174,6 +180,7 @@ impl SendPanel {
             stage: item.map_or_else(Stage::Refused, Stage::Open),
             change: None,
             problem: None,
+            lost: false,
             ticked: Vec::new(),
             wrong: 0,
             locked_until: None,
@@ -217,54 +224,62 @@ impl SendPanel {
         }
         self.read = number;
         let read = read.and_then(|review| Item::new(review, &(self.now)()));
-        let same = |old: &Item, new: &Item| old.review().value() == new.review().value();
+        let mut change = None;
         let next = match (&self.stage, read) {
             (Stage::Done { .. }, Err(_)) => return false,
             // The hub itself refuses to approve anything else than what is on show.
-            (Stage::Open(_) | Stage::Unknown, Err(Refusal::Unavailable)) => return false,
-            (Stage::Refused(old), Err(new)) if *old == new => return false,
-            (_, Err(refusal)) => Stage::Refused(refusal),
-            (Stage::Open(old), Ok(new)) if same(old, &new) => return false,
-            (Stage::Open(old), Ok(new)) => {
-                let (old, new_review) = (old.review(), new.review());
-                let message = old.content_hash() != new_review.content_hash()
-                    || old.flags_hash() != new_review.flags_hash();
-                self.change = Some(if message {
-                    Change::Message
-                } else {
-                    Change::State
-                });
-                self.ticked.clear();
-                self.problem = None;
-                Stage::Open(new)
-            }
-            (Stage::Refused(_), Ok(item)) => Stage::Open(item),
-            (Stage::Unknown, Ok(item)) if item.review().state() == "PENDING_APPROVAL" => {
-                self.problem = Some(
-                    if item.review().required_users() > 1 {
-                        "The hub's answer was lost, and the message still waits for approval. Yours \
-                         may be recorded already."
-                    } else {
-                        "The hub's answer was lost, and the message still waits for your approval. \
-                         You can approve it again."
-                    }
-                    .to_owned(),
-                );
-                Stage::Open(item)
-            }
-            (Stage::Done { item: old, known }, Ok(new)) if *known && same(old, &new) => {
+            (Stage::Open(_) | Stage::Unknown { .. }, Err(Refusal::Unavailable)) => return false,
+            (Stage::Refused(old) | Stage::Unknown { why: Some(old), .. }, Err(new))
+                if *old == new =>
+            {
                 return false;
             }
-            (Stage::Unknown | Stage::Done { .. }, Ok(item)) => Stage::Done { item, known: true },
+            (_, Err(refusal)) => self.unread(refusal),
+            (Stage::Refused(_), Ok(item)) => Stage::Open(item),
+            (Stage::Open(old), Ok(new)) if changed(old, &new).is_none() => return false,
+            (Stage::Done { item: old, known }, Ok(new))
+                if *known && changed(old, &new).is_none() =>
+            {
+                return false;
+            }
+            // It no longer waits because the approval counted after all, or the outcome says why.
+            (Stage::Open(_) | Stage::Unknown { .. }, Ok(item))
+                if self.lost && item.review().state() != PENDING =>
+            {
+                Stage::Done { item, known: true }
+            }
+            (Stage::Open(old) | Stage::Unknown { item: old, .. }, Ok(new)) => {
+                change = changed(old, &new);
+                Stage::Open(new)
+            }
+            (Stage::Done { .. }, Ok(item)) => Stage::Done { item, known: true },
         };
-        self.stage = next;
+        // Boxes stay ticked only for the very item they were ticked for.
+        if change.is_some() || matches!(self.stage, Stage::Refused(_)) {
+            self.ticked.clear();
+        }
+        (self.stage, self.change, self.problem) = (next, change, None);
         true
     }
 
-    async fn look(&mut self) {
+    /// What is on show when the item can't be read. That never hides that an approval may count.
+    fn unread(&self, why: Refusal) -> Stage {
+        match &self.stage {
+            Stage::Open(item) | Stage::Unknown { item, .. } if self.lost => Stage::Unknown {
+                item: item.clone(),
+                why: Some(why),
+            },
+            _ => Stage::Refused(why),
+        }
+    }
+
+    /// Reads the item again and says whether that worked.
+    async fn look(&mut self) -> bool {
         let number = self.news.begin();
         let read = fetch(&*self.hub, &self.outbox).await;
+        let worked = read.is_ok();
         self.take_in(number, read);
+        worked
     }
 
     async fn approve(&mut self, mut press: Press) {
@@ -299,7 +314,8 @@ impl SendPanel {
                 self.look().await;
             }
             Err(Trouble::Lost) => {
-                self.stage = Stage::Unknown;
+                self.lost = true;
+                self.stage = Stage::Unknown { item, why: None };
                 self.look().await;
             }
             Err(trouble) => self.explain(trouble).await,
@@ -354,7 +370,7 @@ impl SendPanel {
 
     async fn explain(&mut self, trouble: Trouble) {
         let clock = (self.now)();
-        let problem = match trouble {
+        let mut problem = match trouble {
             Trouble::Obstacle(_) => match &self.stage {
                 Stage::Open(item) => Some(status(item.review(), &clock).text),
                 _ => None,
@@ -369,7 +385,7 @@ impl SendPanel {
                     .to_owned(),
             ),
             Trouble::Refused("PIN_INVALID") => {
-                self.wrong += 1;
+                self.wrong = self.wrong.saturating_add(1);
                 // Another device may have used the PIN too, so the hub can be ahead of this count.
                 let left = TRIES.saturating_sub(self.wrong).max(1);
                 let tries = if left == 1 { "try" } else { "tries" };
@@ -395,7 +411,7 @@ impl SendPanel {
                 })
             }
             Trouble::Refused("FORBIDDEN") => {
-                self.stage = Stage::Refused(Refusal::NotPermitted);
+                self.stage = self.unread(Refusal::NotPermitted);
                 Some(
                     "The hub doesn't take approvals from this device any more. It may have been \
                      revoked."
@@ -404,7 +420,7 @@ impl SendPanel {
             }
             Trouble::Refused(code) => Some(reason(code)),
         };
-        if matches!(
+        let read = matches!(
             trouble,
             Trouble::Mismatch
                 | Trouble::Refused(
@@ -416,30 +432,56 @@ impl SendPanel {
                         | "POLICY_DENIED"
                         | "HUB_TRUST_CHANGED"
                 )
-        ) {
-            self.look().await;
+        ) && self.look().await;
+        if read
+            && trouble == Trouble::Refused("STALE")
+            && self.change.is_none()
+            && let Stage::Open(item) = &self.stage
+            && item.review().state() == PENDING
+        {
+            // It still waits, but its time is up at the hub, or what the hub knows about it changed.
+            // Submitting it again could send it twice if an earlier approval counts after all.
+            let again = match item.review().required_users() {
+                0 | 1 if !self.lost => " Submit the message again.",
+                _ => "",
+            };
+            problem = Some(format!(
+                "The hub no longer takes an approval for this message as it is shown here.{again}"
+            ));
         }
-        self.problem = problem.map(|text| format!("{text} Nothing was approved."));
+        self.problem = match self.stage {
+            // The approval before this one counted, and the outcome says so.
+            Stage::Done { .. } => None,
+            _ if self.lost => problem,
+            _ => problem.map(|text| format!("{text} Nothing was approved.")),
+        };
     }
 
     fn ask(&self, item: &Item, clock: &Clock) -> (Vec<Block>, Vec<Button>) {
         let review = item.review();
+        let open = obstacle(review, clock.now()).is_none();
         let mut blocks = Vec::new();
+        if self.lost {
+            let next = match review.required_users() {
+                0 | 1 if open && self.problem.is_none() => " You can approve it again.",
+                0 | 1 => "",
+                _ => " Yours may be recorded already.",
+            };
+            blocks.push(warning(format!(
+                "The hub's answer to an approval was lost, and the message still waits for \
+                 approval.{next}"
+            )));
+        }
         if let Some(change) = self.change {
-            blocks.push(Block::Notice {
-                tone: Tone::Warning,
-                text: match change {
-                    Change::Message => {
-                        "This message was changed while it was open. Read it again before you \
-                         approve it."
-                    }
-                    Change::State => "This message's state changed while it was open.",
+            blocks.push(warning(match change {
+                Change::Message => {
+                    "This message was changed while it was open. Read it again before you approve \
+                     it."
                 }
-                .to_owned(),
-            });
+                Change::State => "This message's state changed while it was open.",
+            }));
         }
         blocks.push(Block::Review { view: item.clone() });
-        let open = obstacle(review, clock.now()).is_none();
         let mut label = "Approve";
         if let Schedule::At {
             not_before, zone, ..
@@ -495,6 +537,23 @@ impl SendPanel {
             required: true,
             on: self.ticked.contains(&code),
         }
+    }
+}
+
+fn warning(text: impl Into<String>) -> Block {
+    Block::Notice {
+        tone: Tone::Warning,
+        text: text.into(),
+    }
+}
+
+/// What a later reading of an item changes for the person who has it open.
+fn changed(old: &Item, new: &Item) -> Option<Change> {
+    let (old, new) = (old.review(), new.review());
+    if old.content_hash() != new.content_hash() || old.flags_hash() != new.flags_hash() {
+        Some(Change::Message)
+    } else {
+        (old.value() != new.value()).then_some(Change::State)
     }
 }
 
@@ -554,14 +613,16 @@ fn reason(code: &str) -> String {
         "STALE" => "At the hub, the message is no longer in the state that was shown here.",
         "ACK_REQUIRED" => "The hub asks for other acknowledgements than the ones shown here.",
         "NOT_FOUND" => "The hub no longer has this message.",
-        "DRAFT_LOCKED" => "The draft is being edited. Finish that first.",
+        "DRAFT_LOCKED" => "Another send of this draft is already approved or under way.",
         "LOCAL_TIME_MISMATCH" => {
             "The send time and the time written in the message don't match. Set the time again."
         }
         "POLICY_DENIED" => "The hub's policy doesn't allow this send.",
-        "SCHEDULE_LIMIT" => "The hub holds as many scheduled messages as it may.",
+        "SCHEDULE_LIMIT" => {
+            "This account already has 100 scheduled messages, and the hub takes no more."
+        }
         "SCHEDULING_UNAVAILABLE" => {
-            "The hub's scheduler isn't running, so the message can't be scheduled now."
+            "The hub can't work with time zones, so it takes no scheduled message."
         }
         "SIGNATURE_INVALID" => "The hub didn't accept this device's signature.",
         "HUB_IDENTITY_MISMATCH" => "Something else answered at the hub's address.",
@@ -640,6 +701,12 @@ fn outcome(item: &Item, known: bool, clock: &Clock) -> (&'static str, Vec<Block>
     {
         blocks.extend(scheduled(*not_before, zone, "Send time"));
     }
+    blocks.push(about(item));
+    (title, blocks)
+}
+
+/// Which message it is, where the message itself isn't shown.
+fn about(item: &Item) -> Block {
     let view = item.view();
     let mut facts = Vec::new();
     if let Some(subject) = &view.subject {
@@ -661,8 +728,7 @@ fn outcome(item: &Item, known: bool, clock: &Clock) -> (&'static str, Vec<Block>
         value: Text::line(&view.fingerprint),
         note: None,
     });
-    blocks.push(Block::Facts { facts });
-    (title, blocks)
+    Block::Facts { facts }
 }
 
 impl Panel for SendPanel {
@@ -676,9 +742,13 @@ impl Panel for SendPanel {
                 enabled: true,
             }]
         };
-        let warning = |text: &str| Block::Notice {
-            tone: Tone::Warning,
-            text: text.to_owned(),
+        let reason = |refusal: Refusal| {
+            [
+                warning(refusal.explanation()),
+                Block::Text {
+                    text: refusal.code().to_owned(),
+                },
+            ]
         };
         let (title, blocks, buttons) = match &self.stage {
             Stage::Open(item) => {
@@ -687,22 +757,22 @@ impl Panel for SendPanel {
             }
             Stage::Refused(refusal) => (
                 "This message can't be shown",
-                vec![
-                    warning(refusal.explanation()),
-                    Block::Text {
-                        text: refusal.code().to_owned(),
-                    },
-                ],
+                reason(*refusal).into(),
                 look("Try again", Style::Plain),
             ),
-            Stage::Unknown => (
-                "The hub's answer is missing",
-                vec![warning(
+            Stage::Unknown { item, why } => {
+                let mut blocks = vec![warning(
                     "The hub may have taken your approval. This window doesn't send it a second \
                      time. Look again to see what the hub knows.",
-                )],
-                look("Look again", Style::Main),
-            ),
+                )];
+                blocks.extend(why.map(reason).into_iter().flatten());
+                blocks.push(about(item));
+                (
+                    "The hub's answer is missing",
+                    blocks,
+                    look("Look again", Style::Main),
+                )
+            }
             Stage::Done { item, known } => {
                 let (title, blocks) = outcome(item, *known, &clock);
                 let buttons = if *known {

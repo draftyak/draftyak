@@ -491,7 +491,8 @@ async fn every_refusal_is_explained_and_nothing_goes_out_again_by_itself() {
         (
             "challenge",
             "STALE",
-            "At the hub, the message is no longer in the state that was shown here.",
+            "The hub no longer takes an approval for this message as it is shown here. Submit the \
+             message again.",
         ),
         (
             "send-approval",
@@ -501,7 +502,8 @@ async fn every_refusal_is_explained_and_nothing_goes_out_again_by_itself() {
         (
             "send-approval",
             "STALE",
-            "At the hub, the message is no longer in the state that was shown here.",
+            "The hub no longer takes an approval for this message as it is shown here. Submit the \
+             message again.",
         ),
         (
             "send-approval",
@@ -516,7 +518,7 @@ async fn every_refusal_is_explained_and_nothing_goes_out_again_by_itself() {
         (
             "send-approval",
             "DRAFT_LOCKED",
-            "The draft is being edited. Finish that first.",
+            "Another send of this draft is already approved or under way.",
         ),
         (
             "send-approval",
@@ -526,7 +528,12 @@ async fn every_refusal_is_explained_and_nothing_goes_out_again_by_itself() {
         (
             "send-approval",
             "SCHEDULE_LIMIT",
-            "The hub holds as many scheduled messages as it may.",
+            "This account already has 100 scheduled messages, and the hub takes no more.",
+        ),
+        (
+            "challenge",
+            "SCHEDULING_UNAVAILABLE",
+            "The hub can't work with time zones, so it takes no scheduled message.",
         ),
         (
             "send-approval",
@@ -566,6 +573,26 @@ async fn every_refusal_is_explained_and_nothing_goes_out_again_by_itself() {
         assert_eq!(approve(&mut panel).await["title"], "Approved", "{code}");
         assert_eq!(hub.asked("challenge"), 2, "{code}");
     }
+}
+
+#[tokio::test]
+async fn nobody_is_asked_to_submit_a_message_again_whose_state_is_unknown() {
+    let hub = FakeHub::new(plain());
+    let mut panel = panel(&hub).await;
+    // It may have been approved elsewhere, and then another one would be sent as well.
+    hub.script().fail("challenge", refused("STALE"));
+    hub.script().fail("status", refused("UNAVAILABLE"));
+    assert_eq!(
+        approve(&mut panel).await["problem"],
+        "At the hub, the message is no longer in the state that was shown here. Nothing was \
+         approved."
+    );
+    hub.script().failing.remove("status");
+    assert_eq!(
+        approve(&mut panel).await["problem"],
+        "The hub no longer takes an approval for this message as it is shown here. Submit the \
+         message again. Nothing was approved."
+    );
 }
 
 #[tokio::test]
@@ -628,7 +655,8 @@ async fn after_a_lost_answer_the_hub_is_asked_and_nothing_is_sent_twice() {
         hub.script().failing.insert("send-approval", LOST);
         let form = approve(&mut panel).await;
         assert_eq!(form["title"], "Review new email");
-        assert!(form["problem"].as_str().unwrap().ends_with(text), "{form}");
+        let notice = block(&form, "notice")[0]["text"].as_str().unwrap();
+        assert!(notice.ends_with(text), "{form}");
         assert_eq!(hub.asked("send-approval"), 1);
     }
 
@@ -640,6 +668,120 @@ async fn after_a_lost_answer_the_hub_is_asked_and_nothing_is_sent_twice() {
     assert_eq!(
         approve(&mut other).await["title"],
         "The hub's answer is missing"
+    );
+}
+
+/// A panel whose approval went out without an answer, while the hub still says that it waits.
+async fn lost(review: Value) -> (Arc<FakeHub>, SendPanel) {
+    let hub = FakeHub::new(review);
+    let mut panel = panel(&hub).await;
+    hub.script().approved = PENDING;
+    hub.script().fail("send-approval", LOST);
+    let ticked = ["EXTERNAL_LINK", "NEW_RECIPIENT"];
+    panel.press(press(APPROVE, DIGITS, &ticked)).await;
+    assert_eq!(shown(&panel)["title"], "Review new email");
+    hub.script().failing.clear();
+    (hub, panel)
+}
+
+#[tokio::test]
+async fn what_the_hub_took_without_an_answer_is_never_denied() {
+    const WAITS: &str = "The hub's answer to an approval was lost, and the message still waits for \
+                         approval.";
+    let again = format!("{WAITS} You can approve it again.");
+    // The first approval was still under way and counts, so the second one is too late.
+    let (hub, mut panel) = lost(plain()).await;
+    hub.script().fail("challenge", refused("STALE"));
+    hub.script().review["state"] = json!("APPROVED");
+    let form = approve(&mut panel).await;
+    assert_eq!(
+        (&form["title"], form.get("problem")),
+        (&json!("Approved"), None)
+    );
+    assert_eq!(hub.asked("send-approval"), 1);
+
+    // An event says so before the second press.
+    let (_, mut panel) = lost(plain()).await;
+    let mut sent = plain();
+    sent["state"] = json!("SENT");
+    assert!(news(&mut panel, &sent));
+    assert_eq!(shown(&panel)["title"], "Sent");
+
+    // A second try that fails says nothing about the first, and never asks for a second message.
+    for (code, problem) in [
+        (
+            "PIN_INVALID",
+            "The PIN is wrong. At most 4 more tries before the hub locks it for 15 minutes.",
+        ),
+        (
+            "STALE",
+            "The hub no longer takes an approval for this message as it is shown here.",
+        ),
+    ] {
+        let (hub, mut panel) = lost(plain()).await;
+        assert_eq!(block(&shown(&panel), "notice")[0]["text"], again);
+        hub.script().fail("send-approval", refused(code));
+        let form = approve(&mut panel).await;
+        assert_eq!(form["problem"], problem);
+        assert_eq!(block(&form, "notice")[0]["text"], WAITS);
+    }
+
+    // Neither an item that is gone nor a right that was taken away hides it.
+    let revoked = "The hub doesn't take approvals from this device any more. It may have been \
+                   revoked.";
+    for (action, route, code, refusal, problem) in [
+        (LOOK, "send-review", "NOT_FOUND", Refusal::NotFound, None),
+        (
+            APPROVE,
+            "challenge",
+            "FORBIDDEN",
+            Refusal::NotPermitted,
+            Some(revoked),
+        ),
+    ] {
+        let (hub, mut panel) = lost(plain()).await;
+        hub.script().fail(route, refused(code));
+        panel.press(press(action, DIGITS, &[])).await;
+        let form = shown(&panel);
+        assert_eq!(form["title"], "The hub's answer is missing");
+        let notices = block(&form, "notice");
+        assert!(
+            notices[0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("The hub may have taken")
+        );
+        assert_eq!(notices[1]["text"], refusal.explanation());
+        assert_eq!(block(&form, "text")[0]["text"], refusal.code());
+        assert_eq!(block(&form, "facts")[0]["facts"][0]["label"], "Subject");
+        assert_eq!(
+            form.get("problem"),
+            problem.map(|text| json!(text)).as_ref()
+        );
+        assert_eq!(form["buttons"].as_array().unwrap().len(), 1);
+        hub.script().failing.clear();
+        panel.press(press(LOOK, "", &[])).await;
+        let form = shown(&panel);
+        assert_eq!(block(&form, "notice")[0]["text"], again);
+        assert_eq!(form.get("problem"), None);
+    }
+
+    // Another message under the same ID has to be read and ticked anew.
+    let (hub, mut panel) = lost(Answers::new(&email(), &flags()).review).await;
+    assert_eq!(block(&shown(&panel), "check")[0]["on"], true);
+    hub.script().fail("send-review", refused("NOT_FOUND"));
+    panel.press(press(LOOK, "", &[])).await;
+    let mut other = email();
+    other["body"]["text"] = json!("Something else\n");
+    hub.script().failing.clear();
+    hub.script().review = Answers::new(&other, &flags()).review;
+    panel.press(press(LOOK, "", &[])).await;
+    let form = shown(&panel);
+    assert_eq!(block(&form, "check")[0]["on"], false);
+    assert_eq!(block(&form, "notice")[0]["text"], again);
+    assert_eq!(
+        block(&form, "notice")[1]["text"],
+        "This message was changed while it was open. Read it again before you approve it."
     );
 }
 
@@ -864,6 +1006,30 @@ async fn a_changed_review_replaces_the_page_and_unticks_its_boxes() {
     let form = shown(&panel);
     assert_eq!(form["buttons"][0]["enabled"], false);
     assert!(block(&form, "secret").is_empty());
+}
+
+#[tokio::test]
+async fn a_message_that_comes_back_has_to_be_ticked_again() {
+    let hub = FakeHub::new(Answers::new(&email(), &flags()).review);
+    let mut panel = panel(&hub).await;
+    let ticked = ["EXTERNAL_LINK", "NEW_RECIPIENT"];
+    panel.press(press(APPROVE, "", &ticked)).await;
+    assert_eq!(block(&shown(&panel), "check")[0]["on"], true);
+    let number = panel.news.begin();
+    panel.news.put(number, Err(Refusal::NotFound));
+    assert!(panel.refresh().is_some());
+    assert_eq!(shown(&panel)["title"], "This message can't be shown");
+
+    let mut other = email();
+    other["body"]["text"] = json!("Something else\n");
+    assert!(news(&mut panel, &Answers::new(&other, &flags()).review));
+    let form = shown(&panel);
+    assert_eq!(
+        block(&form, "review")[0]["view"]["message"]["text"],
+        json!(["Something else\n"])
+    );
+    assert_eq!(block(&form, "check")[0]["on"], false);
+    assert_eq!(block(&form, "check")[1]["on"], false);
 }
 
 #[tokio::test]

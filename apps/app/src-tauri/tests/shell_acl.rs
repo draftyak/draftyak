@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -330,6 +331,8 @@ struct Sample {
     next: Option<Next>,
     /// Holds a press back until it is told to go on.
     held: Option<oneshot::Receiver<()>>,
+    /// Says that its first form is asked for, and holds that back until it is told to go on.
+    slow: Cell<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
 }
 
 impl Sample {
@@ -338,12 +341,17 @@ impl Sample {
             seen: seen.clone(),
             next: None,
             held: None,
+            slow: Cell::default(),
         })
     }
 }
 
 impl Panel for Sample {
     fn form(&self) -> Form {
+        if let Some((asked, slow)) = self.slow.take() {
+            let _ = asked.send(());
+            let _ = slow.recv();
+        }
         Form {
             title: "Sample",
             blocks: vec![Block::Secret {
@@ -482,10 +490,11 @@ fn a_press_counts_once_and_only_as_the_form_allows_it() {
         json!({"serial": serial, "action": "go", "typed": {}}),
     ] {
         let refusal = from_approval(&window, "panel_press", body).unwrap_err();
+        // What was typed is never part of an error.
         assert!(
             refusal
                 .as_str()
-                .is_some_and(|text| text.starts_with("invalid args")),
+                .is_some_and(|text| text.starts_with("invalid args") && !text.contains("123456")),
             "{refusal}"
         );
     }
@@ -644,6 +653,8 @@ const ITEM: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
 struct BaseHub {
     asked: AtomicUsize,
     failure: Option<&'static str>,
+    /// The review's state, once it isn't the shared one any more.
+    state: Mutex<Option<&'static str>>,
 }
 
 impl SendHub for BaseHub {
@@ -667,7 +678,7 @@ impl SendHub for BaseHub {
             "../../../../spec/vectors/device-api/cases.json"
         ))
         .unwrap();
-        let answer = match (route, id) {
+        let mut answer = match (route, id) {
             ("status", None) => json!({
                 "deviceId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ", "epoch": 1, "confirmed": true,
                 "capabilities": ["read", "approve"], "testUpstreams": false
@@ -681,6 +692,9 @@ impl SendHub for BaseHub {
                 .clone(),
             _ => json!({"mode": "sidecar", "scheduler": "running", "syncPaused": false}),
         };
+        if let ("send-review", Some(state)) = (route, *self.state.lock().unwrap()) {
+            answer["state"] = json!(state);
+        }
         self.asked.fetch_add(1, Ordering::SeqCst);
         Box::pin(async move {
             match self.failure {
@@ -698,14 +712,19 @@ impl SendHub for BaseHub {
     }
 
     fn follow(&self, _: &str) -> Box<dyn Changes> {
-        Box::new(Quiet)
+        Box::new(Heard(false))
     }
 }
 
-struct Quiet;
-impl Changes for Quiet {
+/// Events begin at once, and none follows.
+struct Heard(bool);
+impl Changes for Heard {
     fn next(&mut self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(std::future::pending())
+        Box::pin(async {
+            if std::mem::replace(&mut self.0, true) {
+                std::future::pending().await
+            }
+        })
     }
 }
 
@@ -774,13 +793,78 @@ fn a_review_that_cannot_be_read_says_why_in_the_window() {
     let main = shell::open_main(app.handle()).unwrap();
     app.manage(SendSource::new(|| {
         Some(Arc::new(BaseHub {
-            asked: AtomicUsize::new(0),
             failure: Some("FORBIDDEN"),
+            ..BaseHub::default()
         }))
     }));
     assert_eq!(review(&main, ITEM), Err(json!("REVIEW_NOT_PERMITTED")));
     let (_, form) = app.state::<Desk>().shown().unwrap();
     assert_eq!(form.title, "This message can't be shown");
+}
+
+/// Another panel is on its way into the window. Whatever else wants to open there waits until the
+/// answer is called.
+fn hold(app: &App<MockRuntime>) -> impl FnOnce() {
+    let (asked, holds) = mpsc::channel();
+    let (release, slow) = mpsc::channel();
+    let panel = Sample::new(&Seen::default());
+    panel.slow.set(Some((asked, slow)));
+    let app = app.handle().clone();
+    let opening = thread::spawn(move || shell::open_panel(&app, panel));
+    holds.recv().unwrap();
+    move || {
+        release.send(()).unwrap();
+        opening.join().unwrap().unwrap();
+    }
+}
+
+#[test]
+fn an_earlier_review_never_takes_the_place_of_the_one_that_was_asked_for_last() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let hub = Arc::new(BaseHub::default());
+    let source = hub.clone();
+    app.manage(SendSource::new(move || Some(source.clone())));
+    let go_on = hold(&app);
+    // Both are read, one after the other, and then wait for the same window.
+    let [earlier, last] = [3, 6].map(|asked| {
+        let main = main.clone();
+        let opening = thread::spawn(move || review(&main, ITEM));
+        within("the review is read", || {
+            hub.asked.load(Ordering::SeqCst) == asked
+        });
+        opening
+    });
+    go_on();
+    assert_eq!(earlier.join().unwrap(), Err(json!("REVIEW_REPLACED")));
+    assert_eq!(last.join().unwrap(), Ok(json!("opened")));
+    let (_, form) = app.state::<Desk>().shown().unwrap();
+    assert_eq!(form.review().unwrap().snapshot().outbox(), ITEM);
+}
+
+#[test]
+fn a_review_that_changed_before_its_window_was_there_is_shown_as_it_is_now() {
+    let app = app();
+    let main = shell::open_main(app.handle()).unwrap();
+    let hub = Arc::new(BaseHub::default());
+    let source = hub.clone();
+    app.manage(SendSource::new(move || Some(source.clone())));
+    let go_on = hold(&app);
+    let opening = thread::spawn(move || review(&main, ITEM));
+    within("the review is read", || {
+        hub.asked.load(Ordering::SeqCst) == 3
+    });
+    *hub.state.lock().unwrap() = Some("CANCELLED");
+    go_on();
+    assert_eq!(opening.join().unwrap(), Ok(json!("opened")));
+    let desk = app.state::<Desk>();
+    within("the later state is on show", || {
+        desk.shown().is_some_and(|(_, form)| {
+            let review = form.review();
+            review.is_some_and(|review| review.state() == "CANCELLED")
+        })
+    });
+    assert!(!desk.shown().unwrap().1.buttons[0].enabled);
 }
 
 #[test]
