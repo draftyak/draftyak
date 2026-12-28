@@ -98,12 +98,6 @@ const invalid: readonly Case[] = [
 		"font-size:0;font-size:calc(round(1.4) * 16px)",
 		false,
 	],
-	[
-		"a sibling index after a zero size",
-		"font-size:16px",
-		"font-size:0;font-size:calc(sibling-index() * 16px)",
-		false,
-	],
 	["infinity after a zero size", "font-size:16px", "font-size:0;font-size:calc(16px / 0)", false],
 ];
 
@@ -190,7 +184,6 @@ const ranges: readonly Case[] = [
 	["infinity in capitals", "font-size:16px", "font-size:calc(-INFINITY * 1px)", true],
 	["pi", "font-size:16px", "font-size:calc(pi * 1px - 4px)", true],
 	["a cancelled unit", "font-size:16px", "font-size:calc(1em - 1em)", true],
-	["a sibling index times zero", "font-size:16px", "font-size:calc(sibling-index() * 0px)", true],
 	["an escaped function name", "font-size:16px", String.raw`font-size:m\69n(0px, 1px)`, true],
 	["a function name in capitals", "font-size:16px", "font-size:MIN(0px, 1px)", true],
 	[
@@ -294,6 +287,20 @@ it.each([...invalid, ...controls, ...ranges, ...long])(
 		expectAdmission(result, hidden, css.length);
 	},
 );
+
+it.each([
+	"font-size:0;font-size:calc(sibling-index() * 16px)",
+	"font-size:calc(sibling-index() * 0px)",
+	"opacity:calc(sibling-count() - 1)",
+])("refuses the unevaluated function in %s", (style) => {
+	for (const html of [
+		`<span style='${style}'>Sample</span>`,
+		`<style>.c{${style}}</style><span class=c>Sample</span>`,
+	])
+		expect(() => cleanHtml(html)).toThrowError(
+			expect.objectContaining({ code: "STRUCTURE_LIMIT" }),
+		);
+});
 
 it.each(endOfInput)(
 	"resolves %s at the end of a style element",

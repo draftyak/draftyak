@@ -242,11 +242,21 @@ describe("what the device channel refuses", () => {
 		const idCount: Readonly<Record<string, number>> = {
 			"plugin.install": 2,
 			"plugin.upgrade": 2,
+			"policy.routing-loosen": 2,
+			"policy.auto-draft-enable": 2,
 			"account.connect": 1,
 			"account.disconnect": 1,
+			"tool.secret-set": 1,
+			"data.export": 1,
 			"security.device-capabilities": 1,
 			"ai.credential-connect": 1,
 			"ai.credential-disconnect": 1,
+		};
+		const wanted: Readonly<Record<string, object>> = {
+			"access.bind-address-add": { address: "127.0.0.2:8443" },
+			"access.advertised-addresses-set": { addresses: ["hub.example.invalid:8443"] },
+			"data.export": { recipient: `age1${"q".repeat(58)}` },
+			"security.device-capabilities": { capabilities: ["read"] },
 		};
 		for (const kind of kinds)
 			expect(
@@ -254,6 +264,7 @@ describe("what the device channel refuses", () => {
 					service.open(f.device.peer, {
 						kind,
 						ids: Array.from({ length: idCount[kind] ?? 0 }, () => newId()),
+						...wanted[kind],
 					}),
 				),
 				kind,

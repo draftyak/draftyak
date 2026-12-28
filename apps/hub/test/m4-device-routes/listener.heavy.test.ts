@@ -90,6 +90,17 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	admin: forDesktop("400 INVALID_REQUEST"),
 	"sync-pause": [...Array(5).fill("403 FORBIDDEN"), "200", "200"],
 	events: forRead("101"),
+	"device-revocation": absent,
+	"recovery-status": absent,
+	"recovery-cancel": absent,
+	"listener-status": absent,
+	"listener-removal": absent,
+	"backup-file": absent,
+	"backup-part": absent,
+	"operation-secret": absent,
+	"export-status": absent,
+	"export-part": absent,
+	"export-cancel": absent,
 	scheduling: forRead("200"),
 	"scheduling-outbox": forRead("200"),
 	client: absent,
@@ -116,6 +127,14 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"403 FORBIDDEN",
 		"404 NOT_FOUND",
 	],
+	listConversationDrafts: absent,
+	getCurrentDraft: absent,
+	pageDraftRevisions: absent,
+	saveDraftRevision: absent,
+	startReplyDraft: absent,
+	discardDraft: absent,
+	pageOutboxItems: absent,
+	getOutboxItem: absent,
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -130,7 +149,7 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 				http(
 					to,
 					row.method,
-					row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID),
+					row.path.replace(/<id>|\{(?:account|conversation|draft|message|outbox)Id\}/, ID),
 				))
 		)(port);
 		seen[row.id] = await Promise.all(

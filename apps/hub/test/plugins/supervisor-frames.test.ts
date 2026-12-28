@@ -214,6 +214,25 @@ describe("frame decoding", () => {
 			"parse-error",
 		);
 	});
+
+	it("keeps the listener that a host request names", () => {
+		const listener = { version: 1, id: Buffer.alloc(32, 7).toString("base64url") };
+		const decode = (named: unknown, method = "host/changed", params: unknown = {}) =>
+			decodeLine(
+				Buffer.from(
+					`${RS}${JSON.stringify({ jsonrpc: "2.0", id: "x", method, params, listener: named })}`,
+				),
+			);
+		expect(decode(listener)).toEqual({
+			channel: "host",
+			id: "x",
+			listener,
+			method: "host/changed",
+			params: {},
+		});
+		expect(decode({ ...listener, version: 2 })).toBe("bad-host-frame");
+		expect(decode(listener, "host/kv.get", { key: "k" })).toBe("bad-host-frame");
+	});
 });
 
 /** A small seeded generator, so the corpus is the same on every run and every OS. */
