@@ -132,6 +132,12 @@ const press = async (name: string | RegExp): Promise<void> => {
 	await settle();
 };
 const visit = (name: string): Promise<void> => press(name);
+/** Presses it by keyboard. The button goes away then, but the focus stays in the view. */
+async function tryAgain(): Promise<void> {
+	screen.getByRole("button", { name: "Try again" }).focus();
+	await press("Try again");
+	expect(document.activeElement?.className).toBe("application__providers");
+}
 const section = (name: string): HTMLElement => screen.getByRole("region", { name });
 
 async function fill(name: string): Promise<void> {
@@ -354,7 +360,7 @@ describe("the providers in the mounted application", () => {
 		expect(screen.getByText(/^Your AI providers couldn't be read again/)).toBeTruthy();
 		expect(section(FIRST).textContent).toContain("DYTEST cloud, on the internet");
 		mounted.failing = false;
-		await press("Try again");
+		await tryAgain();
 		expect(screen.queryByText(/^Your AI providers couldn't be read again/)).toBeNull();
 	});
 
@@ -366,8 +372,10 @@ describe("the providers in the mounted application", () => {
 		const { textContent } = section("AI providers");
 		expect(textContent).toContain("Your AI providers couldn't be read.");
 		expect(document.body.textContent).not.toContain("DYTEST private detail");
+		await tryAgain();
+		expect(section("AI providers").textContent).toBe(textContent);
 		list.mockRestore();
-		await press("Try again");
+		await tryAgain();
 		expect(screen.getByText("No AI provider is set up.")).toBeTruthy();
 	});
 

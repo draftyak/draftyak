@@ -34,7 +34,8 @@ input:where([type="checkbox"], [type="radio"]) {
 	display: none;
 }
 
-.application:focus {
+.application:focus,
+.application__providers:focus {
 	outline: none;
 }
 
