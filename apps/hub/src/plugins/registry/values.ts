@@ -23,12 +23,14 @@ import {
 export const MAX_RECORD_BYTES = 524_288;
 const HASH = /^[0-9a-f]{64}$/;
 
+/** `release`: the running app release doesn't hold that recorded version. */
 export type PluginRegistryErrorCode =
 	| "input"
 	| "unavailable"
 	| "conflict"
 	| "data"
 	| "install"
+	| "release"
 	| "admin";
 export class PluginRegistryError extends Error {
 	readonly code: PluginRegistryErrorCode;

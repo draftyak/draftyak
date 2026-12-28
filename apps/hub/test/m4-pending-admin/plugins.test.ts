@@ -258,6 +258,7 @@ describe("the owner's approval of a plugin", () => {
 		["stale", STALE],
 		["approval", SPENT],
 		["files", STALE],
+		["release", STALE],
 		["inactive", UNAVAILABLE],
 		["unsettled", UNAVAILABLE],
 		["unavailable", UNAVAILABLE],

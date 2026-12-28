@@ -44,6 +44,8 @@ const CODES: Readonly<Record<PluginActivationErrorCode, ChallengeErrorCode>> = O
 	approval: "CHALLENGE_INVALID",
 	// Final: these are no longer the files that were reviewed.
 	files: "STALE",
+	// The app no longer brings the version that was shown.
+	release: "STALE",
 	inactive: "UNAVAILABLE",
 	unsettled: "UNAVAILABLE",
 	unavailable: "UNAVAILABLE",

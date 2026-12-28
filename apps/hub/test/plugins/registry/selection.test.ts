@@ -309,7 +309,7 @@ describe("a selection this hub can't run any more", { concurrent: false }, () =>
 			const { current, registry } = await setup();
 			const { installed, ...before } = select(current, registry, await reserve(registry, first, 0));
 			const later = await current.reopen([second, slack]);
-			expect(refused(() => later.get(first.id))).toBe("data");
+			expect(refused(() => later.get(first.id))).toBe("release");
 			expect(later.selection(first.id)).toEqual(before);
 			if (how === "disabled") {
 				const off = current.database.write((scope) => later.disable(scope, first.id, 1));
