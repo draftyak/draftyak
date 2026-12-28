@@ -13466,7 +13466,7 @@ describe("Windows verification workload partition", () => {
 		(parseYaml(text).value as unknown as { jobs: Record<string, PartitionJob> }).jobs;
 	const testJobs = ["windows-tests", "windows-hub-tests"] as const;
 
-	it("requires all Windows workloads in order with separate profiles and unchanged native custody", () => {
+	it("requires all Windows workloads side by side after the core one, with separate profiles and unchanged native custody", () => {
 		const current = source();
 		expect(checkWorkflow(file, current, toolchain)).toEqual([]);
 		const ci = jobs(current),
@@ -13483,11 +13483,8 @@ describe("Windows verification workload partition", () => {
 		expect(core.if).toBe(eventPrefix + "(" + nativeTransport + " || " + storeCrash + ")))");
 		expect(tests.needs).toEqual(["changes", "windows"]);
 		expect(tests.if).toBe("needs.windows.result == 'success' && " + shardSelection);
-		expect(hub.needs).toEqual(["changes", "windows", "windows-tests"]);
-		expect(hub.if).toBe(
-			"always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && " +
-				shardSelection,
-		);
+		expect(hub.needs).toEqual(tests.needs);
+		expect(hub.if).toBe(tests.if);
 		expect(ci.required?.needs).toEqual([
 			"changes",
 			"cheap",
@@ -13572,23 +13569,25 @@ describe("Windows verification workload partition", () => {
 		}
 	});
 
-	it("refuses Hub execution without a completed all-other workload", () => {
-		const current = source();
-		expect(checkWorkflow(file, current, toolchain)).toEqual([]);
-		for (const [before, after] of [
-			["needs: [changes, windows, windows-tests]", "needs: [changes, windows]"],
-			["always() && ", ""],
-			[
-				"(needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure')",
-				"always()",
-			],
-		] as const) {
-			const mutated = ciJobChange(current, "windows-hub-tests", before, after);
-			expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
-				"must preserve windows-hub-tests job execution controls",
-			);
-		}
-	});
+	it.each(testJobs)(
+		"refuses a %s job that waits for another partition or runs without Windows",
+		(name) => {
+			const current = source();
+			expect(checkWorkflow(file, current, toolchain)).toEqual([]);
+			const needs = "needs: [changes, windows]";
+			const other = testJobs.find((id) => id !== name);
+			for (const [before, after] of [
+				[needs, `needs: [changes, windows, ${other}]`],
+				["if: needs.windows.result == 'success' && ", "if: always() && "],
+			] as const) {
+				const mutated = ciJobChange(current, name, before, after);
+				expect(mutated).not.toBe(current);
+				expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain(
+					`must preserve ${name} job execution controls`,
+				);
+			}
+		},
+	);
 
 	it.each([
 		["windows", 90, 91],
