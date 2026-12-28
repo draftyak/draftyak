@@ -677,19 +677,34 @@ answers with the pinned key but a server proves another one, it may do this:
    ID, this epoch and the use `identity`. No key may come twice, and the last new
    key must be the one that the server proved. There are 1 to 4,096 records.
 4. Only then does it replace its pin with `server`, in one atomic write that
-   touches nothing else, and connects as usual.
+   touches nothing else, and connects as usual. The write requires that the stored
+   pin and epoch are still the `hub` and `epoch` of step 3. If another attempt or a
+   new pairing has changed them, the device drops the result and starts again.
 
-Otherwise it changes nothing and says that another hub answers there. After
-`NOT_FOUND` or `FORBIDDEN` it says that it may have to be paired again: a restore
-gives the hub its older key back and revokes every device. Any server can answer
-that here, so the device deletes nothing on such an answer.
+Otherwise it changes and deletes nothing. It treats each server that proves another
+key on its own and goes on to the next address. Where none leads to the hub, it
+says what it knows:
+
+- The records are complete and don't pass step 3: another hub answers there.
+- `NOT_FOUND` or `FORBIDDEN`: it may have to be paired again, because a restore
+  gives the hub its older key back and ends every confirmation. Any server can
+  answer that here, so it proves nothing.
+- Anything else, such as `UNAVAILABLE`, a timeout or a broken connection: it can't
+  tell yet and tries again later. Many devices ask at once right after a change.
 
 The epoch is what refuses an old record after a restore. Devices then pair with the
 older key again, in a new epoch, while the hub from before the restore, or whoever
 has its files, can still prove the key that followed. So a restore has to start an
-epoch that the hub was never in, also when one backup is restored twice. The rule
-holds up no confirmed device: a new epoch ends every confirmation, so each record
-that a device still needs was made in the epoch it was paired in.
+epoch that the hub was never in, also when one backup is restored twice. A new epoch
+ends every confirmation, and the hub confirms a device only in the epoch that the
+answer to its last claim named ([Pairing v1](pairing-v1.md) section 8). So a device
+from before the restore pairs again first, and each record that a confirmed device
+still needs was made in the epoch it was paired in.
+
+This covers only DraftYak's own restore. Files that another program puts back bring
+the older key in the old epoch, and the hub can't notice it. A device from before a
+restore still accepts the records of its old epoch, so it is paired again before it
+is used.
 
 A server in the middle that answers with its own key learns the device's public
 certificate, by which it can recognise the device again, and the ID it has pinned.
@@ -697,8 +712,9 @@ It learns nothing else and can't use the handshake at the hub, because the devic
 signed it for that server's key alone. It can't make a record without the pinned
 key, and records it saw elsewhere are no use, because they don't end at a key that
 it can prove. One thing a change can't undo: whoever has stolen the outgoing key can
-answer as the hub to the devices that still pin it, and lead them to a key of their
-own. After a theft, a device that hasn't followed yet is paired again.
+answer as the hub to every device that still pins that key or one before it, also
+when the hub has changed its key since, and lead it to a key of their own. After a
+theft, every such device is paired again.
 
 No event announces a change. The closed connections already make every connected
 device look, a device that was away has to follow the same way, and an event could
