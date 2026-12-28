@@ -197,6 +197,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"getOutboxItem",
 		"getOwnerSettings",
 		"getSchedulingNotice",
+		"listAiInstances",
 		"listConversationDrafts",
 		"pageAccounts",
 		"pageAudit",

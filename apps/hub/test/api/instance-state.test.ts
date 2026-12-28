@@ -309,7 +309,6 @@ describe("the request", () => {
 			`/api/v1/ai/instances/${KNOWN}`,
 			`/api/v1/ai/instances/${KNOWN}/${KNOWN}/state`,
 			"/api/v1/ai/instances//state",
-			"/api/v1/ai/instances",
 			`/api/v1${statePath()}`,
 		])
 			expect(send("GET", path), path).toEqual(NOT_FOUND);

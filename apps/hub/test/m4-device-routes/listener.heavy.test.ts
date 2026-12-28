@@ -132,6 +132,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"403 FORBIDDEN",
 		"404 NOT_FOUND",
 	],
+	listAiInstances: forRead("200"),
 	getAiInstanceState: forRead("404 NOT_FOUND"),
 	startGmailFlow: absent,
 	getGmailFlow: absent,
@@ -195,6 +196,8 @@ it("serves the owner's settings, accounts and scheduling state to its devices", 
 	expect(await get("/api/v1/accounts")).toEqual(none);
 	expect(await get(`/api/v1/accounts?afterId=${ID}`)).toEqual(none);
 	expect(await get(`/api/v1/accounts/${ID}`)).toEqual(missing);
+	expect(await get("/api/v1/ai/instances")).toEqual({ status: "200", body: '{"instances":[]}' });
+	expect(await get("/api/v1/ai/instances?state=enabled")).toEqual(missing);
 	for (const query of ["", "afterId=", "afterId=x", `afterId=${ID}&limit=1`, "access_token=x"])
 		expect((await get(`/api/v1/accounts?${query}`)).status, query).toBe("400");
 	const state = (paused: boolean) => ({

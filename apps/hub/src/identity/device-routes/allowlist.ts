@@ -68,6 +68,7 @@ const PRODUCT_API_STATES: States = {
 	getMessageBody: "served",
 	pageAccounts: "served",
 	getAccount: "served",
+	listAiInstances: "served",
 	getAiInstanceState: "served",
 	getSchedulingNotice: "served",
 	acknowledgeSchedulingNotice: "served",

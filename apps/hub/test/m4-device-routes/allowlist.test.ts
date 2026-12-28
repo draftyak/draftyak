@@ -83,6 +83,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed served",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
+		"listAiInstances GET /api/v1/ai/instances read confirmed served",
 		"getAiInstanceState GET /api/v1/ai/instances/{instanceId}/state read confirmed served",
 		"startGmailFlow POST /api/v1/accounts/gmail/flow/start admin confirmed reserved",
 		"getGmailFlow GET /api/v1/accounts/gmail/flow/current admin confirmed reserved",
@@ -144,6 +145,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	acknowledgeSchedulingNotice: ["admin"],
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
+	listAiInstances: ["read"],
 	getAiInstanceState: ["read"],
 	startGmailFlow: ["admin"],
 	getGmailFlow: ["admin"],
@@ -266,6 +268,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"getSchedulingNotice",
 		"pageScheduledSends",
 		"cancelOutboxItem",
+		"listAiInstances",
 		"getAiInstanceState",
 		"listConversationDrafts",
 		"getCurrentDraft",
@@ -336,6 +339,8 @@ it("matches whole paths in origin form only", () => {
 		`/device/v1/outbox/${ID}/snapshot/`,
 		`/device/v1/outbox/${ID}/${ID}/snapshot`,
 		"/device/v1/outbox/<id>/snapshot/more",
+		"/api/v1/ai/instances?state=enabled",
+		`/api/v1/ai/instances/${ID}`,
 	])
 		expect(decideDeviceRequest(desktop, "GET", target), target).toBe("NOT_FOUND");
 	for (const target of ["//device/v1/status", "https://127.0.0.1/device/v1/status", "*", "", null])

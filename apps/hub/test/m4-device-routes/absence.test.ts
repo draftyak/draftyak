@@ -55,7 +55,6 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 		"/api/v1/login",
 		"/api/v1/session",
 		"/api/v1/ai",
-		"/api/v1/ai/instances",
 		"/api/v1/approvals",
 		"/api/v1/admin",
 		"/api/v1/devices/revoke",
@@ -120,7 +119,7 @@ it("has no mail route but the two lists and one message's body, and none that ch
 			);
 });
 
-it("publishes only the settings, device, audit, mail, account, sign-in, scheduling, AI state, draft and outbox routes, for devices, in its API description", () => {
+it("publishes only the settings, device, audit, mail, account, sign-in, scheduling, AI instance, draft and outbox routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -138,6 +137,7 @@ it("publishes only the settings, device, audit, mail, account, sign-in, scheduli
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/gmail/flow/current admin",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/ai/instances read",
 		"GET /api/v1/ai/instances/{instanceId}/state read",
 		"GET /api/v1/audit admin",
 		"GET /api/v1/conversations read",
