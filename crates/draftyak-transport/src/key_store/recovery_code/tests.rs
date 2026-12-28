@@ -97,7 +97,7 @@ fn a_new_hub_gets_the_code_that_nobody_confirmed_for_the_last_one() {
 }
 
 #[test]
-fn a_damaged_entry_is_refused_and_stays_as_it_is() {
+fn a_damaged_entry_is_refused_until_a_hub_without_a_code_needs_one() {
     for damaged in [
         Vec::new(),
         vec![1],
@@ -111,9 +111,11 @@ fn a_damaged_entry_is_refused_and_stays_as_it_is() {
         records.replace_record(ENTRY, &damaged).unwrap();
         let store = records.open_recovery_code(ENTRY).unwrap();
         assert_eq!(failure(store.load()), StoreError::Corrupt);
-        assert_eq!(failure(store.offer()), StoreError::Corrupt);
         assert_eq!(failure(store.settle()), StoreError::Corrupt);
         assert_eq!(stored(&records), Some(damaged));
+        let fresh = *store.offer().unwrap().bytes();
+        assert_eq!(stored(&records), Some(record(1, &fresh)));
+        assert_eq!(store.offer().unwrap().bytes(), &fresh);
     }
 }
 
@@ -127,7 +129,7 @@ fn a_store_that_fails_gives_no_code() {
     records.corrupt_writes(true).unwrap();
     assert_eq!(failure(store.offer()), StoreError::WriteFailed);
     records.corrupt_writes(false).unwrap();
-    assert_eq!(failure(store.offer()), StoreError::Corrupt);
+    store.offer().unwrap();
 
     records.fail_reads(true).unwrap();
     for refused in [
@@ -143,6 +145,24 @@ fn a_store_that_fails_gives_no_code() {
     records.replace_record(ENTRY, &record(1, &[7; 20])).unwrap();
     assert_eq!(failure(store.forget()), StoreError::WriteFailed);
     assert_eq!(stored(&records), Some(record(1, &[7; 20])));
+}
+
+#[test]
+fn a_locked_store_says_of_a_missing_code_only_that_it_is_missing() {
+    let records = TestStore::new();
+    let store = records.open_recovery_code(ENTRY).unwrap();
+    records.lock(true).unwrap();
+    assert_eq!(failure(store.load()), StoreError::Missing);
+    assert_eq!(failure(store.offer()), StoreError::WriteFailed);
+    store.forget().unwrap();
+    records.lock(false).unwrap();
+    let code = *store.offer().unwrap().bytes();
+    records.lock(true).unwrap();
+    assert_eq!(failure(store.load()), StoreError::Unavailable);
+    assert_eq!(failure(store.offer()), StoreError::Unavailable);
+    assert_eq!(failure(store.forget()), StoreError::WriteFailed);
+    records.lock(false).unwrap();
+    assert_eq!(store.load().unwrap().code.bytes(), &code);
 }
 
 #[test]

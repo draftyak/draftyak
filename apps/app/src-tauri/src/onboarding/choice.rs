@@ -1,6 +1,5 @@
-//! Where this profile's hub runs, chosen once and kept in the profile's own folder. The file is
-//! exactly one of two lines. Anything else is refused and stays as it is, until the owner lets the
-//! app forget its hub.
+//! Where this profile's hub runs, kept in the profile's own folder. The file is exactly one of two
+//! lines. Anything else is refused and stays as it is, until its owner lets it go.
 
 use std::{
     fs::{self, File, OpenOptions},
@@ -24,8 +23,6 @@ pub enum ChoiceRefusal {
     /// A later DraftYak wrote the file.
     Newer,
     Damaged,
-    /// The other choice is stored already. Only forgetting the hub makes room for a new one.
-    AlreadyChosen,
     Unavailable,
 }
 
@@ -34,7 +31,6 @@ impl ChoiceRefusal {
         match self {
             Self::Newer => "HUB_MODE_NEWER",
             Self::Damaged => "HUB_MODE_DAMAGED",
-            Self::AlreadyChosen => "HUB_MODE_ALREADY_CHOSEN",
             Self::Unavailable => "HUB_MODE_UNAVAILABLE",
         }
     }
@@ -65,14 +61,30 @@ impl Choice {
         self.stored()
     }
 
-    /// Saves the first choice. The same one again changes nothing, and the other one is refused.
-    pub fn save(&self, mode: Mode) -> Result<(), ChoiceRefusal> {
+    /// Part of forgetting the hub.
+    pub fn forget(&self) -> Result<(), ChoiceRefusal> {
         let _one = self.one();
-        match self.stored()? {
-            Some(stored) if stored == mode => return Ok(()),
-            Some(_) => return Err(ChoiceRefusal::AlreadyChosen),
-            None => {}
+        self.clear()
+    }
+
+    /// The way past a damaged file. One that this or a newer DraftYak can read stays.
+    pub fn drop_damaged(&self) -> Result<(), ChoiceRefusal> {
+        let _one = self.one();
+        match self.stored() {
+            Err(ChoiceRefusal::Damaged) => self.clear(),
+            readable => readable.map(drop),
         }
+    }
+
+    fn clear(&self) -> Result<(), ChoiceRefusal> {
+        remove(&self.folder.join(DRAFT))?;
+        remove(&self.folder.join(FILE))?;
+        flush_folder(&self.folder)?;
+        Ok(())
+    }
+
+    /// Writes `mode` beside the file, which stays as it is.
+    fn draft(&self, mode: Mode) -> Result<(), ChoiceRefusal> {
         let draft = self.folder.join(DRAFT);
         // A draft that an interrupted save left behind was never a choice.
         remove(&draft)?;
@@ -81,8 +93,15 @@ impl Choice {
             .write_all(line(mode).as_bytes())
             .and_then(|()| file.sync_all());
         drop(file);
-        if let Err(error) = written.and_then(|()| fs::rename(&draft, self.folder.join(FILE))) {
-            let _ = remove(&draft);
+        if written.is_err() {
+            self.drop_draft();
+        }
+        Ok(written?)
+    }
+
+    fn keep_draft(&self, mode: Mode) -> Result<(), ChoiceRefusal> {
+        if let Err(error) = fs::rename(self.folder.join(DRAFT), self.folder.join(FILE)) {
+            self.drop_draft();
             return Err(error.into());
         }
         flush_folder(&self.folder)?;
@@ -92,13 +111,9 @@ impl Choice {
         Ok(())
     }
 
-    /// Part of forgetting the hub, and the only way past a file that can't be read.
-    pub fn forget(&self) -> Result<(), ChoiceRefusal> {
-        let _one = self.one();
-        remove(&self.folder.join(DRAFT))?;
-        remove(&self.folder.join(FILE))?;
-        flush_folder(&self.folder)?;
-        Ok(())
+    /// One that stays behind does no harm.
+    fn drop_draft(&self) {
+        let _ = remove(&self.folder.join(DRAFT));
     }
 
     fn stored(&self) -> Result<Option<Mode>, ChoiceRefusal> {
@@ -169,18 +184,30 @@ fn flush_folder(folder: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Saves what the owner chose, then starts it. When the start fails, the choice stays and the next
-/// start of the app tries again. A new choice that the running app can't change to isn't kept.
+/// Saves what the owner chose and starts it. A first choice is kept before anything starts, and it
+/// stays when the start fails, so that the next start of the app tries again. Only the host knows
+/// whether a hub runs or knows this computer. So another choice takes the place of the first one
+/// once the host has taken it, and a choice that the host can't change to isn't kept.
 pub fn select(
     choice: &Choice,
     mode: Mode,
     start: impl FnOnce(Mode) -> Result<(), &'static str>,
 ) -> Result<(), &'static str> {
-    let first = choice.read().map_err(ChoiceRefusal::code)?.is_none();
-    choice.save(mode).map_err(ChoiceRefusal::code)?;
+    let _one = choice.one();
+    let stored = choice.stored().map_err(ChoiceRefusal::code)?;
+    if stored == Some(mode) {
+        return start(mode);
+    }
+    choice.draft(mode).map_err(ChoiceRefusal::code)?;
+    if stored.is_none() {
+        choice.keep_draft(mode).map_err(ChoiceRefusal::code)?;
+    }
     let started = start(mode);
-    if first && started == Err(HUB_MODE_FIXED) {
-        choice.forget().map_err(ChoiceRefusal::code)?;
+    match (stored, started) {
+        (None, Err(HUB_MODE_FIXED)) => choice.clear().map_err(ChoiceRefusal::code)?,
+        (None, _) => {}
+        (Some(_), Ok(())) => choice.keep_draft(mode).map_err(ChoiceRefusal::code)?,
+        (Some(_), Err(_)) => choice.drop_draft(),
     }
     started
 }

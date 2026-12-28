@@ -195,8 +195,6 @@ fn drive_modes(
         return Err("NATIVE_HUB_ACK");
     }
     wait_failed(handle, deadline)?;
-    // The other choice needs this one forgotten first.
-    choice.forget().map_err(|refusal| refusal.code())?;
 
     click(
         &main,

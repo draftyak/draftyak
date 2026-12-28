@@ -125,8 +125,8 @@ fn shell_retry<R: Runtime>(
     snapshot(window.app_handle())
 }
 
-/// Saves the first choice of where the hub is and starts it. The same one again changes nothing, and
-/// the other one needs the hub forgotten first.
+/// Saves the choice of where the hub is and starts it. The same one again changes nothing. Once a hub
+/// runs or knows this computer, the other one needs it forgotten first.
 #[tauri::command]
 async fn shell_select_mode<R: Runtime>(
     window: WebviewWindow<R>,

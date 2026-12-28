@@ -9,6 +9,8 @@ mod done;
 mod fixture;
 #[cfg(any(feature = "desktop", test))]
 mod key_store;
+#[cfg(any(feature = "desktop", test))]
+mod lost_choice;
 #[cfg(feature = "desktop")]
 pub mod native;
 #[cfg(any(feature = "desktop", test))]
