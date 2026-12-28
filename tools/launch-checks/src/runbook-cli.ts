@@ -1,18 +1,22 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
+import { workspacePackageDirs } from "../../../reserved-tests.ts";
 import { readBoundedRegularFile } from "../../release-guard/src/file-records.ts";
 import { directory, resolveFile } from "../../release-guard/src/integrity.ts";
 import {
 	checkRunbookDocument,
 	maxReportBytes,
 	type PackageScripts,
+	type RunbookDocument,
 	RunbookReportError,
 	type RunbookResult,
 	readRunbookReport,
 	runbookCoverage,
 	runbookFile,
+	runbookProcedures,
 } from "./runbook.ts";
+import type { SuiteSource, WorkspacePackage } from "./runbook-fake.ts";
 
 const usage = "usage: launch-runbook <repository-root> [--document-only | --results <file>]";
 const packageFiles = ["apps", "packages", "plugins", "tools"].map(
@@ -46,15 +50,41 @@ export function sourceText(root: string, file: string): string {
 	return new TextDecoder("utf-8", { fatal: true }).decode(readFileSync(name));
 }
 
-function packageScripts(root: string): PackageScripts {
-	const scripts = new Map<string, ReadonlySet<string>>();
+/** The workspace root and the tracked packages below it. */
+export function workspacePackages(root: string): WorkspacePackage[] {
 	const tracked = git(root, "ls-files", "-z", "--", ...packageFiles).split("\0");
-	for (const file of ["package.json", ...tracked.filter(Boolean)]) {
-		const manifest: { name?: string; scripts?: object } = JSON.parse(sourceText(root, file));
-		const name = file === "package.json" ? "" : (manifest.name ?? file);
-		scripts.set(name, new Set(Object.keys(manifest.scripts ?? {})));
-	}
-	return scripts;
+	return ["package.json", ...tracked.filter(Boolean)].map((file) => {
+		const { name = file, scripts = {} }: Partial<WorkspacePackage> = JSON.parse(
+			sourceText(root, file),
+		);
+		return file === "package.json"
+			? { folder: "", name: "", scripts }
+			: { folder: path.posix.dirname(file), name, scripts };
+	});
+}
+
+export function packageScripts(packages: readonly WorkspacePackage[]): PackageScripts {
+	return new Map(packages.map(({ name, scripts }) => [name, new Set(Object.keys(scripts))]));
+}
+
+interface Checkout extends RunbookDocument, SuiteSource {
+	readonly scripts: PackageScripts;
+}
+
+/** The runbook in the working tree with everything that the check of its suites reads. */
+export function readCheckout(root: string): Checkout {
+	const source = sourceText(root, runbookFile);
+	const all = workspacePackages(root);
+	const scripts = packageScripts(all);
+	const folders = new Set(workspacePackageDirs(root));
+	const tracked = new Set(git(root, "ls-files", "-z").split("\0"));
+	return {
+		...checkRunbookDocument(source, scripts),
+		procedures: runbookProcedures(source),
+		packages: all.filter(({ folder }) => folders.has(folder)),
+		scripts,
+		text: (file) => (tracked.has(file) ? sourceText(root, file) : undefined),
+	};
 }
 
 // The files that a report is held against are read from the working tree, so it can only name HEAD
@@ -86,7 +116,7 @@ export function reportBytes(file: string, maximum: number = maxReportBytes): Buf
 
 function check(argument: string, mode?: string, file?: string): number {
 	const root = repositoryRoot(argument);
-	const scripts = packageScripts(root);
+	const scripts = packageScripts(workspacePackages(root));
 	const { problems, commands } = checkRunbookDocument(sourceText(root, runbookFile), scripts);
 	for (const { rule, line, step } of problems)
 		console.error(
