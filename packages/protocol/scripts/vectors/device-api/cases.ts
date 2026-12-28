@@ -13,6 +13,7 @@ import { adminKinds, errors, presets, routes } from "./catalogue.ts";
 import { exportValues } from "./export.ts";
 import { listenerValues } from "./listeners.ts";
 import { messageValues } from "./messages.ts";
+import { packageValues } from "./plugin-package.ts";
 import { pluginValues } from "./plugins.ts";
 import { recoveryValues } from "./recovery.ts";
 import { revocationValues } from "./revocation.ts";
@@ -416,6 +417,7 @@ export function apiCases(): ApiCase[] {
 		HubKeyRotationsRequest: { hub: hubOf(publicKey) },
 		HubKeyRotations: { rotations: [rotation], more: false },
 		...pluginValues,
+		...packageValues,
 		...messageValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
@@ -1071,6 +1073,7 @@ export function apiCases(): ApiCase[] {
 		"backup-cancel": fixtures.BackupCancelled,
 		"message-link": fixtures.MessageLink,
 		"attachment-part": fixtures.AttachmentPart,
+		"plugin-package": fixtures.PluginPackage,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

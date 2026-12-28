@@ -17,6 +17,7 @@ import {
 	checkHubKeyChain,
 	checkMessageLink,
 	checkPluginDisabled,
+	checkPluginPackage,
 	checkRouteLength,
 	checkRouteRequest,
 	checkRouteRequestBytes,
@@ -94,6 +95,8 @@ function evaluate(vector: ApiCase): boolean {
 			);
 		case "plugin-disabled":
 			return checkPluginDisabled(vector.answer, vector.request);
+		case "plugin-package":
+			return checkPluginPackage(vector.answer, vector.review);
 		case "message-link":
 			return checkMessageLink(vector.answer, vector.request);
 		case "attachment-part":

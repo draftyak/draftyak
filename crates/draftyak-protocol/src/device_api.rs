@@ -91,6 +91,7 @@ routes! {
     "backup-cancel","POST","/device/v1/backup/cancel",Some("admin"),"confirmed","BackupCancelRequest",1024,1024,"BackupCancelled",None,false;
     "message-link","POST","/device/v1/messages/link",Some("read"),"confirmed","MessageLinkRequest",1024,8192,"MessageLink",None,false;
     "attachment-part","POST","/device/v1/attachments/parts",Some("read"),"confirmed","AttachmentPartRequest",1024,1048576,"AttachmentPart",None,false;
+    "plugin-package","GET","/device/v1/operations/<id>/plugin",Some("admin"),"confirmed","none",0,1048576,"PluginPackage",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -255,6 +256,10 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "TOO_LARGE",
             "UNAVAILABLE",
         ],
+    ),
+    (
+        "plugin-package",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
     ),
 ];
 const DEVICE_TYPES: &[&str] = &[
@@ -689,6 +694,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "MessageLink" => messages::link(value),
         "AttachmentPartRequest" => messages::part_request(value),
         "AttachmentPart" => messages::part(value),
+        "PluginPackage" => plugins::package(value),
+        "PluginInventory" => plugins::inventory(value),
         _ => false,
     }
 }

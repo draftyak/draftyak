@@ -262,6 +262,16 @@ export const routes: readonly RouteVector[] = [
 		1048576,
 		"AttachmentPart",
 	),
+	route(
+		"plugin-package",
+		"GET",
+		"operations/<id>/plugin",
+		"admin",
+		"none",
+		0,
+		1048576,
+		"PluginPackage",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -322,6 +332,7 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 	"backup-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 	"message-link": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 	"attachment-part": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
+	"plugin-package": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
 };
 export const adminKinds = [
 	"plugin.install",
