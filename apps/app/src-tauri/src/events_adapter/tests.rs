@@ -152,6 +152,22 @@ async fn the_page_goes_on_from_its_cursor_after_a_hub_restart() {
 }
 
 #[tokio::test]
+async fn a_device_that_is_revoked_during_its_stream_gets_no_other_one() {
+    let script = json!([
+        { "frames": [READY, event(2)], "then": "close", "code": 1008 },
+        { "status": 403, "text": r#"{"code":"FORBIDDEN"}"# },
+    ]);
+    let (app, hub, _) = App::with(&HubKey::new(), script).await;
+    let page = FakePage::default();
+    let ended = app.streams.run(&app.client, None, &page).await;
+    assert_eq!(ended, Ok(2));
+    let refused = app.streams.run(&app.client, Some("2"), &page).await;
+    assert_eq!(refused, Err("HUB_EVENTS_REFUSED"));
+    assert_eq!(page.frames(), [READY.to_owned(), event(2)]);
+    assert_eq!(hub.stop().accepted, 2);
+}
+
+#[tokio::test]
 async fn a_page_that_stops_reading_loses_the_stream_with_few_frames_on_their_way() {
     let mut frames = vec![READY.to_owned()];
     frames.extend((0..UNREAD * 2).map(event));
@@ -166,8 +182,9 @@ async fn a_page_that_stops_reading_loses_the_stream_with_few_frames_on_their_way
 
 #[tokio::test]
 async fn a_page_that_reads_on_gets_everything_also_when_it_lost_a_question() {
+    let burst = 1_000;
     let mut frames = vec![READY.to_owned()];
-    frames.extend((0..UNREAD * 2).map(event));
+    frames.extend((0..burst).map(event));
     let script = json!([{ "frames": frames, "then": "close" }]);
     let (app, hub, _) = App::with(&HubKey::new(), script).await;
     let page = FakePage {
@@ -175,9 +192,9 @@ async fn a_page_that_reads_on_gets_everything_also_when_it_lost_a_question() {
         ..FakePage::default()
     };
     let sent = app.streams.run(&app.client, None, &page).await;
-    assert_eq!(sent, Ok(UNREAD * 2 + 1));
+    assert_eq!(sent, Ok(burst + 1));
     assert_eq!(page.frames(), frames);
-    assert_eq!(page.asked.load(Ordering::Relaxed), 3);
+    assert_eq!(page.asked.load(Ordering::Relaxed), burst / UNREAD + 1);
     assert_eq!(hub.event("stream")["request"], r#"{"after":null}"#);
 }
 
