@@ -16,11 +16,13 @@ import { EventLog } from "../../src/events/log.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinError, PinService } from "../../src/identity/pin.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
+import { entryMigrations, type HubCompositionEntry } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
 import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { type NativeGmailSendCompletion, SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { encodeBackupArtifactHeader } from "../../src/recovery/backup-artifact.ts";
@@ -82,6 +84,10 @@ export const SENT_GMAIL_RECEIPT: NativeGmailSendReceiptData = {
 	messageIdHeader: "<archive@example.test>",
 	bytesRead: 512,
 };
+const SENT_SLACK_RECEIPT: NativeSlackSendReceiptData = {
+	channelId: "C0ARCHIVED",
+	ts: "1760000001.000100",
+};
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export interface AuthorityArchiveOptions {
@@ -92,6 +98,11 @@ export interface AuthorityArchiveOptions {
 	readonly sentGmailReceipt?: boolean;
 	/** The epoch the backup was made at: 0 in a hub that was never restored, 1 by default. */
 	readonly epoch?: 0 | 1;
+	/** A composed module, whose tables the backup then holds with the rows that seed() writes. */
+	readonly module?: {
+		readonly entry: HubCompositionEntry;
+		seed(store: HubStore, audit: AuditChain, key: MasterKey): void;
+	};
 }
 
 export interface AuthorityImageState {
@@ -132,6 +143,7 @@ export interface AuthorityImageState {
 	approvalChallenges: readonly Record<string, unknown>[];
 	sendAttempts: readonly Record<string, unknown>[];
 	gmailReceipts: readonly Record<string, unknown>[];
+	slackReceipts: readonly Record<string, unknown>[];
 	credentials: readonly Record<string, unknown>[];
 }
 
@@ -547,7 +559,11 @@ function seedSendAttempts(
 			});
 			let row = tickets.find(tx, "ticket_id", ticket.id);
 			if (!row) throw new Error("Original archived attempt was not produced");
-			for (const next of paths[state]) row = tickets.transition(tx, row, next);
+			for (const next of paths[state])
+				row =
+					next === "SENT"
+						? tickets.completeSlackSendInTransaction(tx, row, SENT_SLACK_RECEIPT)
+						: tickets.transition(tx, row, next);
 		}
 		if (!sentGmailReceipt) return;
 		const gmail = vault.createInTransaction(
@@ -656,6 +672,9 @@ function snapshot(store: HubStore): AuthorityImageState {
 			gmailReceipts: db.all<Record<string, unknown>>(
 				"SELECT * FROM main.native_gmail_send_receipts ORDER BY attempt_id",
 			),
+			slackReceipts: db.all<Record<string, unknown>>(
+				"SELECT * FROM main.native_slack_send_receipts ORDER BY attempt_id",
+			),
 			credentials: db.all<Record<string, unknown>>("SELECT * FROM main.credentials ORDER BY id"),
 		};
 	});
@@ -755,7 +774,7 @@ export class AuthorityResetFixture {
 			create: true,
 			nativeBinding: this.nativeBinding,
 			masterKey: this.#key,
-			migrations,
+			migrations: { ...migrations, ...entryMigrations(archive.module?.entry) },
 		});
 		this.#source = store;
 		this.#sourceUncertain = false;
@@ -763,6 +782,7 @@ export class AuthorityResetFixture {
 		if (archive.beforeUpdate)
 			for (const namespace of Object.keys(migrations)) await store.migrate(namespace);
 		else await migrateHubSchemas(store);
+		if (archive.module) await store.migrate(archive.module.entry.namespace);
 		this.#initializationStage = "source-identity";
 		const identity = await HubIdentity.loadOrCreate(store, this.#key);
 		this.#sourceIdentity = identity;
@@ -787,6 +807,7 @@ export class AuthorityResetFixture {
 			if (archive.beforeUpdate) store.write(seedEarlierPlugin);
 			this.#initializationStage = "synthetic-account-producer";
 			seedAccounts(store, audit);
+			archive.module?.seed(store, audit, this.#key);
 			if (withProposals) {
 				this.#initializationStage = "synthetic-proposal-data";
 				this.#sourceRevisions = new NativeDraftRevisions(store, audit, this.#key);

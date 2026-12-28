@@ -1,16 +1,38 @@
+import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
-import type { HubSession } from "../lifecycle/session.ts";
+import {
+	dispatchGmailFlow,
+	GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
+	type GmailFlowApiRouteDescriptor,
+} from "../channels/gmail/connection/flow-routes.ts";
+import { type HubSession, nativeGmailSignIn } from "../lifecycle/session.ts";
 import {
 	createNativeAccountApiRoutes,
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
 import {
+	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+	type NativeDraftApiRouteDescriptor,
+} from "./draft-openapi.ts";
+import { createNativeDraftApiRoutes } from "./draft-routes.ts";
+import {
+	createNativeInstanceStateApiRoute,
+	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
+	type NativeInstanceStateApiRouteDescriptor,
+} from "./instance-state.ts";
+import {
+	createNativeListApiRoutes,
+	NATIVE_LIST_API_ROUTE_DESCRIPTORS,
+	type NativeListApiRouteDescriptor,
+} from "./list-routes.ts";
+import {
 	createNativeMailApiRoutes,
 	NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	type NativeMailApiRouteDescriptor,
 } from "./mail-routes.ts";
+import { createNativeOutboxApiRoutes } from "./outbox-routes.ts";
 import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
 import {
 	createNativeSchedulingApiRoutes,
@@ -65,9 +87,13 @@ interface SettingsApiRouteDescriptor {
 }
 export type NativeApiRouteDescriptor =
 	| SettingsApiRouteDescriptor
+	| NativeListApiRouteDescriptor
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
-	| NativeSchedulingApiRouteDescriptor;
+	| NativeSchedulingApiRouteDescriptor
+	| NativeInstanceStateApiRouteDescriptor
+	| GmailFlowApiRouteDescriptor
+	| NativeDraftApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -143,23 +169,33 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 			security: route.security,
 		}),
 	),
+	...NATIVE_LIST_API_ROUTE_DESCRIPTORS,
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
+	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
+	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 ]);
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, and without
+ * the hub's mode what a module shows of an AI instance.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
+	mode?: HubMode,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
+	const lists = createNativeListApiRoutes(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
+	const instanceState = createNativeInstanceStateApiRoute(session, mode);
+	const drafts = createNativeDraftApiRoutes(session);
+	const outbox = createNativeOutboxApiRoutes(session);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -169,12 +205,27 @@ export function createNativeApiRouter(
 		): NativeApiResponse {
 			if (typeof method !== "string" || typeof path !== "string")
 				return errorResponse("INVALID_REQUEST");
+			const listResponse = lists.dispatch(peer, method, path, body);
+			if (listResponse !== undefined) return listResponse;
 			const mailResponse = mail.dispatch(peer, method, path, body);
 			if (mailResponse !== undefined) return mailResponse;
+			const flowResponse = dispatchGmailFlow(
+				() => nativeGmailSignIn(session),
+				peer,
+				method,
+				path,
+				body,
+			);
+			if (flowResponse !== undefined) return flowResponse;
 			const accountResponse = accounts.dispatch(peer, method, path, body);
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);
 			if (scheduleResponse !== undefined) return scheduleResponse;
+			const stateResponse = instanceState.dispatch(peer, method, path, body);
+			if (stateResponse !== undefined) return stateResponse;
+			const draftResponse =
+				drafts.dispatch(peer, method, path, body) ?? outbox.dispatch(peer, method, path, body);
+			if (draftResponse !== undefined) return draftResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

@@ -12,6 +12,7 @@ import {
 	appValue,
 	cleanupFixtures,
 	deferred,
+	type ExampleValue,
 	example,
 	exampleKinds,
 	exampleValue,
@@ -97,26 +98,38 @@ describe("credential revocation for a restore", () => {
 		expect(f.actions()).toHaveLength(before + 5);
 	});
 
-	it("revokes a registered kind's credential in a vault without its registration", async () => {
+	it("removes every credential of a kind that isn't built in, in any state and unregistered", async () => {
 		const { kinds, state } = exampleKinds(),
 			f = await vaultFixture({ credentialKinds: kinds }),
-			owner = example(),
-			reference = f.create(owner, exampleValue()),
-			builtin = f.create(provider(), keyValue()),
-			parsed = state.parsed,
+			live = example(),
+			ended = example(),
+			value = exampleValue(),
+			references = [f.create(live, value), f.create(ended, exampleValue())] as const,
+			builtin = f.create(provider(), keyValue());
+		f.store.write((tx) => f.vault.invalidateInTransaction(tx, references[1], ended, "delete"));
+		const parsed = state.parsed,
 			before = f.actions().length,
-			bare = f.open(f.store, undefined, null);
-		expect(f.store.write((tx) => revokeCredentialsForRestoreInTransaction(bare, tx))).toBe(2);
-		for (const revoked of [reference, builtin])
-			expect(f.row(revoked)).toMatchObject({ status: "revoked", generation: 2, value: null });
+			bare = f.open(f.store, undefined, null),
+			revoke = (): number =>
+				f.store.write((tx) => revokeCredentialsForRestoreInTransaction(bare, tx));
+		expect(revoke()).toBe(3);
+		for (const reference of references) expect(f.row(reference)).toBeUndefined();
+		expect(f.row(builtin)).toMatchObject({ status: "revoked", generation: 2, value: null });
 		const added = f.actions().slice(before);
-		expect(added).toHaveLength(2);
-		expect(added.map(({ refs }) => JSON.parse(refs))).toContainEqual({
-			credential: reference,
-			provider: owner.ownerId,
-		});
+		expect(added.every((row) => row.actor_kind === "hub" && row.actor_id === null)).toBe(true);
+		const changes = added.map(({ action, refs }) => [action, JSON.parse(refs)]);
+		expect(changes).toHaveLength(3);
+		for (const [index, owner] of [live, ended].entries())
+			expect(changes).toContainEqual([
+				"credential.purged",
+				{ credential: references[index], provider: owner.ownerId },
+			]);
 		expect(state.parsed).toBe(parsed);
-		expect(() => f.vault.describe(reference, owner)).toThrow(CredentialError);
+		expect(() => f.vault.describe(references[0], live)).toThrow(CredentialError);
+		f.store.checkpoint();
+		const { secret } = value as unknown as ExampleValue;
+		expect(holdsAny(f.store, f.filename, [secret])).toBe(false);
+		expect(revoke()).toBe(0);
 	});
 
 	it("ends uses in progress and lets an authorized replacement connect again", async () => {

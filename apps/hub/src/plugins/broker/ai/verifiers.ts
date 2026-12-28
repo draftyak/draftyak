@@ -1,4 +1,5 @@
 import { exactBody } from "./boundary.ts";
+import { compatibleMetadataEndpoint } from "./compatible-metadata.ts";
 import { assertMessagesMetadataReservation } from "./messages-metadata.ts";
 import type {
 	AiMetadataVerifierInput,
@@ -101,7 +102,7 @@ function responses(input: AiVerifierInput): void {
 }
 
 function responsesMetadata(input: AiMetadataVerifierInput): void {
-	if ("call" in input.binding) refuse();
+	if ("call" in input.binding || "authentication" in input.binding) refuse();
 	if (
 		input.method !== "GET" ||
 		input.url !== responsesMetadataEndpoint(input.binding) ||
@@ -160,6 +161,17 @@ function compatible(input: AiVerifierInput): void {
 	);
 }
 
+function compatibleMetadata(input: AiMetadataVerifierInput): void {
+	if (
+		!("authentication" in input.binding) ||
+		input.method !== "GET" ||
+		input.url !== compatibleMetadataEndpoint(input.binding) ||
+		input.body.byteLength !== 0
+	)
+		refuse();
+	headers(input, {});
+}
+
 export const builtinRegistrations: readonly AiProfileRegistration[] = Object.freeze([
 	Object.freeze({ profile: "messages-api-v1", verify: messages, verifyMetadata: messagesMetadata }),
 	Object.freeze({
@@ -167,5 +179,9 @@ export const builtinRegistrations: readonly AiProfileRegistration[] = Object.fre
 		verify: responses,
 		verifyMetadata: responsesMetadata,
 	}),
-	Object.freeze({ profile: "chat-completions-v1", verify: compatible }),
+	Object.freeze({
+		profile: "chat-completions-v1",
+		verify: compatible,
+		verifyMetadata: compatibleMetadata,
+	}),
 ]);

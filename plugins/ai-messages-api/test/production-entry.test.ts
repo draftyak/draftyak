@@ -1,11 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { inspect } from "node:util";
 import { aiProviderV1 } from "@draftyak/protocol/ai-provider-v1";
 import { validateManifest } from "@draftyak/protocol/manifest";
 import { expect, it } from "vitest";
 import manifest from "../draftyak.plugin.json" with { type: "json" };
 import { createPlugin } from "../src/main.ts";
+import { canary } from "./helpers.ts";
 
 it("mounts the bundled Messages identity with brokered API-key credentials only", () => {
 	const checked = validateManifest(manifest);
@@ -18,7 +20,7 @@ it("mounts the bundled Messages identity with brokered API-key credentials only"
 	expect([...manifest.dataClasses].sort()).toEqual(
 		["gmail.metadata", "gmail.content", "slack.metadata", "slack.content"].sort(),
 	);
-	const entry = createPlugin();
+	const entry = createPlugin({ config: {} });
 	expect(entry.plugin).toBe(manifest.id);
 	expect(entry.version).toBe(manifest.version);
 	expect(entry.tools.map((tool) => tool.name).sort()).toEqual(
@@ -34,7 +36,7 @@ it("keeps importing the production entry inert with dynamic code and network per
 		"globalThis.fetch = async () => { throw new Error('Unexpected direct request'); };",
 		`const { createPlugin } = await import(${JSON.stringify(entry.href)});`,
 		"assert.equal(process.stdin.listenerCount('data'), 0);",
-		"assert.equal(createPlugin().plugin, 'ai-messages-api');",
+		"assert.equal(createPlugin({ config: {} }).plugin, 'ai-messages-api');",
 		"process.stdout.write('messages-entry-import-ok');",
 	].join("\n");
 	const child = spawnSync(
@@ -63,4 +65,29 @@ it("keeps importing the production entry inert with dynamic code and network per
 	expect(child.status, child.stderr).toBe(0);
 	expect(child.stdout).toBe("messages-entry-import-ok");
 	expect(child.stderr).toBe("");
+});
+
+it("takes the settings its schema names and refuses others without repeating them", () => {
+	for (const config of [
+		{ model: "claude-configured-model", effort: "max", maxTokens: 1 },
+		{ effort: "low" },
+	])
+		expect(createPlugin({ config }).plugin).toBe(manifest.id);
+	for (const config of [
+		{ effort: canary },
+		{ model: canary },
+		{ maxTokens: 16_001 },
+		{ maxTokens: "2048" },
+		{ [canary]: true },
+		{ mode: "api-key" },
+	]) {
+		let refusal: unknown;
+		try {
+			createPlugin({ config });
+		} catch (error) {
+			refusal = error;
+		}
+		expect(refusal).toMatchObject({ result: { code: "INVALID_INPUT" } });
+		expect(inspect(refusal, { depth: null, showHidden: true })).not.toContain(canary);
+	}
 });

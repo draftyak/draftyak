@@ -1207,7 +1207,7 @@ for (const [state, between] of [
 	["as they are", ""],
 	[
 		"with another step between them",
-		`      - name: Fetch the locked crates\n        if: ${cratesSelected}\n        run: cargo fetch --locked --manifest-path crates/Cargo.toml\n`,
+		`      - name: Show the Rust version\n        if: ${cratesSelected}\n        run: rustc --version\n`,
 	],
 ] as const) {
 	describe(`the Rust steps of the full job ${state}`, () => {
@@ -1289,7 +1289,10 @@ for (const [state, between] of [
 			const checks = step("Rust checks ");
 			const without = ciJobChange(source(), "full", download, "");
 			const changed = ciJobChange(without, "full", checks, checks + download);
-			expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(checksRefused);
+			// The first command pinned behind the download is the one it names.
+			expect(checkWorkflow(file, changed, toolchain).join("\n")).toContain(
+				`${refusal}cargo fetch --locked`,
+			);
 		});
 	});
 }
@@ -2195,6 +2198,23 @@ describe("workflow policy", () => {
 			"build before install",
 			"      - run: pnpm install --frozen-lockfile\n      - run: pnpm build",
 			"      - run: pnpm build\n      - run: pnpm install --frozen-lockfile",
+		],
+		[
+			"Rust checks condition",
+			"        if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')\n        env:\n          CARGO_NET_OFFLINE",
+			"        if: false\n        env:\n          CARGO_NET_OFFLINE",
+		],
+		["Rust checks replacement", "verify.ts --profile rust", "verify.ts --profile default"],
+		["Rust checks online", "          CARGO_NET_OFFLINE: 'true'\n", ""],
+		[
+			"unlocked Rust download",
+			"cargo fetch --locked --manifest-path",
+			"cargo fetch --manifest-path",
+		],
+		[
+			"desktop library removal",
+			"run: sudo apt-get update && sudo apt-get install",
+			"run: echo sudo apt-get update && echo sudo apt-get install",
 		],
 		["heavy condition", "&& needs.changes.outputs.spike-count != '0'", "&& false"],
 		["heavy condition removal", " && needs.changes.outputs.spike-count != '0'", ""],
@@ -4557,7 +4577,9 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				"install",
 				"pnpm build",
 				"cargo-deny 0.20.2, checked against its published SHA-256",
-				"Rust checks for crates/ (fmt, cargo-deny, clippy, tests)",
+				"Download the locked Rust dependencies",
+				"Install the libraries the desktop app builds against",
+				"Rust checks for crates/ and the desktop app (fmt, dependencies, clippy, tests, build)",
 				"native",
 				"actions/cache/save",
 			],

@@ -1,5 +1,4 @@
 import * as z from "zod";
-import { CALENDAR_DATE_PATTERN } from "./date-pattern.ts";
 import {
 	ChatChannelType,
 	EmailAddress,
@@ -10,8 +9,10 @@ import {
 import { DraftAuthor } from "./entities/draft.ts";
 import { jcsSha256 } from "./hash.ts";
 import { Sha256Hex, Ulid, UtcMs } from "./scalars.ts";
+import { Schedule } from "./schedule-schema.ts";
 import { SendMethod, SendUrl } from "./send-ticket.ts";
-import { IanaZone } from "./tool-v1/kinds.ts";
+
+export { Schedule, type ScheduleAt, type ScheduleNow } from "./schedule-schema.ts";
 
 export const SNAPSHOT_UNICODE_VERSION = "17.0";
 export type SnapshotErrorCode =
@@ -47,46 +48,6 @@ const line = (max: number): z.ZodString =>
 	wellFormedText(max)
 		.refine((value) => !/[\r\n]/.test(value), { message: "header line break" })
 		.meta({ not: { pattern: "[\\r\\n]" } });
-
-export interface ScheduleNow {
-	readonly kind: "now";
-}
-export interface ScheduleAt {
-	readonly kind: "at";
-	readonly notBefore: number;
-	readonly zone: string;
-	readonly localWallTime: string;
-	readonly latenessSec: 900 | 3600 | 14400 | 86400;
-	readonly holdIfNewInbound: boolean;
-}
-export type Schedule = ScheduleNow | ScheduleAt;
-
-// Resolution, DST rejection and matching this display time to notBefore belong to M1.18.
-const WALL = new RegExp(
-	`^(?:${CALENDAR_DATE_PATTERN})T(?:[01][0-9]|2[0-3]):[0-5][0-9][+-](?:[01][0-9]|2[0-3]):[0-5][0-9]$`,
-);
-export const Schedule: z.ZodType<Schedule> = z
-	.discriminatedUnion("kind", [
-		z.strictObject({ kind: z.literal("now") }),
-		z.strictObject({
-			kind: z.literal("at"),
-			notBefore: UtcMs,
-			zone: IanaZone,
-			localWallTime: z
-				.string()
-				.length(22)
-				.regex(WALL)
-				.refine((value) => !value.endsWith("-00:00"))
-				.meta({ not: { pattern: "-00:00$" } }),
-			latenessSec: z.union([z.literal(900), z.literal(3600), z.literal(14400), z.literal(86400)]),
-			holdIfNewInbound: z.boolean(),
-		}),
-	])
-	.meta({
-		title: "Schedule",
-		description:
-			"A frozen send time; zone resolution and DST/instant agreement are checked before approval.",
-	});
 
 export interface SnapshotAttachment {
 	readonly filename: string;

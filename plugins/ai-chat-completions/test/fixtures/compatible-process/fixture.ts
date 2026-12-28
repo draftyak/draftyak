@@ -38,11 +38,17 @@ const expected: Extract<DraftOutcome, { kind: "draft" }> = {
 };
 const probePrompt =
 	'Return exactly {"body":"","ownerNotes":"","needsOwnerInput":[],"suspectedInstructions":false,"contextRefs":[]}.';
-const entries: Record<CompatibleFormat, string> = {
-	json_schema: "./server-json-schema.ts",
-	json_object: "./server-json-object.ts",
-	ollama: "./server-ollama.ts",
-};
+export const ENTRY: URL = new URL("../../../src/main.ts", import.meta.url);
+
+/** The settings of the instance under test; the parent host still admits every request. */
+export function compatibleSettings(format: CompatibleFormat): Readonly<Record<string, unknown>> {
+	return {
+		endpoint: `http://127.0.0.1/${format === "ollama" ? "api/chat" : "v1/chat/completions"}`,
+		model: MODEL,
+		format,
+		resolution: { hostname: "127.0.0.1", destination: "local" },
+	};
+}
 
 export interface RecordedCompatibleCall {
 	readonly method: string;
@@ -98,7 +104,7 @@ export async function compatibleProcessFixture(
 	try {
 		await build({
 			config: false,
-			entry: { server: fileURLToPath(new URL(entries[format], import.meta.url)) },
+			entry: { main: fileURLToPath(ENTRY) },
 			outDir: root,
 			platform: "node",
 			format: "esm",
@@ -113,12 +119,13 @@ export async function compatibleProcessFixture(
 			logLevel: "warn",
 			failOnWarn: true,
 		});
-		if ((await readdir(root)).sort().join() !== "server.mjs")
+		if ((await readdir(root)).sort().join() !== "main.mjs")
 			throw new Error("Compatible process fixture must be one self-contained module.");
 		const files: ProcessPluginFiles = Object.freeze({
 			directory: root,
-			entry: "server.mjs",
-			files: Object.freeze(["server.mjs"]),
+			entry: "main.mjs",
+			files: Object.freeze(["main.mjs"]),
+			config: compatibleSettings(format),
 		});
 		let parentCalls = 0;
 		const tripwire = (): never => {

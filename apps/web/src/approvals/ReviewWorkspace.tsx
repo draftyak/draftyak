@@ -111,6 +111,7 @@ function QueuePanel({
 			) : queue.status === "error" ? (
 				<div className="review-workspace-error">
 					<p role="alert">Approval queue could not be loaded.</p>
+					<p>If this stays, update your hub. An older one can't show proposals.</p>
 					<button type="button" onClick={queue.onRetry}>
 						Retry approval queue
 					</button>

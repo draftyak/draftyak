@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CURRENT_FINITE_GRAPH_TERM } from "../src/decision.ts";
 import type { NativeInputsSnapshot } from "../src/inputs.ts";
+import { KNOWN_ADVISORIES_END } from "../src/known-advisories.ts";
 import type { NativeCommand } from "../src/native-capture.ts";
 import type {
 	NativeToolName,
@@ -27,9 +28,12 @@ const control = vi.hoisted(() => ({
 	acceptedGraph: Object.freeze({ fixtureGraph: true }),
 	boundMetadata: undefined as unknown,
 	wrongGraph: false,
+	advisoryProblems: [] as readonly string[],
 	mutateInputAtGuard: false,
 	mutationDetected: false,
+	metadataExit: 0,
 	denyExit: 0,
+	denyArguments: [] as readonly string[],
 	treeUnconfirmed: false,
 	captureIds: [] as string[],
 	guardCalls: 0,
@@ -173,7 +177,7 @@ vi.mock("../src/evidence.ts", () => ({
 		Buffer.from(
 			result.id === "full-locked-metadata" && stream === "stdout"
 				? '{"fixtureMetadata":true}'
-				: "fixture-output",
+				: `fixture ${result.id} ${stream}`,
 		),
 	),
 }));
@@ -183,10 +187,15 @@ vi.mock("../src/native-capture.ts", () => ({
 			control.captureIds.push(id);
 			control.childEnvironmentSafe &&= !Object.hasOwn(command.env, "DRAFTYAK_CARGO_DENY");
 			const deny = id === "finite-policy-check";
+			if (deny) control.denyArguments = command.args;
 			return Object.freeze({
 				runId: owner.runId,
 				id,
-				exitCode: deny ? control.denyExit : 0,
+				exitCode: deny
+					? control.denyExit
+					: id === "full-locked-metadata"
+						? control.metadataExit
+						: 0,
 				signal: null,
 				failure: deny && control.treeUnconfirmed ? "TREE_UNCONFIRMED" : null,
 				stdout: { file: "fixture.stdout", bytes: 0, sha256: "4".repeat(64) },
@@ -202,6 +211,10 @@ vi.mock("../src/cargo-graph.ts", () => ({
 			throw new Error("fixture producer mismatch");
 		return control.wrongGraph ? Object.freeze({ fixtureGraph: false }) : control.acceptedGraph;
 	}),
+}));
+vi.mock("../src/known-advisories.ts", async (original) => ({
+	...(await original<typeof import("../src/known-advisories.ts")>()),
+	knownAdvisoryProblems: vi.fn(() => control.advisoryProblems),
 }));
 vi.mock("../src/mobile-http-policy.ts", () => ({
 	proposedMobileHttpConfig: vi.fn((graph: unknown, bytes: unknown) => {
@@ -242,9 +255,13 @@ function fixtureOptions(): FinitePolicyCiOptions {
 // environments, metadata or captures, including when the tested function refuses.
 async function observed(input: unknown = fixtureOptions()) {
 	try {
+		const { exitCode, report } = await runFinitePolicyCi(input as FinitePolicyCiOptions);
 		return {
 			resolved: true,
-			code: await runFinitePolicyCi(input as FinitePolicyCiOptions),
+			code: exitCode,
+			report,
+			refusal: null,
+			problems: [] as readonly string[],
 			finiteError: false,
 			resourcePending: false,
 			processUnconfirmed: false,
@@ -259,6 +276,9 @@ async function observed(input: unknown = fixtureOptions()) {
 		return {
 			resolved: false,
 			code: null,
+			report: null,
+			refusal: finite ? error.code : null,
+			problems: finite ? error.problems : [],
 			finiteError: finite,
 			resourcePending: finite && error.code === "FINITE_POLICY_CI_RESOURCE_PENDING",
 			processUnconfirmed: resources?.processUnconfirmed === true,
@@ -279,9 +299,12 @@ beforeEach(async () => {
 		parent: "",
 		boundMetadata: undefined,
 		wrongGraph: false,
+		advisoryProblems: [],
 		mutateInputAtGuard: false,
 		mutationDetected: false,
+		metadataExit: 0,
 		denyExit: 0,
+		denyArguments: [],
 		treeUnconfirmed: false,
 		captureIds: [],
 		guardCalls: 0,
@@ -359,6 +382,65 @@ afterEach(async () => {
 });
 
 describe("finite policy CI hermetic orchestration", () => {
+	it("runs the selected cargo-deny once, on the locked graph with every feature", async () => {
+		const result = await observed();
+		expect(result.code).toBe(0);
+		expect(result.report).toBe(
+			"fixture finite-policy-check stderr\nfixture finite-policy-check stdout",
+		);
+		expect(control.captureIds.filter((id) => id === "finite-policy-check")).toHaveLength(1);
+		const [first, manifest, second, config, ...rest] = control.denyArguments;
+		expect([first, second, ...rest]).toEqual([
+			"--manifest-path",
+			"--config",
+			"--all-features",
+			"--locked",
+			"--color",
+			"never",
+			"check",
+			"--show-stats",
+		]);
+		expect(manifest === path.join(control.repo, "crates/Cargo.toml")).toBe(true);
+		expect(path.basename(config ?? "")).toBe("finite-deny.toml");
+	});
+	it("fails with cargo-deny's own report when it finds one more advisory", async () => {
+		control.denyExit = 1;
+		const result = await observed();
+		expect(result.resolved).toBe(true);
+		expect(result.code).toBe(1);
+		expect(result.report).toBe(
+			"fixture finite-policy-check stderr\nfixture finite-policy-check stdout",
+		);
+	});
+	it("fails with cargo's own report when the lock file doesn't fit", async () => {
+		control.metadataExit = 101;
+		const result = await observed();
+		expect(result.code).toBe(101);
+		expect(result.report).toBe("fixture full-locked-metadata stderr");
+		expect(control.captureIds.at(-1)).toBe("full-locked-metadata");
+	});
+	it.each([0, 1, 86_400_000])(
+		"starts no command %s ms after the known advisories' end",
+		async (late) => {
+			vi.mocked(Date.now).mockReturnValue(KNOWN_ADVISORIES_END + late);
+			const result = await observed();
+			expect(result.refusal).toBe("FINITE_POLICY_CI_EXPIRED");
+			expect(result.problems).toEqual([
+				"The known advisories were accepted until 2027-01-31T23:59:59.000Z; each one needs a new decision.",
+			]);
+			expect(control.captureIds).toEqual([]);
+			expect(control.configWriteOpens).toBe(0);
+		},
+	);
+	it("starts no audit when an accepted advisory doesn't fit the lock file or the policy", async () => {
+		control.advisoryProblems = ["fixture problem"];
+		const result = await observed();
+		expect(result.refusal).toBe("FINITE_POLICY_CI_ADVISORIES");
+		expect(result.problems).toEqual(["fixture problem"]);
+		expect(control.guardCalls).toBe(0);
+		expect(control.configWriteOpens).toBe(0);
+		expect(control.captureIds).not.toContain("finite-policy-check");
+	});
 	it.each([-1, 0, 1])(
 		"checks the graph deadline after finalization at offset %s",
 		async (offset) => {

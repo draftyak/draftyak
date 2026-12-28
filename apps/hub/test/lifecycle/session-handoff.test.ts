@@ -11,6 +11,7 @@ import type { WorkDatabase } from "../../src/jobs/database.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import { assertHubSessionAdmission, HubSessionError } from "../../src/lifecycle/session.ts";
 import type { HubStore } from "../../src/store/store.ts";
+import { noteModule } from "./composition-helpers.ts";
 import {
 	configureModule,
 	expectErased,
@@ -279,6 +280,28 @@ it("closes the extensions, PIN service, identity, audit key and store, then eras
 		"devices.lock",
 		"pins.lock",
 		"identity.lock",
+		"audit.destroy",
+		"store.close",
+		"key.destroy",
+	]);
+});
+
+it("closes a composed module between the locked services and the audit key", async () => {
+	const { composition } = noteModule(f, {
+		async close() {
+			seen.steps.push("module.close");
+			await new Promise((resolve) => setImmediate(resolve));
+			seen.steps.push("module.closed");
+		},
+	});
+	await (await f.open({ composition })).close();
+	expect(seen.steps).toEqual([
+		"extensions.close",
+		"devices.lock",
+		"pins.lock",
+		"identity.lock",
+		"module.close",
+		"module.closed",
 		"audit.destroy",
 		"store.close",
 		"key.destroy",

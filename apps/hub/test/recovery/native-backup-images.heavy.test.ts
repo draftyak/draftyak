@@ -19,6 +19,7 @@ import {
 	retireNativeBackupExecution,
 	takeNativeBackupLease,
 } from "../../src/identity/backup-operations.ts";
+import { entryMigrations } from "../../src/kernel/composition.ts";
 import * as dataDirectory from "../../src/kernel/data-directory.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import {
@@ -29,12 +30,14 @@ import {
 } from "../../src/recovery/backup-image.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { HubStore } from "../../src/store/store.ts";
+import { example, exampleKinds, exampleValue, keyValue, provider } from "../credentials/helpers.ts";
 import {
 	type NativeBackupFixture,
 	nativeBackupFixture,
 	originalKeyErased,
 	originalKeyLength,
 } from "../identity/native-backup-fixture.ts";
+import { addNote, type NoteModule, noteModule, notes } from "../lifecycle/composition-helpers.ts";
 import { closeSessionTransport, nativeBinding } from "../lifecycle/session-helpers.ts";
 import { insertReplySource, insertSyncedContent } from "./synced-content-rows.ts";
 
@@ -86,8 +89,10 @@ function pauseStat(handle: FileHandle, blocked: Gate | (() => void), after = 1):
 		handle.stat = stat;
 	});
 }
-async function fixture(): Promise<NativeBackupFixture> {
-	const value = await nativeBackupFixture();
+async function fixture(
+	...args: Parameters<typeof nativeBackupFixture>
+): Promise<NativeBackupFixture> {
+	const value = await nativeBackupFixture(...args);
 	fixtures.push(value);
 	return value;
 }
@@ -321,6 +326,42 @@ it("holds what a draft answers and none of the hub's synced mail, raw bytes or c
 		opened.close();
 		key.destroy();
 	}
+});
+it("holds a composed module's tables and no credential of its kinds", async () => {
+	let module: NoteModule | undefined;
+	const f = await fixture((storage) => {
+		module = noteModule(storage, { credentialKinds: exampleKinds().kinds });
+		return module.composition;
+	});
+	const context = module?.contexts[0];
+	if (!module || !context) throw new Error("DYTEST module missing");
+	const { store, vault } = context;
+	addNote(context, "kept");
+	const [builtin] = store.write((tx) => [
+		vault.createInTransaction(tx, provider(), keyValue()),
+		vault.createInTransaction(tx, example(), exampleValue()),
+	]);
+	const bytes = await ciphertext(await image(f), f.owner.device.peer);
+	const filename = path.join(f.storage.scratch(), "image.db");
+	writeFileSync(filename, bytes, { mode: 0o600, flag: "wx" });
+	const copied = new HubStore({
+		filename,
+		nativeBinding,
+		masterKey: f.storage.key(),
+		migrations: entryMigrations(module.composition.entry),
+	});
+	try {
+		copied.read((db) => {
+			f.session.audit.verify(db);
+			expect(notes(db)).toEqual(["kept"]);
+			expect(db.all("SELECT id,status FROM main.credentials")).toEqual([
+				{ id: builtin, status: "active" },
+			]);
+		});
+	} finally {
+		copied.close();
+	}
+	expect(store.read((db) => db.all("SELECT id FROM main.credentials"))).toHaveLength(2);
 });
 it.each([3, 4] as const)(
 	"revalidates the signer before chunk delivery after %i microtask handoffs",

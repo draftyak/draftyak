@@ -13,7 +13,7 @@ const { approve, version } = await import("./claim-fixture.ts");
 const { approveItem, credential, draftOf, proposeAgain, record, sends } = await import(
 	"./settle-fixture.ts"
 );
-const { openHub, ticketFor } = await import("./settle-hub.ts");
+const { openHub, SLACK_CHANNEL, ticketFor } = await import("./settle-hub.ts");
 const { claimApprovedSend } = await import("../../src/outbox/verifier.ts");
 
 const open: Sends[] = [];
@@ -24,6 +24,31 @@ afterEach(async () => {
 	}
 });
 
+/** An approved item, and what a hub process over the same file needs. */
+async function approvedHub(): Promise<{
+	readonly s: Sends;
+	readonly item: ApprovedItem;
+	readonly credentialReference: string;
+	readonly hub: () => HubInput;
+}> {
+	const seed = randomBytes(32),
+		s = await sends(Uint8Array.from(seed));
+	open.push(s);
+	const { f } = s,
+		item = await approve(f, "now", { channel: "chat" }),
+		credentialReference = credential(s, item.binding.accountId, "slack-token"),
+		facts = f.target.write((tx) =>
+			f.providers?.facts(tx, item.binding, f.revisions.currentInTransaction(tx, item.binding)),
+		);
+	if (!facts) throw new Error("DYTEST provider facts missing");
+	const { filename } = f.native;
+	return {
+		s,
+		item,
+		credentialReference,
+		hub: () => ({ filename, seed: Uint8Array.from(seed), wall: f.time.wall, facts }),
+	};
+}
 /** Runs a hub process until it reports its stage, kills it there and returns what it said. */
 async function killAt(dir: string, input: ChildInput): Promise<readonly string[]> {
 	const child = spawn(
@@ -68,22 +93,8 @@ it.each([
 ] as const)(
 	"a hub killed at '$stage' agrees with itself after the restart and sends nothing twice",
 	async ({ stage, requests, attempt, item: ended }) => {
-		const seed = randomBytes(32),
-			s = await sends(Uint8Array.from(seed));
-		open.push(s);
-		const { f } = s,
-			item = await approve(f, "now", { channel: "chat" }),
-			credentialReference = credential(s, item.binding.accountId, "slack-token"),
-			facts = f.target.write((tx) =>
-				f.providers?.facts(tx, item.binding, f.revisions.currentInTransaction(tx, item.binding)),
-			);
-		if (!facts) throw new Error("DYTEST provider facts missing");
-		const hub = (): HubInput => ({
-				filename: f.native.filename,
-				seed: Uint8Array.from(seed),
-				wall: f.time.wall,
-				facts,
-			}),
+		const { s, item, credentialReference, hub } = await approvedHub(),
+			{ f } = s,
 			sent: string[] = [],
 			run = async (claimed: Pick<ApprovedItem, "input">, until: ChildInput["stage"]) => {
 				const said = await killAt(f.native.dir, {
@@ -148,5 +159,72 @@ it.each([
 		expect(sent).toHaveLength(1);
 		expect(record(s, id).state).toBe("SENT");
 		expect(draftOf(s, item).draft.state).toBe("sent");
+	},
+);
+
+it.each([
+	{
+		found: "the message",
+		receipt: { channelId: SLACK_CHANNEL, ts: "1800000000.000100" },
+		item: { state: "SENT", stateReason: null },
+		draft: "sent",
+	},
+	{
+		found: "nothing",
+		receipt: undefined,
+		item: { state: "NEEDS_REAPPROVAL", stateReason: "not_found" },
+		draft: "open",
+	},
+] as const)(
+	"a hub killed while it stores that a later look found $found knows as little as before",
+	async ({ receipt, item: ended, draft: after }) => {
+		const { s, item, credentialReference, hub } = await approvedHub(),
+			child = (stage: ChildInput["stage"], later?: ChildInput["later"]) =>
+				killAt(s.f.native.dir, {
+					...hub(),
+					stage,
+					claim: item.input,
+					credentialReference,
+					...(later && { later }),
+				}),
+			/** What the next start finds, as the attempt, the item and the draft say it. */
+			start = async () => {
+				const next = await openHub(hub());
+				try {
+					const { id, state } = next.ledger.getAttempt(item.id) ?? {},
+						stored = next.target.write((tx) => next.target.get(tx, item.id)),
+						{ draft, lockId } = next.revisions.current(item.binding);
+					return {
+						attemptId: String(id),
+						seen: {
+							attempt: state,
+							item: { state: stored?.state, stateReason: stored?.stateReason },
+							draft: draft.state,
+							locked: lockId !== null,
+						},
+					};
+				} finally {
+					next.close();
+				}
+			},
+			uncertain = {
+				attempt: "UNKNOWN",
+				item: { state: "UNKNOWN", stateReason: null },
+				draft: "open",
+				locked: true,
+			};
+		await child("requested");
+		const { attemptId, seen } = await start();
+		expect(seen).toEqual(uncertain);
+		const later = { attemptId, ...(receipt && { receipt }) };
+		expect(await child("storing", later)).toEqual(["storing"]);
+		expect((await start()).seen).toEqual(uncertain);
+		expect(await child("stored", later)).toEqual(["stored"]);
+		expect((await start()).seen).toEqual({
+			attempt: ended.state,
+			item: ended,
+			draft: after,
+			locked: false,
+		});
 	},
 );

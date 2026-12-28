@@ -54,6 +54,7 @@ const cancelJob = JobQueue.prototype.cancel;
 const current = NativeSyncCursors.prototype.current;
 const activeScan = NativeSyncCursors.prototype.active;
 const retireUnanchored = NativeSyncCursors.prototype.retireUnanchored;
+const nextScanMode = NativeSyncCursors.prototype.nextMode;
 const createScan = NativeSyncCursors.prototype.create;
 const checkScan = NativeSyncCursors.prototype.check;
 const scanContinuation = NativeSyncCursors.prototype.continuation;
@@ -319,6 +320,15 @@ export class NativeSyncEngine {
 		// Only the original queue method below can consume the private native lease.
 	}
 
+	/** Ends a scan whose job ended without it, as when the lease of its last attempt ran out. */
+	#ended(scope: WorkScope, ref: SyncScanRef, scan: SyncScan): boolean {
+		const { state } = this.#job(scope, ref, scan);
+		if (state !== "FAILED" && state !== "CANCELLED") return false;
+		const status = state === "FAILED" ? "failed" : "cancelled";
+		stopScan.call(this.#cursors, scope, metadataRef(ref), ref.scanId, scan.version, status);
+		return true;
+	}
+
 	enqueue(input: MetadataAccountRef, options: EnqueueSync): SyncScan {
 		const ref = accountRef(input);
 		const value = enqueueInput(options);
@@ -326,7 +336,8 @@ export class NativeSyncEngine {
 			const state = this.#history(scope, ref);
 			retireUnanchored.call(this.#cursors, scope, ref);
 			const existing = activeScan.call(this.#cursors, scope, ref);
-			if (existing) return existing;
+			if (existing && !this.#ended(scope, { ...ref, scanId: existing.scanId }, existing))
+				return existing;
 			enqueueJob.call(this.#jobs, scope, {
 				id: value.jobId,
 				accountId: ref.accountId,
@@ -338,7 +349,7 @@ export class NativeSyncEngine {
 			return createScan.call(this.#cursors, scope, ref, {
 				scanId: value.scanId,
 				jobId: value.jobId,
-				requestMode: state.checkpoint.cursor === null ? "initial" : "delta",
+				requestMode: nextScanMode.call(this.#cursors, scope, ref),
 			});
 		});
 	}
@@ -387,16 +398,7 @@ export class NativeSyncEngine {
 			this.#job(scope, ref, scan);
 			const lease = claimJob.call(this.#jobs, scope, ref.accountId, scan.jobId);
 			if (lease) return Object.freeze({ scan, lease });
-			const job = this.#job(scope, ref, scan);
-			if (job.state === "FAILED" || job.state === "CANCELLED")
-				stopScan.call(
-					this.#cursors,
-					scope,
-					metadataRef(ref),
-					ref.scanId,
-					expectedVersion,
-					job.state === "FAILED" ? "failed" : "cancelled",
-				);
+			this.#ended(scope, ref, scan);
 			return undefined;
 		});
 	}
@@ -503,6 +505,15 @@ export class NativeSyncEngine {
 	}
 
 	cancel(input: SyncScanRef, expectedVersion: number): SyncScan {
+		return this.#end(input, expectedVersion, "cancelled");
+	}
+
+	/** For a fault that another attempt can't mend: whatever attempts are left are given up. */
+	fail(input: SyncScanRef, expectedVersion: number): SyncScan {
+		return this.#end(input, expectedVersion, "failed");
+	}
+
+	#end(input: SyncScanRef, expectedVersion: number, status: "cancelled" | "failed"): SyncScan {
 		const ref = scanRef(input);
 		return this.#work((scope) => {
 			const scan = this.#scan(scope, ref, expectedVersion);
@@ -515,7 +526,7 @@ export class NativeSyncEngine {
 				metadataRef(ref),
 				ref.scanId,
 				expectedVersion,
-				"cancelled",
+				status,
 			);
 		});
 	}

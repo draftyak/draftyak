@@ -14,6 +14,11 @@ import {
 } from "../network/index.ts";
 import { copyBytes, copyEmptyBytes, fields, record, text, vector } from "./boundary.ts";
 import {
+	captureCompatibleMetadataBinding,
+	compatibleMetadataEndpoint,
+	compatibleMetadataLifecycle,
+} from "./compatible-metadata.ts";
+import {
 	type AiRequestLifecycle,
 	failAiRequestCapture,
 	type MessagesMetadataReservation,
@@ -32,6 +37,7 @@ import {
 	type AiRequestBindingWithoutNetwork,
 	type AiRequestSnapshot,
 	type CapturedAiRequestInputs,
+	type CompatibleMetadataBindingWithoutNetwork,
 	type MessagesMetadataBindingWithoutNetwork,
 	type ResponsesMetadataBindingWithoutNetwork,
 	refuse,
@@ -54,7 +60,10 @@ export interface AiMetadataVerifierInput {
 	readonly url: string;
 	readonly body: Uint8Array;
 	readonly headers: ReadonlyMap<string, string>;
-	readonly binding: ResponsesMetadataBindingWithoutNetwork | MessagesMetadataBindingWithoutNetwork;
+	readonly binding:
+		| ResponsesMetadataBindingWithoutNetwork
+		| MessagesMetadataBindingWithoutNetwork
+		| CompatibleMetadataBindingWithoutNetwork;
 }
 declare const profileRegistry: unique symbol;
 export interface AiProfileRegistry {
@@ -72,6 +81,11 @@ type Capture =
 			readonly kind: "metadata";
 			readonly candidate: AiCandidateRequest;
 			readonly binding: ResponsesMetadataBindingWithoutNetwork;
+	  }
+	| {
+			readonly kind: "compatible";
+			readonly candidate: AiCandidateRequest;
+			readonly binding: CompatibleMetadataBindingWithoutNetwork;
 	  }
 	| {
 			readonly kind: "messages";
@@ -183,7 +197,9 @@ export function captureAiRequestInputs(
 		if (Object.hasOwn(record(binding), "operation"))
 			return Object.hasOwn(record(binding), "call")
 				? captureMessagesMetadataInputs(candidate, binding)
-				: captureResponsesMetadataInputs(candidate, binding);
+				: Object.hasOwn(record(binding), "authentication")
+					? captureCompatibleMetadataInputs(candidate, binding)
+					: captureResponsesMetadataInputs(candidate, binding);
 		const value = fields(candidate, ["method", "url", "headers", "body"]);
 		if (value.method !== "POST") refuse();
 		const source = fields(
@@ -303,6 +319,29 @@ export function captureResponsesMetadataInputs(
 	}
 }
 
+function captureCompatibleMetadataInputs(
+	candidate: unknown,
+	binding: unknown,
+): CapturedAiRequestInputs {
+	const native = captureCompatibleMetadataBinding(binding);
+	const endpoint = compatibleMetadataEndpoint(native);
+	const value = fields(
+		candidate,
+		["method", "url", "headers", "body"],
+		["method", "url", "headers"],
+	);
+	if (value.method !== "GET" || text(value.url, 2048) !== endpoint) refuse();
+	const snapshot: AiCandidateRequest = Object.freeze({
+		method: "GET",
+		url: endpoint,
+		headers: captureHeaders(value.headers),
+		body: Object.hasOwn(value, "body") ? copyEmptyBytes(value.body) : new Uint8Array(0),
+	});
+	const handle = Object.freeze(Object.create(null)) as CapturedAiRequestInputs;
+	captures.set(handle, { kind: "compatible", candidate: snapshot, binding: native });
+	return handle;
+}
+
 function captured(raw: unknown) {
 	if (raw === null || typeof raw !== "object") refuse();
 	const result = captures.get(raw);
@@ -316,7 +355,9 @@ export function aiRequestEndpoint(handle: CapturedAiRequestInputs): string {
 		? source.binding.endpoint
 		: source.kind === "metadata"
 			? responsesMetadataEndpoint(source.binding)
-			: source.reservation.url;
+			: source.kind === "compatible"
+				? compatibleMetadataEndpoint(source.binding)
+				: source.reservation.url;
 }
 
 /** Captured native expectations are data, not a permission to disclose or connect. */
@@ -325,10 +366,11 @@ export function aiRequestTransport(handle: CapturedAiRequestInputs): Readonly<{
 	expectedDestination: AiRequestBinding["expectedDestination"];
 }> {
 	const source = captured(handle);
+	if (source.kind !== "draft" && source.kind !== "compatible")
+		return Object.freeze({ authentication: "provider-key", expectedDestination: "cloud" });
 	return Object.freeze({
-		authentication:
-			source.kind === "draft" ? (source.binding.authentication ?? "provider-key") : "provider-key",
-		expectedDestination: source.kind === "draft" ? source.binding.expectedDestination : "cloud",
+		authentication: source.binding.authentication ?? "provider-key",
+		expectedDestination: source.binding.expectedDestination,
 	});
 }
 
@@ -381,19 +423,24 @@ export function verifyCapturedAiRequest(
 		if (
 			source.kind !== "draft" &&
 			(selected !==
-				(source.kind === "metadata" ? source.binding.configuration.profile : "messages-api-v1") ||
+				(source.kind === "messages" ? "messages-api-v1" : source.binding.configuration.profile) ||
 				!registration.verifyMetadata)
 		)
 			refuse();
 		const facts = fields(network, ["answers", "policy"]);
-		routing(
-			aiRequestEndpoint(input),
-			source.kind === "draft" ? source.binding.settings : { kind: "responses" },
-			{
-				answers: facts.answers as readonly PinnedAddress[],
-				policy: facts.policy as EgressPolicy,
-			},
-		);
+		let endpoint = aiRequestEndpoint(input);
+		let settings: AiProviderSettings = { kind: "responses" };
+		if (source.kind === "draft") settings = source.binding.settings;
+		if (source.kind === "compatible") {
+			// The list shares the origin of the configured draft address, so it gets the same routing.
+			const { format, allowPlaintextLan } = source.binding.configuration;
+			endpoint = source.binding.configuration.endpoint;
+			settings = { kind: "compatible", format, allowPlaintextLan };
+		}
+		routing(endpoint, settings, {
+			answers: facts.answers as readonly PinnedAddress[],
+			policy: facts.policy as EgressPolicy,
+		});
 		if (source.kind === "draft") {
 			const body = parseCapturedAiRequestBody(candidate.body);
 			registration.verify({ body, headers: new Map(candidate.headers), binding: source.binding });
@@ -416,6 +463,8 @@ export function verifyCapturedAiRequest(
 		});
 		if (source.kind === "messages")
 			lifecycles.set(handle, messagesMetadataLifecycle(source.reservation));
+		if (source.kind === "compatible")
+			lifecycles.set(handle, compatibleMetadataLifecycle(source.binding));
 		return handle;
 	} catch {
 		if (input !== null && typeof input === "object") {

@@ -8,10 +8,13 @@ import {
 	createMockHub,
 } from "@draftyak/plugin-testkit";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describeFirstFrame } from "../../../packages/sdk/test/entry-first-frame.ts";
 import { type CompatibleFormat, MAX_RESPONSE_BYTES } from "../src/index.ts";
 import {
 	type CompatibleProcessFixture,
 	compatibleProcessFixture,
+	compatibleSettings,
+	ENTRY,
 } from "./fixtures/compatible-process/fixture.ts";
 
 const checks = [
@@ -49,7 +52,7 @@ function hubFor(fixture: CompatibleProcessFixture, data: AiProviderFixtures) {
 }
 
 for (const format of ["json_schema", "json_object", "ollama"] satisfies CompatibleFormat[]) {
-	describe(`compatible factory process contract (${format})`, () => {
+	describe(`compatible entry process contract (${format})`, () => {
 		let fixture: CompatibleProcessFixture | undefined;
 		beforeAll(async () => {
 			fixture = await compatibleProcessFixture(format);
@@ -183,3 +186,8 @@ for (const format of ["json_schema", "json_object", "ollama"] satisfies Compatib
 		}
 	});
 }
+
+describeFirstFrame(ENTRY, compatibleSettings("json_schema"), (value) => ({
+	...compatibleSettings("json_schema"),
+	[value]: true,
+}));

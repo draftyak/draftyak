@@ -45,6 +45,21 @@ export interface ResponsesMetadataBindingWithoutNetwork {
 	readonly input: Readonly<{ readonly model?: string }>;
 }
 
+/** Built by the hub for one instance. Only the key's presence is named here, never the key. */
+export interface CompatibleMetadataBindingWithoutNetwork {
+	readonly operation: "ai_models_list" | "ai_probe";
+	readonly configuration: {
+		readonly profile: "chat-completions-v1";
+		readonly endpoint: string;
+		readonly format: "json_schema" | "json_object" | "ollama";
+		readonly allowPlaintextLan: boolean;
+		readonly model?: string;
+	};
+	readonly input: Readonly<{ readonly model?: string }>;
+	readonly authentication: "provider-key" | "none";
+	readonly expectedDestination: EndpointClassification["destination"];
+}
+
 declare const messagesCall: unique symbol;
 export interface MessagesMetadataCall {
 	readonly [messagesCall]: true;
