@@ -79,6 +79,38 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/ai/accounts/{accountId}/provider": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put: operations["chooseAccountProvider"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/accounts/{accountId}/routing": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["getAccountRouting"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/ai/instances": {
 		parameters: {
 			query?: never;
@@ -2452,9 +2484,45 @@ export interface components {
 			accounts: components["schemas"]["__draftyak_defs_000126"][];
 			nextId: string | null;
 		};
+		"draftyak.native.AccountProviderChoice": {
+			instanceId: string | null;
+			revision: number;
+		};
+		"draftyak.native.AccountProviderResult": {
+			/** @enum {string} */
+			outcome: "chosen" | "stale" | "refused";
+			routing: {
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				accountId: string;
+				automatic: boolean;
+				permissions: {
+					lapsed: ("provider" | "account" | "device" | "other") | null;
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					providerId: string;
+					since: number;
+				}[];
+				providerId: string | null;
+				refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
+				revision: number;
+			};
+		};
 		"draftyak.native.AccountRecord": {
 			account: components["schemas"]["__draftyak_defs_000128"];
 			generation: number;
+		};
+		"draftyak.native.AccountRouting": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			automatic: boolean;
+			permissions: {
+				lapsed: ("provider" | "account" | "device" | "other") | null;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				providerId: string;
+				since: number;
+			}[];
+			providerId: string | null;
+			refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
+			revision: number;
 		};
 		"draftyak.native.AiInstanceList": {
 			instances: {
@@ -3046,6 +3114,190 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.GmailFlowStatus"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	chooseAccountProvider: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				accountId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.AccountProviderChoice"];
+			};
+		};
+		responses: {
+			/** @description What became of the choice, and what holds for the account now */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AccountProviderResult"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	getAccountRouting: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				accountId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The provider the account uses, and each permission with what no longer fits it */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AccountRouting"];
 				};
 			};
 			/** @description Invalid request */

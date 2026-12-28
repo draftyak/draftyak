@@ -1,4 +1,9 @@
 import { GMAIL_FLOW_API_ROUTE_DESCRIPTORS } from "../channels/gmail/connection/flow-routes.ts";
+import {
+	ACCOUNT_PROVIDER_OPERATIONS,
+	ACCOUNT_PROVIDER_SCHEMA_IDS,
+} from "./account-provider-openapi.ts";
+import { AI_ACCOUNTS_BASE } from "./account-provider-paths.ts";
 import { AI_INSTANCE_OPERATIONS, AI_INSTANCE_SCHEMA_IDS } from "./ai-instance-openapi.ts";
 import { isAiInstancesPath } from "./ai-instance-paths.ts";
 import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS } from "./draft-openapi.ts";
@@ -168,6 +173,11 @@ const DESCRIBED: readonly DescribedGroup[] = Object.freeze([
 		covers: (path: string) => path.startsWith(AI_INSTANCES_BASE),
 		operations: STATE_OPERATIONS,
 		schemas: [INSTANCE_STATE_ID],
+	},
+	{
+		covers: (path: string) => path.startsWith(AI_ACCOUNTS_BASE),
+		operations: ACCOUNT_PROVIDER_OPERATIONS,
+		schemas: ACCOUNT_PROVIDER_SCHEMA_IDS,
 	},
 ]);
 

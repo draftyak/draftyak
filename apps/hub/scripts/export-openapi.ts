@@ -386,6 +386,37 @@ function aiInstanceSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	};
 }
 
+function accountProviderSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const whole = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+	const oneOf = (...names: string[]) => ({ type: "string", enum: names });
+	const routing = closed({
+		accountId: id,
+		revision: whole,
+		providerId: nullable(id),
+		refusal: nullable(oneOf("not-chosen", "account", "provider", "not-allowed", "unavailable")),
+		automatic: { type: "boolean" },
+		permissions: {
+			type: "array",
+			maxItems: 256,
+			items: closed({
+				providerId: id,
+				since: whole,
+				lapsed: nullable(oneOf("provider", "account", "device", "other")),
+			}),
+		},
+	});
+	return {
+		"draftyak.native.AccountProviderChoice": closed({ instanceId: nullable(id), revision: whole }),
+		"draftyak.native.AccountProviderResult": closed({
+			outcome: oneOf("chosen", "stale", "refused"),
+			routing,
+		}),
+		"draftyak.native.AccountRouting": routing,
+	};
+}
+
 /** Names the hub's own plugins, network profiles and request classes. */
 async function pluginListSchema(): Promise<Readonly<Record<string, unknown>>> {
 	const [{ AI_HTTP_PROFILES }, { PROFILE_CLASSES }, { BUNDLED_PLUGIN_IDS }] = await Promise.all([
@@ -529,6 +560,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...draftSchemas(DRAFT_API_SCHEMA_IDS),
 		...aiInstanceSchemas(),
 		"draftyak.native.PluginList": await pluginListSchema(),
+		...accountProviderSchemas(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

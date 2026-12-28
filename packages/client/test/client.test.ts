@@ -220,8 +220,10 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"acknowledgeSchedulingNotice",
 		"cancelOutboxItem",
+		"chooseAccountProvider",
 		"discardDraft",
 		"getAccount",
+		"getAccountRouting",
 		"getCurrentDraft",
 		"getMessageBody",
 		"getOutboxItem",
@@ -383,6 +385,8 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.pageScheduledSends(), false],
 		[(client) => client.cancelOutboxItem(outboxId), true],
 		[(client) => client.listAiInstances(), false],
+		[(client) => client.getAccountRouting(accountId), true],
+		[(client) => client.chooseAccountProvider(accountId, null, 0), true],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -448,6 +452,7 @@ test("uses the actual byte caps of each operation on complete valid JSON", async
 		[(client: Client) => client.pageScheduledSends(), sendPage(), 256 * 1024],
 		[(client: Client) => client.cancelOutboxItem(outboxId), cancelled, 4096],
 		[(client: Client) => client.listAiInstances(), instanceList(), 128 * 1024],
+		[(client: Client) => client.getAccountRouting(accountId), routing(), 32 * 1024],
 	] as const) {
 		const encoded = JSON.stringify(value);
 		const exact = encoded + " ".repeat(maxBytes - encoder.encode(encoded).length);
@@ -509,6 +514,8 @@ test("pre-aborted calls do not invoke transport for any method", async () => {
 		() => fixture.client.pageScheduledSends(null, options),
 		() => fixture.client.cancelOutboxItem(outboxId, options),
 		() => fixture.client.listAiInstances(options),
+		() => fixture.client.getAccountRouting(accountId, options),
+		() => fixture.client.chooseAccountProvider(accountId, null, 0, options),
 	])
 		await assert.rejects(operation(), fixed("CLIENT_ABORTED"));
 	assert.equal(fixture.requests.length, 0);
@@ -787,6 +794,97 @@ test("refuses a provider instance that is malformed, could mislead or says too m
 			clientWith(() => json(value)).client.listAiInstances(),
 			fixed("CLIENT_INVALID_RESPONSE"),
 		);
+});
+
+const routing = () => ({
+	accountId,
+	automatic: true,
+	permissions: [
+		{ lapsed: null, providerId: id(700), since: 1 },
+		{ lapsed: "device", providerId: id(701), since: 0 },
+	],
+	providerId: id(700),
+	refusal: null,
+	revision: 12,
+});
+const noProvider = () => ({
+	...routing(),
+	automatic: false,
+	permissions: [],
+	providerId: null,
+	refusal: "not-chosen",
+});
+
+test("reads an account's provider and chooses another, or none, for the state it saw", async () => {
+	const answers = [
+		routing(),
+		{ outcome: "chosen", routing: routing() },
+		{ outcome: "stale", routing: noProvider() },
+	];
+	const { client, requests } = clientWith((_request, index) => json(answers[index]));
+	assert.deepEqual(await client.getAccountRouting(accountId), answers[0]);
+	assert.deepEqual(await client.chooseAccountProvider(accountId, id(700), 12), answers[1]);
+	assert.deepEqual(await client.chooseAccountProvider(accountId, null, 0), answers[2]);
+	const url = `${origin}/api/v1/ai/accounts/${accountId}`;
+	assert.deepEqual(
+		requests.map((request) => [request.method, request.url]),
+		[
+			["GET", `${url}/routing`],
+			["PUT", `${url}/provider`],
+			["PUT", `${url}/provider`],
+		],
+	);
+	assert.equal(requests[0]?.body, null);
+	assert.equal(await requests[1]?.text(), `{"instanceId":"${id(700)}","revision":12}`);
+	assert.equal(await requests[2]?.text(), '{"instanceId":null,"revision":0}');
+	assert.equal(requests[1]?.headers.get("content-type"), "application/json");
+	for (const call of [
+		() => client.getAccountRouting("DYTEST"),
+		() => client.chooseAccountProvider("DYTEST", null, 0),
+		() => client.chooseAccountProvider(accountId, "DYTEST", 0),
+		() => client.chooseAccountProvider(accountId, null, -1),
+		() => client.chooseAccountProvider(accountId, null, 1.5),
+	])
+		await assert.rejects(call, fixed("CLIENT_INVALID_REQUEST"));
+	assert.equal(requests.length, 3);
+});
+
+test("refuses an account's provider that contradicts itself or belongs to another account", async () => {
+	const permission = { lapsed: null, providerId: id(700), since: 1 };
+	for (const value of [
+		{ ...routing(), accountId: id(2) },
+		{ ...routing(), refusal: "provider" },
+		{ ...routing(), providerId: null },
+		{ ...noProvider(), automatic: true },
+		{ ...noProvider(), refusal: "DYTEST" },
+		{ ...routing(), revision: -1 },
+		{ ...routing(), permissions: [{ ...permission, lapsed: "DYTEST" }] },
+		{ ...routing(), permissions: [{ ...permission, since: "1" }] },
+		{ ...routing(), permissions: [{ ...permission, credential: "DYTEST" }] },
+		{ ...routing(), permissions: Array.from({ length: 257 }, () => permission) },
+		{ ...routing(), endpoint: "https://dytest.example.invalid/" },
+	]) {
+		await assert.rejects(
+			clientWith(() => json(value)).client.getAccountRouting(accountId),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+		await assert.rejects(
+			clientWith(() => json({ outcome: "chosen", routing: value })).client.chooseAccountProvider(
+				accountId,
+				id(700),
+				0,
+			),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+	}
+	await assert.rejects(
+		clientWith(() => json({ outcome: "DYTEST", routing: routing() })).client.chooseAccountProvider(
+			accountId,
+			null,
+			0,
+		),
+		fixed("CLIENT_INVALID_RESPONSE"),
+	);
 });
 
 test("refuses a scheduled send whose parts disagree or could mislead", async () => {

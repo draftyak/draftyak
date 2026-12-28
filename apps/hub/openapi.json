@@ -5682,6 +5682,131 @@
         "required": ["accounts", "nextId"],
         "type": "object"
       },
+      "draftyak.native.AccountProviderChoice": {
+        "additionalProperties": false,
+        "properties": {
+          "instanceId": {
+            "anyOf": [
+              {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["instanceId", "revision"],
+        "type": "object"
+      },
+      "draftyak.native.AccountProviderResult": {
+        "additionalProperties": false,
+        "properties": {
+          "outcome": {
+            "enum": ["chosen", "stale", "refused"],
+            "type": "string"
+          },
+          "routing": {
+            "additionalProperties": false,
+            "properties": {
+              "accountId": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "automatic": {
+                "type": "boolean"
+              },
+              "permissions": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "lapsed": {
+                      "anyOf": [
+                        {
+                          "enum": ["provider", "account", "device", "other"],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "providerId": {
+                      "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                      "maxLength": 26,
+                      "minLength": 26,
+                      "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "since": {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": ["providerId", "since", "lapsed"],
+                  "type": "object"
+                },
+                "maxItems": 256,
+                "type": "array"
+              },
+              "providerId": {
+                "anyOf": [
+                  {
+                    "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                    "maxLength": 26,
+                    "minLength": 26,
+                    "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "refusal": {
+                "anyOf": [
+                  {
+                    "enum": ["not-chosen", "account", "provider", "not-allowed", "unavailable"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "revision": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "accountId",
+              "revision",
+              "providerId",
+              "refusal",
+              "automatic",
+              "permissions"
+            ],
+            "type": "object"
+          }
+        },
+        "required": ["outcome", "routing"],
+        "type": "object"
+      },
       "draftyak.native.AccountRecord": {
         "$defs": {
           "draftyak.entities.Account": {
@@ -5986,6 +6111,87 @@
           }
         },
         "required": ["account", "generation"],
+        "type": "object"
+      },
+      "draftyak.native.AccountRouting": {
+        "additionalProperties": false,
+        "properties": {
+          "accountId": {
+            "description": "A ULID: 26 upper-case Crockford base32 characters.",
+            "maxLength": 26,
+            "minLength": 26,
+            "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+            "type": "string"
+          },
+          "automatic": {
+            "type": "boolean"
+          },
+          "permissions": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "lapsed": {
+                  "anyOf": [
+                    {
+                      "enum": ["provider", "account", "device", "other"],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "providerId": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "since": {
+                  "maximum": 9007199254740991,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": ["providerId", "since", "lapsed"],
+              "type": "object"
+            },
+            "maxItems": 256,
+            "type": "array"
+          },
+          "providerId": {
+            "anyOf": [
+              {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refusal": {
+            "anyOf": [
+              {
+                "enum": ["not-chosen", "account", "provider", "not-allowed", "unavailable"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["accountId", "revision", "providerId", "refusal", "automatic", "permissions"],
         "type": "object"
       },
       "draftyak.native.AiInstanceList": {
@@ -7942,6 +8148,253 @@
               }
             },
             "description": "Account snapshot"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/ai/accounts/{accountId}/provider": {
+      "put": {
+        "operationId": "chooseAccountProvider",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.AccountProviderChoice"
+              },
+              "x-draftyak-max-bytes": 4096
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AccountProviderResult"
+                },
+                "x-draftyak-max-bytes": 32768
+              }
+            },
+            "description": "What became of the choice, and what holds for the account now"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["NOT_FOUND"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/ai/accounts/{accountId}/routing": {
+      "get": {
+        "operationId": "getAccountRouting",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "accountId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AccountRouting"
+                },
+                "x-draftyak-max-bytes": 32768
+              }
+            },
+            "description": "The provider the account uses, and each permission with what no longer fits it"
           },
           "400": {
             "content": {

@@ -5,6 +5,11 @@ import {
 	GMAIL_FLOW_REQUEST_BYTES,
 	hasGmailFlowBody,
 } from "../channels/gmail/connection/flow-routes.ts";
+import {
+	ACCOUNT_ROUTING_MAX_BYTES,
+	AI_ACCOUNTS_BASE,
+	accountProviderRequest,
+} from "./account-provider-paths.ts";
 import { AI_INSTANCES_MAX_BYTES, isAiInstancesPath } from "./ai-instance-paths.ts";
 import {
 	DEVICE_CAPABILITIES_REQUEST_BYTES,
@@ -67,6 +72,7 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
 			path.startsWith(SCHEDULING_BASE) ||
+			path.startsWith(AI_ACCOUNTS_BASE) ||
 			isAiInstancesPath(path) ||
 			path.startsWith(AI_INSTANCES_BASE) ||
 			path.startsWith(POLICY_BASE) ||
@@ -83,7 +89,8 @@ const isBodylessWrite = (method: string, path: string): boolean =>
 function bodyLimit(method: string, path: string): number {
 	if (hasGmailFlowBody(method, path)) return GMAIL_FLOW_REQUEST_BYTES;
 	if (method !== "PUT") return draftRequestBytes(method, path);
-	if (path === "/api/v1/settings") return SETTINGS_BYTES;
+	if (path === "/api/v1/settings" || accountProviderRequest(method, path) !== undefined)
+		return SETTINGS_BYTES;
 	return deviceOfCapabilities(path) === undefined ? 0 : DEVICE_CAPABILITIES_REQUEST_BYTES;
 }
 
@@ -184,7 +191,9 @@ export function nativeHttpResponseBytes(
 				? AI_INSTANCES_MAX_BYTES
 				: isDraftApiPath(request.path)
 					? draftResponseBytes(request.path)
-					: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
+					: request.path.startsWith(AI_ACCOUNTS_BASE)
+						? ACCOUNT_ROUTING_MAX_BYTES
+						: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||

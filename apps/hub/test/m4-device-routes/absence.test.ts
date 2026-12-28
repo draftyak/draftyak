@@ -185,7 +185,7 @@ it("has no draft or outbox route that approves, sends or cancels", () => {
 			);
 });
 
-it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, AI instance, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
+it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, policy, AI, draft, outbox and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -203,6 +203,7 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/gmail/flow/current admin",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/ai/accounts/{accountId}/routing read",
 		"GET /api/v1/ai/instances read",
 		"GET /api/v1/ai/instances/{instanceId}/state read",
 		"GET /api/v1/audit admin",
@@ -228,6 +229,7 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"POST /api/v1/policy/auto-draft/{accountId}/stop admin",
 		"POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
+		"PUT /api/v1/ai/accounts/{accountId}/provider admin",
 		"PUT /api/v1/devices/{deviceId}/capabilities admin",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",

@@ -71,6 +71,8 @@ const PRODUCT_API_STATES: States = {
 	getAccount: "served",
 	listAiInstances: "served",
 	getAiInstanceState: "served",
+	getAccountRouting: "served",
+	chooseAccountProvider: "served",
 	getSchedulingNotice: "served",
 	acknowledgeSchedulingNotice: "served",
 	pageScheduledSends: "served",

@@ -94,6 +94,7 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities?role=device",
 			"/api/v1/plugins/channel-gmail",
 			"/api/v1/ai",
+			"/api/v1/ai/accounts",
 			"/api/v1/ai/instances-extra",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
@@ -105,6 +106,7 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["GET", "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
+			["GET", "/api/v1/ai/accounts/01ARZ3NDEKTSV4RRFFQ69G5FAV/routing"],
 			["GET", "/api/v1/ai/instances"],
 			["GET", "/api/v1/ai/instances?state=enabled"],
 			["GET", "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state"],
@@ -401,6 +403,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/ai/accounts/01ARZ3NDEKTSV4RRFFQ69G5FAV/routing", 32_768],
 		["/api/v1/ai/instances", 131_072],
 		["/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state", 4096],
 		["/api/v1/outbox", 1_048_576],

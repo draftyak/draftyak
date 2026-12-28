@@ -58,6 +58,9 @@ export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage
 export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 export type ApiAiInstanceList = components["schemas"]["draftyak.native.AiInstanceList"];
 export type ApiAiInstance = ApiAiInstanceList["instances"][number];
+export type ApiAccountRouting = components["schemas"]["draftyak.native.AccountRouting"];
+export type ApiAccountProviderResult =
+	components["schemas"]["draftyak.native.AccountProviderResult"];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -158,6 +161,18 @@ export interface ApiClient {
 	getOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxItem>;
 	/** The owner's AI instances. The answer says nothing about their credentials. */
 	listAiInstances(options?: ApiCallOptions): Promise<ApiAiInstanceList>;
+	/** The one provider the account uses, and each permission with what no longer fits it. */
+	getAccountRouting(accountId: string, options?: ApiCallOptions): Promise<ApiAccountRouting>;
+	/**
+	 * Gives the account its one provider, or none with null. `revision` is the last one seen. After
+	 * "stale" another device was first; after "refused" nothing allows that provider the content.
+	 */
+	chooseAccountProvider(
+		accountId: string,
+		instanceId: string | null,
+		revision: number,
+		options?: ApiCallOptions,
+	): Promise<ApiAccountProviderResult>;
 }
 
 const SETTINGS_BYTES = 4096;
@@ -165,6 +180,7 @@ const ACCOUNT_BYTES = 1_048_576;
 const SCHEDULING_BYTES = 4096;
 const SCHEDULED_SENDS_BYTES = 262_144;
 const AI_INSTANCES_BYTES = 131_072;
+const ACCOUNT_ROUTING_BYTES = 32_768;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -596,6 +612,63 @@ function sentAs(
 	if (result.kind === "waiting")
 		return result.item.draftId === draftId && result.item.rev === expectedRev;
 	return result.kind === "refused" || result.current.draft.id === draftId;
+}
+
+const ROUTING_REFUSALS: readonly unknown[] = [
+	"not-chosen",
+	"account",
+	"provider",
+	"not-allowed",
+	"unavailable",
+];
+const LAPSES: readonly unknown[] = ["provider", "account", "device", "other", null];
+const OUTCOMES: readonly unknown[] = ["chosen", "stale", "refused"];
+const whole = (value: unknown): value is number =>
+	Number.isSafeInteger(value) && Number(value) >= 0;
+
+function accountRouting(value: unknown, accountId: string): ApiAccountRouting {
+	const row = fields(value, [
+		"accountId",
+		"automatic",
+		"permissions",
+		"providerId",
+		"refusal",
+		"revision",
+	]);
+	const { automatic, permissions, refusal, revision } = row;
+	const providerId = row.providerId === null ? null : Ulid.parse(row.providerId);
+	if (
+		row.accountId !== accountId ||
+		typeof automatic !== "boolean" ||
+		!whole(revision) ||
+		// Either a provider or the reason for none; only a provider drafts by itself.
+		(providerId === null ? automatic || !ROUTING_REFUSALS.includes(refusal) : refusal !== null) ||
+		!Array.isArray(permissions) ||
+		permissions.length > 256
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		accountId,
+		automatic,
+		permissions: permissions.map((entry: unknown) => {
+			const {
+				lapsed,
+				providerId: provider,
+				since,
+			} = fields(entry, ["lapsed", "providerId", "since"]);
+			if (!LAPSES.includes(lapsed) || !whole(since)) return fail("CLIENT_INVALID_RESPONSE");
+			return { lapsed, providerId: Ulid.parse(provider), since };
+		}),
+		providerId,
+		refusal,
+		revision,
+	} as ApiAccountRouting;
+}
+
+function accountProviderResult(value: unknown, accountId: string): ApiAccountProviderResult {
+	const { outcome, routing } = fields(value, ["outcome", "routing"]);
+	if (!OUTCOMES.includes(outcome)) return fail("CLIENT_INVALID_RESPONSE");
+	return { outcome, routing: accountRouting(routing, accountId) } as ApiAccountProviderResult;
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1143,6 +1216,50 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 		listAiInstances(callOptions?: ApiCallOptions): Promise<ApiAiInstanceList> {
 			return request(AI_INSTANCES_BYTES, aiInstanceList, false, callOptions, (client, signal) =>
 				client.GET("/api/v1/ai/instances", { ...(signal === undefined ? {} : { signal }) }),
+			);
+		},
+		async getAccountRouting(
+			accountId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiAccountRouting> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			return request(
+				ACCOUNT_ROUTING_BYTES,
+				(value) => accountRouting(value, id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/ai/accounts/{accountId}/routing", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { accountId: id } },
+					}),
+			);
+		},
+		async chooseAccountProvider(
+			accountId: string,
+			instanceId: string | null,
+			revision: number,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiAccountProviderResult> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			if (!whole(revision)) return fail("CLIENT_INVALID_REQUEST");
+			const choice = {
+				instanceId: instanceId === null ? null : identifier(instanceId, "CLIENT_INVALID_REQUEST"),
+				revision,
+			};
+			return request(
+				ACCOUNT_ROUTING_BYTES,
+				(value) => accountProviderResult(value, id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.PUT("/api/v1/ai/accounts/{accountId}/provider", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { accountId: id } },
+						body: choice,
+						bodySerializer: () => canonicalize(choice),
+						headers: { "content-type": "application/json" },
+					}),
 			);
 		},
 	});

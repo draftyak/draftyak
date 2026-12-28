@@ -164,6 +164,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	],
 	listAiInstances: forRead("200"),
 	getAiInstanceState: forRead("404 NOT_FOUND"),
+	getAccountRouting: forRead("404 NOT_FOUND"),
+	chooseAccountProvider: forDesktop("400 INVALID_REQUEST"),
 	startGmailFlow: absent,
 	getGmailFlow: absent,
 	cancelGmailFlow: absent,

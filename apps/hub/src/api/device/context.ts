@@ -526,7 +526,11 @@ function dispatch(
 	return track(owner, Promise.resolve().then(work));
 }
 
-/** Answers a product route inside one admitted turn; nothing runs once its deadline has passed. */
+/**
+ * Answers a product route inside one admitted turn; nothing runs once its deadline has passed. One
+ * that has to wait answers in a second turn. The session itself ends that wait when it closes, so
+ * closing doesn't wait for it here.
+ */
 function dispatchApi(
 	owner: Owner,
 	peer: NativeDevicePeer,
@@ -535,15 +539,27 @@ function dispatchApi(
 	deadline: number,
 ): Promise<void> {
 	admitted(owner);
-	return track(
+	const { method, path, body } = request;
+	const turn = (): NativeApiRouter => {
+		admitted(owner);
+		if (performance.now() >= deadline) return unavailable();
+		return owner.api ?? unavailable();
+	};
+	let later: Promise<NativeHttpResponse> | undefined;
+	const pending = track(
 		owner,
 		Promise.resolve().then(() => {
-			admitted(owner);
-			if (performance.now() >= deadline) return unavailable();
-			const api = owner.api ?? unavailable();
-			publish(api.dispatch(peer, request.method, request.path, request.body));
+			const api = turn();
+			later = api.dispatchLater(peer, method, path, body);
+			if (later === undefined) publish(api.dispatch(peer, method, path, body));
 		}),
 	);
+	return pending.then(async () => {
+		if (later === undefined) return;
+		const answer = await later;
+		turn();
+		publish(answer);
+	});
 }
 
 /** Without its control channel the hub still serves the app, so a failure is only logged. */

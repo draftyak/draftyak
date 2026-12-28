@@ -9,6 +9,11 @@ import {
 } from "../channels/gmail/connection/flow-routes.ts";
 import { type HubSession, nativeGmailSignIn } from "../lifecycle/session.ts";
 import {
+	createNativeAccountProviderApiRoutes,
+	NATIVE_ACCOUNT_PROVIDER_API_ROUTE_DESCRIPTORS,
+	type NativeAccountProviderApiRouteDescriptor,
+} from "./account-provider-routes.ts";
+import {
 	createNativeAccountApiRoutes,
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
@@ -76,6 +81,13 @@ export interface NativeApiRouter {
 		path: string,
 		body: Uint8Array | undefined,
 	): NativeApiResponse;
+	/** The requests whose answer has to be waited for. Undefined for any other: `dispatch` has it. */
+	dispatchLater(
+		peer: NativeDevicePeer,
+		method: string,
+		path: string,
+		body: Uint8Array | undefined,
+	): Promise<NativeApiResponse> | undefined;
 }
 
 const SETTINGS_SCHEMA = "draftyak.entities.OwnerSettings";
@@ -110,6 +122,7 @@ export type NativeApiRouteDescriptor =
 	| NativeSchedulingApiRouteDescriptor
 	| NativeAiInstanceApiRouteDescriptor
 	| NativeInstanceStateApiRouteDescriptor
+	| NativeAccountProviderApiRouteDescriptor
 	| GmailFlowApiRouteDescriptor
 	| NativeDraftApiRouteDescriptor
 	| NativePolicyApiRouteDescriptor
@@ -195,6 +208,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 	...NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
 	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
+	...NATIVE_ACCOUNT_PROVIDER_API_ROUTE_DESCRIPTORS,
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
@@ -221,6 +235,7 @@ export function createNativeApiRouter(
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
 	const providers = createNativeAiInstanceApiRoutes(session, instances);
 	const instanceState = createNativeInstanceStateApiRoute(session, mode);
+	const choices = createNativeAccountProviderApiRoutes(session);
 	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
 	const policy = createNativePolicyApiRoutes(session);
@@ -272,5 +287,6 @@ export function createNativeApiRouter(
 				return errorResponse("UNAVAILABLE");
 			}
 		},
+		dispatchLater: choices.dispatch,
 	});
 }
