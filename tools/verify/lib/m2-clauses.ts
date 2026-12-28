@@ -68,18 +68,35 @@ const outside = (id: string, place: string): Clause => ({ id, state: "outside", 
 const toolHost = "M2.20 Tool host (postponed for pilot)";
 
 const noVoids =
-	"the claim refuses an approval that no longer holds, but a changed account, device, credential or policy doesn't end the waiting message yet, nobody is told, and no command cancels one";
+	"a revoked device or a changed policy doesn't end the waiting message yet, no device is told that one has ended, and no command cancels one";
 const noDayRecovery =
 	"the 24-hour recovery of a hub without an approver, with its alerts, isn't there yet";
 const ownRequests =
 	"only an unticketed request comes from a real plugin process; the tests build the changed, swapped, replayed and batch ones themselves";
 const macControls =
 	"the escape suite has no test yet of an inspector opened by another process, nor of the startup files on macOS";
-const attempts = {
-	files: ["apps/hub/test/model/send-attempt-crash.heavy.test.ts"],
-	item: "M2.21",
-} as const;
-const limits = "apps/hub/test/outbox/propose-schedule-limits.test.ts";
+const mailCrashes = hub(
+	"model/send-attempt-crash.heavy",
+	"a mail goes out at most once when its hub is killed at 'issued'",
+	"a mail goes out at most once when its hub is killed at 'redeemed'",
+	"a mail goes out at most once when its hub is killed at 'sending'",
+	"a mail goes out at most once when its hub is killed at 'requested'",
+	"a mail goes out at most once when its hub is killed at 'answered'",
+	"a mail goes out at most once when its hub is killed at 'storing'",
+	"a mail goes out at most once when its hub is killed at 'stored'",
+);
+const scheduledCrashes = hub(
+	"model/send-attempt-crash.heavy",
+	"a scheduled mail goes out at most once when its hub is killed at 'issued'",
+	"a scheduled mail goes out at most once when its hub is killed at 'requested'",
+	"a scheduled mail goes out at most once when its hub is killed at 'stored'",
+);
+const endedByCause = hub(
+	"outbox/void-triggers",
+	"ends with every cause and in the same write, or not at all",
+	"and each cause have exactly one winner",
+	"never gets an ended item, nor its approval, even once the clock is set back",
+);
 
 // Every clause of the tables in docs/roadmap/m2.md, by its first cell. A clause is proven only when
 // each of its parts has a test that fails without it; a clause that the tests show in part waits.
@@ -440,26 +457,67 @@ export const clauses: readonly Clause[] = [
 			"covers every root .gitignore pattern that can match below the outbox",
 		),
 	),
-	waiting(
+	proven(
 		"Tick, pre-flight, bounded pre-claim reads, hold-if-reply, missed sweep and limits",
-		{
-			item: "M2.7",
-			gap: "no test asserts the limits on scheduled messages when they are proposed and approved",
-			files: [limits],
-		},
-		hub(
-			"outbox/scheduler.heavy",
-			"makes at most one pre-claim read per tick over 10,000 simulated items",
-		),
-		hub(
-			"outbox/tick",
-			"needs approval again after a new reply, unless its owner chose to send anyway",
-		),
-		hub("outbox/native-tick", "ends what was missed, sends what is due and keeps what comes later"),
-		hub(
-			"lifecycle/scheduler-public.heavy",
-			"gates and awaits the actual scheduler through the compiled public factories",
-		),
+		[
+			"Tick",
+			hub("outbox/tick", "is sent once, after the check of its account and its own read"),
+			hub(
+				"outbox/native-tick",
+				"ends what was missed, sends what is due and keeps what comes later",
+			),
+			hub(
+				"lifecycle/scheduler-public.heavy",
+				"gates and awaits the actual scheduler through the compiled public factories",
+			),
+		],
+		[
+			"pre-flight",
+			hub(
+				"outbox/tick",
+				"runs once 15 minutes ahead for all items that come up, and not again when they are due",
+				"keeps scheduled items back until one passes, but not an immediate one",
+			),
+		],
+		[
+			"bounded pre-claim reads",
+			hub(
+				"outbox/tick",
+				"hold every item of the account after one read",
+				"delays one item only when a provider read hangs",
+			),
+			hub(
+				"outbox/scheduler.heavy",
+				"makes at most one pre-claim read per tick over 10,000 simulated items",
+			),
+		],
+		[
+			"hold-if-reply",
+			hub(
+				"outbox/tick",
+				"needs approval again after a new reply, unless its owner chose to send anyway",
+			),
+			hub("outbox/native-tick", "needs a new approval after a reply that only its claim finds"),
+		],
+		[
+			"missed sweep",
+			hub("outbox/tick", "asks for approval again after a sleep past it, and nothing is sent"),
+			hub(
+				"outbox/native-tick",
+				"ends what was missed, sends what is due and keeps what comes later",
+			),
+		],
+		[
+			"limits",
+			hub(
+				"outbox/propose-schedule-limits",
+				"are all that it takes, whatever has ended and whatever others have",
+				"give two waiting sends one last place, before the PIN and with it, once the other ends",
+				"is a whole minute, from one minute to thirty days after its proposal",
+				"is more than its undo time and at most thirty days after its approval",
+				"opens a window that ends after the chosen lateness",
+			),
+		],
 	),
 	proven(
 		"Two-clock rule, DST refusal, Temporal check and no early/late send",
@@ -566,12 +624,27 @@ export const clauses: readonly Clause[] = [
 		"Renderer-specific classifiers, no-effect-only retries, UNKNOWN reconciliation",
 		{
 			item: "M2.9",
-			gap: "a send that provably had no effect isn't tried again yet, and nothing settles an unknown one later",
+			gap: "a send that provably had no effect isn't tried again yet, and the hub never asks the provider about an unknown one, although the outbox can store what such a look finds",
 		},
+		hub(
+			"outbox/classifiers/slack",
+			"recognizes the definite channel_not_found refusal independently of HTTP status",
+			"keeps unrecognized 4xx responses and success shaped bodies ambiguous",
+		),
+		hub(
+			"outbox/http-send",
+			"lets only an answer of Gmail that refuses the request end an attempt: 403 as FAILED ends FAILED",
+			"lets only an answer of Gmail that refuses the request end an attempt: 500 as FAILED ends UNKNOWN",
+		),
 		hub(
 			"outbox/executor-outbox",
 			"ends an item UNKNOWN whose connection was cut, and never sends it again (email)",
 			"ends an item UNKNOWN whose connection was cut, and never sends it again (chat)",
+		),
+		hub(
+			"outbox/settle.heavy",
+			"a hub killed while it stores that a later look found the message knows as little as before",
+			"a hub killed while it stores that a later look found nothing knows as little as before",
 		),
 	),
 	waiting(
@@ -583,6 +656,7 @@ export const clauses: readonly Clause[] = [
 			"finds exactly the open items of an account, a plugin instance or an approving device",
 			"lets only the first one through, also inside one write",
 		),
+		endedByCause,
 	),
 	proven(
 		"CLI package, one file per command/check and inert self-contained payload",
@@ -1036,7 +1110,7 @@ export const clauses: readonly Clause[] = [
 		"Every attempted outbound connection, refused/failed attempts, one result and positive control",
 		{
 			item: "M2.17b",
-			gap: "the recorder runs only in its own tests: none puts it around the hub's connections or around a plugin process",
+			gap: "the recorder sees only the network code that the hub shares: no test puts it around a whole hub or around a plugin process",
 		},
 		recorder(
 			"observer",
@@ -1044,6 +1118,12 @@ export const clauses: readonly Clause[] = [
 			"records an actual local connection failure that never reaches a fake",
 			"requires consumer-selected caller coverage rather than the report's own roster",
 			"retains a real loopback positive control for hub",
+		),
+		hub(
+			"plugins/broker/network-observer",
+			"records a denied destination before DNS or socket dispatch",
+			"records an actual resolver-hook failure without dialing",
+			"records a real loopback connection refusal as connect failure",
 		),
 	),
 	proven(
@@ -1261,23 +1341,75 @@ export const clauses: readonly Clause[] = [
 			"consumes the PIN proof in the accepting transaction after a credential version change",
 		),
 	),
-	waiting(
+	proven(
 		"Two executors and crash at every transition, including SCHEDULED; at most one possibly-effective request",
-		{ ...attempts, gap: "no test kills the hub at every step of a send attempt" },
-		hub("outbox/claim", "lets one of two simultaneous claims win"),
-		hub("outbox/executor", "leaves an item alone that another executor is sending"),
-		hub("outbox/executor.heavy", "sends nothing again after it was killed during its request"),
-		hub(
-			"outbox/settle.heavy",
-			"a hub killed at 'requested' agrees with itself after the restart and sends nothing twice",
-			"a hub killed at 'stored' agrees with itself after the restart and sends nothing twice",
-		),
+		[
+			"Two executors",
+			hub("outbox/claim", "lets one of two simultaneous claims win"),
+			hub(
+				"outbox/executor",
+				"starts one request for an item, however many calls and executors ask for it",
+				"leaves an item alone that another executor is sending",
+			),
+		],
+		[
+			"crash at every transition",
+			hub(
+				"model/store-crash-recovery.heavy",
+				"recovers data and authenticated audit state after a in-transaction process crash",
+				"recovers data and authenticated audit state after a after-commit process crash",
+			),
+			mailCrashes,
+			hub(
+				"outbox/settle.heavy",
+				"a hub killed at 'issued' agrees with itself after the restart and sends nothing twice",
+				"a hub killed at 'requested' agrees with itself after the restart and sends nothing twice",
+				"a hub killed at 'storing' agrees with itself after the restart and sends nothing twice",
+				"a hub killed at 'stored' agrees with itself after the restart and sends nothing twice",
+			),
+			hub(
+				"outbox/executor.heavy",
+				"sends nothing again after it was killed after its claim",
+				"sends nothing again after it was killed during its request",
+			),
+		],
+		["including SCHEDULED", scheduledCrashes],
+		[
+			"at most one possibly-effective request",
+			hub(
+				"outbox/tickets",
+				"allows exactly one redemption and one dispatch across concurrent facades of the same real store",
+			),
+			hub(
+				"outbox/claim-state-model.heavy",
+				"claims every item at most once, whatever happens in between",
+			),
+			hub(
+				"model/send-attempt-crash.heavy",
+				"a mail goes out exactly once when nothing kills its hub",
+			),
+			hub(
+				"outbox/executor-outbox",
+				"ends an item UNKNOWN whose connection was cut, and never sends it again (email)",
+				"ends an item UNKNOWN whose connection was cut, and never sends it again (chat)",
+			),
+			hub(
+				"outbox/executor.heavy",
+				"ends FAILED when Slack refuses it, and never asks again",
+				"ends UNKNOWN when the answer proves nothing, and never asks again",
+			),
+			hub(
+				"outbox/http-send",
+				"lets only an answer of Gmail that refuses the request end an attempt: 403 as FAILED ends FAILED",
+				"lets only an answer of Gmail that refuses the request end an attempt: 500 as FAILED ends UNKNOWN",
+			),
+		],
 	),
 	waiting(
 		"Clock jumps, per-OS suspend, hub-down intervals, DST and 2^31−2, 2^31−1, 2^31 ms, 30-day horizon",
 		{
 			item: "M2.21",
-			gap: "no test suspends a real system, and none stops the hub across a message's window and starts it again",
+			gap: "no test suspends a real system, and the tests only simulate the time that a hub was down",
 		},
 		hub(
 			"kernel/clock",
@@ -1287,6 +1419,12 @@ export const clauses: readonly Clause[] = [
 			"outbox/tick",
 			"follow the wall time that the owner chose through a clock change",
 			"asks for approval again after a sleep past it, and nothing is sent",
+		),
+		hub(
+			"outbox/native-tick",
+			"ends what was missed, sends what is due and keeps what comes later",
+			"ends what was missed in a sleep while the monotonic clock goes on",
+			"ends what was missed in a sleep while the monotonic clock stands still",
 		),
 	),
 	waiting(
@@ -1310,23 +1448,53 @@ export const clauses: readonly Clause[] = [
 			"outbox/void",
 			"ends it, its approvals and its lock for every reason, or nothing when a step fails",
 		),
+		endedByCause,
 	),
-	waiting(
+	proven(
 		"LOCKED/maintenance claims nothing; missing Temporal blocks creation, preserves approved UTC claims",
-		{
-			item: "M2.21",
-			gap: "no test shows that a message approved earlier still goes out while Temporal is missing",
-			files: [limits],
-		},
-		hub(
-			"lifecycle/scheduler",
-			"stays paused while locked and opening, then needs an explicit wake after unlock",
-			"keeps maintenance closed and resumes only after release and an explicit wake",
-		),
-		hub(
-			"outbox/scheduler",
-			"fails new schedules with SCHEDULING_UNAVAILABLE while Temporal is missing",
-		),
+		[
+			"LOCKED",
+			hub("lifecycle/state", "issues permits only while the hub is ready"),
+			hub(
+				"lifecycle/scheduler",
+				"stays paused while locked and opening, then needs an explicit wake after unlock",
+			),
+			hub(
+				"outbox/executor",
+				"claims only with the hub's permit and holds it until the end is stored",
+			),
+		],
+		[
+			"maintenance claims nothing",
+			hub("lifecycle/state", "blocks permits, waits for open ones, then returns to ready"),
+			hub(
+				"lifecycle/scheduler",
+				"keeps maintenance closed and resumes only after release and an explicit wake",
+			),
+			hub(
+				"outbox/executor",
+				"claims only with the hub's permit and holds it until the end is stored",
+			),
+			hub("outbox/tick", "read and send nothing while the gate is paused"),
+		],
+		[
+			"missing Temporal blocks creation",
+			hub(
+				"outbox/scheduler",
+				"fails new schedules with SCHEDULING_UNAVAILABLE while Temporal is missing",
+			),
+			hub(
+				"outbox/propose-schedule-limits",
+				"takes no new schedule, and sends what was approved before as it was approved",
+			),
+		],
+		[
+			"preserves approved UTC claims",
+			hub(
+				"outbox/propose-schedule-limits",
+				"takes no new schedule, and sends what was approved before as it was approved",
+			),
+		],
 	),
 	waiting(
 		"Hostile plugin sockets, keys, ATTACH, FFI, unlisted hosts, unpermissioned Worker and inspector",
@@ -1498,12 +1666,13 @@ export const clauses: readonly Clause[] = [
 		"macOS claim/attempt durability and crash/flush behavior",
 		{
 			item: "M2.21",
-			gap: "no crash test of a claim, an attempt, a snapshot, a backup or a rotation runs on macOS",
+			gap: "no automatic run on macOS has a crash test of a claim, an attempt, a snapshot, a backup or a rotation",
 		},
 		hub(
 			"model/store-crash-recovery.heavy",
 			"recovers data and authenticated audit state after a after-commit process crash",
 		),
+		mailCrashes,
 	),
 	waiting(
 		"Older whole-file rollback and restored scheduled items never send",
@@ -1685,29 +1854,73 @@ export const clauses: readonly Clause[] = [
 		"Calendar address theft (postponed for pilot)",
 		"secret calendar URLs are postponed historical requirements",
 	),
-	waiting(
+	proven(
 		"Replay/edit/double-send/crash",
-		{ ...attempts, gap: "no test kills the hub at every step of a send attempt" },
-		hub(
-			"identity/challenges",
-			"accepts a native TLS owner's exact signed send once with the real PIN",
-		),
-		hub(
-			"outbox/tickets",
-			"allows exactly one redemption and one dispatch across concurrent facades of the same real store",
-		),
+		[
+			"Verifier",
+			hub(
+				"identity/challenges",
+				"accepts a native TLS owner's exact signed send once with the real PIN",
+				"binds issued bytes, audience, epoch, device, nonce and the entire send window",
+			),
+			hub(
+				"outbox/verifier",
+				"refuses structural targets, forged approvals and edited authenticated approval rows",
+			),
+		],
+		[
+			"claim",
+			hub("outbox/claim", "lets one of two simultaneous claims win"),
+			hub(
+				"outbox/claim-state",
+				"spends its approvals and its draft lock and moves it on, once",
+				"refuses an approval that signed something else",
+				"refuses an item that differs from what was approved, even with a valid signature",
+				"refuses when the draft, its lock or its facts changed",
+			),
+			hub(
+				"outbox/tickets",
+				"allows exactly one redemption and one dispatch across concurrent facades of the same real store",
+			),
+		],
+		["model with crash at each step", mailCrashes],
 	),
-	waiting(
+	proven(
 		"Early/late/duplicate scheduled send",
-		{
-			item: "M2.21",
-			gap: "no test follows a scheduled message from its approval to the provider through a crash",
-		},
-		hub(
-			"outbox/tick",
-			"never ask for a claim outside the window, and do ask when both are inside it",
-		),
-		hub("outbox/native-tick", "ends what was missed, sends what is due and keeps what comes later"),
+		[
+			"Scheduling",
+			hub(
+				"outbox/native-tick",
+				"ends what was missed, sends what is due and keeps what comes later",
+			),
+			hub("outbox/tick", "asks for approval again after a sleep past it, and nothing is sent"),
+			scheduledCrashes,
+		],
+		[
+			"property suites",
+			hub(
+				"outbox/tick",
+				"never ask for a claim outside the window, and do ask when both are inside it",
+				"go one at a time in an account and reach an end, whatever comes back",
+			),
+			hub(
+				"outbox/claim-state-model.heavy",
+				"claims every item at most once, whatever happens in between",
+			),
+		],
+		[
+			"two-clock controls",
+			hub(
+				"outbox/claim",
+				"follows the later clock at the end of a scheduled item and the earlier one at its start",
+				"waits if the provider's time is not this account's, too old or far from the hub's",
+				"is checked again after the policy's answer, with both clocks",
+			),
+			hub(
+				"outbox/tick",
+				"never send what the provider's clock has missed, and end it when the hub's clock agrees",
+			),
+		],
 	),
 	waiting(
 		"Stale approval after world changes",
@@ -1717,6 +1930,7 @@ export const clauses: readonly Clause[] = [
 			"refuses while the approving device may not approve",
 			"refuses after the epoch moved on",
 		),
+		endedByCause,
 	),
 	proven(
 		"Schedule manipulation by agents/inbound",
