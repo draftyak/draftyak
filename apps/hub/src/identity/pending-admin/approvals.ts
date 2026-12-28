@@ -27,6 +27,7 @@ import {
 	type AdminAcceptContext,
 	type AdminAcceptedFacts,
 	adminOperationPinScope,
+	type DelegatedAdminKind,
 	delegateAdminApprovals,
 } from "../challenges-admin.ts";
 import {
@@ -49,20 +50,23 @@ export interface ApprovalTarget {
 	readonly subject: AdminOperationReview["subject"];
 	readonly version: number;
 	readonly write: Transact;
-	/** What takes time. It runs once the PIN was right, and before the transaction. */
+	/** What takes time. It runs once the PIN was right; then the target is read once more. */
 	prepare?(): Promise<void>;
-	apply(scope: WorkScope, sql: SqlTransaction, facts: AdminAcceptedFacts): void;
+	/** With a `pinScope` it has to use up `pin` itself. Without one that has happened already. */
+	apply(scope: WorkScope, sql: SqlTransaction, facts: AdminAcceptedFacts, pin: PinProof): void;
 	committed?(): void;
 }
 /** One change that a device asked for. */
 export interface ApprovalOperation {
 	readonly id: string;
-	readonly kind: "account.connect" | "account.disconnect" | "plugin.install" | "plugin.upgrade";
+	readonly kind: DelegatedAdminKind;
 	readonly digest: string;
 	readonly version: number;
 	readonly expiresAt: number;
-	/** Ids that the approval's audit row names besides the operation's own. */
-	readonly refs: Readonly<Record<string, string>>;
+	/** Ids for the approval's audit row besides its own. Left out when `apply` writes the one row. */
+	readonly refs?: Readonly<Record<string, string>>;
+	/** The scope of the PIN when `apply` uses the PIN up itself. */
+	readonly pinScope?: string;
 	/** Reads again what it would change. */
 	target(peer: NativeDevicePeer): ApprovalTarget;
 }
@@ -104,6 +108,7 @@ const requireRoute = Authorizer.prototype.requirePeerRoute,
 const append = AuditChain.prototype.append;
 const verifyPin = PinService.prototype.verify,
 	consumePin = PinService.prototype.consume,
+	usedPin = PinService.prototype.used,
 	discardPin = PinService.prototype.discard;
 
 const sameDevice = (grant: DeviceGrant, held: OpenChallenge): boolean =>
@@ -220,7 +225,7 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 				}) as OpenChallenge,
 		);
 		const { statement, bytes, issued } = challenge;
-		const pinScope = adminOperationPinScope(id, statement.nonce, kind);
+		const pinScope = operation.pinScope ?? adminOperationPinScope(id, statement.nonce, kind);
 		/** The device's rights and key, its signature and the time, as they are at this moment. */
 		const approver = (db: SqlReader): DeviceGrant => {
 			const grant = requireKind.call(authorizer, db, peer, kind);
@@ -232,6 +237,13 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 			if (!openTypedStatement(STATEMENT, bytes, signature, grant.approvalKey))
 				refuse("SIGNATURE_INVALID");
 			return grant;
+		};
+		/** The target as it is now, while the approval still counts. */
+		const standing = (): ApprovalTarget => {
+			ready();
+			// The device first: the target's own part may have no code for lost rights.
+			read.call(store, approver);
+			return current(peer, held);
 		};
 		const record = (tx: SqlTransaction, action: string, refs: Record<string, string>): void => {
 			const actor = { kind: "device", id: challenge.device } as const;
@@ -254,20 +266,18 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 			read.call(store, approver);
 			const verified = await verifyPin.call(pins, challenge.user, pin, pinScope);
 			proof = verified;
-			ready();
-			// Before the target's own part is asked: it may have no code for lost rights.
-			read.call(store, approver);
-			const target = current(peer, held);
+			let target = standing();
 			if (target.prepare) {
 				await target.prepare();
-				ready();
+				target = standing();
 			}
 			let accepted: Accepted | undefined;
 			let fault: unknown;
 			try {
 				target.write((scope, sql) => {
 					const grant = approver(sql);
-					consumePin.call(pins, sql, verified, grant.userId, pinScope);
+					if (operation.pinScope === undefined)
+						consumePin.call(pins, sql, verified, grant.userId, pinScope);
 					records.consume(sql, challenge);
 					const facts: AdminAcceptedFacts = Object.freeze({
 						statement: Object.freeze(statement),
@@ -280,8 +290,10 @@ export function createAdminApprovals(parts: AdminApprovalParts): AdminApprovals 
 						now: sample(clock),
 						challengeId: challenge.id,
 					});
-					target.apply(scope, sql, facts);
-					record(sql, `admin.${kind.replace(".", "_")}.approved`, { ...refs, operation: id });
+					target.apply(scope, sql, facts, verified);
+					if (!usedPin.call(pins, verified)) refuse("UNAVAILABLE");
+					if (refs)
+						record(sql, `admin.${kind.replace(/[.-]/g, "_")}.approved`, { ...refs, operation: id });
 					// The change itself may have taken time or changed rights.
 					approver(sql);
 					accepted = Object.freeze({ kind: STATEMENT, id });

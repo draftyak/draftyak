@@ -46,6 +46,12 @@ export interface DelegatedAdminApproval {
 	/** `ready` refuses once the coordinator that handed the approval over has ended. */
 	accept(peer: NativeDevicePeer, envelope: SignedEnvelope, ready: () => void): Promise<Accepted>;
 }
+/** The kinds whose own service challenges and applies them. */
+export type DelegatedAdminKind =
+	| "account.connect"
+	| "account.disconnect"
+	| "plugin.install"
+	| "plugin.upgrade";
 type DelegatedAdminApprovals = (operation: string) => DelegatedAdminApproval | undefined;
 const delegates = new WeakMap<PendingAdminRecords, DelegatedAdminApprovals>();
 export function delegateAdminApprovals(
@@ -65,12 +71,7 @@ export function delegatedAdminApproval(
 export function adminOperationPinScope(
 	operation: string,
 	nonce: string,
-	kind:
-		| "account.mode-full"
-		| "account.connect"
-		| "account.disconnect"
-		| "plugin.install"
-		| "plugin.upgrade" = "account.mode-full",
+	kind: "account.mode-full" | DelegatedAdminKind = "account.mode-full",
 ): string {
 	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
 	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");

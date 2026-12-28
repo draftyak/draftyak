@@ -162,6 +162,7 @@ export class PinService {
 		SqlTransaction,
 		Pick<Authorization, "user" | "scope" | "version">
 	>();
+	readonly #used = new WeakSet<PinProof>();
 	readonly #unrecorded = new Set<string>();
 	readonly #locks = new Map<string, PinLock>();
 	#inFlight = 0;
@@ -499,11 +500,16 @@ export class PinService {
 				row.salt.fill(0);
 			}
 			this.#spent.set(tx, { user, scope, version: row.version });
+			this.#used.add(proof);
 		} catch (error) {
 			throw pinFailure(error);
 		} finally {
 			record.material.fill(0);
 		}
+	}
+	/** Whether `consume` took this proof: false for one that it refused or that has expired. */
+	used(proof: PinProof): boolean {
+		return this.#used.has(proof);
 	}
 	discard(proof: PinProof | PinInitialization | PinReplacement): void {
 		this.#proofs.get(proof as PinProof)?.material.fill(0);
