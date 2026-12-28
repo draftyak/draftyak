@@ -51,8 +51,10 @@ describe("the age of a compared code", { concurrent: false }, () => {
 			shift[moved] += by;
 			expect(await refusal(() => confirmation.pending(late.id))).toBe("CANDIDATE_NOT_PENDING");
 			expect(await refusal(() => atHub(late))).toBe("CANDIDATE_NOT_PENDING");
-			expect(await refusal(() => confirmation.review(peer, operation))).toBe("NOT_FOUND");
-			expect(await refusal(() => confirmation.accept(peer, envelope))).toBe("NOT_FOUND");
+			expect(await refusal(() => hub.approvals.review(peer, operation))).toBe("NOT_FOUND");
+			expect(await refusal(() => hub.approvals.accept(peer, "pair-confirm.v1", envelope))).toBe(
+				"NOT_FOUND",
+			);
 			expect(hub.held(late)).toEqual([]);
 		},
 	);
@@ -67,7 +69,7 @@ describe("the age of a compared code", { concurrent: false }, () => {
 			const other = await hub.pair();
 			const { envelope } = hub.sign(hub.owner, other);
 			const accepted = refusal(() =>
-				hub.authority.confirmation.accept(hub.owner.device.peer, envelope),
+				hub.approvals.accept(hub.owner.device.peer, "pair-confirm.v1", envelope),
 			);
 			shift[old] += LIMIT;
 			expect(await accepted).toBe("NOT_FOUND");

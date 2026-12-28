@@ -1,24 +1,28 @@
 import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import * as z from "zod";
 import "./fixture.css";
 
-let violations = 0;
-Object.defineProperty(window, "virtualListCspCountForTest", { get: () => violations });
-Object.defineProperty(window, "virtualListUnsafeExecutedForTest", {
-	get: () => Reflect.get(window, "DYTEST_virtual_unsafe") === true,
-});
-document.addEventListener("securitypolicyviolation", () => {
-	violations++;
-});
 z.config({ jitless: true });
 const [{ Conversation }, { ConversationList }] = await Promise.all([
 	import("@draftyak/protocol/entities/conversation"),
 	import("../src/inbox/ConversationList.tsx"),
 ]);
 
-type Mode = "ready" | "reverse" | "empty" | "loading" | "error" | "large" | "duplicate" | "hostile";
-interface Stats {
+export type Mode =
+	| "ready"
+	| "reverse"
+	| "empty"
+	| "loading"
+	| "error"
+	| "large"
+	| "duplicate"
+	| "hostile"
+	| "above-gone"
+	| "last-gone"
+	| "both-gone";
+export interface Stats {
 	readonly selections: number;
 	readonly lastId: string | null;
 	readonly retries: number;
@@ -27,8 +31,6 @@ declare global {
 	interface Window {
 		setVirtualListModeForTest?: (mode: Mode) => void;
 		virtualListStatsForTest?: () => Stats;
-		readonly virtualListCspCountForTest: number;
-		readonly virtualListUnsafeExecutedForTest: boolean;
 	}
 }
 const id = (value: number): string => String(value).padStart(26, "0");
@@ -65,11 +67,14 @@ function Fixture(): ReactElement {
 			return [first, first];
 		}
 		if (mode === "hostile") return [email(1, hostile)];
+		if (mode === "above-gone") return canonical.slice(100);
+		if (mode === "last-gone") return canonical.slice(0, -2);
+		if (mode === "both-gone") return canonical.slice(100, -2);
 		return canonical;
 	}, [mode]);
 	useEffect(() => {
 		const update = (value: Mode): void => {
-			setMode(value);
+			flushSync(() => setMode(value));
 		};
 		const stats = (): Stats => ({
 			selections: selections.current.length,

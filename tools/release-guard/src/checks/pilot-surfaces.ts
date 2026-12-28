@@ -34,8 +34,9 @@ export const pilotPlugins: Readonly<
 	"ai-chat-completions": { kind: "ai-provider", profiles: ["chat-completions-v1"] },
 };
 
-/** The hub's own registry migrations, the only other files it keeps under plugins/. */
+/** The hub's own migrations for plugins, the only other files it keeps under plugins/. */
 export const registryMigrations: readonly string[] = [
+	"hub/plugins/activation/migrations/0001_instances.sql",
 	"hub/plugins/registry/migrations/0001_registry.sql",
 	"hub/plugins/registry/migrations/0002_candidates.sql",
 ];

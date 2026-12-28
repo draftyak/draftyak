@@ -20,6 +20,12 @@ import {
 	MAX_GMAIL_RECEIPT_BLOB_BYTES,
 	type NativeGmailSendReceiptData,
 } from "./gmail-receipt.ts";
+import {
+	captureNativeSlackSendReceiptData,
+	MAX_SLACK_RECEIPT_BLOB_BYTES,
+	type NativeSlackSendReceiptData,
+} from "./slack-receipt.ts";
+import { requestedSlackChannel } from "./slack-send-data.ts";
 
 export const MAX_SEND_BODY_BYTES = 33_554_432;
 export type SendAttemptState =
@@ -80,6 +86,10 @@ export interface StoredAttempt {
 	readonly audit_seq: number;
 	readonly mac: string;
 }
+type ReceiptKind = StoredSendBinding["credentialKind"];
+type StoredReceipt =
+	| { readonly kind: "gmail-oauth"; readonly data: NativeGmailSendReceiptData }
+	| { readonly kind: "slack-token"; readonly data: NativeSlackSendReceiptData };
 export class SendTicketError extends Error {
 	readonly code = "SEND_TICKET_UNAVAILABLE";
 	constructor() {
@@ -101,6 +111,25 @@ const restoreApply = Reflect.apply;
 const receiptFill = Uint8Array.prototype.fill;
 const restoreResets = new WeakMap<object, (tx: SqlTransaction) => number>();
 const opened = new WeakMap<HubStore, Set<SendTicketStorage>>();
+const receiptKinds: readonly ReceiptKind[] = ["gmail-oauth", "slack-token"];
+// The digest names the receipt inside its attempt's MAC, so one kind never passes for the other.
+const receiptRows = Object.freeze({
+	"gmail-oauth": Object.freeze({
+		table: "native_gmail_send_receipts",
+		maximum: MAX_GMAIL_RECEIPT_BLOB_BYTES,
+		digest: "gmailReceiptSha256",
+	}),
+	"slack-token": Object.freeze({
+		table: "native_slack_send_receipts",
+		maximum: MAX_SLACK_RECEIPT_BLOB_BYTES,
+		digest: "slackReceiptSha256",
+	}),
+});
+function captureReceipt(kind: ReceiptKind, input: unknown): StoredReceipt {
+	return kind === "gmail-oauth"
+		? { kind, data: captureNativeGmailSendReceiptData(input) }
+		: { kind, data: captureNativeSlackSendReceiptData(input) };
+}
 const states: readonly string[] = [
 	"ISSUED",
 	"REDEEMED",
@@ -267,9 +296,10 @@ export class SendTicketStorage {
 		assertStoreTransaction(this.#store, tx);
 		restoreApply(verifyAudit, this.#audit, [tx]);
 	}
-	#receiptBytes(tx: SqlReader, id: string): Buffer | undefined {
+	#receiptBytes(tx: SqlReader, kind: ReceiptKind, id: string): Buffer | undefined {
+		const { table, maximum } = receiptRows[kind];
 		const saved = tx.get<{ receipt: Uint8Array }>(
-			`SELECT CASE WHEN typeof(receipt)='blob' AND length(receipt) BETWEEN 1 AND ${MAX_GMAIL_RECEIPT_BLOB_BYTES} THEN receipt ELSE NULL END AS receipt FROM main.native_gmail_send_receipts WHERE attempt_id=?`,
+			`SELECT CASE WHEN typeof(receipt)='blob' AND length(receipt) BETWEEN 1 AND ${maximum} THEN receipt ELSE NULL END AS receipt FROM main.${table} WHERE attempt_id=?`,
 			[id],
 		);
 		if (!saved) return;
@@ -280,18 +310,18 @@ export class SendTicketStorage {
 			restoreApply(receiptFill, saved.receipt, [0]);
 		}
 	}
-	#receiptData(bytes: Buffer): NativeGmailSendReceiptData {
-		const data = captureNativeGmailSendReceiptData(parseStrict(bytes));
-		const encoded = Buffer.from(canonicalize(data));
+	#receiptData(kind: ReceiptKind, bytes: Buffer): StoredReceipt {
+		const receipt = captureReceipt(kind, parseStrict(bytes));
+		const encoded = Buffer.from(canonicalize(receipt.data));
 		try {
 			if (encoded.byteLength !== bytes.byteLength || !timingSafeEqual(encoded, bytes))
 				throw unavailable();
-			return data;
+			return receipt;
 		} finally {
 			restoreApply(receiptFill, encoded, [0]);
 		}
 	}
-	#restoreValid(tx: SqlReader, row: StoredAttempt): NativeGmailSendReceiptData | undefined {
+	#restoreValid(tx: SqlReader, row: StoredAttempt): StoredReceipt | undefined {
 		if (
 			!Ulid.safeParse(row.id).success ||
 			!Ulid.safeParse(row.outbox_id).success ||
@@ -305,13 +335,22 @@ export class SendTicketStorage {
 			!Sha256Hex.safeParse(row.mac).success
 		)
 			throw unavailable();
-		const receipt = this.#receiptBytes(tx, row.id);
+		const receipts: { readonly kind: ReceiptKind; readonly bytes: Buffer }[] = [];
 		try {
+			for (const kind of receiptKinds) {
+				const bytes = this.#receiptBytes(tx, kind, row.id);
+				if (bytes) receipts.push({ kind, bytes });
+			}
+			if (receipts.length > 1) throw unavailable();
+			const receipt = receipts[0];
 			const { mac, ...rest } = row;
 			if (
 				!timingSafeEqual(
 					Buffer.from(mac, "hex"),
-					Buffer.from(this.#mac(rest, receipt ? sha256Hex(receipt) : undefined), "hex"),
+					Buffer.from(
+						this.#mac(rest, receipt && { kind: receipt.kind, sha256: sha256Hex(receipt.bytes) }),
+						"hex",
+					),
 				)
 			)
 				throw unavailable();
@@ -327,11 +366,11 @@ export class SendTicketStorage {
 				throw unavailable();
 			const payload = restoreApply(restoreOriginal.payload, this, [row]);
 			if (receipt) {
-				if (row.state !== "SENT" || payload.credentialKind !== "gmail-oauth") throw unavailable();
-				return this.#receiptData(receipt);
+				if (row.state !== "SENT" || payload.credentialKind !== receipt.kind) throw unavailable();
+				return this.#receiptData(receipt.kind, receipt.bytes);
 			}
 		} finally {
-			if (receipt) restoreApply(receiptFill, receipt, [0]);
+			for (const { bytes } of receipts) restoreApply(receiptFill, bytes, [0]);
 		}
 	}
 	#restoreReduce(
@@ -449,7 +488,10 @@ export class SendTicketStorage {
 		if (this.#destroyed || !Number.isFinite(now) || now < 0) throw unavailable();
 		return now;
 	}
-	#mac(row: Omit<StoredAttempt, "mac">, receiptSha256?: string): string {
+	#mac(
+		row: Omit<StoredAttempt, "mac">,
+		receipt?: { readonly kind: ReceiptKind; readonly sha256: string },
+	): string {
 		if (this.#destroyed) throw unavailable();
 		const { body, ...rest } = row;
 		const envelope = { ...rest, bodySha256: sha256Hex(body) };
@@ -457,9 +499,9 @@ export class SendTicketStorage {
 			.update("draftyak/send-ticket/v1\n")
 			.update(
 				canonicalize(
-					receiptSha256 === undefined
+					receipt === undefined
 						? envelope
-						: { ...envelope, gmailReceiptSha256: receiptSha256 },
+						: { ...envelope, [receiptRows[receipt.kind].digest]: receipt.sha256 },
 				),
 			)
 			.digest("hex");
@@ -505,31 +547,92 @@ export class SendTicketStorage {
 	}
 	/** Authenticated historical DATA only; this does not acquire a credential or dispatch right. */
 	gmailReceipt(tx: SqlReader, row: StoredAttempt): NativeGmailSendReceiptData | undefined {
-		return this.#restoreValid(tx, row);
+		const receipt = this.#restoreValid(tx, row);
+		return receipt?.kind === "gmail-oauth" ? receipt.data : undefined;
 	}
-	/** Record one native Gmail observation in the same authenticated current-attempt write. */
+	/** Authenticated historical DATA only, as for Gmail. */
+	slackReceipt(tx: SqlReader, row: StoredAttempt): NativeSlackSendReceiptData | undefined {
+		const receipt = this.#restoreValid(tx, row);
+		return receipt?.kind === "slack-token" ? receipt.data : undefined;
+	}
 	completeGmailSendInTransaction(
 		tx: SqlTransaction,
 		prior: StoredAttempt,
 		input: NativeGmailSendReceiptData,
 	): StoredAttempt {
+		return this.#completeSend(tx, prior, "gmail-oauth", input);
+	}
+	completeSlackSendInTransaction(
+		tx: SqlTransaction,
+		prior: StoredAttempt,
+		input: NativeSlackSendReceiptData,
+	): StoredAttempt {
+		return this.#completeSend(tx, prior, "slack-token", input);
+	}
+	/**
+	 * A proof can come long after an attempt ended UNKNOWN, so a clock that was set back since then
+	 * doesn't keep it out. The attempt keeps the later time.
+	 */
+	#changedAt(prior: StoredAttempt): number {
+		const now = restoreApply(restoreOriginal.now, this, []);
+		if (prior.state === "UNKNOWN") return Math.max(now, prior.updated_at);
+		if (now < prior.updated_at) throw unavailable();
+		return now;
+	}
+	/**
+	 * An answer belongs to its request, but a later look can find any message. One that isn't in the
+	 * approved channel, or that has proved another send already, doesn't prove this one.
+	 */
+	#assertOwnMessage(
+		tx: SqlReader,
+		prior: StoredAttempt,
+		accountId: string,
+		receipt: StoredReceipt,
+	): void {
+		if (
+			receipt.kind === "slack-token" &&
+			requestedSlackChannel(prior.body) !== receipt.data.channelId
+		)
+			throw unavailable();
+		const taken =
+			receipt.kind === "slack-token"
+				? tx.get("SELECT 1 FROM main.native_slack_send_receipts WHERE receipt=? LIMIT 1", [
+						Buffer.from(canonicalize(receipt.data)),
+					])
+				: tx.get(
+						"SELECT 1 FROM main.native_gmail_send_receipts r JOIN main.native_send_attempts a ON a.id=r.attempt_id WHERE json_extract(CAST(r.receipt AS TEXT),'$.message.providerId')=? AND json_extract(a.payload,'$.accountId')=? LIMIT 1",
+						[receipt.data.message.providerId, accountId],
+					);
+		if (taken) throw unavailable();
+	}
+	/**
+	 * Record one native provider observation in the same authenticated current-attempt write. A later
+	 * look at the provider's own records can prove an attempt that ended UNKNOWN, with the same receipt.
+	 */
+	#completeSend(
+		tx: SqlTransaction,
+		prior: StoredAttempt,
+		kind: ReceiptKind,
+		input: unknown,
+	): StoredAttempt {
 		this.#restoreTransaction(tx);
 		this.#restoreValid(tx, prior);
 		const payload = restoreApply(restoreOriginal.payload, this, [prior]);
-		if (prior.state !== "SENDING" || payload.credentialKind !== "gmail-oauth") throw unavailable();
-		const receipt = Buffer.from(canonicalize(captureNativeGmailSendReceiptData(input)));
+		if ((prior.state !== "SENDING" && prior.state !== "UNKNOWN") || payload.credentialKind !== kind)
+			throw unavailable();
+		const { table, maximum } = receiptRows[kind];
+		const captured = captureReceipt(kind, input);
+		if (prior.state === "UNKNOWN") this.#assertOwnMessage(tx, prior, payload.accountId, captured);
+		const receipt = Buffer.from(canonicalize(captured.data));
 		try {
-			const updatedAt = restoreApply(restoreOriginal.now, this, []);
-			if (updatedAt < prior.updated_at || receipt.byteLength > MAX_GMAIL_RECEIPT_BLOB_BYTES)
-				throw unavailable();
+			const updatedAt = this.#changedAt(prior);
+			if (receipt.byteLength > maximum) throw unavailable();
 			if (
-				tx.run("INSERT INTO main.native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
-					prior.id,
-					receipt,
-				]).changes !== 1
+				tx.run(`INSERT INTO main.${table}(attempt_id,receipt) VALUES(?,?)`, [prior.id, receipt])
+					.changes !== 1
 			)
 				throw unavailable();
-			const inserted = this.#receiptBytes(tx, prior.id);
+			const inserted = this.#receiptBytes(tx, kind, prior.id);
 			let receiptSha256: string;
 			try {
 				if (
@@ -566,7 +669,7 @@ export class SendTicketStorage {
 				updated_at: updatedAt,
 				audit_seq: seq,
 			};
-			const saved = { ...base, mac: this.#mac(base, receiptSha256) };
+			const saved = { ...base, mac: this.#mac(base, { kind, sha256: receiptSha256 }) };
 			if (
 				tx.run(
 					"UPDATE main.native_send_attempts SET state=?,updated_at=?,audit_seq=?,mac=? WHERE id=? AND outbox_id=? AND ticket_id=? AND payload=? AND body=? AND state=? AND updated_at=? AND audit_seq=? AND mac=?",
@@ -591,7 +694,7 @@ export class SendTicketStorage {
 			const actual = tx.get<StoredAttempt>(`${SELECT} WHERE id=?`, [prior.id]);
 			if (!actual) throw unavailable();
 			this.#restoreValid(tx, actual);
-			const actualReceipt = this.#receiptBytes(tx, prior.id);
+			const actualReceipt = this.#receiptBytes(tx, kind, prior.id);
 			try {
 				if (
 					actual.id !== saved.id ||
@@ -655,14 +758,15 @@ export class SendTicketStorage {
 	transition(tx: SqlTransaction, row: StoredAttempt, state: SendAttemptState): StoredAttempt {
 		assertStoreTransaction(this.#store, tx);
 		this.#valid(tx, row);
-		const updatedAt = this.now();
 		const allowed: Partial<Record<SendAttemptState, readonly SendAttemptState[]>> = {
 			ISSUED: ["REDEEMED", "NEEDS_REAPPROVAL", "EXPIRED"],
 			REDEEMED: ["SENDING", "NEEDS_REAPPROVAL"],
-			SENDING: ["SENT", "FAILED", "UNKNOWN"],
+			SENDING: ["SENT", "FAILED", "EXPIRED", "UNKNOWN"],
+			// The provider's own records don't show it, so the owner is asked again.
+			UNKNOWN: ["NEEDS_REAPPROVAL"],
 		};
-		if (updatedAt < row.updated_at || !allowed[row.state]?.includes(state)) throw unavailable();
-		return this.#save(tx, { ...row, state, updated_at: updatedAt }, false);
+		if (!allowed[row.state]?.includes(state)) throw unavailable();
+		return this.#save(tx, { ...row, state, updated_at: this.#changedAt(row) }, false);
 	}
 	#save(
 		tx: SqlTransaction,

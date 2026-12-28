@@ -1,4 +1,5 @@
 // @vitest-environment node
+import type { components } from "@draftyak/client";
 import {
 	DeviceStatus,
 	EventFrame,
@@ -11,7 +12,7 @@ import {
 	PublicKeySpki,
 } from "@draftyak/protocol/entities/device";
 import { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import type * as z from "zod";
 import {
 	AuditPage,
@@ -25,6 +26,8 @@ import {
 	PluginList,
 	SchedulingReply,
 } from "../../src/desktop/desktop-records.ts";
+import { publishAiModes } from "../../src/features/ai-mode-store.ts";
+import { addAiMode } from "../../src/features/ai-modes.ts";
 import {
 	auditEvent,
 	auditPage,
@@ -37,6 +40,9 @@ import {
 	scheduling,
 	status,
 } from "./desktop-fixtures.ts";
+
+type Published = components["schemas"];
+type Fixed<Value> = { readonly [Key in keyof Value]: Fixed<Value[Key]> };
 
 function agree(local: z.ZodType, contract: z.ZodType, values: readonly unknown[]): void {
 	for (const value of values) {
@@ -115,6 +121,8 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "pair-confirm", ids: [id(2)], preset: "desktop" },
 			{ kind: "plugin.install", ids: [id(40), id(41)] },
 			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
+			{ kind: "ai.credential-connect", ids: [id(11)] },
+			{ kind: "ai.credential-disconnect", ids: [id(11)] },
 		];
 		for (const review of reviews) {
 			expect(DesktopReviewRequest.safeParse(review).data).toEqual(review);
@@ -128,6 +136,9 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "plugin.install", ids: [id(40), id(40)] },
 			{ kind: "plugin.upgrade", ids: [id(40), id(41)], statement: "DYTEST-statement" },
 			{ kind: "plugin.install", ids: ["https://dytest.example.invalid", id(41)] },
+			{ kind: "ai.credential-connect", ids: [id(11), id(12)] },
+			{ kind: "ai.credential-connect", ids: [id(11)], preset: "desktop" },
+			{ kind: "ai.credential-disconnect", ids: ["DYTEST-instance"] },
 			{ kind: "security.key-rotate", ids: [] },
 			{ kind: "approval.send.v1", ids: [id(2)] },
 		])
@@ -135,15 +146,21 @@ describe("browser copies of the device API contracts", () => {
 	});
 });
 
+it("types both lists as the hub's API description does", () => {
+	expectTypeOf<Fixed<DevicePage>>().toEqualTypeOf<Fixed<Published["draftyak.native.DevicePage"]>>();
+	expectTypeOf<Fixed<AuditPage>>().toEqualTypeOf<Fixed<Published["draftyak.native.AuditPage"]>>();
+});
+
 describe("device pages", () => {
 	const accepts = (value: unknown): boolean => DevicePage.safeParse(value).success;
 
-	it("accepts confirmed, pending, older-epoch and revoked devices", () => {
+	it("accepts confirmed, pending, older-epoch, revoked and test-key devices", () => {
 		const page = devicePage([
 			device(1),
 			device(2, { capabilities: [], confirmedEpoch: null, keyClass: null }),
 			device(3, { capabilities: [], confirmedEpoch: 3 }),
 			device(4, { capabilities: [], revoked: true }),
+			device(5, { capabilities: [], keyClass: "dev" }),
 		]);
 		expect(DevicePage.parse(page)).toEqual(page);
 		expect(PublicKeySpki.safeParse(device(1).approvalKey).success).toBe(true);
@@ -153,6 +170,7 @@ describe("device pages", () => {
 		["capabilities without confirmation", { confirmedEpoch: null }],
 		["capabilities from an older epoch", { confirmedEpoch: 3 }],
 		["capabilities on a revoked device", { revoked: true }],
+		["capabilities with test keys", { keyClass: "dev" }],
 		["a confirmed device that may do nothing", { capabilities: [] }],
 		["a future confirmation", { confirmedEpoch: 5, capabilities: [] }],
 		["a name over 64 characters", { name: "n".repeat(65) }],
@@ -178,6 +196,15 @@ describe("device pages", () => {
 
 describe("plugin lists", () => {
 	const accepts = (value: unknown): boolean => PluginList.safeParse(value).success;
+	const added = plugin({
+		id: id(54),
+		pluginId: "dytest-ai",
+		kind: "ai-provider",
+		dataClasses: ["gmail.content"],
+		egress: { profile: "responses-plan-v1", hosts: [], access: [] },
+	});
+	const other = { ...added, id: id(55), pluginId: "dytest-other-ai" };
+	afterEach(() => publishAiModes({ added: [], module: "none" }));
 
 	it("accepts the five built-in plugins, each once", () => {
 		const provider = {
@@ -211,6 +238,58 @@ describe("plugin lists", () => {
 		expect(list.plugins.map(({ pluginId }) => pluginId)).toEqual(BUILT_IN_PLUGIN_IDS);
 		expect(accepts(pluginList(plugin(), plugin({ id: id(60) })))).toBe(false);
 		expect(accepts(pluginList(plugin(), plugin({ pluginId: "channel-slack" })))).toBe(false);
+	});
+
+	it("accepts a plugin that came with a billing mode while the mode is there", () => {
+		publishAiModes({ module: "loaded" });
+		const slot = { mode: "dytest-mode", component: () => null };
+		const entry = (id: string) => ({
+			provider: slot,
+			billing: { ...slot, label: "DYTEST" },
+			plugin: { id, label: "DYTEST plan", profiles: ["responses-plan-v1"] as const },
+		});
+		const release = addAiMode(entry("dytest-ai"));
+		expect(accepts(pluginList(added))).toBe(true);
+		const wrong = { ...added.egress, profile: "responses-api-v1" as const };
+		expect(accepts(pluginList({ ...added, egress: wrong }))).toBe(false);
+		release();
+		expect(accepts(pluginList(added))).toBe(false);
+		const forged = addAiMode(entry("ai-messages-api"));
+		expect(accepts(pluginList({ ...added, pluginId: "ai-messages-api" }))).toBe(false);
+		forged();
+	});
+
+	it.each(["none", "loading", "failed"] as const)(
+		"leaves an unknown provider out while the app's optional module is %s",
+		(module) => {
+			publishAiModes({ module });
+			expect(PluginList.parse(pluginList(added, plugin(), other))).toEqual(pluginList(plugin()));
+			expect(PluginList.parse(pluginList(added))).toEqual(pluginList());
+			publishAiModes({ module: "loaded" });
+			expect(accepts(pluginList(added, plugin()))).toBe(false);
+			expect(accepts(pluginList(plugin()))).toBe(true);
+		},
+	);
+
+	it.each([
+		["the kind and profile of a channel", { kind: "channel", egress: plugin().egress }],
+		["the profile of a channel", { egress: plugin().egress }],
+		["another trust level", { trust: "community" }],
+		["an id no plugin can have", { pluginId: "<b>dytest</b>" }],
+		["no plugin id", { pluginId: "" }],
+		["a missing hash", { digests: { ...added.digests, manifest: null } }],
+		["a new version without its candidate", { state: "available" }],
+		["a changed version under one id", { candidate: { versionId: id(41), version: "1.2.4" } }],
+		["a secret", { token: "DYTEST-token" }],
+		["the plugin id of the app's own channel", { pluginId: "channel-slack" }],
+		["the plugin id of the app's own provider", { pluginId: "ai-messages-api" }],
+		["the row id of a known plugin", { id: plugin().id }],
+		["the row id of another unknown one", { id: other.id }],
+		["the plugin id of another unknown one", { pluginId: other.pluginId }],
+	])("refuses the list if an unknown provider's row has %s", (_name, changes) => {
+		publishAiModes({ module: "failed" });
+		expect(accepts(pluginList(plugin(), added, other))).toBe(true);
+		expect(accepts({ plugins: [plugin(), { ...added, ...changes }, other] })).toBe(false);
 	});
 
 	it.each([

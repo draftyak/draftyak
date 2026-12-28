@@ -48,6 +48,12 @@ export interface InstanceLifecycleRegistry<Instance = unknown> {
 	) => Promise<InstanceDestinationData>;
 }
 
+/** The registering half of one registry, for code that may add callbacks but never run them. */
+export interface InstanceLifecycleRegistrar<Instance = unknown> {
+	registerBeforeRemove(kind: string, handler: BeforeRemoveHandler<Instance>): void;
+	registerInstanceHosts(kind: string, hostsFor: InstanceHostsProvider<Instance>): void;
+}
+
 interface Registration<Instance, Value> {
 	readonly kind: string;
 	readonly callback: (instance: Instance) => Awaitable<Value>;

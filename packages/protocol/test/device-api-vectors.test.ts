@@ -1,12 +1,17 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { withPartData } from "../scripts/vectors/device-api/backup.ts";
 import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
 import {
 	checkApiError,
 	checkApiErrorBytes,
+	checkBackupFile,
+	checkBackupPart,
 	checkChallenge,
 	checkEventStream,
+	checkExportPart,
+	checkExportStatus,
 	checkFrameLength,
 	checkRouteLength,
 	checkRouteRequest,
@@ -16,6 +21,7 @@ import {
 	checkStatementLength,
 	DEVICE_API_CAPABILITIES,
 	DEVICE_API_ERRORS,
+	DEVICE_API_ROUTE_ERRORS,
 	DEVICE_API_ROUTES,
 	DEVICE_API_SCHEMAS,
 	requiredCapability,
@@ -28,7 +34,8 @@ const read = (name: string): Record<string, unknown> =>
 	JSON.parse(readFileSync(path.join(directory, name), "utf8"));
 const vectors = readdirSync(directory)
 	.filter((name) => name.endsWith(".json"))
-	.flatMap((name) => (read(name).cases ?? []) as ApiCase[]);
+	.flatMap((name) => (read(name).cases ?? []) as ApiCase[])
+	.map(withPartData);
 function evaluate(vector: ApiCase): boolean {
 	const route = vector.route as string;
 	const value = vector.present === false ? undefined : vector.value;
@@ -65,6 +72,17 @@ function evaluate(vector: ApiCase): boolean {
 				vector.request,
 				vector.context as { hub: string; device: string },
 			);
+		case "backup-file":
+			return checkBackupFile(vector.file, vector.context as { operation: string; device: string });
+		case "backup-part":
+			return checkBackupPart(vector.part, vector.request, vector.file);
+		case "export-status":
+			return checkExportStatus(
+				vector.status,
+				vector.context as { operation: string; device: string },
+			);
+		case "export-part":
+			return checkExportPart(vector.part, vector.request, vector.status);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":
@@ -107,6 +125,7 @@ describe("shared device API vectors", () => {
 		const vector = read("catalogue.json");
 		expect(DEVICE_API_ROUTES).toEqual(vector.routes);
 		expect(DEVICE_API_ERRORS).toEqual(vector.errors);
+		expect(DEVICE_API_ROUTE_ERRORS).toEqual(vector.routeErrors);
 		expect(DEVICE_API_CAPABILITIES).toEqual(vector.capabilities);
 		for (const [kind, capability] of Object.entries(vector.capabilities as Record<string, string>))
 			expect(requiredCapability(kind), kind).toBe(capability);

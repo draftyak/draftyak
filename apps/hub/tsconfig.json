@@ -1,6 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
     "paths": {
       "better-sqlite3-multiple-ciphers": [
         "./node_modules/better-sqlite3-multiple-ciphers/index.d.ts"

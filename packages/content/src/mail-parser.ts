@@ -13,6 +13,7 @@ import {
 	MAX_TEXT_BYTES,
 } from "./limits.ts";
 import type { MailEvidence, ParsedMail, ParsedMailbox } from "./mail.ts";
+import { readGmailDelivery } from "./mail-facts.ts";
 
 const MAX_HEADERS = 200;
 const MAX_HEADER_BYTES = 64 * 1024;
@@ -206,12 +207,15 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 				metadata[key] = value;
 			}
 		}
+		const to = mailboxes(parsed.to ?? []);
 		return {
 			rawSha256,
 			direction,
-			auth: verifyMailAuth(headers, evidence.provider, singleFrom),
+			...(evidence.provider === "gmail"
+				? readGmailDelivery(headers, singleFrom, to, evidence.ownerAddresses)
+				: { auth: verifyMailAuth(headers, evidence.provider, singleFrom) }),
 			from,
-			to: mailboxes(parsed.to ?? []),
+			to,
 			cc: mailboxes(parsed.cc ?? []),
 			bcc: mailboxes(parsed.bcc ?? []),
 			replyTo: mailboxes(parsed.replyTo ?? []),

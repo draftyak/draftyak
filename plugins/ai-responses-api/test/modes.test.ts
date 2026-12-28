@@ -66,7 +66,7 @@ describe("API-key mode boundaries", () => {
 	it.each(["unknown", "toString", "__proto__", "", null, 1])(
 		"refuses an unknown mode without selecting API-key or starting I/O: %s",
 		(value) => {
-			expect(() => createPlugin(value as string)).toThrowError(
+			expect(() => createPlugin({ config: { mode: value } })).toThrowError(
 				expect.objectContaining({ result: { code: "UNSUPPORTED" } }),
 			);
 			expect(Object.keys(MODES)).toEqual(["api-key"]);

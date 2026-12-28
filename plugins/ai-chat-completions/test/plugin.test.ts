@@ -108,7 +108,7 @@ function mounted(format: CompatibleFormat = "json_schema", transport?: HostFetch
 }
 
 describe("compatible provider SDK tools", () => {
-	it("declares Gmail and Slack metadata and content in both manifest copies", () => {
+	it("declares Gmail and Slack metadata and content in its one manifest", () => {
 		expect(validateManifest(manifestFile).ok).toBe(true);
 		expect(manifestFile.id).toBe("ai-chat-completions");
 		expect(manifestFile.auth).toEqual({ kind: "none", scopes: [], requiredGrantedScopes: [] });
@@ -121,7 +121,7 @@ describe("compatible provider SDK tools", () => {
 			"slack.content",
 			"slack.metadata",
 		]);
-		expect(manifest).toEqual(manifestFile);
+		expect(manifest).toBe(manifestFile);
 	});
 
 	it("mounts exactly the provider contract and describes without network activity", async () => {
