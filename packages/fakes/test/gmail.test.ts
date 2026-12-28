@@ -1261,6 +1261,15 @@ describe("reusable Gmail fake", () => {
 			call(fake, "/messages/send", post({ threadId: "t1", raw: reply.toString("base64url") })),
 		);
 		expect(sent.threadId).toBe("t1");
+		const answer = reply.toString().replace("Subject: ", "Subject: Re: ");
+		const answered = await json<{ threadId: string }>(
+			call(
+				fake,
+				"/messages/send",
+				post({ threadId: "t1", raw: Buffer.from(answer).toString("base64url") }),
+			),
+		);
+		expect(answered.threadId).toBe("t1");
 		expect(
 			(
 				await call(

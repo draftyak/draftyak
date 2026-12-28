@@ -125,6 +125,10 @@ function sendStep(step: GmailSendStep): GmailSendStep {
 	};
 }
 
+/** What a conversation is about: Gmail takes an answer's "Re: lunch" for the same as "lunch". */
+const topic = (subject: string | undefined): string | undefined =>
+	subject?.replace(/^(?:re ?: ?)+/i, "");
+
 /** Synthetic HTTP fixture only. Grant callbacks are test data, never native account authority. */
 export function createGmailFake(options: GmailOptions): GmailFake {
 	check(options && typeof options.accessGrant === "function");
@@ -375,7 +379,7 @@ export function createGmailFake(options: GmailOptions): GmailFake {
 								subject = h.find((v) => v.name.toLowerCase() === "subject")?.value;
 							return (
 								parentId &&
-								find("subject") === subject &&
+								topic(find("subject")) === topic(subject) &&
 								find("in-reply-to") === parentId &&
 								find("references")?.split(/\s+/).includes(parentId)
 							);
