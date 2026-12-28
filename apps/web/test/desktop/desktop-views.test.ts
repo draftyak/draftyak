@@ -2,7 +2,11 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { createElement, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApplicationExtension } from "../../src/app/mount-application.tsx";
-import { createDesktopPlatform, type DesktopPlatform } from "../../src/desktop/desktop-platform.ts";
+import {
+	createDesktopPlatform,
+	type DesktopPlatform,
+	DesktopPlatformError,
+} from "../../src/desktop/desktop-platform.ts";
 import { createDesktopViews } from "../../src/desktop/desktop-views.tsx";
 import type { OwnerSettingsState } from "../../src/settings/settings-state.ts";
 import { page, send } from "../desktop-scheduling/sends-fixture.ts";
@@ -36,6 +40,7 @@ let lists: string[];
 let list: (request: Request) => Promise<Response>;
 let ownerSettings: OwnerSettingsState;
 let notify: () => void;
+const reread = vi.fn<(signal: AbortSignal) => Promise<void>>();
 
 const json = (value: unknown, code = 200): Response =>
 	new Response(JSON.stringify(value), {
@@ -84,6 +89,7 @@ beforeEach(() => {
 	};
 	ownerSettings = ready;
 	notify = () => {};
+	reread.mockReset().mockResolvedValue();
 	views = createDesktopViews(platform, {
 		ownerSettings: {
 			getSnapshot: () => ownerSettings,
@@ -91,6 +97,7 @@ beforeEach(() => {
 				notify = listener;
 				return () => {};
 			},
+			refetch: reread,
 		},
 	});
 });
@@ -119,9 +126,13 @@ describe("the scheduled messages", () => {
 		expect(screen.queryByText(/you can only cancel one here/)).toBeNull();
 	});
 
-	it("names a list that the hub doesn't offer and shows it once it does", async () => {
+	it.each([
+		["the hub", async () => json({ code: "NOT_FOUND" }, 404)],
+		["the app", () => Promise.reject(new DesktopPlatformError("NOT_FOUND"))],
+		["this page", () => Promise.reject(new DesktopPlatformError("INVALID_REQUEST"))],
+	])("names a list that %s doesn't offer and shows it once it does", async (_name, refused) => {
 		const offered = list;
-		list = async () => json({ code: "NOT_FOUND" }, 404);
+		list = refused;
 		await show("scheduled");
 		expect(screen.getByRole("alert").textContent).toBe(NOT_OFFERED);
 		expect(document.body.textContent).not.toContain("No scheduled messages");
@@ -186,6 +197,28 @@ describe("this hub", () => {
 		hide();
 		expect(await refetch()).toBe("done");
 		expect(bridge.calls.length).toBe(before + 2);
+	});
+
+	it.each([
+		["a saved time zone", () => reply({ ...settings, zone: "Europe/Paris" })],
+		["a save without an answer", () => Promise.reject(new Error("DYTEST private"))],
+	])("has the settings read again after %s, which they may still have", async (_name, save) => {
+		bridge.answer = ({ operation }) => {
+			if (operation === "putOwnerSettings") return save();
+			return reply(operation === "getOwnerSettings" ? settings : status);
+		};
+		reread.mockRejectedValue(new Error("DYTEST private"));
+		await show("hub");
+		fireEvent.click(screen.getByRole("button", { name: "Time zone" }));
+		await settle();
+		fireEvent.change(screen.getByRole("combobox", { name: "Owner time zone" }), {
+			target: { value: "Europe/Paris" },
+		});
+		expect(reread).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByRole("button", { name: "Save time zone" }));
+		await settle();
+		expect(bridge.calls.map(({ call }) => call.operation)).toContain("putOwnerSettings");
+		expect(reread).toHaveBeenCalledOnce();
 	});
 
 	it.each([

@@ -62,7 +62,8 @@ export type DesktopReview =
 
 /**
  * What the native app gives this page. Each promise covers the whole call: it settles only after
- * the native work and its cleanup end, also once its signal has aborted.
+ * the native work and its cleanup end, also once its signal has aborted. A call that brings no
+ * answer rejects with an error whose `code` is the native app's fixed one.
  */
 export interface DesktopBridge {
 	request(call: DesktopCall, signal: AbortSignal): Promise<DesktopReply>;

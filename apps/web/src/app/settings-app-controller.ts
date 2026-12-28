@@ -14,7 +14,7 @@ export type SettingsAppSnapshot =
 
 export interface SettingsAppController {
 	/** The settings themselves. The snapshot below has them only while their view is open. */
-	readonly ownerSettings: Pick<OwnerSettingsController, "getSnapshot" | "subscribe">;
+	readonly ownerSettings: Pick<OwnerSettingsController, "getSnapshot" | "subscribe" | "refetch">;
 	getSnapshot(): SettingsAppSnapshot;
 	subscribe(notify: () => void): () => void;
 	navigate(view: SettingsAppView): void;
@@ -195,6 +195,7 @@ export function createSettingsAppController(
 		ownerSettings: Object.freeze({
 			getSnapshot: settings.getSnapshot,
 			subscribe: settings.subscribe,
+			refetch,
 		}),
 		getSnapshot: () => snapshot,
 		subscribe,

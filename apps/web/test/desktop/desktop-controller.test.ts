@@ -367,6 +367,7 @@ describe("opening a review from a row", () => {
 			rowId: pending.id,
 			request,
 			status: "checking",
+			code: null,
 		});
 		await vi.waitFor(() => expect(input.controller.getSnapshot().review?.status).toBe("opened"));
 		expect(input.asked()).toEqual(["status"]);

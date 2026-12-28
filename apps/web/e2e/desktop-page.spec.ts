@@ -69,7 +69,7 @@ test("leads from the first choice to the inbox by keyboard", async ({ page }) =>
 	await accessible(page);
 	await next(page, { hub: "opening" }, "Your hub is checking its database");
 	await expect(page.getByRole("alert")).toHaveCount(0);
-	await next(page, { hub: "ready" }, "Set your PIN");
+	await next(page, { hub: "ready", device: "unconfirmed" }, "Set your PIN");
 	await pressTab(page);
 	const pin = page.getByRole("button", { name: "Open the PIN window" });
 	await expect(pin).toBeFocused();
@@ -93,14 +93,16 @@ test("shows every other state in words, on one screen each", async ({ page }) =>
 		[{ hub: "waiting", code: "START_FAILED" }, "Your hub starts again shortly"],
 		[{ hub: "failed", code: "DATA_DIR_LOCKED" }, "Your hub didn't start"],
 		[{ device: "locked", code: "HUB_MASTER_KEY_MISSING" }, "Your hub didn't start"],
-		[{ hub: "ready", code: null, device: "unconfirmed" }, "Set your PIN"],
+		[{ hub: "ready", code: null, device: "none" }, "This computer isn't connected to its hub"],
+		[{ device: "unconfirmed" }, "Set your PIN"],
 		[{ device: "locked", code: "STORE_UNAVAILABLE" }, "This computer's password store is locked"],
 		[{ code: "STORE_CORRUPT" }, "This computer's keys can't be used"],
 		[{ code: "HUB_FORGET_UNFINISHED" }, "Forgetting your hub isn't finished"],
-		[{ device: "changed", code: null }, "This computer doesn't belong to that hub any more"],
-		[{ mode: "connect", hub: "off", device: "none" }, "Connect to your hub"],
+		[{ device: "changed", code: null }, "This computer doesn't belong to its hub any more"],
+		[{ mode: "connect", hub: "off" }, "This computer doesn't belong to that hub any more"],
+		[{ device: "none" }, "Connect to your hub"],
 		[{ device: "unconfirmed" }, "Your hub has to confirm this computer"],
-		[{ hub: "starting", device: "confirmed" }, "Connecting to your hub"],
+		[{ hub: "starting", device: "confirmed" }, "Reading this computer's keys"],
 		[{ hub: "waiting" }, "Reconnecting to your hub"],
 		[{ hub: "failed", code: "HUB_UNREACHABLE" }, "Your hub can't be reached"],
 		[
@@ -155,6 +157,25 @@ test("leads from a damaged choice to the window that clears it", async ({ page }
 	await accessible(page);
 	await page.getByRole("button", { name: "Try again" }).click();
 	await expect(title(page)).toHaveText("Starting your hub");
+});
+
+test("says above the application why the hub doesn't answer", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await open(page, READY);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	const notice = page.locator(".page-notice");
+	await expect(notice).toHaveText("");
+	await page.evaluate(() => window.desktopForTest.setConnected(false));
+	await view(page, "This hub").press("Enter");
+	await expect(notice).toHaveText(
+		"Your hub didn't answer. If it runs on another computer, check that it is on and in the same network. Then try again. Code: HUB_UNREACHABLE",
+	);
+	expect(await fitsWidth(page)).toBe(true);
+	await accessible(page);
+	await page.evaluate(() => window.desktopForTest.setConnected(true));
+	await page.getByRole("button", { name: "Try again" }).press("Enter");
+	await expect(page.getByRole("heading", { name: "dytest-desktop-1" })).toBeVisible();
+	await expect(notice).toHaveText("");
 });
 
 test("reaches every view and every screen of the hub by keyboard", async ({ page }) => {

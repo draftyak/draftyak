@@ -1,5 +1,6 @@
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
 import { type ReactElement, type ReactNode, useId } from "react";
+import { knownCallFailure } from "./call-failures.ts";
 import type { DesktopReview } from "./desktop-bridge.ts";
 import type { DesktopReviewState, DesktopSnapshot } from "./desktop-controller.ts";
 import { mayReview, reviewOf, sameReview } from "./desktop-view.ts";
@@ -57,10 +58,20 @@ export function Capabilities({
 const REVIEW_STATES: Readonly<Record<DesktopReviewState["status"], string>> = {
 	checking: "Checking with the hub.",
 	opened: "The review opened in its own window. Nothing changes until you approve it there.",
+	BUSY: "The review window is still busy with something else. Finish that there, then try again.",
+	UNCONFIRMED:
+		"The hub has not confirmed this device, so it opens no review here. Confirm this device first.",
 	STALE: "This changed after it was shown, so its review was not opened. Check it again.",
 	FORBIDDEN: "The hub does not let this device open the review.",
-	UNAVAILABLE: "The review window could not be opened. Try again.",
+	INVALID: "The hub's answer failed its checks, so no review was opened. Try again.",
+	UNAVAILABLE: "The review window could not be opened.",
 };
+
+function reviewText({ status, code }: DesktopReviewState): string {
+	const text = REVIEW_STATES[status];
+	return status === "UNAVAILABLE" ? `${text} ${knownCallFailure(code) ?? "Try again."}` : text;
+}
+
 const REVIEW_NEEDS: Readonly<Record<DesktopReview["kind"], string>> = {
 	"pair-confirm": "Confirm it on a device that holds every right.",
 	"plugin.install": "Review it on a device that may change hub settings.",
@@ -84,11 +95,11 @@ export function ReviewAction({
 	const allowed = offered !== null && mayReview(access, offered);
 	const result = review?.rowId === rowId ? review : null;
 	// An open window says nothing about the row once that row offers something else.
-	const text =
+	const said =
 		result === null || (result.status === "opened" && !sameReview(result.request, offered))
-			? ""
-			: REVIEW_STATES[result.status];
-	if (offered === null && text === "") return null;
+			? null
+			: result;
+	if (offered === null && said === null) return null;
 	return (
 		<div className="desktop-screens__review">
 			{allowed && (
@@ -103,7 +114,13 @@ export function ReviewAction({
 			)}
 			{offered !== null && !allowed && <p>{REVIEW_NEEDS[offered.kind]}</p>}
 			<p id={statusId} role="status">
-				{text}
+				{said !== null && reviewText(said)}
+				{said !== null && said.code !== null && (
+					<>
+						{" "}
+						Code: <code>{said.code}</code>
+					</>
+				)}
 			</p>
 		</div>
 	);

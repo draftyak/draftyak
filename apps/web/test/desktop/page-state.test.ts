@@ -35,7 +35,7 @@ const SCREENS: Readonly<Record<ShellMode, Readonly<Record<ShellHub, readonly Pag
 		off: ["off", "off", "off", "locked", "changed"],
 		starting: ["starting", "starting", "starting", "locked", "changed"],
 		opening: ["opening", "opening", "opening", "locked", "changed"],
-		ready: ["setup", "setup", "application", "locked", "changed"],
+		ready: ["apart", "setup", "application", "locked", "changed"],
 		waiting: ["waiting", "waiting", "waiting", "locked", "changed"],
 		failed: ["failed", "failed", "failed", "locked", "changed"],
 	},
@@ -103,7 +103,7 @@ describe("what the page shows", () => {
 		const settled = new Set(
 			states.filter(({ state }) => isSettled(read(state))).map(({ screen }) => screen),
 		);
-		expect([...settled].sort()).toEqual(["application", "failed"]);
+		expect([...settled].sort()).toEqual(["apart", "application", "failed"]);
 		expect(isSettled(read(shell(null)))).toBe(true);
 		const ready = read(shell("hub", "ready", "confirmed"));
 		expect(isSettled(nextPage(ready, { type: "unanswered", call: 2 }))).toBe(false);
@@ -139,8 +139,9 @@ describe("what the page shows", () => {
 		[shell("connect", "off", "locked", "STORE_UNAVAILABLE"), /is locked/, ["retry", "forget"]],
 		[shell("connect", "off", "locked", "STORE_CORRUPT"), /keys can't be used/, ["forget"]],
 		[shell("hub", "ready", "locked", "HUB_FORGET_UNFINISHED"), /isn't finished/, ["forget"]],
-		[shell("hub", "ready", "changed"), /doesn't belong/, ["forget"]],
-		[shell("hub", "ready", "none"), /Set your PIN/, ["openSetup"]],
+		[shell("hub", "ready", "changed"), /doesn't belong to its hub/, ["forget"]],
+		[shell("connect", "off", "changed"), /doesn't belong to that hub/, ["forget"]],
+		[shell("hub", "ready", "none"), /isn't connected to its hub/, ["forget"]],
 		[shell("hub", "ready", "unconfirmed"), /Set your PIN/, ["openSetup"]],
 		[shell("connect", "off", "none"), /Connect to your hub/, ["openPairing"]],
 		[shell("connect", "off", "unconfirmed"), /has to confirm/, ["openPairing"]],
@@ -200,9 +201,9 @@ describe("answers and commands", () => {
 
 	it("says that a window is open only on the screen that opened it", () => {
 		const opened = play(
-			{ type: "answered", call: 1, shell: shell("hub", "ready") },
+			{ type: "answered", call: 1, shell: shell("hub", "ready", "unconfirmed") },
 			{ type: "started", call: 2, command: "openSetup" },
-			{ type: "answered", call: 2, shell: shell("hub", "ready") },
+			{ type: "answered", call: 2, shell: shell("hub", "ready", "unconfirmed") },
 		);
 		expect(opened.outcome).toEqual({ command: "openSetup", refusal: null });
 		expect(read(shell("hub", "ready", "unconfirmed"), 3, opened).outcome).toEqual(opened.outcome);

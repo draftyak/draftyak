@@ -66,6 +66,9 @@ const views = (): readonly (string | null)[] =>
 		.getAllByRole("button")
 		.map((each) => each.textContent);
 const inApplication = (): boolean => screen.queryByRole("main", { name: "Workspace" }) !== null;
+const notice = (): string | null | undefined => root.querySelector(".page-notice")?.textContent;
+const failWith = (code: string) => () =>
+	Promise.reject(Object.assign(new Error("DYTEST private"), { code }));
 
 beforeEach(() => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -110,18 +113,22 @@ describe("before the application", () => {
 		[{ hub: "waiting" }, "Your hub starts again shortly"],
 		[{ hub: "failed", code: "DATA_DIR_LOCKED" }, "Your hub didn't start"],
 		[{ hub: "failed", device: "locked", code: "HUB_MASTER_KEY_MISSING" }, "Your hub didn't start"],
-		[{ hub: "ready" }, "Set your PIN"],
+		[{ hub: "ready" }, "This computer isn't connected to its hub"],
 		[{ hub: "ready", device: "unconfirmed" }, "Set your PIN"],
 		[{ hub: "ready", device: "locked" }, "This computer's password store is locked"],
 		[{ device: "locked", code: "STORE_MISSING" }, "This computer's keys can't be used"],
 		[{ device: "locked", code: "HUB_FORGET_UNFINISHED" }, "Forgetting your hub isn't finished"],
-		[{ hub: "ready", device: "changed" }, "This computer doesn't belong to that hub any more"],
+		[{ hub: "ready", device: "changed" }, "This computer doesn't belong to its hub any more"],
+		[
+			{ mode: "connect", hub: "off", device: "changed" },
+			"This computer doesn't belong to that hub any more",
+		],
 		[{ mode: "connect", hub: "off" }, "Connect to your hub"],
 		[
 			{ mode: "connect", hub: "off", device: "unconfirmed" },
 			"Your hub has to confirm this computer",
 		],
-		[{ mode: "connect", hub: "starting", device: "confirmed" }, "Connecting to your hub"],
+		[{ mode: "connect", hub: "starting", device: "confirmed" }, "Reading this computer's keys"],
 		[{ mode: "connect", hub: "waiting", device: "confirmed" }, "Reconnecting to your hub"],
 		[{ mode: "connect", hub: "failed", device: "confirmed" }, "Your hub can't be reached"],
 	] satisfies readonly (readonly [Partial<ShellState>, string])[])(
@@ -161,7 +168,13 @@ describe("before the application", () => {
 	});
 
 	it.each([
-		[{ hub: "ready" }, "Open the PIN window", "openSetup", "The PIN window is open. Go on there."],
+		[
+			{ hub: "ready", device: "unconfirmed" },
+			"Open the PIN window",
+			"openSetup",
+			"The PIN window is open. Go on there.",
+		],
+		[{ hub: "ready" }, "See what helps", "forget", "The window that helps is open. Go on there."],
 		[
 			{ mode: "connect", hub: "off" },
 			"Open the connection window",
@@ -169,7 +182,7 @@ describe("before the application", () => {
 			"The connection window is open. Go on there.",
 		],
 		[
-			{ hub: "ready", device: "changed" },
+			{ mode: "connect", hub: "off", device: "changed" },
 			"Forget the old hub",
 			"forget",
 			"The window that asks you first is open. Go on there.",
@@ -245,7 +258,7 @@ describe("before the application", () => {
 	});
 
 	it("says why a command was refused and lets the owner try it again", async () => {
-		await open(shellState({ hub: "ready" }));
+		await open(shellState({ hub: "ready", device: "unconfirmed" }));
 		shell.refuse("openSetup", "PANEL_BUSY");
 		await press("Open the PIN window");
 		expect(screen.getByRole("alert").textContent).toBe(
@@ -327,7 +340,7 @@ describe("the application", () => {
 	});
 
 	it("gets the focus when it takes the place of another screen", async () => {
-		await open(shellState({ hub: "ready" }));
+		await open(shellState({ hub: "ready", device: "unconfirmed" }));
 		await change({ device: "confirmed" });
 		expect(inApplication()).toBe(true);
 		expect(document.activeElement).toBe(screen.getByRole("main", { name: "Workspace" }));
@@ -431,11 +444,33 @@ describe("the application", () => {
 		expect(title()).toBe("Your hub didn't start");
 	});
 
+	it("says above itself why no question reaches the hub, until one does", async () => {
+		await open(READY);
+		expect(notice()).toBe("");
+		const { answer } = bridge;
+		bridge.answer = failWith("HUB_UNREACHABLE");
+		await press("This hub");
+		expect(notice()).toMatch(/^Your hub didn't answer.*Code: HUB_UNREACHABLE$/);
+		expect(inApplication()).toBe(true);
+		bridge.answer = answer;
+		await press("Try again");
+		expect(notice()).toBe("");
+		bridge.answer = failWith("HUB_NOT_OPEN");
+		await press("Refresh");
+		expect(notice()).toMatch(/isn't connected to your hub.*Code: HUB_NOT_OPEN$/);
+		await change({ hub: "waiting" });
+		expect(notice()).toBeUndefined();
+		bridge.answer = answer;
+		await change({ hub: "ready" });
+		expect(notice()).toBe("");
+	});
+
 	it("shows its own notice when no request reaches the hub although it runs", async () => {
 		answers = {};
 		await open(READY);
 		expect(screen.getByRole("heading", { name: "No connection to your hub" })).toBeTruthy();
-		expect(document.body.textContent).not.toContain("DYTEST");
+		expect(notice()).toMatch(/^DraftYak couldn't ask your hub[.] Try again[.]/);
+		expect(document.body.textContent).not.toMatch(/DYTEST|Code:/);
 	});
 });
 

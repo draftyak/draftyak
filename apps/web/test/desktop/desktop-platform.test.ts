@@ -487,8 +487,11 @@ describe("opening a review in the trusted window", () => {
 		const bridge = fakeBridge();
 		const platform = createDesktopPlatform(bridge);
 		const confirm: DesktopReview = { kind: "pair-confirm", ids: [id(2)], preset: "desktop" };
-		await expect(platform.openReview(review, signal())).resolves.toBe("opened");
-		await expect(platform.openReview(confirm, signal())).resolves.toBe("opened");
+		for (const each of [review, confirm])
+			await expect(platform.openReview(each, signal())).resolves.toEqual({
+				status: "opened",
+				code: null,
+			});
 		expect(bridge.reviews).toEqual([review, confirm]);
 		expect(bridge.calls).toEqual([]);
 		await platform.close();
@@ -514,16 +517,48 @@ describe("opening a review in the trusted window", () => {
 	it.each([
 		["FORBIDDEN", "FORBIDDEN"],
 		["POLICY_DENIED", "FORBIDDEN"],
+		["DEVICE_CAPABILITY_MISSING", "FORBIDDEN"],
+		["DEVICE_NOT_CONFIRMED", "UNCONFIRMED"],
+		["REVIEW_NOT_PERMITTED", "FORBIDDEN"],
 		["STALE", "STALE"],
 		["NOT_FOUND", "STALE"],
-		["WINDOW_UNAVAILABLE", "UNAVAILABLE"],
-		["constructor", "UNAVAILABLE"],
-		["DYTEST-private", "UNAVAILABLE"],
-	])("turns a native %s into %s", async (native, expected) => {
+		["REVIEW_NOT_FOUND", "STALE"],
+		["OPERATION_BUSY", "BUSY"],
+		["OPERATION_DIGEST_MISMATCH", "INVALID"],
+		["OPERATION_MISMATCH", "INVALID"],
+		["OPERATION_REVIEW_INVALID", "INVALID"],
+		["PANEL_BUSY", "BUSY"],
+		["APPROVAL_WINDOW_UNAVAILABLE", "UNAVAILABLE"],
+		["HUB_NOT_READY", "UNAVAILABLE"],
+	])("turns a native %s into %s and keeps the code", async (code, status) => {
 		const bridge = fakeBridge();
-		bridge.review = () => native;
+		bridge.review = () => code;
 		const platform = createDesktopPlatform(bridge);
-		await expect(platform.openReview(review, signal())).resolves.toBe(expected);
+		await expect(platform.openReview(review, signal())).resolves.toEqual({ status, code });
+		await platform.close();
+	});
+
+	it("counts a review as open when a later one of this page took its place", async () => {
+		const bridge = fakeBridge();
+		bridge.review = () => "REVIEW_REPLACED";
+		const platform = createDesktopPlatform(bridge);
+		await expect(platform.openReview(review, signal())).resolves.toEqual({
+			status: "opened",
+			code: null,
+		});
+		await platform.close();
+	});
+
+	it("keeps nothing of an answer that is no fixed code", async () => {
+		const bridge = fakeBridge();
+		const platform = createDesktopPlatform(bridge);
+		for (const answer of ["constructor", "DYTEST-private", ""]) {
+			bridge.review = () => answer;
+			await expect(platform.openReview(review, signal())).resolves.toEqual({
+				status: "UNAVAILABLE",
+				code: null,
+			});
+		}
 		await platform.close();
 	});
 });

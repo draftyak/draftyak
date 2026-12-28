@@ -88,7 +88,7 @@ describe("asking the native app", () => {
 		await settle();
 		const early = shell.hold("state");
 		await vi.advanceTimersByTimeAsync(2_000);
-		shell.now = shellState({ hub: "ready" });
+		shell.now = shellState({ hub: "ready", device: "unconfirmed" });
 		shell.announce();
 		shell.announce();
 		expect(shell.asked).toHaveLength(2);

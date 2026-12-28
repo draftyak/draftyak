@@ -35,6 +35,14 @@
 	margin-block-start: 1rem;
 }
 
+.page-notice p {
+	max-inline-size: 90rem;
+	margin: 0 auto;
+	padding: 0.75rem clamp(0.75rem, 2vw, 2rem) 0;
+	color: #9b4c36;
+	overflow-wrap: anywhere;
+}
+
 .setup-screen .page-screen__link {
 	padding: 0;
 	border: 0;

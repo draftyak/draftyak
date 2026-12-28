@@ -179,7 +179,7 @@ test("asks the native app again for every announced change", async ({ view }) =>
 	await view.getByRole("button", { name: "Try again" }).click();
 	await answer(view, "refuse");
 	await expect(view.getByText("Code: SHELL_UNAVAILABLE")).toBeVisible();
-	await change(view, { hub: "ready", code: null });
+	await change(view, { hub: "ready", code: null, device: "unconfirmed" });
 	await view.getByRole("button", { name: "Open the PIN window" }).click();
 	await answer(view, "accept");
 	await expect(view.getByText("The PIN window is open. Go on there.")).toBeVisible();
@@ -197,7 +197,10 @@ test("asks by itself while the hub starts, also when nothing is announced", asyn
 	const title = view.getByRole("heading", { level: 1 });
 	await expect(title).toHaveText("Starting your hub");
 	await view.evaluate(() =>
-		Object.assign(window.firstScreenNativeForTest?.state ?? {}, { hub: "ready" }),
+		Object.assign(window.firstScreenNativeForTest?.state ?? {}, {
+			hub: "ready",
+			device: "unconfirmed",
+		}),
 	);
 	await expect(title).toHaveText("Set your PIN");
 });

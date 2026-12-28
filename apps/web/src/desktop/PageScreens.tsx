@@ -8,9 +8,12 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import type { SnapshotStore } from "../platform/snapshot-store.ts";
 import { SetupFrame } from "../setup/SetupFrame.tsx";
 import { SetupScreen, type SetupScreenProps, type SetupShell } from "../setup/SetupScreen.tsx";
+import { callFailureText } from "./call-failures.ts";
 import { useFocusFallback } from "./focus-fallback.ts";
+import type { HubTrouble } from "./leased-bridge.ts";
 import type { PageController } from "./page-controller.ts";
 import { mayChooseAgain, type PageScreen, type PageState, screenOf } from "./page-state.ts";
 import { CHOICE_HELP, type StatusAction, type StatusText, statusText } from "./page-text.ts";
@@ -156,8 +159,36 @@ function useFocusOnChange(
 	}, [container, screen, title]);
 }
 
-/** The screens before the application. While that is shown, there is nothing here. */
-export function PageScreens({ controller }: { readonly controller: PageController }): ReactElement {
+type TroubleSource = Pick<SnapshotStore<HubTrouble>, "getSnapshot" | "subscribe">;
+
+/** Says above the application why the hub doesn't answer it. The line is there before its words. */
+function HubNotice({ source }: { readonly source: TroubleSource }): ReactElement {
+	const trouble = useSyncExternalStore(source.subscribe, source.getSnapshot);
+	return (
+		<div className="page-notice" role="status">
+			{trouble !== null && (
+				<p>
+					{callFailureText(trouble.code)}
+					{trouble.code !== null && (
+						<>
+							{" "}
+							Code: <code>{trouble.code}</code>
+						</>
+					)}
+				</p>
+			)}
+		</div>
+	);
+}
+
+/** The screens before the application. While that is shown, only a notice about its hub is here. */
+export function PageScreens({
+	controller,
+	trouble,
+}: {
+	readonly controller: PageController;
+	readonly trouble: TroubleSource;
+}): ReactElement {
 	const page = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const container = useRef<HTMLDivElement>(null);
 	const screen = screenOf(page);
@@ -187,6 +218,7 @@ export function PageScreens({ controller }: { readonly controller: PageControlle
 			{text !== null && (
 				<StatusScreen key={text.title} page={page} text={text} controller={controller} />
 			)}
+			{screen === "application" && <HubNotice source={trouble} />}
 		</div>
 	);
 }

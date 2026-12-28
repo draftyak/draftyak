@@ -30,7 +30,8 @@ export interface DesktopReviewState {
 	readonly rowId: string;
 	/** What was asked for, which the row may no longer offer. */
 	readonly request: DesktopReview;
-	readonly status: "checking" | DesktopReviewResult;
+	readonly status: "checking" | DesktopReviewResult["status"];
+	readonly code: string | null;
 }
 
 interface DesktopState {
@@ -279,23 +280,23 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 		// A review that another screen stopped ends before this one begins.
 		reviewed = reviewed.then(async () => {
 			if (abort.signal.aborted) return;
-			let status: DesktopReviewResult = "UNAVAILABLE";
+			let result: DesktopReviewResult = { status: "UNAVAILABLE", code: null };
 			try {
 				const access = await hub.status(abort.signal);
-				status =
+				result =
 					shown !== null &&
 					sameAccess(shown, access) &&
 					sameReview(request, reviewOf(state.view, rowId))
 						? await hub.openReview(request, abort.signal)
-						: "STALE";
+						: { status: "STALE", code: null };
 			} catch {
 				// The fixed result covers every failure.
 			}
 			if (abort.signal.aborted) return;
-			publish({ review: { rowId, request, status } });
-			if (status === "STALE" || status === "FORBIDDEN") begin();
+			publish({ review: { rowId, request, ...result } });
+			if (["STALE", "FORBIDDEN", "UNCONFIRMED", "INVALID"].includes(result.status)) begin();
 		});
-		publish({ review: { rowId, request, status: "checking" } });
+		publish({ review: { rowId, request, status: "checking", code: null } });
 	}
 
 	async function refetch(signal: AbortSignal): Promise<void> {
