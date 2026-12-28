@@ -95,7 +95,27 @@ describe("a search", () => {
 			"alpha'; DROP TABLE content_parsed_messages; --",
 		])
 			expect(found(box, query), query).toEqual([]);
-		expect(found(box, Array.from({ length: 128 }, () => "o").join(" "))).toEqual([]);
+	});
+
+	it("takes at most 32 words, or 16 parts of words such as addresses", async () => {
+		const box = await f.mailbox();
+		const letters = (count: number, between: string): string =>
+			Array(count).fill("o").join(between);
+		const [id] = box.seed([{ thread: "a", at: 1, mail: text(letters(200, " ")) }]);
+		for (const query of [
+			letters(32, " "),
+			letters(16, "."),
+			`${letters(8, "-")} ${letters(8, "@")}`,
+			`${letters(16, " ")} ${letters(8, ".")}`,
+		])
+			expect(found(box, query), query).toEqual([id]);
+		for (const query of [
+			letters(33, " "),
+			letters(17, "."),
+			`${letters(16, ".")} o`,
+			letters(128, "."),
+		])
+			expect(() => box.search(query), query).toThrow("Parsed content unavailable");
 	});
 
 	it("finds the words on both sides of a NUL in a header", async () => {
