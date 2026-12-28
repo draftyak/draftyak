@@ -72,6 +72,15 @@ export const hosted = (changes: Partial<NewAiInstance> = {}): NewAiInstance => (
 	allowPlaintextLan: false,
 	...changes,
 });
+/** Of a plugin that a composed module brings, whose profile only that module registers. */
+export const signedIn = (changes: Partial<NewAiInstance> = {}): NewAiInstance =>
+	hosted({
+		pluginId: "ai-plan",
+		providerName: "DYTEST plan",
+		profile: "responses-plan-v1",
+		endpoint: COMPOSED,
+		...changes,
+	});
 /** Only what `configure` takes, with the training a new instance gets by itself. */
 export const configuration = ({
 	endpoint,
