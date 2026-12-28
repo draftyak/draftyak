@@ -222,8 +222,10 @@ export class GmailBodies implements GmailAccountTask {
 			(done.kind === "unavailable" && done.reason === "unreadable") ||
 			code === "TRANSIENT" ||
 			code === "RATE_LIMITED";
-		if (again && ++request.attempts < MAX_ATTEMPTS) {
-			const asked = done.kind === "unavailable" ? done.error?.retryAfterMs : undefined;
+		const asked = done.kind === "unavailable" ? done.error?.retryAfterMs : undefined;
+		// A longer wait than anybody's is as good as an answer, such as while the plugin is off.
+		const inTime = (asked ?? 0) < REQUEST_TURNS * MAX_WAIT_MS;
+		if (again && inTime && ++request.attempts < MAX_ATTEMPTS) {
 			request.dueAt = clock.monotonicMs() + (asked ?? BUSY_MS * 2 ** request.attempts);
 			return WORKED;
 		}

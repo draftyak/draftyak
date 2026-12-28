@@ -240,6 +240,21 @@ describe("opening a message", () => {
 		expect(t.box.bodyCalls).toHaveLength(4);
 	});
 
+	it("tells at once when Gmail can only be asked after the reader has gone", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(refusal("TRANSIENT", 59_999), refusal("TRANSIENT", 60_000));
+		const result = t.bodies.open(t.box.ref(), t.id(1));
+		await t.step();
+		for (const waitMs of [15_000, 15_000, 15_000, 14_999]) t.box.clock.advance(waitMs);
+		await t.step();
+		expect(await result).toEqual({
+			kind: "unavailable",
+			reason: "failed",
+			error: { code: "TRANSIENT", retryAfterMs: 60_000 },
+		});
+		expect(t.box.bodyCalls).toHaveLength(2);
+	});
+
 	it("waits for the read budget and goes on by itself", async () => {
 		const t = await setup();
 		t.box.services.budget.reserve(t.box.f.account.id, "claim", 2_650);

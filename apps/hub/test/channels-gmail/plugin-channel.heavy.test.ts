@@ -11,16 +11,21 @@ import type { SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildGmailArtifact } from "../../../../plugins/channel-gmail/scripts/artifact.ts";
 import { preparePinnedPackage } from "../../src/artifacts/index.ts";
-import {
-	createGmailPluginChannel,
-	type GmailPluginEntry,
-} from "../../src/channels/gmail/plugin-channel.ts";
+import { createGmailPluginChannel } from "../../src/channels/gmail/plugin-channel.ts";
 import type { GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
 import { createGmailSyncService } from "../../src/channels/gmail/sync-service.ts";
-import { type CredentialValue, CredentialVault } from "../../src/credentials/vault.ts";
+import {
+	CredentialRefreshError,
+	type CredentialValue,
+	CredentialVault,
+} from "../../src/credentials/vault.ts";
 import { systemClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { SendTicketLedger } from "../../src/outbox/tickets.ts";
+import {
+	type ChannelProcess,
+	createChannelProcesses,
+} from "../../src/plugins/activation/channel-processes.ts";
 import type { JsonMemberWriter } from "../../src/plugins/broker/blob/projection.ts";
 import { createPluginHostHandler } from "../../src/plugins/broker/host.ts";
 import { createChannelHostFetch } from "../../src/plugins/broker/host-fetch.ts";
@@ -29,7 +34,7 @@ import { createProductionProviderBroker } from "../../src/plugins/broker/provide
 import { validateDiscovery } from "../../src/plugins/discovery/surface.ts";
 import {
 	createPluginSupervisor,
-	type PluginHostRequestContext,
+	type SupervisorEvent,
 } from "../../src/plugins/supervisor/index.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import { createTlsFixture } from "../plugins/broker/tls-fixture.ts";
@@ -86,6 +91,14 @@ interface Seen {
 /** What becomes of one request: `answer` sends the mailbox's own response. */
 type Step = (response: ServerResponse, answer: () => Promise<void>) => void;
 const hang: Step = () => {};
+const pass: Step = (_response, answer) => void answer();
+/** A raw message on a line that is too slow for it. */
+const drip: Step = (response) => {
+	response.writeHead(200, { "content-type": "application/json" });
+	response.write('{"raw":"');
+	const timer = setInterval(() => response.write("QUJD"), 500);
+	response.once("close", () => clearInterval(timer));
+};
 const refuse =
 	(status: number, reason: string, headers: Readonly<Record<string, string>> = {}): Step =>
 	(response) => {
@@ -153,17 +166,14 @@ function price(requests: readonly Seen[]): number {
 async function setup() {
 	const box = await mailbox(opened, { bodies: true });
 	const { f, clock } = box;
-	const { store } = f;
+	const { store, database, devices, accounts } = f;
 	const { audit, key: masterKey } = f.native;
+	const { ownerEpoch, pluginInstanceId } = f.ref();
 	const google = await openGoogle();
 	const roots = makeRoots();
 	cleanups.push(() => roots.cleanup());
 	const vault = new CredentialVault(store, audit, masterKey);
-	const entries = new Map<string, GmailPluginEntry>();
-	const entryOf = ({ instanceId, generation }: PluginHostRequestContext) => {
-		const entry = entries.get(instanceId);
-		return entry?.process.generation === generation ? entry : undefined;
-	};
+	const processes = createChannelProcesses({ database, devices, accounts });
 	const onMisuse = vi.fn();
 	const channelFetch = createChannelHostFetch({
 		store,
@@ -172,36 +182,28 @@ async function setup() {
 		clock: systemClock,
 		networkPolicy,
 		tickets: new SendTicketLedger(store, audit, vault, masterKey),
-		bindingFor: (context) => {
-			const entry = entryOf(context);
-			if (entry?.serves(context) !== true) return undefined;
-			const { account, profile, credential, refresh } = entry;
-			const { accountId, mode: accountMode } = account;
-			return { accountId, profile, accountMode, credential, refresh };
-		},
-		blobWriter: ({ accountId }) => {
-			const entry = [...entries.values()].find(({ account }) => account.accountId === accountId);
-			if (entry === undefined) throw new Error("DYTEST no account");
-			return entry.openRaw();
-		},
+		bindingFor: processes.bindingFor,
+		admitRead: processes.admit,
+		serves: processes.serves,
+		blobWriter: (_binding, _maxBytes, context) => processes.openRaw(context),
 		onMisuse,
 	});
 	const provider = createProductionProviderBroker({ vault, networkPolicy });
 	cleanups.push(() => provider.close());
+	const events: SupervisorEvent[] = [];
 	const supervisor = await createPluginSupervisor({
 		dataRoot: roots.dataRoot,
 		stdioRoot: roots.stdioRoot,
 		host: createPluginHostHandler({
-			processFor: (context) => entryOf(context)?.process,
-			channelFetch: async (params, context) => {
-				entryOf(context)?.admit(params, context);
-				return withNetworkTestHooks(google.hooks, () => channelFetch(params, context));
-			},
+			processFor: processes.processFor,
+			channelFetch: (params, context) =>
+				withNetworkTestHooks(google.hooks, () => channelFetch(params, context)),
 			provider,
 			providerCallFor: () => undefined,
-			onChanged: async (instanceId) => entries.get(instanceId)?.changed(),
+			onChanged: processes.changed,
 			clock: systemClock,
 		}),
+		onEvent: (event) => void events.push(event),
 	});
 	cleanups.push(async () => {
 		expect((await supervisor.close()).cleanupFailures).toBe(0);
@@ -214,8 +216,39 @@ async function setup() {
 			manifest: GMAIL_PLUGIN_MANIFEST,
 			acceptSurface: ({ discover, tools }) => validateDiscovery("channel", discover, tools).ok,
 		},
-		{ epoch: epoch() },
+		{ epoch: epoch(String(ownerEpoch)) },
 	);
+	// The owner's approval of this version, as the hub looks it up for every request.
+	store.write((tx) => {
+		const [registry, version, digest] = [newId(), newId(), "0".repeat(64)];
+		tx.run("INSERT INTO plugin_versions VALUES(?,'channel-gmail','1.0.0','{}',1)", [version]);
+		tx.run("INSERT INTO plugin_generations VALUES(?,'channel-gmail',?,?,?,1,'staged')", [
+			registry,
+			version,
+			f.account.userId,
+			ownerEpoch,
+		]);
+		tx.run("INSERT INTO plugin_instances VALUES(?,'channel-gmail',?,?,?,1,?,?,?,?,1)", [
+			pluginInstanceId,
+			registry,
+			version,
+			ownerEpoch,
+			digest,
+			digest,
+			digest,
+			newId(),
+		]);
+	});
+	const entries = new Map<string, ChannelProcess>();
+	const attach = (entry: ChannelProcess) => {
+		const end = processes.add(entry);
+		const { instanceId } = entry.process;
+		entries.set(instanceId, entry);
+		return () => {
+			end();
+			entries.delete(instanceId);
+		};
+	};
 	const refresh = vi.fn(
 		async (value: CredentialValue) =>
 			({
@@ -225,14 +258,9 @@ async function setup() {
 			}) as CredentialValue,
 	);
 	const channel = createGmailPluginChannel({
-		activations: { start: async () => activation },
+		plugins: { start: async () => activation, attach },
 		store,
-		attach(entry) {
-			const { instanceId } = entry.process;
-			if (entries.has(instanceId)) throw new Error("DYTEST attached twice");
-			entries.set(instanceId, entry);
-			return () => void entries.delete(instanceId);
-		},
+		vault,
 		refresh,
 		onChanged: async () => {},
 	});
@@ -240,6 +268,8 @@ async function setup() {
 		await channel.close();
 		expect(entries.size).toBe(0);
 		expect(onMisuse).not.toHaveBeenCalled();
+		const denied = "SELECT action FROM audit_events WHERE action LIKE 'broker.denied.%'";
+		expect(store.read((sql) => sql.all(denied))).toEqual([]);
 	});
 
 	/** Signs an account in to a mailbox that has these messages, all of yesterday. */
@@ -298,7 +328,7 @@ async function setup() {
 		}
 		throw new Error("DYTEST the pass did not end");
 	}
-	async function readBody(account: MetadataAccountRef, providerId: string) {
+	async function readBody(account: MetadataAccountRef, providerId: string, full = false) {
 		const chunks: Buffer[] = [];
 		const blob = { ref: newId() };
 		const ends: string[] = [];
@@ -307,6 +337,7 @@ async function setup() {
 				chunks.push(Buffer.from(bytes));
 			},
 			async commit() {
+				if (full) throw new Error("DYTEST disk full");
 				ends.push("commit");
 				return blob;
 			},
@@ -319,7 +350,21 @@ async function setup() {
 		const reply = await channel.body({ ...call(account), message, openRaw });
 		return { reply, blob, ends, openRaw, bytes: Buffer.concat(chunks) };
 	}
-	return { box, f, clock, google, channel, entries, refresh, signIn, sync, readAll, readBody };
+	const crashes = () => events.filter(({ type }) => type === "crashed");
+	return {
+		box,
+		f,
+		clock,
+		google,
+		channel,
+		entries,
+		crashes,
+		refresh,
+		signIn,
+		sync,
+		readAll,
+		readBody,
+	};
 }
 
 const transient = (units = 0): GmailChannelReply => ({
@@ -372,6 +417,82 @@ describe("the packaged plugin in its own process", () => {
 		expect(new Set(google.requests.map(({ token }) => token))).toEqual(new Set(["DYTEST-renewed"]));
 	});
 
+	it("renews a token that Google refuses early, and gives up when it refuses the new one", async () => {
+		const { f, google, signIn, sync, readAll, refresh } = await setup();
+		const { mail } = signIn(f.ref(), TOKEN, ["m1"]);
+		google.mailboxes.clear();
+		google.mailboxes.set("DYTEST-renewed", mail);
+		expect(await sync(f.ref())).toEqual(transient(1));
+		expect(refresh).not.toHaveBeenCalled();
+		expect(await readAll(f.ref())).toMatchObject({ ids: ["m1"] });
+		expect(refresh).toHaveBeenCalledTimes(1);
+
+		google.mailboxes.clear();
+		expect(await sync(f.ref())).toEqual(transient(1));
+		expect(await sync(f.ref())).toEqual({
+			kind: "error",
+			error: { code: "AUTH_EXPIRED" },
+			units: 1,
+		});
+		expect(refresh).toHaveBeenCalledTimes(2);
+		expect(plugins()).toHaveLength(1);
+	});
+
+	it("tells a sign-in that ended from one that only can't be renewed now", async () => {
+		const { f, google, signIn, sync, readBody, refresh } = await setup();
+		signIn(f.ref(), TOKEN, ["m1"], Date.now() - 1_000);
+		refresh.mockRejectedValueOnce(new CredentialRefreshError("temporary"));
+		expect(await sync(f.ref())).toEqual(transient(1));
+		refresh.mockRejectedValueOnce(new CredentialRefreshError("invalid_grant"));
+		expect(await sync(f.ref())).toEqual({
+			kind: "error",
+			error: { code: "AUTH_REVOKED" },
+			units: 1,
+		});
+		expect(google.requests).toEqual([]);
+
+		const added = f.email({
+			alias: "dytest-second-mailbox",
+			address: "dytest-second@example.invalid",
+			pluginInstanceId: f.account.pluginInstanceId,
+		});
+		f.database.write((scope) => f.accounts.create(scope, added));
+		const cutOff = f.ref({ accountId: added.id, generation: 1 });
+		signIn(cutOff, TOKEN, ["m1"], Date.now() - 1_000);
+		refresh.mockRejectedValueOnce(new Error("DYTEST cut off"));
+		for (let round = 1; round <= 2; round++) {
+			expect(await sync(cutOff)).toEqual(transient(1));
+			expect((await readBody(cutOff, "m1")).reply).toEqual(transient(20));
+		}
+		expect(google.requests).toEqual([]);
+	});
+
+	it("asks for a raw message again that the hub failed to store", async () => {
+		const { f, signIn, readBody } = await setup();
+		signIn(f.ref(), TOKEN, ["m1"]);
+		const lost = await readBody(f.ref(), "m1", true);
+		expect(lost).toMatchObject({ reply: transient(80), ends: ["abort"] });
+		expect((await readBody(f.ref(), "m1")).reply).toMatchObject({ kind: "result" });
+	});
+
+	it("gives up a raw message that takes too long, which is no crash of the plugin", async () => {
+		const { f, google, crashes, signIn, readBody } = await setup();
+		signIn(f.ref(), TOKEN, ["m1"]);
+		google.steps.push(pass, drip);
+		const late = await readBody(f.ref(), "m1");
+		expect(late.reply).toEqual(transient(80));
+		expect(late.bytes.length).toBeGreaterThan(0);
+		// The next call starts another process and doesn't wait for the old one to give up.
+		expect((await readBody(f.ref(), "m1")).reply).toMatchObject({ kind: "result", units: 80 });
+		await until(() => google.requests[1]?.closed === true);
+		expect(late.ends).toEqual(["abort"]);
+		expect(plugins().map(({ child, beside }) => [beside, isRunning(child)])).toEqual([
+			[0, false],
+			[0, true],
+		]);
+		expect(crashes()).toEqual([]);
+	}, 120_000);
+
 	it("passes on what Google refuses, with its wait and its cost", async () => {
 		const { f, google, signIn, sync, readAll, readBody } = await setup();
 		const account = f.ref();
@@ -390,8 +511,6 @@ describe("the packaged plugin in its own process", () => {
 			error: { code: "RATE_LIMITED", retryAfterMs: 7_000 },
 			units: 2,
 		});
-		google.steps.push(refuse(401, "authError"));
-		expect(await sync(account, delta)).toMatchObject({ error: { code: "AUTH_EXPIRED" }, units: 2 });
 		const missing = await readBody(account, "missing");
 		expect(missing.reply).toEqual({ kind: "error", error: { code: "NOT_FOUND" }, units: 20 });
 		expect(missing.openRaw).not.toHaveBeenCalled();
@@ -440,7 +559,9 @@ describe("the packaged plugin in its own process", () => {
 			["--account-mode=full", 0, false],
 			["--account-mode=read_only", 0, true],
 		]);
-		expect([...entries.values()]).toMatchObject([{ account: now, profile: "gmail-readonly-v1" }]);
+		expect([...entries.values()]).toMatchObject([
+			{ generation: now.generation, accountMode: "read_only", profile: "gmail-readonly-v1" },
+		]);
 		google.requests.length = 0;
 		expect(await sync(before)).toEqual(transient());
 		expect(google.requests).toEqual([]);
@@ -471,6 +592,21 @@ describe("the packaged plugin in its own process", () => {
 		expect(new Set(google.requests.map(({ token }) => token))).toEqual(
 			new Set(["DYTEST-one", "DYTEST-two"]),
 		);
+	});
+
+	it("ends the process of an account that was disconnected", async () => {
+		const { f, channel, entries, signIn, readAll } = await setup();
+		signIn(f.ref(), TOKEN, ["m1"]);
+		await readAll(f.ref());
+		channel.recheck();
+		expect(await readAll(f.ref())).toMatchObject({ ids: ["m1"] });
+		expect(plugins()).toHaveLength(1);
+		f.database.write((scope) =>
+			f.accounts.replace(scope, { ...f.account, status: "paused" }, f.generation),
+		);
+		channel.recheck();
+		await until(() => plugins().every(({ child }) => !isRunning(child)));
+		expect(entries.size).toBe(0);
 	});
 
 	it("starts again after its process was killed", async () => {

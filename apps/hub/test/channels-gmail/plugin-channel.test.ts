@@ -782,6 +782,8 @@ describe("requests to Google", () => {
 		const refused = [
 			get("https://example.com/gmail/v1/users/me/profile"),
 			get(`${API}/profile/`),
+			get(`${API}/profile?alt=media`),
+			get(`${API}/settings/filters`),
 			get(`${API}/messages/m1`, { method: "DELETE" }),
 			get(`${API}/messages/send`, { method: "POST" }),
 			get(`${API}/messages/m1/modify`, { method: "POST" }),
