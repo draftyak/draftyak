@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::Error};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WindowEvent};
 use zeroize::Zeroizing;
 
@@ -55,10 +55,11 @@ pub fn open_panel_if_free<R: Runtime>(
     present(app, panel, Desk::open_if_free)
 }
 
-fn present<R: Runtime>(
+/// `place` puts the panel on the desk or refuses it, in this change's own turn.
+pub(super) fn present<R: Runtime>(
     app: &AppHandle<R>,
     panel: Box<dyn Panel>,
-    place: fn(&Desk, Box<dyn Panel>) -> Result<u64, &'static str>,
+    place: impl FnOnce(&Desk, Box<dyn Panel>) -> Result<u64, &'static str>,
 ) -> Result<(), &'static str> {
     let _turn = turn();
     let desk = desk(app);
@@ -173,11 +174,22 @@ fn require_approval<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), &'stati
 }
 
 /// Typed text, wiped when it is dropped.
-pub(super) struct Typed(Zeroizing<String>);
+struct Text(Zeroizing<String>);
+
+impl<'de> Deserialize<'de> for Text {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(|text| Self(Zeroizing::new(text)))
+    }
+}
+
+/// What was typed, by name. It may be a PIN, so an error doesn't repeat any of it.
+pub(super) struct Typed(BTreeMap<String, Text>);
 
 impl<'de> Deserialize<'de> for Typed {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer).map(|text| Self(Zeroizing::new(text)))
+        BTreeMap::deserialize(deserializer)
+            .map(Self)
+            .map_err(|_| D::Error::custom("only text can be typed"))
     }
 }
 
@@ -187,11 +199,12 @@ pub(super) async fn panel_press<R: Runtime>(
     window: WebviewWindow<R>,
     serial: u64,
     action: String,
-    typed: BTreeMap<String, Typed>,
+    typed: Typed,
     checks: BTreeMap<String, bool>,
 ) -> Result<(), &'static str> {
     require_approval(&window)?;
     let typed = typed
+        .0
         .into_iter()
         .map(|(name, text)| (name, text.0))
         .collect();
