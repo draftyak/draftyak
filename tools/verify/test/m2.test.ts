@@ -653,6 +653,25 @@ describe("the m2 step", () => {
 			"packages/fakes: no tests in packages/fakes/a.test.ts",
 		],
 		[
+			"a fast test file that a suite leaves out",
+			{
+				also: [
+					"packages/fakes/node_modules/theirs/test/their.test.ts",
+					"packages/fakes/test/leap.test.tsx",
+				],
+			},
+			"failed: fakes",
+			"fakes",
+			"packages/fakes: the run left out packages/fakes/test/leap.test.tsx",
+		],
+		[
+			"a suite that runs a third of its files",
+			{ also: ["packages/fakes/test/leap.test.ts", "packages/fakes/src/zone.test.ts"] },
+			"failed: fakes",
+			"fakes",
+			"packages/fakes: the run left out packages/fakes/src/zone.test.ts and 1 more",
+		],
+		[
 			"a suite without a report",
 			{ answers: { fakes: { files: null } } },
 			"failed: fakes, The date, The clock",
@@ -815,12 +834,14 @@ describe("the m2 step", () => {
 
 	it("fails on a slow test file that no entry names", async () => {
 		const unnamed = ["apps/hub/test/new.heavy.test.ts", "packages/fakes/test/a.heavy.test.tsx"];
+		const fast = "apps/hub/test/new.test.ts";
 		const others = [
+			fast,
 			"apps/hub/node_modules/theirs/test/their.heavy.test.ts",
-			"apps/hub/test/new.test.ts",
 			"packages/other/test/other.heavy.test.ts",
 		];
-		const { ctx } = workspace({ also: [...unnamed, ...others] });
+		const answers = { hub: { files: { [fast]: [{ title: "is fast" }] } } };
+		const { ctx } = workspace({ also: [...unnamed, ...others], answers });
 		expect((await runGate(small, ctx)).result).toEqual({
 			status: "failed",
 			reason: unnamed.map((file) => `no entry names ${file}`).join("; "),
@@ -869,6 +890,7 @@ describe("the m2 step", () => {
 it("keeps the date", () => {});
 `,
 			"apps/hub/test/store.test.ts": 'it("opens", () => {});\n',
+			"apps/hub/test/leap.test.ts": 'it("leaps", () => {});\n',
 			[timers]: `it("waits", () => {});
 it("sleeps", { tags: ["requires:${away}"] }, () => {});
 it.skip("wakes", () => {});
@@ -877,8 +899,9 @@ it.skip("wakes", () => {});
 		const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;
 		const config = `import { heavyVitestConfig } from ${JSON.stringify(shared)};
 export default (env) => {
-	const config = heavyVitestConfig(env);
-	return { ...config, test: { ...config.test, globals: true } };
+	const { test, ...config } = heavyVitestConfig(env);
+	const exclude = [...test.exclude, "**/leap.test.ts"];
+	return { ...config, test: { ...test, exclude, globals: true } };
 };
 `;
 		for (const [file, source] of Object.entries(tests)) write(path.join(root, file), source);
@@ -897,8 +920,12 @@ export default (env) => {
 			return (await child.capture(process.execPath, words, options)).code;
 		};
 		const { result, output } = await runGate(small, { ...ctx, node });
-		expect(result).toEqual({ status: "failed", reason: "failed: clock/timers" });
+		expect(result).toEqual({ status: "failed", reason: "failed: hub, clock/timers" });
 		expect(printed(output, "fakes")).toEqual(["passed", "packages/fakes: 4 tests"]);
+		expect(printed(output, "hub")).toEqual([
+			"failed",
+			"apps/hub: the run left out apps/hub/test/leap.test.ts",
+		]);
 		expect(printed(output, "clock/timers")).toEqual([
 			"failed",
 			`${timers}: 1 of 3 tests failed or were skipped`,
