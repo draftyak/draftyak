@@ -62,6 +62,7 @@ export function fakeShell(first: ShellState = shellState()): FakeShell {
 		},
 		retry: () => answer("retry"),
 		openSetup: () => answer("openSetup"),
+		openRestore: () => answer("openRestore"),
 		openPairing: () => answer("openPairing"),
 		forget: () => answer("forget"),
 		watch(changed) {

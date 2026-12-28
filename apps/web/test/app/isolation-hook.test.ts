@@ -196,6 +196,13 @@ it("passes on the request for the next setup step", () => {
 	expect(hook(message)).toBe(message);
 });
 
+it("passes on the request to bring a hub back, which names no file and no code", () => {
+	const message = call("shell_open_restore", {});
+	expect(hook(message)).toBe(message);
+	for (const said of [{ file: "DYTEST" }, { code: "DYTEST" }, { pin: "DYTEST" }])
+		expect(() => hook(call("shell_open_restore", said))).toThrow("SHELL_IPC_FORBIDDEN");
+});
+
 it("passes on the main window's request for the pairing, which says nothing else", () => {
 	const message = call("shell_open_pairing", {});
 	expect(hook(message)).toBe(message);

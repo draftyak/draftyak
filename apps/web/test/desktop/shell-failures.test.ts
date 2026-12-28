@@ -10,6 +10,8 @@ it.each([
 	["DATA_DIR_INVALID", /disk isn't full/],
 	["DESKTOP_PROFILE_UNAVAILABLE", /disk isn't full/],
 	["HUB_FOLDER_NOT_CLEARED", /no new hub was started.*restart this computer/],
+	["RESTORE_RUNNING", /coming back from a backup right now/],
+	["RESTORE_UNFINISHED", /no hub was started.*restart this computer/],
 	["HUB_UNAVAILABLE", /part of DraftYak that runs the hub has stopped/],
 	["OPEN_REFUSED", /database couldn't be opened/],
 	["HUB_STORE_UNAVAILABLE", /database couldn't be opened/],

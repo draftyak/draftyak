@@ -31,6 +31,14 @@ const REASONS: Reasons = [
 	],
 	[["PAIR_HUB_MODE"], "A hub runs on this computer, so it doesn't connect to another one."],
 	[
+		["RESTORE_NOT_HERE"],
+		"A hub runs on this computer already, or this computer is connected to one. A hub from a backup comes only to a computer without one.",
+	],
+	[
+		["RESTORE_FOLDER_NOT_EMPTY"],
+		"This computer already has the files of a hub, and a backup never replaces them. Nothing was changed.",
+	],
+	[
 		["STORE_UNAVAILABLE", "STORE_WRITE_FAILED"],
 		"This computer's password store didn't answer. Unlock it, then try again.",
 	],

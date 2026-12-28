@@ -72,6 +72,7 @@ describe("native shell", () => {
 	it.each([
 		["retry", "shell_retry"],
 		["openSetup", "shell_open_setup"],
+		["openRestore", "shell_open_restore"],
 		["openPairing", "shell_open_pairing"],
 		["forget", "shell_forget"],
 	] as const)("sends %s without anything in it", async (method, command) => {

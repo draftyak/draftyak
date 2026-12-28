@@ -184,6 +184,18 @@ test("leads from a damaged choice to the window that clears it", async ({ page }
 	await expect(title(page)).toHaveText("Starting your hub");
 });
 
+test("offers a hub from a backup beside the first choice", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await open(page, { mode: null, hub: "off" });
+	const offer = page.getByRole("button", { name: "Bring your hub back from a backup" });
+	await offer.press("Enter");
+	await expect(page.getByText("The window for your backup is open. Go on there.")).toBeVisible();
+	await expect(offer).toBeFocused();
+	expect(await page.evaluate(() => window.desktopForTest.commands)).toContain("openRestore");
+	expect(await fitsWindow(page)).toBe(true);
+	await accessible(page);
+});
+
 test("says above the application why the hub doesn't answer", async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await open(page, READY);
