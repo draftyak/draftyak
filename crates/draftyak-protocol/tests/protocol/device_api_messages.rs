@@ -1,4 +1,7 @@
-use draftyak_protocol::device_api::{self as api, messages};
+use draftyak_protocol::{
+    device_api::{self as api, messages},
+    sign::base64url_encode,
+};
 use serde_json::{Value, json};
 
 const MESSAGE: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RS";
@@ -77,6 +80,36 @@ fn only_the_address_of_the_asked_link_is_an_answer() {
             messages::check_message_link(&answer, &request),
             valid,
             "{answer} for {request}"
+        );
+    }
+}
+
+#[test]
+fn an_attachment_has_only_the_parts_that_its_size_gives_it() {
+    const PART: u64 = messages::ATTACHMENT_PART_BYTES;
+    const LARGEST: u64 = messages::ATTACHMENT_MAX_BYTES;
+    for (size, offset, length, valid) in [
+        (0, 0, 0, true),
+        (0, 0, 1, false),
+        (0, PART, 0, false),
+        (1, 0, 1, true),
+        (PART, 0, PART, true),
+        (PART, PART, 0, false),
+        (PART + 1, PART, 1, true),
+        (PART + 1, PART, 2, false),
+        (PART + 1, 1, PART, false),
+        (LARGEST, LARGEST - PART, PART, true),
+        (LARGEST, LARGEST, 0, false),
+        (LARGEST + 1, 0, PART, false),
+        (u64::MAX, 0, PART, false),
+    ] {
+        let request = json!({"messageId":MESSAGE,"sha256":"a".repeat(64),"offset":offset});
+        let mut part = request.clone();
+        part["data"] = json!(base64url_encode(&vec![0; length as usize]));
+        assert_eq!(
+            messages::check_attachment_part(&part, &request, size),
+            valid,
+            "{length} bytes at {offset} of {size}"
         );
     }
 }

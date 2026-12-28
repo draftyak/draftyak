@@ -45,7 +45,12 @@ import {
 } from "./export.ts";
 import { AdminKeyRotateSubject, HubKeyRotations, HubKeyRotationsRequest } from "./hub-key.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
-import { MessageLink, MessageLinkRequest } from "./messages.ts";
+import {
+	AttachmentPart,
+	AttachmentPartRequest,
+	MessageLink,
+	MessageLinkRequest,
+} from "./messages.ts";
 import { PluginDisabled, PluginDisableRequest } from "./plugins.ts";
 import {
 	AdminAutoDraftEnableSubject,
@@ -430,6 +435,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		8192,
 		"MessageLink",
 	),
+	entry(
+		"attachment-part",
+		"POST",
+		"/device/v1/attachments/parts",
+		"read",
+		"confirmed",
+		"AttachmentPartRequest",
+		1024,
+		1048576,
+		"AttachmentPart",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -540,6 +556,13 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
+	"attachment-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -643,6 +666,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	BackupCancelled,
 	MessageLinkRequest,
 	MessageLink,
+	AttachmentPartRequest,
+	AttachmentPart,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

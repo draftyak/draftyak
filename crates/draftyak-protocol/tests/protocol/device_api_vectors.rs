@@ -92,6 +92,9 @@ fn run(case: &Value) -> bool {
             .is_some_and(|all| api::hub_key::check_hub_key_chain(all, &case["context"])),
         "plugin-disabled" => api::plugins::check_plugin_disabled(&case["answer"], &case["request"]),
         "message-link" => api::messages::check_message_link(&case["answer"], &case["request"]),
+        "attachment-part" => case["size"].as_u64().is_some_and(|size| {
+            api::messages::check_attachment_part(&case["part"], &case["request"], size)
+        }),
         "error" if case.get("receivedHex").is_some() || case.get("padToBytes").is_some() => {
             let Some(bytes) = received(case) else {
                 return false;
@@ -423,5 +426,5 @@ fn agent_session_access_has_no_device_creation_or_future_subject_expansion() {
     let mut extra = json!({"kind":"agent-session.v1","id":SESSION_ID});
     extra["flagsAcked"] = json!([]);
     assert!(!api::check_schema("ChallengeRequest", &extra));
-    assert_eq!(api::DEVICE_API_ROUTES.len(), 30);
+    assert_eq!(api::DEVICE_API_ROUTES.len(), 31);
 }

@@ -1043,6 +1043,7 @@ export function apiCases(): ApiCase[] {
 		"plugin-disable": fixtures.PluginDisableRequest,
 		"backup-cancel": fixtures.BackupCancelRequest,
 		"message-link": fixtures.MessageLinkRequest,
+		"attachment-part": fixtures.AttachmentPartRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -1069,6 +1070,7 @@ export function apiCases(): ApiCase[] {
 		"plugin-disable": fixtures.PluginDisabled,
 		"backup-cancel": fixtures.BackupCancelled,
 		"message-link": fixtures.MessageLink,
+		"attachment-part": fixtures.AttachmentPart,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

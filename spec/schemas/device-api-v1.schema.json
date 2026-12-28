@@ -401,6 +401,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.MessageLink"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AttachmentPartRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AttachmentPart"
     }
   ],
   "title": "DraftYak device API v1",
@@ -5980,6 +5986,76 @@
         "messageId",
         "link",
         "address"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.AttachmentPartRequest": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "description": "The attachment, by the SHA-256 that the hub lists for it with the message."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 36175872,
+          "multipleOf": 524288,
+          "description": "Where the part starts."
+        }
+      },
+      "required": [
+        "messageId",
+        "sha256",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.AttachmentPart": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "description": "The attachment, by the SHA-256 that the hub lists for it with the message."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 36175872,
+          "multipleOf": 524288,
+          "description": "Where the part starts."
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 699051,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "messageId",
+        "sha256",
+        "offset",
+        "data"
       ],
       "additionalProperties": false
     }

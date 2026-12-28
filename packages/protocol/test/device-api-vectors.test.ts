@@ -6,6 +6,7 @@ import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
 import {
 	checkApiError,
 	checkApiErrorBytes,
+	checkAttachmentPart,
 	checkBackupFile,
 	checkBackupPart,
 	checkChallenge,
@@ -95,6 +96,8 @@ function evaluate(vector: ApiCase): boolean {
 			return checkPluginDisabled(vector.answer, vector.request);
 		case "message-link":
 			return checkMessageLink(vector.answer, vector.request);
+		case "attachment-part":
+			return checkAttachmentPart(vector.part, vector.request, vector.size as number);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":
