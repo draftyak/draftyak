@@ -207,6 +207,10 @@ test("reaches every view and every screen of the hub by keyboard", async ({ page
 test("names what the hub doesn't offer instead of an empty list", async ({ page }) => {
 	await open(page, READY);
 	await view(page, "Scheduled").press("Enter");
+	await expect(page.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeVisible();
+	await view(page, "Inbox").press("Enter");
+	await page.evaluate(() => window.desktopForTest.stopServing("pageScheduledSends"));
+	await view(page, "Scheduled").press("Enter");
 	await expect(page.getByRole("alert")).toHaveText(
 		"Your hub doesn't show its scheduled messages to this app yet. There may be some all the same.",
 	);

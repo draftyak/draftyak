@@ -90,6 +90,13 @@ fn received(case: &Value) -> Option<Vec<u8>> {
     }
     Some(bytes)
 }
+/// An item for a route whose path names one.
+fn item_of(route: &str) -> Option<&'static str> {
+    let known = DEVICE_API_ROUTES.iter().find(|known| known.id == route);
+    known
+        .is_some_and(|known| known.path.contains("<id>"))
+        .then_some(ITEM)
+}
 fn status_request() -> DeviceRequest {
     DeviceRequest::new("status", None, None).unwrap()
 }
@@ -206,13 +213,8 @@ fn requests_outside_the_contract_are_refused_before_any_connection() {
     for case in vectors() {
         if case["action"] == "request" && case["valid"] == false && case["route"] != "events" {
             let route = case["route"].as_str().unwrap();
-            let path = DEVICE_API_ROUTES
-                .iter()
-                .find(|known| known.id == route)
-                .map_or("", |known| known.path);
-            let id = path.contains("<id>").then_some(ITEM);
             assert!(
-                DeviceRequest::new(route, id, received(&case).as_deref()).is_err(),
+                DeviceRequest::new(route, item_of(route), received(&case).as_deref()).is_err(),
                 "{}",
                 case["id"]
             );
@@ -298,12 +300,9 @@ async fn an_answer_outside_the_contract_never_reaches_the_caller() {
             let request = received(vectors.iter().find(|other| {
                 other["action"] == "request" && other["route"] == route && other["valid"] == true
             })?);
-            let id = ["send-review", "operation-review"]
-                .contains(&route)
-                .then_some(ITEM);
             Some((
                 case["id"].as_str().unwrap().to_owned(),
-                DeviceRequest::new(route, id, request.as_deref()).unwrap(),
+                DeviceRequest::new(route, item_of(route), request.as_deref()).unwrap(),
                 json!({ "body": base64url_encode(&body) }),
                 ExchangeError::InvalidAnswer,
             ))

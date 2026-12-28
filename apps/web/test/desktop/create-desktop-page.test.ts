@@ -349,6 +349,8 @@ describe("the application", () => {
 	});
 
 	it("says that the scheduled messages aren't offered and never shows an empty list", async () => {
+		answers.getSchedulingNotice = 404;
+		answers.pageScheduledSends = 404;
 		await open(READY);
 		await press("Scheduled");
 		expect(screen.getByRole("alert").textContent).toBe(
