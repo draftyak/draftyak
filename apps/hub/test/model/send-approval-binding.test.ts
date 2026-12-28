@@ -36,6 +36,16 @@ type Field = (typeof FIELDS)[number];
 const ACK_CODES = ["NEW_RECIPIENT", "EXTERNAL_LINK", "MASS_MENTION", "CROSS_THREAD_DATA"] as const;
 const channels = ["email", "chat"] as const;
 const seeds = { email: 0x5e1ec7, chat: 0x5e1ec8 } as const;
+// Each part has a store of its own, because every read makes the later reads of its store slower.
+const PART_RUNS = 500;
+const PARTS = RUNS / PART_RUNS;
+const parts = channels.flatMap((channel) =>
+	Array.from({ length: PARTS }, (_, part) => ({
+		channel,
+		seed: seeds[channel] + 2 * part,
+		label: PARTS === 1 ? "" : ` (part ${part + 1} of ${PARTS})`,
+	})),
+);
 const HEX = "0123456789abcdef";
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const mutations = fc.record({
@@ -151,15 +161,17 @@ describe("native send statement binding property", () => {
 		expect(FIELDS).toHaveLength(9);
 		expect(new Set(FIELDS).size).toBe(9);
 		expect(RUNS === 500 || RUNS === 10_000).toBe(true);
+		expect(parts.length * PART_RUNS).toBe(channels.length * RUNS);
+		expect(new Set(parts.map(({ seed }) => seed)).size).toBe(parts.length);
 		for (const ack of ACK_CODES) expect(FlagCode.safeParse(ack).success).toBe(true);
 	});
 
-	// One real native fixture per channel. Generated changes are signed DATA, never a proof or grant.
+	// One real native fixture per part. Generated changes are signed DATA, never a proof or grant.
 	// Default: 500 generated attempts/channel; explicit 10000 mode: 10k/channel. These are not
 	// whole-model, scheduled-nightly, physical-send, restore or native OS acceptance claims.
-	for (const channel of channels) {
+	for (const { channel, seed, label } of parts) {
 		it(
-			`rejects re-signed byte-different ${channel} statements before PIN spending`,
+			`rejects re-signed byte-different ${channel} statements before PIN spending${label}`,
 			async () => {
 				const f = await fixture();
 				try {
@@ -253,11 +265,11 @@ describe("native send statement binding property", () => {
 									throw error;
 								}
 							}),
-							{ numRuns: RUNS, seed: seeds[channel], endOnFailure: true },
+							{ numRuns: PART_RUNS, seed, endOnFailure: true },
 						);
 						if (details.failed) {
 							throw new Error(
-								`DYTEST statement binding failed seed=${seeds[channel]} runs=${details.numRuns} verified=${verified} callback=${firstFailure.caught}`,
+								`DYTEST statement binding failed seed=${seed} runs=${details.numRuns} verified=${verified} callback=${firstFailure.caught}`,
 								{ cause: firstFailure.error },
 							);
 						}
@@ -270,11 +282,11 @@ describe("native send statement binding property", () => {
 							verified,
 						}).toEqual({
 							failed: false,
-							runs: RUNS,
+							runs: PART_RUNS,
 							skips: 0,
 							interrupted: false,
-							attempted: RUNS,
-							verified: RUNS,
+							attempted: PART_RUNS,
+							verified: PART_RUNS,
 						});
 						for (const field of FIELDS) expect((coverage.get(field) ?? 0) > 0).toBe(true);
 						await f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge));
@@ -286,7 +298,7 @@ describe("native send statement binding property", () => {
 					await closeFixture(f);
 				}
 			},
-			RUNS === 10_000 ? 720_000 : undefined,
+			RUNS === 10_000 ? 120_000 : undefined,
 		);
 	}
 });
