@@ -12,6 +12,8 @@ export type {
 	ApiDraftRevisionPage,
 	ApiDraftSaveResult,
 	ApiDraftSendResult,
+	ApiMailSearchHit,
+	ApiMailSearchPage,
 	ApiMessageBody,
 	ApiMessagePage,
 	ApiOutboxCancelResult,
