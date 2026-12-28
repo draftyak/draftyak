@@ -90,6 +90,7 @@ routes! {
     "plugin-disable","POST","/device/v1/plugins/disable",Some("admin"),"confirmed","PluginDisableRequest",1024,1024,"PluginDisabled",None,false;
     "backup-cancel","POST","/device/v1/backup/cancel",Some("admin"),"confirmed","BackupCancelRequest",1024,1024,"BackupCancelled",None,false;
     "message-link","POST","/device/v1/messages/link",Some("read"),"confirmed","MessageLinkRequest",1024,8192,"MessageLink",None,false;
+    "attachment-part","POST","/device/v1/attachments/parts",Some("read"),"confirmed","AttachmentPartRequest",1024,1048576,"AttachmentPart",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -237,6 +238,16 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
     ),
     (
         "message-link",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "attachment-part",
         &[
             "INVALID_REQUEST",
             "FORBIDDEN",
@@ -676,6 +687,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "PluginDisabled" => plugins::disabled(value).is_some(),
         "MessageLinkRequest" => messages::link_request(value),
         "MessageLink" => messages::link(value),
+        "AttachmentPartRequest" => messages::part_request(value),
+        "AttachmentPart" => messages::part(value),
         _ => false,
     }
 }

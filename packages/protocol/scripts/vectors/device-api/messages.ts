@@ -6,9 +6,18 @@ type ObjectValue = Record<string, unknown>;
 const messageId = "01JAZ3W3B6Q8M2V0G5T9K4X7RS";
 const link = { messageId, link: 3 };
 const linkAnswer = { ...link, address: "https://news.example.test/a?b=c" };
+const PART = 524_288;
+const LARGEST = 36_700_160;
+const attachment = { messageId, sha256: "a".repeat(64), offset: 0 };
+const attachmentAnswer = {
+	...attachment,
+	data: Buffer.from("DYTEST-attachment").toString("base64url"),
+};
 export const messageValues: Readonly<Record<string, unknown>> = {
 	MessageLinkRequest: link,
 	MessageLink: linkAnswer,
+	AttachmentPartRequest: attachment,
+	AttachmentPart: attachmentAnswer,
 };
 const without = (value: ObjectValue, member: string): ObjectValue =>
 	Object.fromEntries(Object.entries(value).filter(([name]) => name !== member));
@@ -195,14 +204,116 @@ function linkCases(): ApiCase[] {
 	return cases;
 }
 
+function attachmentCases(): ApiCase[] {
+	const cases: ApiCase[] = [];
+	const route = "attachment-part";
+	const add = (name: string, action: string, fields: ObjectValue, valid = false): void => {
+		cases.push({ id: `attachment-part-${name}`, action, ...fields, valid });
+	};
+	for (const [action, value] of [
+		["request", attachment],
+		["response", attachmentAnswer],
+	] as const) {
+		const sent = (name: string, changed: unknown, valid = false): void =>
+			add(`${action}-${name}`, action, { route, value: changed }, valid);
+		for (const member of Object.keys(value)) sent(`without-${member}`, without(value, member));
+		for (const [name, changed] of [
+			["lower-case-message", { messageId: messageId.toLowerCase() }],
+			["upper-case-hash", { sha256: "A".repeat(64) }],
+			["short-hash", { sha256: "a".repeat(63) }],
+			["two-hashes", { sha256: ["a".repeat(64), "b".repeat(64)] }],
+			["with-index", { index: 0 }],
+			["with-filename", { filename: "DYTEST.pdf" }],
+			["with-path", { path: "C:/DYTEST" }],
+			["with-length", { length: 1 }],
+			["with-pin", { pin: "123456" }],
+		] as const)
+			sent(name, { ...value, ...changed });
+		for (const [name, offset, valid] of [
+			["second-part", PART, true],
+			["last-part-there-can-be", LARGEST - PART, true],
+			["largest-size", LARGEST, false],
+			["one", 1, false],
+			["one-before-a-part", PART - 1, false],
+			["one-after-a-part", PART + 1, false],
+			["negative", -PART, false],
+			["fraction", 0.5, false],
+			["text", "0", false],
+			["null", null, false],
+		] as const)
+			sent(`offset-${name}`, { ...value, offset }, valid);
+	}
+	for (const [name, data, valid] of [
+		["no-bytes", "", true],
+		["padded", "AA==", false],
+		["standard-alphabet", "+/+/", false],
+		["noncanonical", "AB", false],
+		["line-end", "AAAA\n", false],
+		["null", null, false],
+	] as const)
+		add(`response-${name}`, "response", { route, value: { ...attachment, data } }, valid);
+	for (const [name, dataBytes, valid] of [
+		["whole-part", PART, true],
+		["one-byte-over", PART + 1, false],
+	] as const)
+		add(`response-${name}`, "response", { route, value: attachment, dataBytes }, valid);
+
+	// The part at `offset` with `dataBytes` zero bytes, of an attachment with `size` bytes.
+	const part = (
+		name: string,
+		size: unknown,
+		offset: number,
+		dataBytes: number,
+		valid = false,
+		change: ObjectValue = {},
+	): void => {
+		const at = { ...attachment, offset };
+		add(name, "attachment-part", { size, request: at, part: at, dataBytes, ...change }, valid);
+	};
+	const size = 2 * PART + 100;
+	part("first", size, 0, PART, true);
+	part("second", size, PART, PART, true);
+	part("last", size, 2 * PART, 100, true);
+	part("of-one-byte", 1, 0, 1, true);
+	part("of-one-part", PART, 0, PART, true);
+	part("of-an-empty-attachment", 0, 0, 0, true);
+	part("last-of-the-largest", LARGEST, LARGEST - PART, PART, true);
+	part("of-more-than-the-largest", LARGEST + 1, 0, PART);
+	part("empty", size, 0, 0);
+	part("one-byte-short", size, 0, PART - 1);
+	part("last-one-byte-short", size, 2 * PART, 99);
+	part("last-one-byte-over", size, 2 * PART, 101);
+	part("at-the-end", PART, PART, 0);
+	part("past-the-end", size, 3 * PART, 0);
+	part("past-an-empty-attachment", 0, PART, 0);
+	part("between-parts", size, 1, PART);
+	for (const [name, changed] of [
+		["another-offset", { offset: PART }],
+		["another-message", { messageId: SNAPSHOT_IDS.login }],
+		["another-attachment", { sha256: "b".repeat(64) }],
+	] as const) {
+		part(name, size, 0, PART, false, { part: { ...attachment, ...changed } });
+		part(`${name}-asked`, size, 0, PART, false, { request: { ...attachment, ...changed } });
+	}
+	part("an-invalid-request", size, 0, PART, false, { request: { ...attachment, length: 1 } });
+	for (const [name, wrong, dataBytes] of [
+		["negative", -1, 0],
+		["fraction", 0.5, 0],
+		["text", "100", 100],
+		["missing", null, 0],
+	] as const)
+		part(`size-${name}`, wrong, 0, dataBytes);
+	return cases;
+}
+
 export const generate = (): VectorFile[] => [
 	{
 		path: "device-api/messages.json",
 		content: {
 			format: "draftyak.vectors.device-api.v1",
 			description:
-				"What the app fetches of one message: the address of a link by the number that the hub gave it, the forms that such an address has, and which answer belongs to which request.",
-			cases: linkCases(),
+				"What the app fetches of one message: the address of a link by the number that the hub gave it, the forms that such an address has, the bytes of an attachment in parts, and which answer belongs to which request. A case with dataBytes stands for a part whose data is that many zero bytes.",
+			cases: [...linkCases(), ...attachmentCases()],
 		},
 	},
 ];

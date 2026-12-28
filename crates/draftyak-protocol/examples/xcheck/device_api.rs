@@ -59,6 +59,9 @@ fn run(request: &Map<String, Value>) -> Result<Value, String> {
             .is_some_and(|rotations| api::hub_key::check_hub_key_chain(rotations, get("context"))),
         "plugin-disabled" => api::plugins::check_plugin_disabled(get("answer"), get("request")),
         "message-link" => api::messages::check_message_link(get("answer"), get("request")),
+        "attachment-part" => get("size").as_u64().is_some_and(|size| {
+            api::messages::check_attachment_part(get("part"), get("request"), size)
+        }),
         "error" if request.contains_key("receivedHex") => {
             let bytes = super::hex_field(request, "receivedHex")?;
             get("status")

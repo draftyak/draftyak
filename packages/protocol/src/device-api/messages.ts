@@ -1,6 +1,7 @@
 import * as z from "zod";
-import { Ulid } from "../scalars.ts";
+import { Sha256Hex, Ulid } from "../scalars.ts";
 import { isExactAddress } from "./addresses.ts";
+import { isPart, PART_BYTES, PartData } from "./parts.ts";
 
 /** The most links of one message that the hub gives a number. */
 export const MESSAGE_LINKS_MAX = 512;
@@ -70,6 +71,63 @@ export function checkMessageLink(answer: unknown, request: unknown): boolean {
 			asked.success &&
 			found.data.messageId === asked.data.messageId &&
 			found.data.link === asked.data.link
+		);
+	} catch {
+		return false;
+	}
+}
+
+/** Every part of an attachment but its last holds exactly this many bytes, as in a backup. */
+export const ATTACHMENT_PART_BYTES: typeof PART_BYTES = PART_BYTES;
+/** The most bytes of an attachment: 35 MiB, as many as the largest message that the hub reads. */
+export const ATTACHMENT_MAX_BYTES = 36_700_160;
+
+const attachmentPart = {
+	messageId: Ulid,
+	sha256: Sha256Hex.meta({
+		description: "The attachment, by the SHA-256 that the hub lists for it with the message.",
+	}),
+	offset: z
+		.int()
+		.min(0)
+		.max(ATTACHMENT_MAX_BYTES - PART_BYTES)
+		.multipleOf(PART_BYTES)
+		.meta({ description: "Where the part starts." }),
+};
+export interface AttachmentPartRequest {
+	readonly messageId: string;
+	readonly sha256: string;
+	readonly offset: number;
+}
+export const AttachmentPartRequest: z.ZodType<AttachmentPartRequest> = z
+	.strictObject(attachmentPart)
+	.meta({ id: "draftyak.device-api.AttachmentPartRequest" });
+export interface AttachmentPart {
+	readonly messageId: string;
+	readonly sha256: string;
+	readonly offset: number;
+	/** The attachment's bytes from `offset` as base64url. */
+	readonly data: string;
+}
+export const AttachmentPart: z.ZodType<AttachmentPart> = z
+	.strictObject({ ...attachmentPart, data: PartData })
+	.meta({ id: "draftyak.device-api.AttachmentPart" });
+
+/** Whether `part` is exactly what `request` asked of an attachment with `size` bytes. */
+export function checkAttachmentPart(part: unknown, request: unknown, size: number): boolean {
+	try {
+		const answer = AttachmentPart.safeParse(part),
+			asked = AttachmentPartRequest.safeParse(request);
+		if (!answer.success || !asked.success || !Number.isSafeInteger(size)) return false;
+		const { messageId, sha256, offset } = asked.data;
+		return (
+			answer.data.messageId === messageId &&
+			answer.data.sha256 === sha256 &&
+			answer.data.offset === offset &&
+			size <= ATTACHMENT_MAX_BYTES &&
+			// Nothing is asked at the end. Only an empty attachment has a part without bytes.
+			(offset < size || size === 0) &&
+			isPart(answer.data.data, offset, size)
 		);
 	} catch {
 		return false;

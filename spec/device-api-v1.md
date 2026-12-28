@@ -472,6 +472,7 @@ serve the route yet.
 | plugin-disable | `POST /device/v1/plugins/disable` | confirmed admin | PluginDisableRequest / 1 KiB | PluginDisabled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | backup-cancel | `POST /device/v1/backup/cancel` | confirmed admin, and the device that signed the operation | BackupCancelRequest / 1 KiB | BackupCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | message-link | `POST /device/v1/messages/link` | confirmed read | MessageLinkRequest / 1 KiB | MessageLink / 8 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| attachment-part | `POST /device/v1/attachments/parts` | confirmed read | AttachmentPartRequest / 1 KiB | AttachmentPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -827,6 +828,39 @@ may not read, a number without a link, and a link whose address the hub doesn't
 have. It doesn't say which. The route takes no PIN, because it only reads. An address
 can hold a secret, such as the one in a link that resets a password, so neither side
 writes one into a log, an error or the audit log.
+
+**An attachment of a mail.** The hub lists a mail's attachments with its text, each
+with its name, type, size and SHA-256 as the hub found them in the mail. The page
+shows that list and never gets a file's bytes. When the person saves one, the page
+names the message and the attachment, the app reads the list from the hub itself,
+lets the person choose the file in the system's own window and then fetches the
+bytes. Only native code calls this route.
+
+AttachmentPartRequest is `{messageId,sha256,offset}` and AttachmentPart
+`{messageId,sha256,offset,data}`, with the attachment's bytes from that offset in
+unpadded canonical base64url. `sha256` is the one from the list, so a request means
+the same bytes even if the hub has read the mail anew and lists it in another order.
+Two attachments with the same hash are the same bytes. `offset` is a multiple of
+524,288 below the size. Each part holds exactly 524,288 bytes, the last one the
+rest, and an empty attachment has one empty part at 0. A request changes nothing on
+the hub: the parts can be asked for in any order, and again when an answer was lost.
+`checkAttachmentPart(part,request,size)`, with the size from the list, holds only for
+exactly the part asked. An attachment has at most 36,700,160 bytes (35 MiB), as many
+as the largest mail that the hub reads.
+
+The hub decodes the attachment from the mail that it has stored, and before it
+answers the first part it compares size and SHA-256 with its list. `NOT_FOUND` is the
+one answer for a message that the hub doesn't have or this device may not read, a
+hash that isn't in the message's list, and an offset at or past the end. When the
+hub has the list but not the mail any more, or the two don't match, the answer is
+`UNAVAILABLE`. Reading the message again makes the hub fetch the mail where it can.
+
+A file from a mail can harm the computer. So the app only saves it and never opens
+it: it takes the name from the mail only as a suggestion, without anything that could
+leave the chosen folder or hide what kind of file it is, writes to an unfinished file
+beside the chosen place, compares the SHA-256 of all parts with `sha256`, and only then
+gives the file its name. Where the system has a mark for files from the internet, the
+app sets it. If a check fails or the person stops, it deletes what it wrote.
 
 ## Events and failures
 

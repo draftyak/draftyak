@@ -1206,6 +1206,54 @@
       "valid": false
     },
     {
+      "id": "AttachmentPartRequest-base",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "AttachmentPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPart-base",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "AttachmentPart-unknown-member",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "DeviceStatus-pending-testUpstreams-undefined",
       "action": "schema",
       "schema": "DeviceStatus",
@@ -7875,6 +7923,31 @@
         "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
         "link": 3,
         "address": "https://news.example.test/a?b=c",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPartRequest-sas-member",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPart-sas-member",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
         "sas": "004917"
       },
       "valid": false
@@ -19477,6 +19550,247 @@
       "valid": false
     },
     {
+      "id": "access-attachment-part-allowed",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-attachment-part-role",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-known",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-revoked",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-pending",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-old-epoch",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-no-capabilities",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-capability-alone",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-attachment-part-other-capabilities",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-attachment-part-request-1024",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-attachment-part-request-1025",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-attachment-part-response-1048576",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-attachment-part-response-1048577",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -22711,6 +23025,79 @@
         "address": "https://news.example.test/a?b=c"
       },
       "padToBytes": 8193,
+      "valid": false
+    },
+    {
+      "id": "request-attachment-part-base",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-attachment-part-received-1024",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-attachment-part-received-1025",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-attachment-part-base",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-attachment-part-received-1048576",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-attachment-part-received-1048577",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "padToBytes": 1048577,
       "valid": false
     },
     {

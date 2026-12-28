@@ -1,6 +1,6 @@
 {
   "format": "draftyak.vectors.device-api.v1",
-  "description": "What the app fetches of one message: the address of a link by the number that the hub gave it, the forms that such an address has, and which answer belongs to which request.",
+  "description": "What the app fetches of one message: the address of a link by the number that the hub gave it, the forms that such an address has, the bytes of an attachment in parts, and which answer belongs to which request. A case with dataBytes stands for a part whose data is that many zero bytes.",
   "cases": [
     {
       "id": "message-link-request-without-messageId",
@@ -1675,6 +1675,1089 @@
         "address": "https://news.example.test/a?b=c"
       },
       "request": null,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-without-messageId",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-without-sha256",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-without-offset",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-lower-case-message",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01jaz3w3b6q8m2v0g5t9k4x7rs",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-upper-case-hash",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-short-hash",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-two-hashes",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-with-index",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "index": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-with-filename",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "filename": "DYTEST.pdf"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-with-path",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "path": "C:/DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-with-length",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "length": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-with-pin",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-second-part",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "valid": true
+    },
+    {
+      "id": "attachment-part-request-offset-last-part-there-can-be",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36175872
+      },
+      "valid": true
+    },
+    {
+      "id": "attachment-part-request-offset-largest-size",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36700160
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-one",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-one-before-a-part",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524287
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-one-after-a-part",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524289
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-negative",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": -524288
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-fraction",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0.5
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-text",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": "0"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-request-offset-null",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": null
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-without-messageId",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-without-sha256",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-without-offset",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-without-data",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-lower-case-message",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01jaz3w3b6q8m2v0g5t9k4x7rs",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-upper-case-hash",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-short-hash",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-two-hashes",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-with-index",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "index": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-with-filename",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "filename": "DYTEST.pdf"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-with-path",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "path": "C:/DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-with-length",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "length": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-with-pin",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-second-part",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "attachment-part-response-offset-last-part-there-can-be",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36175872,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "attachment-part-response-offset-largest-size",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36700160,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-one",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-one-before-a-part",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524287,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-one-after-a-part",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524289,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-negative",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": -524288,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-fraction",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0.5,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-text",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": "0",
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-offset-null",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": null,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-no-bytes",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": ""
+      },
+      "valid": true
+    },
+    {
+      "id": "attachment-part-response-padded",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "AA=="
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-standard-alphabet",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "+/+/"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-noncanonical",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "AB"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-line-end",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "AAAA\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-null",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": null
+      },
+      "valid": false
+    },
+    {
+      "id": "attachment-part-response-whole-part",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-response-one-byte-over",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524289,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-first",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-second",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-last",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "dataBytes": 100,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-of-one-byte",
+      "action": "attachment-part",
+      "size": 1,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 1,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-of-one-part",
+      "action": "attachment-part",
+      "size": 524288,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-of-an-empty-attachment",
+      "action": "attachment-part",
+      "size": 0,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 0,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-last-of-the-largest",
+      "action": "attachment-part",
+      "size": 36700160,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36175872
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 36175872
+      },
+      "dataBytes": 524288,
+      "valid": true
+    },
+    {
+      "id": "attachment-part-of-more-than-the-largest",
+      "action": "attachment-part",
+      "size": 36700161,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-empty",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-one-byte-short",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524287,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-last-one-byte-short",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "dataBytes": 99,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-last-one-byte-over",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1048576
+      },
+      "dataBytes": 101,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-at-the-end",
+      "action": "attachment-part",
+      "size": 524288,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-past-the-end",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1572864
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1572864
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-past-an-empty-attachment",
+      "action": "attachment-part",
+      "size": 0,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-between-parts",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 1
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-offset",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-offset-asked",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 524288
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-message",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-message-asked",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-attachment",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-another-attachment-asked",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-an-invalid-request",
+      "action": "attachment-part",
+      "size": 1048676,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "length": 1
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-size-negative",
+      "action": "attachment-part",
+      "size": -1,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-size-fraction",
+      "action": "attachment-part",
+      "size": 0.5,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 0,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-size-text",
+      "action": "attachment-part",
+      "size": "100",
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 100,
+      "valid": false
+    },
+    {
+      "id": "attachment-part-size-missing",
+      "action": "attachment-part",
+      "size": null,
+      "request": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "part": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "dataBytes": 0,
       "valid": false
     }
   ]
