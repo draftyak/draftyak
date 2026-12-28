@@ -6,7 +6,11 @@ import {
 	type RotationRecord,
 } from "../../src/identity/hub-key-rotation/rotation.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import { type HubSession, nativeHubKeyRotation } from "../../src/lifecycle/session.ts";
+import {
+	type HubSession,
+	type HubSessionErrorCode,
+	nativeHubKeyRotation,
+} from "../../src/lifecycle/session.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
 import {
 	expectErased,
@@ -64,30 +68,29 @@ const stored = () =>
 			audit: db.prepare("SELECT audit_seq,audit_head FROM main.audit_meta").get(),
 		};
 	});
-/** Changes one rotation past the triggers, which come back exactly as they were. */
-function tamper(sql: string): void {
+/** Changes one row past its table's triggers, which come back exactly as they were. */
+function tamper(sql: string, table = "hub_identity_rotations"): void {
 	file((db) => {
 		const triggers = db
 			.prepare(
-				"SELECT name,sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name='hub_identity_rotations' ORDER BY rowid",
+				"SELECT name,sql FROM main.sqlite_schema WHERE type='trigger' AND tbl_name=? ORDER BY rowid",
 			)
-			.all() as { name: string; sql: string }[];
-		expect(triggers).toHaveLength(3);
+			.all(table) as { name: string; sql: string }[];
+		expect(triggers).not.toHaveLength(0);
 		for (const { name } of triggers) db.exec(`DROP TRIGGER ${name}`);
 		expect(db.prepare(sql).run().changes).toBe(1);
 		for (const { sql: create } of triggers) db.exec(create);
 	});
 }
 /** Twice, because a start that was refused may not change what the next one finds. */
-async function expectRefusedStarts(): Promise<void> {
+async function expectRefusedStarts(
+	code: HubSessionErrorCode = "IDENTITY_ROTATION_UNAVAILABLE",
+): Promise<void> {
 	const before = stored();
 	for (let start = 0; start < 2; start++) {
 		const key = f.key();
 		const error = await refusal(f.open({ masterKey: key }));
-		expect(error).toMatchObject({
-			code: "IDENTITY_ROTATION_UNAVAILABLE",
-			message: "IDENTITY_ROTATION_UNAVAILABLE",
-		});
+		expect(error).toMatchObject({ code, message: code });
 		expect(error.cause).toBeUndefined();
 		expectErased(key);
 		expect(stored()).toEqual(before);
@@ -223,6 +226,29 @@ describe("a rotation that was changed in the file", () => {
 			expect((await refusal(f.open())).code).toBe("IDENTITY_ROTATION_UNAVAILABLE");
 		expect(stored().rows).toMatchObject([{ seq: 1, new_key: record.newKey }]);
 	});
+});
+
+// The rotation opens on a whole audit log only, so damage that has nothing to do with it stops it too.
+it.each([
+	["never replaced its key", false],
+	["finished a rotation", true],
+] as const)("names a damaged audit log as the reason in a hub that %s", async (_hub, rotated) => {
+	const session = await f.open();
+	session.store.write((tx) =>
+		session.audit.append(tx, {
+			id: newId(),
+			at: 1_800_000_000_000,
+			action: "device.confirmed",
+			actor: { kind: "hub", id: null },
+			refs: { device: newId() },
+		}),
+	);
+	const hid = rotated ? keyHash((await rotate(session)).newKey) : session.hid;
+	await session.close();
+	tamper("UPDATE main.audit_events SET at=at+1 WHERE action='device.confirmed'", "audit_events");
+	await expectRefusedStarts("AUDIT_UNAVAILABLE");
+	tamper("UPDATE main.audit_events SET at=at-1 WHERE action='device.confirmed'", "audit_events");
+	expect((await f.open()).hid).toBe(hid);
 });
 
 describe("closing while the key is being replaced", () => {

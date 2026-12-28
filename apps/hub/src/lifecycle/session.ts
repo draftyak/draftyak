@@ -106,6 +106,7 @@ export type HubSessionErrorCode =
 	| "FIRST_RUN_INTERRUPTED"
 	| "UNLOCK_REFUSED"
 	| "STORE_UNAVAILABLE"
+	| "AUDIT_UNAVAILABLE"
 	| "IDENTITY_UNAVAILABLE"
 	| "IDENTITY_ROTATION_UNAVAILABLE"
 	| "DEVICES_UNAVAILABLE"
@@ -210,6 +211,7 @@ const destroyKey = MasterKey.prototype.destroy;
 const closeStore = HubStore.prototype.close;
 const assertStoreKey = HubStore.prototype.assertMasterKey;
 const currentDevices = DeviceRegistry.prototype.currentState;
+const verifyAudit = AuditChain.prototype.verify;
 const destroyAudit = AuditChain.prototype.destroy;
 const lockIdentity = HubIdentity.prototype.lock;
 const lockPins = PinService.prototype.lock;
@@ -725,6 +727,16 @@ const notADatabase = (error: unknown): boolean =>
 const hasIdentity = (store: HubStore): boolean =>
 	store.read((db) => db.get(IDENTITY_TABLE) && db.get(IDENTITY)) !== undefined;
 
+/** The key rotation opens on a whole audit log only, so what it refuses may be the log's damage. */
+function auditDamaged(store: HubStore, audit: AuditChain): boolean {
+	try {
+		store.read((db) => verifyAudit.call(audit, db));
+		return false;
+	} catch {
+		return true;
+	}
+}
+
 /** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
 function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	try {
@@ -1121,8 +1133,9 @@ function session(
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses. An
- * identity that doesn't end its own rotations refuses too: nothing can finish or undo those.
+ * copies the existing database there once, before its first change; a failed copy refuses. A
+ * damaged audit log refuses, and so does an identity that doesn't end its own rotations: nothing
+ * can finish or undo those.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1207,7 +1220,11 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
 		pins = new PinService(store, audit, clock);
 		code = "IDENTITY_ROTATION_UNAVAILABLE";
-		rotation = new HubKeyRotation(store, masterKey, audit, { clock });
+		try {
+			rotation = new HubKeyRotation(store, masterKey, audit, { clock });
+		} catch {
+			throw new HubSessionError(auditDamaged(store, audit) ? "AUDIT_UNAVAILABLE" : code);
+		}
 		code = "DEVICES_UNAVAILABLE";
 		devices = new DeviceRegistry(store, audit, pins, { identity, clock });
 		code = "EXTENSIONS_UNAVAILABLE";
