@@ -453,13 +453,14 @@ export function start(options = {}) {
 			state.kept = new ArrayBuffer(args.bytes);
 			reply(id, { allocated: state.kept.byteLength });
 		},
+		// Kept in state: once the last step has run, nothing else would hold the blocks.
 		grow: (id, args) => {
-			const kept = [];
+			state.kept = [];
 			const step = () => {
 				const block = new Uint8Array(args.blockBytes ?? 64 << 20);
 				block.fill(1);
-				kept.push(block);
-				if (kept.length * block.length < (args.ceilingBytes ?? 1536 << 20)) setTimeout(step, args.everyMs ?? 60);
+				state.kept.push(block);
+				if (state.kept.length * block.length < (args.ceilingBytes ?? 1536 << 20)) setTimeout(step, args.everyMs ?? 60);
 			};
 			step();
 			reply(id, { growing: true });
