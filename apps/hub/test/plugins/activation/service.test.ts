@@ -275,7 +275,7 @@ describe("a plugin that this hub can't run any more", { concurrent: false }, () 
 			await world.switchOn(gmail);
 			const instance = world.active(gmail);
 			await world.restart([newer]);
-			expect(await settled(world.service.start(gmail.id))).toEqual({ code: "unavailable" });
+			expect(await settled(world.service.start(gmail.id))).toEqual({ code: "release" });
 			if (how === "switched off") {
 				world.switchOff("disable", gmail, 1);
 				expect(world.active(gmail)).toBeUndefined();

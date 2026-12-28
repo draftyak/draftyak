@@ -174,6 +174,7 @@ function activationError(error: unknown): PluginActivationError {
 	if (error instanceof PluginRegistryError) {
 		if (error.code === "conflict") return new PluginActivationError("stale");
 		if (error.code === "install") return new PluginActivationError("files");
+		if (error.code === "release") return new PluginActivationError("release");
 		if (error.code === "input") return new PluginActivationError("input");
 	}
 	return new PluginActivationError();

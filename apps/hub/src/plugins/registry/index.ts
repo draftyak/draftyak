@@ -116,7 +116,10 @@ export interface PluginRegistry {
 	): Promise<PluginCandidateRecord>;
 	/** Selects a reserved candidate at the next generation. That alone never lets it run. */
 	selectCandidate(scope: WorkScope, candidate: PluginCandidateSelection): PluginRecord;
-	/** Refuses a selection from before a restore, and one of a version this app release hasn't got. */
+	/**
+	 * Refuses a selection from before a restore, and with `release` one of a version this app release
+	 * hasn't got.
+	 */
 	get(id: BundledPluginId): PluginRecord | undefined;
 	getInTransaction(scope: WorkScope, id: BundledPluginId): PluginRecord | undefined;
 	/** Such a selection too: it can be switched off, or replaced by a version of this release. */
@@ -378,8 +381,8 @@ class Records {
 		const found = this.#selected(sql, id, owner);
 		if (!found) return undefined;
 		const { selection, descriptor } = found,
-			pin = this.#pins.get(pinKey(id, selection.version));
-		if (!pin || selection.epoch !== owner.epoch) refuse("data");
+			pin = this.#pins.get(pinKey(id, selection.version)) ?? refuse("release");
+		if (selection.epoch !== owner.epoch) refuse("data");
 		return Object.freeze({
 			...selection,
 			installed: decode(descriptor, id, pin, this.#root),
@@ -461,8 +464,7 @@ class Records {
 			refuse("data");
 		const target = sql.get<VersionRow>(`${VERSION_ROW} WHERE id=?`, [versionId]);
 		if (!target || target.plugin_id !== id || typeof target.version !== "string") refuse("data");
-		const pin = this.#pins.get(pinKey(id, target.version));
-		if (!pin || pin.version !== target.version) refuse("data");
+		const pin = this.#pins.get(pinKey(id, target.version)) ?? refuse("release");
 		const from: PluginCandidatePrior | null = selected
 			? Object.freeze({
 					versionId: selected.versionId,
@@ -542,7 +544,7 @@ class Records {
 	findCandidate(rawId: BundledPluginId, version: string): PluginCandidateRecord | undefined {
 		try {
 			const id = pluginId(rawId);
-			if (typeof version !== "string" || !this.#pins.has(pinKey(id, version))) refuse("input");
+			if (typeof version !== "string") refuse("input");
 			return storeRead.call(this.#options.store, (sql: SqlReader) => {
 				const owner = this.#owner(sql),
 					identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
@@ -550,6 +552,7 @@ class Records {
 						id,
 						version,
 					]);
+				if (!this.#pins.has(pinKey(id, version))) refuse(target ? "release" : "input");
 				return identity && target
 					? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
 					: undefined;
