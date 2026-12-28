@@ -51,7 +51,7 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 |---|---|---|---|
 | `channel_describe` | yes | `{}` | `{channel, mutations, attachments, listen}` |
 | `channel_probe` | yes | `{}` | `{status: "ok" \| "degraded", detail?}` |
-| `channel_sync` | yes | `{mode: "initial" \| "resync", since, cursor?}`, `{mode: "delta", cursor}`, or selected work below | ordinary `{changes, cursor, more}`, selected messages `{work, changes, replyCounts, continuation}`, or selected catalog/info below |
+| `channel_sync` | yes | `{mode: "initial" \| "resync", since, cursor?}`, `{mode: "delta", cursor}`, or selected work below | ordinary `{changes, cursor, more, labels?}`, selected messages `{work, changes, replyCounts, continuation}`, or selected catalog/info below |
 | `channel_body_fetch` | yes | `{message}` | `{message}` with its body |
 | `channel_attachment_fetch` | no | `{message, attachmentId}` | `{contentType, size, content}` |
 | `channel_mutate` | no | `{op, messages, labelIds?}` | `{}` |
@@ -84,12 +84,13 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 
 ### Sync
 
-The ordinary `SyncRequest` and `SyncPage` forms remain unchanged:
+An ordinary sync uses the `SyncRequest` and `SyncPage` forms:
 
 - `initial` reads the account from `since` on; `resync` does the same after the hub lost its place.
 - While `more` is true, the hub calls again with the returned `cursor` and the same mode. The cursor of the page with `more: false` is where `delta` continues, and `delta` returns the same cursor when nothing changed.
 - A cursor is the plugin's own string, visible ASCII up to 4,096 characters. When the provider no longer accepts it, the tool fails with `CURSOR_EXPIRED`, and the hub resyncs.
 - A page holds at most 500 changes; the hub applies each page in one transaction, idempotently on the provider ids. Like every answer, a page has to fit into one frame of 1,048,576 bytes ([Host channel v1](../host-channel-v1.md#transport-and-limits)), so a plugin that reports much per message ends it earlier and says `more: true`.
+- A change names labels only by their ids. For a person, an email plugin adds `labels` to the page that ends a pass (`more: false`): every label that the owner made in the mailbox, each once, as `{id, name}` with a name of 1 to 256 characters. They take the place of the ones the hub has, so a label that isn't there any more was deleted. A page without `labels` changes none of them, and a plugin that can't read them leaves them out rather than fail the page. The provider's fixed labels, such as `INBOX`, are never in the list: the hub knows them by their ids. There are at most 5,000, and the page still has to fit into its frame; of a mailbox with more, a plugin gives the first ones in the provider's order. A name is the owner's own text and still untrusted.
 
 ### Selected Slack sync work
 
