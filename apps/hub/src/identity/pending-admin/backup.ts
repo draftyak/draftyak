@@ -10,7 +10,7 @@ import { Ulid } from "@draftyak/protocol/scalars";
 import { AuditChain } from "../../audit/chain.ts";
 import { Authorizer } from "../../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
-import { nextTick, type TimerClock } from "../../kernel/clock.ts";
+import { MAX_WAIT_MS, nextTick, type TimerClock } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
 import { type HubSession, nativeBackupFolder } from "../../lifecycle/session.ts";
 import {
@@ -41,8 +41,10 @@ import {
 } from "../challenges-support.ts";
 import type { DeviceGrant } from "../devices.ts";
 
-/** Counted from the start of the making, so no copy outlives its approval by more than this. */
+/** How long the hub keeps a file whose device asks for no other part of it. */
 export const BACKUP_FILE_TTL_MS = 3_600_000;
+/** By the calendar since the approval. No copy outlives this, however slowly it is fetched. */
+export const BACKUP_FILE_MAX_MS = 86_400_000;
 
 /** The one backup of the hub: made after its signed approval, for the device that signed. */
 export interface BackupDeliveries {
@@ -73,8 +75,13 @@ type Signer = Pick<DeviceGrant, "deviceId" | "userId" | "epoch" | "approvalKey">
 interface Delivery {
 	readonly id: string;
 	readonly signer: Signer;
-	readonly since: ClockSample;
 	readonly stop: AbortController;
+	/** The clocks as they were last read for this backup. */
+	seen: ClockSample;
+	/** By the calendar since the approval. */
+	age: number;
+	/** While the computer was awake, since the file was ready or gave a part. */
+	idle: number;
 	file?: BackupDeliveryFile;
 	/** Where the next part starts. */
 	next: number;
@@ -112,9 +119,29 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			const { deviceId, userId, epoch, approvalKey } = grant;
 			return Object.freeze({ deviceId, userId, epoch, approvalKey });
 		}) as Signer;
-	const left = ({ since }: Delivery): number => {
-		const now = sample(clock);
-		return Math.floor(BACKUP_FILE_TTL_MS - Math.max(now.mono - since.mono, now.wall - since.wall));
+	const pass = (delivery: Delivery): void => {
+		const now = sample(clock),
+			ran = Math.max(0, now.mono - delivery.seen.mono);
+		// A clock that was set back takes nothing off: the time that ran counts instead.
+		delivery.age += Math.max(ran, now.wall - delivery.seen.wall);
+		// A step longer than one tick means that the computer slept.
+		delivery.idle += Math.min(ran, MAX_WAIT_MS);
+		delivery.seen = now;
+	};
+	/** Until the file goes. One that is still being made has an hour from the approval on. */
+	const left = (delivery: Delivery): number => {
+		pass(delivery);
+		const { file, age, idle } = delivery;
+		return Math.floor(
+			file
+				? Math.min(BACKUP_FILE_TTL_MS - idle, BACKUP_FILE_MAX_MS - age)
+				: BACKUP_FILE_TTL_MS - age,
+		);
+	};
+	/** The file is ready or a part of it leaves: its hour starts again. */
+	const renew = (delivery: Delivery): void => {
+		pass(delivery);
+		delivery.idle = 0;
 	};
 	/** Time is left, and the signing device still has the rights it signed with. */
 	const wanted = (delivery: Delivery): boolean => {
@@ -159,7 +186,8 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		current = undefined;
 		delivery.stop.abort();
 		await delivery.file?.remove();
-		if (!delivery.fetched) note(why, delivery.id);
+		// The making records its own end.
+		if (delivery.file && !delivery.fetched) note(why, delivery.id);
 	};
 	/** Ends a file nobody may fetch any more, also when no request comes. */
 	const watch = async (delivery: Delivery): Promise<void> => {
@@ -193,6 +221,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			if (closed || !wanted(delivery)) refuse("UNAVAILABLE");
 			record("made", delivery.id);
 			delivery.file = file;
+			renew(delivery);
 			void watch(delivery);
 		} catch {
 			if (current === delivery) current = undefined;
@@ -242,13 +271,13 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			return refuse("UNAVAILABLE");
 		}
 		assertOwn();
-		if (offset === delivery.last) return part;
-		if (offset + part.byteLength === file.byteLength) {
+		if (offset + part.byteLength === file.byteLength && !delivery.fetched) {
 			record("fetched", id, delivery.signer.deviceId);
 			delivery.fetched = true;
 		}
 		delivery.last = offset;
 		delivery.next = offset + part.byteLength;
+		renew(delivery);
 		return part;
 	};
 
@@ -264,6 +293,8 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			try {
 				backup = ownsNativeBackupOperation(operations, id);
 				if (!backup) return;
+				// Read first: what follows checks the whole audit log, and the day counts from the approval.
+				const seen = sample(clock);
 				const signer = rights(peer);
 				// Spent while the connection that signed is still open; from here on it is the device's.
 				const spent = consumeNativeBackupLease(
@@ -276,8 +307,10 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 				const delivery: Delivery = {
 					id,
 					signer,
-					since: sample(clock),
 					stop: new AbortController(),
+					seen,
+					age: 0,
+					idle: 0,
 					next: 0,
 					fetched: false,
 					turn: Promise.resolve(),
