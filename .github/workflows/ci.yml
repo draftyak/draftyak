@@ -472,7 +472,8 @@ jobs:
           key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-tests:
-    # Typecheck must succeed for this checkout before either test partition starts.
+    # Typecheck must succeed for this checkout before a test partition starts; the partitions then run
+    # side by side, each on a runner of its own.
     needs: [changes, windows]
     outputs:
       source: ${{ steps.source.outputs.source }}
@@ -538,12 +539,10 @@ jobs:
           key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-hub-tests:
-    # The other partition finishes repository policy tests before Hub tests begin.
-    # Drain Hub after an ordinary test failure while required retains that failure.
-    needs: [changes, windows, windows-tests]
+    needs: [changes, windows]
     outputs:
       source: ${{ steps.source.outputs.source }}
-    if: always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
