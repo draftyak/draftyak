@@ -279,6 +279,35 @@ describe("the inbox of the application", () => {
 		expect(alerts()).toEqual([]);
 	});
 
+	it("sends a search in a body only, and forgets it with the account", async () => {
+		const searchField = () => screen.getByLabelText<HTMLInputElement>("Search mail");
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await chooseAccount(/first/);
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		fireEvent.change(searchField(), { target: { value: "of message 111" } });
+		act(() => vi.advanceTimersByTime(1000));
+		vi.useRealTimers();
+		await settle();
+		expect(hub.saves).toEqual([{ accountId: id(1), query: "of message 111", before: null }]);
+		await press(/^Subject 11Body of message 111/, "Search results");
+		expect(screen.getByText("Body of message 111")).toBeTruthy();
+		expect(screen.queryByText("Body of message 112")).toBeNull();
+		expect(field().value).toBe("Reply 11");
+		const seen = [...hub.requests, window.location.href, document.title].join("\n");
+		expect(seen).not.toMatch(/of(\W|%20)message/);
+		expect(hub.requests.filter((line) => line.startsWith("POST"))).toEqual(["POST /api/v1/search"]);
+		expect([localStorage.length, sessionStorage.length]).toEqual([0, 0]);
+
+		await event("DYTEST-2");
+		expect(hub.saves).toHaveLength(2);
+		await chooseAccount(/second/);
+		expect(searchField().value).toBe("");
+		expect(screen.queryByRole("list", { name: "Search results" })).toBeNull();
+		await event("DYTEST-3");
+		expect(hub.saves).toHaveLength(2);
+	});
+
 	it("keeps the owner's text when another revision came first", async () => {
 		await open();
 		await openReply();

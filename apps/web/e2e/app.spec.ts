@@ -115,6 +115,41 @@ test("reads a conversation, edits its reply and saves it by keyboard", async ({ 
 	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
 });
 
+test("searches the mail by keyboard and opens what was found", async ({ page }) => {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	const field = page.getByRole("searchbox", { name: "Search mail" });
+	await field.focus();
+	await page.keyboard.type("message 1");
+	const results = page.getByRole("list", { name: "Search results" }).getByRole("button");
+	await expect(page.getByText("4 mails found")).toBeVisible();
+	await expect(results).toHaveCount(4);
+	await expect(page.getByRole("list", { name: "Conversations" })).toBeHidden();
+	await expect(field).toBeFocused();
+	await accessible(page);
+	await page.keyboard.type("11");
+	await expect(page.getByText("1 mail found")).toBeVisible();
+	await pressTab(page);
+	await expect(page.getByRole("button", { name: "Clear search" })).toBeFocused();
+	await results.focus();
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("article", { name: "Selected message" })).toContainText(
+		"Body of message 111",
+	);
+	await expect(results).toHaveAttribute("aria-current", "true");
+	await accessible(page);
+	await expect(page).toHaveURL(/\/(?:#\/inbox)?$/u);
+	const asked = (await requests(page)).filter((line) => line.includes("search"));
+	expect(new Set(asked)).toEqual(new Set(["POST /api/v1/search"]));
+	expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0]);
+	await field.focus();
+	await page.keyboard.press("Escape");
+	await expect(field).toHaveValue("");
+	await expect(field).toBeFocused();
+	await expect(conversation(page, /^Subject 11/)).toHaveAttribute("aria-current", "true");
+	await expect(page.getByLabel("Draft body")).toHaveValue("Reply 11");
+});
+
 test("asks before the browser's back button drops a reply", async ({ page }) => {
 	await open(page, "/#/settings");
 	await view(page, "Inbox").press("Enter");

@@ -128,14 +128,56 @@ export function scriptedMail(): ScriptedMail {
 		replies.set(value, reply(value, account, before.draft.rev + 1, body, owner));
 	}
 
+	/** The mail whose text has every word of the query, the newest first. */
+	function search(account: number, query: string): unknown {
+		const words = query.toLowerCase().split(" ");
+		const values = [...accountOf]
+			.filter(([, owner]) => owner === account)
+			.flatMap(([value]) => [value * 10 + 1, value * 10 + 2])
+			.sort((left, right) => right - left);
+		const hits = values.flatMap((value) => {
+			const { text: body } = messageBody(value, account).body;
+			if (words.some((word) => !body.toLowerCase().includes(word))) return [];
+			const at = body.toLowerCase().indexOf(words[0] ?? "");
+			const end = at + (words[0]?.length ?? 0);
+			const parent = Math.floor(value / 10);
+			return [
+				{
+					messageId: id(value),
+					sentAt: value * 1000,
+					conversation: {
+						...conversation(parent, account),
+						lastMessageAt: (parent * 10 + 2) * 1000,
+					},
+					place: {
+						field: "text",
+						before: body.slice(0, at),
+						match: body.slice(at, end),
+						after: body.slice(end),
+						untrusted: true,
+					},
+				},
+			];
+		});
+		return { accountId: id(account), hits, nextBefore: null, oldestAt: 111_000, complete: true };
+	}
+
 	async function answer(request: Request): Promise<unknown> {
 		const { pathname, searchParams } = new URL(request.url);
 		const [, kind, part, rest = ""] =
-			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/\w+)?$/.exec(pathname) ??
-			[];
+			/^\/api\/v1\/(conversations|messages|drafts|outbox|search)(?:\/(\d+))?(\/\w+)?$/.exec(
+				pathname,
+			) ?? [];
 		const value = Number(part);
 		const reads = request.method === "GET";
 		const account = Number(searchParams.get("accountId"));
+		if (kind === "search" && request.method === "POST") {
+			const asked = (await request.json()) as {
+				readonly accountId: string;
+				readonly query: string;
+			};
+			return search(Number(asked.accountId), asked.query);
+		}
 		if (kind === "outbox" && reads) return { accountId: id(account), items: [], nextBefore: null };
 		if (kind === "conversations" && reads && rest === "") {
 			const rows = [...accountOf].filter(([, owner]) => owner === account).toReversed();
