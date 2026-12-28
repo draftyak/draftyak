@@ -19,6 +19,7 @@ import {
 	type SqlTransaction,
 } from "../../store/store.ts";
 import {
+	BUNDLED_PLUGIN_IDS,
 	type BundledPluginId,
 	type BundledPluginPin,
 	closeNativePluginInstaller,
@@ -41,6 +42,7 @@ import {
 	pinKey,
 	pins,
 	pluginId,
+	recordedLock,
 	refuse,
 	snapshot,
 } from "./values.ts";
@@ -73,6 +75,16 @@ export interface PluginSelection {
 /** Inert installed data only. No record is a reviewed or runnable generation. */
 export interface PluginRecord extends PluginSelection {
 	readonly installed: InstalledPlugin;
+}
+/** What the registry holds of one plugin: its record, a version that waits, or both. */
+export interface PluginListing {
+	readonly pluginId: BundledPluginId;
+	/** One that `get` refuses is listed too. */
+	readonly record: PluginRecord | undefined;
+	/** Whether the running release holds the recorded version. No other one can be started. */
+	readonly held: boolean;
+	/** The versions of this release reserved from the current selection, in the release's order. */
+	readonly waiting: readonly PluginCandidateRecord[];
 }
 export interface PluginRegistryOptions {
 	readonly store: HubStore;
@@ -130,6 +142,8 @@ export interface PluginRegistry {
 	getInTransaction(scope: WorkScope, id: BundledPluginId): PluginRecord | undefined;
 	/** Such a selection too: it can be switched off, or replaced by a version of this release. */
 	selection(id: BundledPluginId): PluginSelection | undefined;
+	/** Every plugin it holds something of, read inside the caller's own read of this store. */
+	list(sql: SqlReader): readonly PluginListing[];
 	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	/** Supported admin authority is unavailable until its owning verifier is merged. */
@@ -209,6 +223,13 @@ export function openNativePluginRegistry(session: unknown): Promise<PluginRegist
 	} catch {
 		return Promise.reject(new PluginRegistryError("unavailable"));
 	}
+}
+
+/** The session's registry once it is open. Asking opens nothing. */
+export function openedNativePluginRegistry(session: unknown): PluginRegistry | undefined {
+	const owner =
+		session !== null && typeof session === "object" ? nativeRegistries.get(session) : undefined;
+	return owner?.closing ? undefined : owner?.value;
 }
 
 export function closeNativePluginRegistry(session: unknown): Promise<void> {
@@ -551,18 +572,52 @@ class Records {
 		try {
 			const id = pluginId(rawId);
 			if (typeof version !== "string") refuse("input");
-			return storeRead.call(this.#options.store, (sql: SqlReader) => {
-				const owner = this.#owner(sql),
-					identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
-					target = sql.get<VersionRow>(`${VERSION_ROW} WHERE plugin_id=? AND version=?`, [
-						id,
-						version,
-					]);
-				if (!this.#pins.has(pinKey(id, version))) refuse(target ? "release" : "input");
-				return identity && target
-					? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
-					: undefined;
-			}) as PluginCandidateRecord | undefined;
+			return storeRead.call(this.#options.store, (sql: SqlReader) =>
+				this.#waiting(sql, id, version, this.#owner(sql)),
+			) as PluginCandidateRecord | undefined;
+		} catch (error) {
+			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
+		}
+	}
+	#waiting(
+		sql: SqlReader,
+		id: BundledPluginId,
+		version: string,
+		owner: Owner,
+	): PluginCandidateRecord | undefined {
+		const identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
+			target = sql.get<VersionRow>(`${VERSION_ROW} WHERE plugin_id=? AND version=?`, [id, version]);
+		if (!this.#pins.has(pinKey(id, version))) refuse(target ? "release" : "input");
+		return identity && target
+			? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
+			: undefined;
+	}
+	list(sql: SqlReader): readonly PluginListing[] {
+		try {
+			const owner = this.#owner(sql);
+			const listed = BUNDLED_PLUGIN_IDS.map((pluginId): PluginListing => {
+				const waiting = Object.freeze(
+					[...this.#pins.values()]
+						.filter(({ name }) => name === `@draftyak/${pluginId}`)
+						.map(({ version }) => this.#waiting(sql, pluginId, version, owner))
+						.filter((candidate) => candidate !== undefined),
+				);
+				const found = this.#selected(sql, pluginId, owner);
+				if (!found) return Object.freeze({ pluginId, record: undefined, held: false, waiting });
+				const { selection, descriptor } = found,
+					pin = this.#pins.get(pinKey(pluginId, selection.version)),
+					lock = pin ?? recordedLock(descriptor, pluginId, selection.version);
+				return Object.freeze({
+					pluginId,
+					record: Object.freeze({
+						...selection,
+						installed: decode(descriptor, pluginId, lock, this.#root),
+					}),
+					held: pin !== undefined,
+					waiting,
+				});
+			});
+			return Object.freeze(listed.filter(({ record, waiting }) => record || waiting.length > 0));
 		} catch (error) {
 			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
 		}
@@ -615,12 +670,16 @@ class Records {
 			actor: { kind: "hub", id: null },
 			refs: { plugin: record.id, version: record.versionId },
 		});
+		this.#tell(scope, owner, record.id);
+	}
+	/** Makes an open plugin list load again. */
+	#tell(scope: WorkScope, owner: Owner, registryId: string): void {
 		appendEvent.call(this.#options.events, scope, {
 			userId: owner.id,
 			accountId: null,
 			dataClass: "hub.state",
 			kind: "plugins.changed",
-			ids: [record.id],
+			ids: [registryId],
 		});
 	}
 	stageBundled(
@@ -752,6 +811,7 @@ class Records {
 					);
 					const candidate = this.#candidate(sql, registryId, versionId, owner);
 					if (!candidate || candidate.id !== candidateId) refuse("data");
+					this.#tell(scope, owner, registryId);
 					return candidate;
 				}),
 			) as PluginCandidateRecord;
@@ -1011,6 +1071,7 @@ async function createPluginRegistry(
 			get: records.get.bind(records),
 			getInTransaction: records.getInTransaction.bind(records),
 			selection: records.selection.bind(records),
+			list: records.list.bind(records),
 			disable: records.disable.bind(records),
 			quarantine: records.quarantine.bind(records),
 			install: records.install.bind(records),

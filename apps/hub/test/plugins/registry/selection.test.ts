@@ -119,6 +119,17 @@ describe("a reserved candidate", { concurrent: false }, () => {
 		expect(reopened.get(slack.id)).toBeUndefined();
 	});
 
+	it("tells the owner's devices that it is ready, and leaves the audit log alone", async () => {
+		const { current, registry } = await setup();
+		const before = auditActions(current.native);
+		const { ownerUserId, registryId } = await reserve(registry, first, 0);
+		const { events } = current.database.write((scope) =>
+			current.events.page(scope, { userId: ownerUserId, afterSeq: 0 }),
+		);
+		expect(events).toMatchObject([{ kind: "plugins.changed", ids: [registryId] }]);
+		expect(auditActions(current.native)).toEqual(before);
+	});
+
 	it("tells the audit log and the owner's devices about the selection", async () => {
 		const { current, registry } = await setup();
 		const before = auditActions(current.native).length;

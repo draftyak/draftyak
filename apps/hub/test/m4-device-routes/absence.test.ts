@@ -57,6 +57,7 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 		"/api/v1/approvals",
 		"/api/v1/admin",
 		"/api/v1/devices/revoke",
+		"/api/v1/plugins/install",
 		"/api/v1/audit/export",
 		"/api/v1/pairing",
 		"/api/v1/events",
@@ -183,7 +184,7 @@ it("has no draft or outbox route that approves, sends or cancels", () => {
 			);
 });
 
-it("publishes only the settings, device, audit, mail, account, scheduling, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
+it("publishes only the settings, device, plugin, audit, mail, account, scheduling, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -210,6 +211,7 @@ it("publishes only the settings, device, audit, mail, account, scheduling, draft
 		"GET /api/v1/messages/{messageId}/body read",
 		"GET /api/v1/outbox read",
 		"GET /api/v1/outbox/{outboxId} read",
+		"GET /api/v1/plugins admin",
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",
 		"GET /api/v1/settings read",

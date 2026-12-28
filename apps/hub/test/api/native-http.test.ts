@@ -92,6 +92,7 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities/read",
 			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities?role=device",
+			"/api/v1/plugins/channel-gmail",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -103,6 +104,7 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
 			["GET", "/api/v1/devices?afterId=%2F"],
+			["GET", "/api/v1/plugins"],
 			["POST", "/api/v1/audit"],
 		]) {
 			const fixture = incoming(method, path);
@@ -368,6 +370,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
 		["/api/v1/devices", 65_536],
+		["/api/v1/plugins", 65_536],
 		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],

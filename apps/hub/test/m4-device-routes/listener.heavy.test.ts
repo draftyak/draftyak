@@ -139,6 +139,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	getOwnerSettings: forRead("200"),
 	putOwnerSettings: forDesktop("200"),
 	pageDevices: forDesktop("200"),
+	// This hub has no plugin release, so there is no registry to list.
+	listPlugins: forDesktop("503 UNAVAILABLE"),
 	pageAudit: forDesktop("200"),
 	pageConversations: forRead("404 NOT_FOUND"),
 	pageMessages: forRead("404 NOT_FOUND"),

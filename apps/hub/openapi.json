@@ -6352,6 +6352,227 @@
         "required": ["outboxId", "outcome", "state", "stateReason"],
         "type": "object"
       },
+      "draftyak.native.PluginList": {
+        "additionalProperties": false,
+        "properties": {
+          "plugins": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "candidate": {
+                  "anyOf": [
+                    {
+                      "additionalProperties": false,
+                      "properties": {
+                        "version": {
+                          "maxLength": 128,
+                          "minLength": 1,
+                          "pattern": "^[0-9A-Za-z.+-]+$(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        "versionId": {
+                          "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                          "maxLength": 26,
+                          "minLength": 26,
+                          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                          "type": "string"
+                        }
+                      },
+                      "required": ["versionId", "version"],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The version that waits for the owner's review."
+                },
+                "dataClasses": {
+                  "items": {
+                    "maxLength": 64,
+                    "minLength": 1,
+                    "pattern": "^[a-z][a-z0-9.-]+$(?![\\s\\S])",
+                    "type": "string"
+                  },
+                  "maxItems": 32,
+                  "minItems": 1,
+                  "type": "array",
+                  "uniqueItems": true
+                },
+                "digests": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "egress": {
+                      "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "manifest": {
+                      "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                      "maxLength": 64,
+                      "minLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "package": {
+                      "description": "The package's SHA-512 integrity. The other digests are SHA-256.",
+                      "maxLength": 95,
+                      "minLength": 1,
+                      "pattern": "^sha512-[A-Za-z0-9+/]{85}[AQgw]==$(?![\\s\\S])",
+                      "type": "string"
+                    },
+                    "send": {
+                      "anyOf": [
+                        {
+                          "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "surface": {
+                      "anyOf": [
+                        {
+                          "description": "A SHA-256 digest as 64 lower-case hex characters.",
+                          "maxLength": 64,
+                          "minLength": 64,
+                          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["package", "manifest", "egress", "send", "surface"],
+                  "type": "object"
+                },
+                "egress": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "access": {
+                      "items": {
+                        "enum": ["read", "organize", "send"],
+                        "type": "string"
+                      },
+                      "maxItems": 3,
+                      "minItems": 0,
+                      "type": "array",
+                      "uniqueItems": true
+                    },
+                    "hosts": {
+                      "description": "Empty when the destination comes from a provider connection.",
+                      "items": {
+                        "maxLength": 253,
+                        "minLength": 1,
+                        "pattern": "^[a-z0-9.:-]+$(?![\\s\\S])",
+                        "type": "string"
+                      },
+                      "maxItems": 16,
+                      "minItems": 0,
+                      "type": "array",
+                      "uniqueItems": true
+                    },
+                    "profile": {
+                      "enum": [
+                        "gmail-v1",
+                        "gmail-readonly-v1",
+                        "slack-v1",
+                        "messages-api-v1",
+                        "responses-api-v1",
+                        "chat-completions-v1",
+                        "responses-plan-v1"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["profile", "hosts", "access"],
+                  "type": "object"
+                },
+                "id": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "isolation": {
+                  "enum": ["standard"],
+                  "type": "string"
+                },
+                "kind": {
+                  "enum": ["channel", "ai-provider"],
+                  "type": "string"
+                },
+                "pluginId": {
+                  "enum": [
+                    "channel-gmail",
+                    "channel-slack",
+                    "ai-messages-api",
+                    "ai-responses-api",
+                    "ai-chat-completions"
+                  ],
+                  "type": "string"
+                },
+                "runtime": {
+                  "enum": ["node"],
+                  "type": "string"
+                },
+                "state": {
+                  "description": "Enabled only while the owner's approval of this version holds.",
+                  "enum": ["available", "staged", "enabled", "disabled", "quarantined"],
+                  "type": "string"
+                },
+                "trust": {
+                  "enum": ["first-party"],
+                  "type": "string"
+                },
+                "version": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[0-9A-Za-z.+-]+$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "versionId": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "pluginId",
+                "kind",
+                "versionId",
+                "version",
+                "state",
+                "trust",
+                "runtime",
+                "isolation",
+                "dataClasses",
+                "egress",
+                "digests",
+                "candidate"
+              ],
+              "type": "object"
+            },
+            "maxItems": 5,
+            "type": "array"
+          }
+        },
+        "required": ["plugins"],
+        "type": "object"
+      },
       "draftyak.native.PolicyTightening": {
         "additionalProperties": false,
         "properties": {
@@ -8935,6 +9156,89 @@
           }
         },
         "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/plugins": {
+      "get": {
+        "operationId": "listPlugins",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.PluginList"
+                },
+                "x-draftyak-max-bytes": 65536
+              }
+            },
+            "description": "Built-in plugins"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
         "x-draftyak-native-only": true
       }
     },

@@ -255,6 +255,22 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/plugins": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["listPlugins"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/policy/auto-draft/{accountId}/stop": {
 		parameters: {
 			query?: never;
@@ -2386,6 +2402,66 @@ export interface components {
 			state: components["schemas"]["__draftyak_defs_000143"];
 			stateReason: components["schemas"]["__draftyak_defs_000144"] | null;
 		};
+		"draftyak.native.PluginList": {
+			plugins: {
+				/** @description The version that waits for the owner's review. */
+				candidate: {
+					version: string;
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					versionId: string;
+				} | null;
+				dataClasses: string[];
+				digests: {
+					/** @description A SHA-256 digest as 64 lower-case hex characters. */
+					egress: string;
+					/** @description A SHA-256 digest as 64 lower-case hex characters. */
+					manifest: string;
+					/** @description The package's SHA-512 integrity. The other digests are SHA-256. */
+					package: string;
+					send: string | null;
+					surface: string | null;
+				};
+				egress: {
+					access: ("read" | "organize" | "send")[];
+					/** @description Empty when the destination comes from a provider connection. */
+					hosts: string[];
+					/** @enum {string} */
+					profile:
+						| "gmail-v1"
+						| "gmail-readonly-v1"
+						| "slack-v1"
+						| "messages-api-v1"
+						| "responses-api-v1"
+						| "chat-completions-v1"
+						| "responses-plan-v1";
+				};
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				/** @enum {string} */
+				isolation: "standard";
+				/** @enum {string} */
+				kind: "channel" | "ai-provider";
+				/** @enum {string} */
+				pluginId:
+					| "channel-gmail"
+					| "channel-slack"
+					| "ai-messages-api"
+					| "ai-responses-api"
+					| "ai-chat-completions";
+				/** @enum {string} */
+				runtime: "node";
+				/**
+				 * @description Enabled only while the owner's approval of this version holds.
+				 * @enum {string}
+				 */
+				state: "available" | "staged" | "enabled" | "disabled" | "quarantined";
+				/** @enum {string} */
+				trust: "first-party";
+				version: string;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				versionId: string;
+			}[];
+		};
 		"draftyak.native.PolicyTightening": {
 			autoDraftStopped: boolean;
 			consentWithdrawn: boolean;
@@ -3885,6 +3961,77 @@ export interface operations {
 					"application/json": {
 						/** @enum {string} */
 						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	listPlugins: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Built-in plugins */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.PluginList"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
 					};
 				};
 			};

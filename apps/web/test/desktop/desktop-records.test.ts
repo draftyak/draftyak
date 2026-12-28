@@ -139,8 +139,9 @@ describe("browser copies of the device API contracts", () => {
 	});
 });
 
-it("types both lists as the hub's API description does", () => {
+it("types the lists as the hub's API description does", () => {
 	expectTypeOf<Fixed<DevicePage>>().toEqualTypeOf<Fixed<Published["draftyak.native.DevicePage"]>>();
+	expectTypeOf<Fixed<PluginList>>().toEqualTypeOf<Fixed<Published["draftyak.native.PluginList"]>>();
 	expectTypeOf<Fixed<AuditPage>>().toEqualTypeOf<Fixed<Published["draftyak.native.AuditPage"]>>();
 });
 
