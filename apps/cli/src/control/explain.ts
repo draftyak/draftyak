@@ -10,7 +10,7 @@ const SENTENCES: Readonly<Record<string, string>> = Object.freeze({
 	ACCESS_REFUSED:
 		"This account isn't allowed to reach the hub of this data folder. Nothing was sent.",
 	HUB_NOT_FOUND:
-		"The hub of this data folder isn't running, or it hasn't been unlocked yet. Open the app on this computer.",
+		"The hub of this data folder isn't running, or it hasn't been unlocked yet. Open the app on this computer. If it is open and unlocked, check the folder's name, or start the app again.",
 	RUN_FOLDER_INVALID:
 		"What is called run in this data folder isn't a folder, so no hub can be reached there. Nothing was sent.",
 	HUB_KEY_INVALID:
