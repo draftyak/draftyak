@@ -10,8 +10,24 @@ export const MAX_SEARCH_QUERY_SCALARS = 256;
 export const MAX_SEARCH_WORDS = 32;
 
 const SEARCHABLE = /[\p{L}\p{N}]/u;
-/** The index splits a text at everything else. */
-const PART = /[\p{L}\p{N}\p{Co}](?:[\p{L}\p{N}\p{Co}]|[\u0300-\u0331])*/gu;
+/** What the index reads as part of a word, and the marks that it drops from one. It splits at all else. */
+export const LETTER: string = String.raw`\p{L}\p{N}\p{Co}`;
+export const MARK: string = String.raw`\u0300-\u0331`;
+const PART = new RegExp(`[${LETTER}][${LETTER}${MARK}]*`, "gu");
+// These are written without a space between two words, so even one character says enough.
+const UNSPACED =
+	/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+export const partsOf = (word: string): readonly string[] => word.match(PART) ?? [];
+
+/**
+ * True for a word that may still be typed on. One or two letters begin too many words for that,
+ * and a sign at the end closes a word.
+ */
+export function isBeginning(word: string): boolean {
+	const part = partsOf(word).at(-1);
+	return part !== undefined && word.endsWith(part) && ([...part].length > 2 || UNSPACED.test(part));
+}
 
 /** The words of a query. Undefined for one that has none or too many, or isn't plain text. */
 export function searchWords(query: unknown): readonly string[] | undefined {
@@ -27,7 +43,7 @@ export function searchWords(query: unknown): readonly string[] | undefined {
 		return undefined;
 	const words = query.split(/\s+/u).filter((word) => SEARCHABLE.test(word));
 	const count = words.reduce((sum, word) => {
-		const parts = word.match(PART)?.length ?? 0;
+		const parts = partsOf(word).length;
 		return sum + (parts > 1 ? 2 * parts : parts);
 	}, 0);
 	return words.length > 0 && count <= MAX_SEARCH_WORDS ? words : undefined;
