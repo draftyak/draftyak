@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -14,7 +14,7 @@ const [
 	{ cliConfirmPinScope },
 	{ nativePairingSas },
 	{ nativePairingWindows },
-	{ admit, bootstrap, owner, PIN },
+	{ admit, bootstrap, claimExchange, owner, PIN, sidecar },
 	{ closeOriginalSessionAdminFixtures, pairingExchange },
 	{ closeSessionTransport, sessionFixture, sessionTransport },
 	{ connectFakeDevice },
@@ -210,6 +210,37 @@ it("refuses a device that claimed the hub's first setup and never finished it", 
 			window: "sidecar",
 			confirmedEpoch: null,
 		});
+	} finally {
+		await closeSessionTransport(native);
+		await data.remove();
+	}
+});
+
+it.each([
+	["waits for its first confirmation", false],
+	["was revoked", true],
+] as const)("lets a device that %s use up the first setup's window", async (_state, revoked) => {
+	const data = sessionFixture("draftyak-pair-again-");
+	const { native, session } = await start(data);
+	try {
+		const { device } = await connectFakeDevice(native),
+			deviceId = admit(native, device),
+			{ devices, store } = session;
+		if (revoked) store.write((tx) => devices.revoke(tx, deviceId, { kind: "cli" }));
+		const secret = randomBytes(16),
+			window = sidecar(native, secret),
+			{ claim, reveal } = claimExchange(device, secret);
+		expect(await refusalOf(() => store.write((tx) => window.claim(tx, device.peer, claim)))).toBe(
+			"NONE",
+		);
+		expect(await refusalOf(() => store.write((tx) => window.reveal(tx, device.peer, reveal)))).toBe(
+			"PAIR_WINDOW_CLOSED",
+		);
+		const fresh = (await connectFakeDevice(native)).device;
+		const late = claimExchange(fresh, secret).claim;
+		expect(await refusalOf(() => store.write((tx) => window.claim(tx, fresh.peer, late)))).toBe(
+			"PAIR_WINDOW_CLOSED",
+		);
 	} finally {
 		await closeSessionTransport(native);
 		await data.remove();
