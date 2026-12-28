@@ -59,7 +59,7 @@ fn close<R: Runtime>(app: &AppHandle<R>) {
 }
 
 /// Answers at once, because the further start waits only briefly.
-fn serve<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
+pub(crate) fn serve<R: Runtime>(app: &AppHandle<R>, request: LaunchRequest) -> bool {
     match request {
         LaunchRequest::Show => {
             ask_now(app);

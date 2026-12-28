@@ -36,13 +36,13 @@ fn patient() -> Policy {
 }
 
 /// A profile that this process holds, with a credential store of its own.
-struct Profile {
+pub(crate) struct Profile {
     root: PathBuf,
     owner: NativeProfileOwner,
     records: TestStore,
 }
 impl Profile {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let base = match env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows)) {
             Some(local) => PathBuf::from(local),
             None => env::home_dir().expect("home folder of the user"),
@@ -61,10 +61,10 @@ impl Profile {
             records: TestStore::new(),
         }
     }
-    async fn launch(&self) -> App {
+    pub(crate) async fn launch(&self) -> App {
         App::launch(&self.records, PROFILE).await
     }
-    fn start(&self, app: &App) -> Running {
+    pub(crate) fn start(&self, app: &App) -> Running {
         let program = env::current_exe().expect("find this test program");
         let resources = program.ancestors().nth(2).expect("the build folder");
         let data = self.root.join("draftyak");
@@ -119,7 +119,7 @@ impl Drop for Profile {
     }
 }
 
-struct Running {
+pub(crate) struct Running {
     supervisor: HubSupervisor,
     statuses: mpsc::Receiver<HubStatus>,
     last: LastRefusal,
@@ -129,7 +129,7 @@ impl Running {
         let status = self.statuses.recv_timeout(PATIENCE);
         status.expect("the status changes")
     }
-    fn ready(&self) -> HubEndpoint {
+    pub(crate) fn ready(&self) -> HubEndpoint {
         assert_eq!(self.next(), HubStatus::Starting);
         assert_eq!(self.next(), HubStatus::Opening);
         match self.next() {
@@ -137,13 +137,13 @@ impl Running {
             other => panic!("the hub should be ready: {other:?} {:?}", self.last),
         }
     }
-    fn quit(self) {
+    pub(crate) fn quit(self) {
         assert_eq!(self.supervisor.stop(PATIENCE), StopOutcome::Drained);
     }
 }
 
 /// What the hub itself says about the paired device.
-async fn status(app: &App, hub: HubEndpoint) -> DeviceStatus {
+pub(crate) async fn status(app: &App, hub: HubEndpoint) -> DeviceStatus {
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, hub.port));
     app.client.set_local_address(Some(address)).unwrap();
     app.client.status().await.unwrap()

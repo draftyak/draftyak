@@ -216,4 +216,4 @@ pub fn for_app<R: tauri::Runtime>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

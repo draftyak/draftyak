@@ -1,6 +1,7 @@
 //! Synthetic hubs and key stores only. The panel is pressed as the approval window presses it.
 
 mod hub;
+mod two_computers;
 
 use std::{
     fs,
@@ -63,6 +64,7 @@ struct Computer {
     folder: Folder,
     clock: Arc<AtomicU64>,
     board: Board,
+    pace: Duration,
 }
 
 struct Host {
@@ -121,6 +123,7 @@ impl Computer {
             folder: Folder::new(),
             clock: Arc::new(AtomicU64::new(NOW)),
             board: Board::default(),
+            pace: Duration::from_millis(10),
         }
     }
 
@@ -141,7 +144,7 @@ impl Computer {
             folder: self.folder.join(""),
             device_name: "Office PC".into(),
             now: Now::new(move || clock.load(SeqCst)),
-            pace: Duration::from_millis(10),
+            pace: self.pace,
         })
         .await;
         App { connector, host }
@@ -853,6 +856,40 @@ async fn a_link_that_comes_during_a_slow_paste_is_shown_after_it_and_ends_with_t
     assert_eq!(app.connector.stage(), Stage::Pairing);
     panel.closed();
     assert_eq!(app.connector.stage(), Stage::None);
+}
+
+#[cfg(all(feature = "desktop", feature = "desktop-tests"))]
+#[tokio::test]
+async fn a_further_start_has_the_hub_asked_at_once_and_brings_its_link() {
+    use crate::{
+        instance::{LaunchRequest, desktop::serve},
+        shell::OpeningMain,
+    };
+    use tauri::{Manager, test::mock_app};
+
+    let (mut computer, mut hub) = (Computer::new(), Hub::start().await);
+    // By itself the app would ask again after a minute.
+    computer.pace = Duration::from_secs(60);
+    let running = computer.start().await;
+    running.waiting(&hub.code(0)).await.closed();
+    while timeout(Duration::from_secs(1), hub.event("status"))
+        .await
+        .is_ok()
+    {}
+
+    let (app, window) = (mock_app(), Window::default());
+    app.manage(OpeningMain::default());
+    app.manage(PendingLink::default());
+    app.manage(window.intake(&running));
+    for request in [LaunchRequest::Show, LaunchRequest::Pair(link(&Code::of(5)))] {
+        assert!(serve(app.handle(), request));
+        let asked = timeout(Duration::from_secs(20), hub.event("status")).await;
+        assert!(asked.is_ok(), "the hub isn't asked");
+    }
+    eventually(|| (window.asked() == 1).then_some(())).await;
+    let form = window.form();
+    assert_eq!(form.title, WAITING);
+    assert_eq!(form.problem.as_deref(), Some(Problem::Busy.text()));
 }
 
 #[tokio::test]

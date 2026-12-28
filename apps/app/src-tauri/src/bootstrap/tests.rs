@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::transport_adapter::tests::{DEVICE, PROFILE, opened};
 
-mod bundled_hub;
+pub(crate) mod bundled_hub;
 
 const SOON: Duration = Duration::from_millis(10);
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -109,10 +109,10 @@ fn hex(secret: &LaunchSecret) -> String {
 }
 
 /// One launch of the app. The credential store outlives it.
-struct App {
+pub(crate) struct App {
     secret: LaunchSecret,
     on_ready: OnReady,
-    client: Arc<HubClient>,
+    pub(crate) client: Arc<HubClient>,
 }
 impl App {
     async fn launch(records: &TestStore, profile: &str) -> Self {
@@ -123,11 +123,11 @@ impl App {
             secret,
         }
     }
-    async fn ready(&self, hub: HubEndpoint) -> Result<(), &'static str> {
+    pub(crate) async fn ready(&self, hub: HubEndpoint) -> Result<(), &'static str> {
         (self.on_ready)(hub, self.client.clone()).await
     }
     /// The stored device: its ID at the hub and the hash of its certificate's key.
-    fn device(&self) -> (String, [u8; 32]) {
+    pub(crate) fn device(&self) -> (String, [u8; 32]) {
         let paired = self.client.trust().admit().unwrap();
         let device = paired.hub().pairing().device_id().to_owned();
         (device, paired.hub().identity().transport_spki_hash())
