@@ -98,6 +98,31 @@ describe("a search", () => {
 		expect(found(box, Array.from({ length: 128 }, () => "o").join(" "))).toEqual([]);
 	});
 
+	it("finds the words on both sides of a NUL in a header", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([
+			{
+				thread: "a",
+				at: 1,
+				mail: {
+					subject: "alpha\0beta",
+					from: [{ address: "sender@mail.invalid", name: "\0gamma\0delta" }],
+				},
+			},
+		]) as [string];
+		for (const query of ["alpha", "beta", "gamma", "delta"])
+			expect(found(box, query), query).toEqual([id]);
+		// Where the text goes on after a NUL, SQLite no longer counts it.
+		expect(
+			f.session.store.read((sql) =>
+				sql.get(
+					"SELECT instr(subject,char(0)) AS subject,instr(addresses,char(0)) AS addresses FROM main.content_parsed_messages WHERE message_id=?",
+					[id],
+				),
+			),
+		).toEqual({ subject: 0, addresses: 0 });
+	});
+
 	it("finds nothing for a word in which the index knows no letter", async () => {
 		const box = await f.mailbox();
 		box.seed([{ thread: "a", at: 1, mail: text("needle \u19b0") }]);
