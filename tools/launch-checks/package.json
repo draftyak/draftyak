@@ -11,6 +11,7 @@
     "privacy": "node src/privacy-cli.ts ../..",
     "issues": "node src/issues-cli.ts",
     "runbook": "node src/runbook-cli.ts ../..",
+    "runbook:fake": "node src/runbook-fake-cli.ts ../..",
     "docs": "node src/docs-cli.ts ../../apps/docs/dist",
     "performance:samples": "node src/performance-samples-cli.ts",
     "threats": "node src/threats-cli.ts ../..",

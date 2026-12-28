@@ -257,6 +257,47 @@ The checker cannot tell whether a command really ran. Every summary says
 `"installedCandidateChecks":"required"`, because no fake result replaces the
 owner's walkthrough of the installed release candidate.
 
+## Suites behind the runbook
+
+`runbook:fake` runs the suites that are tied to the retained steps and writes the
+report that `runbook -- --results` reads:
+
+```sh
+pnpm build
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake -- --report ../fake.json
+pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake -- --report ../step-6.json --step 6
+```
+
+[`src/runbook-suites.ts`](src/runbook-suites.ts) splits what each step tells the
+owner to do and to expect into clauses in the runbook's own words. Prerequisites,
+the estimate, failure and cleanup have none. A clause names the tests that prove
+it against fakes, or the backlog item that brings such a test. What the runbook
+itself calls postponed is listed apart, and no step waits for it.
+
+The command first checks that the clauses leave nothing else of the step out, and
+that each named test belongs to a workspace package and runs on all three targets.
+It refuses a test that stands behind a condition, and a file with a test that is
+switched off, has a tag that leaves out a target or returns early by platform.
+
+It then runs one package at a time through that package's own `test` or
+`test:heavy` script, for at most 15 or 45 minutes each. It needs a clean checkout,
+a new report file outside it and no `DRAFTYAK_ENV_LIVE`. Without `--slow`, slow
+suites are named and left out.
+
+Leave the checkout alone until the command ends. It stops when a package's run
+ends in a changed checkout or when another commit was checked out meanwhile, even
+if you went back. A file that was changed and restored in between goes unnoticed.
+
+A step is `fake-passed` only when every clause has a suite and every suite ran
+and passed. A failed, killed or timed-out suite makes it `fake-failed`. When only
+the owner's own clauses (M11.14) are open, it is `real-machine-pending`. Otherwise
+it gets no result: a suite was left out, ran no test or skipped one, or a clause
+still waits for another item.
+
+Exit code 0 means that every chosen step is walked and 1 that at least one isn't.
+Exit code 2 means wrong arguments, refused input or an interrupted run; then
+there is no report.
+
 ## Threat ledger
 
 `threats` checks the [threat ledger](../../docs/threat-model.md) and the evidence

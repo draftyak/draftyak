@@ -49,6 +49,7 @@ Run each command from the repository root once its inputs exist.
 | Command | Availability | Use |
 |---|---|---|
 | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook -- --document-only` | Available | Check this document. A pass means that nothing is missing from it, not that a step was walked. |
+| `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake -- --report <file>` | Available | Run the suites that are tied to the steps and write a report of fake walkthroughs. A step isn't walked while one of its clauses has no suite. |
 | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook -- --results <file>` | Available | Check a report of fake walkthroughs against the checked-out commit and list every step that is still open. |
 | `pnpm demo` | Unavailable until M3.12 | Walk steps 3 and 4 against fake upstreams. |
 | `pnpm verify:m11` | Unavailable until M11.15 | Run the automated candidate gates. |
@@ -330,18 +331,18 @@ candidate sign-off.
 
 | Step | Required fake/automated prerequisite | Current dry-run status | Real check that fakes cannot establish |
 |---|---|---|---|
-| 1. Install and first-run recovery/PIN setup | M4 first-run tests, M10 isolated installer | NOT RUN | Owner installs the actual candidate, records its signing and first-run warnings and stores recovery material privately |
+| 1. Install and first-run recovery/PIN setup | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; M4 first-run tests, M10 isolated installer | NOT RUN | Owner installs the actual candidate, records its signing and first-run warnings and stores recovery material privately |
 | 2. Connect Gmail with the BYO client | M5 fake OAuth, disclosure and backfill controls | NOT RUN | Actual Google consent, granted scopes and account behavior |
-| 3. Draft, edit, approve, undo and send | `pnpm demo`, unavailable until M3.12; M4 approval and M5 fake Gmail | NOT RUN | Actual local and provider drafts and delivered thread and headers |
-| 4. Scheduled send, reply hold, missed window and cancellation | `pnpm demo`, unavailable until M3.12; M2 injected-clock scheduler and cancellation checks, M4 tray and M5 fake Gmail | NOT RUN | Real 3-minute and 5-minute windows, Quit and 20-minute restart, and cancellation from the installed Scheduled view or bundled CLI with no send and an editable draft |
+| 3. Draft, edit, approve, undo and send | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; `pnpm demo`, unavailable until M3.12; M4 approval and M5 fake Gmail | NOT RUN | Actual local and provider drafts and delivered thread and headers |
+| 4. Scheduled send, reply hold, missed window and cancellation | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; `pnpm demo`, unavailable until M3.12; M2 injected-clock scheduler and cancellation checks, M4 tray and M5 fake Gmail | NOT RUN | Real 3-minute and 5-minute windows, Quit and 20-minute restart, and cancellation from the installed Scheduled view or bundled CLI with no send and an editable draft |
 | 5. Calendar context and revoked secret address | - | POSTPONED | - |
-| 6. Disconnect, purge and read-only | M2 and M5 fake disconnect, purge and read-only controls | NOT RUN | Vendor disconnect, renewed consent and observed account scope |
+| 6. Disconnect, purge and read-only | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; M2 and M5 fake disconnect, purge and read-only controls | NOT RUN | Vendor disconnect, renewed consent and observed account scope |
 | 7. Slack DM, threaded send, scheduling and uninstall | M6 Slack fake schedule, uninstall and changed-fact controls: rename, archive, sharing, member growth and new reply | NOT RUN | Actual Slack app, owner identity, thread delivery and purge |
 | 8. Optional sign-in status | - | OPTIONAL | - |
-| 9. Second-device pairing, confirmation, send and revocation | M1b and M4 pairing suites, with wrong key, replayed proof and use after revocation | NOT RUN | Separate machine on the local network, native comparison, confirmation and revocation |
+| 9. Second-device pairing, confirmation, send and revocation | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; M1b and M4 pairing suites, with wrong key, replayed proof and use after revocation | NOT RUN | Separate machine on the local network, native comparison, confirmation and revocation |
 | 10. Local agent and client surfaces | - | POSTPONED | - |
 | 11. Remote clients, kill switch and pending session | - | POSTPONED | - |
-| 12. Recovery on another uninitialized machine | M2 two-machine property model, M10 real restore wrapper | NOT RUN | Actual second-machine uninitialized restore and no delivery |
+| 12. Recovery on another uninitialized machine | `pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake`; M2 two-machine property model, M10 real restore wrapper | NOT RUN | Actual second-machine uninitialized restore and no delivery |
 | 13. Real-phone SMS | - | POSTPONED | - |
 | 14. Python plugin | - | POSTPONED | - |
 

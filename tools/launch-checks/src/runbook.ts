@@ -1,12 +1,15 @@
 import { parseStrict } from "../../../packages/protocol/src/jcs.ts";
 
 export const runbookFile = "docs/runbook.md";
+/** Runs the suites that runbook-suites.ts ties to the steps; the matrix names it. */
+export const fakeCommand =
+	"pnpm --filter @draftyak/launch-checks --fail-if-no-match run runbook:fake";
 export const maxReportBytes: number = 16 * 1024;
 
 export const targets = ["win32-x64", "darwin-arm64", "linux-x64"] as const;
 const outcomes = ["fake-passed", "fake-failed", "real-machine-pending"] as const;
 export type Target = (typeof targets)[number];
-type Outcome = (typeof outcomes)[number];
+export type Outcome = (typeof outcomes)[number];
 
 export interface RunbookStep {
 	readonly step: number;
@@ -325,6 +328,8 @@ export interface RunbookSource {
 	readonly commit: string;
 	readonly commands: StepCommands;
 	readonly scripts: PackageScripts;
+	/** Steps with a clause that no suite proves, so their suites alone can't pass them. */
+	readonly unproved: ReadonlySet<number>;
 }
 
 export interface RunbookResult {
@@ -365,6 +370,8 @@ function readResult(value: unknown, row: number, source: RunbookSource): Runbook
 	if (command === undefined) return refuse("the runbook's matrix names no such command");
 	if (!commandExists(command, source.scripts))
 		return refuse("the command does not exist at this commit");
+	if (command === fakeCommand && given.outcome === "fake-passed" && source.unproved.has(entry.step))
+		return refuse("a clause of this step has no suite yet, so its suites can't pass it");
 	return {
 		step: entry.step,
 		target: targets.find((name) => name === given.target) ?? refuse("unknown target"),
