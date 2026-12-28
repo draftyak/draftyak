@@ -58,6 +58,7 @@ const PACKAGED: readonly string[] = [
 	"tools/launch-checks/src/docs-cli.ts",
 	"tools/launch-checks/src/issues-cli.ts",
 	"tools/launch-checks/src/metadata-cli.ts",
+	"tools/launch-checks/src/privacy-cli.ts",
 	"tools/launch-checks/src/runbook-cli.ts",
 	"tools/launch-checks/src/threats-cli.ts",
 	"tools/packaging/src/manifest.ts",
