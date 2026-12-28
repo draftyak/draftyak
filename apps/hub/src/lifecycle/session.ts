@@ -12,6 +12,7 @@ import { inspect, types } from "node:util";
 import type { IdentityProvider } from "@draftyak/extensions";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import type { InstanceLookup } from "../ai/instances/lookup.ts";
+import { createPolicyInstances } from "../ai/instances/policy-instances.ts";
 import {
 	createNativeAiInstancesHandle,
 	type NativeAiInstances,
@@ -485,6 +486,9 @@ function approvalPorts(
 ): NativeApprovalPorts {
 	return {
 		pairConfirmSas: nativePairingSas(session),
+		providerInstances: createPolicyInstances({
+			get: (db, ownerUserId, id) => nativeAiInstances(session).records.get(db, ownerUserId, id),
+		}),
 		...accountPorts(channels),
 		...(bundles && { plugins: () => nativePluginActivations(session) }),
 	};

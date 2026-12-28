@@ -5,6 +5,7 @@ import {
 } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, expect, it, vi } from "vitest";
+import type { NewAiInstance } from "../../src/ai/instances/store.ts";
 import type { NativeApprovalsHandle } from "../../src/identity/native-account-approvals.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { ProviderInstances } from "../../src/policy/instances.ts";
@@ -26,6 +27,8 @@ vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 	};
 });
 const HubSessions = await import("../../src/lifecycle/session.ts");
+const { nativeAiInstances } = HubSessions;
+const { hosted } = await import("../ai-providers/instances-fixture.ts");
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
 );
@@ -266,19 +269,44 @@ it("takes both only from a confirmed device that may administer the hub", async 
 	expect(actions(hub)).toEqual([]);
 });
 
-it("refuses both kinds until a store of providers is connected", async () => {
+/** A hub over its own store of provider instances. */
+async function real() {
 	const p = await policyFixture();
 	closing.push(() => p.f.files.remove());
-	const ids = [p.f.createAccount(), newId()];
+	const userId = native.owner(p.f.native);
+	const account = p.f.createAccount();
 	await p.retire();
 	const hub = await runHub(p.f.files);
-	for (const kind of [LOOSEN, AUTO])
-		expect(await statusOf(hub, p.f.device, "new-operation", { kind, ids })).toBe(
-			"400 INVALID_REQUEST",
-		);
-	// Taking something back doesn't wait for that.
-	expect(await takeBack(hub, p.f.device, stopPath(ids[0] as string))).toEqual({
-		consentWithdrawn: false,
-		autoDraftStopped: false,
+	const { records } = nativeAiInstances(hub.session);
+	return {
+		...{ hub, owner: p.f.device, account, userId, records },
+		create: (input: NewAiInstance): string =>
+			hub.session.store.write((tx) => records.create(tx, userId, input).id),
+	};
+}
+
+it("approves the owner's own provider instances as they are stored", async () => {
+	const { hub, owner, account, userId, records, create } = await real();
+	const instance = create(hosted({ training: "no-train" }));
+	const setState = (state: "enabled" | "disabled"): unknown =>
+		hub.session.store.write((tx) => records.setState(tx, userId, instance, state));
+	const opened = (kind: string, id = instance): Promise<string> =>
+		statusOf(hub, owner, "new-operation", { kind, ids: [account, id] });
+	for (const kind of [LOOSEN, AUTO]) {
+		expect(await opened(kind, newId())).toBe("404 NOT_FOUND");
+		setState("disabled");
+		expect(await opened(kind)).toBe("404 NOT_FOUND");
+		setState("enabled");
+		expect(await approve(hub, owner, kind, [account, instance])).toMatchObject({
+			kind,
+			subject: { account, instance, providerName: "Messages", endpoint: ENDPOINTS.own },
+		});
+	}
+	expect(await opened(LOOSEN, create(hosted()))).toBe("409 STALE");
+	// Taking it back doesn't ask whether the provider is still in use.
+	setState("disabled");
+	expect(await takeBack(hub, owner, withdrawPath(account, instance))).toEqual({
+		consentWithdrawn: true,
+		autoDraftStopped: true,
 	});
 });
