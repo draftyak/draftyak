@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::io::{self, ErrorKind, Read, Write};
+use std::ops::RangeInclusive;
 
 use serde::Deserialize;
 use zeroize::Zeroizing;
@@ -9,11 +10,38 @@ use zeroize::Zeroizing;
 const MAX_FRAME_BYTES: u32 = 4096;
 // The largest integer that the hub's numbers hold exactly.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+/// The hub's own limits for a start from a backup (`apps/hub/src/kernel/sidecar-frame.ts`).
+const PIN_DIGITS: RangeInclusive<usize> = 6..=64;
+const PATH_BYTES: RangeInclusive<usize> = 1..=4096;
 const RESUMED: &[u8] = br#"{"power":"resumed"}"#;
 const SHUTDOWN: &[u8] = br#"{"shutdown":true}"#;
 
 /// The first frame of every start. It holds the key material, so it is wiped when dropped.
 pub struct StartFrame(Zeroizing<Vec<u8>>);
+
+/// What a start that makes the hub from a backup needs besides the two keys.
+pub struct BackupStart<'a> {
+    pub recovery_code: &'a [u8; 20],
+    /// The restored hub's new PIN.
+    pub pin: &'a str,
+    /// The path of the backup file.
+    pub file: &'a str,
+}
+
+/// How a member of the start frame is written. Neither form needs escaping.
+enum Value<'a> {
+    LowerHex(&'a [u8]),
+    Digits(&'a str),
+}
+
+impl Value<'_> {
+    fn len(&self) -> usize {
+        match self {
+            Self::LowerHex(bytes) => 2 * bytes.len(),
+            Self::Digits(digits) => digits.len(),
+        }
+    }
+}
 
 impl StartFrame {
     /// The recovery code goes along, always the same one, until the hub has an owner.
@@ -22,24 +50,55 @@ impl StartFrame {
         bootstrap_secret: &[u8; 16],
         recovery_code: Option<&[u8; 20]>,
     ) -> Self {
-        const KEY: &[u8] = br#"{"masterKey":""#;
-        const SECRET: &[u8] = br#"","bootstrapSecret":""#;
-        const CODE: &[u8] = br#"","recoveryCode":""#;
-        const END: &[u8] = br#""}"#;
-        let code = recovery_code.map_or(0, |code| CODE.len() + 2 * code.len());
-        let length = KEY.len() + 64 + SECRET.len() + 32 + code + END.len();
+        let mut members = vec![
+            ("masterKey", Value::LowerHex(master_key)),
+            ("bootstrapSecret", Value::LowerHex(bootstrap_secret)),
+        ];
+        members.extend(recovery_code.map(|code| ("recoveryCode", Value::LowerHex(code))));
+        Self::of(&members)
+    }
+
+    /// The start that makes a hub in an empty data folder. `master_key` is the backup's own. `None`
+    /// if the hub would refuse the PIN or the length of the path.
+    pub fn from_backup(
+        master_key: &[u8; 32],
+        bootstrap_secret: &[u8; 16],
+        backup: &BackupStart<'_>,
+    ) -> Option<Self> {
+        let digits = backup.pin.bytes().all(|byte| byte.is_ascii_digit());
+        if !digits
+            || !PIN_DIGITS.contains(&backup.pin.len())
+            || !PATH_BYTES.contains(&backup.file.len())
+        {
+            return None;
+        }
+        Some(Self::of(&[
+            ("masterKey", Value::LowerHex(master_key)),
+            ("bootstrapSecret", Value::LowerHex(bootstrap_secret)),
+            ("recoveryCode", Value::LowerHex(backup.recovery_code)),
+            ("pin", Value::Digits(backup.pin)),
+            ("backupFile", Value::LowerHex(backup.file.as_bytes())),
+        ]))
+    }
+
+    fn of(members: &[(&str, Value<'_>)]) -> Self {
+        // `"name":"value"` and a comma or the last brace, after the first brace.
+        let member = |(name, value): &(&str, Value<'_>)| name.len() + value.len() + 6;
+        let length = 1 + members.iter().map(member).sum::<usize>();
         // Reserved up front, because growing would leave a copy behind.
         let mut frame = Zeroizing::new(Vec::with_capacity(4 + length));
         frame.extend_from_slice(&(length as u32).to_be_bytes());
-        frame.extend_from_slice(KEY);
-        push_lower_hex(&mut frame, master_key);
-        frame.extend_from_slice(SECRET);
-        push_lower_hex(&mut frame, bootstrap_secret);
-        if let Some(code) = recovery_code {
-            frame.extend_from_slice(CODE);
-            push_lower_hex(&mut frame, code);
+        for (at, (name, value)) in members.iter().enumerate() {
+            frame.extend_from_slice(if at == 0 { b"{\"" } else { b",\"" });
+            frame.extend_from_slice(name.as_bytes());
+            frame.extend_from_slice(b"\":\"");
+            match value {
+                Value::LowerHex(bytes) => push_lower_hex(&mut frame, bytes),
+                Value::Digits(digits) => frame.extend_from_slice(digits.as_bytes()),
+            }
+            frame.push(b'"');
         }
-        frame.extend_from_slice(END);
+        frame.push(b'}');
         Self(frame)
     }
 
