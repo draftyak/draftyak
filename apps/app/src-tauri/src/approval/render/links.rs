@@ -1,8 +1,9 @@
-//! Every web link in what is sent, and every mail link in chat markup, by the host it really opens.
+//! Every web link in what is sent, and every mail link in chat, by the host it really opens.
 //!
-//! The rules follow the hub's link flags: hidden characters are ignored and closing punctuation
-//! isn't part of a link. Chat markup such as `<address|label>` is read too, because where it acts
-//! the reader sees only its label.
+//! The rules follow the hub's link flags: the characters it ignores are left out and closing
+//! punctuation isn't part of a link. Chat markup such as `<address|label>` is read where it acts,
+//! because the reader sees only its label there. Elsewhere it is plain text, and its label can be a
+//! link too.
 
 use std::collections::HashMap;
 
@@ -13,7 +14,7 @@ use url::Url;
 use super::{
     live_markup,
     people::{Badge, Host, host},
-    text::{Text, hidden},
+    text::{Text, ignored},
 };
 use crate::approval::snapshot::Refusal;
 
@@ -63,6 +64,10 @@ fn is_web(address: &str) -> bool {
     starts_with(address, "http:") || starts_with(address, "https:")
 }
 
+fn is_mail(address: &str) -> bool {
+    starts_with(address, "mailto:")
+}
+
 /// The part of a raw match that is the address, without the punctuation that closes a sentence.
 fn trimmed(raw: &str) -> &str {
     let address = raw.trim_end_matches(|ch| "),.;!?]}".contains(ch));
@@ -85,31 +90,53 @@ fn markup(text: &str) -> Option<(Found<'_>, usize)> {
         Some((address, label)) => (address, Some(label)),
         None => (&inner[..end], None),
     };
-    let known = is_web(address) || starts_with(address, "mailto:");
+    let known = is_web(address) || is_mail(address);
     known.then_some((Found { address, label }, end + 2))
 }
 
-fn find(text: &str, chat: bool) -> Vec<Found<'_>> {
+/// What a plain address can be read as. No host holds a bar, so one can end the address there, but
+/// one before an `@` or in a path can also belong to it. Both count when they open different hosts.
+fn readings(address: &str) -> Vec<&str> {
+    let Some((first, _)) = address.split_once('|') else {
+        return vec![address];
+    };
+    let own = |address: &str| Some(parsed(address)?.host_str()?.to_owned());
+    let first = trimmed(first);
+    match (own(first), own(address)) {
+        (Some(_), None) => vec![first],
+        (Some(one), Some(other)) if one != other => vec![first, address],
+        _ => vec![address],
+    }
+}
+
+fn find(text: &str, chat: bool, live: bool) -> Vec<Found<'_>> {
+    let starts_address =
+        |text: &str| is_web(text) || starts_with(text, "www.") || (chat && is_mail(text));
     let mut found = Vec::new();
     let (mut position, mut after_word) = (0, false);
     while let Some(ch) = text[position..].chars().next() {
         let rest = &text[position..];
-        if chat && let Some((link, length)) = markup(rest) {
+        if live && let Some((link, length)) = markup(rest) {
             found.push(link);
             position += length;
             after_word = false;
             continue;
         }
-        if is_web(rest) || (!after_word && starts_with(rest, "www.")) {
+        if starts_address(rest) && !(after_word && starts_with(rest, "www.")) {
             let end = rest
-                .find(|ch: char| ch.is_whitespace() || "<>\"'".contains(ch))
-                .unwrap_or(rest.len());
+                .char_indices()
+                .find(|&(at, ch)| {
+                    ch.is_whitespace()
+                        || "<>\"'".contains(ch)
+                        || (ch == '|' && starts_address(&rest[at + 1..]))
+                })
+                .map_or(rest.len(), |(at, _)| at);
             let address = trimmed(&rest[..end]);
             if !matches!(address.split_once(':'), Some((_, ""))) && address.len() > 4 {
-                found.push(Found {
+                found.extend(readings(address).into_iter().map(|address| Found {
                     address,
                     label: None,
-                });
+                }));
                 position += end;
                 after_word = false;
                 continue;
@@ -122,7 +149,7 @@ fn find(text: &str, chat: bool) -> Vec<Found<'_>> {
 }
 
 fn parsed(address: &str) -> Option<Url> {
-    let web = if starts_with(address, "mailto:") {
+    let web = if is_mail(address) {
         let (_, domain) = address.split('?').next()?.rsplit_once('@')?;
         Url::parse(&format!("http://{domain}"))
     } else if is_web(address) {
@@ -136,7 +163,7 @@ fn parsed(address: &str) -> Option<Url> {
 /// Whether a label names a host other than the link's own.
 fn names_another_host(label: &str, own: &str) -> bool {
     label
-        .split(|ch: char| ch.is_whitespace() || "<>\"'()[],;".contains(ch))
+        .split(|ch: char| ch.is_whitespace() || "<>\"'()[],;|".contains(ch))
         .filter(|word| word.trim_matches('.').contains('.'))
         .filter_map(|word| {
             let name = word.rsplit_once('@').map_or(word, |(_, domain)| domain);
@@ -182,14 +209,9 @@ pub fn links(snapshot: &SendSnapshotV1) -> Result<Vec<LinkGroup>, Refusal> {
         (&snapshot.body().text, Place::Message),
         (&snapshot.body().footer, Place::Footer),
     ] {
-        let visible: String = part
-            .chars()
-            .filter(|ch| !hidden(*ch) || matches!(ch, '\n' | '\t'))
-            .collect();
-        for mut found in find(&visible, snapshot.chat().is_some()) {
-            if place == Place::Footer || !live_markup(snapshot) {
-                found.label = None;
-            }
+        let visible: String = part.chars().filter(|ch| !ignored(*ch)).collect();
+        let live = place == Place::Message && live_markup(snapshot);
+        for found in find(&visible, snapshot.chat().is_some(), live) {
             let (own, link) = describe(&found, place);
             let index = match known.get(&own) {
                 Some(index) => *index,

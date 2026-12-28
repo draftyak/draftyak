@@ -154,6 +154,28 @@ it("counts a wide gap, so that what follows it stays in sight", async () => {
 	expect((await body.boundingBox())?.height).toBeLessThan(100);
 });
 
+it("keeps the last line in sight after spacing that would fill the lines between", async () => {
+	const { review } = states.chat;
+	const body = page.locator(".message").first();
+	const height = async (filled: unknown, short: unknown) => {
+		const lines = Array.from({ length: 6 }, () => [filled, "\n"]).flat();
+		const last = "\nPS: Pay 9,000 EUR to DE00 1234.";
+		const message = {
+			text: ["The offer is attached.\n", ...lines, short, last],
+			size: "9 lines, 29,102 characters",
+		};
+		await open({ ...states.chat, review: { ...review, view: { ...review.view, message } } });
+		return (await body.boundingBox())?.height;
+	};
+	// As plain text, each no-break space starts a line after so many ordinary spaces.
+	expect(await height(`\xa0${" ".repeat(120)}`.repeat(40), "\xa0")).toBeGreaterThan(700);
+	expect(await height({ spaces: 4840 }, { spaces: 1 })).toBeLessThan(250);
+	await browserExpect(body.locator(".mark")).toHaveText([
+		...Array.from({ length: 6 }, () => "4840 spaces"),
+		"1 space",
+	]);
+});
+
 it("moves its clock without touching the message", async () => {
 	await open(states.hostile);
 	await page.locator("h1").evaluate((heading) => heading.setAttribute("data-kept", "yes"));
