@@ -1,4 +1,11 @@
-import { appendFileSync, chmodSync, existsSync, lstatSync, readFileSync } from "node:fs";
+import {
+	appendFileSync,
+	chmodSync,
+	existsSync,
+	lstatSync,
+	readdirSync,
+	readFileSync,
+} from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -233,16 +240,55 @@ describe("unpacking a reserved candidate again", { concurrent: false }, () => {
 		expect(stored(current)).toEqual(before);
 	});
 
-	it("refuses a folder that has changed, and doesn't touch it", async () => {
-		const { registry } = await setup();
-		const candidate = await reserve(registry, first, 0);
-		const file = path.join(candidate.installed.bundle.directory, "lib", "helper.mjs");
+	const changed = `${helperBody}// DYTEST changed\n`;
+	function change({ installed: { bundle } }: PluginCandidateRecord): string {
+		const file = path.join(bundle.directory, "lib", "helper.mjs");
 		chmodSync(file, 0o600);
 		appendFileSync(file, "// DYTEST changed\n");
-		await expect(registry.unpackCandidate(candidate, first.archive)).rejects.toMatchObject({
+		return file;
+	}
+
+	it("sets a folder aside that has changed, and tells the two apart", async () => {
+		const { current, registry } = await setup();
+		const candidate = await reserve(registry, first, 0);
+		const before = stored(current);
+		expect(await registry.isUnpacked(candidate)).toBe(true);
+		const file = change(candidate);
+		expect(await registry.isUnpacked(candidate)).toBe(false);
+		expect(await registry.unpackCandidate(candidate, first.archive)).toEqual(candidate);
+		expect(await registry.isUnpacked(candidate)).toBe(true);
+		expect(readFileSync(file, "utf8")).toBe(helperBody);
+		const { root } = current.files;
+		const [aside = "", ...others] = readdirSync(root).filter((name) =>
+			name.startsWith(".damaged-"),
+		);
+		expect(others).toEqual([]);
+		expect(readFileSync(path.join(root, aside, "lib", "helper.mjs"), "utf8")).toBe(changed);
+		expect(stored(current)).toEqual(before);
+	});
+
+	it("does so for a recorded version that is reserved anew", async () => {
+		const { current, registry } = await setup();
+		const candidate = await reserve(registry, first, 0);
+		select(current, registry, await reserve(registry, second, 0));
+		const file = change(candidate);
+		await expect(registry.isUnpacked(candidate)).rejects.toMatchObject({ code: "conflict" });
+		const { versionId } = await reserve(registry, first, 1);
+		expect(versionId).toBe(candidate.versionId);
+		expect(readFileSync(file, "utf8")).toBe(helperBody);
+	});
+
+	it("never replaces the selected version's files", async () => {
+		const { current, registry } = await setup();
+		select(current, registry, await reserve(registry, first, 0));
+		const again = await reserve(registry, first, 1);
+		const file = change(again);
+		await expect(registry.unpackCandidate(again, first.archive)).rejects.toMatchObject({
 			code: "install",
 		});
-		expect(readFileSync(file, "utf8")).toBe(`${helperBody}// DYTEST changed\n`);
+		current.database.write((scope) => registry.disable(scope, first.id, 1));
+		await expect(reserve(registry, first, 2)).rejects.toMatchObject({ code: "install" });
+		expect(readFileSync(file, "utf8")).toBe(changed);
 	});
 
 	it("takes only the candidate of the current selection and its own package", async () => {

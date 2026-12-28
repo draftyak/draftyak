@@ -255,20 +255,14 @@ function recheck(tree: Tree): void {
 		if (!unchanged(last, lstatSync(name, { bigint: true }))) refuse();
 }
 
-/**
- * Renames the verified tree to its final name, never over an existing one, rechecking the whole
- * tree before each attempt; POSIX flushes the root.
- */
-export async function place(tree: Tree, destination: string, active: () => void): Promise<void> {
-	const top = recorded(tree.directories, tree.top);
+/** Renames, never over an existing name, with `check` right before each attempt. */
+async function move(from: string, to: string, check: () => void): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
-		active();
-		rootDirectory(tree.root, tree.rootStat);
-		recheck(tree);
-		absent(destination);
+		check();
+		absent(to);
 		try {
-			renameSync(tree.top, destination);
-			break;
+			renameSync(from, to);
+			return;
 		} catch (error) {
 			const wait = RENAME_RETRY_MS[attempt];
 			const code = (error as NodeJS.ErrnoException).code ?? "";
@@ -277,6 +271,36 @@ export async function place(tree: Tree, destination: string, active: () => void)
 			await delay(wait);
 		}
 	}
+}
+
+/**
+ * Moves whatever has a final name to a random one beside it, if there is anything. It can hold what
+ * nobody wrote here, so it is neither read nor followed.
+ */
+export async function setAside(
+	root: string,
+	rootStat: BigIntStats,
+	destination: string,
+	unused: () => void,
+): Promise<void> {
+	if (lstatSync(destination, { throwIfNoEntry: false }) === undefined) return;
+	await move(destination, path.join(root, `.damaged-${randomBytes(16).toString("hex")}`), () => {
+		rootDirectory(root, rootStat);
+		unused();
+	});
+}
+
+/**
+ * Renames the verified tree to its final name, rechecking the whole tree before each attempt; POSIX
+ * flushes the root.
+ */
+export async function place(tree: Tree, destination: string, active: () => void): Promise<void> {
+	const top = recorded(tree.directories, tree.top);
+	await move(tree.top, destination, () => {
+		active();
+		rootDirectory(tree.root, tree.rootStat);
+		recheck(tree);
+	});
 	directory(destination, top);
 	if (!WINDOWS) withDirectory(tree.root, tree.rootStat, fsyncSync);
 }

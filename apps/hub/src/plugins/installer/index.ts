@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { isProxy } from "node:util/types";
 import { egressDigest, manifestDigest, sendTemplateDigest } from "@draftyak/protocol/digests";
@@ -43,6 +44,7 @@ import {
 	recheckExisting,
 	rootDirectory,
 	seal,
+	setAside,
 	stage,
 	type Tree,
 } from "./tree.ts";
@@ -108,11 +110,26 @@ export interface PluginInstaller {
 	 */
 	install(id: BundledPluginId, version: string, archive: Uint8Array): Promise<InstalledPlugin>;
 	/**
+	 * As `install`, for a version whose recorded files are gone or damaged: what has its name is moved
+	 * aside inside the directory first. `unused` runs right before the move, and refuses by throwing.
+	 */
+	reinstall(
+		id: BundledPluginId,
+		version: string,
+		archive: Uint8Array,
+		unused: () => void,
+	): Promise<InstalledPlugin>;
+	/**
 	 * Rechecks the existing deterministic target against this factory's native pin and the original
 	 * archive. It writes nothing and returns only artifact facts, not installation history, review
 	 * or execution authority. A missing, changed, extra, linked or unsealed entry refuses.
 	 */
 	inspect(id: BundledPluginId, version: string, archive: Uint8Array): Promise<InstalledPlugin>;
+	/**
+	 * Whether the files of an earlier result are all there, unchanged. It reads them but no package, so
+	 * it is cheap, and says nothing of what the release holds.
+	 */
+	isIntact(installed: InstalledPlugin): Promise<boolean>;
 	/** Refuses later operations and resolves once every in-flight operation has settled. */
 	close(): Promise<void>;
 }
@@ -461,10 +478,22 @@ async function createPluginInstaller(
 			preparePinnedPackage(supplied, pin.package);
 			return archive;
 		};
+		const placeOf = ({ id, package: { integrity } }: BundledPluginPin): string =>
+			path.join(root, `${id}-${Buffer.from(integrity.slice(7), "base64").toString("hex")}`);
+		/** Refuses unless what is unpacked is exactly this, sealed and with nothing beside it. */
+		const compare = async (bundle: InstalledBundle): Promise<void> => {
+			const { directory, inventory } = bundle;
+			const names = inventory.files.map((file) => file.path);
+			const tree = existingTree(root, rootStat, directory, names);
+			await verifyBundle(bundle);
+			active();
+			recheckExisting(tree);
+		};
 		const run = async (
 			id: unknown,
 			version: unknown,
 			archive: unknown,
+			unused?: () => void,
 		): Promise<InstalledPlugin> => {
 			let tree: Tree | undefined;
 			try {
@@ -476,9 +505,13 @@ async function createPluginInstaller(
 				active();
 				const prepared = preparePinnedPackage(source, pin.package);
 				const manifest = declaration(prepared, pin.id);
-				const digest = Buffer.from(pin.package.integrity.slice(7), "base64").toString("hex");
-				const destination = path.join(root, `${pin.id}-${digest}`);
+				const destination = placeOf(pin);
 				mutex.acquire();
+				if (unused)
+					await setAside(root, rootStat, destination, () => {
+						active();
+						unused();
+					});
 				tree = stage(root, rootStat, destination);
 				await materialize(tree, prepared.files, active);
 				active();
@@ -509,29 +542,29 @@ async function createPluginInstaller(
 				if (typeof id !== "string" || typeof version !== "string") refuse();
 				const pin = pins.get(`${id}\0${version}`);
 				if (!pin) refuse();
+				const destination = placeOf(pin);
+				// The original archive costs a read of all of the app's files.
+				if (!existsSync(destination)) refuse();
 				const source = native ? await originalArchive(pin, archive) : archive;
 				active();
 				const prepared = preparePinnedPackage(source, pin.package);
 				const manifest = declaration(prepared, pin.id);
-				const digest = Buffer.from(pin.package.integrity.slice(7), "base64").toString("hex");
-				const destination = path.join(root, `${pin.id}-${digest}`);
-				const tree = existingTree(
-					root,
-					rootStat,
-					destination,
-					prepared.inventory.files.map((file) => file.path),
-				);
-				await verifyBundle(
-					Object.freeze({ directory: destination, inventory: prepared.inventory }),
-				);
-				active();
-				recheckExisting(tree);
+				await compare(Object.freeze({ directory: destination, inventory: prepared.inventory }));
 				return installedFacts(prepared, manifest, destination);
 			} catch {
 				throw new PluginInstallError();
 			}
 		};
-		const track = (result: Promise<InstalledPlugin>): Promise<InstalledPlugin> => {
+		const isIntact = async ({ bundle }: InstalledPlugin): Promise<boolean> => {
+			try {
+				active();
+				await compare(bundle);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const track = <T>(result: Promise<T>): Promise<T> => {
 			const settled = result.then(
 				() => undefined,
 				() => undefined,
@@ -547,6 +580,12 @@ async function createPluginInstaller(
 		): Promise<InstalledPlugin> => {
 			return track(run(id, version, archive));
 		};
+		const reinstall = (
+			id: BundledPluginId,
+			version: string,
+			archive: Uint8Array,
+			unused: () => void,
+		): Promise<InstalledPlugin> => track(run(id, version, archive, unused));
 		let closePromise: Promise<void> | undefined;
 		const close = (): Promise<void> => {
 			closed = true;
@@ -562,8 +601,10 @@ async function createPluginInstaller(
 		};
 		return Object.freeze({
 			install,
+			reinstall,
 			inspect: (id: BundledPluginId, version: string, archive: Uint8Array) =>
 				track(reinspect(id, version, archive)),
+			isIntact: (installed: InstalledPlugin) => track(isIntact(installed)),
 			close,
 		});
 	} catch {
