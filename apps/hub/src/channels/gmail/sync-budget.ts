@@ -110,3 +110,11 @@ export class GmailReadBudget {
 		return 0;
 	}
 }
+
+const budgets = new WeakMap<object, GmailReadBudget>();
+/** The one budget of a session's store, for everything that reads its mailboxes. */
+export function sharedGmailReadBudget(store: object, clock: Clock): GmailReadBudget {
+	const shared = budgets.get(store) ?? new GmailReadBudget(clock);
+	budgets.set(store, shared);
+	return shared;
+}
