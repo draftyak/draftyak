@@ -566,10 +566,23 @@ const byName = String.raw`(?!undefined\b|null\b)[A-Za-z_]\w*\s*(?:,\s*\d[\w.* ]*
 const afterTitle = String.raw`\s*,\s*(?:\{((?:\s*${option},?)*)\s*\}\s*,\s*)?(?:${written}|\w+\(\s*${written}|${byName})`;
 const switchedOff = /\.(?:skip|todo|fails|only)\b/;
 
+/** A test that a run of its file includes. */
+interface FoundTest {
+	/** The targets that its tags let it run on. */
+	readonly targets: readonly Target[];
+}
+
+/** The targets that no tag in this text leaves out. */
+function taggedTargets(text: string): readonly Target[] {
+	const tags = text.match(/requires:[\w-]+/g) ?? [];
+	return targets.filter((target) =>
+		tags.every((name) => systemTags.get(name)?.includes(target) ?? true),
+	);
+}
+
 // Biome starts every test call on a line of its own, and a wrapped `each` table ends at that
 // line's indentation. That is enough to tell a test from a comment, a suite and a longer title.
-// Each test found is returned as its tags.
-function scriptTests(source: string, title: string): string[][] {
+function scriptTests(source: string, title: string): FoundTest[] {
 	const named = new RegExp(`\\(\\s*(["'\`])${RegExp.escape(title)}\\1${afterTitle}`, "g");
 	const tests = [...source.matchAll(named)].filter(({ index }) => {
 		const lines = source.slice(0, index).split("\n");
@@ -589,10 +602,10 @@ function scriptTests(source: string, title: string): string[][] {
 			)
 		);
 	});
-	return tests.map(([, , options = ""]) => options.match(/requires:[\w-]+/g) ?? []);
+	return tests.map(([, , options = ""]) => ({ targets: taggedTargets(options) }));
 }
 
-function rustTests(source: string, title: string, command: string): string[][] {
+function rustTests(source: string, title: string, command: string): FoundTest[] {
 	const named = new RegExp(
 		`((?:^[ \\t]*(?:#\\[|//)[^\\n]*\\n)+)[ \\t]*(?:pub )?(?:async )?fn ${RegExp.escape(title)}\\(`,
 		"gm",
@@ -610,25 +623,30 @@ function rustTests(source: string, title: string, command: string): string[][] {
 				/^[ \t]*#\[(?:\w+::)*test\b/m.test(attributes) &&
 				covers(/^[ \t]*#\[ignore\b/m.test(attributes)),
 		)
-		.map(() => []);
+		.map(() => ({ targets }));
+}
+
+/** Each test with this written title that a run of its file includes, so none that is switched off. */
+export function findTests(
+	text: string,
+	{ file, title, command }: Pick<ThreatEvidence, "file" | "title" | "command">,
+): FoundTest[] {
+	// Only at the start of a line: glob strings hold the same characters.
+	const source = text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "");
+	return file.endsWith(".rs") ? rustTests(source, title, command) : scriptTests(source, title);
 }
 
 /** The evidence rules that a row breaks in this repository. */
 function brokenRules(evidence: ThreatEvidence, repository: EvidenceRepository): string[] {
-	const { file, title, command, commit, result } = evidence;
+	const { file, commit, result } = evidence;
 	const rules = result === "passed" ? [] : ["evidence-not-passed"];
 	const text = repository.text(file);
 	if (text === undefined) return [...rules, "evidence-file-missing"];
-	// Only at the start of a line: glob strings hold the same characters.
-	const source = text.replace(/^[ \t]*\/\*[\s\S]*?\*\//gm, "");
-	const tests = file.endsWith(".rs")
-		? rustTests(source, title, command)
-		: scriptTests(source, title);
-	const runsOn = (target: Target): boolean =>
-		tests.flat().every((name) => systemTags.get(name)?.includes(target) ?? true);
-	if (tests.length !== 1)
-		rules.push(tests.length === 0 ? "evidence-test-missing" : "evidence-test-repeated");
-	else if (!evidence.targets.every(runsOn)) rules.push("evidence-target-skipped");
+	const [test, ...others] = findTests(text, evidence);
+	if (!test) rules.push("evidence-test-missing");
+	else if (others.length > 0) rules.push("evidence-test-repeated");
+	else if (!evidence.targets.every((target) => test.targets.includes(target)))
+		rules.push("evidence-target-skipped");
 	if (!repository.contains(commit)) rules.push("evidence-commit-unknown");
 	else if (!repository.unchangedSince(commit, file)) rules.push("evidence-stale");
 	return rules;

@@ -8,6 +8,7 @@ import {
 	type RunbookSource,
 	readRunbookReport,
 	runbookCoverage,
+	runbookProcedures,
 	runbookSteps,
 } from "../src/runbook.ts";
 
@@ -299,6 +300,43 @@ test("a problem names its line and step", () => {
 	expect(checkRunbookDocument(changed("**Expected:**", "**Then:**", 2), scripts).problems).toEqual([
 		{ rule: "Expected is missing", line: lines.indexOf(heading(2)) + 1, step: 2 },
 	]);
+});
+
+test("reads what each retained step tells the owner to do and to expect, as plain text", () => {
+	const texts = [
+		"Prepare the synthetic input.",
+		"Observe the Date of the result.",
+		"the synthetic result appears.",
+	];
+	expect(runbookProcedures(sound)).toEqual(new Map(retained.map((step) => [step, texts])));
+	const wrapped = changed(
+		"2. Observe the `Date` of the result.",
+		"2. Observe the **shown** `Date`\n   of the result.\n\nRepeat it on another\nsystem.",
+		4,
+	);
+	expect(runbookProcedures(wrapped).get(4)).toEqual([
+		texts[0],
+		"Observe the shown Date of the result.",
+		"Repeat it on another system.",
+		texts[2],
+	]);
+});
+
+test.each([
+	{
+		where: "above its prerequisites",
+		from: "**Prerequisites:**",
+		to: "Do it.\n\n**Prerequisites:**",
+	},
+	{ where: "right on top of them", from: "**Prerequisites:**", to: "Do it.\n**Prerequisites:**" },
+	{ where: "behind its estimate", from: "1. Prepare", to: "Do it.\n\n1. Prepare" },
+	{ where: "between its list items", from: "2. Observe", to: "\nDo it.\n\n2. Observe" },
+	{ where: "behind its cleanup", from: /$/, to: "\nDo it.\n" },
+])("an instruction $where is part of the step", ({ from, to }) => {
+	const source = changed(from, to, 4);
+	expect(rules(source)).toEqual([]);
+	expect(runbookProcedures(source).get(4)).toHaveLength(4);
+	expect(runbookProcedures(source).get(4)).toContain("Do it.");
 });
 
 test("the readiness record names what every step waits for", () => {
