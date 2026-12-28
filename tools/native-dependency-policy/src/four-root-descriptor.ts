@@ -33,9 +33,9 @@ import {
 } from "./tool-provenance.ts";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
-const GRAPH = "3de9e7a425e39b66e256e3128ea8de517490c2da0d9a4d926d3a210718892ee8";
-const LOCK = "9381aad90ffbf1eafcd81d2b69e08203d8ce7db06b96c7dd3d5202654eb3c545";
-const POLICY = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
+const GRAPH = "085ea88f1b909996c3f81273fa5d3c2059b3c49125e5e7ce57ca4129af409125";
+const LOCK = "9b2e6eae36e07b4573842fd77726b024a26f650e852dcd66f37346d02654b7e3";
+const POLICY = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
@@ -44,7 +44,7 @@ const MEMBERS = [
 	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 ] as const;
-const PACKAGES = 532;
+const PACKAGES = 534;
 const TARGETS = [
 	["glib", "0.18.5", "RUSTSEC-2024-0429", "D102"],
 	["proc-macro-error", "1.0.4", "RUSTSEC-2024-0370", "D102"],
@@ -567,7 +567,7 @@ function checksumRows(bytes: Uint8Array): Map<string, string | null> {
 		if (rows.has(key)) return refuse();
 		rows.set(key, checksum);
 	}
-	if (rows.size !== 533) return refuse("FOUR_ROOT_INCOMPLETE");
+	if (rows.size !== PACKAGES) return refuse("FOUR_ROOT_INCOMPLETE");
 	return rows;
 }
 function list(value: unknown): ProjectionTuple {
@@ -581,7 +581,7 @@ function graphFacts(
 	const payload = graph.tuplePayload;
 	if (
 		graph.version !== 1 ||
-		graph.packageCount !== 533 ||
+		graph.packageCount !== PACKAGES ||
 		graph.digest !== GRAPH ||
 		hash(`draftyak/native-dependency-policy/graph/v1\0${encoded(payload)}`) !== GRAPH ||
 		payload[0] !== "graph" ||
@@ -591,7 +591,11 @@ function graphFacts(
 	const rows = list(payload[3]).map(list),
 		edges = list(payload[4]).map(list),
 		roots = list(list(payload[2])[2]).map(list);
-	if (rows.length !== 533 || roots.length !== 4 || graph.ancestorDigests.length !== TARGETS.length)
+	if (
+		rows.length !== PACKAGES ||
+		roots.length !== MEMBERS.length ||
+		graph.ancestorDigests.length !== TARGETS.length
+	)
 		return refuse();
 	const byKey = new Map<string, ProjectionTuple>(),
 		forward = new Map<string, Set<string>>();

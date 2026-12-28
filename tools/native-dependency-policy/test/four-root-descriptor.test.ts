@@ -389,9 +389,9 @@ import {
 type Source = ReturnType<typeof createFourRootDescriptorSource>;
 type Observation = Awaited<ReturnType<Source["observe"]>>;
 const sources: Source[] = [];
-const GRAPH_DIGEST = "3de9e7a425e39b66e256e3128ea8de517490c2da0d9a4d926d3a210718892ee8";
-const LOCK_SHA = "9381aad90ffbf1eafcd81d2b69e08203d8ce7db06b96c7dd3d5202654eb3c545";
-const POLICY_SHA = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
+const GRAPH_DIGEST = "085ea88f1b909996c3f81273fa5d3c2059b3c49125e5e7ce57ca4129af409125";
+const LOCK_SHA = "9b2e6eae36e07b4573842fd77726b024a26f650e852dcd66f37346d02654b7e3";
+const POLICY_SHA = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const MEMBERS = [
 	["crates/draftyak-protocol/Cargo.toml", "draftyak-protocol"],
@@ -570,8 +570,8 @@ function metadataForRealInputs() {
 }
 
 beforeAll(() => {
-	expect(graphBytes.length).toBe(1492739);
-	expect(hash(graphBytes)).toBe("d84fc50f4e5965732223478aad7633831da029f3d8a63e95b9894c97c320b05a");
+	expect(graphBytes.length).toBe(1501398);
+	expect(hash(graphBytes)).toBe("5370dafdb53f0247bde5743a4bfe069173980d4a3e79ab3b1b477854e1900baf");
 	expect(hash(policyBytes)).toBe(POLICY_SHA);
 	expect(hash(lockBytes)).toBe(LOCK_SHA);
 	expect(hash(rootManifest)).toBe(
@@ -812,7 +812,7 @@ describe("four-root descriptor synthetic orchestration", () => {
 		expect(data.lockDigest).toBe(LOCK_SHA);
 		expect(data.policySha256).toBe(POLICY_SHA);
 		expect(data.graph.digest).toBe(GRAPH_DIGEST);
-		expect(data.graph.packageCount).toBe(533);
+		expect(data.graph.packageCount).toBe(534);
 		expect(control.inputCaptures).toBe(1);
 		expect(
 			control.timeline.indexOf("inputs-captured") >= 0 &&

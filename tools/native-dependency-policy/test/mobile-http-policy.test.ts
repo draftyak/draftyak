@@ -20,10 +20,10 @@ const graphBytes = readFileSync(
 const policyBytes = readFileSync(
 	new URL("./fixtures/mobile-http-approved-policy.toml", import.meta.url),
 );
-const graphSha = "d84fc50f4e5965732223478aad7633831da029f3d8a63e95b9894c97c320b05a";
-const policySha = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
-const effectiveSha = "321b4dca02eba639dda329f9745476b7b9a1d45598e5627175ffac39819589ec";
-const graphDigest = "3de9e7a425e39b66e256e3128ea8de517490c2da0d9a4d926d3a210718892ee8";
+const graphSha = "5370dafdb53f0247bde5743a4bfe069173980d4a3e79ab3b1b477854e1900baf";
+const policySha = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
+const effectiveSha = "bcdb064abdcacd4e117df3b0936b72647c35496a1c04fc8ede93f14375aca6cd";
+const graphDigest = "085ea88f1b909996c3f81273fa5d3c2059b3c49125e5e7ce57ca4129af409125";
 const denyRow = Buffer.from('    { name = "reqwest" },\n');
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -59,9 +59,9 @@ function refuses(value: unknown, policy: unknown = policyBytes): void {
 }
 
 beforeAll(() => {
-	expect(graphBytes.length).toBe(1492739);
+	expect(graphBytes.length).toBe(1501398);
 	expect(sha(graphBytes) === graphSha).toBe(true);
-	expect(policyBytes.length).toBe(10591);
+	expect(policyBytes.length).toBe(10435);
 	expect(sha(policyBytes) === policySha).toBe(true);
 });
 
@@ -84,7 +84,7 @@ describe("finite mobile HTTP policy on the public projected graph", () => {
 	it("removes exactly one deny row from the genuine projected graph and pinned candidate", () => {
 		const value = graph();
 		const before = JSON.stringify(value);
-		expect(value.packageCount).toBe(533);
+		expect(value.packageCount).toBe(534);
 		expect(value.ancestorDigests.length).toBe(0);
 		expect(
 			createHash("sha256")
@@ -101,7 +101,7 @@ describe("finite mobile HTTP policy on the public projected graph", () => {
 			policyBytes.subarray(offset + denyRow.length),
 		]);
 		expect(denyRow.length).toBe(26);
-		expect(effective.length).toBe(10565);
+		expect(effective.length).toBe(10409);
 		expect(sha(effective) === effectiveSha).toBe(true);
 		expect(effective.equals(expected)).toBe(true);
 		expect(
