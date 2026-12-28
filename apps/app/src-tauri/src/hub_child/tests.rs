@@ -220,7 +220,7 @@ fn a_link_that_leads_to_the_whole_installation_is_followed() {
     std::os::unix::fs::symlink(&installation.0, &link).expect("link to the installation");
     let launch = HubLaunch::bundled(&link, &installation.0, []);
     fs::remove_file(&link).expect("remove the link");
-    let program = launch.expect("resolve the installation").0.program;
+    let program = launch.expect("resolve the installation").command.program;
     assert_eq!(
         program,
         real_path(&installation.node()).expect("resolve Node")

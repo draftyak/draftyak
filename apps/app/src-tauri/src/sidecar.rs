@@ -25,9 +25,9 @@ use policy::Restarts;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StartMaterialUnavailable;
 
-/// Supplies the start frame. It is asked again before every start, so a bootstrap secret can be
-/// new each time and no key has to be kept here. It may take long, as when the system first has to
-/// ask the user: it has a thread of its own, which no quit waits for.
+/// Supplies the start frame. It is asked again before every start, so that no key has to be kept
+/// here. The bootstrap secret stays the same for as long as the app runs. It may take long, as when
+/// the system first has to ask the user: it has a thread of its own, which no quit waits for.
 pub trait StartMaterial: Send + 'static {
     fn start_frame(&mut self) -> Result<StartFrame, StartMaterialUnavailable>;
 }

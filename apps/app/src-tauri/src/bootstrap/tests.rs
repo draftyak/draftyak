@@ -6,7 +6,6 @@ use std::{
     net::TcpListener,
     path::Path,
     process::{Child, ChildStdout, Command, Stdio},
-    time::Duration,
 };
 
 use draftyak_transport::{key_store::testing::TestStore, tls::certificate_spki_hash};
@@ -77,6 +76,9 @@ impl Hub {
     /// Starts it again on the same data, with the secret of the app that runs it now.
     fn restart(&mut self, secret: &LaunchSecret) {
         self.tell(json!({ "do": "restart", "secret": hex(secret) }));
+    }
+    fn close_window(&mut self) {
+        self.tell(json!({ "do": "close" }));
     }
     fn faults(&mut self, names: &[&str]) {
         self.tell(json!({ "do": "faults", "names": names }));
@@ -325,19 +327,38 @@ async fn a_failed_store_never_costs_the_device() {
 }
 
 #[tokio::test]
-async fn a_closed_window_and_a_strange_secret_are_refused() {
+async fn a_hub_with_an_owner_runs_on_without_this_computer() {
     let records = TestStore::new();
-    let app = App::launch(&records, PROFILE).await;
+    let mut hub = Hub::start(&LaunchSecret::random().unwrap());
+    hub.tell(json!({ "do": "own" }));
+    for _ in 0..2 {
+        let app = App::launch(&records, PROFILE).await;
+        for _ in 0..2 {
+            hub.restart(&app.secret);
+            assert_eq!(app.ready(hub.endpoint).await, Ok(()));
+            assert!(app.is_unpaired());
+        }
+        let refused = app.client.status().await.unwrap_err();
+        assert_eq!(refused.code(), "HUB_NOT_PAIRED");
+    }
+    let seen = hub.seen();
+    assert_eq!((seen.claims, seen.reveals), (4, 0));
+    assert!(seen.devices.is_empty());
+}
+
+#[tokio::test]
+async fn a_window_that_ran_out_opens_again_at_the_next_start() {
+    let app = App::launch(&TestStore::new(), PROFILE).await;
     let mut hub = Hub::start(&app.secret);
-    hub.tell(json!({ "do": "close" }));
-    assert_eq!(app.ready(hub.endpoint).await, Err("PAIR_WINDOW_CLOSED"));
-    // As if another app had started this hub.
-    hub.restart(&LaunchSecret::random().unwrap());
-    assert_eq!(app.ready(hub.endpoint).await, Err("PAIR_WINDOW_CLOSED"));
+    hub.close_window();
+    let (trust, mut claims) = (app.client.trust(), Claims::default());
+    let since = SystemTime::now() - Duration::from_secs(300);
+    let late = pair(trust, &app.secret, &mut claims, hub.endpoint, since).await;
+    assert_eq!(late, Err("PAIR_WINDOW_CLOSED"));
     assert!(app.is_unpaired());
-    assert!(hub.seen().devices.is_empty());
     hub.restart(&app.secret);
     app.ready(hub.endpoint).await.unwrap();
+    assert_eq!(hub.seen().devices, [app.device().0]);
 }
 
 #[tokio::test]
@@ -359,10 +380,8 @@ async fn two_profiles_have_their_own_hub_and_device() {
     let mut left_hub = Hub::start(&left.secret);
     let mut right_hub = Hub::start(&right.secret);
     // The other profile's hub takes no claim made with this one's secret.
-    assert_eq!(
-        left.ready(right_hub.endpoint).await,
-        Err("PAIR_WINDOW_CLOSED")
-    );
+    left.ready(right_hub.endpoint).await.unwrap();
+    assert!(left.is_unpaired() && right_hub.seen().devices.is_empty());
     left.ready(left_hub.endpoint).await.unwrap();
     right.ready(right_hub.endpoint).await.unwrap();
     assert!(left.device().1 != right.device().1);

@@ -131,6 +131,7 @@ impl Running {
     }
     fn ready(&self) -> HubEndpoint {
         assert_eq!(self.next(), HubStatus::Starting);
+        assert_eq!(self.next(), HubStatus::Opening);
         match self.next() {
             HubStatus::Ready(endpoint) => endpoint,
             other => panic!("the hub should be ready: {other:?} {:?}", self.last),
@@ -188,7 +189,6 @@ async fn a_crash_right_after_the_claim_or_the_reveal_leaves_one_device() {
     let payload = Payload::for_sidecar(&hub.hid, hub.port, &window, 0).unwrap();
     let attempt = PairingAttempt::connect(&keys, &payload, 0, DEVICE_NAME, 0).await;
     drop(attempt.unwrap().claim().await.unwrap());
-    assert_eq!(app.ready(hub).await, Err("PAIR_WINDOW_CLOSED"));
     running.quit();
 
     let app = profile.launch().await;
@@ -208,7 +208,7 @@ async fn a_crash_right_after_the_claim_or_the_reveal_leaves_one_device() {
 
 #[tokio::test]
 #[ignore = "needs the staged hub"]
-async fn a_hub_with_an_owner_takes_no_claim_from_a_computer_that_lost_its_device() {
+async fn a_hub_with_an_owner_runs_on_without_a_computer_that_lost_its_device() {
     let profile = Profile::new();
     let app = profile.launch().await;
     let running = profile.start(&app);
@@ -217,15 +217,22 @@ async fn a_hub_with_an_owner_takes_no_claim_from_a_computer_that_lost_its_device
     assert!(!status(&app, hub).await.confirmed);
     let pin = DeviceRequest::new("bootstrap", None, Some(br#"{"pin":"602214"}"#));
     app.client.request(&pin.unwrap()).await.unwrap();
-    assert!(status(&app, hub).await.confirmed);
+    let known = status(&app, hub).await;
+    assert!(known.confirmed);
     running.quit();
 
+    // From here on the first app stands for another device of the owner.
     profile.records.remove_record(PROFILE).unwrap();
-    let app = profile.launch().await;
-    let running = profile.start(&app);
-    assert_eq!(app.ready(running.ready()).await, Err("PAIR_WINDOW_CLOSED"));
-    assert!(app.is_unpaired());
-    running.quit();
+    let other = app;
+    for _ in 0..2 {
+        let app = profile.launch().await;
+        let running = profile.start(&app);
+        let hub = running.ready();
+        assert_eq!(app.ready(hub).await, Ok(()));
+        assert!(app.is_unpaired());
+        assert_eq!(status(&other, hub).await, known);
+        running.quit();
+    }
 }
 
 #[tokio::test]

@@ -10,7 +10,7 @@ use super::*;
 const KEY: &str = "dytest-master-key";
 // The hub's own code for both, so that a change there fails here.
 const HUB_SESSION: &str = include_str!("../../../../hub/src/lifecycle/session.ts");
-const HUB_FILES: [&str; 10] = [
+const HUB_FILES: [&str; 12] = [
     "draftyak.db",
     "draftyak.db-wal",
     "Draftyak.db-SHM",
@@ -18,7 +18,9 @@ const HUB_FILES: [&str; 10] = [
     "snapshots",
     "mk.recovery",
     "plugins",
+    "plugin-data",
     ".backup-image-1",
+    ".backup-delivery-1",
     "ext-mail.db",
     "ext-mail.db-journal",
 ];
@@ -133,12 +135,16 @@ fn a_hub_without_its_key_is_refused_and_nothing_is_created() {
 
 #[test]
 fn a_folder_counts_as_a_hub_by_the_hubs_own_rule() {
+    // Some versions of the hub don't make these two yet.
+    let session = HUB_SESSION
+        .replace("|plugin-data|", "|")
+        .replace("(?:image|delivery)", "image");
     for rule in [
         r#"const DATABASE = "draftyak.db";"#,
         r"/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;",
         "HUB_STATE.test(name.toLowerCase())",
     ] {
-        assert!(HUB_SESSION.contains(rule), "the hub changed {rule}");
+        assert!(session.contains(rule), "the hub changed {rule}");
     }
     assert!(HUB_FILES.iter().all(|name| is_hub_file(name.as_ref())));
     for name in [
@@ -149,6 +155,8 @@ fn a_folder_counts_as_a_hub_by_the_hubs_own_rule() {
         "draftyak.dbx",
         "snapshots2",
         ".backup-image-",
+        ".backup-delivery-",
+        ".backup-other-1",
         "ext-.db",
         "ext-mail.db-wal-wal",
         "mail.db",

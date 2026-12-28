@@ -8,6 +8,7 @@ const sockets = new Set();
 // Each device by the hash of its certificate's key. Like the real hub's store, it survives a restart.
 const devices = new Map();
 const seen = { claims: 0, reveals: 0, statuses: 0 };
+let owned = false;
 let window;
 // What goes wrong until a command says otherwise.
 let faults = [];
@@ -22,13 +23,14 @@ function sha256(...parts) {
 	return hash.digest("hex");
 }
 
-// What every start frame does: a window from its secret, which nobody has claimed yet.
+// What every start frame does: a window from its secret, which nobody has claimed yet. Once the hub
+// has an owner, it stays closed.
 function open(secret) {
 	const [pid, sec] = ["pid", "sec"].map((name) => {
 		const label = `draftyak/pair/v1/sidecar-${name}`;
 		return Buffer.from(hkdfSync("sha256", Buffer.from(secret, "hex"), "", label, 16));
 	});
-	window = { pid, sec, open: true, failures: 0, held: undefined };
+	window = { pid, sec, open: !owned, failures: 0, held: undefined };
 }
 
 function claim(socket, client, body) {
@@ -126,7 +128,12 @@ const commands = {
 		open(secret);
 		say({});
 	},
-	// The hub has its owner and never opens this window again.
+	own() {
+		owned = true;
+		window.open = false;
+		say({});
+	},
+	// As after its five minutes.
 	close() {
 		window.open = false;
 		say({});
