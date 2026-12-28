@@ -1,6 +1,6 @@
 //! The recovery code. It is drawn before the hub's first start and goes along with every start
-//! until the hub can have an owner. The approval window shows it once the PIN is set, and it is
-//! deleted here as soon as its owner has typed two of its groups back.
+//! until the hub can have an owner. The approval window shows it once the PIN is set and later on
+//! request, and it is deleted here as soon as its owner has typed two of its groups back.
 
 use std::{
     ffi::OsStr,
@@ -16,7 +16,7 @@ use draftyak_transport::key_store::{
 };
 use zeroize::Zeroizing;
 
-use super::{blocking, done::Done};
+use super::{blocking, done::Done, lost_code::LostCodePanel};
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work};
 
 /// What the hub makes from the code, as `mk.recovery` in the profile's folder.
@@ -28,7 +28,7 @@ const DATABASE: &str = "draftyak.db";
 const UNFINISHED: &str = "draftyak.db.unfinished";
 const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
 const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
-const GONE: &str = "This computer no longer holds the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
+const GONE: &str = "This computer doesn't have the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
 
 /// Whether the hub that runs now may get an owner.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +39,15 @@ pub(super) enum Binding {
     StartAgain,
     /// It has an owner already.
     Owned,
+}
+
+/// What is kept of the code once the hub has its owner.
+enum Kept {
+    Nothing,
+    /// Its owner hasn't confirmed it yet.
+    Code(RecoveryCode),
+    /// Nobody can read it any more.
+    Damaged,
 }
 
 /// What the next hub start does.
@@ -145,16 +154,17 @@ impl RecoveryKeeper {
         self.store()?.settle().map_err(StoreError::code)
     }
 
-    /// The code that the hub took and its owner hasn't confirmed yet, if there is one.
-    pub(super) fn waiting(&self) -> Result<Option<RecoveryCode>, &'static str> {
+    /// What waits for the hub's owner. The hub has to hold the code too.
+    fn waiting(&self) -> Result<Kept, &'static str> {
         match self.store()?.load() {
-            Ok(kept) => Ok(self.hub_has_code()?.then_some(kept.code)),
-            Err(StoreError::Missing) => Ok(None),
+            Ok(kept) if self.hub_has_code()? => Ok(Kept::Code(kept.code)),
+            Ok(_) | Err(StoreError::Missing) => Ok(Kept::Nothing),
+            Err(StoreError::Corrupt) => Ok(Kept::Damaged),
             Err(error) => Err(error.code()),
         }
     }
 
-    fn forget(&self) -> Result<(), &'static str> {
+    pub(super) fn forget(&self) -> Result<(), &'static str> {
         self.store()?.forget().map_err(StoreError::code)
     }
 
@@ -254,13 +264,22 @@ const GROUPS: [&str; 8] = [
     "Group 1", "Group 2", "Group 3", "Group 4", "Group 5", "Group 6", "Group 7", "Group 8",
 ];
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum View {
+    /// The panel came by itself, so nothing of the code is on the screen until its owner asks.
+    Waiting,
+    Code,
+    /// Two groups are asked back.
+    Question,
+}
+
 /// Shows the code and asks two groups back before it counts as written down. Closed early, it comes
 /// back with the same code.
 pub struct RecoveryPanel {
     keeper: Arc<RecoveryKeeper>,
     /// Or why it couldn't be read.
     code: Result<RecoveryCode, &'static str>,
-    asking: bool,
+    view: View,
     /// The groups to type back.
     question: [usize; 2],
     notes: Vec<&'static str>,
@@ -272,33 +291,41 @@ pub(super) async fn after_pin(
     keeper: &Arc<RecoveryKeeper>,
     mut notes: Vec<&'static str>,
 ) -> Box<dyn Panel> {
-    match unconfirmed(keeper, notes.clone()).await {
-        Some(panel) => Box::new(panel),
-        None => {
+    let code = match read(keeper).await {
+        Ok(Kept::Code(code)) => Ok(code),
+        Err(code) => Err(code),
+        Ok(kept) => {
+            if let Kept::Damaged = kept {
+                // An entry that stays is told once more at the next start.
+                let _ = forget(keeper).await;
+            }
             notes.push(GONE);
-            Box::new(Done::new(notes))
+            return Box::new(Done::new(notes));
         }
-    }
+    };
+    Box::new(RecoveryPanel::new(keeper, code, View::Code, notes))
 }
 
-pub(super) async fn unconfirmed(
-    keeper: &Arc<RecoveryKeeper>,
-    notes: Vec<&'static str>,
-) -> Option<RecoveryPanel> {
-    let code = read(keeper).await.transpose()?;
-    Some(RecoveryPanel {
-        keeper: keeper.clone(),
-        code,
-        asking: false,
-        question: question(),
-        notes,
-        problem: None,
-    })
+/// What a later start says about a code that its owner hasn't confirmed.
+pub(super) async fn unconfirmed(keeper: &Arc<RecoveryKeeper>) -> Option<Box<dyn Panel>> {
+    let code = match read(keeper).await {
+        Ok(Kept::Nothing) => return None,
+        Ok(Kept::Damaged) => return Some(Box::new(LostCodePanel::new(keeper.clone()))),
+        Ok(Kept::Code(code)) => Ok(code),
+        Err(code) => Err(code),
+    };
+    let panel = RecoveryPanel::new(keeper, code, View::Waiting, Vec::new());
+    Some(Box::new(panel))
 }
 
-async fn read(keeper: &Arc<RecoveryKeeper>) -> Result<Option<RecoveryCode>, &'static str> {
+async fn read(keeper: &Arc<RecoveryKeeper>) -> Result<Kept, &'static str> {
     let keeper = keeper.clone();
     blocking(move || keeper.waiting()).await
+}
+
+pub(super) async fn forget(keeper: &Arc<RecoveryKeeper>) -> Result<(), &'static str> {
+    let keeper = keeper.clone();
+    blocking(move || keeper.forget()).await
 }
 
 /// Two different groups, in the order they are read. They must say nothing about the code, so the
@@ -311,6 +338,22 @@ fn question() -> [usize; 2] {
 }
 
 impl RecoveryPanel {
+    fn new(
+        keeper: &Arc<RecoveryKeeper>,
+        code: Result<RecoveryCode, &'static str>,
+        view: View,
+        notes: Vec<&'static str>,
+    ) -> Self {
+        Self {
+            keeper: keeper.clone(),
+            code,
+            view,
+            question: question(),
+            notes,
+            problem: None,
+        }
+    }
+
     async fn confirm(&mut self, press: &Press) -> Next {
         let Ok(code) = &self.code else {
             return Next::Again;
@@ -326,8 +369,7 @@ impl RecoveryPanel {
             );
             return Next::Again;
         }
-        let keeper = self.keeper.clone();
-        match blocking(move || keeper.forget()).await {
+        match forget(&self.keeper).await {
             Ok(()) => self.end(),
             Err(code) => {
                 self.problem = Some(format!(
@@ -339,13 +381,15 @@ impl RecoveryPanel {
     }
 
     async fn read_again(&mut self) -> Next {
-        match read(&self.keeper).await.transpose() {
-            Some(code) => {
-                self.code = code;
-                Next::Again
+        self.code = match read(&self.keeper).await {
+            Ok(Kept::Code(code)) => Ok(code),
+            Err(code) => Err(code),
+            Ok(Kept::Damaged) => {
+                return Next::Open(Box::new(LostCodePanel::new(self.keeper.clone())));
             }
-            None => self.end(),
-        }
+            Ok(Kept::Nothing) => return self.end(),
+        };
+        Next::Again
     }
 
     fn end(&mut self) -> Next {
@@ -373,8 +417,8 @@ impl Panel for RecoveryPanel {
             text: (*note).into(),
         });
         let later = button(LATER, "Later", Style::Plain);
-        let (title, blocks, buttons) = match &self.code {
-            Err(code) => (
+        let (title, blocks, buttons) = match (&self.code, self.view) {
+            (Err(code), _) => (
                 "Your recovery code",
                 notes
                     .chain([text(format!(
@@ -383,7 +427,19 @@ impl Panel for RecoveryPanel {
                     .collect(),
                 vec![button(READ, "Try again", Style::Main), later],
             ),
-            Ok(code) if !self.asking => (
+            (Ok(_), View::Waiting) => (
+                "Your recovery code still waits for you",
+                vec![
+                    text(
+                        "You haven't confirmed yet that you wrote it down. If this computer is lost or breaks, a backup of your hub opens only with this code.",
+                    ),
+                    text(
+                        "Have paper ready, and show the code only while nobody else can see your screen.",
+                    ),
+                ],
+                vec![button(SHOW, "Show the code", Style::Main), later],
+            ),
+            (Ok(code), View::Code) => (
                 "Your recovery code",
                 notes
                     .chain([
@@ -402,7 +458,7 @@ impl Panel for RecoveryPanel {
                     .collect(),
                 vec![button(ASK, "I wrote it down", Style::Main), later],
             ),
-            Ok(_) => {
+            (Ok(_), View::Question) => {
                 let mut blocks = vec![text(
                     "Type these two groups from your note, so that you know it is right.",
                 )];
@@ -436,18 +492,18 @@ impl Panel for RecoveryPanel {
     fn press(&mut self, press: Press) -> Work<'_> {
         Box::pin(async move {
             self.problem = None;
-            match (press.action.as_str(), self.code.is_ok(), self.asking) {
+            match (press.action.as_str(), self.code.is_ok(), self.view) {
                 (LATER, ..) => return Next::Close,
                 (READ, false, _) => return self.read_again().await,
-                (ASK, true, false) => {
+                (ASK, true, View::Code) => {
                     let last = self.question;
                     while self.question == last {
                         self.question = question();
                     }
-                    self.asking = true;
+                    self.view = View::Question;
                 }
-                (SHOW, true, true) => self.asking = false,
-                (CHECK, true, true) => return self.confirm(&press).await,
+                (SHOW, true, View::Waiting | View::Question) => self.view = View::Code,
+                (CHECK, true, View::Question) => return self.confirm(&press).await,
                 _ => {}
             }
             Next::Again

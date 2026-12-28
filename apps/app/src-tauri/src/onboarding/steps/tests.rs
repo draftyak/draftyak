@@ -120,7 +120,7 @@ async fn the_next_step_is_what_the_hub_and_the_store_still_miss() {
     assert_eq!(app.opened(), ["Set your PIN"]);
     // The app ended right after the hub took the PIN. The code still waits.
     app.ask().await.unwrap();
-    assert_eq!(app.opened(), ["Your recovery code"]);
+    assert_eq!(app.opened(), ["Your recovery code still waits for you"]);
     scene.codes.remove_record(CODES).unwrap();
     app.ask().await.unwrap();
     assert_eq!(app.opened(), Vec::<Value>::new());
