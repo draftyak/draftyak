@@ -33,6 +33,7 @@ export const MAX_PARSED_ACCOUNT_RECORDS = 10_000;
 export const PARSED_READ_LIMIT = 100;
 export const PARSED_CLEANUP_LIMIT = 500;
 export const PARSED_SEARCH_SCAN_LIMIT = 100;
+/** A page ends before the mail that would take it past this. Its first mail always fits. */
 export const MAX_PARSED_SEARCH_BYTES = 4_194_304;
 export const MAX_PARSED_SEARCH_QUERY_BYTES = 1024;
 export const MAX_PARSED_SEARCH_QUERY_SCALARS = 256;
@@ -956,7 +957,6 @@ export class NativeParsedStore {
 				}),
 				"utf8",
 			);
-			if (bytes > MAX_PARSED_SEARCH_BYTES) refuse();
 			const hits = sql.all<Position>(SEARCH, [
 				token,
 				ftsMatch(token, terms),
@@ -978,10 +978,7 @@ export class NativeParsedStore {
 				if (record) {
 					const added =
 						Buffer.byteLength(JSON.stringify(record), "utf8") + (records.length === 0 ? 0 : 1);
-					if (bytes + added > MAX_PARSED_SEARCH_BYTES) {
-						if (records.length === 0) refuse();
-						break;
-					}
+					if (records.length > 0 && bytes + added > MAX_PARSED_SEARCH_BYTES) break;
 					records.push(record);
 					bytes += added;
 				}
@@ -996,7 +993,7 @@ export class NativeParsedStore {
 				after.checkpoint.revision !== context.checkpoint.revision
 			)
 				refuse();
-			const result: NativeParsedSearchPage = Object.freeze({
+			return Object.freeze({
 				account,
 				query: terms,
 				checkpoint: Object.freeze({ ...after.checkpoint }),
@@ -1005,8 +1002,6 @@ export class NativeParsedStore {
 				scanned,
 				coverage,
 			});
-			if (Buffer.byteLength(JSON.stringify(result), "utf8") > MAX_PARSED_SEARCH_BYTES) refuse();
-			return result;
 		});
 	}
 	cleanup(
