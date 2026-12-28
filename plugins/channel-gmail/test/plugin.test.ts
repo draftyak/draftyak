@@ -190,6 +190,7 @@ describe("Gmail plugin against a mailbox", () => {
 		expect(backend.message("question").labelIds).toEqual([]);
 		expect(backend.message("older").labelIds).toEqual(["INBOX"]);
 		expect(await archive("older")).toEqual({});
+		expect(await archive("missing", "older")).toEqual({ code: "NOT_FOUND" });
 	});
 });
 

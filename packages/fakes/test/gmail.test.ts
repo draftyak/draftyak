@@ -1411,6 +1411,18 @@ describe("reusable Gmail fake", () => {
 		expect(changed).toMatchObject({ labelIds: ["INBOX", "STARRED"] });
 	});
 
+	it("answers 404 for a valid label change of a missing message", async () => {
+		const fake = create({ messages: [{ id: "m1", raw: raw() }] });
+		const checkpoint = fake.historyId;
+		const change = (addLabelIds: unknown) =>
+			call(fake, "/messages/m2/modify", post({ addLabelIds }));
+		const absent = await change(["STARRED"]);
+		expect(absent.status).toBe(404);
+		expect(await absent.json()).toMatchObject({ error: { errors: [{ reason: "notFound" }] } });
+		expect((await change("STARRED")).status).toBe(400);
+		expect(fake.historyId).toBe(checkpoint);
+	});
+
 	it("rejects unsupported wire shapes before any mailbox change", async () => {
 		const fake = create();
 		for (const path of [
