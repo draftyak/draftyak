@@ -1928,7 +1928,7 @@ describe("scan-vitest", () => {
 		expect((await refused(babel, "scan-vitest")).toSorted()).toEqual(babelRefused);
 	});
 
-	it("lets them through in a copy whose scan-vitest refuses none below a package folder, and each name only in a copy that drops it", async () => {
+	it("lets them through in a copy whose scan-vitest refuses none below a package folder", async () => {
 		const below = await copyWith([
 			{
 				file: "tools/verify/lib/discovery.ts",
@@ -1937,27 +1937,30 @@ describe("scan-vitest", () => {
 			},
 		]);
 		expect(await refused(babel, "scan-vitest", undefined, below)).toEqual([]);
-		const names: readonly (readonly [string, readonly string[]])[] = [
-			['name.startsWith("babel.config.")', ["src/babel.config.json", "src/babel.config.cjs"]],
-			[
-				'name.startsWith(".babelrc")',
-				["src/.babelrc", "src/.babelrc.mjs", "test/fixtures/.BabelRC.JSON"],
-			],
-			['name === ".babelignore"', ["src/.babelignore"]],
-			['name === ".browserslistrc"', ["src/.browserslistrc"]],
-			['name === "browserslist"', ["src/browserslist", "test/BrowsersList"]],
-		];
-		for (const [from, dropped] of names) {
+	});
+
+	// Each test of a name in lib/listing.ts, and the entries that only it refuses.
+	const babelNames: readonly (readonly [string, readonly string[]])[] = [
+		['name.startsWith("babel.config.")', ["src/babel.config.json", "src/babel.config.cjs"]],
+		[
+			'name.startsWith(".babelrc")',
+			["src/.babelrc", "src/.babelrc.mjs", "test/fixtures/.BabelRC.JSON"],
+		],
+		['name === ".babelignore"', ["src/.babelignore"]],
+		['name === ".browserslistrc"', ["src/.browserslistrc"]],
+		['name === "browserslist"', ["src/browserslist", "test/BrowsersList"]],
+	];
+
+	it.each(babelNames)(
+		"lets through only what %s takes in a copy that drops it",
+		async (from, dropped) => {
 			const copy = await copyWith([{ file: "tools/verify/lib/listing.ts", from, to: "false" }]);
 			const kept = babelRefused.filter(
 				(item) => !dropped.some((rel) => item.startsWith(`pkgs/a/${rel}: `)),
 			);
-			expect([from, (await refused(babel, "scan-vitest", undefined, copy)).toSorted()]).toEqual([
-				from,
-				kept,
-			]);
-		}
-	});
+			expect((await refused(babel, "scan-vitest", undefined, copy)).toSorted()).toEqual(kept);
+		},
+	);
 
 	// Vitest's mocker loads a file of a __mocks__ folder in place of the module of its name: from the
 	// root for a package, beside the module for a file.
