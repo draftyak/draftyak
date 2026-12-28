@@ -959,8 +959,8 @@ function session(
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
  * copies the existing database there once, before its first change; a failed copy refuses. Every
  * start goes on with that copy until one opens the hub, and only then do its seven days begin. If
- * the disk is full, the copies of earlier upgrades make way. The refusal's message says so when
- * disk space is all that was missing.
+ * the disk is full, the copies of earlier upgrades make way. A refusal whose cause names a full disk
+ * says so in its message.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);

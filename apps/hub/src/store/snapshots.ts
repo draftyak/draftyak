@@ -45,7 +45,9 @@ export class SnapshotError extends Error {
 	}
 }
 
-// SQLite's documentation names a full disk for SQLITE_IOERR_SHMSIZE too: its -shm file can't grow.
+// SQLITE_IOERR_SHMSIZE: the -shm file can't grow, for which SQLite's documentation names a full disk.
+// On Windows the answer is SQLITE_IOERR_TRUNCATE, which has other causes too. It doesn't count, so an
+// open that lacks only the room for that file fails like any other.
 const DISK_FULL = new Set(["ENOSPC", "EDQUOT", "SQLITE_FULL", "SQLITE_IOERR_SHMSIZE"]);
 
 /**
