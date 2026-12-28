@@ -53,7 +53,7 @@ const BY_ID_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.devic
 const BY_TRANSPORT_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.spki_sha256=? WHERE a.singleton=1`;
 const PAGE_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id AND d.id>? WHERE a.singleton=1 ORDER BY d.id LIMIT ?`;
 const LIST_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id WHERE a.singleton=1
- ORDER BY d.revoked_at IS NOT NULL,(d.confirmed_epoch IS a.epoch AND (d.capabilities & ${CAPABILITY_BITS.approve})<>0) DESC,d.id DESC LIMIT ${LIST_SIZE + 1}`;
+ ORDER BY d.revoked_at IS NOT NULL,(d.key_class IS NOT 'dev' AND d.confirmed_epoch IS a.epoch AND (d.capabilities & ${CAPABILITY_BITS.approve})<>0) DESC,d.id DESC LIMIT ${LIST_SIZE + 1}`;
 
 interface AuthorityColumns {
 	epoch: unknown;
