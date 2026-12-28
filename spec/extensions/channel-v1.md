@@ -69,7 +69,7 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 
 | Kind | Fields |
 |---|---|
-| `email.message` | `providerId`, `threadId`, `internalDate`, `labelIds` (at most 256), `sizeBytes?`, `raw?` |
+| `email.message` | `providerId`, `threadId`, `internalDate`, `labelIds` (at most 256), `sizeBytes?`, `raw?`, `headers?` (at most 16 of `{name, value, truncated?}`) |
 | `email.deleted` | `providerId` |
 | `email.labels` | `providerId`, `threadId`, `labelIds`: the message's labels after the change |
 | `chat.message` | `channelId`, `ts`, `threadTs?`, `sentAt`, `author` (`{kind: "user" \| "bot", id}`), `subtype?`, `text` (at most 40,000), `editedAt?`, `files?` (at most 20 of `{id, name, contentType, size}`, `contentType` a lower-case type/subtype) |
@@ -77,6 +77,7 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 | `chat.conversation` | `channelId`, `name?` (none for direct messages), `type` (`dm`, `group_dm`, `public`, `private`), `external`, `memberCount`, `archived`, `member` |
 
 - Mail arrives as its RFC 5322 bytes in `raw` and nothing a plugin parsed: the hub parses it. A message without `raw` is fetched later with `channel_body_fetch`.
+- `headers` let the hub list a message whose bytes it doesn't have: the fields `From`, `Reply-To`, `To`, `Cc`, `Bcc` and `Subject`, in the message's order and as often as the message has them. `name` is spelled so whatever the message writes, and `value` is what the provider gives, on one line, without a control character other than a tab. A plugin decodes nothing, joins no two fields and reads no address out of them, because only the hub says who sent a mail: it treats these lines like the head of a message. A value has at most 2,048 characters and all of a message together at most 6,144. A plugin cuts longer ones and sets `truncated: true`; the hub then leaves out the last address, which can be incomplete. These lines serve the list alone: a reply, a draft and every check of a sender need the message itself. Beside `raw`, `headers` mean nothing.
 - A chat message's `ts` is its id within the conversation (Slack's `ts`); `sentAt` dates and orders it.
 - `chat.conversation` carries the facts a scheduled send's claim re-checks: renamed, archived, external or shared, type changed, the owner no longer a `member`, or the member count up. `archived` is whether the provider archived the conversation; the hub keeps its own archived flag apart and never sets it from this.
 - Everything in a change is untrusted content. Direction comes from the hub alone: from hub-verified sends and hub-parsed sent mail, and for chat by comparing the author with the hub's own identity check.
@@ -88,7 +89,7 @@ The ordinary `SyncRequest` and `SyncPage` forms remain unchanged:
 - `initial` reads the account from `since` on; `resync` does the same after the hub lost its place.
 - While `more` is true, the hub calls again with the returned `cursor` and the same mode. The cursor of the page with `more: false` is where `delta` continues, and `delta` returns the same cursor when nothing changed.
 - A cursor is the plugin's own string, visible ASCII up to 4,096 characters. When the provider no longer accepts it, the tool fails with `CURSOR_EXPIRED`, and the hub resyncs.
-- A page holds at most 500 changes; the hub applies each page in one transaction, idempotently on the provider ids.
+- A page holds at most 500 changes; the hub applies each page in one transaction, idempotently on the provider ids. Like every answer, a page has to fit into one frame of 1,048,576 bytes ([Host channel v1](../host-channel-v1.md#transport-and-limits)), so a plugin that reports much per message ends it earlier and says `more: true`.
 
 ### Selected Slack sync work
 
