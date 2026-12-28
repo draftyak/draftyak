@@ -103,6 +103,8 @@ const TAIL_SQL = `${ROW} ORDER BY seq DESC LIMIT 1`;
 const AUDIT_SQL = `SELECT CASE WHEN typeof(seq)='integer' THEN seq ELSE NULL END AS seq,
 	CASE WHEN typeof(refs)='text' AND length(CAST(refs AS BLOB)) BETWEEN 2 AND 4096 THEN refs ELSE NULL END AS refs
 	FROM main.audit_events WHERE action=? AND seq>? ORDER BY seq LIMIT ${PAGE}`;
+const TRACE_SQL = `SELECT 1 AS found FROM main.hub_identity_rotations
+	UNION ALL SELECT 1 FROM main.audit_events WHERE action=? LIMIT 1`;
 
 class RotationError extends Error {}
 const unavailable = (): RotationError => new RotationError(UNAVAILABLE);
@@ -418,6 +420,17 @@ export class HubKeyRotation {
 		this.#locked = true;
 		for (const successor of this.#prepared.values()) successor.wrapped.fill(0);
 		this.#prepared.clear();
+	}
+}
+
+/** Refuses a hub that replaced its key and has no identity now: a new one would be unrelated. */
+export function assertIdentityKept(store: HubStore): void {
+	try {
+		readStore.call(store, (db: SqlReader) => {
+			if (savedCertificate(db) === undefined && db.get(TRACE_SQL, [ACTION])) throw unavailable();
+		});
+	} catch {
+		throw new Error(CHAIN_UNAVAILABLE);
 	}
 }
 

@@ -36,7 +36,7 @@ import {
 } from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
-import { HubKeyRotation } from "../identity/hub-key-rotation/rotation.ts";
+import { assertIdentityKept, HubKeyRotation } from "../identity/hub-key-rotation/rotation.ts";
 import {
 	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
@@ -1135,7 +1135,7 @@ function session(
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
  * copies the existing database there once, before its first change; a failed copy refuses. A
  * damaged audit log refuses, and so does an identity that doesn't end its own rotations: nothing
- * can finish or undo those.
+ * can finish or undo those. One that is gone after a rotation is never replaced by a new one.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1217,6 +1217,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			auditKey.fill(0);
 		}
 		code = "IDENTITY_UNAVAILABLE";
+		assertIdentityKept(store);
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
 		pins = new PinService(store, audit, clock);
 		code = "IDENTITY_ROTATION_UNAVAILABLE";

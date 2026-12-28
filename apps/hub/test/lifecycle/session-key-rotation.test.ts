@@ -58,12 +58,13 @@ function file<T>(work: (db: SqliteDatabase) => T): T {
 }
 const stored = () =>
 	file((db) => {
-		const identity = db
-			.prepare("SELECT identity_wrapped AS key,identity_cert AS certificate FROM main.hub_meta")
-			.get() as { key: Buffer; certificate: string };
+		const keys = db
+			.prepare("SELECT identity_wrapped,statement_wrapped FROM main.hub_meta")
+			.raw()
+			.get() as (Buffer | null)[];
 		return {
-			key: digest(identity.key),
-			certificate: identity.certificate,
+			keys: keys.map((key) => key && digest(key)),
+			certificate: db.prepare("SELECT identity_cert FROM main.hub_meta").pluck().get(),
 			rows: db.prepare("SELECT * FROM main.hub_identity_rotations ORDER BY seq").all(),
 			audit: db.prepare("SELECT audit_seq,audit_head FROM main.audit_meta").get(),
 		};
@@ -213,18 +214,26 @@ describe("a rotation that was changed in the file", () => {
 		}
 	});
 
-	it("never opens under a new identity when the one its rows end in is gone", async () => {
+	it.each([
+		["its rows and its audit log name", undefined, undefined],
+		[
+			"only its rows still name",
+			"DELETE FROM main.audit_events WHERE action='hub.identity_rotated'",
+			"audit_events",
+		],
+		["only its audit log still names", "DELETE FROM main.hub_identity_rotations", undefined],
+	] as const)("makes no new identity when the one %s is gone", async (_by, change, table) => {
 		const session = await f.open();
-		const record = await rotate(session);
+		await rotate(session);
 		await session.close();
+		if (change) tamper(change, table);
 		file((db) =>
 			db.exec(
 				"UPDATE main.hub_meta SET identity_wrapped=NULL,statement_wrapped=NULL,identity_cert=NULL",
 			),
 		);
-		for (let start = 0; start < 2; start++)
-			expect((await refusal(f.open())).code).toBe("IDENTITY_ROTATION_UNAVAILABLE");
-		expect(stored().rows).toMatchObject([{ seq: 1, new_key: record.newKey }]);
+		await expectRefusedStarts("IDENTITY_UNAVAILABLE");
+		expect(stored()).toMatchObject({ keys: [null, null], certificate: null });
 	});
 });
 
