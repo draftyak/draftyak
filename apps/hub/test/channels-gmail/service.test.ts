@@ -503,7 +503,7 @@ describe("the mailboxes of a hub", () => {
 		["is disconnected", { status: "disconnecting" }, false, []],
 		["becomes read-only", { mode: "read_only" }, false, ["read_only"]],
 		["signs in again", {}, true, ["full"]],
-	] as const)("lose the worker of one that %s, for a new one or none", async (...row) => {
+	] as const)("lose worker and process of one that %s, for new ones or none", async (...row) => {
 		const [, changes, signedIn, modes] = row;
 		const h = await harness();
 		const account = h.connect();
@@ -521,7 +521,7 @@ describe("the mailboxes of a hub", () => {
 		first.give();
 		await h.idle();
 		expect(h.messages()).toEqual([]);
-		expect(h.gmail.live.size).toBe(1);
+		expect(h.gmail.live.size).toBe(modes.length);
 	});
 
 	it("go on after a stop once one is signed in again", async () => {

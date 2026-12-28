@@ -249,6 +249,7 @@ export function gmailChannelService(parts: ChannelServiceParts): ChannelService 
 		wake(accountId?: string): void {
 			workers.wake(accountId);
 			if (accountId !== undefined) return;
+			channel.recheck();
 			for (const account of workers.running()) workers.wake(account.accountId);
 		},
 		open,

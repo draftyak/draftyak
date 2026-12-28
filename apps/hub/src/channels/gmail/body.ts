@@ -332,7 +332,7 @@ export class GmailBodies implements GmailAccountTask {
 			const lease = this.#claim(account, cached.ownerId, messageId);
 			if (lease === "stale") return unavailable("stale");
 			if (lease === undefined) return wait(BUSY_MS);
-			return this.#ingest(account, messageId, lease, cached.rawRef, signal);
+			return this.#ingest(account, messageId, lease, cached.rawRef, wanted, signal);
 		}
 		if (stored) return unavailable("missing");
 		let saved: string | undefined;
@@ -357,7 +357,7 @@ export class GmailBodies implements GmailAccountTask {
 			case "found":
 				// Only the bytes this very call saved are ever taken for the message.
 				if (saved !== undefined && read.message.raw.ref === saved)
-					return this.#ingest(account, messageId, read.lease, saved, signal);
+					return this.#ingest(account, messageId, read.lease, saved, wanted, signal);
 				releaseGmailRead(services, read.lease);
 				return unavailable("failed", { code: "TRANSIENT" });
 			case "gone":
@@ -496,6 +496,7 @@ export class GmailBodies implements GmailAccountTask {
 		messageId: string,
 		lease: JobLease,
 		rawRef: string,
+		wanted: boolean,
 		signal: AbortSignal,
 	): Promise<GmailBodyFetch> {
 		const { ingestor, services } = this.#options;
@@ -519,7 +520,7 @@ export class GmailBodies implements GmailAccountTask {
 			}
 		}
 		try {
-			const cached = this.#cached(account, messageId, lane !== "background");
+			const cached = this.#cached(account, messageId, wanted);
 			return cached.kind === "ready" ? cached : unavailable("stale");
 		} catch {
 			return unavailable("stale");
