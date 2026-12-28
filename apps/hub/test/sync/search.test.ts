@@ -143,6 +143,38 @@ describe("a search", () => {
 		).toEqual({ subject: 0, addresses: 0 });
 	});
 
+	it("leaves out a mail without a record of what delivered it, like every list", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([{ thread: "a", at: 1, mail: text("needle") }]) as [string];
+		const old = newId();
+		f.session.store.write((tx) => {
+			const row = (table: string, key: string): Record<string, string | number | null> =>
+				tx.get(`SELECT * FROM main.${table} WHERE ${key}=?`, [id]) ?? {};
+			const { seq: _, ...parsed } = row("content_parsed_messages", "message_id");
+			const mail = row("content_messages", "id");
+			for (const [table, values] of [
+				[
+					"content_messages",
+					{
+						...mail,
+						id: old,
+						provider_id: "DYTEST-old",
+						received_at: null,
+						ingress_source_id: null,
+					},
+				],
+				["content_parsed_messages", { ...parsed, message_id: old, provider_id: "DYTEST-old" }],
+			] as const)
+				tx.run(
+					`INSERT INTO main.${table}(${Object.keys(values).join()}) VALUES(${Object.keys(values)
+						.map(() => "?")
+						.join()})`,
+					Object.values(values),
+				);
+		});
+		expect(found(box)).toEqual([id]);
+	});
+
 	it("finds nothing for a word in which the index knows no letter", async () => {
 		const box = await f.mailbox();
 		box.seed([{ thread: "a", at: 1, mail: text("needle \u19b0") }]);
