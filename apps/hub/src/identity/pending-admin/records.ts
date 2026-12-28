@@ -165,6 +165,12 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			review.subject.account === request.ids[0] &&
 			review.subject.instance === request.ids[1]
 		);
+	if (review.kind === "security.device-capabilities")
+		return (
+			request.kind === review.kind &&
+			review.subject.device === request.ids[0] &&
+			canonicalize(review.subject.capabilities) === canonicalize(request.capabilities)
+		);
 	return (
 		(review.kind === "account.connect" ||
 			review.kind === "account.disconnect" ||

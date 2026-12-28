@@ -3,6 +3,7 @@ import {
 	type Accepted,
 	type AdminOperationReview,
 	Challenge,
+	type OperationRequest,
 	OperationReview,
 	type SignedEnvelope,
 } from "@draftyak/protocol/device-api";
@@ -70,6 +71,13 @@ export interface ApprovalOperation {
 	/** Reads again what it would change. */
 	target(peer: NativeDevicePeer): ApprovalTarget;
 }
+/** How the device channel asks for one kind of change, and shows it again. */
+export interface AdminExecutor {
+	readonly statement: "admin.v1";
+	open(peer: NativeDevicePeer, request: OperationRequest): OperationReview;
+	review(peer: NativeDevicePeer, id: string): OperationReview;
+}
+export type AdminExecutors = readonly (readonly [DelegatedAdminKind, AdminExecutor])[];
 export interface AdminApprovals {
 	/** Keeps the operation until it expires or is approved, and shows it. */
 	add(operation: ApprovalOperation, subject: ApprovalTarget["subject"]): OperationReview;
