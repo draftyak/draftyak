@@ -26,12 +26,12 @@ column adds what a step needs beyond that.
 |---|---|---|
 | 1. Install and first-run recovery/PIN setup | First run, recovery code and PIN setup (M4.10); installers (M10.5) | Owner: a private place for the recovery material |
 | 2. Connect Gmail with the BYO client | Google OAuth flow (M5.18); connection wizard with its disclosure (M5.20); first sync with its backfill bound (M5.5) | Owner: a Gmail test account and its OAuth client |
-| 3. Draft, edit, approve, undo and send | Demo (M3.12); approval window and PIN approval (M4.12, M4.13); Gmail sync and send (M5.5, M5.15); drafts with an Anthropic key (M7.3, M7.4) | Owner: a Gmail test account, a second sender, a local model and an Anthropic key |
-| 4. Scheduled send, reply hold, missed window and cancellation | Demo (M3.12); missed-window sweep and cancellation (M2.7, M2.10); scheduling controls (M4.15); tray and guarded Quit (M4.16); scheduled Gmail checks (M5.16) | Owner: a Gmail test account and a second sender |
-| 6. Disconnect, purge and read-only | Cancellation on disconnect (M2.10); purge and revocation (M5.14); read-only reconnection (M5.20) | Owner: a Gmail test account |
+| 3. Draft, edit, approve, undo and send | Demo (M3.12); approval window and PIN approval (M4.12, M4.13); Undo and editing after an approval in the app (M4.15); Gmail sync, send and owner inspection (M5.5, M5.6, M5.15, M5.22); drafts with an Anthropic key (M7.4) | Owner: a Gmail test account, a second sender, a local model and an Anthropic key |
+| 4. Scheduled send, reply hold, missed window and cancellation | Demo (M3.12); scheduler with its missed-window sweep in the running hub (M2.7); approval window (M4.12); scheduling controls (M4.15); tray and guarded Quit (M4.16); Gmail send and scheduled Gmail checks (M5.15, M5.16) | Owner: a Gmail test account and a second sender |
+| 6. Disconnect, purge and read-only | Disconnect with its purge and revocation (M5.14); read-only reconnection (M5.20); scheduling controls (M4.15) | Owner: a Gmail test account |
 | 7. Slack DM, threaded send, scheduling and uninstall | Slack on the fake workspace (M6.8) and its owner procedure (M6.9) | Owner: a Slack test workspace with a second user |
-| 9. Second-device pairing, confirmation, send and revocation | Pairing transport, exchange and comparison code (M1b.1, M1b.6, M1b.7); confirmation and revocation (M4.6); pairing screens (M4.11); PIN approval (M4.13) | Owner: a second machine on the same network and a separate send-capable Gmail test account |
-| 12. Recovery on another uninitialized machine | Hub recovery and its two-machine model (M2.12, M2.21); desktop backup and restore (M10.7) | Owner: a second, uninitialized machine per target, one pair of different systems and the separate send-capable Gmail test account |
+| 9. Second-device pairing, confirmation, send and revocation | Pairing screens (M4.11); PIN approval (M4.13); revocation in the app (M4.14); Gmail send (M5.15) | Owner: a second machine on the same network and a separate send-capable Gmail test account |
+| 12. Recovery on another uninitialized machine | Two-machine model of a restore (M2.21); scheduling and cancellation in the app (M4.15); desktop backup and restore (M10.7) | Owner: a second, uninitialized machine per target, one pair of different systems and the separate send-capable Gmail test account |
 
 ## Steps outside this release
 
