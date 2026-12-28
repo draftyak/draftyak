@@ -39,6 +39,9 @@ export interface InboxWorkspaceProps {
 		readonly accountId: Account["id"] | null;
 		/** Shown below the list, for example to load more rows. */
 		readonly footer?: ReactNode;
+		/** A field above the list, and what it found, which takes the place of the list. */
+		readonly search?: ReactNode;
+		readonly results?: ReactNode;
 	};
 	readonly conversationView: ConversationViewProps & {
 		readonly accountId: Account["id"] | null;
@@ -242,21 +245,27 @@ export function InboxWorkspace({
 				) : (
 					<>
 						<div className="inbox-workspace__list">
-							<ConversationList
-								key={selectedAccountId}
-								data={conversationList.data}
-								selectedConversationId={conversationList.selectedConversationId}
-								place={conversationList.place}
-								intents={{
-									selectConversation: (id) => {
-										if (current()) conversationList.intents.selectConversation(id);
-									},
-									retry: () => {
-										if (current()) conversationList.intents.retry();
-									},
-								}}
-							/>
-							{conversationList.footer}
+							{conversationList.search}
+							{conversationList.results || (
+								<>
+									<ConversationList
+										key={selectedAccountId}
+										data={conversationList.data}
+										selectedConversationId={conversationList.selectedConversationId}
+										place={conversationList.place}
+										filter={conversationList.filter}
+										intents={{
+											selectConversation: (id) => {
+												if (current()) conversationList.intents.selectConversation(id);
+											},
+											retry: () => {
+												if (current()) conversationList.intents.retry();
+											},
+										}}
+									/>
+									{conversationList.footer}
+								</>
+							)}
 						</div>
 						<div className="inbox-workspace__detail">
 							<ConversationView

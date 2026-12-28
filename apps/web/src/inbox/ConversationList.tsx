@@ -29,6 +29,8 @@ export interface ConversationListProps {
 	readonly intents: ConversationListIntents;
 	/** With this the list comes back where it was left. */
 	readonly place?: ListPlace | undefined;
+	/** False where the owner searches all of the mail instead of the loaded rows. */
+	readonly filter?: boolean;
 }
 
 const ROW_HEIGHT = 320;
@@ -83,6 +85,7 @@ export function ConversationList({
 	selectedConversationId,
 	intents,
 	place,
+	filter = true,
 }: ConversationListProps): ReactElement {
 	const headingId = useId();
 	const filterId = useId();
@@ -295,50 +298,52 @@ export function ConversationList({
 				</div>
 			) : (
 				<>
-					<div ref={registerFilterControls}>
-						<label htmlFor={filterId}>Filter loaded conversations</label>
-						<p id={filterHelpId}>Filter by subject or conversation name</p>
-						<input
-							id={filterId}
-							ref={filterControl}
-							type="search"
-							value={query}
-							aria-describedby={filterHelpId}
-							onFocus={() => {
-								setFocusedId(null);
-								setFocusTarget(null);
-							}}
-							onChange={(event) => updateQuery(event.currentTarget.value)}
-							onKeyDown={(event) => {
-								if (
-									event.defaultPrevented ||
-									event.key !== "Escape" ||
-									event.altKey ||
-									event.ctrlKey ||
-									event.metaKey ||
-									event.shiftKey ||
-									event.nativeEvent.isComposing ||
-									query === ""
-								)
-									return;
-								event.preventDefault();
-								event.stopPropagation();
-								updateQuery("");
-							}}
-						/>
-						{query !== "" && (
-							<button
-								type="button"
+					{filter && (
+						<div ref={registerFilterControls}>
+							<label htmlFor={filterId}>Filter loaded conversations</label>
+							<p id={filterHelpId}>Filter by subject or conversation name</p>
+							<input
+								id={filterId}
+								ref={filterControl}
+								type="search"
+								value={query}
+								aria-describedby={filterHelpId}
 								onFocus={() => {
 									setFocusedId(null);
 									setFocusTarget(null);
 								}}
-								onClick={() => updateQuery("")}
-							>
-								Clear filter
-							</button>
-						)}
-					</div>
+								onChange={(event) => updateQuery(event.currentTarget.value)}
+								onKeyDown={(event) => {
+									if (
+										event.defaultPrevented ||
+										event.key !== "Escape" ||
+										event.altKey ||
+										event.ctrlKey ||
+										event.metaKey ||
+										event.shiftKey ||
+										event.nativeEvent.isComposing ||
+										query === ""
+									)
+										return;
+									event.preventDefault();
+									event.stopPropagation();
+									updateQuery("");
+								}}
+							/>
+							{query !== "" && (
+								<button
+									type="button"
+									onFocus={() => {
+										setFocusedId(null);
+										setFocusTarget(null);
+									}}
+									onClick={() => updateQuery("")}
+								>
+									Clear filter
+								</button>
+							)}
+						</div>
+					)}
 					{loadedRows?.length === 0 ? (
 						<p>No conversations</p>
 					) : rows.length === 0 ? (
