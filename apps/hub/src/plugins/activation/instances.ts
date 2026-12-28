@@ -85,7 +85,11 @@ export function activePluginInstance(
 
 /** The same question for the instance that an account belongs to. A claim asks it in its write. */
 export function isPluginInstanceOn(sql: SqlReader, pluginInstanceId: string): boolean {
-	return sql.get(`SELECT 1 ${SWITCHED_ON} WHERE i.id=?`, [ulid(pluginInstanceId)]) !== undefined;
+	const row = sql.get<{ pluginId: unknown }>(
+		`SELECT i.plugin_id AS pluginId ${SWITCHED_ON} WHERE i.id=?`,
+		[ulid(pluginInstanceId)],
+	);
+	return BUNDLED_PLUGIN_IDS.some((id) => id === row?.pluginId);
 }
 
 /** The surface that the owner approved last, whether or not the plugin is on now. */
@@ -118,7 +122,8 @@ export function switchedOffInstance(
 
 /** Records an approved generation, for a new instance the first time and for the same one later. */
 export function recordInstance(sql: SqlTransaction, approval: InstanceApproval): string {
-	const { pluginId: plugin, registryId, versionId, epoch, generation, at } = approval;
+	const { registryId, versionId, epoch, generation, at } = approval;
+	const plugin = bundledPlugin(approval.pluginId);
 	const facts = [
 		versionId,
 		epoch,
