@@ -35,7 +35,7 @@ const { newId } = await import("../../src/kernel/ids.ts");
 const { sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { envelope, misSigned } = await import("../m4-pending-admin/fixture.ts");
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
-const { ENDPOINTS, PROVIDER_NAME, policyFixture, standInProviders } = await import(
+const { ENDPOINTS, PROVIDER_NAME, policyFixture, serverAt, standInProviders } = await import(
 	"./policy-fixture.ts"
 );
 
@@ -189,7 +189,7 @@ it("answers each refusal with its fixed code, and says nothing about the account
 	expect(await open("policy.routing-tighten", [email, provider])).toBe("400 INVALID_REQUEST");
 	expect(await open(LOOSEN, [email, newId()])).toBe("404 NOT_FOUND");
 	expect(await open(LOOSEN, [provider, email])).toBe("404 NOT_FOUND");
-	const local = p.providers.put({ endpoint: ENDPOINTS.local });
+	const local = p.providers.put(serverAt("local"));
 	expect(await open(LOOSEN, [email, local])).toBe("409 STALE");
 	expect(await open(AUTO, [email, provider])).toBe("409 STALE");
 	const hidden = p.providers.put({ name: "DYTEST\u202ehidden" });

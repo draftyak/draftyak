@@ -13,7 +13,9 @@ import type { PolicyFixture } from "./policy-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
-const { ENDPOINTS, PROVIDER_NAME, policyFixture } = await import("./policy-fixture.ts");
+const { ENDPOINTS, PROVIDER_NAME, policyFixture, ROUTES, serverAt } = await import(
+	"./policy-fixture.ts"
+);
 const { newId } = await import("../../src/kernel/ids.ts");
 const { withNetworkTestHooks } = await import("../../src/plugins/broker/network/test-context.ts");
 const { ProviderPolicyError, providerConsentPinScope } = await import(
@@ -120,7 +122,7 @@ function put({ accountId, instanceId }: ProviderConsentTarget, { payload, mac }:
 }
 
 describe("a stored consent", () => {
-	it("holds only the destination that the hub gives the provider, even in a row it signed", async () => {
+	it("holds only the destination that the routing rule gives, even in a row the hub signed", async () => {
 		const every: readonly ProviderDestination[] = [
 			"local",
 			"local-network",
@@ -128,38 +130,32 @@ describe("a stored consent", () => {
 			"cloud",
 			"cloud-consumer-plan",
 		];
-		const cases: readonly [Partial<ProviderConsentTarget>, Record<string, ProviderDestination>][] =
-			[
-				[{}, { [NEARBY]: "local-network", [PUBLIC]: "cloud" }],
-				[
-					{ profileId: "messages-api-v1", endpoint: ENDPOINTS.own },
-					{ [NEARBY]: "local-network", [PUBLIC]: "cloud-no-train" },
-				],
-				[{ profileId: "responses-plan-v1" }, { [PUBLIC]: "cloud-consumer-plan" }],
-				[{ endpoint: SERVER.replace("https:", "http:") }, { [NEARBY]: "local-network" }],
-			];
-		for (const [changes, leads] of cases)
+		for (const [what, { profile: profileId, endpoint }, leads] of ROUTES)
 			for (const destination of every) {
-				const target = provider({ ...changes, destination });
-				const fits = Object.values(leads).includes(destination);
-				expect(await works(() => give(target)), `${target.profileId} ${destination}`).toBe(fits);
+				const target = provider({ profileId, endpoint, destination });
+				// This computer needs no consent, so it gets none.
+				const fits = destination !== "local" && Object.values(leads).includes(destination);
+				expect(await works(() => give(target)), `${what}: ${destination}`).toBe(fits);
 				if (!fits) {
 					// The same with a genuine consent's own event and a signature over the wrong name.
 					const genuine = provider({ instanceId: target.instanceId });
 					await give(genuine);
 					put(target, signed(canonicalize({ ...recordOf(consentRow(genuine)), target })));
 				}
-				for (const address of [HERE, NEARBY, PUBLIC])
+				for (const [place, address] of [
+					["local", HERE],
+					["local-network", NEARBY],
+					["cloud", PUBLIC],
+				] as const)
 					expect(
 						await works(async () => check(target, await route(target, address))),
-						`${target.profileId} ${destination} ${address}`,
-					).toBe(
-						leads[address] === destination ||
-							// Nothing on this computer needs a consent.
-							(address === HERE &&
-								destination === "local" &&
-								target.profileId !== "responses-plan-v1"),
-					);
+						`${what}: ${destination} at ${address}`,
+					).toBe(leads[place] === destination);
+				expect(p.maySelfDraft(target), `${what}: ${destination}`).toBe(
+					destination === "local"
+						? leads.local === "local"
+						: fits && destination === "cloud-no-train",
+				);
 			}
 	});
 
@@ -242,7 +238,7 @@ describe("a stored consent", () => {
 
 	it("lets nothing draft for another account either", async () => {
 		const [mail, other] = [p.f.createAccount(), p.f.createAccount()];
-		const instance = p.providers.put({ endpoint: ENDPOINTS.local });
+		const instance = p.providers.put(serverAt("local"));
 		await p.approve("policy.auto-draft-enable", [mail, instance]);
 		const row = p.draftRow();
 		if (!row) throw new Error("DYTEST choice missing");

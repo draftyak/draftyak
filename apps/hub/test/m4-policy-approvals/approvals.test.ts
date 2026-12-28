@@ -23,16 +23,18 @@ const { envelope, misSigned, refusalOf, refused, tamper } = await import(
 	"../m4-pending-admin/fixture.ts"
 );
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
-const { ENDPOINTS, PROVIDER_NAME, policyFixture } = await import("./policy-fixture.ts");
+const { ENDPOINTS, PROVIDER_NAME, policyFixture, ROUTES, serverAt } = await import(
+	"./policy-fixture.ts"
+);
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { draftsAlone, ProviderPolicyError } = await import("../../src/policy/provider-values.ts");
+const { ProviderPolicyError } = await import("../../src/policy/provider-values.ts");
 
 const LOOSEN = "policy.routing-loosen";
 const AUTO = "policy.auto-draft-enable";
 const PLAN = "responses-plan-v1";
 /** A server that only the owner vouches for: the hub doesn't know its address. */
-const SERVER = { profile: "chat-completions-v1", endpoint: ENDPOINTS.cloud } as const;
+const SERVER = serverAt("cloud");
 let p: PolicyFixture | undefined;
 afterEach(async () => {
 	moved.clear();
@@ -51,14 +53,12 @@ const authorize = (
 
 describe("policy.routing-loosen", () => {
 	it.each([
-		["email", "local-network", { endpoint: ENDPOINTS.network }, []],
+		["email", "local-network", serverAt("network"), []],
 		["email", "cloud-no-train", {}, []],
 		["email", "cloud", SERVER, []],
-		["email", "cloud-consumer-plan", { profile: PLAN }, ["training-off"]],
-		["chat", "local-network", { endpoint: ENDPOINTS.network }, ["training-off", "provider-named"]],
+		["chat", "local-network", serverAt("network"), ["training-off", "provider-named"]],
 		["chat", "cloud-no-train", {}, ["training-off", "provider-named"]],
 		["chat", "cloud", SERVER, ["training-off", "provider-named"]],
-		["chat", "cloud-consumer-plan", { profile: PLAN }, ["training-off", "provider-named"]],
 	] as const)("lets an account for %s use a %s provider as the owner saw it", async (...row) => {
 		const [channel, destination, changes, acknowledgements] = row;
 		const t = await setup();
@@ -134,13 +134,14 @@ describe("policy.routing-loosen", () => {
 		const refusal = (instance: string, id = account) => refusalOf(t.open(LOOSEN, [id, instance]));
 		const provider = (changes: Partial<ProviderInstance>) => refusal(t.providers.put(changes));
 
-		// None of these makes a record that the contract has a form for.
+		// The first needs no consent, and the others may never have the content.
 		for (const changes of [
-			{ endpoint: ENDPOINTS.local },
+			serverAt("local"),
 			{ training: "may-train" },
-			{ endpoint: "http://8.8.8.8/v1/chat" },
-			{ profile: PLAN, endpoint: ENDPOINTS.network },
-			{ profile: PLAN, endpoint: ENDPOINTS.local },
+			{ ...SERVER, training: "may-train" },
+			{ ...SERVER, endpoint: "http://8.8.8.8/v1/chat" },
+			{ endpoint: ENDPOINTS.cloud },
+			{ profile: PLAN },
 		] as const)
 			expect(await provider(changes)).toEqual(refused("STALE"));
 		expect(await refusal(newId())).toEqual(refused("NOT_FOUND"));
@@ -198,7 +199,7 @@ describe("policy.auto-draft-enable", () => {
 	it("lets a provider on this computer draft by itself, for this account only", async () => {
 		const t = await setup();
 		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
-		const instance = t.providers.put({ ...SERVER, endpoint: ENDPOINTS.local });
+		const instance = t.providers.put(serverAt("local"));
 		const { subject } = await t.approve(AUTO, [account, instance]);
 		expect(subject).toEqual({
 			channel: "email",
@@ -229,12 +230,9 @@ describe("policy.auto-draft-enable", () => {
 			if (allowed) await t.approve(LOOSEN, [account, instance]);
 			return refusalOf(t.open(AUTO, [account, instance]));
 		};
-		expect(await refusal({ endpoint: ENDPOINTS.network }, true)).toEqual(refused("STALE"));
-		expect(await refusal({ profile: PLAN }, true)).toEqual(refused("STALE"));
+		expect(await refusal(serverAt("network"), true)).toEqual(refused("STALE"));
 		for (const changes of [{ profile: PLAN }, { training: "may-train" }] as const)
-			expect(await refusal({ ...changes, endpoint: ENDPOINTS.local }, false)).toEqual(
-				refused("STALE"),
-			);
+			expect(await refusal({ ...serverAt("local"), ...changes }, false)).toEqual(refused("STALE"));
 		expect(t.drafting(account)).toBeUndefined();
 
 		const instance = t.providers.put();
@@ -264,14 +262,14 @@ describe("policy.auto-draft-enable", () => {
 			training: "no-train",
 		} as const;
 		expect(t.covers(target)).toBe(true);
-		expect(draftsAlone(target)).toBe(false);
+		expect(t.maySelfDraft(target)).toBe(false);
 		expect(await refusalOf(t.open(AUTO, [account, instance]))).toEqual(refused("STALE"));
 		// Naming it anything else doesn't help.
 		const posing = { ...target, destination: "cloud-no-train" } as const;
 		expect(t.covers(posing)).toBe(false);
-		expect(draftsAlone(posing)).toBe(false);
+		expect(t.maySelfDraft(posing)).toBe(false);
 
-		const here = t.providers.put({ ...server, endpoint: ENDPOINTS.local });
+		const here = t.providers.put(serverAt("local"));
 		await t.approve(AUTO, [account, here]);
 		expect(t.drafting(account)).toMatchObject({ instanceId: here, destination: "local" });
 	});
@@ -313,8 +311,8 @@ describe("policy.auto-draft-enable", () => {
 		const t = await setup();
 		const account = t.f.createAccount();
 		const [first, second] = [
-			t.providers.put({ endpoint: ENDPOINTS.local }),
-			t.providers.put({ endpoint: ENDPOINTS.local, name: "DYTEST second" }),
+			t.providers.put(serverAt("local")),
+			t.providers.put({ ...serverAt("local"), name: "DYTEST second" }),
 		];
 		await t.approve(AUTO, [account, first]);
 		const earlier = t.draftRow();
@@ -351,17 +349,42 @@ describe("policy.auto-draft-enable", () => {
 	});
 });
 
+describe("the routing rule", () => {
+	it.each(ROUTES)("decides both approvals of %s", async (_what, kind, leads) => {
+		const t = await setup();
+		for (const place of ["local", "local-network", "cloud"] as const) {
+			moved.set(kind.endpoint, place);
+			const ids = [t.f.createAccount(), t.providers.put(kind)] as const;
+			const destination = leads[place];
+			// This computer needs no consent. Only here and at its own address a provider drafts alone.
+			const alone = destination === "local" || destination === "cloud-no-train";
+			for (const [approval, allowed] of [
+				[LOOSEN, destination !== null && destination !== "local"],
+				[AUTO, alone],
+			] as const)
+				if (allowed)
+					expect((await t.approve(approval, ids)).subject).toMatchObject({ ...kind, destination });
+				else
+					expect(await refusalOf(t.open(approval, ids)), `${approval} ${place}`).toEqual(
+						refused("STALE"),
+					);
+			expect(t.drafting(ids[0])?.destination).toBe(alone ? destination : undefined);
+		}
+	});
+});
+
 describe("between the review and the signature", () => {
 	it.each([
 		["name", { name: "DYTEST renamed" }],
 		["endpoint", { endpoint: "https://8.8.4.4/v1/chat" }],
-		["profile", { profile: PLAN }],
+		["profile", { profile: "messages-api-v1" }],
 		["training", { training: "may-train" }],
 		["revision", {}],
 	] as const)("a changed provider %s makes the approval worthless", async (_what, changes) => {
 		const t = await setup();
-		const [account, instance] = [t.f.createAccount(), t.providers.put()];
-		const waiting = await t.open(LOOSEN, [account, instance]);
+		// The rule allows this address with either profile, so only the comparison refuses.
+		const instance = t.providers.put({ ...SERVER, endpoint: ENDPOINTS.own });
+		const waiting = await t.open(LOOSEN, [t.f.createAccount(), instance]);
 		const signed = await t.challenge(waiting);
 		t.providers.change(instance, changes);
 		expect(await refusalOf(t.accept(signed))).toEqual(refused("STALE"));
@@ -373,7 +396,7 @@ describe("between the review and the signature", () => {
 	it("so do an endpoint that leads elsewhere, a removed provider and a changed account", async () => {
 		const t = await setup();
 		const start = async () => {
-			const [account, instance] = [t.f.createAccount(), t.providers.put()];
+			const [account, instance] = [t.f.createAccount(), t.providers.put(SERVER)];
 			const id = await t.open(LOOSEN, [account, instance]);
 			return { account, instance, id, challenge: await t.challenge(id) };
 		};
@@ -383,7 +406,7 @@ describe("between the review and the signature", () => {
 		t.providers.remove(removed.instance);
 		for (const { challenge } of [removed, renamed])
 			expect(await refusalOf(t.accept(challenge))).toEqual(refused("STALE"));
-		moved.set(ENDPOINTS.own, "local-network");
+		moved.set(SERVER.endpoint, "local-network");
 		expect(await refusalOf(t.accept(elsewhere.challenge))).toEqual(refused("STALE"));
 		moved.clear();
 		// Without an answer nothing is stored either, but the same signature may be tried again.
@@ -410,7 +433,7 @@ describe("between the review and the signature", () => {
 	it("only one of two racing approvals is stored, with one audit event", async () => {
 		const t = await setup();
 		const account = t.f.createAccount();
-		const [cloud, local] = [t.providers.put(), t.providers.put({ endpoint: ENDPOINTS.local })];
+		const [cloud, local] = [t.providers.put(), t.providers.put(serverAt("local"))];
 		const race = async (kind: typeof LOOSEN | typeof AUTO, ids: readonly string[]) => {
 			const waiting = [];
 			for (const instance of ids)
