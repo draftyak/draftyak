@@ -517,7 +517,12 @@ export async function scheduledHub(): Promise<ScheduledHub> {
 						? { ...latest, credentials: plaintextCredentials(canaries.token) }
 						: latest;
 				return inspect(filename, key, (db) => {
-					db.transaction(() => plant(db, planted))();
+					db.transaction(() => {
+						plant(db, planted);
+						// Content's 0010 keeps a removed text until the search index has let go of it.
+						if (tableNames(db).includes("content_parsed_removed"))
+							db.prepare("DELETE FROM content_parsed_messages WHERE message_id=?").run(id(21));
+					})();
 					const rows = allRows(db);
 					const tables = (namespace: string): string[] =>
 						(made.get(namespace) ?? []).filter((table) => Object.hasOwn(rows, table));

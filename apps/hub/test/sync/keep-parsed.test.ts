@@ -216,7 +216,7 @@ describe("a stored text", () => {
 		expect(indexed(f, mail.word)).toBe(0);
 	});
 
-	it("depends on every column of its message but the labels and the stored bytes", async () => {
+	it("depends on every column of its message but the labels, the bytes and the kept head", async () => {
 		const mail = await store(f);
 		const { row, trigger } = f.store.read((sql) => ({
 			row: sql.get<object>("SELECT * FROM main.content_messages WHERE id=?", [mail.messageId]),
@@ -230,6 +230,7 @@ describe("a stored text", () => {
 		expect(Object.keys(row ?? {}).filter((name) => !decided(name))).toEqual([
 			"label_json",
 			"raw_ref",
+			"head_json",
 		]);
 		// No page changes a mail's provider id, but nothing may keep the text if something does.
 		f.store.write((sql) => {

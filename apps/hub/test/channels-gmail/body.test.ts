@@ -68,9 +68,17 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 		box.rows("SELECT rowid FROM content_parsed_fts WHERE content_parsed_fts MATCH ?", [
 			`"${text}"`,
 		]);
+	/** What is left of the messages whose text was removed. */
+	const heads = () =>
+		box.rows(
+			`SELECT id,head_json->>'$.subject.text' AS subject,
+ head_json->>'$.from[0].address.text' AS sender,instr(head_json,'DYTEST text') AS text
+ FROM content_messages WHERE head_json IS NOT NULL ORDER BY id`,
+		);
 	return {
 		box,
 		stop,
+		heads,
 		woken,
 		sync,
 		id,
@@ -190,15 +198,22 @@ describe("opening a message", () => {
 		expect(t.box.bodyCalls).toHaveLength(1);
 	});
 
-	it("never fetches mail that is too large, too old or unknown", async () => {
-		const t = await setup({
-			changes: [{ ...mail(1), sizeBytes: 33_554_433 }, mail(2)],
-		});
+	it("never fetches mail that is too large or unknown", async () => {
+		const t = await setup({ changes: [{ ...mail(1), sizeBytes: 33_554_433 }] });
 		expect(await t.open(t.id(1))).toEqual({ kind: "unavailable", reason: "too_large" });
 		expect(await t.open(newId())).toEqual({ kind: "unavailable", reason: "missing" });
-		t.box.clock.advance(31 * DAY_MS);
-		expect(await t.open(t.id(2))).toEqual({ kind: "unavailable", reason: "outside" });
 		expect(t.box.bodyCalls).toEqual([]);
+	});
+
+	it("fetches mail older than the configured history only for somebody who opens it", async () => {
+		const t = await setup();
+		t.box.clock.advance(31 * DAY_MS);
+		const { signal } = t.stop;
+		const ahead = await t.bodies.fetch(t.box.ref(), t.id(2), { lane: "background", signal });
+		expect(ahead).toEqual({ kind: "unavailable", reason: "outside" });
+		expect(t.box.bodyCalls).toEqual([]);
+		t.box.bodyAnswers.push(answer(2));
+		expect((await t.open(t.id(2))).kind).toBe("ready");
 	});
 
 	it("removes a message that Gmail no longer has", async () => {
@@ -519,6 +534,9 @@ describe("eviction", () => {
 		expect(t.search("text 1")).toEqual([]);
 		expect(t.search("text 2")).toHaveLength(1);
 		expect(t.box.messages()).toHaveLength(3);
+		expect(t.heads()).toEqual([
+			{ id: t.id(1), subject: "m1", sender: "sender@draftyak.example", text: 0 },
+		]);
 	});
 
 	it("keeps bodies for as long as it is configured to, and fetches them again after that", async () => {
@@ -551,10 +569,10 @@ describe("eviction", () => {
 		expect(t.count("rawcontent_chunks")).toBe(1);
 	});
 
-	it("makes room for an opened body in a full store, but never for one fetched ahead", async () => {
+	it("makes room in a full store for new mail and for an opened body", async () => {
 		const others = Array.from({ length: 14 }, (_, n) => mail(n + 4));
 		const t = await setup({ changes: [mail(1), mail(2), mail(3), ...others] });
-		t.box.bodyAnswers.push(answer(1), answer(2), answer(3));
+		t.box.bodyAnswers.push(answer(1), answer(2), answer(3), answer(2));
 		const [first, second, third] = [t.id(1), t.id(2), t.id(3)];
 		await t.open(first);
 		await t.open(second);
@@ -575,23 +593,34 @@ describe("eviction", () => {
 					`INSERT INTO content_parsed_messages(${Object.keys(copy)}) VALUES(${Object.keys(copy).fill("?")})`,
 					Object.values(copy),
 				);
-			for (const [id, json] of [
-				[first, large.slice(100)],
-				[second, large],
-			] as const)
-				sql.run("UPDATE content_parsed_messages SET parsed_json=? WHERE message_id=?", [json, id]);
 		});
+		const fill = (messageId: string, json: string) =>
+			t.box.f.store.write((sql) =>
+				sql.run("UPDATE content_parsed_messages SET parsed_json=? WHERE message_id=?", [
+					json,
+					messageId,
+				]),
+			);
+		fill(first, large.slice(100));
+		fill(second, large);
 		const { signal } = new AbortController();
-		const ahead = await t.bodies.fetch(t.box.ref(), third, { lane: "background", signal });
-		expect(ahead).toEqual({ kind: "unavailable", reason: "unreadable" });
-		expect(t.count("gmail_bodies")).toBe(3);
-		const result = t.bodies.open(t.box.ref(), third);
+		const ahead = () => t.bodies.fetch(t.box.ref(), third, { lane: "background", signal });
+		const kept = () =>
+			t.box
+				.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies ORDER BY 1")
+				.map(({ id }) => id);
+		t.box.clock.advance(1);
+		expect(await ahead()).toEqual({ kind: "wait", waitMs: 0 });
+		expect((await ahead()).kind).toBe("ready");
+		expect(kept()).toEqual([first, third].toSorted());
+		fill(third, large.slice(50));
+		t.box.clock.advance(3_600_000);
+		const result = t.bodies.open(t.box.ref(), second);
 		await t.step();
 		await t.step();
 		expect((await result).kind).toBe("ready");
-		expect(t.box.bodyCalls).toHaveLength(3);
-		const kept = t.box.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies ORDER BY 1");
-		expect(kept.map(({ id }) => id)).toEqual([first, third].toSorted());
+		expect(kept()).toEqual([second, third].toSorted());
+		expect(t.box.bodyCalls).toHaveLength(4);
 		expect(t.count("content_parsed_messages")).toBe(16);
 	}, 120_000);
 

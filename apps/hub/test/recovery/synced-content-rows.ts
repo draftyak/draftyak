@@ -67,6 +67,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		conversation_id: conversation,
 		internal_date: 1000,
 		label_json: JSON.stringify([marker]),
+		head_json: JSON.stringify([marker]),
 	});
 	put("content_message_tokens", { message_id: message, token: marker });
 	put("content_own_mail", {

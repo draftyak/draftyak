@@ -108,6 +108,7 @@ function upgraded(old: Rows): Rows {
 			ingress_source_id: null,
 			raw_ref:
 				rows("content_parsed_messages").find((text) => text.message_id === row.id)?.raw_ref ?? null,
+			head_json: null,
 			...row,
 		})),
 		// content 0005: every stored body is numbered and indexed.

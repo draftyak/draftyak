@@ -37,7 +37,7 @@ const migrations = [
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
 	["gmailretention", ["0001_disconnect"]],
-	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail"]],
+	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail", "0014_message_heads"]],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
 	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies", "0004_prefetch"]],

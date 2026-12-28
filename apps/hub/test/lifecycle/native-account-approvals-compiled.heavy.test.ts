@@ -120,6 +120,7 @@ const assets = [
 	["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
 	["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
 	["sync/migrations/0013_own_mail.sql", "sync/migrations/0013_own_mail.sql"],
+	["sync/migrations/0014_message_heads.sql", "sync/migrations/0014_message_heads.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
 	["sync/raw-migrations/0003_sent_id.sql", "sync/raw-migrations/0003_sent_id.sql"],

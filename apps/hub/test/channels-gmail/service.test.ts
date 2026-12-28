@@ -658,6 +658,9 @@ describe("a text that isn't stored yet", () => {
 			await h.idle();
 		}
 		expect(h.texts()).toEqual(left);
+		// By now the mail is older than the days of history that the owner chose.
+		expect(await h.open()).toBe(true);
+		expect(h.texts()).toEqual(names(1));
 	});
 
 	it.each(["the request", "the service"])("is no longer waited for after %s ended", async (end) => {

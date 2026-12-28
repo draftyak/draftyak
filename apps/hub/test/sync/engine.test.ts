@@ -541,6 +541,19 @@ describe("native per-message sync job issuance", () => {
 		s.f.database.write((scope) => s.f.jobs.complete(scope, lease));
 	});
 
+	it("issues work for a message older than the history only when any age is asked for", async () => {
+		const s = await messageSetup();
+		s.f.clock.wall += s.f.account.historyLimitDays * DAY_MS;
+		const options = messageOptions(s, s.message.id);
+		for (const more of [{}, { anyAge: false }, { anyAge: 1 as unknown as boolean }])
+			expect(() => s.engine.claimMessage(s.f.ref(), { ...options, ...more })).toThrow(
+				NativeSyncError,
+			);
+		expect(job(s, options.jobId)).toBeUndefined();
+		const lease = s.engine.claimMessage(s.f.ref(), { ...options, anyAge: true });
+		expect(lease?.job).toMatchObject({ refId: s.message.id, state: "RUNNING" });
+	});
+
 	it("refuses a provider identifier in place of the persisted native message ULID", async () => {
 		const s = await messageSetup();
 		const options = messageOptions(s, s.message.providerId);

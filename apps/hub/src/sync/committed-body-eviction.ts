@@ -1,6 +1,7 @@
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { SqlTransaction, SqlValue } from "../store/store.ts";
+import { keepMessageHead } from "./message-head.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
 
 export const COMMITTED_BODY_EVICTION_CHUNK_LIMIT: number = 64;
@@ -409,6 +410,7 @@ export function stepCommittedBodyEviction(
 			value.raw.ref,
 		]);
 	}
+	if (parsed === "matching") keepMessageHead(sql, value.messageId);
 	// Delete the parent only. The existing AFTER DELETE trigger keeps OLD.seq, OLD.scope_token and
 	// OLD.cleaned_body, with which clearRemovedTexts removes its exact FTS entry.
 	const deletedParsed =

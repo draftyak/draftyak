@@ -34,7 +34,7 @@ export type GmailMessageRead =
 	/** Gmail itself said that it no longer has the message. */
 	| ({ readonly kind: "gone"; readonly providerId: string } & GmailMessageLease)
 	| { readonly kind: "failed"; readonly error: GmailChannelError }
-	/** The hub no longer holds the message, or it is older than the configured history. */
+	/** The hub no longer holds the message, or nobody opened it and it is older than the history. */
 	| { readonly kind: "missing" | "outside" }
 	| { readonly kind: "wait"; readonly waitMs: number }
 	/** The account or its mailbox changed; nothing the call returned may be used. */
@@ -92,6 +92,7 @@ function target(
 	services: GmailSyncServices,
 	ref: MetadataAccountRef,
 	messageId: string,
+	lane: GmailReadLane,
 ): Target | "missing" | "outside" {
 	const { accounts, clock, cursors, database } = services;
 	return transact(database, (scope, sql) => {
@@ -105,8 +106,9 @@ function target(
 		);
 		if (row === undefined) return "missing";
 		const account = getAccount.call(accounts, scope, ownerId, ref.accountId)?.account;
-		const days = integer(account?.historyLimitDays, 1);
-		if (row.internalDate < integer(clock.wallMs()) - days * DAY_MS) return "outside";
+		const since = integer(clock.wallMs()) - integer(account?.historyLimitDays, 1) * DAY_MS;
+		// The limit is for what the hub fetches by itself. The owner may open any mail in the lists.
+		if (lane !== "body" && row.internalDate < since) return "outside";
 		return { providerId: row.providerId, afterId: row.afterId, checkpoint };
 	});
 }
@@ -162,7 +164,7 @@ export async function readGmailMessage(
 	if (signal.aborted) return CANCELLED;
 	let found: Target | "missing" | "outside";
 	try {
-		found = target(services, ref, messageId);
+		found = target(services, ref, messageId, lane);
 	} catch {
 		return STALE;
 	}
@@ -181,6 +183,7 @@ export async function readGmailMessage(
 			afterId,
 			limit: 1,
 			maxAttempts: 1,
+			anyAge: lane === "body",
 		});
 		if (!claimed) {
 			reservation.settle(0);

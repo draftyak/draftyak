@@ -181,6 +181,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0009_search_headers.sql"],
 	["content", "0010_removed_texts.sql"],
 	["content", "0013_own_mail.sql"],
+	["content", "0014_message_heads.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["rawcontent", "0003_sent_id.sql"],

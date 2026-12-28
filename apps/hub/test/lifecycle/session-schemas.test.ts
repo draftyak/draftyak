@@ -84,6 +84,7 @@ const EXPECTED = [
 			"0009_search_headers",
 			"0010_removed_texts",
 			"0013_own_mail",
+			"0014_message_heads",
 		],
 	],
 	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],

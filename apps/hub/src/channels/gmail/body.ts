@@ -37,7 +37,7 @@ import type { GmailReadLane } from "./sync-budget.ts";
 export type GmailBodyFault =
 	/** Gmail, or the hub, no longer has the message. */
 	| "missing"
-	/** The message is older than the configured history. */
+	/** The message is older than the configured history, and nobody opened it. */
 	| "outside"
 	| "too_large"
 	/** The message arrived but could not be read as mail. */
@@ -332,7 +332,7 @@ export class GmailBodies implements GmailAccountTask {
 			const lease = this.#claim(account, cached.ownerId, messageId);
 			if (lease === "stale") return unavailable("stale");
 			if (lease === undefined) return wait(BUSY_MS);
-			return this.#ingest(account, messageId, lease, cached.rawRef, lane, signal);
+			return this.#ingest(account, messageId, lease, cached.rawRef, signal);
 		}
 		if (stored) return unavailable("missing");
 		let saved: string | undefined;
@@ -357,7 +357,7 @@ export class GmailBodies implements GmailAccountTask {
 			case "found":
 				// Only the bytes this very call saved are ever taken for the message.
 				if (saved !== undefined && read.message.raw.ref === saved)
-					return this.#ingest(account, messageId, read.lease, saved, lane, signal);
+					return this.#ingest(account, messageId, read.lease, saved, signal);
 				releaseGmailRead(services, read.lease);
 				return unavailable("failed", { code: "TRANSIENT" });
 			case "gone":
@@ -496,7 +496,6 @@ export class GmailBodies implements GmailAccountTask {
 		messageId: string,
 		lease: JobLease,
 		rawRef: string,
-		lane: GmailReadLane,
 		signal: AbortSignal,
 	): Promise<GmailBodyFetch> {
 		const { ingestor, services } = this.#options;
@@ -513,10 +512,8 @@ export class GmailBodies implements GmailAccountTask {
 			try {
 				transact(services.database, (_scope, sql) => this.#ended(sql, messageId));
 				if (signal.aborted) return CANCELLED;
-				// A body fetched ahead never displaces one that somebody opened.
-				return lane !== "background" && this.#makeRoom(account, messageId)
-					? wait(0)
-					: unavailable("unreadable");
+				// New mail has to show too, and the lists keep the mail that loses its text for it.
+				return this.#makeRoom(account, messageId) ? wait(0) : unavailable("unreadable");
 			} catch {
 				return signal.aborted ? CANCELLED : unavailable("stale");
 			}
