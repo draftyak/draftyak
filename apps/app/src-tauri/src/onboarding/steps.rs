@@ -18,7 +18,8 @@ use super::{
     setup::{PinPanel, Tools},
 };
 use crate::{
-    approval::panel::Panel, autostart::Autostart, shell::Mode, transport_adapter::HubClient,
+    approval::panel::Panel, autostart::Autostart, shell::Mode, sidecar::RECOVERY_CODE_REFUSED,
+    transport_adapter::HubClient,
 };
 
 /// This app has no hub of its own to set up.
@@ -26,7 +27,6 @@ pub const SETUP_NOT_HERE: &str = "SETUP_NOT_HERE";
 pub const SETUP_HUB_NOT_READY: &str = "SETUP_HUB_NOT_READY";
 /// A hub that has its owner runs on when this computer lost its place there.
 const NOT_PAIRED: &str = "HUB_NOT_PAIRED";
-const CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
 /// A password store that is missing, or locked over a key that is there.
 const STORE_UNAVAILABLE: &str = "STORE_UNAVAILABLE";
 /// One that is locked or has no keyring yet reads a missing key as missing, but takes no new one.
@@ -51,7 +51,7 @@ impl HubStage {
     /// The stage after a failure with this fixed code.
     pub fn failed(code: &str) -> Self {
         match code {
-            CODE_REFUSED => Self::CodeRefused,
+            RECOVERY_CODE_REFUSED => Self::CodeRefused,
             STORE_UNAVAILABLE | STORE_WRITE_FAILED => Self::StoreFailed,
             _ => Self::Failed,
         }
