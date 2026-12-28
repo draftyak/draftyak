@@ -3,7 +3,7 @@
 #[path = "../../../../../crates/draftyak-transport/tests/support/device-hub-peer.rs"]
 pub(crate) mod hub;
 
-use std::net::TcpListener;
+use std::{net::TcpListener, time::Duration};
 
 use draftyak_transport::{
     device_events::DeviceEvent,
@@ -12,8 +12,9 @@ use draftyak_transport::{
 };
 use hub::{Hub, HubKey};
 use serde_json::{Value, json};
+use tokio::time::{Instant, timeout};
 
-use super::{EXCHANGES, HubClient, HubError};
+use super::{EXCHANGES, HubClient, HubError, PAIRING_WINDOW};
 use crate::{
     device_store::DeviceStore,
     trust::{HubStanding, HubTrust, TrustError},
@@ -186,6 +187,7 @@ async fn a_lost_answer_says_the_request_may_have_applied_and_is_not_sent_again()
         let error = client.request(&pause()).await.unwrap_err();
         assert_eq!((error.code(), error.may_have_applied()), (code, applied));
     }
+    assert!(HubError::Exchange(ExchangeError::TimedOut).may_have_applied());
     let seen = hub.stop();
     assert_eq!((seen.requests, seen.unexpected), (5, 0));
 }
@@ -216,10 +218,10 @@ async fn a_burst_of_requests_is_limited_and_all_of_it_ends_with_the_trust() {
         .unwrap()
         .unwrap();
     for request in burst {
-        assert_eq!(
-            request.await.unwrap(),
-            Err(HubError::Trust(TrustError::Changed))
-        );
+        let error = request.await.unwrap().unwrap_err();
+        assert_eq!(error, HubError::Trust(TrustError::Changed));
+        // Eight of them had reached the hub, and nothing tells which.
+        assert!(error.may_have_applied());
     }
     let seen = hub.stop();
     assert_eq!((seen.accepted, seen.unexpected), (8, 0));
@@ -267,19 +269,40 @@ async fn a_new_hub_key_ends_the_open_stream_and_moves_every_later_connection() {
     assert_eq!(old_hub.stop().accepted, 1);
 }
 
+fn pairing_window() -> DeviceRequest {
+    let body = br#"{"pin":"123456","role":"device"}"#;
+    DeviceRequest::new("pairing-window", None, Some(body)).unwrap()
+}
+/// A window that the hub leaves open, on a connection that carries nothing more.
+fn window() -> Value {
+    json!({ "keep": true, "text": r#"{"pairingCode":"draftyak-pair:v1:synthetic"}"# })
+}
+
+#[tokio::test]
+async fn a_pairing_window_ends_in_time_when_nothing_more_arrives() {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let (hub, _) = paired(&records, PROFILE, &key, json!([window()])).await;
+    let client = HubClient::new(opened(&records, PROFILE).await);
+    let asked = Instant::now();
+    let mut answer = client.request(&pairing_window()).await.unwrap();
+    let until = answer.window.as_ref().unwrap().until;
+    assert!((asked + PAIRING_WINDOW..=Instant::now() + PAIRING_WINDOW).contains(&until));
+    let waited = timeout(Duration::from_millis(50), answer.closed()).await;
+    assert!(waited.is_err(), "the window ended before its time");
+
+    answer.window.as_mut().unwrap().until = Instant::now();
+    timeout(Duration::from_secs(5), answer.closed())
+        .await
+        .expect("the window ends by itself");
+    hub.event("closed");
+}
+
 #[tokio::test]
 async fn an_opened_pairing_window_ends_with_the_trust_it_was_opened_under() {
     let (records, first, second) = (TestStore::new(), HubKey::new(), HubKey::new());
-    let window = json!({ "keep": true, "text": r#"{"pairingCode":"draftyak-pair:v1:synthetic"}"# });
-    let (hub, _) = paired(&records, PROFILE, &first, json!([window])).await;
+    let (hub, _) = paired(&records, PROFILE, &first, json!([window()])).await;
     let client = HubClient::new(opened(&records, PROFILE).await);
-    let request = DeviceRequest::new(
-        "pairing-window",
-        None,
-        Some(br#"{"pin":"123456","role":"device"}"#),
-    )
-    .unwrap();
-    let mut answer = client.request(&request).await.unwrap();
+    let mut answer = client.request(&pairing_window()).await.unwrap();
     assert!(answer.body().starts_with(br#"{"pairingCode":"#));
     let ((), accepted) = tokio::join!(
         answer.closed(),

@@ -2,6 +2,8 @@
 
 #[path = "support/device-hub-peer.rs"]
 mod hub;
+#[path = "support/watched_memory.rs"]
+mod watched_memory;
 
 use std::time::{Duration, Instant};
 
@@ -17,6 +19,7 @@ use draftyak_transport::{
 };
 use hub::{Hub, HubKey, Seen};
 use serde_json::{Value, json};
+use watched_memory::left_behind;
 
 const DEVICE_VECTORS: &str = include_str!("../../../spec/vectors/device-api/cases.json");
 const RUNTIME_VECTORS: &str = include_str!("../../../spec/vectors/hub-runtime/routes.json");
@@ -431,6 +434,28 @@ async fn a_client_certificate_the_hub_does_not_know_gets_no_answer() {
             unexpected: 0
         }
     );
+}
+
+#[tokio::test]
+async fn a_sent_body_leaves_no_pin_in_memory() {
+    const PIN: &[u8] = b"918273";
+    const BODY: &[u8] = br#"{"pin":"918273","role":"device"}"#;
+    let plain = left_behind(PIN, async { drop(BODY.to_vec()) }).await;
+    assert_eq!(plain, 1, "a plain copy is seen");
+
+    let (hub, client) = started(json!([{ "keep": true,
+        "body": base64url_encode(br#"{"pairingCode":"draftyak-pair:v1:synthetic"}"#) }]));
+    let connection = client.connect(&hub).await;
+    // Not watched: checking a new request against the contract makes one copy of the PIN itself.
+    let request = DeviceRequest::new("pairing-window", None, Some(BODY)).unwrap();
+    let sent = left_behind(PIN, async {
+        let answer = request.send(connection).await.unwrap();
+        drop((answer, request));
+    })
+    .await;
+    assert_eq!(sent, 0);
+    let seen = hub.event("request");
+    assert_eq!(seen["body"].as_str().unwrap().as_bytes(), BODY);
 }
 
 #[tokio::test]
