@@ -109,6 +109,7 @@ describe("before the application", () => {
 		[{ hub: "opening" }, "Your hub is checking its database"],
 		[{ hub: "waiting" }, "Your hub starts again shortly"],
 		[{ hub: "failed", code: "DATA_DIR_LOCKED" }, "Your hub didn't start"],
+		[{ hub: "failed", device: "locked", code: "HUB_MASTER_KEY_MISSING" }, "Your hub didn't start"],
 		[{ hub: "ready" }, "Set your PIN"],
 		[{ hub: "ready", device: "unconfirmed" }, "Set your PIN"],
 		[{ hub: "ready", device: "locked" }, "This computer's password store is locked"],
@@ -215,12 +216,40 @@ describe("before the application", () => {
 		expect(document.activeElement?.textContent).toBe("Forgetting your hub isn't finished");
 	});
 
-	it("shows the code of a refused command and lets the owner try it again", async () => {
+	it("moves the focus to the heading when only the focused button goes away", async () => {
+		await open(shellState({ hub: "failed", code: "DATA_DIR_LOCKED" }));
+		screen.getByRole("button", { name: "Choose again where your hub runs" }).focus();
+		await change({ device: "confirmed" });
+		expect(title()).toBe("Your hub didn't start");
+		expect(screen.queryByRole("button", { name: /Choose again/ })).toBeNull();
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+	});
+
+	it("leads from a damaged choice to the window that clears it", async () => {
+		await open(shellState({ mode: null, hub: "off" }));
+		fireEvent.click(screen.getByRole("radio", { name: /On this computer/ }));
+		shell.refuse("selectMode", "HUB_MODE_NEWER");
+		await press(/Save choice/);
+		expect(screen.getByRole("alert").textContent).toMatch(/Update DraftYak.*HUB_MODE_NEWER$/);
+		expect(screen.queryByRole("button", { name: "See what helps" })).toBeNull();
+		shell.refuse("selectMode", "HUB_MODE_DAMAGED");
+		await press(/Try again/);
+		expect(screen.getByRole("alert").textContent).toMatch(/is damaged.*HUB_MODE_DAMAGED$/);
+		await press("See what helps");
+		expect(shell.asked.filter((call) => call === "openSetup")).toHaveLength(1);
+		expect(screen.getByText("The window that helps is open. Go on there.")).toBeTruthy();
+		shell.now = shellState();
+		await press(/Try again/);
+		expect(shell.chosen).toEqual(["hub", "hub", "hub"]);
+		expect(title()).toBe("Starting your hub");
+	});
+
+	it("says why a command was refused and lets the owner try it again", async () => {
 		await open(shellState({ hub: "ready" }));
-		shell.refuse("openSetup", "SHELL_FORBIDDEN");
+		shell.refuse("openSetup", "PANEL_BUSY");
 		await press("Open the PIN window");
 		expect(screen.getByRole("alert").textContent).toBe(
-			"That didn't work. Try again. Code: SHELL_FORBIDDEN",
+			"DraftYak's other window is still busy with what you did there last. Let it finish, then try again. Code: PANEL_BUSY",
 		);
 		await press("Open the PIN window");
 		expect(screen.queryByRole("alert")).toBeNull();
@@ -233,7 +262,9 @@ describe("before the application", () => {
 		await settle();
 		expect(title()).toBe("DraftYak doesn't answer");
 		expect(document.body.textContent).not.toContain("DYTEST");
-		await press("Ask again");
+		expect(screen.queryByRole("button")).toBeNull();
+		shell.announce();
+		await settle();
 		expect(title()).toBe("Starting your hub");
 	});
 

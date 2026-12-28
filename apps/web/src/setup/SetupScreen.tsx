@@ -1,6 +1,8 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactElement, useId, useState } from "react";
+import { type ReactElement, type ReactNode, useId, useState } from "react";
 import type { ShellMode, ShellState } from "../desktop/desktop-bridge.ts";
+import { failureText } from "../desktop/shell-failures.ts";
+import { refusalCode, refusalText } from "../desktop/shell-refusals.ts";
 import { SetupFrame } from "./SetupFrame.tsx";
 
 const SHELL_STATE = ["shell-state"] as const;
@@ -54,10 +56,24 @@ export interface SetupShell {
 export interface SetupScreenProps {
 	/** Null in a browser, where nothing can hold the choice. */
 	readonly shell: SetupShell | null;
+	/** The native app's code for what went wrong before, such as with the hub of the last choice. */
+	readonly problem?: string | null;
+	/** What else the host offers after a choice that was refused with this code. */
+	readonly helpFor?: (code: string) => ReactNode;
+}
+
+function Problem({ text, code }: { readonly text: string; readonly code: string }): ReactElement {
+	return (
+		<div className="setup-screen__alert" role="alert">
+			<p>
+				{text} Code: <code>{code}</code>
+			</p>
+		</div>
+	);
 }
 
 /** The first screen: where the hub runs. A choice counts once the native app confirms it. */
-export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
+export function SetupScreen({ shell, problem = null, helpFor }: SetupScreenProps): ReactElement {
 	const titleId = useId();
 	const questionId = useId();
 	const queries = useQueryClient();
@@ -82,7 +98,9 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 	const saved = state.data?.mode ?? null;
 	const selected = picked ?? saved;
 	const loading = shell !== null && state.isPending;
-	const disabled = shell === null || loading || state.isError || choice.isPending;
+	const disabled = shell === null || loading || state.isError;
+	const saving = choice.isPending;
+	const refusal = choice.isError ? refusalCode(choice.error) : null;
 
 	return (
 		<SetupFrame>
@@ -101,7 +119,7 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 				<section
 					className="setup-screen__panel"
 					aria-labelledby={questionId}
-					aria-busy={loading || choice.isPending}
+					aria-busy={loading || saving}
 				>
 					<div className="setup-screen__question">
 						<div>
@@ -110,7 +128,7 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 						</div>
 						<p className="setup-screen__badge">01 / Setup</p>
 					</div>
-					<fieldset className="setup-screen__modes" disabled={disabled}>
+					<fieldset className="setup-screen__modes" disabled={disabled || saving}>
 						<legend className="setup-screen__hidden">Choose where your hub runs</legend>
 						{MODES.map(({ mode, label, description, note }) => (
 							<label className="setup-screen__mode" key={mode}>
@@ -158,11 +176,13 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 							type="button"
 							className="setup-screen__save"
 							disabled={disabled || selected === null || selected === saved}
+							// The button keeps the focus, which it would lose if it were disabled.
+							aria-disabled={saving}
 							onClick={() => {
-								if (selected !== null) choice.mutate(selected);
+								if (selected !== null && !saving) choice.mutate(selected);
 							}}
 						>
-							{choice.isPending ? "Saving…" : choice.isError ? "Try again" : "Save choice"}
+							{saving ? "Saving…" : refusal === null ? "Save choice" : "Try again"}
 							<span aria-hidden="true">↗</span>
 						</button>
 					</div>
@@ -174,10 +194,13 @@ export function SetupScreen({ shell }: SetupScreenProps): ReactElement {
 							</button>
 						</div>
 					)}
-					{choice.isError && (
-						<div className="setup-screen__alert" role="alert">
-							<p>Your choice wasn’t saved. Try again.</p>
-						</div>
+					{refusal === null ? (
+						problem !== null && <Problem text={failureText(problem)} code={problem} />
+					) : (
+						<>
+							<Problem text={`Your choice wasn't saved. ${refusalText(refusal)}`} code={refusal} />
+							{helpFor?.(refusal)}
+						</>
 					)}
 				</section>
 				<p className="setup-screen__privacy">

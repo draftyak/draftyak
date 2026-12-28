@@ -282,11 +282,11 @@
 	font-weight: 600;
 }
 
-.setup-screen__save:hover:not(:disabled) {
+.setup-screen__save:hover:not(:disabled, [aria-disabled="true"]) {
 	background: #294a31;
 }
 
-.setup-screen__save:disabled {
+.setup-screen__save:is(:disabled, [aria-disabled="true"]) {
 	border-color: #b2beaa;
 	background: #e3e8de;
 	color: #56634f;
@@ -299,6 +299,10 @@
 	gap: 0.6rem;
 	margin-block-start: 1rem;
 	color: #9b4c36;
+}
+
+.setup-screen__alert code {
+	font-size: 0.85rem;
 }
 
 .setup-screen__alert button {
@@ -363,5 +367,10 @@
 
 	.setup-screen__mode:has(input:checked) .setup-screen__radio {
 		border-color: Highlight;
+	}
+
+	.setup-screen__save[aria-disabled="true"] {
+		border-color: GrayText;
+		color: GrayText;
 	}
 }

@@ -75,6 +75,21 @@ describe("what the page shows", () => {
 		expect(screenOf(read(each.state))).toBe(each.screen);
 	});
 
+	it.each(["hub", "connect"] as const)(
+		"tells a failed hub from keys that can't be used in the mode %s",
+		(mode) => {
+			const shown = (hub: ShellHub, device: ShellDevice, code: string | null) =>
+				screenOf(read(shell(mode, hub, device, code)));
+			for (const code of ["DATA_DIR_LOCKED", "HUB_MASTER_KEY_MISSING", "RECOVERY_CODE_REFUSED"]) {
+				expect(shown("failed", "locked", code)).toBe("failed");
+				expect(shown("failed", "changed", code)).toBe("changed");
+			}
+			for (const code of [null, "STORE_UNAVAILABLE", "STORE_CORRUPT", "HUB_FORGET_UNFINISHED"])
+				expect(shown("failed", "locked", code)).toBe("locked");
+			expect(shown("waiting", "locked", "DATA_DIR_LOCKED")).toBe("locked");
+		},
+	);
+
 	it("goes from every state straight to every other one", () => {
 		for (const from of states)
 			for (const to of states) {
@@ -117,6 +132,10 @@ describe("what the page shows", () => {
 	it.each([
 		[shell("hub", "failed", "none", "DATA_DIR_LOCKED"), /didn't start/, ["retry"]],
 		[shell("hub", "failed", "confirmed", "HUB_IDENTITY_MISMATCH"), /start/, ["retry", "forget"]],
+		[shell("hub", "failed", "none", "RECOVERY_CODE_REFUSED"), /start/, ["retry", "openSetup"]],
+		[shell("hub", "failed", "none", "STORE_UNAVAILABLE"), /start/, ["retry", "openSetup"]],
+		[shell("hub", "failed", "none", "STORE_WRITE_FAILED"), /start/, ["retry", "openSetup"]],
+		[shell("connect", "failed", "none", "STORE_UNAVAILABLE"), /can't be reached/, ["retry"]],
 		[shell("connect", "off", "locked", "STORE_UNAVAILABLE"), /is locked/, ["retry", "forget"]],
 		[shell("connect", "off", "locked", "STORE_CORRUPT"), /keys can't be used/, ["forget"]],
 		[shell("hub", "ready", "locked", "HUB_FORGET_UNFINISHED"), /isn't finished/, ["forget"]],
@@ -208,6 +227,7 @@ describe("answers and commands", () => {
 		expect(screenOf(read(shell("connect"), 2, choosing))).toBe("choose");
 		expect(screenOf(read(shell("hub", "ready", "confirmed"), 2, choosing))).toBe("application");
 		expect(screenOf(read(shell("hub", "starting"), 2, choosing))).toBe("starting");
+		expect(screenOf(read(shell("hub"), 2, choosing))).toBe("off");
 		const chosen = nextPage(
 			nextPage(choosing, { type: "started", call: 2, command: "selectMode" }),
 			{ type: "answered", call: 2, shell: shell("connect") },

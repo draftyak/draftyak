@@ -13,6 +13,7 @@ import {
 	type PageState,
 	type ShellCommand,
 } from "./page-state.ts";
+import { refusalCode } from "./shell-refusals.ts";
 
 export interface PageController {
 	getSnapshot(): PageState;
@@ -28,12 +29,10 @@ export interface PageController {
 }
 
 const ASK_AGAIN_MS = 2_000;
+/** Where nothing changes by itself, the native app announces every change. One can get lost. */
+const ASK_SETTLED_MS = 30_000;
 /** The native app answers at once, but a call that its own rules refuse never gets an answer. */
 const ANSWER_WITHIN_MS = 15_000;
-
-function refusalCode(error: unknown): string {
-	return error instanceof DesktopShellError ? error.code : "SHELL_UNAVAILABLE";
-}
 
 /** Asks the native app, passes the owner's commands on and keeps the newest answer. */
 export function createPageController(shell: DesktopShell): PageController {
@@ -70,7 +69,8 @@ export function createPageController(shell: DesktopShell): PageController {
 		clearTimeout(timer);
 		if (closed || asking) return;
 		if (askAgain) refresh();
-		else if (!isSettled(store.getSnapshot())) timer = setTimeout(refresh, ASK_AGAIN_MS);
+		else
+			timer = setTimeout(refresh, isSettled(store.getSnapshot()) ? ASK_SETTLED_MS : ASK_AGAIN_MS);
 	}
 
 	function refresh(): void {

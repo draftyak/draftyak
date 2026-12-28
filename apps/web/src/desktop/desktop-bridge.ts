@@ -119,7 +119,10 @@ export interface DesktopShell {
 	openPairing(): Promise<ShellState>;
 	/** Opens the trusted window that asks before this app forgets its hub. */
 	forget(): Promise<ShellState>;
-	/** Calls back when the native app says that its state changed, until the result is called. */
+	/**
+	 * Calls back when the native app says that its state changed, until the result is called. It
+	 * calls back a first time once changes are announced, since one before that was not.
+	 */
 	watch(changed: () => void): () => void;
 }
 

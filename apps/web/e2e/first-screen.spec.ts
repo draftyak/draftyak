@@ -160,7 +160,9 @@ test("keeps a refused choice unsaved and saves it on the next try", async ({ vie
 	await view.getByText("Connect to my hub", { exact: true }).click();
 	await save(view).click();
 	await answer(view, "refuse");
-	await expect(view.getByRole("alert")).toHaveText("Your choice wasn’t saved. Try again.");
+	await expect(view.getByRole("alert")).toHaveText(
+		/^Your choice wasn't saved[.] A part of DraftYak doesn't do its work[.].*Code: SHELL_UNAVAILABLE$/,
+	);
 	await view.getByRole("button", { name: "Try again" }).click();
 	await answer(view, "accept");
 	await expect(view.getByRole("heading", { level: 1 })).toHaveText("Connect to your hub");
@@ -209,7 +211,8 @@ test("works from the keyboard in a narrow window", async ({ view }) => {
 	await view.keyboard.press("Enter");
 	await expect(save(view)).toBeEnabled();
 	expect(await fitsWidth(view)).toBe(true);
-	expect(await commands(view)).toEqual(["shell_watch", "shell_state"]);
+	const asked = (await commands(view)) ?? [];
+	expect(asked.filter((command) => command !== "shell_state")).toEqual(["shell_watch"]);
 });
 
 test("meets the automated accessibility rules before and after the choice", async ({ view }) => {

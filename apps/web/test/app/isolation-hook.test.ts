@@ -54,9 +54,9 @@ it("passes on every call that the page itself makes", async () => {
 		},
 	});
 	const shell = nativeShell();
-	await expect(shell?.state()).resolves.toEqual({ mode: null });
-	await expect(shell?.selectMode("hub")).resolves.toEqual({ mode: "hub" });
-	await expect(shell?.selectMode("connect")).resolves.toEqual({ mode: "connect" });
+	await expect(shell?.state()).resolves.toMatchObject({ mode: null });
+	await expect(shell?.selectMode("hub")).resolves.toMatchObject({ mode: "hub" });
+	await expect(shell?.selectMode("connect")).resolves.toMatchObject({ mode: "connect" });
 	expect(passed).toEqual([
 		{ cmd: "shell_state", payload: {} },
 		{ cmd: "shell_select_mode", payload: { mode: "hub" } },

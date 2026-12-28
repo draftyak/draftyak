@@ -76,18 +76,19 @@ const shell: DesktopShell = Object.freeze({
 	forget: () => call("shell_forget"),
 	watch(changed: () => void): () => void {
 		let watching = true;
-		const channel = new Channel<unknown>(() => {
+		const tell = (): void => {
 			if (watching) changed();
-		});
+		};
+		const channel = new Channel<unknown>(tell);
 		// Without this command nothing is announced, and the page has to ask by itself.
-		void invoke("shell_watch", { channel }).catch(() => {});
+		void invoke("shell_watch", { channel }).then(tell, () => {});
 		return () => {
 			watching = false;
 		};
 	},
 });
 
-/** The native app's side of this page, or null in a browser. Only this file calls Tauri. */
+/** The native app's side of this page, or null in a browser. */
 export function nativeShell(): DesktopShell | null {
 	return isTauri() ? shell : null;
 }

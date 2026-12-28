@@ -34,7 +34,7 @@ describe("asking the native app", () => {
 		shell.now = shellState({ hub: "ready", device: "confirmed" });
 		await vi.advanceTimersByTimeAsync(2_000);
 		expect(shown()).toBe("application");
-		await vi.advanceTimersByTimeAsync(60_000);
+		await vi.advanceTimersByTimeAsync(29_999);
 		expect(shell.asked).toHaveLength(3);
 	});
 
@@ -44,12 +44,43 @@ describe("asking the native app", () => {
 		["the open application", shellState({ hub: "ready", device: "confirmed" })],
 	])("leaves %s alone until the native app says that something changed", async (_name, state) => {
 		open(state);
-		await vi.advanceTimersByTimeAsync(60_000);
+		await vi.advanceTimersByTimeAsync(29_999);
 		expect(shell.asked).toEqual(["state"]);
 		shell.now = shellState({ hub: "waiting" });
 		shell.announce();
 		await settle();
 		expect(shown()).toBe("waiting");
+	});
+
+	it.each([
+		["no choice", shellState({ mode: null, hub: "off" })],
+		["a failure", shellState({ hub: "failed", code: "DATA_DIR_LOCKED" })],
+		["the open application", shellState({ hub: "ready", device: "confirmed" })],
+	])("still leaves %s after half a minute when nothing was announced", async (_name, state) => {
+		open(state);
+		await settle();
+		shell.now = shellState({ hub: "waiting" });
+		await vi.advanceTimersByTimeAsync(30_000);
+		expect(shell.asked).toEqual(["state", "state"]);
+		expect(shown()).toBe("waiting");
+	});
+
+	it("sees a change from before the native app announced any", async () => {
+		shell = fakeShell(shellState({ mode: null, hub: "off" }));
+		const { watch } = shell;
+		let begin = (): void => {};
+		shell.watch = (changed) => {
+			begin = changed;
+			return watch(changed);
+		};
+		controller = createPageController(shell);
+		opened.push(controller);
+		await settle();
+		expect(shown()).toBe("choose");
+		shell.now = shellState({ hub: "opening" });
+		begin();
+		await settle();
+		expect(shown()).toBe("opening");
 	});
 
 	it("asks once more when a change is announced during a question", async () => {

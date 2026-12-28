@@ -9,18 +9,20 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { SetupFrame } from "../setup/SetupFrame.tsx";
-import { SetupScreen, type SetupShell } from "../setup/SetupScreen.tsx";
+import { SetupScreen, type SetupScreenProps, type SetupShell } from "../setup/SetupScreen.tsx";
+import { useFocusFallback } from "./focus-fallback.ts";
 import type { PageController } from "./page-controller.ts";
 import { mayChooseAgain, type PageScreen, type PageState, screenOf } from "./page-state.ts";
-import { type StatusAction, type StatusText, statusText } from "./page-text.ts";
+import { CHOICE_HELP, type StatusAction, type StatusText, statusText } from "./page-text.ts";
+import { refusalText } from "./shell-refusals.ts";
 import "./page-screens.css";
 
 /** Where the hub runs. Each showing starts anew, so an earlier choice never looks saved. */
-export function ChooseScreen({ shell }: { readonly shell: SetupShell | null }): ReactElement {
+export function ChooseScreen(props: SetupScreenProps): ReactElement {
 	const [queries] = useState(() => new QueryClient());
 	return (
 		<QueryClientProvider client={queries}>
-			<SetupScreen shell={shell} />
+			<SetupScreen {...props} />
 		</QueryClientProvider>
 	);
 }
@@ -40,9 +42,37 @@ function ActionReport({
 			<p role="status">{refusal === null && (running ? pressed?.running : pressed?.done)}</p>
 			{refusal !== null && (
 				<p className="page-screen__alert" role="alert">
-					That didn't work. Try again. Code: <code>{refusal}</code>
+					{refusalText(refusal)} Code: <code>{refusal}</code>
 				</p>
 			)}
+		</>
+	);
+}
+
+/** One button for each action, the likeliest help first, and what came of the last press. */
+function Actions({
+	page,
+	actions,
+	controller,
+}: {
+	readonly page: PageState;
+	readonly actions: readonly StatusAction[];
+	readonly controller: PageController;
+}): ReactElement {
+	return (
+		<>
+			{actions.map(({ command, label }, index) => (
+				<button
+					key={command}
+					type="button"
+					className={index === 0 ? "setup-screen__save" : "page-screen__link"}
+					aria-disabled={page.running !== null}
+					onClick={() => controller.run(command)}
+				>
+					{label}
+				</button>
+			))}
+			<ActionReport page={page} actions={actions} />
 		</>
 	);
 }
@@ -59,14 +89,21 @@ function StatusScreen({
 	readonly controller: PageController;
 }): ReactElement {
 	const titleId = useId();
+	const heading = useRef<HTMLHeadingElement>(null);
+	const { onBlur, onFocus } = useFocusFallback(heading);
 	const screen = screenOf(page);
 	const code = WITH_CODE.includes(screen) ? page.shell?.code : null;
 	const role = actions.length === 0 ? "status" : undefined;
 	return (
 		<SetupFrame>
-			<main className="setup-screen__main page-screen" aria-labelledby={titleId}>
+			<main
+				className="setup-screen__main page-screen"
+				aria-labelledby={titleId}
+				onFocus={onFocus}
+				onBlur={onBlur}
+			>
 				<div className="setup-screen__panel">
-					<h1 id={titleId} tabIndex={-1}>
+					<h1 id={titleId} ref={heading} tabIndex={-1}>
 						{title}
 					</h1>
 					<div className="page-screen__text" role={problem ? "alert" : role}>
@@ -82,23 +119,7 @@ function StatusScreen({
 					{page.unanswered && page.shell !== null && (
 						<p role="status">The app didn't answer the last question. This window asks again.</p>
 					)}
-					{actions.map(({ command, label }, index) => (
-						<button
-							key={command}
-							type="button"
-							className={index === 0 ? "setup-screen__save" : "page-screen__link"}
-							aria-disabled={page.running !== null}
-							onClick={() => controller.run(command)}
-						>
-							{label}
-						</button>
-					))}
-					{actions.length > 0 && <ActionReport page={page} actions={actions} />}
-					{screen === "unreadable" && (
-						<button type="button" className="setup-screen__save" onClick={controller.refresh}>
-							Ask again
-						</button>
-					)}
+					{actions.length > 0 && <Actions page={page} actions={actions} controller={controller} />}
 					{mayChooseAgain(page) && (
 						<button
 							type="button"
@@ -149,7 +170,20 @@ export function PageScreens({ controller }: { readonly controller: PageControlle
 	useFocusOnChange(container, screen, text?.title);
 	return (
 		<div ref={container}>
-			{screen === "choose" && <ChooseScreen shell={setupShell} />}
+			{screen === "choose" && (
+				<ChooseScreen
+					shell={setupShell}
+					// While the owner chooses again, the code is still about the hub of the last choice.
+					problem={page.choosing ? null : (page.shell?.code ?? null)}
+					helpFor={(code) =>
+						code === "HUB_MODE_DAMAGED" && (
+							<div className="page-help">
+								<Actions page={page} actions={CHOICE_HELP} controller={controller} />
+							</div>
+						)
+					}
+				/>
+			)}
 			{text !== null && (
 				<StatusScreen key={text.title} page={page} text={text} controller={controller} />
 			)}

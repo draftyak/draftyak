@@ -25,7 +25,7 @@ export interface ScriptedDesktop {
 	readonly closes: number;
 	/** The native side changes its state and says so. */
 	change(changes: Partial<ShellState>): void;
-	refuse(command: "openSetup" | "retry", code: string): void;
+	refuse(command: "openSetup" | "retry" | "selectMode", code: string): void;
 	/** Without a connection every request fails, and the event stream ends. */
 	setConnected(connected: boolean): void;
 	stopServing(operation: DesktopOperation): void;
@@ -53,9 +53,16 @@ const answers: Partial<Record<DesktopOperation, unknown>> = {
 	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
 };
 const shell = fakeShell(shellState(window.firstStateForTest));
-const { selectMode } = shell;
+const { refuse, selectMode } = shell;
+let choiceRefused = false;
+shell.refuse = (command, code) => {
+	choiceRefused ||= command === "selectMode";
+	refuse(command, code);
+};
 shell.selectMode = (mode) => {
-	shell.now = shellState({ ...shell.now, mode, hub: mode === "hub" ? "starting" : "off" });
+	if (!choiceRefused)
+		shell.now = shellState({ ...shell.now, mode, hub: mode === "hub" ? "starting" : "off" });
+	choiceRefused = false;
 	return selectMode(mode);
 };
 const bridge = fakeBridge(({ operation }) => {
