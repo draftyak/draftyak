@@ -552,7 +552,8 @@ export const clauses: readonly Clause[] = [
 			),
 			hub(
 				"outbox/executor-outbox",
-				"claims an approved item, sends it once and ends it in the write that ended its attempt",
+				"claims an approved item, sends it once and ends it in the write that ended its attempt (email)",
+				"claims an approved item, sends it once and ends it in the write that ended its attempt (chat)",
 			),
 			hub(
 				"outbox/executor.heavy",
@@ -1853,6 +1854,10 @@ export const clauses: readonly Clause[] = [
 				"plugins/broker/pinned-https",
 				"pins one DNS resolution and checks the original TLS name and Host before sending",
 				"refuses a real redirect without opening its destination",
+			),
+			hub(
+				"plugins/broker/test-routes-public.heavy",
+				"leaves out of every built file what makes test routes",
 			),
 		],
 		[
