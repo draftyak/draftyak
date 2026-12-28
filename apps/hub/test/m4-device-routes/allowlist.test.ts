@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DEVICE_API_CAPABILITIES, routeAllows } from "@draftyak/protocol/device-api";
 import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
 import { hubRuntimeRouteAllows } from "@draftyak/protocol/hub-runtime";
@@ -363,6 +364,27 @@ it("lets a query through to the paged lists only", () => {
 		for (const peer of [unknown, revoked, pending, { ...desktop, epoch: 3 }])
 			expect(asked(peer, row), row.id).toBe("FORBIDDEN");
 	}
+});
+
+it("lets a query through to every served route that is described with one", () => {
+	const { paths } = JSON.parse(
+		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
+	) as {
+		paths: Record<
+			string,
+			Record<string, { operationId: string; parameters?: readonly { in: string }[] }>
+		>;
+	};
+	const described = Object.values(paths)
+		.flatMap((operations) => Object.values(operations))
+		.filter(({ parameters }) => parameters?.some((parameter) => parameter.in === "query"))
+		.map(({ operationId }) => operationId);
+	const through = (row: DeviceRouteRow) =>
+		decideDeviceRequest(desktop, row.method, `${at(row)}?afterId=${ID}`) === undefined;
+	const served = DEVICE_ROUTE_ALLOWLIST.filter((row) => row.state === "served");
+	expect(served.filter(through).map((row) => row.id)).toEqual(
+		served.filter((row) => described.includes(row.id)).map((row) => row.id),
+	);
 });
 
 it("opens mail to the devices that may read an account and to nobody else", () => {
