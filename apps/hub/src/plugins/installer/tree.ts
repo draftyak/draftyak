@@ -9,6 +9,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	realpathSync,
 	renameSync,
 	rmdirSync,
@@ -23,6 +24,7 @@ const WINDOWS = process.platform === "win32";
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 // On Windows any open handle under a folder, such as a scanner's, blocks renaming that folder.
 const RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
+const SET_ASIDE = /^\.damaged-[0-9a-f]{32}$/;
 
 /**
  * One install's staging folder, with every directory (parents first) and file it created, each with
@@ -288,6 +290,36 @@ export async function setAside(
 		rootDirectory(root, rootStat);
 		unused();
 	});
+}
+
+/** Removes an entry with all that is in it. Of a link only the link itself goes. */
+async function remove(name: string): Promise<void> {
+	await turn();
+	if (!lstatSync(name).isDirectory()) {
+		unlinkSync(name);
+		return;
+	}
+	const stat = directory(name);
+	// POSIX lets nothing be removed from a sealed folder.
+	if (!WINDOWS) withDirectory(name, stat, (fd) => fchmodSync(fd, 0o700));
+	for (const child of readdirSync(name)) await remove(path.join(name, child));
+	rmdirSync(name);
+}
+
+/**
+ * Removes the folders that `setAside` left in the root, but no file or link with such a name.
+ * `writing` runs before each one, and refuses by throwing. What can't be removed stays.
+ */
+export async function removeSetAside(root: string, writing: () => void): Promise<void> {
+	for (const name of readdirSync(root).filter((name) => SET_ASIDE.test(name)))
+		try {
+			const folder = path.join(root, name);
+			if (!lstatSync(folder).isDirectory()) continue;
+			writing();
+			await remove(folder);
+		} catch {
+			/* The next start tries it again. */
+		}
 }
 
 /**
