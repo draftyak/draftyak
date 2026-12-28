@@ -119,8 +119,9 @@ export function createDesktopViews(
 			if (listing) served.publish(response.status !== 404);
 			return response;
 		} catch (error) {
-			if (listing && error instanceof DesktopPlatformError && error.code === "INVALID_REQUEST")
-				served.publish(false);
+			// This page has no name for the list, or the app doesn't pass that name on.
+			const code = error instanceof DesktopPlatformError ? error.code : null;
+			if (listing && (code === "INVALID_REQUEST" || code === "NOT_FOUND")) served.publish(false);
 			throw error;
 		}
 	}
@@ -128,7 +129,20 @@ export function createDesktopViews(
 		transport: { fetch },
 		baseUrl: new URL(DESKTOP_API_ORIGIN),
 	});
-	const hub = createDesktopController({ hub: platform, settings: client });
+	const hub = createDesktopController({
+		hub: platform,
+		settings: {
+			getOwnerSettings: client.getOwnerSettings,
+			async putOwnerSettings(value, options) {
+				try {
+					return await client.putOwnerSettings(value, options);
+				} finally {
+					// The settings view would save its older copy over this one. A lost answer may hide a save.
+					void ownerSettings.refetch(new AbortController().signal).catch(() => {});
+				}
+			},
+		},
+	});
 	const sends = createScheduledSendsController(client, NO_APPROVAL);
 	const notice = createSchedulingNoticeController(client);
 	let shown = 0;

@@ -340,9 +340,14 @@ describe("devices", () => {
 	});
 
 	it.each([
-		["FORBIDDEN", /does not let this device open/],
-		["NOT_FOUND", /changed after it was shown/],
-		["DYTEST-private", /could not be opened/],
+		["FORBIDDEN", /does not let this device open.*Code: FORBIDDEN$/],
+		["NOT_FOUND", /changed after it was shown.*Code: NOT_FOUND$/],
+		["PANEL_BUSY", /still busy.*Code: PANEL_BUSY$/],
+		["DEVICE_NOT_CONFIRMED", /not confirmed this device.*Code: DEVICE_NOT_CONFIRMED$/],
+		["OPERATION_DIGEST_MISMATCH", /failed its checks.*Code: OPERATION_DIGEST_MISMATCH$/],
+		["HUB_UNREACHABLE", /could not be opened[.] Your hub didn't answer.*Code: HUB_UNREACHABLE$/],
+		["APPROVAL_WINDOW_UNAVAILABLE", /opened[.] Try again[.] Code: APPROVAL_WINDOW_UNAVAILABLE$/],
+		["DYTEST-private", /could not be opened[.] Try again[.]$/],
 	])("shows fixed text for the native answer %s", async (answer, text) => {
 		open(({ answers, bridge }) => {
 			answers.pageDevices = devicePage([device(1), pending]);

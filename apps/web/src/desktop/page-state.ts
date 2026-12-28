@@ -13,6 +13,7 @@ export type PageScreen =
 	| "waiting"
 	| "failed"
 	| "setup"
+	| "apart"
 	| "pairing"
 	| "locked"
 	| "changed"
@@ -62,12 +63,14 @@ export function screenOf({ shell, unanswered, choosing }: PageState): PageScreen
 	// With the hub on another computer none runs here, so "off" is no reason to wait.
 	if (hub !== "ready" && !(hub === "off" && mode === "connect")) return hub;
 	if (device === "confirmed") return "application";
-	return mode === "hub" ? "setup" : "pairing";
+	if (mode === "connect") return "pairing";
+	// A hub without an owner takes its own computer in before it says that it is ready.
+	return device === "none" ? "apart" : "setup";
 }
 
 /** Nothing changes in these by itself, so the native app is asked when it says so and else rarely. */
 export function isSettled(page: PageState): boolean {
-	return !page.unanswered && ["choose", "failed", "application"].includes(screenOf(page));
+	return !page.unanswered && ["choose", "failed", "apart", "application"].includes(screenOf(page));
 }
 
 /** The native app takes another choice only while it runs no hub and none knows this computer. */

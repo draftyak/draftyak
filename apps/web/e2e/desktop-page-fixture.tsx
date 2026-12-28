@@ -65,13 +65,15 @@ shell.selectMode = (mode) => {
 	choiceRefused = false;
 	return selectMode(mode);
 };
+const unreachable = () =>
+	Object.assign(new Error("DYTEST private native failure"), { code: "HUB_UNREACHABLE" });
 const bridge = fakeBridge(({ operation }) => {
-	if (!connected) throw new Error("DYTEST private native failure");
+	if (!connected) throw unreachable();
 	return missing.has(operation) ? reply({ code: "NOT_FOUND" }, 404) : reply(answers[operation]);
 });
 const { subscribe } = bridge;
 bridge.subscribe = (after, signal, receive) => {
-	if (!connected) return Promise.reject(new Error("DYTEST private stream failure"));
+	if (!connected) return Promise.reject(unreachable());
 	const stream = subscribe(after, signal, receive);
 	bridge.streams.at(-1)?.send({ type: "ready", cursor: `DYTEST-${cursor}` });
 	return stream;

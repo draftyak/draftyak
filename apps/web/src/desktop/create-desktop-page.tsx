@@ -3,9 +3,11 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { type MountedApplication, mountApplication } from "../app/mount-application.tsx";
+import { createSnapshotStore } from "../platform/snapshot-store.ts";
 import type { DesktopBridge, DesktopShell, ShellMode } from "./desktop-bridge.ts";
 import { createDesktopPlatform, DESKTOP_API_ORIGIN } from "./desktop-platform.ts";
 import { createDesktopViews } from "./desktop-views.tsx";
+import { type HubTrouble, leaseBridge } from "./leased-bridge.ts";
 import { ChooseScreen, PageScreens } from "./PageScreens.tsx";
 import { createPageController, type PageController } from "./page-controller.ts";
 import { type PageScreen, screenOf } from "./page-state.ts";
@@ -28,38 +30,12 @@ interface OpenApplication {
 	readonly application: MountedApplication;
 }
 
-/**
- * One application's use of the bridge. The bridge outlives it, and a call that fails is a reason to
- * ask the native app whether the hub is still there.
- */
-function leaseBridge(bridge: DesktopBridge, askAgain: () => void): DesktopBridge {
-	return Object.freeze({
-		async request(...[call, signal]: Parameters<DesktopBridge["request"]>) {
-			try {
-				return await bridge.request(call, signal);
-			} catch (error) {
-				if (!signal.aborted) askAgain();
-				throw error;
-			}
-		},
-		async subscribe(...[after, signal, receive]: Parameters<DesktopBridge["subscribe"]>) {
-			try {
-				await bridge.subscribe(after, signal, receive);
-			} finally {
-				if (!signal.aborted) askAgain();
-			}
-		},
-		openReview: (...[review, signal]: Parameters<DesktopBridge["openReview"]>) =>
-			bridge.openReview(review, signal),
-		async close(): Promise<void> {},
-	});
-}
-
 /** The desktop app's page: the screens up to a confirmed computer, then the application. */
 export function createDesktopPage(
 	root: HTMLElement,
 	{ shell, bridge }: DesktopPageOptions,
 ): DesktopPage {
+	const trouble = createSnapshotStore<HubTrouble>(null);
 	const document = root.ownerDocument;
 	const screens = root.appendChild(document.createElement("div"));
 	const view = createRoot(screens);
@@ -71,7 +47,7 @@ export function createDesktopPage(
 
 	function enter(mode: ShellMode, askAgain: () => void): void {
 		const element = root.appendChild(document.createElement("div"));
-		const platform = createDesktopPlatform(leaseBridge(bridge, askAgain));
+		const platform = createDesktopPlatform(leaseBridge(bridge, askAgain, trouble));
 		// Drawn at once, so that the focus has somewhere to go.
 		const application = flushSync(() =>
 			mountApplication(element, {
@@ -88,6 +64,7 @@ export function createDesktopPage(
 		if (open === undefined) return;
 		const { application, element } = open;
 		open = undefined;
+		trouble.publish(null);
 		const ended = application.close();
 		ending.add(ended);
 		ended.then(
@@ -121,7 +98,7 @@ export function createDesktopPage(
 	if (controller !== undefined) {
 		view.render(
 			<StrictMode>
-				<PageScreens controller={controller} />
+				<PageScreens controller={controller} trouble={trouble} />
 			</StrictMode>,
 		);
 		stopFollowing = controller.subscribe(() => follow(controller));

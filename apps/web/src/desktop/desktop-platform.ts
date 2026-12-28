@@ -11,6 +11,7 @@ import { parseStrict } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import type * as z from "zod";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
+import { asNativeCode, nativeCode } from "./call-failures.ts";
 import type {
 	DesktopBridge,
 	DesktopCall,
@@ -50,7 +51,18 @@ export class DesktopPlatformError extends Error {
 	}
 }
 
-export type DesktopReviewResult = "opened" | "FORBIDDEN" | "STALE" | "UNAVAILABLE";
+export interface DesktopReviewResult {
+	readonly status:
+		| "opened"
+		| "BUSY"
+		| "UNCONFIRMED"
+		| "FORBIDDEN"
+		| "STALE"
+		| "INVALID"
+		| "UNAVAILABLE";
+	/** Why the review wasn't opened, as the app or the hub named it. */
+	readonly code: string | null;
+}
 
 /** Reads for the desktop screens. Every answer is checked DATA about the hub, never authority. */
 export interface DesktopHub {
@@ -145,13 +157,29 @@ const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
 	[404, "NOT_FOUND"],
 	[503, "UNAVAILABLE"],
 ]);
-const REVIEW_RESULTS: ReadonlyMap<unknown, DesktopReviewResult> = new Map([
-	["opened", "opened"],
+/** What a native call without an answer comes to here. Every other code means no hub answered. */
+const NATIVE_FAILURES: ReadonlyMap<string | null, DesktopErrorCode> = new Map([
+	// The app doesn't pass this question on, just as a hub that doesn't know it.
+	["HUB_OPERATION_FORBIDDEN", "NOT_FOUND"],
+	["HUB_REQUEST_INVALID", "INVALID_REQUEST"],
+	["HUB_ANSWER_INVALID", "INVALID_RESPONSE"],
+]);
+const REVIEW_RESULTS: ReadonlyMap<string, DesktopReviewResult["status"]> = new Map([
+	["OPERATION_BUSY", "BUSY"],
+	["PANEL_BUSY", "BUSY"],
+	["DEVICE_NOT_CONFIRMED", "UNCONFIRMED"],
+	["DEVICE_CAPABILITY_MISSING", "FORBIDDEN"],
 	["FORBIDDEN", "FORBIDDEN"],
 	["POLICY_DENIED", "FORBIDDEN"],
+	["REVIEW_NOT_PERMITTED", "FORBIDDEN"],
 	["NOT_FOUND", "STALE"],
+	["REVIEW_NOT_FOUND", "STALE"],
 	["STALE", "STALE"],
+	["OPERATION_DIGEST_MISMATCH", "INVALID"],
+	["OPERATION_MISMATCH", "INVALID"],
+	["OPERATION_REVIEW_INVALID", "INVALID"],
 ]);
+const OPENED: DesktopReviewResult = Object.freeze({ status: "opened", code: null });
 
 function refuse(code: DesktopErrorCode): never {
 	throw new DesktopPlatformError(code);
@@ -236,7 +264,8 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 		try {
 			return await action(controller.signal);
 		} catch (error) {
-			return refuse(error instanceof DesktopPlatformError ? error.code : "UNAVAILABLE");
+			if (error instanceof DesktopPlatformError) return refuse(error.code);
+			return refuse(NATIVE_FAILURES.get(nativeCode(error)) ?? "UNAVAILABLE");
 		} finally {
 			signal.removeEventListener("abort", abort);
 			live.delete(controller);
@@ -278,7 +307,10 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 				const request = DesktopReviewRequest.safeParse(review);
 				if (!request.success) return refuse("INVALID_REQUEST");
 				const result: unknown = await bridge.openReview(Object.freeze(request.data), active);
-				return REVIEW_RESULTS.get(result) ?? "UNAVAILABLE";
+				// Replaced means that this page asked for another review meanwhile, and that one is open.
+				if (result === "opened" || result === "REVIEW_REPLACED") return OPENED;
+				const code = asNativeCode(result);
+				return { status: REVIEW_RESULTS.get(code ?? "") ?? "UNAVAILABLE", code };
 			}),
 		fetch: (request: Request) =>
 			own(request.signal, async (active) => {

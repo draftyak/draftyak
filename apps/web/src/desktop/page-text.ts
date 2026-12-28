@@ -43,6 +43,7 @@ const seeHelp = (command: StatusCommand): StatusAction =>
 	openWindow(command, "See what helps", "window that helps");
 /** For a damaged file with the last choice, which only a window of the app itself removes. */
 export const CHOICE_HELP: readonly StatusAction[] = [seeHelp("openSetup")];
+const UNLOCK_STORE = "If this computer asks for its password store, unlock it there first.";
 const OWN_WINDOW =
 	"It opens in a window of its own that only the DraftYak app can show. This page never sees what you enter there.";
 
@@ -67,11 +68,13 @@ const TEXTS: Readonly<Record<StatusScreen, Text>> = {
 	starting: {
 		hub: {
 			title: "Starting your hub",
-			paragraphs: ["This usually takes a few seconds."],
+			paragraphs: [`This usually takes a few seconds. ${UNLOCK_STORE}`],
 		},
 		connect: {
-			title: "Connecting to your hub",
-			paragraphs: ["This usually takes a few seconds. The computer with your hub has to be on."],
+			title: "Reading this computer's keys",
+			paragraphs: [
+				`They show your hub which computer this is. This usually takes a few seconds. ${UNLOCK_STORE}`,
+			],
 		},
 	},
 	opening: {
@@ -101,6 +104,15 @@ const TEXTS: Readonly<Record<StatusScreen, Text>> = {
 		],
 		actions: [openWindow("openSetup", "Open the PIN window", "PIN window")],
 	},
+	apart: {
+		title: "This computer isn't connected to its hub",
+		paragraphs: [
+			"Your hub runs here for your other devices, but this computer isn't one of them. So this window shows nothing from it.",
+			"Go on with another device that your hub trusts. A window of its own says what else you can do here.",
+		],
+		problem: true,
+		actions: [seeHelp("forget")],
+	},
 	pairing: {
 		title: "Connect to your hub",
 		paragraphs: [
@@ -110,14 +122,25 @@ const TEXTS: Readonly<Record<StatusScreen, Text>> = {
 		actions: [PAIRING],
 	},
 	changed: {
-		title: "This computer doesn't belong to that hub any more",
-		paragraphs: [
-			"Either it was removed from your hub, or another hub answers than the one this app knows. DraftYak shows nothing from there and sends it nothing.",
-			"If you removed it or set your hub up again yourself, let this app forget the old hub. If you didn't, leave this as it is and look at the computer with your hub first.",
-			"Forgetting asks you in a window of its own. Nothing is forgotten before you agree there.",
-		],
-		problem: true,
-		actions: [FORGET],
+		hub: {
+			title: "This computer doesn't belong to its hub any more",
+			paragraphs: [
+				"Either it was removed from your hub, or the hub's data here was replaced. The hub goes on for your other devices, but this window shows nothing from it.",
+				"Go on with another device that your hub trusts. A window of its own says what else you can do here. Nothing is forgotten before you agree there.",
+			],
+			problem: true,
+			actions: [seeHelp("forget")],
+		},
+		connect: {
+			title: "This computer doesn't belong to that hub any more",
+			paragraphs: [
+				"Either it was removed from your hub, or another hub answers than the one this app knows. DraftYak shows nothing from there and sends it nothing.",
+				"If you removed it or set your hub up again yourself, let this app forget the old hub. If you didn't, leave this as it is and look at the computer with your hub first.",
+				"Forgetting asks you in a window of its own. Nothing is forgotten before you agree there.",
+			],
+			problem: true,
+			actions: [FORGET],
+		},
 	},
 };
 const UNCONFIRMED: StatusText = {
