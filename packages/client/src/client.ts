@@ -62,6 +62,19 @@ export type ApiAccountRouting = components["schemas"]["draftyak.native.AccountRo
 export type ApiAccountProviderResult =
 	components["schemas"]["draftyak.native.AccountProviderResult"];
 export type ApiPolicyTightening = components["schemas"]["draftyak.native.PolicyTightening"];
+export type ApiNewAiInstance = components["schemas"]["draftyak.native.NewAiInstance"];
+export type ApiAiInstanceChange = components["schemas"]["draftyak.native.AiInstanceChange"];
+/**
+ * "stale" means that the hub holds something newer than what the owner looked at, or nothing any
+ * more, "invalid" that it doesn't accept the name, the model or the address, and "limit" that it
+ * holds as many instances as it can.
+ */
+export type ApiAiInstanceSaved =
+	| { readonly outcome: "saved"; readonly instance: ApiAiInstance }
+	| { readonly outcome: "stale" | "invalid" | "limit" };
+export type ApiAiInstanceRemoval =
+	| { readonly outcome: "removed"; readonly notices: readonly string[] }
+	| { readonly outcome: "stale" };
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -182,6 +195,22 @@ export interface ApiClient {
 	): Promise<ApiPolicyTightening>;
 	/** Takes back only that a provider drafts for the account by itself. */
 	stopAutoDraft(accountId: string, options?: ApiCallOptions): Promise<ApiPolicyTightening>;
+	/** Adds an instance without a key. A key has its own operation, approved with the PIN. */
+	createAiInstance(
+		instance: ApiNewAiInstance,
+		options?: ApiCallOptions,
+	): Promise<ApiAiInstanceSaved>;
+	/** Changes only what is given. Another server deletes the key. */
+	changeAiInstance(
+		instanceId: string,
+		change: ApiAiInstanceChange,
+		options?: ApiCallOptions,
+	): Promise<ApiAiInstanceSaved>;
+	/**
+	 * Takes the instance out of use at once and answers when it is gone with its keys. After a
+	 * failure or a lost answer it can be asked again.
+	 */
+	removeAiInstance(instanceId: string, options?: ApiCallOptions): Promise<ApiAiInstanceRemoval>;
 }
 
 const SETTINGS_BYTES = 4096;
@@ -191,6 +220,8 @@ const SCHEDULED_SENDS_BYTES = 262_144;
 const AI_INSTANCES_BYTES = 131_072;
 const ACCOUNT_ROUTING_BYTES = 32_768;
 const POLICY_BYTES = 4096;
+const AI_INSTANCE_BYTES = 4096;
+const AI_INSTANCE_REMOVAL_BYTES = 65_536;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -689,6 +720,46 @@ function policyTightening(value: unknown): ApiPolicyTightening {
 	if (typeof autoDraftStopped !== "boolean" || typeof consentWithdrawn !== "boolean")
 		return fail("CLIENT_INVALID_RESPONSE");
 	return { autoDraftStopped, consentWithdrawn };
+}
+
+const REFUSALS: readonly unknown[] = ["stale", "invalid", "limit"];
+function aiInstanceSaved(value: unknown, requestedId?: string): ApiAiInstanceSaved {
+	if (Object.hasOwn(value as object, "instance")) {
+		const row = fields(value, ["instance", "outcome"]);
+		const instance = aiInstance(row.instance);
+		return row.outcome === "saved" && (requestedId ?? instance.id) === instance.id
+			? { outcome: "saved", instance }
+			: fail("CLIENT_INVALID_RESPONSE");
+	}
+	const { outcome } = fields(value, ["outcome"]);
+	return REFUSALS.includes(outcome)
+		? { outcome: outcome as "stale" | "invalid" | "limit" }
+		: fail("CLIENT_INVALID_RESPONSE");
+}
+function aiInstanceRemoval(value: unknown): ApiAiInstanceRemoval {
+	if (!Object.hasOwn(value as object, "notices"))
+		return fields(value, ["outcome"]).outcome === "stale"
+			? { outcome: "stale" }
+			: fail("CLIENT_INVALID_RESPONSE");
+	const { notices, outcome } = fields(value, ["notices", "outcome"]);
+	if (
+		outcome !== "removed" ||
+		!Array.isArray(notices) ||
+		notices.length > 32 ||
+		notices.some((notice) => typeof notice !== "string" || !notice || notice.length > 256)
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return { outcome, notices: [...notices] };
+}
+/** What the owner entered, as it is: whether it will do is for the hub to say. */
+function aiInstanceBody(value: unknown): string {
+	try {
+		const body = canonicalize(value);
+		if (encoder.encode(body).byteLength <= AI_INSTANCE_BYTES) return body;
+	} catch {
+		/* The one refusal below carries no cause. */
+	}
+	return fail("CLIENT_INVALID_REQUEST");
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1308,6 +1379,64 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 					...(signal === undefined ? {} : { signal }),
 					params: { path },
 				}),
+			);
+		},
+		async createAiInstance(
+			instance: ApiNewAiInstance,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiAiInstanceSaved> {
+			const body = aiInstanceBody(instance);
+			return request(
+				AI_INSTANCE_BYTES,
+				(value) => aiInstanceSaved(value),
+				false,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/ai/instances", {
+						...(signal === undefined ? {} : { signal }),
+						body: instance,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async changeAiInstance(
+			instanceId: string,
+			change: ApiAiInstanceChange,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiAiInstanceSaved> {
+			const id = identifier(instanceId, "CLIENT_INVALID_REQUEST");
+			const body = aiInstanceBody(change);
+			return request(
+				AI_INSTANCE_BYTES,
+				(value) => aiInstanceSaved(value, id),
+				false,
+				callOptions,
+				(client, signal) =>
+					client.PUT("/api/v1/ai/instances/{instanceId}", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { instanceId: id } },
+						body: change,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async removeAiInstance(
+			instanceId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiAiInstanceRemoval> {
+			const id = identifier(instanceId, "CLIENT_INVALID_REQUEST");
+			return request(
+				AI_INSTANCE_REMOVAL_BYTES,
+				aiInstanceRemoval,
+				false,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/ai/instances/{instanceId}/remove", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { instanceId: id } },
+					}),
 			);
 		},
 	});

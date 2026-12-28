@@ -136,6 +136,15 @@ const instanceList = () => ({
 		},
 	],
 });
+const savedInstance = () => ({ outcome: "saved", instance: instance() });
+const newInstance = () => ({
+	name: "DYTEST model",
+	pluginId: "ai-messages-api",
+	profile: "messages-api-v1",
+	model: "dytest-model",
+	training: "no-train" as const,
+	server: null,
+});
 
 function json(value: unknown, status = 200): Response {
 	return new Response(JSON.stringify(value), {
@@ -220,7 +229,9 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"acknowledgeSchedulingNotice",
 		"cancelOutboxItem",
+		"changeAiInstance",
 		"chooseAccountProvider",
+		"createAiInstance",
 		"discardDraft",
 		"getAccount",
 		"getAccountRouting",
@@ -238,6 +249,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
+		"removeAiInstance",
 		"requestDraftSend",
 		"saveDraftRevision",
 		"startReplyDraft",
@@ -391,6 +403,9 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.chooseAccountProvider(accountId, null, 0), true],
 		[(client) => client.withdrawProvider(accountId, id(700)), false],
 		[(client) => client.stopAutoDraft(accountId), false],
+		[(client) => client.createAiInstance(newInstance()), false],
+		[(client) => client.changeAiInstance(id(700), { configurationRevision: 1 }), false],
+		[(client) => client.removeAiInstance(id(700)), false],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -458,6 +473,17 @@ test("uses the actual byte caps of each operation on complete valid JSON", async
 		[(client: Client) => client.listAiInstances(), instanceList(), 128 * 1024],
 		[(client: Client) => client.getAccountRouting(accountId), routing(), 32 * 1024],
 		[(client: Client) => client.stopAutoDraft(accountId), tightened, 4096],
+		[(client: Client) => client.createAiInstance(newInstance()), savedInstance(), 4096],
+		[
+			(client: Client) => client.changeAiInstance(id(700), { configurationRevision: 1 }),
+			savedInstance(),
+			4096,
+		],
+		[
+			(client: Client) => client.removeAiInstance(id(700)),
+			{ outcome: "removed", notices: [] },
+			64 * 1024,
+		],
 	] as const) {
 		const encoded = JSON.stringify(value);
 		const exact = encoded + " ".repeat(maxBytes - encoder.encode(encoded).length);
@@ -523,6 +549,9 @@ test("pre-aborted calls do not invoke transport for any method", async () => {
 		() => fixture.client.chooseAccountProvider(accountId, null, 0, options),
 		() => fixture.client.withdrawProvider(accountId, id(700), options),
 		() => fixture.client.stopAutoDraft(accountId, options),
+		() => fixture.client.createAiInstance(newInstance(), options),
+		() => fixture.client.changeAiInstance(id(700), { configurationRevision: 1 }, options),
+		() => fixture.client.removeAiInstance(id(700), options),
 	])
 		await assert.rejects(operation(), fixed("CLIENT_ABORTED"));
 	assert.equal(fixture.requests.length, 0);
@@ -922,6 +951,118 @@ test("takes a provider or its drafting back for one account, without a body", as
 		await assert.rejects(
 			clientWith(() => json(value)).client.withdrawProvider(accountId, id(700)),
 			fixed("CLIENT_INVALID_RESPONSE"),
+		);
+});
+
+test("adds, changes and removes a provider instance with what its owner entered", async () => {
+	const server = {
+		endpoint: "https://server.example/v1/chat/completions",
+		format: "json_schema",
+		allowPlaintextLan: false,
+	} as const;
+	const change = { configurationRevision: 3, model: null, server };
+	const notices = Array.from({ length: 32 }, () => "n".repeat(256));
+	const results = [
+		savedInstance(),
+		{ outcome: "limit" },
+		savedInstance(),
+		{ outcome: "stale" },
+		{ outcome: "invalid" },
+		{ outcome: "removed", notices },
+		{ outcome: "stale" },
+	];
+	const { client, requests } = clientWith((_request, index) => json(results[index]));
+	const given = { ...newInstance(), server };
+	const received = [
+		await client.createAiInstance(newInstance()),
+		await client.createAiInstance(given),
+		await client.changeAiInstance(id(700), change),
+		await client.changeAiInstance(id(700), { configurationRevision: 3 }),
+		await client.changeAiInstance(id(700), change),
+		await client.removeAiInstance(id(700)),
+		await client.removeAiInstance(id(700)),
+	];
+	assert.deepEqual(received, results);
+	const path = `${origin}/api/v1/ai/instances`;
+	const bodies = [newInstance(), given, change, { configurationRevision: 3 }, change];
+	for (const [index, request] of requests.entries()) {
+		const sent = bodies[index];
+		assert.deepEqual(
+			[request.method, request.url],
+			index < 2
+				? ["POST", path]
+				: sent
+					? ["PUT", `${path}/${id(700)}`]
+					: ["POST", `${path}/${id(700)}/remove`],
+		);
+		assert.equal(request.headers.get("content-type"), sent ? "application/json" : null);
+		assert.deepEqual(sent ? await request.json() : request.body, sent ?? null);
+	}
+	assert.equal(requests.length, results.length);
+});
+
+test("sends no provider change that is too large or isn't JSON, and none to a wrong id", async () => {
+	const { client, requests } = clientWith(() => json(savedInstance()));
+	const revision = { configurationRevision: 1 };
+	for (const value of ["", "../notice", `${id(700)}/x`, 5 as unknown as string])
+		for (const call of [
+			() => client.changeAiInstance(value, revision),
+			() => client.removeAiInstance(value),
+		])
+			await assert.rejects(call(), fixed("CLIENT_INVALID_REQUEST"));
+	for (const model of ["m".repeat(4096), "\ud800", 1n as unknown as string])
+		for (const call of [
+			() => client.createAiInstance({ ...newInstance(), model }),
+			() => client.changeAiInstance(id(700), { ...revision, model }),
+		])
+			await assert.rejects(call(), fixed("CLIENT_INVALID_REQUEST"));
+	assert.equal(requests.length, 0);
+});
+
+test("refuses an answer to a provider change that contradicts itself or the request", async () => {
+	const saved = savedInstance();
+	for (const value of [
+		null,
+		[],
+		{},
+		{ outcome: "saved" },
+		{ outcome: "removed" },
+		{ outcome: "stale", instance: instance() },
+		{ outcome: "saved", instance: { ...instance(), configurationRevision: 0 } },
+		{ outcome: "saved", instance: { ...instance(), DYTEST: true } },
+		{ ...saved, notices: [] },
+		instance(),
+	])
+		for (const operation of [
+			(client: Client) => client.createAiInstance(newInstance()),
+			(client: Client) => client.changeAiInstance(id(700), { configurationRevision: 1 }),
+		])
+			await assert.rejects(
+				operation(clientWith(() => json(value)).client),
+				fixed("CLIENT_INVALID_RESPONSE"),
+				JSON.stringify(value),
+			);
+	await assert.rejects(
+		clientWith(() => json(saved)).client.changeAiInstance(id(701), { configurationRevision: 1 }),
+		fixed("CLIENT_INVALID_RESPONSE"),
+	);
+	for (const value of [
+		null,
+		{},
+		{ outcome: "removed" },
+		{ outcome: "saved" },
+		{ outcome: "stale", notices: [] },
+		{ outcome: "removed", notices: [""] },
+		{ outcome: "removed", notices: [1] },
+		{ outcome: "removed", notices: ["n".repeat(257)] },
+		{ outcome: "removed", notices: Array.from({ length: 33 }, () => "n") },
+		{ outcome: "removed", notices: {} },
+		{ outcome: "removed", notices: [], instance: instance() },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.removeAiInstance(id(700)),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			JSON.stringify(value),
 		);
 });
 
