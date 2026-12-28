@@ -1,7 +1,13 @@
+export type Reasons = readonly (readonly [codes: readonly string[], text: string])[];
+
+export function wordsByCode(reasons: Reasons): ReadonlyMap<string, string> {
+	return new Map(reasons.flatMap(([codes, text]) => codes.map((code) => [code, text] as const)));
+}
+
 const UNTOUCHED = "Your messages and drafts stay where they are.";
 
 /** Every known reason why no hub is there, in the owner's words, with what helps. */
-const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = [
+const REASONS: Reasons = [
 	[
 		["UNICODE_VERSION", "NATIVE_BINDING_MISSING", "SIDECAR_FILES_UNAVAILABLE"],
 		`A part of DraftYak is missing or doesn't fit this computer. Install DraftYak again. ${UNTOUCHED}`,
@@ -41,10 +47,15 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 		[
 			"DATA_DIR_INVALID",
 			"DATA_DIR_LOCK_IO",
+			"DESKTOP_PROFILE_UNAVAILABLE",
 			"HUB_FOLDER_UNREADABLE",
 			"SIDECAR_PROFILE_UNAVAILABLE",
 		],
 		"The folder with the hub's data can't be used. Check that the disk isn't full and that you may write to your own user folder, then try again.",
+	],
+	[
+		["HUB_FOLDER_NOT_CLEARED"],
+		"The files of the old hub couldn't be moved out of the way, so no new hub was started. Nothing was deleted. Another program may have one of them open: restart this computer, then try again.",
 	],
 	[
 		["DATA_DIR_SYNCED"],
@@ -61,6 +72,14 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 	[
 		["HUB_STOP_UNCONFIRMED"],
 		"Parts of the last run may still be there, so the hub doesn't start beside them. Restart this computer, then open DraftYak again.",
+	],
+	[
+		["HUB_UNAVAILABLE"],
+		`The part of DraftYak that runs the hub has stopped. Quit DraftYak and open it again. ${UNTOUCHED}`,
+	],
+	[
+		["OPEN_INCOMPLETE", "OPEN_REFUSED"],
+		"The hub's database couldn't be opened, or something in it can't be read. Check that the disk isn't full, then try again. If it keeps happening, restart this computer.",
 	],
 	[
 		["HUB_KEY_UNAVAILABLE", "STORE_UNAVAILABLE"],
@@ -91,7 +110,7 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 	],
 	[
 		["RECOVERY_CODE_REFUSED"],
-		"The first setup of this hub was cut off, and its recovery code isn't on this computer any more. The hub has no owner and no messages yet, so nothing is lost. It has to be set up anew in an empty data folder.",
+		"The hub refused the recovery code of this computer. That can pass, so try again first. If it happens again, a window of its own offers a fresh start. This hub has no PIN and no mail yet, so nothing is lost.",
 	],
 	[
 		["HUB_MAINTENANCE"],
@@ -111,21 +130,21 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 			"HUB_TRUST_CHANGED",
 			"PAIR_CLAIM_INVALID",
 			"PAIR_COMMITMENT_MISMATCH",
+			"PAIR_ENCODING",
 			"PAIR_EXPIRED",
 			"PAIR_INVALID_INPUT",
+			"PAIR_PAYLOAD_INVALID",
+			"PAIR_PREFIX",
 			"PAIR_PROOF_INVALID",
 			"PAIR_REVEAL_INVALID",
 			"PAIR_ROLE_MISMATCH",
+			"PAIR_WINDOW_CLOSED",
 		],
 		"The hub started, but this computer couldn't connect itself to it. Try again. If it keeps happening, quit DraftYak and open it again.",
 	],
 	[
 		["HUB_PAIRING_NEEDS_RESTART"],
-		"The hub started, but connecting this computer to it was cut off halfway. Quit DraftYak and open it again, then it begins anew.",
-	],
-	[
-		["PAIR_WINDOW_CLOSED"],
-		"This hub already has an owner, so it takes no computer by itself any more, not even its own. Connect this computer again from a device that the hub already trusts.",
+		"The hub started, but connecting this computer to it was cut off halfway. Try again: DraftYak then closes, opens again and begins anew.",
 	],
 	[
 		[
@@ -143,7 +162,7 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 	],
 	[
 		["HUB_OTHER_DEVICE", "HUB_EARLIER_EPOCH"],
-		"Your hub remembers less than this computer does, as after an older backup. Let this app forget the hub, then connect this computer to it again.",
+		"Your hub's data went back to an earlier state, as after an older backup, so it doesn't know this computer as it is now. Before this app can go on, it has to forget the hub.",
 	],
 	[["HUB_FORGET_UNFINISHED"], "This app began to forget its hub and has to finish that first."],
 	[
@@ -152,9 +171,7 @@ const REASONS: readonly (readonly [codes: readonly string[], text: string])[] = 
 	],
 ];
 
-const BY_CODE: ReadonlyMap<string, string> = new Map(
-	REASONS.flatMap(([codes, text]) => codes.map((code) => [code, text] as const)),
-);
+const BY_CODE = wordsByCode(REASONS);
 
 /** After these every start ends the same way until the app forgets the hub that it knows. */
 const FORGET_FIRST: ReadonlySet<string | null> = new Set([
@@ -170,10 +187,25 @@ export function forgettingHelps(code: string | null): boolean {
 	return FORGET_FIRST.has(code);
 }
 
+/** For these the app's setup window says what helps when another start doesn't. */
+const SETUP_FIRST: ReadonlySet<string | null> = new Set([
+	"RECOVERY_CODE_REFUSED",
+	"STORE_UNAVAILABLE",
+	"STORE_WRITE_FAILED",
+]);
+
+export function setupHelps(code: string | null): boolean {
+	return SETUP_FIRST.has(code);
+}
+
+export function knownFailure(code: string | null): string | undefined {
+	return code === null ? undefined : BY_CODE.get(code);
+}
+
 /** The rest are the hub's own ways to stop early. Their code tells more than words could. */
 export function failureText(code: string | null): string {
 	return (
-		(code === null ? undefined : BY_CODE.get(code)) ??
+		knownFailure(code) ??
 		"The hub stopped before it was ready. Try again. If it keeps happening, restart this computer."
 	);
 }

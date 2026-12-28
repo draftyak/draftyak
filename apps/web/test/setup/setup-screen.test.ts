@@ -3,8 +3,16 @@ import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, StrictMode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { ShellMode, ShellState } from "../../src/desktop/desktop-bridge.ts";
-import { SetupScreen, type SetupShell } from "../../src/setup/SetupScreen.tsx";
+import {
+	DesktopShellError,
+	type ShellMode,
+	type ShellState,
+} from "../../src/desktop/desktop-bridge.ts";
+import {
+	SetupScreen,
+	type SetupScreenProps,
+	type SetupShell,
+} from "../../src/setup/SetupScreen.tsx";
 
 type Held = Pick<ShellState, "mode">;
 interface Choice {
@@ -29,7 +37,7 @@ function fakeShell(mode: ShellMode | null = null): FakeShell {
 	};
 }
 
-function open(shell: SetupShell | null): void {
+function open(shell: SetupShell | null, more: Omit<SetupScreenProps, "shell"> = {}): void {
 	render(
 		createElement(
 			StrictMode,
@@ -37,7 +45,7 @@ function open(shell: SetupShell | null): void {
 			createElement(
 				QueryClientProvider,
 				{ client: new QueryClient() },
-				createElement(SetupScreen, { shell }),
+				createElement(SetupScreen, { shell, ...more }),
 			),
 		),
 	);
@@ -90,8 +98,13 @@ it("calls a choice saved only after the native app confirmed it", async () => {
 	expect(screen.getByText("You can change this choice.")).toBeTruthy();
 	expect(button(/Save choice/).disabled).toBe(true);
 	fireEvent.click(hub());
+	button(/Save choice/).focus();
 	fireEvent.click(button(/Save choice/));
-	await waitFor(() => expect(button(/Saving…/).disabled).toBe(true));
+	const saving = await screen.findByRole("button", { name: /Saving…/ });
+	expect(saving.getAttribute("aria-disabled")).toBe("true");
+	expect(document.activeElement).toBe(saving);
+	fireEvent.click(saving);
+	expect(shell.choices).toHaveLength(1);
 	expect(choices().disabled).toBe(true);
 	expect(screen.queryByText("Saved for this session")).toBeNull();
 	await settle(shell, ({ answer }) => answer.resolve({ mode: "hub" }));
@@ -112,9 +125,9 @@ it("keeps a refused choice unsaved and lets the owner try again", async () => {
 	fireEvent.click(hub());
 	fireEvent.click(button(/Save choice/));
 	await waitFor(() => expect(shell.choices).toHaveLength(1));
-	await settle(shell, ({ answer }) => answer.reject(new Error("DYTEST refused")));
-	expect((await screen.findByRole("alert")).textContent).toBe(
-		"Your choice wasn’t saved. Try again.",
+	await settle(shell, ({ answer }) => answer.reject(new DesktopShellError("HUB_MODE_FIXED")));
+	expect((await screen.findByRole("alert")).textContent).toMatch(
+		/^Your choice wasn't saved[.] DraftYak is already at work.*Code: HUB_MODE_FIXED$/,
 	);
 	expect(screen.getByText("Connect to a hub")).toBeTruthy();
 	fireEvent.click(button(/Try again/));
@@ -149,4 +162,34 @@ it("reads and saves the choice while the computer is offline", async () => {
 	await waitFor(() => expect(shell.choices).toHaveLength(1));
 	await settle(shell, ({ answer }) => answer.resolve({ mode: "hub" }));
 	await screen.findByText("Saved for this session");
+});
+
+it("says what went wrong before the choice until a new choice is refused", async () => {
+	const shell = fakeShell();
+	open(shell, { problem: "HUB_FOLDER_NOT_CLEARED" });
+	await ready();
+	expect(screen.getByRole("alert").textContent).toMatch(
+		/^The files of the old hub.*Code: HUB_FOLDER_NOT_CLEARED$/,
+	);
+	fireEvent.click(connect());
+	fireEvent.click(button(/Save choice/));
+	await waitFor(() => expect(shell.choices).toHaveLength(1));
+	await settle(shell, ({ answer }) => answer.reject(new Error("DYTEST private")));
+	await waitFor(() =>
+		expect(screen.getByRole("alert").textContent).toMatch(/Code: SHELL_UNAVAILABLE$/),
+	);
+	expect(document.body.textContent).not.toContain("DYTEST");
+});
+
+it("adds what its host offers for a refused choice", async () => {
+	const helpFor = vi.fn((code: string) => createElement("p", null, `DYTEST help for ${code}`));
+	const shell = fakeShell();
+	open(shell, { helpFor });
+	await ready();
+	expect(helpFor).not.toHaveBeenCalled();
+	fireEvent.click(hub());
+	fireEvent.click(button(/Save choice/));
+	await waitFor(() => expect(shell.choices).toHaveLength(1));
+	await settle(shell, ({ answer }) => answer.reject(new DesktopShellError("HUB_MODE_DAMAGED")));
+	expect(await screen.findByText("DYTEST help for HUB_MODE_DAMAGED")).toBeTruthy();
 });

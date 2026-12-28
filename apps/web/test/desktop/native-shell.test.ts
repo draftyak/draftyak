@@ -132,19 +132,35 @@ describe("native shell", () => {
 		expect(native.invoke).not.toHaveBeenCalled();
 	});
 
-	it("tells about each announced change until it is asked to stop", () => {
-		native.invoke.mockResolvedValueOnce(null);
+	it("tells when announcements begin and about each one until it is asked to stop", async () => {
+		const begun = Promise.withResolvers<ShellState>();
+		native.invoke.mockReturnValueOnce(begun.promise);
 		const changed = vi.fn();
 		const stop = shell().watch(changed);
 		const [command, args] = native.invoke.mock.calls[0] ?? [];
 		expect(command).toBe("shell_watch");
 		expect(Object.keys(args)).toEqual(["channel"]);
+		await Promise.resolve();
+		expect(changed).not.toHaveBeenCalled();
+		begun.resolve(state());
+		await begun.promise;
+		expect(changed.mock.calls).toEqual([[]]);
 		args.channel.receive(null);
 		args.channel.receive({ hub: "ready" });
-		expect(changed.mock.calls).toEqual([[], []]);
+		expect(changed.mock.calls).toEqual([[], [], []]);
 		stop();
 		args.channel.receive(null);
-		expect(changed).toHaveBeenCalledTimes(2);
+		expect(changed).toHaveBeenCalledTimes(3);
+	});
+
+	it("tells nothing when announcements begin only after the stop", async () => {
+		const begun = Promise.withResolvers<ShellState>();
+		native.invoke.mockReturnValueOnce(begun.promise);
+		const changed = vi.fn();
+		shell().watch(changed)();
+		begun.resolve(state());
+		await begun.promise;
+		expect(changed).not.toHaveBeenCalled();
 	});
 
 	it("goes on without announcements when the native app has none", async () => {

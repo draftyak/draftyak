@@ -1,6 +1,6 @@
 import type { ShellMode } from "./desktop-bridge.ts";
 import { type PageScreen, type PageState, type ShellCommand, screenOf } from "./page-state.ts";
-import { failureText, forgettingHelps } from "./shell-failures.ts";
+import { failureText, forgettingHelps, setupHelps } from "./shell-failures.ts";
 
 export type StatusCommand = Exclude<ShellCommand, "selectMode">;
 
@@ -39,7 +39,10 @@ const openWindow = (command: StatusCommand, label: string, name: string): Status
 const TRY_AGAIN = retry("Try again");
 const PAIRING = openWindow("openPairing", "Open the connection window", "connection window");
 const FORGET = openWindow("forget", "Forget the old hub", "window that asks you first");
-const SEE_HELP = openWindow("forget", "See what helps", "window that helps");
+const seeHelp = (command: StatusCommand): StatusAction =>
+	openWindow(command, "See what helps", "window that helps");
+/** For a damaged file with the last choice, which only a window of the app itself removes. */
+export const CHOICE_HELP: readonly StatusAction[] = [seeHelp("openSetup")];
 const OWN_WINDOW =
 	"It opens in a window of its own that only the DraftYak app can show. This page never sees what you enter there.";
 
@@ -131,7 +134,7 @@ const LOCKED: StatusText = {
 		"DraftYak keeps its keys there and can't read them now. Unlock it, for example by signing in to this computer again, then try again. Nothing is lost.",
 	],
 	problem: true,
-	actions: [TRY_AGAIN, SEE_HELP],
+	actions: [TRY_AGAIN, seeHelp("forget")],
 };
 const KEYS_UNUSABLE: StatusText = {
 	title: "This computer's keys can't be used",
@@ -140,7 +143,7 @@ const KEYS_UNUSABLE: StatusText = {
 		"A window of its own says what helps. Nothing is deleted before you agree there.",
 	],
 	problem: true,
-	actions: [SEE_HELP],
+	actions: [seeHelp("forget")],
 };
 const LOCKED_BY_CODE: ReadonlyMap<string, StatusText> = new Map([
 	["STORE_CORRUPT", KEYS_UNUSABLE],
@@ -159,6 +162,12 @@ const LOCKED_BY_CODE: ReadonlyMap<string, StatusText> = new Map([
 	],
 ]);
 
+/** What else helps after a failed start. The setup window only knows a hub on this computer. */
+function furtherHelp(mode: ShellMode, code: string | null): readonly StatusAction[] {
+	if (forgettingHelps(code)) return [FORGET];
+	return mode === "hub" && setupHelps(code) ? [seeHelp("openSetup")] : [];
+}
+
 /** The words of one screen before the application, or null for the two that bring their own. */
 export function statusText(page: PageState): StatusText | null {
 	const screen = screenOf(page);
@@ -170,7 +179,7 @@ export function statusText(page: PageState): StatusText | null {
 			title: mode === "hub" ? "Your hub didn't start" : "Your hub can't be reached",
 			paragraphs: [failureText(code)],
 			problem: true,
-			actions: forgettingHelps(code) ? [TRY_AGAIN, FORGET] : [TRY_AGAIN],
+			actions: [TRY_AGAIN, ...furtherHelp(mode, code)],
 		};
 	if (screen === "locked") return LOCKED_BY_CODE.get(code ?? "") ?? LOCKED;
 	if (screen === "pairing" && page.shell?.device === "unconfirmed") return UNCONFIRMED;

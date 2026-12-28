@@ -92,6 +92,7 @@ test("shows every other state in words, on one screen each", async ({ page }) =>
 		[{ hub: "off" }, "Your hub isn't running"],
 		[{ hub: "waiting", code: "START_FAILED" }, "Your hub starts again shortly"],
 		[{ hub: "failed", code: "DATA_DIR_LOCKED" }, "Your hub didn't start"],
+		[{ device: "locked", code: "HUB_MASTER_KEY_MISSING" }, "Your hub didn't start"],
 		[{ hub: "ready", code: null, device: "unconfirmed" }, "Set your PIN"],
 		[{ device: "locked", code: "STORE_UNAVAILABLE" }, "This computer's password store is locked"],
 		[{ code: "STORE_CORRUPT" }, "This computer's keys can't be used"],
@@ -117,14 +118,43 @@ test("explains a failure with its code and a refused command with its own", asyn
 		"Another DraftYak already uses this hub's data.",
 	);
 	await expect(page.getByRole("alert")).toContainText("DATA_DIR_LOCKED");
-	await page.evaluate(() => window.desktopForTest.refuse("retry", "SHELL_UNAVAILABLE"));
+	await page.evaluate(() => window.desktopForTest.refuse("retry", "HUB_ENDING"));
 	const again = page.getByRole("button", { name: "Try again" });
 	await again.press("Enter");
 	await expect(
-		page.getByText("That didn't work. Try again. Code: SHELL_UNAVAILABLE"),
+		page.getByText(
+			"DraftYak is closing and starts nothing new. Open it again to go on. Code: HUB_ENDING",
+		),
 	).toBeVisible();
 	await expect(again).toBeFocused();
 	await accessible(page);
+});
+
+test("keeps the focus on the page when the focused button goes away", async ({ page }) => {
+	await open(page, { hub: "failed", code: "DATA_DIR_LOCKED" });
+	const again = page.getByRole("button", { name: "Choose again where your hub runs" });
+	await again.focus();
+	await change(page, { device: "confirmed" });
+	await expect(again).toHaveCount(0);
+	await expect(title(page)).toHaveText("Your hub didn't start");
+	await expect(title(page)).toBeFocused();
+});
+
+test("leads from a damaged choice to the window that clears it", async ({ page }) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await open(page, { mode: null, hub: "off" });
+	await page.getByText("On this computer", { exact: true }).click();
+	await page.evaluate(() => window.desktopForTest.refuse("selectMode", "HUB_MODE_DAMAGED"));
+	await page.getByRole("button", { name: "Save choice" }).click();
+	await expect(page.getByRole("alert")).toContainText("HUB_MODE_DAMAGED");
+	const help = page.getByRole("button", { name: "See what helps" });
+	await help.press("Enter");
+	await expect(page.getByText("The window that helps is open. Go on there.")).toBeVisible();
+	await expect(help).toBeFocused();
+	expect(await fitsWidth(page)).toBe(true);
+	await accessible(page);
+	await page.getByRole("button", { name: "Try again" }).click();
+	await expect(title(page)).toHaveText("Starting your hub");
 });
 
 test("reaches every view and every screen of the hub by keyboard", async ({ page }) => {

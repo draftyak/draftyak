@@ -1,11 +1,8 @@
 import {
-	type FocusEvent,
 	type ReactElement,
-	type RefObject,
 	useCallback,
 	useEffect,
 	useId,
-	useLayoutEffect,
 	useRef,
 	useSyncExternalStore,
 } from "react";
@@ -13,6 +10,7 @@ import { AuditScreen } from "./AuditScreen.tsx";
 import { DevicesScreen } from "./DevicesScreen.tsx";
 import type { DesktopController, DesktopFailure, DesktopSnapshot } from "./desktop-controller.ts";
 import { type DesktopScreen, showsRow } from "./desktop-view.ts";
+import { useFocusFallback } from "./focus-fallback.ts";
 import { OwnerZoneScreen } from "./OwnerZoneScreen.tsx";
 import { PluginsScreen } from "./PluginsScreen.tsx";
 import { SecurityScreen } from "./SecurityScreen.tsx";
@@ -103,29 +101,6 @@ function Pages({ snapshot }: { readonly snapshot: DesktopSnapshot }): ReactEleme
 			{limitReached && <p>More entries exist, but this list ends here.</p>}
 		</nav>
 	);
-}
-
-/** Moves focus to the target when an update removed the control that had it. */
-function useFocusFallback(target: RefObject<HTMLElement | null>): {
-	readonly onFocus: (event: FocusEvent) => void;
-	readonly onBlur: (event: FocusEvent) => void;
-} {
-	const focused = useRef<Element | null>(null);
-	useLayoutEffect(() => {
-		if (focused.current === null || focused.current.isConnected) return;
-		focused.current = null;
-		target.current?.focus();
-	});
-	return {
-		onFocus(event) {
-			focused.current = event.target;
-		},
-		onBlur(event) {
-			// Only the window lost focus, as it does to the review window: the control keeps it.
-			if (event.target.ownerDocument.activeElement === event.target) return;
-			focused.current = null;
-		},
-	};
 }
 
 /** The devices, plugins, security, audit and owner time zone screens of the desktop app. */

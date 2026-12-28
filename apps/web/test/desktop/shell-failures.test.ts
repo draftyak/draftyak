@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { failureText, forgettingHelps } from "../../src/desktop/shell-failures.ts";
+import { failureText, forgettingHelps, setupHelps } from "../../src/desktop/shell-failures.ts";
 
 const GENERAL = failureText(null);
 
@@ -8,6 +8,10 @@ it.each([
 	["DATA_DIR_LOCKED", /Another DraftYak/],
 	["DATA_DIR_OWNERSHIP", /someone else on this computer/],
 	["DATA_DIR_INVALID", /disk isn't full/],
+	["DESKTOP_PROFILE_UNAVAILABLE", /disk isn't full/],
+	["HUB_FOLDER_NOT_CLEARED", /no new hub was started.*restart this computer/],
+	["HUB_UNAVAILABLE", /part of DraftYak that runs the hub has stopped/],
+	["OPEN_REFUSED", /database couldn't be opened/],
 	["NATIVE_BINDING_MISSING", /Install DraftYak again/],
 	["SIDECAR_START_FAILED", /security program/],
 	["LAUNCH_FLAGS", /environment variable/],
@@ -17,15 +21,16 @@ it.each([
 	["UNLOCK_REFUSED", /missing on this computer or doesn't fit/],
 	["HUB_ENDED_TOO_OFTEN", /started several times/],
 	["HUB_PREPARATION_TIMED_OUT", /couldn't connect itself/],
-	["HUB_PAIRING_NEEDS_RESTART", /Quit DraftYak and open it again/],
-	["PAIR_WINDOW_CLOSED", /already has an owner/],
+	["PAIR_PAYLOAD_INVALID", /couldn't connect itself/],
+	["PAIR_WINDOW_CLOSED", /couldn't connect itself.*Try again/],
+	["HUB_PAIRING_NEEDS_RESTART", /Try again: DraftYak then closes, opens again/],
 	["HUB_STATE_INCOMPLETE", /database is missing/],
 	["FIRST_RUN_INTERRUPTED", /first start/],
-	["RECOVERY_CODE_REFUSED", /set up anew in an empty data folder/],
+	["RECOVERY_CODE_REFUSED", /try again first.*offers a fresh start/],
 	["HUB_MAINTENANCE", /backup or a repair/],
 	["HUB_UNREACHABLE", /didn't answer/],
 	["HUB_IDENTITY_MISMATCH", /isn't the one that this app knows/],
-	["HUB_EARLIER_EPOCH", /older backup/],
+	["HUB_EARLIER_EPOCH", /older backup.*has to forget the hub/],
 ])("explains %s in plain words", (code, words) => {
 	const text = failureText(code);
 	expect(text).toMatch(words);
@@ -43,4 +48,11 @@ it("offers to forget the hub only where another start can't help", () => {
 		expect(forgettingHelps(code)).toBe(true);
 	for (const code of [null, "DATA_DIR_LOCKED", "HUB_UNREACHABLE", "SOMETHING_NEW"])
 		expect(forgettingHelps(code)).toBe(false);
+});
+
+it("leads to the setup window only for what that window can help with", () => {
+	for (const code of ["RECOVERY_CODE_REFUSED", "STORE_UNAVAILABLE", "STORE_WRITE_FAILED"])
+		expect(setupHelps(code)).toBe(true);
+	for (const code of [null, "HUB_IDENTITY_MISMATCH", "STORE_CORRUPT", "SOMETHING_NEW"])
+		expect(setupHelps(code)).toBe(false);
 });

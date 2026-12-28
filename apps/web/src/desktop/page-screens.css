@@ -20,7 +20,7 @@
 	font-size: 0.95rem;
 }
 
-.page-screen code {
+:is(.page-screen, .page-help) code {
 	font-size: 0.85rem;
 }
 
@@ -28,11 +28,11 @@
 	color: #9b4c36;
 }
 
-.page-screen .setup-screen__save[aria-disabled="true"] {
-	border-color: #b2beaa;
-	background: #e3e8de;
-	color: #56634f;
-	cursor: default;
+.page-help {
+	display: grid;
+	justify-items: start;
+	gap: 0.6rem;
+	margin-block-start: 1rem;
 }
 
 .setup-screen .page-screen__link {
@@ -42,11 +42,4 @@
 	color: inherit;
 	text-align: start;
 	text-decoration: underline;
-}
-
-@media (forced-colors: active) {
-	.page-screen .setup-screen__save[aria-disabled="true"] {
-		border-color: GrayText;
-		color: GrayText;
-	}
 }

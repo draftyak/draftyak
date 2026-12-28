@@ -48,18 +48,24 @@ export const FIRST_PAGE: PageState = Object.freeze({
 	outcome: null,
 });
 
+/** One code covers both a failed hub and locked keys, and then it is the hub's. */
+function isAboutHub(code: string | null): boolean {
+	return code !== null && code !== "HUB_FORGET_UNFINISHED" && !code.startsWith("STORE_");
+}
+
 export function screenOf({ shell, unanswered, choosing }: PageState): PageScreen {
 	if (shell === null) return unanswered ? "unreadable" : "reading";
-	const { mode, hub, device } = shell;
+	const { mode, hub, code, device } = shell;
 	if (mode === null || choosing) return "choose";
-	if (device === "locked" || device === "changed") return device;
+	if (device === "changed" || (device === "locked" && !(hub === "failed" && isAboutHub(code))))
+		return device;
 	// With the hub on another computer none runs here, so "off" is no reason to wait.
 	if (hub !== "ready" && !(hub === "off" && mode === "connect")) return hub;
 	if (device === "confirmed") return "application";
 	return mode === "hub" ? "setup" : "pairing";
 }
 
-/** Nothing changes in these by itself, so the native app is only asked again when it says so. */
+/** Nothing changes in these by itself, so the native app is asked when it says so and else rarely. */
 export function isSettled(page: PageState): boolean {
 	return !page.unanswered && ["choose", "failed", "application"].includes(screenOf(page));
 }
@@ -93,7 +99,12 @@ function answered(page: PageState, call: number, shell: ShellState): PageState {
 		shell: sameShell(page.shell, shell) ? page.shell : shell,
 		asOf: call,
 		unanswered: false,
-		choosing: page.choosing && command !== "selectMode" && isOpenToChoice(shell),
+		// Another mode is the answer to a choice that seemed to have failed.
+		choosing:
+			page.choosing &&
+			command !== "selectMode" &&
+			page.shell?.mode === shell.mode &&
+			isOpenToChoice(shell),
 	};
 	return screenOf(next) === screenOf(page) ? next : { ...next, outcome: null };
 }
