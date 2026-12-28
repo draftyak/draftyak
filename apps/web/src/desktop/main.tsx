@@ -1,6 +1,6 @@
 import { createDesktopPage } from "./create-desktop-page.tsx";
+import { nativeBridge } from "./native-bridge.ts";
 import { nativeShell } from "./native-shell.ts";
-import { nativeBridge } from "./unavailable-bridge.ts";
 import "./page.css";
 
 const root = document.getElementById("root");

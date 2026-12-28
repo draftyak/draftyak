@@ -29,8 +29,6 @@ const REFUSALS: ReadonlyMap<string, number> = new Map([
 	["NOT_FOUND", 404],
 	["UNAVAILABLE", 503],
 ]);
-/** The native app knows every operation that a hub has for this page, so no hub has any other. */
-const UNKNOWN_OPERATION = "HUB_OPERATION_FORBIDDEN";
 
 function codeOf(reason: unknown): string {
 	return typeof reason === "string" && /^[A-Z][A-Z0-9_]{0,63}$/.test(reason)
@@ -127,8 +125,7 @@ function createNativeBridge(): DesktopBridge {
 				const answer = await call("hub_request", requestArguments(request));
 				return { status: 200, body: answerBytes(answer) };
 			} catch (error) {
-				const refusal = error instanceof NativeCallError ? error.code : "";
-				const code = refusal === UNKNOWN_OPERATION ? "NOT_FOUND" : refusal;
+				const code = error instanceof NativeCallError ? error.code : "";
 				const status = REFUSALS.get(code);
 				if (status === undefined) throw error;
 				return { status, body: new TextEncoder().encode(JSON.stringify({ code })) };
