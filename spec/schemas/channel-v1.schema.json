@@ -731,6 +731,29 @@
                 },
                 "more": {
                   "type": "boolean"
+                },
+                "labels": {
+                  "description": "Every label that the owner made in the mailbox, each id once, which JSON Schema can't state. The hub keeps the ones it has when a page has no such member.",
+                  "maxItems": 5000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [

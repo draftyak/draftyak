@@ -4,6 +4,7 @@ import type * as z from "zod";
 import {
 	CHANNEL_V1,
 	channelV1,
+	MAX_LABELS,
 	MAX_LEASE_MS,
 	MAX_SLACK_CATALOG_CONVERSATIONS,
 	SelectedCatalogSyncPage,
@@ -228,6 +229,39 @@ describe("channel-v1", () => {
 			{ mode: "delta", cursor: "cur_000002\n" },
 		];
 		for (const input of invalid) expect(judged("channel_sync", "input", input)).toBe(false);
+	});
+
+	it("names the labels that the owner made in the mailbox", () => {
+		const page = (labels: unknown) => ({ changes: [], cursor: "cur_000002", more: false, labels });
+		const label = { id: "Label_7", name: "DYTEST/Post \u{1f4ee}" };
+		const many = (count: number) =>
+			Array.from({ length: count }, (_, index) => ({ id: `Label_${index}`, name: "DYTEST" }));
+		for (const labels of [
+			[],
+			[label],
+			// Two labels can have one name, and nothing says which characters a name holds.
+			[label, { ...label, id: "Label_8" }],
+			[{ ...label, name: "\u{1f4ee}".repeat(256) }],
+			many(MAX_LABELS),
+		])
+			expect(judged("channel_sync", "output", page(labels))).toBe(true);
+		for (const labels of [
+			null,
+			label,
+			["Label_7"],
+			[{ id: "Label_7" }],
+			[{ name: "DYTEST" }],
+			[{ ...label, id: "Label 7" }],
+			[{ ...label, name: "" }],
+			[{ ...label, name: null }],
+			[{ ...label, name: `${"\u{1f4ee}".repeat(256)}x` }],
+			[{ ...label, color: "#ffffff" }],
+			many(MAX_LABELS + 1),
+		])
+			expect(judged("channel_sync", "output", page(labels))).toBe(false);
+		// JSON Schema can't compare two ids: only the hub's check refuses one that repeats.
+		const twice = page([label, { ...label, name: "DYTEST other" }]);
+		expect(checkToolResult(channelV1, "channel_sync", { structuredContent: twice }).ok).toBe(false);
 	});
 
 	it("returns a message with its body, mutates by the ops described and leases for at most 10 minutes", () => {
