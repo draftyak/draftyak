@@ -11,6 +11,7 @@ import { headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import {
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
+	type HostErrorCode,
 	type HostFetchParams,
 	type HostFetchResult,
 	type HostNotification,
@@ -395,6 +396,31 @@ describe("host/fetch for channel plugins", () => {
 			["broker.denied.off_profile", instance, { instance }],
 		]);
 		expect(f.misuse).toEqual([]);
+	});
+
+	it("records and counts what the channel refuses, but not what it only can't do now", async () => {
+		let code: HostErrorCode = "TOO_LARGE";
+		const admitRead = vi.fn(() => {
+			throw new PluginHostRefusal(code);
+		});
+		const f = await fixture("gmail-v1", { admitRead });
+		const { accountId: account, instanceId: instance } = f;
+		expect(await f.run({})).toBe("TOO_LARGE");
+		expect(f.denials()).toEqual([]);
+		code = "DENIED";
+		expect(await f.run({})).toBe("DENIED");
+		expect(f.denials()).toEqual([
+			["broker.denied.channel_refused", instance, { account, instance }],
+		]);
+		for (let asked = 1; asked <= 100; asked++) await f.run({});
+		expect(f.misuse).toEqual([instance]);
+		expect(f.lookups).toBe(0);
+		// The channel only hears of requests that the rules allow.
+		admitRead.mockClear();
+		expect(await f.run({ url: "https://dytest.example/gmail/v1/users/me/messages" })).toBe(
+			"DENIED",
+		);
+		expect(admitRead).not.toHaveBeenCalled();
 	});
 
 	it.each(["resolve", "dial"] as const)(

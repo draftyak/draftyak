@@ -88,7 +88,10 @@ export interface ChannelHostFetchOptions {
 	readonly tickets: SendTicketLedger;
 	/** The binding of context.instanceId and context.generation, or undefined. */
 	readonly bindingFor: (context: PluginHostRequestContext) => ChannelHostBinding | undefined;
-	/** Asked about each allowed read before it goes out. A PluginHostRefusal is the plugin's answer. */
+	/**
+	 * Asked about each allowed read before it goes out. A PluginHostRefusal is the plugin's answer, and
+	 * DENIED counts and is recorded like a request that the rules refuse.
+	 */
 	readonly admitRead?: (params: HostFetchParams, context: PluginHostRequestContext) => void;
 	/** False once nobody waits for the answer any more. That counts as no fault of the plugin. */
 	readonly serves?: (context: PluginHostRequestContext) => boolean;
@@ -593,7 +596,12 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		const body = inlineBody(params);
 		const denial = bodyDenial(binding.profile, decision, body);
 		if (denial !== undefined) return deny(context, denial, binding.accountId);
-		admitRead?.(params, context);
+		try {
+			admitRead?.(params, context);
+		} catch (error) {
+			if (refusalCode(error) !== "DENIED") throw error;
+			return deny(context, "channel_refused", binding.accountId);
+		}
 		const own = { instanceId, bytes: 0 };
 		held.add(own);
 		try {
