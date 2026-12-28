@@ -26,7 +26,7 @@ it.each([
 	["HUB_PAIRING_NEEDS_RESTART", /Try again: DraftYak then closes, opens again/],
 	["HUB_STATE_INCOMPLETE", /database is missing/],
 	["FIRST_RUN_INTERRUPTED", /first start/],
-	["RECOVERY_CODE_REFUSED", /try again first.*offers a fresh start/],
+	["RECOVERY_CODE_REFUSED", /doesn't change that.*offers a new hub/],
 	["HUB_MAINTENANCE", /backup or a repair/],
 	["HUB_UNREACHABLE", /didn't answer/],
 	["HUB_IDENTITY_MISMATCH", /isn't the one that this app knows/],

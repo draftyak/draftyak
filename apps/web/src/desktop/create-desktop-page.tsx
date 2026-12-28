@@ -5,18 +5,23 @@ import { createRoot } from "react-dom/client";
 import { type MountedApplication, mountApplication } from "../app/mount-application.tsx";
 import { createSnapshotStore } from "../platform/snapshot-store.ts";
 import type { DesktopBridge, DesktopShell, ShellMode } from "./desktop-bridge.ts";
-import { createDesktopPlatform, DESKTOP_API_ORIGIN } from "./desktop-platform.ts";
+import {
+	createDesktopPlatform,
+	DESKTOP_API_ORIGIN,
+	type DesktopPlatform,
+} from "./desktop-platform.ts";
 import { createDesktopViews } from "./desktop-views.tsx";
 import { type HubTrouble, leaseBridge } from "./leased-bridge.ts";
 import { ChooseScreen, PageScreens } from "./PageScreens.tsx";
 import { createPageController, type PageController } from "./page-controller.ts";
 import { type PageScreen, screenOf } from "./page-state.ts";
+import { createUnavailableBridge } from "./unavailable-bridge.ts";
 
 export interface DesktopPageOptions {
 	/** The native app's own side; null in a browser, which has none. */
 	readonly shell: DesktopShell | null;
-	/** The way to the hub. The page owns it from here on and closes it once. */
-	readonly bridge: DesktopBridge;
+	/** The way to the hub, if there is one. The page owns it from here on and closes it once. */
+	readonly bridge: DesktopBridge | null;
 }
 
 export interface DesktopPage {
@@ -28,13 +33,17 @@ interface OpenApplication {
 	readonly mode: ShellMode;
 	readonly element: HTMLElement;
 	readonly application: MountedApplication;
+	readonly stopAsking: () => void;
 }
+
+const ASK_LOST_HUB_MS = 30_000;
 
 /** The desktop app's page: the screens up to a confirmed computer, then the application. */
 export function createDesktopPage(
 	root: HTMLElement,
-	{ shell, bridge }: DesktopPageOptions,
+	{ shell, bridge: given }: DesktopPageOptions,
 ): DesktopPage {
+	const bridge = given ?? createUnavailableBridge();
 	const trouble = createSnapshotStore<HubTrouble>(null);
 	const document = root.ownerDocument;
 	const screens = root.appendChild(document.createElement("div"));
@@ -44,6 +53,22 @@ export function createDesktopPage(
 	let shown: PageScreen = "reading";
 	let stopFollowing = (): void => {};
 	let closing: Promise<void> | undefined;
+
+	/** Asks a hub that got lost until it answers, so that nobody has to press anything then. */
+	function askWhileLost(platform: DesktopPlatform, application: MountedApplication): () => void {
+		let asking = false;
+		const timer = setInterval(() => {
+			if (asking || (trouble.getSnapshot() === null && !application.updatesGaveUp())) return;
+			asking = true;
+			void platform
+				.status(new AbortController().signal)
+				.then(application.retryUpdates, () => {})
+				.finally(() => {
+					asking = false;
+				});
+		}, ASK_LOST_HUB_MS);
+		return () => clearInterval(timer);
+	}
 
 	function enter(mode: ShellMode, askAgain: () => void): void {
 		const element = root.appendChild(document.createElement("div"));
@@ -57,13 +82,14 @@ export function createDesktopPage(
 				extend: (parts) => createDesktopViews(platform, parts),
 			}),
 		);
-		open = { mode, element, application };
+		open = { mode, element, application, stopAsking: askWhileLost(platform, application) };
 	}
 
 	function leave(): void {
 		if (open === undefined) return;
-		const { application, element } = open;
+		const { application, element, stopAsking } = open;
 		open = undefined;
+		stopAsking();
 		trouble.publish(null);
 		const ended = application.close();
 		ending.add(ended);

@@ -47,6 +47,10 @@ export interface MountApplicationOptions {
 }
 
 export interface MountedApplication {
+	/** True once live updates stopped trying to connect. */
+	updatesGaveUp(): boolean;
+	/** Tries live updates again, as the owner can too. For a host that sees its hub come back. */
+	retryUpdates(): void;
 	/** Ends everything once, starts no request afterwards and waits for the open ones. */
 	close(): Promise<void>;
 }
@@ -220,5 +224,9 @@ export function mountApplication(
 	);
 	let ownLoad = controller.start();
 	session.start();
-	return Object.freeze({ close });
+	return Object.freeze({
+		updatesGaveUp: () => session.getState().connection.status === "unavailable",
+		retryUpdates: session.retry,
+		close,
+	});
 }
