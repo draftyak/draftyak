@@ -5,6 +5,7 @@ import {
 	GMAIL_FLOW_REQUEST_BYTES,
 	hasGmailFlowBody,
 } from "../channels/gmail/connection/flow-routes.ts";
+import { AI_INSTANCES_MAX_BYTES, isAiInstancesPath } from "./ai-instance-paths.ts";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
 import { AI_INSTANCES_BASE } from "./instance-state-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
@@ -61,6 +62,7 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
 			path.startsWith(SCHEDULING_BASE) ||
+			isAiInstancesPath(path) ||
 			path.startsWith(AI_INSTANCES_BASE) ||
 			listMaxBytes(path) !== undefined ||
 			isDraftApiPath(path))
@@ -164,9 +166,11 @@ export function nativeHttpResponseBytes(
 		? ACCOUNT_BYTES
 		: request.method === "GET" && request.path.startsWith(SCHEDULED_SENDS_PATH)
 			? SCHEDULED_PAGE_MAX_BYTES
-			: isDraftApiPath(request.path)
-				? draftResponseBytes(request.path)
-				: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
+			: isAiInstancesPath(request.path)
+				? AI_INSTANCES_MAX_BYTES
+				: isDraftApiPath(request.path)
+					? draftResponseBytes(request.path)
+					: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||

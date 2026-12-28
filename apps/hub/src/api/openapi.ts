@@ -1,4 +1,6 @@
 import { GMAIL_FLOW_API_ROUTE_DESCRIPTORS } from "../channels/gmail/connection/flow-routes.ts";
+import { AI_INSTANCE_OPERATIONS, AI_INSTANCE_SCHEMA_IDS } from "./ai-instance-openapi.ts";
+import { isAiInstancesPath } from "./ai-instance-paths.ts";
 import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS, type DraftApiParameter } from "./draft-openapi.ts";
 import { isDraftApiPath } from "./draft-paths.ts";
 import {
@@ -93,7 +95,7 @@ const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
 		route.operationId,
 		{ route, description: "Gmail sign-in flow", parameters: [] },
 	]),
-	...[...SCHEDULING_OPERATIONS, ...LIST_OPERATIONS].map(
+	...[...SCHEDULING_OPERATIONS, ...AI_INSTANCE_OPERATIONS, ...LIST_OPERATIONS].map(
 		([id, { parameter, ...operation }]): [string, DescribedOperation] => [
 			id,
 			{
@@ -133,6 +135,7 @@ const isDescribedPath = (path: unknown): boolean =>
 	typeof path === "string" &&
 	(GMAIL_FLOW_API_ROUTE_DESCRIPTORS.some((route) => route.path === path) ||
 		path.startsWith(SCHEDULING_BASE) ||
+		isAiInstancesPath(path) ||
 		path.startsWith(AI_INSTANCES_BASE) ||
 		listMaxBytes(path) !== undefined ||
 		isDraftApiPath(path));
@@ -472,6 +475,7 @@ export function buildNativeApiOpenApi(
 	const described = {
 		...takeSchemas(additional, FLOW_SCHEMA_IDS),
 		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
+		...takeSchemas(additional, AI_INSTANCE_SCHEMA_IDS),
 		...takeSchemas(additional, [INSTANCE_STATE_ID]),
 		...takeSchemas(additional, LIST_SCHEMA_IDS),
 		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS),

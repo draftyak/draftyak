@@ -52,6 +52,8 @@ export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.Repl
 export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
 export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
 export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
+export type ApiAiInstanceList = components["schemas"]["draftyak.native.AiInstanceList"];
+export type ApiAiInstance = ApiAiInstanceList["instances"][number];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -144,12 +146,15 @@ export interface ApiClient {
 		options?: ApiCallOptions,
 	): Promise<ApiOutboxPage>;
 	getOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxItem>;
+	/** The owner's AI instances. The answer says nothing about their credentials. */
+	listAiInstances(options?: ApiCallOptions): Promise<ApiAiInstanceList>;
 }
 
 const SETTINGS_BYTES = 4096;
 const ACCOUNT_BYTES = 1_048_576;
 const SCHEDULING_BYTES = 4096;
 const SCHEDULED_SENDS_BYTES = 262_144;
+const AI_INSTANCES_BYTES = 131_072;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -503,6 +508,65 @@ function startedFor(messageId: string, result: ReplyDraftResult): boolean {
 			content.attachments.length === 0 &&
 			content.to.length + content.cc.length > 0)
 	);
+}
+
+const INSTANCE_STATES: readonly unknown[] = ["enabled", "disabled", "removing"];
+const DESTINATIONS: readonly unknown[] = ["local", "local-network", "cloud", null];
+const TRAINING: readonly unknown[] = ["no-train", "may-train"];
+
+/** Printable ASCII without a blank at either end, as the hub admits names, ids and addresses. */
+function printable(value: unknown, max: number): string {
+	return typeof value === "string" && value.length <= max && /^[!-~](?:[ -~]*[!-~])?$/.test(value)
+		? value
+		: fail("CLIENT_INVALID_RESPONSE");
+}
+
+function aiInstance(value: unknown): ApiAiInstance {
+	const row = fields(value, [
+		"configurationRevision",
+		"destination",
+		"endpoint",
+		"id",
+		"model",
+		"name",
+		"pluginId",
+		"profile",
+		"state",
+		"training",
+	]);
+	const endpoint = printable(row.endpoint, 2048);
+	const url = new URL(endpoint);
+	if (
+		url.href !== endpoint ||
+		(url.protocol !== "https:" && url.protocol !== "http:") ||
+		url.username !== "" ||
+		url.password !== "" ||
+		/[?#]/.test(endpoint) ||
+		!Number.isSafeInteger(row.configurationRevision) ||
+		Number(row.configurationRevision) < 1 ||
+		!INSTANCE_STATES.includes(row.state) ||
+		!DESTINATIONS.includes(row.destination) ||
+		!TRAINING.includes(row.training)
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		configurationRevision: row.configurationRevision,
+		destination: row.destination,
+		endpoint,
+		id: Ulid.parse(row.id),
+		model: row.model === null ? null : printable(row.model, 256),
+		name: printable(row.name, 64),
+		pluginId: printable(row.pluginId, 214),
+		profile: printable(row.profile, 64),
+		state: row.state,
+		training: row.training,
+	} as ApiAiInstance;
+}
+
+function aiInstanceList(value: unknown): ApiAiInstanceList {
+	const { instances } = fields(value, ["instances"]);
+	if (!Array.isArray(instances) || instances.length > 32) return fail("CLIENT_INVALID_RESPONSE");
+	return { instances: instances.map((row: unknown) => aiInstance(row)) };
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1016,6 +1080,11 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 						...(signal === undefined ? {} : { signal }),
 						params: { path: { outboxId: id } },
 					}),
+			);
+		},
+		listAiInstances(callOptions?: ApiCallOptions): Promise<ApiAiInstanceList> {
+			return request(AI_INSTANCES_BYTES, aiInstanceList, false, callOptions, (client, signal) =>
+				client.GET("/api/v1/ai/instances", { ...(signal === undefined ? {} : { signal }) }),
 			);
 		},
 	});

@@ -110,6 +110,33 @@ function sendPage() {
 
 const cancelled = { outboxId, outcome: "cancelled", state: "CANCELLED", stateReason: null };
 
+function instance(sequence = 700) {
+	return {
+		id: id(sequence),
+		name: "DYTEST model",
+		pluginId: "ai-chat-completions",
+		profile: "chat-completions-v1",
+		endpoint: "http://192.168.1.20:8080/v1/chat/completions",
+		model: "dytest-model",
+		configurationRevision: 1,
+		state: "enabled",
+		destination: "local-network",
+		training: "may-train",
+	};
+}
+const instanceList = () => ({
+	instances: [
+		instance(),
+		{
+			...instance(701),
+			model: null,
+			state: "removing",
+			destination: null,
+			training: "no-train",
+		},
+	],
+});
+
 function json(value: unknown, status = 200): Response {
 	return new Response(JSON.stringify(value), {
 		status,
@@ -200,6 +227,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"getOutboxItem",
 		"getOwnerSettings",
 		"getSchedulingNotice",
+		"listAiInstances",
 		"listConversationDrafts",
 		"pageAccounts",
 		"pageConversations",
@@ -353,6 +381,7 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.acknowledgeSchedulingNotice(), false],
 		[(client) => client.pageScheduledSends(), false],
 		[(client) => client.cancelOutboxItem(outboxId), true],
+		[(client) => client.listAiInstances(), false],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -417,6 +446,7 @@ test("uses the actual byte caps of each operation on complete valid JSON", async
 		[(client: Client) => client.acknowledgeSchedulingNotice(), { acknowledgedAt: 1 }, 4096],
 		[(client: Client) => client.pageScheduledSends(), sendPage(), 256 * 1024],
 		[(client: Client) => client.cancelOutboxItem(outboxId), cancelled, 4096],
+		[(client: Client) => client.listAiInstances(), instanceList(), 128 * 1024],
 	] as const) {
 		const encoded = JSON.stringify(value);
 		const exact = encoded + " ".repeat(maxBytes - encoder.encode(encoded).length);
@@ -477,6 +507,7 @@ test("pre-aborted calls do not invoke transport for any method", async () => {
 		() => fixture.client.acknowledgeSchedulingNotice(options),
 		() => fixture.client.pageScheduledSends(null, options),
 		() => fixture.client.cancelOutboxItem(outboxId, options),
+		() => fixture.client.listAiInstances(options),
 	])
 		await assert.rejects(operation(), fixed("CLIENT_ABORTED"));
 	assert.equal(fixture.requests.length, 0);
@@ -667,6 +698,94 @@ test("reads and confirms the scheduling notice, lists sends and cancels one with
 		for (const call of [client.cancelOutboxItem(value), client.pageScheduledSends(value)])
 			await assert.rejects(call, fixed("CLIENT_INVALID_REQUEST"));
 	assert.equal(requests.length, results.length);
+});
+
+test("lists the provider instances without a request body", async () => {
+	const full = {
+		instances: Array.from({ length: 32 }, (_, index) => ({
+			...instance(700 + index),
+			name: "N".repeat(64),
+			pluginId: `@${"p".repeat(100)}/${"q".repeat(112)}`,
+			profile: "p".repeat(64),
+			endpoint: `https://server.example/${"a".repeat(2025)}`,
+			model: "m".repeat(256),
+			configurationRevision: Number.MAX_SAFE_INTEGER,
+		})),
+	};
+	assert.equal(full.instances[0]?.pluginId.length, 214);
+	assert.equal(full.instances[0]?.endpoint.length, 2048);
+	const results = [instanceList(), { instances: [] }, full];
+	const { client, requests } = clientWith((_request, index) => json(results[index]));
+	assert.deepEqual(
+		[
+			await client.listAiInstances(),
+			await client.listAiInstances(),
+			await client.listAiInstances(),
+		],
+		results,
+	);
+	for (const request of requests) {
+		assert.deepEqual([request.method, request.url], ["GET", `${origin}/api/v1/ai/instances`]);
+		assert.equal(request.body, null);
+		assert.equal(request.headers.get("content-type"), null);
+		assert.equal(request.headers.get("accept"), "application/json");
+	}
+});
+
+test("refuses a provider instance that is malformed, could mislead or says too much", async () => {
+	for (const change of [
+		{ id: "DYTEST" },
+		{ name: "" },
+		{ name: " DYTEST" },
+		{ name: "DYTEST\u202e" },
+		{ name: "N".repeat(65) },
+		{ pluginId: "p".repeat(215) },
+		{ pluginId: null },
+		{ profile: "p".repeat(65) },
+		{ endpoint: "" },
+		{ endpoint: "DYTEST" },
+		{ endpoint: "ftp://server.example/v1" },
+		{ endpoint: "https://SERVER.example/v1" },
+		{ endpoint: "https://dytest@server.example/v1" },
+		{ endpoint: "https://:dytest@server.example/v1" },
+		{ endpoint: "https://server.example/v1?key=dytest" },
+		{ endpoint: "https://server.example/v1#dytest" },
+		{ endpoint: `https://server.example/${"a".repeat(2026)}` },
+		{ model: "" },
+		{ model: "m".repeat(257) },
+		{ model: undefined },
+		{ configurationRevision: 0 },
+		{ configurationRevision: 1.5 },
+		{ configurationRevision: "1" },
+		{ state: "ENABLED" },
+		{ state: ["enabled"] },
+		{ destination: "lan" },
+		{ destination: undefined },
+		{ training: "sometimes" },
+		{ training: true },
+		{ training: undefined },
+		{ credentialRef: id(800) },
+	])
+		await assert.rejects(
+			clientWith(() =>
+				json({ instances: [{ ...instance(), ...change }] }),
+			).client.listAiInstances(),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			JSON.stringify(change),
+		);
+	for (const value of [
+		{},
+		[],
+		{ instances: null },
+		{ instances: { length: 0 } },
+		{ instances: [null] },
+		{ instances: Array.from({ length: 33 }, () => instance()) },
+		{ ...instanceList(), nextId: null },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.listAiInstances(),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
 });
 
 test("refuses a scheduled send whose parts disagree or could mislead", async () => {

@@ -35,6 +35,7 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
+	nativeAiInstances,
 	nativeApprovals,
 	nativeDeviceAuthority,
 	nativeGmailSignIn,
@@ -497,6 +498,7 @@ async function openContext(
 					session,
 					owner.runtime && { outbox: owner.outbox, runtime: owner.runtime },
 					mode,
+					nativeAiInstances(session).records,
 				);
 				owner.admin = createPendingAdminService(nativeApprovals(session, mode));
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {

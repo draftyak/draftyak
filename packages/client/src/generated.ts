@@ -79,6 +79,22 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/ai/instances": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["listAiInstances"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/ai/instances/{instanceId}/state": {
 		parameters: {
 			query?: never;
@@ -2077,6 +2093,23 @@ export interface components {
 			account: components["schemas"]["__draftyak_defs_000111"];
 			generation: number;
 		};
+		"draftyak.native.AiInstanceList": {
+			instances: {
+				configurationRevision: number;
+				destination: ("local" | "local-network" | "cloud") | null;
+				endpoint: string;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				model: string | null;
+				name: string;
+				pluginId: string;
+				profile: string;
+				/** @enum {string} */
+				state: "enabled" | "disabled" | "removing";
+				/** @enum {string} */
+				training: "no-train" | "may-train";
+			}[];
+		};
 		/** @description What the owner may see of one AI instance, without a secret. The module of its provider defines the members. */
 		"draftyak.native.AiInstanceState": {
 			[key: string]: unknown;
@@ -2629,6 +2662,77 @@ export interface operations {
 					"application/json": {
 						/** @enum {string} */
 						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	listAiInstances: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description AI instances of the owner, the oldest first */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceList"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
 					};
 				};
 			};

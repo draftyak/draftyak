@@ -324,6 +324,37 @@ function draftSchemas(
 	);
 }
 
+function aiInstanceSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const training = object(entity["draftyak.entities.TrainingPosture"]);
+	const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
+	return {
+		"draftyak.native.AiInstanceList": closed({
+			instances: {
+				type: "array",
+				maxItems: 32,
+				items: closed({
+					id,
+					name: text(64),
+					pluginId: text(214),
+					profile: text(64),
+					endpoint: text(2048),
+					model: nullable(text(256)),
+					training: { type: "string", enum: training.enum },
+					configurationRevision: {
+						type: "integer",
+						minimum: 1,
+						maximum: Number.MAX_SAFE_INTEGER,
+					},
+					state: { type: "string", enum: ["enabled", "disabled", "removing"] },
+					destination: nullable({ type: "string", enum: ["local", "local-network", "cloud"] }),
+				}),
+			},
+		}),
+	};
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -389,6 +420,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...gmailFlowSchemas(flowValues),
 		...listSchemas(),
 		...draftSchemas(DRAFT_API_SCHEMA_IDS),
+		...aiInstanceSchemas(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

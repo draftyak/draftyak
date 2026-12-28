@@ -1,6 +1,8 @@
 export type {
 	ApiAccountPage,
 	ApiAccountRecord,
+	ApiAiInstance,
+	ApiAiInstanceList,
 	ApiCallOptions,
 	ApiClient,
 	ApiClientErrorCode,

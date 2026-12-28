@@ -5121,6 +5121,98 @@
         "required": ["account", "generation"],
         "type": "object"
       },
+      "draftyak.native.AiInstanceList": {
+        "additionalProperties": false,
+        "properties": {
+          "instances": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "configurationRevision": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "destination": {
+                  "anyOf": [
+                    {
+                      "enum": ["local", "local-network", "cloud"],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "endpoint": {
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "id": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "model": {
+                  "anyOf": [
+                    {
+                      "maxLength": 256,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "name": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "pluginId": {
+                  "maxLength": 214,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "profile": {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "state": {
+                  "enum": ["enabled", "disabled", "removing"],
+                  "type": "string"
+                },
+                "training": {
+                  "enum": ["no-train", "may-train"],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "pluginId",
+                "profile",
+                "endpoint",
+                "model",
+                "training",
+                "configurationRevision",
+                "state",
+                "destination"
+              ],
+              "type": "object"
+            },
+            "maxItems": 32,
+            "type": "array"
+          }
+        },
+        "required": ["instances"],
+        "type": "object"
+      },
       "draftyak.native.AiInstanceState": {
         "additionalProperties": true,
         "description": "What the owner may see of one AI instance, without a secret. The module of its provider defines the members.",
@@ -6763,6 +6855,89 @@
               }
             },
             "description": "Not found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/ai/instances": {
+      "get": {
+        "operationId": "listAiInstances",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AiInstanceList"
+                },
+                "x-draftyak-max-bytes": 131072
+              }
+            },
+            "description": "AI instances of the owner, the oldest first"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "503": {
             "content": {

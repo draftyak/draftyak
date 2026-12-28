@@ -1,5 +1,6 @@
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { AiInstanceReads } from "../ai/instances/store.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import {
 	dispatchGmailFlow,
@@ -12,6 +13,11 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import {
+	createNativeAiInstanceApiRoutes,
+	NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
+	type NativeAiInstanceApiRouteDescriptor,
+} from "./ai-instance-routes.ts";
 import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
@@ -91,6 +97,7 @@ export type NativeApiRouteDescriptor =
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor
+	| NativeAiInstanceApiRouteDescriptor
 	| NativeInstanceStateApiRouteDescriptor
 	| GmailFlowApiRouteDescriptor
 	| NativeDraftApiRouteDescriptor;
@@ -173,6 +180,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	...NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
 	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
@@ -180,19 +188,21 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable, and without
- * the hub's mode what a module shows of an AI instance.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, without the
+ * hub's mode what a module shows of an AI instance, and without the instances their list.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
 	mode?: HubMode,
+	instances?: Pick<AiInstanceReads, "list">,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const lists = createNativeListApiRoutes(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
+	const providers = createNativeAiInstanceApiRoutes(session, instances);
 	const instanceState = createNativeInstanceStateApiRoute(session, mode);
 	const drafts = createNativeDraftApiRoutes(session);
 	const outbox = createNativeOutboxApiRoutes(session);
@@ -221,6 +231,8 @@ export function createNativeApiRouter(
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);
 			if (scheduleResponse !== undefined) return scheduleResponse;
+			const instanceResponse = providers.dispatch(peer, method, path, body);
+			if (instanceResponse !== undefined) return instanceResponse;
 			const stateResponse = instanceState.dispatch(peer, method, path, body);
 			if (stateResponse !== undefined) return stateResponse;
 			const draftResponse =
