@@ -113,7 +113,7 @@ const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
     ),
     (
         "zbus",
-        "6.7.0",
+        "6.9.0",
         &["secret-service", "zbus-secret-service-keyring-store"],
     ),
     (
@@ -121,7 +121,7 @@ const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
         "2.0.0",
         &["draftyak-transport"],
     ),
-    ("zbus_macros", "6.7.0", &["zbus"]),
+    ("zbus_macros", "6.9.0", &["zbus"]),
     ("zbus_utils", "6.2.0", &["zbus", "zbus_macros"]),
     ("zcheapstr", "1.4.0", &["zbus"]),
     ("zocket", "0.2.1", &["zbus", "zruntime"]),
@@ -164,6 +164,10 @@ const STORE_ONLY: [&str; 33] = [
     "wasm-bindgen-shared",
     "winnow",
 ];
+// Further versions of crates that others need too. zbus asks for them on Windows, where nothing
+// uses it, so no target builds them.
+const STORE_ONLY_VERSIONS: [(&str, &str); 2] =
+    [("windows-link", "0.101.0"), ("windows-sys", "0.101.0")];
 const ADVISORIES: [&str; 4] = [
     "unmaintained = \"all\"",
     "unsound = \"all\"",
@@ -825,13 +829,17 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
             elsewhere.contains(node)
                 || STORE_GRAPH.iter().any(|(name, ..)| *name == node.0)
                 || STORE_ONLY.contains(&node.0)
+                || STORE_ONLY_VERSIONS.contains(node)
         }),
         UNRECORDED,
     );
     require(
         STORE_ONLY
             .iter()
-            .all(|name| packages.iter().any(|package| package.name == *name)),
+            .all(|name| packages.iter().any(|package| package.name == *name))
+            && STORE_ONLY_VERSIONS
+                .iter()
+                .all(|node| graph.contains_key(node)),
         LEFT_LOCK,
     );
     require(
@@ -910,6 +918,18 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
     for name in STORE_ONLY {
         assert_eq!(check(&without_package(LOCK, name)), [LEFT_LOCK], "{name}");
     }
+    for (name, version) in STORE_ONLY_VERSIONS {
+        let newer = LOCK
+            .replace(
+                &format!("name = \"{name}\"\nversion = \"{version}\"\n"),
+                &format!("name = \"{name}\"\nversion = \"99.0.0\"\n"),
+            )
+            .replace(
+                &format!(" \"{name} {version}\",\n"),
+                &format!(" \"{name} 99.0.0\",\n"),
+            );
+        assert_eq!(check(&newer), [UNRECORDED, LEFT_LOCK], "{name}");
+    }
     assert!(
         check(&widened("uuid")).is_empty(),
         "a listed crate may gain another user"
@@ -927,7 +947,7 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
     assert_eq!(check(&added), [UNRECORDED]);
     let duplicated = format!(
         "{}\n[[package]]\nname = \"zbus\"\nversion = \"5.19.0\"\nsource = \"{REGISTRY}\"\n",
-        LOCK.replace(" \"zbus\",\n", " \"zbus 6.7.0\",\n")
+        LOCK.replace(" \"zbus\",\n", " \"zbus 6.9.0\",\n")
     );
     assert_eq!(check(&duplicated), [VERSION_OR_SOURCE]);
     let narrowed = edit_package(LOCK, "secret-service", |block| {
@@ -957,7 +977,7 @@ fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
             ADVISORY_POLICY,
         ),
         (
-            POLICY.replacen(ignore, "ignore = [{ crate = \"zbus@6.7.0\" }]\n", 1),
+            POLICY.replacen(ignore, "ignore = [{ crate = \"zbus@6.9.0\" }]\n", 1),
             ADVISORY_POLICY,
         ),
         (POLICY.replacen(ignore, "", 1), ADVISORY_POLICY),

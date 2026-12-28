@@ -63,9 +63,15 @@ const DUPLICATES: &[(&str, &[&str])] = &[
     ("bitflags", &["1.3.2", "2.13.2"]),
     ("getrandom", &["0.2.17", "0.4.3"]),
     ("syn", &["2.0.119", "3.0.9"]),
-    ("windows-sys", &["0.52.0", "0.61.2"]),
+    ("windows-link", &["0.101.0", "0.2.1"]),
+    ("windows-sys", &["0.101.0", "0.52.0", "0.61.2"]),
 ];
-const SKIPS: &[(&str, &str)] = &[("getrandom", "0.2.17"), ("windows-sys", "0.52.0")];
+const SKIPS: &[(&str, &str)] = &[
+    ("getrandom", "0.2.17"),
+    ("windows-sys", "0.52.0"),
+    ("windows-sys", "0.101.0"),
+    ("windows-link", "0.101.0"),
+];
 const P256: &str =
     "p256 = { version = \"=0.14.0\", default-features = false, features = [\"ecdsa\", \"pkcs8\"] }";
 const BANNED: &[&str] = &[
