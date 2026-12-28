@@ -16,11 +16,14 @@ use crate::{
     onboarding::{
         FirstRun,
         choice::Choice,
-        fixture::{CODES, Scene, press, shown, standing},
+        fixture::{CODES, Scene, press, shown, standing, vector_code},
     },
     shell::Mode,
     sidecar::StartMaterial,
-    transport_adapter::HubClient,
+    transport_adapter::{
+        HubClient,
+        tests::{PROFILE, opened},
+    },
 };
 
 struct FakeHost {
@@ -119,6 +122,7 @@ async fn the_next_step_is_what_the_hub_and_the_store_still_miss() {
     app.ask().await.unwrap();
     assert_eq!(app.opened(), ["Set your PIN"]);
     // The app ended right after the hub took the PIN. The code still waits.
+    scene.keep(2, &vector_code().0);
     app.ask().await.unwrap();
     assert_eq!(app.opened(), ["Your recovery code still waits for you"]);
     scene.codes.remove_record(CODES).unwrap();
@@ -146,6 +150,19 @@ async fn a_computer_without_its_own_ready_hub_has_nothing_to_set_up() {
         app.set(stage);
         assert_eq!(app.steps.changed().await, Ok(()));
     }
+    assert_eq!(app.opened(), Vec::<Value>::new());
+}
+
+#[tokio::test]
+async fn a_hub_that_no_longer_knows_this_computer_has_nothing_to_set_up() {
+    let scene = Scene::new();
+    let trust = opened(&TestStore::new(), PROFILE).await;
+    let client = Arc::new(HubClient::new(trust));
+    let app = App::new(&scene, Some(client), HubStage::Ready);
+    for _ in 0..2 {
+        assert_eq!(app.steps.changed().await, Ok(()));
+    }
+    assert_eq!(app.ask().await, Err("HUB_NOT_PAIRED"));
     assert_eq!(app.opened(), Vec::<Value>::new());
 }
 

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::{
     blocking,
-    recovery::{Binding, RecoveryKeeper, after_pin},
+    recovery::{Binding, RecoveryKeeper, after_pin, forget},
 };
 use crate::{
     approval::{
@@ -121,8 +121,8 @@ impl PinPanel {
             return self.again(LENGTH);
         };
         drop(pin);
-        self.notes = match self.prepare().await {
-            Ok((Binding::Bound, notes)) => notes,
+        let repeated = match self.prepare().await {
+            Ok((Binding::Bound, repeated)) => repeated,
             Ok((binding, _)) => {
                 self.step = binding.into();
                 return Next::Again;
@@ -144,6 +144,11 @@ impl PinPanel {
             Err(HubError::Exchange(ExchangeError::Refused(refusal)))
                 if refusal.code() == "STALE" =>
             {
+                if !repeated {
+                    // The hub had its owner before any PIN went there from here, so it never took
+                    // the code that is kept here.
+                    let _ = forget(&self.tools.recovery).await;
+                }
                 let taken = if self.lost {
                     FIRST_TRY_COUNTS
                 } else {
@@ -155,18 +160,18 @@ impl PinPanel {
         }
     }
 
-    /// Everything that has to be there before the hub may get an owner, and what the next panel has
-    /// to say about it.
-    async fn prepare(&self) -> Result<(Binding, Vec<&'static str>), &'static str> {
+    /// Everything that has to be there before the hub may get an owner. Also tells whether an earlier
+    /// PIN from this computer may have counted, be it one of an earlier run of the app.
+    async fn prepare(&mut self) -> Result<(Binding, bool), &'static str> {
         let (recovery, autostart) = (
             self.tools.recovery.clone(),
             self.tools.autostart.clone().zip(self.autostart),
         );
-        blocking(move || {
+        let (binding, repeated, notes) = blocking(move || {
             let mut notes = Vec::new();
             let binding = recovery.binding()?;
             if binding != Binding::Bound {
-                return Ok((binding, notes));
+                return Ok((binding, false, notes));
             }
             if let Some((autostart, shown)) = autostart
                 && shown.enabled
@@ -174,10 +179,11 @@ impl PinPanel {
             {
                 notes.push(AUTOSTART_FAILED);
             }
-            recovery.settle()?;
-            Ok((binding, notes))
+            Ok((binding, recovery.settle()?, notes))
         })
-        .await
+        .await?;
+        self.notes = notes;
+        Ok((binding, repeated))
     }
 
     /// Asks the hub how this computer stands. `taken` is what to say if the hub had its PIN before

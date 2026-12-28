@@ -148,13 +148,20 @@ async fn a_pin_that_the_hub_took_late_counts_and_not_the_one_typed_after_it() {
 
 #[tokio::test]
 async fn a_second_first_pin_is_refused_and_said_plainly() {
-    let scene = Scene::new();
-    let script = json!([refusal(409, "STALE"), standing(true)]);
-    let (client, hub) = scene.client(script).await;
-    let mut panel = PinPanel::open(scene.tools(client)).await.unwrap();
-    let next = followed(set(&mut panel, PIN, PIN).await);
-    assert!(shown(&*next).to_string().contains("already had its PIN"));
-    asked(hub, 2);
+    // The hub took this code, and an earlier run of the app may have set the PIN. Or it has both from
+    // elsewhere, and then this code opens nothing.
+    for (stage, title) in [(2, "Your recovery code"), (1, "DraftYak is ready")] {
+        let scene = Scene::new();
+        scene.keep(stage, &vector_code().0);
+        let script = json!([refusal(409, "STALE"), standing(true)]);
+        let (client, hub) = scene.client(script).await;
+        let mut panel = PinPanel::open(scene.tools(client)).await.unwrap();
+        let next = shown(&*followed(set(&mut panel, PIN, PIN).await));
+        assert_eq!(next["title"], title);
+        assert!(next.to_string().contains("already had its PIN"));
+        assert_eq!(scene.kept().is_some(), stage == 2);
+        asked(hub, 2);
+    }
 
     let scene = Scene::new();
     let script = json!([refusal(409, "STALE"), standing(false)]);
@@ -163,6 +170,7 @@ async fn a_second_first_pin_is_refused_and_said_plainly() {
     again(set(&mut panel, PIN, PIN).await);
     assert_eq!(shown(&panel)["title"], "Your hub already has a PIN");
     assert!(shown(&panel).to_string().contains("another device"));
+    assert_eq!(scene.kept(), None);
     asked(hub, 2);
 }
 
@@ -237,6 +245,23 @@ async fn a_hub_whose_code_nobody_has_gets_no_owner() {
     assert_eq!(form["buttons"].as_array().unwrap().len(), 1);
     again(set(&mut panel, PIN, PIN).await);
     closed(panel.press(press("later", &[], &[])).await);
+    asked(hub, 0);
+}
+
+#[tokio::test]
+async fn a_hub_that_ignores_its_code_is_not_started_for_ever() {
+    let scene = Scene::new();
+    fs::remove_file(scene.folder.join("mk.recovery")).unwrap();
+    let (client, hub) = scene.client(json!([])).await;
+    let tools = scene.tools(client);
+    for title in [
+        "The hub has to start once more",
+        "Your hub already has a PIN",
+    ] {
+        let panel = PinPanel::open(tools.clone()).await.unwrap();
+        assert_eq!(shown(&panel)["title"], title);
+        assert!(tools.recovery.code_for_start(true).unwrap().is_some());
+    }
     asked(hub, 0);
 }
 

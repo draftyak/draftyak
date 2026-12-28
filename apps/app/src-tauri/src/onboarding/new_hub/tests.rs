@@ -26,7 +26,10 @@ async fn trying_again_keeps_the_hub_and_its_pairing() {
     let scene = Scene::new();
     let (client, _hub) = scene.client(json!([])).await;
     let mut panel = panel(&scene, &client);
-    assert_eq!(shown(&panel)["title"], "Your hub needs a fresh start");
+    let form = shown(&panel);
+    assert_eq!(form["title"], "Your hub needs a fresh start");
+    // Another try changes nothing by itself, so it isn't what the window proposes.
+    assert_eq!(form["buttons"][0]["action"], "new");
     again(panel.press(press("set", &[], &[])).await);
     closed(panel.press(press("later", &[], &[])).await);
     assert_eq!(scene.restarts.load(Ordering::SeqCst), 0);

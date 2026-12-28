@@ -1,5 +1,6 @@
-//! The way out for a hub that refused the recovery code of its start. It does that only while it
-//! has no owner, so there is no mail in it.
+//! The way out for a hub that refused the recovery code of its start. It does that only when it took
+//! another code earlier and has no owner. So there is no mail in it, as long as this app can't bring
+//! a hub back from a backup: that one has mail before it has an owner.
 
 use std::sync::Arc;
 
@@ -59,16 +60,16 @@ impl Panel for NewHubPanel {
             title: "Your hub needs a fresh start",
             blocks: vec![
                 text(
-                    "Your hub didn't start, because it refused the recovery code of this computer. That can pass, so try again first.",
+                    "Your hub didn't start, because it was set up with a recovery code that this computer doesn't have. Nobody ever saw that code, so no backup of this hub could be opened.",
                 ),
                 text(
-                    "If it happens again, the hub belongs to a code that nobody has any more, and no backup of it could ever be opened. It has no PIN and no mail yet. DraftYak can move its files into a folder beside it and start with a new hub and a new code. Nothing is deleted.",
+                    "The hub has no PIN and no mail yet. DraftYak can move its files into a folder beside it and start with a new hub and a new code. Nothing is deleted.",
                 ),
             ],
             problem: self.problem.clone(),
             buttons: vec![
-                button(AGAIN, "Try again", Style::Main),
-                button(NEW, "Start with a new hub", Style::Plain),
+                button(NEW, "Start with a new hub", Style::Main),
+                button(AGAIN, "Try again", Style::Plain),
                 button(LATER, "Not now", Style::Plain),
             ],
             waiting: false,

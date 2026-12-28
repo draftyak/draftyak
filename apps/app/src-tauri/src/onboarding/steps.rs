@@ -24,6 +24,8 @@ use crate::{
 /// This app has no hub of its own to set up.
 pub const SETUP_NOT_HERE: &str = "SETUP_NOT_HERE";
 pub const SETUP_HUB_NOT_READY: &str = "SETUP_HUB_NOT_READY";
+/// A hub that has its owner runs on when this computer lost its place there.
+const NOT_PAIRED: &str = "HUB_NOT_PAIRED";
 const CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
 /// A password store that is missing, or locked over a key that is there.
 const STORE_UNAVAILABLE: &str = "STORE_UNAVAILABLE";
@@ -124,7 +126,7 @@ impl Steps {
     pub async fn changed(&self) -> Result<(), &'static str> {
         match self.show(false).await {
             // Nothing is open here, or the page has the words for it.
-            Err(SETUP_NOT_HERE | SETUP_HUB_NOT_READY) => Ok(()),
+            Err(SETUP_NOT_HERE | SETUP_HUB_NOT_READY | NOT_PAIRED) => Ok(()),
             shown => shown,
         }
     }
