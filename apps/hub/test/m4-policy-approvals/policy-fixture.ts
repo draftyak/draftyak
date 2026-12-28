@@ -24,6 +24,7 @@ requireLoopbackNetworkGuard();
 const { envelope, SAS } = await import("../m4-pending-admin/fixture.ts");
 const { native, serviceFixture } = await import("../m4-pending-admin/service-fixture.ts");
 const { NativeAccounts } = await import("../../src/accounts/records.ts");
+const { revokePinScope } = await import("../../src/authz/scopes.ts");
 const { EventLog } = await import("../../src/events/log.ts");
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
@@ -130,12 +131,20 @@ export interface PolicyFixture {
 	chatAccount(): string;
 	/** Another confirmed device of the owner, which may draft but not administer the hub. */
 	phone(): Promise<TestDevice>;
+	/** Another confirmed device of the owner, with every right that the first one has. */
+	desktop(): Promise<TestDevice>;
+	/** Takes a device's access away, itself or from another one. */
+	revoke(device: TestDevice, by?: TestDevice): Promise<void>;
 	setStatus(accountId: string, status: Account["status"]): void;
 	open(kind: PolicyKind, ids: readonly [string, string], device?: TestDevice): Promise<string>;
 	challenge(id: string, device?: TestDevice): Promise<Challenge>;
 	accept(challenge: Challenge, device?: TestDevice, pin?: string): Promise<Accepted>;
 	/** Every step for one device. Returns what it was shown. */
-	approve(kind: PolicyKind, ids: readonly [string, string]): Promise<OperationReview>;
+	approve(
+		kind: PolicyKind,
+		ids: readonly [string, string],
+		device?: TestDevice,
+	): Promise<OperationReview>;
 	/** Whether a stored consent lets exactly this provider have the account's content. */
 	covers(target: ProviderConsentTarget): boolean;
 	/** Whether this provider could be approved to draft for the account by itself. */
@@ -190,6 +199,18 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 	};
 	const accept: PolicyFixture["accept"] = (asked, device = f.device, pin = native.PIN) =>
 		service.accept(device.peer, "admin.v1", envelope(asked, device, pin));
+	const confirmed = async (preset: "mobile" | "desktop"): Promise<TestDevice> => {
+		const { peer } = f.device;
+		const candidate = await f.candidate();
+		const { id } = service.open(peer, {
+			kind: "pair-confirm",
+			ids: [native.idOf(candidate)],
+			preset,
+		});
+		const asked = service.challenge(peer, { kind: "pair-confirm.v1", id });
+		await service.accept(peer, "pair-confirm.v1", envelope(asked, f.device));
+		return candidate;
+	};
 	return {
 		f,
 		providers,
@@ -218,17 +239,13 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 					selfUserId: "U_DYTEST",
 				}),
 			).account.id,
-		async phone() {
-			const { peer } = f.device;
-			const candidate = await f.candidate();
-			const { id } = service.open(peer, {
-				kind: "pair-confirm",
-				ids: [native.idOf(candidate)],
-				preset: "mobile",
-			});
-			const asked = service.challenge(peer, { kind: "pair-confirm.v1", id });
-			await service.accept(peer, "pair-confirm.v1", envelope(asked, f.device));
-			return candidate;
+		phone: () => confirmed("mobile"),
+		desktop: () => confirmed("desktop"),
+		async revoke(device, by = device) {
+			const { pins, registry, store } = transport;
+			const [target, id] = [native.idOf(device), native.idOf(by)];
+			const proof = await pins.verify(owner, native.PIN, revokePinScope(target));
+			store.write((tx) => registry.revoke(tx, target, { kind: "device", id, proof }));
 		},
 		setStatus: (accountId, status) => {
 			inScope((scope) => {
@@ -237,10 +254,10 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 				accounts.replace(scope, { ...held.account, status }, held.generation);
 			});
 		},
-		async approve(kind, ids) {
-			const id = await open(kind, ids);
-			const review = service.review(f.device.peer, id);
-			await accept(await challenge(id));
+		async approve(kind, ids, device = f.device) {
+			const id = await open(kind, ids, device);
+			const review = service.review(device.peer, id);
+			await accept(await challenge(id, device), device);
 			return review;
 		},
 		covers: (target) => inScope((scope) => consent.covers(scope, owner, target)),

@@ -7,6 +7,8 @@ import type { PolicyFixture } from "./policy-fixture.ts";
 requireLoopbackNetworkGuard();
 /** Endpoints that a test moves to another place, as a changed name record would. */
 const moved = vi.hoisted(() => new Map<string, "local" | "local-network" | "cloud">());
+/** Called while an endpoint is looked up, for what happens in the middle of a request. */
+const duringLookup = vi.hoisted(() => vi.fn<() => unknown>());
 vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../src/policy/classification.ts")>();
 	const { withStandInNames } = await import("./names.ts");
@@ -14,6 +16,7 @@ vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 		...actual,
 		async classifyEndpoint(...input: Parameters<typeof actual.classifyEndpoint>) {
 			const found = await withStandInNames(() => actual.classifyEndpoint(...input));
+			duringLookup();
 			const destination = moved.get(found.endpoint);
 			return destination ? { ...found, resolution: { ...found.resolution, destination } } : found;
 		},
@@ -26,7 +29,6 @@ const { native } = await import("../m4-pending-admin/service-fixture.ts");
 const { ENDPOINTS, PROVIDER_NAME, policyFixture, ROUTES, serverAt } = await import(
 	"./policy-fixture.ts"
 );
-const { revokePinScope } = await import("../../src/authz/scopes.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { ProviderPolicyError } = await import("../../src/policy/provider-values.ts");
 
@@ -38,6 +40,7 @@ const SERVER = serverAt("cloud");
 let p: PolicyFixture | undefined;
 afterEach(async () => {
 	moved.clear();
+	duringLookup.mockReset();
 	await p?.close();
 	p = undefined;
 });
@@ -349,6 +352,38 @@ describe("policy.auto-draft-enable", () => {
 	});
 });
 
+describe("automatic drafting that was approved", () => {
+	it("isn't brought back by another device's consent once the first consent ended with its device", async () => {
+		const t = await setup();
+		const [account, instance] = [t.f.createAccount(), t.providers.put()];
+		const second = await t.desktop();
+		await t.approve(LOOSEN, [account, instance]);
+		await t.approve(AUTO, [account, instance], second);
+		expect(t.drafting(account)).toMatchObject({ instanceId: instance });
+		await t.revoke(t.f.device, second);
+		expect(t.drafting(account)).toBeUndefined();
+		// The second device's own choice still stands, but it was made for the earlier consent.
+		await t.approve(LOOSEN, [account, instance], second);
+		expect(t.draftRow()).toMatchObject({ instance_id: instance });
+		expect(t.drafting(account)).toBeUndefined();
+		await t.approve(AUTO, [account, instance], second);
+		expect(t.drafting(account)).toMatchObject({ instanceId: instance });
+	});
+
+	it("goes on when another provider is withdrawn", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const [drafting, other] = [t.providers.put(), t.providers.put()];
+		for (const instance of [drafting, other]) await t.approve(LOOSEN, [account, instance]);
+		await t.approve(AUTO, [account, drafting]);
+		expect(t.policy().withdraw(t.f.device.peer, account, other)).toEqual({
+			consentWithdrawn: true,
+			autoDraftStopped: false,
+		});
+		expect(t.drafting(account)).toMatchObject({ instanceId: drafting });
+	});
+});
+
 describe("the routing rule", () => {
 	it.each(ROUTES)("decides both approvals of %s", async (_what, kind, leads) => {
 		const t = await setup();
@@ -428,6 +463,78 @@ describe("between the review and the signature", () => {
 			"provider_consent.set",
 			"provider_consent.revoke",
 		]);
+	});
+
+	it.each([
+		[LOOSEN, "withdrawal", {}],
+		[AUTO, "withdrawal", serverAt("local")],
+		[AUTO, "stop", serverAt("local")],
+	] as const)("%s ends with a %s at every step, although nothing is stored yet", async (...row) => {
+		const [kind, by, provider] = row;
+		const t = await setup();
+		const { peer } = t.f.device;
+		const ids = [t.f.createAccount(), t.providers.put(provider)] as const;
+		const takeBack = vi.fn(() =>
+			by === "stop" ? t.policy().stopAutoDraft(peer, ids[0]) : t.policy().withdraw(peer, ...ids),
+		);
+
+		const opened = await t.open(kind, ids);
+		takeBack();
+		expect(await refusalOf(t.challenge(opened))).toEqual(refused("STALE"));
+		const challenged = await t.challenge(await t.open(kind, ids));
+		takeBack();
+		expect(await refusalOf(t.accept(challenged))).toEqual(refused("STALE"));
+		// The hub has checked the PIN and looks the endpoint up once more before it stores anything.
+		const signed = await t.challenge(await t.open(kind, ids));
+		duringLookup.mockImplementationOnce(takeBack);
+		expect(await refusalOf(t.accept(signed))).toEqual(refused("STALE"));
+		expect(takeBack.mock.results.map(({ value }) => value)).toEqual(
+			Array(3).fill({ consentWithdrawn: false, autoDraftStopped: false }),
+		);
+		expect(t.events()).toEqual([]);
+
+		await t.approve(kind, ids);
+		expect(t.events()).toHaveLength(1);
+	});
+
+	it("a consent that came meanwhile overtakes one too, even after it has ended", async () => {
+		const t = await setup();
+		const ids = [t.f.createAccount(), t.providers.put()] as const;
+		const second = await t.desktop();
+		const late = await t.challenge(await t.open(LOOSEN, ids, second), second);
+		await t.approve(LOOSEN, ids);
+		const drafting = await t.challenge(await t.open(AUTO, ids, second), second);
+		// The consent ends with the device that gave it: only the audit log still tells of it.
+		await t.revoke(t.f.device, second);
+		expect(await refusalOf(t.accept(late, second))).toEqual(refused("STALE"));
+		await t.approve(LOOSEN, ids, second);
+		expect(await refusalOf(t.accept(drafting, second))).toEqual(refused("STALE"));
+		expect(t.drafting(ids[0])).toBeUndefined();
+	});
+
+	it("taking one back leaves the approvals for other accounts and providers alone", async () => {
+		const t = await setup();
+		const { peer } = t.f.device;
+		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [instance, second] = [t.providers.put(), t.providers.put()];
+		const waiting = [];
+		for (const [kind, ...ids] of [
+			[LOOSEN, other, instance],
+			[LOOSEN, account, second],
+			[AUTO, other, t.providers.put(serverAt("local"))],
+		] as const)
+			waiting.push(await t.challenge(await t.open(kind, ids)));
+		t.policy().withdraw(peer, account, instance);
+		t.policy().stopAutoDraft(peer, account);
+		// Nor can a device end one that it couldn't have asked for.
+		const phone = await t.phone();
+		for (const take of [
+			() => t.policy().withdraw(phone.peer, other, instance),
+			() => t.policy().stopAutoDraft(phone.peer, other),
+		])
+			expect(take).toThrow(expect.objectContaining({ code: "CAPABILITY_MISSING" }));
+		for (const one of waiting) await t.accept(one);
+		expect(t.events()).toHaveLength(3);
 	});
 
 	it("only one of two racing approvals is stored, with one audit event", async () => {
@@ -523,10 +630,7 @@ describe("the approval itself", () => {
 		await t.approve(AUTO, [account, instance]);
 		expect(t.drafting(account)).toBeDefined();
 		const revoked = await t.challenge(await t.open(LOOSEN, [account, t.providers.put()]));
-		const { pins, registry, store } = t.f.native;
-		const self = native.idOf(t.f.device);
-		const proof = await pins.verify(native.owner(t.f.native), native.PIN, revokePinScope(self));
-		store.write((tx) => registry.revoke(tx, self, { kind: "device", id: self, proof }));
+		await t.revoke(t.f.device);
 		const events = t.events().length;
 		expect((await refusalOf(t.accept(revoked))).code).toBe("DEVICE_REFUSED");
 		expect(t.events()).toHaveLength(events);

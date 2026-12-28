@@ -505,19 +505,33 @@ export class NativePolicyOperations {
 	}
 	/** Taking a provider back for an account: no approval, no PIN, and its drafting ends as well. */
 	withdraw(peer: NativeDevicePeer, accountId: string, instanceId: string): PolicyTightening {
-		return this.#tighten([accountId, instanceId], (scope) =>
-			this.#consent.withdraw(scope, peer, accountId, instanceId),
+		return this.#tighten(
+			[accountId, instanceId],
+			(scope) => this.#consent.withdraw(scope, peer, accountId, instanceId),
+			({ account, instance }) => account === accountId && instance === instanceId,
 		);
 	}
 	stopAutoDraft(peer: NativeDevicePeer, accountId: string): PolicyTightening {
-		return this.#tighten([accountId], (scope) =>
-			this.#consent.stopAutoDraft(scope, peer, accountId),
+		return this.#tighten(
+			[accountId],
+			(scope) => this.#consent.stopAutoDraft(scope, peer, accountId),
+			({ account, kind }) => account === accountId && kind === "policy.auto-draft-enable",
 		);
 	}
-	#tighten(ids: readonly string[], work: (scope: WorkScope) => PolicyTightening): PolicyTightening {
+	/**
+	 * Also ends every approval that still waits for what is taken back, even one that is being
+	 * accepted right now: with nothing stored yet, no stored change would tell it.
+	 */
+	#tighten(
+		ids: readonly string[],
+		work: (scope: WorkScope) => PolicyTightening,
+		ends: (waiting: Operation) => boolean,
+	): PolicyTightening {
 		this.assertActive();
 		if (ids.some((id) => !Ulid.safeParse(id).success)) refuse("INVALID_REQUEST");
-		return workWrite.call(this.#database, work) as PolicyTightening;
+		const ended = workWrite.call(this.#database, work) as PolicyTightening;
+		for (const [id, waiting] of this.#live) if (ends(waiting)) this.#live.delete(id);
+		return ended;
 	}
 	lock(): void {
 		owners.delete(this);
