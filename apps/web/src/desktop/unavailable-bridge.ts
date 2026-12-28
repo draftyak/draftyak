@@ -12,8 +12,3 @@ export function createUnavailableBridge(): DesktopBridge {
 		async close(): Promise<void> {},
 	});
 }
-
-/** The page's way to the hub through the native app, which carries none of the hub's answers yet. */
-export function nativeBridge(): DesktopBridge | null {
-	return null;
-}

@@ -25,7 +25,7 @@ async function settle(): Promise<void> {
 	});
 }
 
-it("starts with what the app says and has no hub to talk to until a bridge is there", async () => {
+it("starts with what the app says and reaches the hub through the app alone", async () => {
 	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 	const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("DYTEST network"));
 	native.invoke.mockImplementation(async (command: string) =>
@@ -40,7 +40,7 @@ it("starts with what the app says and has no hub to talk to until a bridge is th
 		await settle();
 		expect(screen.getByRole("heading", { name: "No connection to your hub" })).toBeTruthy();
 		expect(new Set(native.invoke.mock.calls.map(([command]) => command))).toEqual(
-			new Set(["shell_watch", "shell_state"]),
+			new Set(["shell_watch", "shell_state", "hub_request", "hub_events"]),
 		);
 		expect(network).not.toHaveBeenCalled();
 		act(() => pagehide(true));
