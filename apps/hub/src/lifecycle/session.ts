@@ -20,6 +20,11 @@ import {
 } from "../ai/instances/service.ts";
 import { createInstanceLookup, type InstanceLookupSource } from "../ai/instances/stored-lookup.ts";
 import {
+	createNativeAiProvidersHandle,
+	type NativeAiProvidersHandle,
+} from "../ai/providers/native.ts";
+import type { AiProviderPool } from "../ai/providers/pool.ts";
+import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
 	type NativeDraftReads,
@@ -299,6 +304,7 @@ interface NativeOwner {
 	imagesClosed: boolean;
 	aiInstances?: NativeAiInstancesHandle;
 	aiInstancesClosed: boolean;
+	aiProviders?: NativeAiProvidersHandle;
 	readonly composed: ComposedModule | undefined;
 	composedClosed: boolean;
 	mailServices?: NativeMailServicesHandle;
@@ -695,6 +701,20 @@ function lookupSource(session: HubSession | undefined): InstanceLookupSource {
 export function nativeBackupFolder(session: unknown): string {
 	return sessionOwner(session, "open").config.folder;
 }
+/** Deep consuming seam; the original Session owns the live providers and ends them. */
+export function nativeAiProviders(session: unknown): AiProviderPool {
+	const owner = sessionOwner(session, "open");
+	const { composed, config } = owner;
+	owner.aiProviders ??= createNativeAiProvidersHandle({
+		session: session as HubSession,
+		masterKey: config.masterKey,
+		clock: config.clock,
+		instances: nativeAiInstances(session),
+		credentialKinds: composed?.credentialKinds,
+		composed: composed?.services,
+	});
+	return owner.aiProviders.pool;
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,
@@ -947,6 +967,8 @@ function session(
 		owner.closePromise = closing;
 		const draining: Promise<void>[] = [];
 		if (owner.maintenance) draining.push(owner.maintenance.stop());
+		// First, so that no draft is still going out while the rest ends.
+		if (owner.aiProviders) draining.push(owner.aiProviders.close());
 		if (owner.runtimeLifetime) {
 			try {
 				draining.push(closeRuntimeLifetime.call(owner.runtimeLifetime));
