@@ -281,6 +281,75 @@ function draftSchemas(
 	);
 }
 
+/** Names the hub's own plugins, network profiles and request classes. */
+async function pluginListSchema(): Promise<Readonly<Record<string, unknown>>> {
+	const [{ AI_HTTP_PROFILES }, { PROFILE_CLASSES }, { BUNDLED_PLUGIN_IDS }] = await Promise.all([
+		import("@draftyak/protocol/manifest/ai-http"),
+		import("../src/plugins/broker/channel/profiles.ts"),
+		import("../src/plugins/installer/policy.ts"),
+	]);
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const { id, spkiSha256: sha256 } = object(object(entity["draftyak.entities.Device"]).properties);
+	const oneOf = (...names: readonly string[]) => ({ type: "string", enum: names });
+	const text = (maxLength: number, pattern: string) => ({
+		type: "string",
+		minLength: 1,
+		maxLength,
+		pattern: `^${pattern}$(?![\\s\\S])`,
+	});
+	const set = (items: unknown, minItems: number, maxItems: number) => ({
+		type: "array",
+		minItems,
+		maxItems,
+		uniqueItems: true,
+		items,
+	});
+	const version = text(128, "[0-9A-Za-z.+-]+");
+	return closed({
+		plugins: {
+			type: "array",
+			maxItems: BUNDLED_PLUGIN_IDS.length,
+			items: closed({
+				id,
+				pluginId: oneOf(...BUNDLED_PLUGIN_IDS),
+				kind: oneOf("channel", "ai-provider"),
+				versionId: id,
+				version,
+				state: {
+					...oneOf("available", "staged", "enabled", "disabled", "quarantined"),
+					description: "Enabled only while the owner's approval of this version holds.",
+				},
+				trust: oneOf("first-party"),
+				runtime: oneOf("node"),
+				isolation: oneOf("standard"),
+				dataClasses: set(text(64, "[a-z][a-z0-9.-]+"), 1, 32),
+				egress: closed({
+					profile: oneOf(...Object.keys(PROFILE_CLASSES), ...AI_HTTP_PROFILES),
+					hosts: {
+						...set(text(253, "[a-z0-9.:-]+"), 0, 16),
+						description: "Empty when the destination comes from a provider connection.",
+					},
+					access: set(oneOf(...PROFILE_CLASSES["gmail-v1"]), 0, PROFILE_CLASSES["gmail-v1"].length),
+				}),
+				digests: closed({
+					package: {
+						...text(95, "sha512-[A-Za-z0-9+/]{85}[AQgw]=="),
+						description: "The package's SHA-512 integrity. The other digests are SHA-256.",
+					},
+					manifest: sha256,
+					egress: sha256,
+					send: nullable(sha256),
+					surface: nullable(sha256),
+				}),
+				candidate: {
+					...nullable(closed({ versionId: id, version })),
+					description: "The version that waits for the owner's review.",
+				},
+			}),
+		},
+	});
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -346,6 +415,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...schedulingSchemas(),
 		...listSchemas(),
 		...draftSchemas(DRAFT_API_SCHEMA_IDS),
+		"draftyak.native.PluginList": await pluginListSchema(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

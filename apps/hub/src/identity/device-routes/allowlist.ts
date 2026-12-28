@@ -54,6 +54,7 @@ const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",
 	pageDevices: "served",
+	listPlugins: "served",
 	pageAudit: "served",
 	pageConversations: "served",
 	pageMessages: "served",

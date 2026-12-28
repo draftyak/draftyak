@@ -150,6 +150,21 @@ export function encode(value: InstalledPlugin): string {
 	if (Buffer.byteLength(json) > MAX_RECORD_BYTES) refuse("data");
 	return json;
 }
+/** The package as a record names it itself, for a version that the running release doesn't hold. */
+export function recordedLock(json: unknown, id: BundledPluginId, version: string): PackageLock {
+	if (typeof json !== "string" || Buffer.byteLength(json) > MAX_RECORD_BYTES) refuse("data");
+	const { bundle } = fields(parseStrict(json), ["bundle", "manifest", "digests"]),
+		{ inventory } = fields(bundle, ["directory", "inventory"]),
+		{ name, integrity, entry } = fields(inventory, [
+			"name",
+			"version",
+			"integrity",
+			"entry",
+			"files",
+		]);
+	if (name !== `@draftyak/${id}`) refuse("data");
+	return snapshotPackageLock({ name, version, integrity, entry });
+}
 export function decode(
 	json: unknown,
 	id: BundledPluginId,
