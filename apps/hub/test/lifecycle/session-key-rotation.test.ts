@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	HubKeyRotation,
 	type RotationInput,
@@ -12,6 +12,7 @@ import {
 	nativeHubKeyRotation,
 } from "../../src/lifecycle/session.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
+import { unwrapped } from "../identity/hub-key-rotation/fixture.ts";
 import {
 	expectErased,
 	nativeBinding,
@@ -273,14 +274,23 @@ describe("closing while the key is being replaced", () => {
 		expect(chain(next)).toEqual([]);
 	});
 
-	it("forgets a prepared successor, which was never stored", async () => {
+	it("erases a prepared successor, which was never stored", async () => {
 		const session = await f.open();
 		const first = names(session);
 		await session.close();
 		const saved = stored();
 		const again = await f.open();
+		const secrets = f.key().derive("secrets");
+		const concat = vi.spyOn(Buffer, "concat");
 		const prepared = await nativeHubKeyRotation(again).prepareSuccessor(again.identity);
+		const made = concat.mock.results.map((result) => result.value as Buffer);
+		concat.mockRestore();
+		// The one that opens as an identity key is the successor's.
+		const [wrapped, ...others] = made.filter((bytes) => unwrapped(bytes, secrets, "identity"));
+		secrets.fill(0);
+		expect(others).toEqual([]);
 		await again.close();
+		expect(wrapped?.every((byte) => byte === 0)).toBe(true);
 		expect(stored()).toEqual(saved);
 		const next = await f.open();
 		expect(names(next)).toEqual(first);
