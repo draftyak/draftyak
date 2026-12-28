@@ -149,6 +149,7 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"putOwnerSettings",
 		"requestDraftSend",
 		"saveDraftRevision",
+		"searchMail",
 		"startReplyDraft",
 	]);
 });
