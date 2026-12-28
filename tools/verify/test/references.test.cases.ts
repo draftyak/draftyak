@@ -27970,46 +27970,47 @@ describe("writtenForm", () => {
 		);
 	});
 
-	it("mutations: each writtenForm refusal removed lets its own row through", async () => {
-		const file = "tools/verify/lib/references.ts";
+	const file = "tools/verify/lib/references.ts";
+	const refusals = (): string[] => {
 		const source = readFileSync(path.join(ownRepo, file), "utf8");
 		const start = source.indexOf("export function writtenForm(");
 		const body = source.slice(start, source.indexOf("\n}\n", start));
-		const lines = body.split("\n").filter((line) => /^\tif \(.*\) return \w+;$/.test(line));
-		// Each refusal line's own text, and a row that only it refuses.
-		const rows: readonly (readonly [string, string, Reading])[] = [
-			['"~"', "~/x", reading()],
-			["DRIVE_RELATIVE", "C:x", reading()],
-			['text === ""', "", reading()],
-			["BLANK_END", " x.js", reading()],
-			["NO_NAME", "a|b", reading()],
-			['"%"', "./a%2e.ts", reading()],
-			["EXPANDED", "{a,b}.ts", reading()],
-			["reading.query", "./x.ts?raw", reading({ query: "refuse" })],
-			["misread", "..\\gen\\x.js", reading()],
-			["SCHEME", "file:x", reading()],
-			["LEAD", "./x.js::$DATA", reading()],
-			["[. ]$", "gen./x.ts", reading()],
-			['".git"', ".git/config", reading()],
-			["parts[at] !== part", "Node_Modules/x", reading()],
-			["reading.nodeModules", "a/node_modules/x", reading({ nodeModules: "refuse" })],
-		];
-		expect(lines.length).toBe(rows.length);
-		for (const [mark, value, given] of rows) {
-			const own = lines.filter((line) => line.includes(mark));
-			expect([mark, own.length]).toEqual([mark, 1]);
-			expect([mark, writtenForm(value, given, "linux")]).toEqual([
-				mark,
-				{ refuse: expect.any(String) },
-			]);
+		return body.split("\n").filter((line) => /^\tif \(.*\) return \w+;$/.test(line));
+	};
+	// Each refusal line's own text, and a row that only it refuses.
+	const refusedBy: readonly (readonly [string, string, Reading])[] = [
+		['"~"', "~/x", reading()],
+		["DRIVE_RELATIVE", "C:x", reading()],
+		['text === ""', "", reading()],
+		["BLANK_END", " x.js", reading()],
+		["NO_NAME", "a|b", reading()],
+		['"%"', "./a%2e.ts", reading()],
+		["EXPANDED", "{a,b}.ts", reading()],
+		["reading.query", "./x.ts?raw", reading({ query: "refuse" })],
+		["misread", "..\\gen\\x.js", reading()],
+		["SCHEME", "file:x", reading()],
+		["LEAD", "./x.js::$DATA", reading()],
+		["[. ]$", "gen./x.ts", reading()],
+		['".git"', ".git/config", reading()],
+		["parts[at] !== part", "Node_Modules/x", reading()],
+		["reading.nodeModules", "a/node_modules/x", reading({ nodeModules: "refuse" })],
+	];
+
+	it("has a row here for each of its refusals", () => {
+		expect(refusals().length).toBe(refusedBy.length);
+	});
+
+	it.each(refusedBy)(
+		"mutation: writtenForm without its %s refusal lets its own row through",
+		async (mark, value, given) => {
+			const own = refusals().filter((line) => line.includes(mark));
+			expect(own.length).toBe(1);
+			expect(writtenForm(value, given, "linux")).toEqual({ refuse: expect.any(String) });
 			const at = mutatedLibrary(copies, [{ file, from: own[0] ?? "", to: "" }]);
 			const copy = (await import(at(file))) as typeof import("../lib/references.ts");
-			expect([mark, copy.writtenForm(value, given, "linux")]).toEqual([
-				mark,
-				{ path: expect.any(String) },
-			]);
-		}
-	});
+			expect(copy.writtenForm(value, given, "linux")).toEqual({ path: expect.any(String) });
+		},
+	);
 });
 
 describe("bareName", () => {
