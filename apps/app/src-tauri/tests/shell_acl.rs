@@ -1151,6 +1151,18 @@ fn the_page_can_only_ask_for_the_setup_and_learns_the_state_or_a_fixed_code() {
 }
 
 #[test]
+fn an_app_without_a_first_run_saves_and_opens_nothing() {
+    let app = bare_app();
+    app.manage(host());
+    let main = shell::open_main(app.handle()).unwrap();
+    for command in ["shell_open_setup", "shell_select_mode"] {
+        let answer = ask(&main, command, json!({"mode": "hub"}));
+        assert_eq!(answer, Err(json!("SHELL_UNAVAILABLE")), "{command}");
+    }
+    assert_eq!(state(&main), untouched());
+}
+
+#[test]
 fn malformed_modes_and_unknown_commands_cannot_mutate_selection() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();

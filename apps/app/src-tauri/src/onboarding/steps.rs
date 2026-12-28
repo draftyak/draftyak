@@ -1,14 +1,18 @@
 //! Finds the first run's next unfinished step and opens it: when the page asks, and once by itself
 //! when the hub is ready.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{
+    Arc, Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use tokio::sync::Mutex as Turns;
 
 use super::{
     FirstRun, Work, blocking,
-    choice::{self, Choice},
+    choice::{self, Choice, ChoiceRefusal},
     key_store::KeyStorePanel,
+    lost_choice::LostChoicePanel,
     new_hub::NewHubPanel,
     recovery::{RecoveryKeeper, unconfirmed},
     setup::{PinPanel, Tools},
@@ -20,7 +24,11 @@ use crate::{
 /// This app has no hub of its own to set up.
 pub const SETUP_NOT_HERE: &str = "SETUP_NOT_HERE";
 pub const SETUP_HUB_NOT_READY: &str = "SETUP_HUB_NOT_READY";
+const CODE_REFUSED: &str = "RECOVERY_CODE_REFUSED";
+/// A password store that is missing, or locked over a key that is there.
 const STORE_UNAVAILABLE: &str = "STORE_UNAVAILABLE";
+/// One that is locked or has no keyring yet reads a missing key as missing, but takes no new one.
+const STORE_WRITE_FAILED: &str = "STORE_WRITE_FAILED";
 
 /// How far the app is with the hub that was chosen.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,10 +37,23 @@ pub enum HubStage {
     Elsewhere,
     Starting,
     Ready,
-    /// The hub that runs here refused the recovery code of its start (`RECOVERY_CODE_REFUSED`).
+    /// The hub that runs here refused the recovery code of its start.
     CodeRefused,
-    /// Nothing goes on by itself any more. This counts for a hub on another computer too.
+    /// This computer's password store doesn't give out or take a key. This counts for a hub on
+    /// another computer too, as [`Self::Failed`] does.
+    StoreFailed,
+    /// Nothing goes on by itself any more.
     Failed,
+}
+impl HubStage {
+    /// The stage after a failure with this fixed code.
+    pub fn failed(code: &str) -> Self {
+        match code {
+            CODE_REFUSED => Self::CodeRefused,
+            STORE_UNAVAILABLE | STORE_WRITE_FAILED => Self::StoreFailed,
+            _ => Self::Failed,
+        }
+    }
 }
 
 /// What the first run needs of the hub's owner in this app.
@@ -56,6 +77,8 @@ pub struct Steps {
     /// Two requests at once must not replace each other's panel half way.
     turns: Turns<()>,
     opened: Arc<Opened>,
+    /// The help for the password store asked for the start whose end comes next.
+    tried: Arc<AtomicBool>,
 }
 
 /// The stage whose open step was shown last. By itself the app doesn't show it again.
@@ -86,6 +109,7 @@ impl Steps {
             open: Arc::new(open),
             turns: Turns::new(()),
             opened: Arc::default(),
+            tried: Arc::default(),
         }
     }
 
@@ -99,8 +123,8 @@ impl Steps {
     /// only its owner can help it to start, the open step comes up by itself.
     pub async fn changed(&self) -> Result<(), &'static str> {
         match self.show(false).await {
-            // It failed for another reason, and the page has the words for it.
-            Err(SETUP_HUB_NOT_READY) => Ok(()),
+            // Nothing is open here, or the page has the words for it.
+            Err(SETUP_NOT_HERE | SETUP_HUB_NOT_READY) => Ok(()),
             shown => shown,
         }
     }
@@ -108,21 +132,21 @@ impl Steps {
     async fn show(&self, asked: bool) -> Result<(), &'static str> {
         let _turn = self.turns.lock().await;
         let stage = self.host.stage();
-        let due = !matches!(stage, HubStage::Elsewhere | HubStage::Starting);
-        if !asked && (!due || self.opened.last() == Some(stage)) {
+        if !asked && (stage == HubStage::Starting || self.opened.last() == Some(stage)) {
             return Ok(());
         }
         if let Some(panel) = self.next(stage).await? {
             let open = self.open.clone();
             blocking(move || open(panel)).await?;
         }
+        self.tried.store(false, Ordering::SeqCst);
         self.opened.set(Some(stage));
         Ok(())
     }
 
     async fn next(&self, stage: HubStage) -> Result<Option<Box<dyn Panel>>, &'static str> {
         match stage {
-            HubStage::Elsewhere => return Err(SETUP_NOT_HERE),
+            HubStage::Elsewhere => return self.lost_choice().await.map(Some),
             HubStage::Starting => return Err(SETUP_HUB_NOT_READY),
             HubStage::CodeRefused => {
                 return Ok(Some(Box::new(NewHubPanel::new(
@@ -131,7 +155,8 @@ impl Steps {
                     self.restart(),
                 ))));
             }
-            HubStage::Failed => return self.key_store_help().await,
+            HubStage::StoreFailed => return Ok(Some(self.key_store_help())),
+            HubStage::Failed => return Err(SETUP_HUB_NOT_READY),
             HubStage::Ready => {}
         }
         let client = self.host.client().ok_or(SETUP_HUB_NOT_READY)?;
@@ -148,21 +173,29 @@ impl Steps {
         });
         match panel.await {
             Ok(panel) => Ok(Some(Box::new(panel))),
-            Err(STORE_UNAVAILABLE) => self.key_store_help().await,
+            Err(STORE_UNAVAILABLE | STORE_WRITE_FAILED) => Ok(Some(self.key_store_help())),
             Err(code) => Err(code),
         }
     }
 
-    /// Only when the password store is what is missing. The page has words for every other reason.
-    async fn key_store_help(&self) -> Result<Option<Box<dyn Panel>>, &'static str> {
-        let recovery = self.recovery.clone();
-        match blocking(move || recovery.reachable()).await {
-            Err(STORE_UNAVAILABLE) => Ok(Some(Box::new(KeyStorePanel::new(
-                self.recovery.clone(),
-                self.restart(),
-            )))),
-            _ => Err(SETUP_HUB_NOT_READY),
-        }
+    /// Without a choice that can be read nothing starts, and only the file tells why.
+    async fn lost_choice(&self) -> Result<Box<dyn Panel>, &'static str> {
+        let choice = self.choice.clone();
+        let newer = match blocking(move || Ok(choice.read())).await? {
+            Err(ChoiceRefusal::Damaged) => false,
+            Err(ChoiceRefusal::Newer) => true,
+            Ok(_) | Err(ChoiceRefusal::Unavailable) => return Err(SETUP_NOT_HERE),
+        };
+        Ok(Box::new(LostChoicePanel::new(self.choice.clone(), newer)))
+    }
+
+    fn key_store_help(&self) -> Box<dyn Panel> {
+        let (tried, restart) = (self.tried.clone(), self.restart());
+        let again = Arc::new(move || {
+            tried.store(true, Ordering::SeqCst);
+            restart()
+        });
+        Box::new(KeyStorePanel::new(again, self.tried.load(Ordering::SeqCst)))
     }
 
     /// After a start that a panel asked for, the next step comes up by itself again.

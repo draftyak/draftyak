@@ -1,7 +1,18 @@
-use std::fs;
+use std::{
+    fs, thread,
+    time::{Duration, Instant},
+};
+
+use draftyak_transport::key_store::testing::TestStore;
 
 use super::{Choice, ChoiceRefusal, DRAFT, FILE, resume, select};
-use crate::{autostart::tests::Folder, shell::Mode};
+use crate::{
+    autostart::tests::Folder,
+    device_store::DeviceStore,
+    hub_host::{HubHost, HubPhase, Parts, Preparation},
+    shell::Mode,
+    sidecar::{Policy, StartMaterialUnavailable},
+};
 
 const HUB: &str = "{\"v\":1,\"mode\":\"hub\"}\n";
 const CONNECT: &str = "{\"v\":1,\"mode\":\"connect\"}\n";
@@ -14,6 +25,9 @@ fn content(folder: &Folder) -> Option<String> {
 }
 fn never(_: Mode) -> Result<(), &'static str> {
     panic!("nothing may start")
+}
+fn keep(file: &Choice, mode: Mode) {
+    select(file, mode, |_| Ok(())).unwrap();
 }
 
 #[test]
@@ -50,31 +64,63 @@ fn a_start_that_fails_keeps_the_choice() {
 }
 
 #[test]
-fn a_new_choice_that_the_running_app_refuses_is_not_kept() {
+fn only_the_host_knows_whether_the_choice_can_still_change() {
     let folder = Folder::new();
-    let refused = |mode| select(&choice(&folder), mode, |_| Err("HUB_MODE_FIXED"));
-    assert_eq!(refused(Mode::Hub), Err("HUB_MODE_FIXED"));
-    assert_eq!(choice(&folder).read(), Ok(None));
-    choice(&folder).save(Mode::Connect).unwrap();
-    assert_eq!(refused(Mode::Connect), Err("HUB_MODE_FIXED"));
-    assert_eq!(content(&folder).as_deref(), Some(CONNECT));
+    let file = choice(&folder);
+    let fixed = |mode| select(&file, mode, |_| Err("HUB_MODE_FIXED"));
+    assert_eq!(fixed(Mode::Hub), Err("HUB_MODE_FIXED"));
+    assert_eq!(file.read(), Ok(None));
+
+    keep(&file, Mode::Connect);
+    assert_eq!(fixed(Mode::Connect), Err("HUB_MODE_FIXED"));
+    for refusal in ["HUB_MODE_FIXED", "HUB_ENDING"] {
+        assert_eq!(select(&file, Mode::Hub, |_| Err(refusal)), Err(refusal));
+        assert_eq!(content(&folder).as_deref(), Some(CONNECT));
+        assert!(!folder.join(DRAFT).exists());
+    }
+    keep(&file, Mode::Hub);
+    assert_eq!(content(&folder).as_deref(), Some(HUB));
+    assert!(!folder.join(DRAFT).exists());
+    file.forget().unwrap();
+    assert_eq!(file.read(), Ok(None));
+}
+
+/// A host that never gets a hub to run.
+fn idle_host(records: &TestStore) -> HubHost {
+    let records = records.clone();
+    let parts = Parts {
+        store: Box::new(move || records.open("dytest-choice").map(DeviceStore::from)),
+        launch: Box::new(|| Err("DYTEST_NO_HUB")),
+        refusal: Box::new(|| None),
+        policy: Policy::default(),
+        ask_again: Duration::from_secs(3600),
+    };
+    let on_ready = Box::new(|_, _| -> Preparation { Box::pin(async { Ok(()) }) });
+    HubHost::new(parts, Box::new(|| Err(StartMaterialUnavailable)), on_ready).unwrap()
+}
+fn wait_until(host: &HubHost, met: impl Fn(&HubHost) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !met(host) {
+        assert!(Instant::now() < deadline, "{:?}", host.state());
+        thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]
-fn the_other_choice_needs_forgetting_first() {
+fn a_choice_that_led_to_nothing_can_be_taken_back_both_ways() {
     let folder = Folder::new();
     let file = choice(&folder);
-    file.save(Mode::Hub).unwrap();
-    file.save(Mode::Hub).unwrap();
-    assert_eq!(
-        select(&file, Mode::Connect, never),
-        Err("HUB_MODE_ALREADY_CHOSEN")
-    );
+    let host = idle_host(&TestStore::new());
+    let take = |mode| select(&file, mode, |mode| host.start(mode));
+    take(Mode::Connect).unwrap();
+    wait_until(&host, |host| host.client().is_some());
+    take(Mode::Hub).unwrap();
     assert_eq!(content(&folder).as_deref(), Some(HUB));
-    file.forget().unwrap();
-    assert_eq!(file.read(), Ok(None));
-    file.save(Mode::Connect).unwrap();
+    let failed = |host: &HubHost| host.state().hub == HubPhase::Failed("DYTEST_NO_HUB".into());
+    wait_until(&host, failed);
+    take(Mode::Connect).unwrap();
     assert_eq!(content(&folder).as_deref(), Some(CONNECT));
+    assert_eq!(host.state().mode, Some(Mode::Connect));
 }
 
 #[test]
@@ -105,7 +151,7 @@ fn a_damaged_or_newer_file_starts_nothing_and_is_never_overwritten() {
         }
         assert_eq!(content(&folder).as_deref(), Some(stored));
         file.forget().unwrap();
-        file.save(Mode::Connect).unwrap();
+        keep(&file, Mode::Connect);
     }
 }
 
@@ -116,7 +162,7 @@ fn a_crash_before_the_rename_leaves_no_choice_and_blocks_none() {
         fs::write(folder.join(DRAFT), draft).unwrap();
         assert_eq!(choice(&folder).read(), Ok(None));
     }
-    choice(&folder).save(Mode::Hub).unwrap();
+    keep(&choice(&folder), Mode::Hub);
     assert_eq!(content(&folder).as_deref(), Some(HUB));
     assert!(!folder.join(DRAFT).exists());
 }
@@ -156,10 +202,10 @@ fn a_link_is_never_followed_and_the_file_is_the_owners_alone() {
     symlink(&target, folder.join(FILE)).unwrap();
     let file = choice(&folder);
     assert_eq!(file.read(), Err(ChoiceRefusal::Damaged));
-    assert_eq!(file.save(Mode::Hub), Err(ChoiceRefusal::Damaged));
+    assert_eq!(select(&file, Mode::Hub, never), Err("HUB_MODE_DAMAGED"));
     file.forget().unwrap();
     symlink(&target, folder.join(DRAFT)).unwrap();
-    file.save(Mode::Connect).unwrap();
+    keep(&file, Mode::Connect);
     assert_eq!(fs::read_to_string(&target).unwrap(), HUB);
     let mode = fs::metadata(folder.join(FILE))
         .unwrap()

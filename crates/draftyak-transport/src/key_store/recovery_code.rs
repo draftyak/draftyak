@@ -108,7 +108,8 @@ impl NativeRecoveryCodeStore {
         self.read()?.ok_or(StoreError::Missing)
     }
 
-    /// The code for the starts of a hub without an owner: the kept one, or a fresh one.
+    /// The code for the starts of a hub that holds none yet: the kept one, or a fresh one in place of
+    /// a missing or damaged entry.
     pub fn offer(&self) -> Result<RecoveryCode, StoreError> {
         self.offer_with_random(secure_random)
     }
@@ -118,7 +119,7 @@ impl NativeRecoveryCodeStore {
         fill: impl FnOnce(&mut [u8; CODE_BYTES]) -> Result<(), StoreError>,
     ) -> Result<RecoveryCode, StoreError> {
         let _guard = OPERATIONS.lock().map_err(|_| StoreError::Unavailable)?;
-        match self.read()? {
+        match self.readable()? {
             Some(kept) if kept.stage == RecoveryStage::Offered => return Ok(kept.code),
             // Nobody has confirmed this one either, so the next hub gets it and nothing is lost.
             Some(kept) => {
@@ -129,8 +130,8 @@ impl NativeRecoveryCodeStore {
         }
         let mut material = Zeroizing::new([0_u8; CODE_BYTES]);
         fill(&mut material)?;
-        // Refuse a record that appeared during generation instead of overwriting it.
-        if self.read()?.is_some() {
+        // Refuse a code that appeared during generation instead of overwriting it.
+        if self.readable()?.is_some() {
             return Err(StoreError::AlreadyExists);
         }
         let code = RecoveryCode(material);
@@ -157,6 +158,14 @@ impl NativeRecoveryCodeStore {
             return Err(StoreError::WriteFailed);
         }
         Ok(())
+    }
+
+    /// Damage counts as nothing here, because no hub holds the code that was in the entry.
+    fn readable(&self) -> Result<Option<KeptRecoveryCode>, StoreError> {
+        match self.read() {
+            Err(StoreError::Corrupt) => Ok(None),
+            read => read,
+        }
     }
 
     fn read(&self) -> Result<Option<KeptRecoveryCode>, StoreError> {

@@ -13,6 +13,7 @@ struct State {
     fail_writes: bool,
     corrupt_writes: bool,
     ignore_removes: bool,
+    locked: bool,
 }
 #[derive(Clone)]
 pub struct TestStore {
@@ -99,6 +100,15 @@ impl TestStore {
             .ignore_removes = enabled;
         Ok(())
     }
+    /// A store that its owner doesn't unlock: it finds no missing record, gives out no present one
+    /// and takes none.
+    pub fn lock(&self, locked: bool) -> Result<(), StoreError> {
+        self.state
+            .lock()
+            .map_err(|_| StoreError::Unavailable)?
+            .locked = locked;
+        Ok(())
+    }
     /// A recovery code store on the record `name`, which must not be another store's.
     pub fn open_recovery_code(
         &self,
@@ -120,17 +130,15 @@ struct TestRecord {
 impl RecordStore for TestRecord {
     fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
         let state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
-        if state.fail_reads {
+        let record = state.records.get(&self.name);
+        if state.fail_reads || (state.locked && record.is_some()) {
             return Err(StoreError::Unavailable);
         }
-        Ok(state
-            .records
-            .get(&self.name)
-            .map(|bytes| Zeroizing::new(bytes.to_vec())))
+        Ok(record.map(|bytes| Zeroizing::new(bytes.to_vec())))
     }
     fn write(&self, bytes: &[u8]) -> Result<(), StoreError> {
         let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
-        if state.fail_writes {
+        if state.fail_writes || state.locked {
             return Err(StoreError::WriteFailed);
         }
         let bytes = if state.corrupt_writes {
@@ -145,7 +153,7 @@ impl RecordStore for TestRecord {
     }
     fn remove(&self) -> Result<(), StoreError> {
         let mut state = self.state.lock().map_err(|_| StoreError::Unavailable)?;
-        if state.fail_writes {
+        if state.fail_writes || (state.locked && state.records.contains_key(&self.name)) {
             return Err(StoreError::WriteFailed);
         }
         if !state.ignore_removes {

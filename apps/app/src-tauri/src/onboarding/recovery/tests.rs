@@ -48,19 +48,18 @@ fn every_start_before_the_owner_carries_the_same_code_and_none_does_afterwards()
 }
 
 #[test]
-fn a_store_that_fails_stops_a_first_start_and_damage_stops_no_later_one() {
+fn a_store_that_fails_stops_every_start_and_damage_stops_none() {
     let scene = Scene::new();
     let refused = |hub_there| scene.keeper().code_for_start(hub_there).map(|_| ());
     scene.codes.fail_reads(true).unwrap();
     assert_eq!(refused(false), Err("STORE_UNAVAILABLE"));
     assert_eq!(refused(true), Err("STORE_UNAVAILABLE"));
-    assert_eq!(scene.keeper().reachable(), Err("STORE_UNAVAILABLE"));
     scene.codes.fail_reads(false).unwrap();
-    assert_eq!(scene.keeper().reachable(), Ok(()));
     scene.keep(9, &[1; 20]);
-    assert_eq!(refused(false), Err("STORE_CORRUPT"));
     assert!(scene.keeper().code_for_start(true).unwrap().is_none());
-    assert_eq!(scene.keeper().reachable(), Ok(()));
+    // No hub holds the damaged code, so a new hub gets another one.
+    let fresh = scene.keeper().code_for_start(false).unwrap().unwrap();
+    assert_eq!(scene.kept(), Some([&[1], fresh.as_slice()].concat()));
 }
 
 #[test]
@@ -73,15 +72,21 @@ fn a_hub_without_its_recovery_file_starts_once_more_before_it_gets_an_owner() {
         assert_eq!(scene.keeper().binding(), Ok(Binding::StartAgain));
     }
     fs::remove_file(&file).unwrap();
-    scene.codes.remove_record(CODES).unwrap();
-    let keeper = scene.keeper();
-    assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
-    let kept = scene.kept().expect("a code waits for the next start");
-    let sent = keeper.code_for_start(true).unwrap().unwrap();
-    assert_eq!(kept, [&[1], sent.as_slice()].concat());
+    for damaged in [false, true] {
+        scene.codes.remove_record(CODES).unwrap();
+        if damaged {
+            scene.keep(9, &[1; 20]);
+        }
+        let keeper = scene.keeper();
+        assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
+        let kept = scene.kept().expect("a code waits for the next start");
+        let sent = keeper.code_for_start(true).unwrap().unwrap();
+        assert_eq!(kept, [&[1], sent.as_slice()].concat());
+    }
+    let kept = scene.kept();
     fs::create_dir(&file).unwrap();
-    assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
-    assert_eq!(scene.kept(), Some(kept));
+    assert_eq!(scene.keeper().binding(), Ok(Binding::StartAgain));
+    assert_eq!(scene.kept(), kept);
 
     let codes = scene.codes.clone();
     let lost = RecoveryKeeper::new(move || codes.open_recovery_code(CODES), || None);
@@ -116,25 +121,41 @@ fn a_hub_whose_code_is_gone_shows_at_its_next_start_whether_it_has_an_owner() {
 fn a_new_hub_starts_beside_the_files_of_the_old_one() {
     let scene = Scene::new();
     let hub = [
+        ".backup-delivery-1",
         ".backup-image-1",
         "DraftYak.db",
         "draftyak.db-wal",
+        "draftyak.db.unfinished",
+        "draftyak.db.unfinished-shm",
         "ext-gmail.db",
         "ext-gmail.db-shm",
     ];
-    let others = ["draftyak.db.txt", "ext-notes.txt", "hub-mode.json"];
+    let others = [
+        ".backup-delivery-",
+        ".backup-image-",
+        "draftyak.db.txt",
+        "draftyak.db.unfinished.txt",
+        "ext-.db",
+        "ext-notes.txt",
+        "hub-mode.json",
+    ];
     for name in hub.iter().chain(&others) {
         fs::write(scene.folder.join(name), name).unwrap();
     }
-    fs::create_dir(scene.folder.join("plugins")).unwrap();
-    fs::write(scene.folder.join("plugins/one"), "").unwrap();
+    for name in ["plugins", "plugin-data"] {
+        fs::create_dir(scene.folder.join(name)).unwrap();
+        fs::write(scene.folder.join(name).join("one"), "").unwrap();
+    }
     fs::create_dir(scene.folder.join("replaced-hub-1")).unwrap();
     let keeper = scene.keeper();
     keeper.begin_anew();
     let code = keeper.code_for_start(true).unwrap().unwrap();
     assert_ne!(*code, vector_code().0);
     let place = scene.folder.join("replaced-hub-2");
-    for name in hub.iter().chain(&["mk.recovery", "plugins/one"]) {
+    for name in hub
+        .iter()
+        .chain(&["mk.recovery", "plugins/one", "plugin-data/one"])
+    {
         assert!(!scene.folder.join(name).exists(), "{name}");
         assert!(place.join(name).exists(), "{name}");
     }
@@ -144,6 +165,25 @@ fn a_new_hub_starts_beside_the_files_of_the_old_one() {
     scene.hub_file(94);
     assert_eq!(keeper.code_for_start(true).unwrap(), Some(code));
     assert!(scene.folder.join("mk.recovery").exists());
+}
+
+#[test]
+fn what_a_first_start_left_that_was_cut_off_is_out_of_the_way_of_a_new_hub() {
+    let scene = Scene::new();
+    let left = scene.folder.join("draftyak.db.unfinished");
+    fs::write(&left, "unused").unwrap();
+    let keeper = scene.keeper();
+    // A hub that is there deals with it by itself.
+    let code = keeper.code_for_start(true).unwrap();
+    assert!(left.exists());
+    assert_eq!(keeper.code_for_start(false).unwrap(), code);
+    assert!(!left.exists());
+    let place = scene.folder.join("replaced-hub-1");
+    assert!(place.join("draftyak.db.unfinished").exists());
+    assert!(scene.folder.join("mk.recovery").exists());
+    // Without it there is nothing to move and no folder to make.
+    keeper.code_for_start(false).unwrap();
+    assert!(!scene.folder.join("replaced-hub-2").exists());
 }
 
 #[test]
@@ -159,6 +199,7 @@ fn a_hub_that_can_not_be_moved_does_not_start() {
         move || codes.open_recovery_code(CODES),
         move || Some(missing.clone()),
     );
+    assert!(keeper.code_for_start(false).unwrap().is_some());
     keeper.begin_anew();
     let refused = keeper.code_for_start(true).map(|_| ());
     assert_eq!(refused, Err("HUB_FOLDER_NOT_CLEARED"));

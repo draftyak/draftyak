@@ -23,6 +23,9 @@ use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Ton
 const HUB_FILE: &str = "mk.recovery";
 const HUB_FILE_BYTES: u64 = 94;
 const DATABASE: &str = "draftyak.db";
+/// The hub's name for the unused database of a first start that was cut off
+/// (`apps/hub/src/lifecycle/first-run.ts`).
+const UNFINISHED: &str = "draftyak.db.unfinished";
 const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
 const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
 const GONE: &str = "This computer no longer holds the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
@@ -82,8 +85,12 @@ impl RecoveryKeeper {
         let plan = std::mem::replace(&mut *self.plan(), Plan::Usual);
         let store = self.store()?;
         if plan == Plan::NewHub {
-            self.put_hub_aside()?;
+            self.put_aside(|name| is_hub_file(name) || is_unfinished(name))?;
             store.forget().map_err(StoreError::code)?;
+        } else if !hub_there {
+            // What an earlier start left may need a key that is gone. That only matters if this
+            // start is cut off too, so a failure stops nothing.
+            let _ = self.put_aside(is_unfinished);
         }
         let code = if hub_there && plan != Plan::NewHub {
             match store.load() {
@@ -103,14 +110,6 @@ impl RecoveryKeeper {
             Some(store.offer().map_err(StoreError::code)?)
         };
         Ok(code.map(|code| Zeroizing::new(*code.bytes())))
-    }
-
-    /// Whether the credential store answers at all.
-    pub(super) fn reachable(&self) -> Result<(), &'static str> {
-        match self.store()?.load() {
-            Err(StoreError::Unavailable) => Err(StoreError::Unavailable.code()),
-            _ => Ok(()),
-        }
     }
 
     /// The hub must not get an owner before it took a code that can still be shown. Otherwise
@@ -167,9 +166,9 @@ impl RecoveryKeeper {
         self.plan.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn put_hub_aside(&self) -> Result<(), &'static str> {
+    fn put_aside(&self, goes: impl Fn(&OsStr) -> bool) -> Result<(), &'static str> {
         let folder = (self.folder)().ok_or(PROFILE_LOST)?;
-        put_aside(&folder).map_err(|_| "HUB_FOLDER_NOT_CLEARED")
+        move_aside(&folder, goes).map_err(|_| "HUB_FOLDER_NOT_CLEARED")
     }
 
     fn hub_has_code(&self) -> Result<bool, &'static str> {
@@ -182,16 +181,19 @@ impl RecoveryKeeper {
     }
 }
 
-/// Moves what belongs to a hub into a new folder beside it and deletes nothing. The database goes
-/// last: a hub without its other files still says that it refuses the code, but one that lost only
-/// its database doesn't, so an interrupted move can be asked for again.
-fn put_aside(folder: &Path) -> io::Result<()> {
+/// Moves what `goes` names into a new folder beside it and deletes nothing. The database goes last:
+/// a hub without its other files still says that it refuses the code, but one that lost only its
+/// database doesn't, so an interrupted move can be asked for again.
+fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder)? {
         let name = entry?.file_name();
-        if is_hub_file(&name) {
+        if goes(&name) {
             names.push(name);
         }
+    }
+    if names.is_empty() {
+        return Ok(());
     }
     names.sort_by_key(|name| name.eq_ignore_ascii_case(DATABASE));
     let mut number = 1;
@@ -218,10 +220,28 @@ fn is_hub_file(name: &OsStr) -> bool {
         .iter()
         .find_map(|suffix| name.strip_suffix(suffix))
         .unwrap_or(&name);
-    matches!(name.as_str(), HUB_FILE | "plugins" | "snapshots")
-        || name.starts_with(".backup-image-")
-        || database == DATABASE
-        || (database.starts_with("ext-") && database.ends_with(".db"))
+    let extension = |database: &str| {
+        let inner = database.strip_prefix("ext-")?.strip_suffix(".db")?;
+        (!inner.is_empty()).then_some(())
+    };
+    let backup = |prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| !rest.is_empty())
+    };
+    matches!(
+        name.as_str(),
+        "snapshots" | "mk.recovery" | "plugins" | "plugin-data"
+    ) || database == "draftyak.db"
+        || extension(database).is_some()
+        || backup(".backup-image-")
+        || backup(".backup-delivery-")
+}
+
+/// With the side files of a database, because the hub opens it once more before it replaces it.
+fn is_unfinished(name: &OsStr) -> bool {
+    let name = name.to_string_lossy().to_lowercase();
+    name.strip_prefix(UNFINISHED)
+        .is_some_and(|rest| matches!(rest, "" | "-wal" | "-shm" | "-journal"))
 }
 
 const ASK: &str = "ask";

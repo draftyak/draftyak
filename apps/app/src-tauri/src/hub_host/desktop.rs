@@ -28,11 +28,11 @@ use crate::pairing::{self, intake::Place};
 use crate::profile::ProfileChoice;
 use crate::quit::site::Site;
 use crate::shell::{self, Mode};
-use crate::sidecar::{self, Policy, RECOVERY_CODE_REFUSED};
+use crate::sidecar::{self, Policy};
 use crate::transport_adapter::HubClient;
 use crate::tray;
 use crate::tray::hub::HubEvents;
-use crate::trust::HubTrust;
+use crate::trust::{HubStanding, HubTrust};
 
 const UNAVAILABLE: &str = "HUB_HOST_UNAVAILABLE";
 const ASK_AGAIN: Duration = Duration::from_secs(30);
@@ -127,15 +127,16 @@ impl onboarding::steps::Host for HubHost {
 
     fn stage(&self) -> HubStage {
         let state = self.state();
-        match (state.mode, &state.hub) {
-            (Some(Mode::Hub), HubPhase::Ready) => HubStage::Ready,
-            (Some(Mode::Hub), HubPhase::Failed(code)) if code == RECOVERY_CODE_REFUSED => {
-                HubStage::CodeRefused
+        match (state.mode, &state.hub, &state.standing) {
+            (Some(Mode::Hub), HubPhase::Ready, _) => HubStage::Ready,
+            (Some(Mode::Hub), HubPhase::Failed(code), _) => HubStage::failed(code),
+            (Some(Mode::Hub), ..) | (_, HubPhase::Starting, _) => HubStage::Starting,
+            (Some(Mode::Connect), _, HubStanding::Unavailable(error))
+                if self.device() == Device::Locked =>
+            {
+                HubStage::failed(error.code())
             }
-            (Some(Mode::Hub), HubPhase::Failed(_)) => HubStage::Failed,
-            (Some(Mode::Hub), _) => HubStage::Starting,
-            (Some(Mode::Connect), _) if self.device() == Device::Locked => HubStage::Failed,
-            (Some(Mode::Connect) | None, _) => HubStage::Elsewhere,
+            (Some(Mode::Connect) | None, ..) => HubStage::Elsewhere,
         }
     }
 

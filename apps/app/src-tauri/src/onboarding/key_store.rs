@@ -1,8 +1,8 @@
-//! Help for a computer whose credential store doesn't answer. There is no other place for the keys.
+//! Help for a computer whose credential store doesn't answer, is locked or has no place for a key
+//! yet. There is no other place for the keys.
 
 use std::sync::Arc;
 
-use super::{blocking, recovery::RecoveryKeeper};
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Work};
 
 const AGAIN: &str = "again";
@@ -27,16 +27,16 @@ impl System {
     fn help(self) -> &'static [&'static str] {
         match self {
             Self::Linux => &[
-                "DraftYak keeps the keys to your mail in your desktop's password store, the Secret Service, and none answers. There is no other place for them, so DraftYak hasn't set up anything.",
-                "GNOME, as on Ubuntu: install the package gnome-keyring, sign out and sign in again. If a window asks you to unlock the keyring, type your sign-in password.",
+                "DraftYak keeps the keys to your mail in your desktop's password store, the Secret Service. It doesn't answer, it is locked, or it has no keyring yet. There is no other place for the keys.",
+                "GNOME, as on Ubuntu: install the package gnome-keyring if it's missing. Then sign out and sign in again with your password. That unlocks the keyring, and makes one if there is none yet. If a window asks you to unlock it, type your sign-in password.",
                 "KDE: install KWallet if it's missing, turn it on in the system settings under KDE Wallet, and unlock it.",
             ],
             Self::Mac => &[
-                "DraftYak keeps the keys to your mail in your login keychain, and it doesn't answer. There is no other place for them, so DraftYak hasn't set up anything.",
+                "DraftYak keeps the keys to your mail in your login keychain. The keychain is locked, or macOS didn't let DraftYak use it. There is no other place for the keys.",
                 "Open Keychain Access and unlock the login keychain. If macOS asks whether DraftYak may use it, allow it.",
             ],
             Self::Windows => &[
-                "DraftYak keeps the keys to your mail in Windows Credential Manager, and it doesn't answer. There is no other place for them, so DraftYak hasn't set up anything.",
+                "DraftYak keeps the keys to your mail in Windows Credential Manager, which doesn't give out or take a key now. There is no other place for the keys.",
                 "Open Credential Manager in the Control Panel. If it doesn't open either, restart this computer.",
             ],
         }
@@ -45,21 +45,21 @@ impl System {
 
 pub(super) struct KeyStorePanel {
     system: System,
-    recovery: Arc<RecoveryKeeper>,
-    restart: Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
+    /// Starts again what failed. The window comes back if that fails too.
+    again: Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
     problem: Option<String>,
 }
 
 impl KeyStorePanel {
+    /// `tried` says that the owner just tried again.
     pub fn new(
-        recovery: Arc<RecoveryKeeper>,
-        restart: Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
+        again: Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
+        tried: bool,
     ) -> Self {
         Self {
             system: THIS,
-            recovery,
-            restart,
-            problem: None,
+            again,
+            problem: tried.then(|| "It still doesn't work.".into()),
         }
     }
 }
@@ -68,7 +68,7 @@ impl Panel for KeyStorePanel {
     fn form(&self) -> Form {
         let help = self.system.help().iter();
         Form {
-            title: "Your password store doesn't answer",
+            title: "DraftYak can't use your password store",
             blocks: help
                 .map(|text| Block::Text {
                     text: (*text).into(),
@@ -101,17 +101,11 @@ impl Panel for KeyStorePanel {
                 AGAIN => {}
                 _ => return Next::Again,
             }
-            let recovery = self.recovery.clone();
-            let answered = blocking(move || recovery.reachable()).await;
-            match answered.and_then(|()| (self.restart)()) {
+            match (self.again)() {
                 Ok(()) => Next::Close,
-                Err("STORE_UNAVAILABLE") => {
-                    self.problem = Some("It still doesn't answer.".into());
-                    Next::Again
-                }
                 Err(code) => {
                     self.problem = Some(format!(
-                        "It answers, but the hub couldn't be started ({code}). Quit DraftYak and open it again."
+                        "DraftYak couldn't try again ({code}). Quit it and open it again."
                     ));
                     Next::Again
                 }
