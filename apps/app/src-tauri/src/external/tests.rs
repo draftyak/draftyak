@@ -1,4 +1,7 @@
-use super::{AddressError, Destination, MAX_ADDRESS, MailLink, Purpose, UNSAFE_SIGNS};
+use super::{
+    AddressError, Destination, MAX_ADDRESS, MAX_PAGE_ADDRESS, MailLink, Purpose, UNSAFE_SIGNS,
+};
+use crate::admin::extensions::WebAddress;
 
 const MESSAGE: &str = "01JGDYTEST0000000000000001";
 const CONSENT: &str = "https://accounts.google.com/o/oauth2/v2/auth?client_id=DYTEST&state=DYTEST";
@@ -99,6 +102,27 @@ fn the_shown_address_is_normalized_and_stays_one_argument_everywhere() {
     }
     let longest = format!("https://a.example/{}", "a".repeat(MAX_ADDRESS - 18));
     assert_eq!(Destination::link(&longest).unwrap().address(), longest);
+}
+
+#[test]
+fn a_modules_page_may_be_longer_than_a_link_and_is_written_the_same_way() {
+    let page = |address: &str| Destination::page(&WebAddress::new(address).unwrap());
+    let filled = |length: usize, end: &str| {
+        let start = "https://a.example/?";
+        start.to_owned() + &"a".repeat(length - start.len() - end.len()) + end
+    };
+    let longest = filled(MAX_PAGE_ADDRESS, "");
+    let shown = page(&longest).unwrap();
+    assert_eq!((shown.address(), shown.purpose()), (&*longest, None));
+    assert_eq!(Destination::link(&longest), Err(AddressError::TooLong));
+    // Its last sign takes three characters once it is encoded.
+    let grows = filled(MAX_PAGE_ADDRESS, "|");
+    assert_eq!(page(&grows), Err(AddressError::TooLong));
+    let encoded = page("https://a.example/?b={c}|`d`^e").unwrap();
+    assert_eq!(
+        encoded.address(),
+        "https://a.example/?b=%7Bc%7D%7C%60d%60%5Ee"
+    );
 }
 
 #[test]

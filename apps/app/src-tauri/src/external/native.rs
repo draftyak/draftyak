@@ -15,6 +15,7 @@ fn open(address: &str) -> Result<(), OpenError> {
     browser::open(address).map_err(|error| match error {
         browser::OpenError::NoBrowser => OpenError::NoBrowser,
         browser::OpenError::Cancelled => OpenError::Cancelled,
+        browser::OpenError::TooLong => OpenError::TooLong,
         browser::OpenError::Failed => OpenError::Failed,
     })
 }

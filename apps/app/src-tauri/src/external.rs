@@ -13,7 +13,14 @@ use url::{Host, Url};
 
 use host::Site;
 
+#[cfg(any(feature = "desktop", test))]
+use crate::admin::extensions::WebAddress;
+
+/// The page offers no longer link of a mail either.
 pub const MAX_ADDRESS: usize = 4_096;
+/// A module's page can name more than a link does.
+#[cfg(any(feature = "desktop", test))]
+const MAX_PAGE_ADDRESS: usize = 8_192;
 /// Signs that the URL standard leaves in a query or a fragment although no address may hold them.
 /// Some end a quoted argument, so they are encoded before anything is shown.
 const UNSAFE_SIGNS: &str = "\"<>\\^`{|}";
@@ -82,14 +89,23 @@ impl Destination {
     /// An address that somebody else wrote, such as a link in a mail.
     pub fn link(address: &str) -> Result<Self, AddressError> {
         Ok(Self {
-            address: parse(address)?,
+            address: parse(address, MAX_ADDRESS)?,
+            purpose: None,
+        })
+    }
+
+    /// A page that an optional module opens once its operation is accepted.
+    #[cfg(any(feature = "desktop", test))]
+    pub fn page(address: &WebAddress) -> Result<Self, AddressError> {
+        Ok(Self {
+            address: parse(address.as_str(), MAX_PAGE_ADDRESS)?,
             purpose: None,
         })
     }
 
     /// One of the app's own destinations, on one of its exact hosts and always encrypted.
     pub fn own(purpose: Purpose, address: &str) -> Result<Self, AddressError> {
-        let address = parse(address)?;
+        let address = parse(address, MAX_ADDRESS)?;
         let listed = address
             .host_str()
             .is_some_and(|host| purpose.hosts().contains(&host));
@@ -115,8 +131,8 @@ impl Destination {
     }
 }
 
-fn parse(address: &str) -> Result<Url, AddressError> {
-    if address.len() > MAX_ADDRESS {
+fn parse(address: &str, limit: usize) -> Result<Url, AddressError> {
+    if address.len() > limit {
         return Err(AddressError::TooLong);
     }
     let absolute = address.split_once("://").is_some_and(|(scheme, _)| {
@@ -136,7 +152,7 @@ fn parse(address: &str) -> Result<Url, AddressError> {
         return Err(AddressError::Invalid);
     }
     let text = encoded(url.as_str());
-    if text.len() > MAX_ADDRESS {
+    if text.len() > limit {
         return Err(AddressError::TooLong);
     }
     // What is shown reads the same for the next parser, the browser's.
