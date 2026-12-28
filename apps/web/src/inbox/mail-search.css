@@ -1,0 +1,40 @@
+.mail-search {
+	display: grid;
+	gap: 0.5rem;
+	min-inline-size: 0;
+	margin-block-end: 1rem;
+}
+
+.mail-search p {
+	margin: 0;
+}
+
+.mail-search input,
+.mail-search button {
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	font: inherit;
+}
+
+.mail-search button {
+	justify-self: start;
+}
+
+.mail-search__hits {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-block-size: 65vh;
+	overflow-y: auto;
+}
+
+.mail-search__hit {
+	padding-block-end: 8px;
+}
+
+.mail-search__hit mark {
+	background: #ffe08a;
+	color: #102a43;
+}
