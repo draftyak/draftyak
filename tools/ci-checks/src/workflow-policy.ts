@@ -377,6 +377,8 @@ const hubCrashRequired: YamlMap = {
 	},
 	run: `node --input-type=module -e 'if (process.env.WINDOWS_RESULT !== "success" || process.env.MACOS_RESULT !== "success") process.exit(1)'`,
 };
+// The Windows test partitions wait for the windows job alone, so that none waits for another.
+const windowsTestsIf = `needs.windows.result == 'success' && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`;
 const ciControls: Readonly<Record<string, YamlMap>> = {
 	changes: {},
 	cheap: { needs: "changes" },
@@ -416,11 +418,11 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 	},
 	"windows-tests": {
 		needs: ["changes", "windows"],
-		if: `needs.windows.result == 'success' && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+		if: windowsTestsIf,
 	},
 	"windows-hub-tests": {
-		needs: ["changes", "windows", "windows-tests"],
-		if: `always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+		needs: ["changes", "windows"],
+		if: windowsTestsIf,
 	},
 	// The reserved suites' opted-in proofs, each in a log of its own and on its hosted runner;
 	// reserved-windows wherever windows runs.
