@@ -333,6 +333,10 @@ export class HubKeyRotation {
 			wrapped?.fill(0);
 		}
 	}
+	/**
+	 * Must be the last write of the caller's transaction. It locks the outgoing identity at once, so
+	 * after a rollback the hub still has that key, but this session can't use it any more.
+	 */
 	commit(tx: SqlTransaction, prepared: PreparedSuccessor, input: RotationInput): RotationRecord {
 		assertStoreTransaction(this.#store, tx);
 		const successor = this.#prepared.get(prepared);
