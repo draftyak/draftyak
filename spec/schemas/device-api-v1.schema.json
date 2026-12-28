@@ -395,6 +395,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.BackupCancelled"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.MessageLinkRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.MessageLink"
     }
   ],
   "title": "DraftYak device API v1",
@@ -5921,6 +5927,59 @@
       },
       "required": [
         "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.MessageLinkRequest": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "link": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512,
+          "description": "The number that the hub gave this address among the message's links."
+        }
+      },
+      "required": [
+        "messageId",
+        "link"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.MessageLink": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "link": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 512,
+          "description": "The number that the hub gave this address among the message's links."
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 4096,
+          "pattern": "^(https?):\\/\\/([a-z0-9._-]+|\\[[0-9a-f:]+\\])(?::([1-9][0-9]{0,4}))?\\/(?:[!#-;=?-Z_a-z~]|\\[|\\])*$(?![\\s\\S])",
+          "description": "An http or https address as the URL standard writes it. JSON Schema can't state every rule for its host and port."
+        }
+      },
+      "required": [
+        "messageId",
+        "link",
+        "address"
       ],
       "additionalProperties": false
     }

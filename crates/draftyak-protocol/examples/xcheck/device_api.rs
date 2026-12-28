@@ -58,6 +58,7 @@ fn run(request: &Map<String, Value>) -> Result<Value, String> {
             .as_array()
             .is_some_and(|rotations| api::hub_key::check_hub_key_chain(rotations, get("context"))),
         "plugin-disabled" => api::plugins::check_plugin_disabled(get("answer"), get("request")),
+        "message-link" => api::messages::check_message_link(get("answer"), get("request")),
         "error" if request.contains_key("receivedHex") => {
             let bytes = super::hex_field(request, "receivedHex")?;
             get("status")

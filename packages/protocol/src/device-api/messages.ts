@@ -1,0 +1,77 @@
+import * as z from "zod";
+import { Ulid } from "../scalars.ts";
+import { isExactAddress } from "./addresses.ts";
+
+/** The most links of one message that the hub gives a number. */
+export const MESSAGE_LINKS_MAX = 512;
+/** The most characters of a link's address. */
+export const LINK_ADDRESS_MAX = 4_096;
+
+// The URL standard's form of an http or https address. After the host only visible ASCII stands,
+// without the signs that no address may hold; the hub writes those as escapes.
+const LINK_ADDRESS =
+	/^(https?):\/\/([a-z0-9._-]+|\[[0-9a-f:]+\])(?::([1-9][0-9]{0,4}))?\/(?:[!#-;=?-Z_a-z~]|\[|\])*$/;
+// An IPv6 address, or a name that a URL parser reads as an IPv4 one: its last label is a number.
+const IP_HOST = /^\[|(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\.?$/;
+const isLabel = (label: string): boolean => label.length >= 1 && label.length <= 63;
+function isLinkAddress(text: string): boolean {
+	const [, scheme, host = "", port] = LINK_ADDRESS.exec(text) ?? [];
+	const name = host.endsWith(".") ? host.slice(0, -1) : host;
+	return (
+		scheme !== undefined &&
+		port !== (scheme === "https" ? "443" : "80") &&
+		Number(port ?? 1) <= 65_535 &&
+		(IP_HOST.test(host)
+			? isExactAddress(`${host}:1`)
+			: name.length <= 253 && name.split(".").every(isLabel))
+	);
+}
+const LinkNumber = z.int().min(1).max(MESSAGE_LINKS_MAX).meta({
+	description: "The number that the hub gave this address among the message's links.",
+});
+
+export interface MessageLinkRequest {
+	readonly messageId: string;
+	readonly link: number;
+}
+export const MessageLinkRequest: z.ZodType<MessageLinkRequest> = z
+	.strictObject({ messageId: Ulid, link: LinkNumber })
+	.meta({ id: "draftyak.device-api.MessageLinkRequest" });
+export interface MessageLink {
+	readonly messageId: string;
+	readonly link: number;
+	/** Where the link leads. It can hold a secret, so it belongs in no log and on no page. */
+	readonly address: string;
+}
+export const MessageLink: z.ZodType<MessageLink> = z
+	.strictObject({
+		messageId: Ulid,
+		link: LinkNumber,
+		address: z
+			.string()
+			.max(LINK_ADDRESS_MAX)
+			.regex(LINK_ADDRESS)
+			.refine(isLinkAddress, { message: "an http or https address as the URL standard writes it" })
+			.meta({
+				description:
+					"An http or https address as the URL standard writes it. JSON Schema can't state " +
+					"every rule for its host and port.",
+			}),
+	})
+	.meta({ id: "draftyak.device-api.MessageLink" });
+
+/** Whether `answer` gives the address of exactly the link that `request` asked for. */
+export function checkMessageLink(answer: unknown, request: unknown): boolean {
+	try {
+		const found = MessageLink.safeParse(answer),
+			asked = MessageLinkRequest.safeParse(request);
+		return (
+			found.success &&
+			asked.success &&
+			found.data.messageId === asked.data.messageId &&
+			found.data.link === asked.data.link
+		);
+	} catch {
+		return false;
+	}
+}
