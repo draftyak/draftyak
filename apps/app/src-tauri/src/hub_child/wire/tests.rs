@@ -65,10 +65,53 @@ fn the_recovery_code_is_a_third_member() {
     assert_eq!(written, framed(expected.as_bytes()));
 }
 
+fn from_backup(pin: &str, file: &str) -> Option<StartFrame> {
+    let backup = BackupStart {
+        recovery_code: &[0xef; 20],
+        pin,
+        file,
+    };
+    StartFrame::from_backup(&[0xab; 32], &[0xcd; 16], &backup)
+}
+
+#[test]
+fn a_start_from_a_backup_has_five_members() {
+    let mut written = Vec::new();
+    from_backup("052931", "/home/a/B\u{fc}ro/b.dyb")
+        .expect("within the hub's limits")
+        .write_to(&mut written)
+        .expect("write to memory");
+    let expected = format!(
+        r#"{{"masterKey":"{}","bootstrapSecret":"{}","recoveryCode":"{}","pin":"{}","backupFile":"{}"}}"#,
+        "ab".repeat(32),
+        "cd".repeat(16),
+        "ef".repeat(20),
+        "052931",
+        "2f686f6d652f612f42c3bc726f2f622e647962",
+    );
+    assert_eq!(written, framed(expected.as_bytes()));
+}
+
+#[test]
+fn a_pin_or_a_path_outside_the_hubs_limits_makes_no_frame() {
+    let longest = ("7".repeat(64), "p".repeat(4096));
+    assert!(from_backup(&longest.0, &longest.1).is_some());
+    for pin in ["", "12345", "12345a", "12\"456", " 123456", "\u{663}23456"] {
+        assert!(from_backup(pin, "/b.dyb").is_none(), "{pin:?}");
+    }
+    assert!(from_backup(&"7".repeat(65), "/b.dyb").is_none());
+    for file in [String::new(), "p".repeat(4097)] {
+        assert!(from_backup("123456", &file).is_none(), "{}", file.len());
+    }
+}
+
 #[test]
 fn the_start_frame_never_grows_while_it_is_written() {
+    let mut frames = vec![from_backup("123456", "/a/b.dyb").expect("within the limits")];
     for code in [None, Some(&[7; 20])] {
-        let frame = StartFrame::new(&[1; 32], &[2; 16], code);
+        frames.push(StartFrame::new(&[1; 32], &[2; 16], code));
+    }
+    for frame in frames {
         assert_eq!(frame.0.capacity(), frame.0.len());
     }
 }
