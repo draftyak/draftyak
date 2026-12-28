@@ -54,23 +54,29 @@ it(
 	LIMIT_MS + 30_000,
 );
 
-it("names what repeats a failure, shown with an oracle that expects a replay to count", async () => {
-	const seed = 1537,
-		wrong = (history: History) => play(history, noCounts(), true),
-		failure = (run: typeof wrong, parameters: fc.Parameters<[History]>, replayPath?: string) =>
-			check(run, parameters, replayPath).then(
-				() => "",
-				(error: Error) => error.message,
-			),
-		history = (message: string) => /Counterexample: .*/.exec(message)?.[0],
-		[found] = await Promise.all([
-			failure(wrong, { seed, numRuns: 50 }),
-			// The test above runs four searches at a time, so another one must not change the replay path.
-			failure(() => Promise.reject(new Error("DYTEST")), { seed, numRuns: 1 }),
-		]);
-	expect(found).toMatch(/\+ 'CHALLENGE_INVALID'\s+- 'done'/);
-	const [, path, replayPath] = /path: "([\d:]+)".*replayPath="([^"]+)"/s.exec(found) ?? [],
-		again = await failure(wrong, { seed, path, endOnFailure: true }, replayPath);
-	expect(again).toMatch(/^Property failed after 1 tests\n[\s\S]*\+ 'CHALLENGE_INVALID'\s+- 'done'/);
-	expect(history(again)).toBe(history(found));
-}, 120_000);
+it(
+	"names what repeats a failure, shown with an oracle that expects a replay to count",
+	async () => {
+		const seed = 1537,
+			wrong = (history: History) => play(history, noCounts(), true),
+			failure = (run: typeof wrong, parameters: fc.Parameters<[History]>, replayPath?: string) =>
+				check(run, parameters, replayPath).then(
+					() => "",
+					(error: Error) => error.message,
+				),
+			history = (message: string) => /Counterexample: .*/.exec(message)?.[0],
+			[found] = await Promise.all([
+				failure(wrong, { seed, numRuns: 50 }),
+				// The test above runs four searches at a time, so another one must not change the replay path.
+				failure(() => Promise.reject(new Error("DYTEST")), { seed, numRuns: 1 }),
+			]);
+		expect(found).toMatch(/\+ 'CHALLENGE_INVALID'\s+- 'done'/);
+		const [, path, replayPath] = /path: "([\d:]+)".*replayPath="([^"]+)"/s.exec(found) ?? [],
+			again = await failure(wrong, { seed, path, endOnFailure: true }, replayPath);
+		expect(again).toMatch(
+			/^Property failed after 1 tests\n[\s\S]*\+ 'CHALLENGE_INVALID'\s+- 'done'/,
+		);
+		expect(history(again)).toBe(history(found));
+	},
+	LIMIT_MS + 30_000,
+);
