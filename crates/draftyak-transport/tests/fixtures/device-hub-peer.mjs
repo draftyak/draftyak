@@ -4,7 +4,8 @@ import { createHash, X509Certificate } from "node:crypto";
 import { createServer } from "node:tls";
 
 const MAX_HEAD = 8192;
-const MAX_BODY = 32768;
+const MAX_BODY = 1_048_576;
+const MAX_STREAM = 32768;
 const sockets = new Set();
 let server;
 let config;
@@ -37,7 +38,7 @@ function head(bytes, end) {
 	if ([...headers.keys()].some((name) => forbidden.test(name))) return null;
 	if (headers.get("host") !== `127.0.0.1:${server.address().port}`) return null;
 	const length = headers.get("content-length");
-	if (method === "GET" ? length !== undefined : !/^[1-9][0-9]{0,5}$/.test(length ?? "")) return null;
+	if (method === "GET" ? length !== undefined : !/^(?:0|[1-9][0-9]{0,6})$/.test(length ?? "0")) return null;
 	return { method, path, headers, length: Number(length ?? 0) };
 }
 function answer(socket, { status = 200, body = "", text, headers = [], keep = false }) {
@@ -95,7 +96,7 @@ function stream(socket, request, plan, rest) {
 	};
 	socket.removeAllListeners("data");
 	socket.on("data", (chunk) => {
-		if (bytes.length + chunk.length > MAX_BODY) return socket.destroy();
+		if (bytes.length + chunk.length > MAX_STREAM) return socket.destroy();
 		bytes = Buffer.concat([bytes, chunk]);
 		read();
 	});
@@ -167,7 +168,7 @@ function line(value) {
 }
 process.stdin.on("data", (chunk) => {
 	pending = Buffer.concat([pending, chunk]);
-	if (pending.length > 4_194_304) process.exit(1);
+	if (pending.length > 8_388_608) process.exit(1);
 	let end = pending.indexOf(10);
 	while (end >= 0) {
 		const next = pending.subarray(0, end);

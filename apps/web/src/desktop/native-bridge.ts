@@ -1,4 +1,4 @@
-import { PageCursor } from "@draftyak/protocol/inbox-api";
+import { DRAFT_REQUEST_BYTES, PageCursor } from "@draftyak/protocol/inbox-api";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { DesktopBridge, DesktopCall, DesktopReply, DesktopReview } from "./desktop-bridge.ts";
@@ -16,6 +16,12 @@ export class NativeCallError extends Error {
 }
 
 const BODY_BYTES = 4096;
+/** The operations whose body may be longer. */
+const LONG_BODY_BYTES: ReadonlyMap<string, number> = new Map([
+	["saveDraftRevision", DRAFT_REQUEST_BYTES],
+]);
+/** The number of a draft's revision, as a query names it. */
+const REVISION = /^(?:0|[1-9]\d{0,14})$/;
 /** The hub's own refusals. The native app hands them over by their code alone. */
 const REFUSALS: ReadonlyMap<string, number> = new Map([
 	["INVALID_REQUEST", 400],
@@ -32,6 +38,13 @@ function codeOf(reason: unknown): string {
 		: "NATIVE_CALL_FAILED";
 }
 
+/** Where a further page starts. The native app knows which of the three forms an operation takes. */
+function isPosition(before: string): boolean {
+	return (
+		PageCursor.safeParse(before).success || Ulid.safeParse(before).success || REVISION.test(before)
+	);
+}
+
 /**
  * The isolation frame drops a call that breaks these rules without an answer, so such a call is
  * refused here first.
@@ -40,8 +53,8 @@ function requestArguments({ operation, id, before, body }: DesktopCall): Record<
 	if (
 		/^[A-Za-z-]{1,64}$/.test(operation) &&
 		(id === null || Ulid.safeParse(id).success) &&
-		(before === null || PageCursor.safeParse(before).success) &&
-		(body === null || body.byteLength <= BODY_BYTES)
+		(before === null || isPosition(before)) &&
+		(body === null || body.byteLength <= (LONG_BODY_BYTES.get(operation) ?? BODY_BYTES))
 	) {
 		try {
 			const text = body && new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);

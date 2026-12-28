@@ -42,6 +42,10 @@ use crate::{
 /// Written by the hub's own test of its route list.
 const ROUTES: &str =
     include_str!("../../../../../crates/draftyak-transport/tests/fixtures/device-routes.json");
+/// What the hub serves next, in the same form.
+const AWAITED: &str = include_str!(
+    "../../../../../crates/draftyak-transport/tests/fixtures/device-routes-awaited.json"
+);
 const VECTORS: [&str; 2] = [
     include_str!("../../../../../spec/vectors/device-api/cases.json"),
     include_str!("../../../../../spec/vectors/hub-runtime/routes.json"),
@@ -70,8 +74,18 @@ type Answer = Result<String, String>;
 fn refused(code: &str) -> Answer {
     Err(code.to_owned())
 }
+/// Every route that the hub serves or gets next, and those that it only knows by name.
 fn routes() -> Vec<Value> {
-    serde_json::from_str(ROUTES).unwrap()
+    let read = |text| -> Vec<Value> { serde_json::from_str(text).unwrap() };
+    let awaited = read(AWAITED);
+    let mut routes = read(ROUTES);
+    routes.retain(|row| {
+        let later = awaited.iter().any(|next| next["id"] == row["id"]);
+        assert!(!later || row["state"] == "reserved", "{}", row["id"]);
+        !later
+    });
+    routes.extend(awaited);
+    routes
 }
 /// An answer that the contract admits, about `DEVICE` where the route has to name an item.
 fn answer(operation: &str) -> Value {
@@ -91,17 +105,15 @@ fn answer(operation: &str) -> Value {
     answers.find(|case| case["route"] == operation).unwrap()["value"].clone()
 }
 fn arguments(operation: &str) -> (Option<&'static str>, Option<&'static str>) {
-    let id = matches!(
-        operation,
-        "getAccount" | "getMessageBody" | "pageConversations" | "pageMessages"
-    )
-    .then_some(DEVICE);
-    let body = match operation {
-        "putOwnerSettings" => Some(r#"{"synthetic":true}"#),
-        "sync-pause" => Some(r#"{"paused":true}"#),
-        _ => None,
+    if operation == "sync-pause" {
+        return (None, Some(r#"{"paused":true}"#));
+    }
+    let Some(route) = PRODUCT_ROUTES.iter().find(|route| route.id == operation) else {
+        return (None, None);
     };
-    (id, body)
+    let about_one = route.parameters.iter().any(|parameter| parameter.required);
+    let body = (route.request_bytes > 0).then_some(r#"{"synthetic":true}"#);
+    (about_one.then_some(DEVICE), body)
 }
 
 fn app() -> (App<MockRuntime>, Receiver<String>) {
@@ -245,8 +257,8 @@ fn every_operation_works_from_the_page_and_every_other_one_refuses() {
         .map(|row| row["id"].as_str().unwrap())
         .chain(["", "Status", "status ", "/device/v1/status", "GET status"])
         .chain([
-            "pageDevices",
-            "listPlugins",
+            "getMessageLink",
+            "startGmailFlow",
             "plugin.install",
             "shell_state",
         ])

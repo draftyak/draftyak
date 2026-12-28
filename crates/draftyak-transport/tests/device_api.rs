@@ -28,10 +28,14 @@ const DEVICE_VECTORS: &str = include_str!("../../../spec/vectors/device-api/case
 const RUNTIME_VECTORS: &str = include_str!("../../../spec/vectors/hub-runtime/routes.json");
 /// Written by the hub's own test of its route list.
 const HUB_ROUTES: &str = include_str!("fixtures/device-routes.json");
+/// Routes in the same form that the hub gets next. The hub's own list has none of them, so a row
+/// goes from here as soon as the hub serves it.
+const AWAITED_ROUTES: &str = include_str!("fixtures/device-routes-awaited.json");
 const ITEM: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
 /// The values in the targets of [`HUB_ROUTES`].
 const RECORD: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const OLDER: &str = "1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+const REVISION: &str = "7";
 
 struct Client {
     identity: Identity,
@@ -887,6 +891,26 @@ async fn a_quiet_hub_is_probed_and_only_a_silent_one_ends_the_stream() {
 fn hub_routes() -> Vec<Value> {
     serde_json::from_str(HUB_ROUTES).unwrap()
 }
+/// The product routes that the hub serves or gets next, by name.
+fn product_rows() -> Vec<Value> {
+    let hub = hub_routes();
+    let awaited: Vec<Value> = serde_json::from_str(AWAITED_ROUTES).unwrap();
+    for row in &awaited {
+        for known in hub.iter().filter(|known| known["id"] == row["id"]) {
+            assert_eq!(known["state"], "reserved", "{} is served now", row["id"]);
+            for name in ["contract", "method", "path", "capability", "confirmation"] {
+                assert_eq!(known[name], row[name], "{}", row["id"]);
+            }
+        }
+    }
+    let mut rows: Vec<_> = hub
+        .into_iter()
+        .chain(awaited)
+        .filter(|row| row["contract"] == "product-api" && row["state"] == "served")
+        .collect();
+    rows.sort_by_key(|row| row["id"].as_str().unwrap().to_owned());
+    rows
+}
 /// An answer that names `RECORD` where the route has to.
 fn product_answer(route: &ProductRoute) -> Value {
     let names = route.item.unwrap_or_default().split('/').skip(1);
@@ -935,9 +959,8 @@ fn the_catalogues_are_the_hubs_own_routes() {
             .collect();
         assert_eq!(ours, theirs, "{contract}");
     }
-    let mut served: Vec<_> = of("product-api")
-        .into_iter()
-        .filter(|row| row["state"] == "served")
+    let theirs: Vec<_> = product_rows()
+        .iter()
         .map(|row| {
             assert_eq!(row["confirmation"], "confirmed");
             json!({ "id": row["id"], "method": row["method"], "path": row["path"],
@@ -945,7 +968,6 @@ fn the_catalogues_are_the_hubs_own_routes() {
                 "responseBytes": row["responseBytes"], "item": row["item"] })
         })
         .collect();
-    served.sort_by_key(|row| row["id"].as_str().unwrap().to_owned());
     let ours: Vec<_> = PRODUCT_ROUTES
         .iter()
         .map(|route| {
@@ -957,6 +979,7 @@ fn the_catalogues_are_the_hubs_own_routes() {
                     "form": match parameter.form {
                         ParameterForm::Id => "id",
                         ParameterForm::Cursor => "cursor",
+                        ParameterForm::Revision => "revision",
                     },
                 })
             });
@@ -966,30 +989,34 @@ fn the_catalogues_are_the_hubs_own_routes() {
                 "item": route.item })
         })
         .collect();
-    assert_eq!(ours, served);
+    assert_eq!(ours, theirs);
 }
 
 #[tokio::test]
 async fn every_product_route_carries_its_own_requests_and_answers() {
-    let hub = hub_routes();
+    let rows = product_rows();
     let mut exchanges = Vec::new();
     for route in PRODUCT_ROUTES {
-        let row = hub.iter().find(|row| row["id"] == route.id).unwrap();
+        let row = rows.iter().find(|row| row["id"] == route.id).unwrap();
         let mut targets: Vec<_> = row["targets"].as_array().unwrap().iter().collect();
-        let takes = |form| route.parameters.iter().find(|each| each.form == form);
+        let further = match route.parameters.get(1).map(|parameter| parameter.form) {
+            Some(ParameterForm::Id) => RECORD,
+            Some(ParameterForm::Revision) => REVISION,
+            Some(ParameterForm::Cursor) | None => OLDER,
+        };
         for (id, before) in [
             (None, None),
             (Some(RECORD), None),
-            (Some(RECORD), Some(OLDER)),
+            (Some(RECORD), Some(further)),
         ] {
             let request = DeviceRequest::product(route.id, id, before, product_body(route));
-            let wanted = |value: Option<&str>, form| match takes(form) {
+            let wanted = |value: Option<&str>, at: usize| match route.parameters.get(at) {
                 Some(parameter) => value.is_some() || !parameter.required,
                 None => value.is_none(),
             };
             assert_eq!(
                 request.is_ok(),
-                wanted(id, ParameterForm::Id) && wanted(before, ParameterForm::Cursor),
+                wanted(id, 0) && wanted(before, 1),
                 "{} {id:?} {before:?}",
                 route.id
             );
@@ -1037,7 +1064,7 @@ fn product_requests_outside_the_contract_are_refused_before_any_connection() {
         "status",
         "admin",
         "events",
-        "getSchedulingNotice",
+        "startGmailFlow",
         "getowner settings",
         "GetOwnerSettings",
         "/api/v1/settings",
@@ -1061,10 +1088,17 @@ fn product_requests_outside_the_contract_are_refused_before_any_connection() {
         "%30%31",
         OLDER,
     ] {
-        for operation in ["getAccount", "pageAccounts", "pageConversations"] {
+        for operation in [
+            "cancelOutboxItem",
+            "getAccount",
+            "pageAccounts",
+            "pageConversations",
+        ] {
             let request = DeviceRequest::product(operation, Some(id), None, None);
             assert_eq!(request.unwrap_err(), ExchangeError::InvalidRequest, "{id}");
         }
+        let request = DeviceRequest::product("pageOutboxItems", Some(RECORD), Some(id), None);
+        assert_eq!(request.unwrap_err(), ExchangeError::InvalidRequest, "{id}");
     }
     let cursors = [
         "",
@@ -1092,6 +1126,28 @@ fn product_requests_outside_the_contract_are_refused_before_any_connection() {
     ] {
         assert!(DeviceRequest::product("pageMessages", Some(RECORD), Some(before), None).is_ok());
     }
+    let revisions =
+        |after: &str| DeviceRequest::product("pageDraftRevisions", Some(RECORD), Some(after), None);
+    for after in ["0", "1", "999999999999999"] {
+        assert!(revisions(after).is_ok(), "{after}");
+    }
+    for after in [
+        "",
+        "-1",
+        "+1",
+        "01",
+        "00",
+        "1.5",
+        "1e3",
+        "0x10",
+        "1&limit=1000",
+        "1000000000000000",
+        "\u{661}",
+        RECORD,
+        OLDER,
+    ] {
+        assert!(revisions(after).is_err(), "{after}");
+    }
     let settings =
         |body: Option<&[u8]>| DeviceRequest::product("putOwnerSettings", None, None, body);
     let padded = |length: usize| {
@@ -1112,18 +1168,68 @@ fn product_requests_outside_the_contract_are_refused_before_any_connection() {
     ] {
         assert!(settings(body.as_deref()).is_err());
     }
+    for (operation, limit) in [
+        ("discardDraft", 4096),
+        ("requestDraftSend", 1024),
+        ("saveDraftRevision", 1_048_576),
+        ("startReplyDraft", 4096),
+    ] {
+        let change =
+            |body: Option<&[u8]>| DeviceRequest::product(operation, Some(RECORD), None, body);
+        assert!(change(Some(&padded(limit))).is_ok(), "{operation}");
+        assert!(change(Some(&padded(limit + 1))).is_err(), "{operation}");
+        assert!(change(None).is_err(), "{operation}");
+    }
     for (operation, id) in [
+        ("acknowledgeSchedulingNotice", None),
+        ("cancelOutboxItem", Some(RECORD)),
         ("getOwnerSettings", None),
         ("getAccount", Some(RECORD)),
         ("pageConversations", Some(RECORD)),
     ] {
         assert!(DeviceRequest::product(operation, id, None, None).is_ok());
-        assert!(DeviceRequest::product(operation, id, None, Some(b"{}")).is_err());
+        for body in [b"".as_slice(), b"{}"] {
+            assert!(DeviceRequest::product(operation, id, None, Some(body)).is_err());
+        }
     }
     assert_eq!(
         format!("{:?}", conversations()),
         "DeviceRequest { route: \"pageConversations\", .. }"
     );
+}
+
+#[tokio::test]
+async fn the_largest_draft_is_saved_and_answered_whole() {
+    let padded = |text: String, length: usize| {
+        let mut bytes = text.into_bytes();
+        bytes.resize(length, b' ');
+        String::from_utf8(bytes).unwrap()
+    };
+    let named = |id: &str| json!({ "current": { "draft": { "id": id } } }).to_string();
+    let draft = padded(json!({ "synthetic": "draft" }).to_string(), 1_048_576);
+    let answer = padded(named(RECORD), 2_162_688);
+    let request = DeviceRequest::product(
+        "saveDraftRevision",
+        Some(RECORD),
+        None,
+        Some(draft.as_bytes()),
+    )
+    .unwrap();
+    let (hub, client) = started(json!([
+        { "text": answer },
+        { "text": padded(named(RECORD), 2_162_689) },
+        { "text": named(ITEM) },
+    ]));
+    let received = request.send(client.connect(&hub).await).await.unwrap();
+    assert!(received.body() == answer.as_bytes());
+    for problem in ["one byte too long", "another draft"] {
+        let error = request.send(client.connect(&hub).await).await.unwrap_err();
+        assert_eq!(error, ExchangeError::InvalidAnswer, "{problem}");
+    }
+    for _ in 0..3 {
+        assert!(hub.event("request")["body"] == draft.as_str());
+    }
+    assert_eq!(hub.stop().unexpected, 0);
 }
 
 #[tokio::test]

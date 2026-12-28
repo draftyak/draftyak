@@ -6,6 +6,8 @@
 	};
 	const CHANNEL = /^__CHANNEL__:\d{1,10}$/;
 	const ID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+	/** Where a further page starts: a cursor, a record or the number of a draft's revision. */
+	const POSITION = /^(?:(?:\d{1,16}\.)?[0-7][0-9A-HJKMNP-TV-Z]{25}|\d{1,15})$/;
 	const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 	const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 	const has = (body, ...names) => {
@@ -22,7 +24,7 @@
 	const matches = (value, form) => typeof value === "string" && form.test(value);
 	const isNullOr = (value, form) => value === null || matches(value, form);
 	const isSerial = (value) => Number.isSafeInteger(value) && value >= 0;
-	const isText = (value) => typeof value === "string" && value.length <= 4096;
+	const isText = (value, limit = 4096) => typeof value === "string" && value.length <= limit;
 	const isBoolean = (value) => typeof value === "boolean";
 
 	// What each document may ask of the app. Native code checks the window and all of it again.
@@ -41,8 +43,9 @@
 		hub_events_stop: (body) => has(body),
 		hub_request: (body) =>
 			has(body, "before", "body", "id", "operation") &&
-			isNullOr(body.before, /^\d{1,16}\.[0-7][0-9A-HJKMNP-TV-Z]{25}$/) &&
-			(body.body === null || isText(body.body)) &&
+			isNullOr(body.before, POSITION) &&
+			(body.body === null ||
+				isText(body.body, body.operation === "saveDraftRevision" ? 1_048_576 : 4096)) &&
 			isNullOr(body.id, ID) &&
 			matches(body.operation, /^[A-Za-z-]{1,64}$/),
 		open_link: (body) =>
@@ -52,8 +55,7 @@
 			body.link >= 1 &&
 			body.link <= 0xffffffff &&
 			matches(body.message, ID),
-		review_open: (body) =>
-			has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
+		review_open: (body) => has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
 		shell_forget: (body) => has(body),
 		shell_open_pairing: (body) => has(body),
 		shell_open_setup: (body) => has(body),
