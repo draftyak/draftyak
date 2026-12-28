@@ -745,18 +745,26 @@ current selection decides:
 - Anything else is `STALE`, and nothing changes: another version or generation, a
   plugin that was off already when the person saw it, and one that the hub has
   quarantined, whatever generation the request names. A quarantined plugin never
-  becomes one that is merely off.
+  becomes one that is merely off: a quarantine that the hub has decided but couldn't
+  store yet is stored before it answers, and as long as that fails it answers
+  `UNAVAILABLE`.
 
 When a plugin goes off, its processes end at once. Its accounts neither fetch nor
 send, and an AI provider writes no drafts. Every message of these accounts that
 waits for its approval, its time or a retry ends and needs a new approval:
 `NEEDS_REAPPROVAL` with `plugin_quarantined`, the only reason there is for a
-plugin. One that is being sent isn't touched. Stored mail, sign-ins and settings
-stay. If the hub can't end one of the messages at once, its answer still holds:
-nothing is sent for a plugin that is off, and the hub tries again before the
-plugin can be switched on. The other devices hear of the change through the
+plugin. One that is being sent isn't touched. A damaged message, and one whose
+account can't send any more, are treated as in a hub key change. Stored mail,
+sign-ins and settings stay. The other devices hear of the change through the
 `plugins.changed` event with the `registryId`, as of any other change of a
 selection.
+
+While the plugin is off, the guarded claim ([Approval v1](approval-v1.md)) takes no
+message of its accounts, so no send starts. That holds even if the hub can't end one
+of the messages at once: its answer stands, and it tries again before the plugin can
+be switched on. A message that is approved while the plugin is off waits too. It can
+be sent once the plugin is on, needs a new approval if its time ends first, and may
+end like the others before that.
 
 Before the app sends the request it shows the plugin's name, which accounts stop
 fetching and sending, that waiting messages need a new approval, that stored mail
