@@ -70,7 +70,7 @@ const {
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
 );
-const { BACKUP_FILE_TTL_MS, createBackupDeliveries } = await import(
+const { BACKUP_FILE_MAX_MS, BACKUP_FILE_TTL_MS, createBackupDeliveries } = await import(
 	"../../src/identity/pending-admin/backup.ts"
 );
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
@@ -143,7 +143,15 @@ function manualClock() {
 			wake();
 		}
 	};
-	return { clock, tick, waits };
+	/** Lets time pass on a computer that stays awake. */
+	const run = async (ms: number): Promise<void> => {
+		for (let rest = ms; rest > 0; rest -= 15_000) {
+			pass(Math.min(rest, 15_000));
+			tick();
+			await turn();
+		}
+	};
+	return { clock, run, tick, waits };
 }
 async function confirmed(preset: ConfirmationPreset): Promise<TestDevice> {
 	const candidate = await f.candidate();
@@ -227,6 +235,14 @@ async function fileHandles(): Promise<FileHandle> {
 }
 const state = (service: PendingAdminService, id: string, device = f.device) =>
 	service.backupFile(device.peer, id).state;
+const remaining = (service: PendingAdminService, id: string): number => {
+	const file = service.backupFile(f.device.peer, id);
+	return file.state === "ready" ? file.remainingMs : expect.unreachable("DYTEST not ready");
+};
+const pass = (ms: number): void => {
+	f.time.wall += ms;
+	f.time.mono += ms;
+};
 
 describe("an approved backup", () => {
 	it("is made after the approval, though the connection that signed has ended", async () => {
@@ -379,38 +395,87 @@ describe("an approved backup", () => {
 		expect(await ready(service, waiting.id, desktop)).toMatchObject({ byteLength: BYTES });
 	});
 
-	it("is kept for one hour and not longer", async () => {
-		const { clock, tick } = manualClock();
+	it("is kept for an hour after it was ready, and as long after each part", async () => {
+		const { clock, run } = manualClock();
 		const service = hub(clock);
-		const asked = await approve(service);
-		await ready(service, asked);
-		await partOf(service, asked)(0);
-		f.time.mono += BACKUP_FILE_TTL_MS - 1;
-		tick();
-		await turn();
-		expect(service.backupFile(f.device.peer, asked)).toMatchObject({ remainingMs: 1 });
-		f.time.mono += 1;
-		expect(await refusalOf(partOf(service, asked)(BACKUP_PART_BYTES))).toEqual(NOT_FOUND);
+		const id = await approve(service);
+		const part = partOf(service, id);
+		expect(await ready(service, id)).toMatchObject({ remainingMs: BACKUP_FILE_TTL_MS });
+		// The last one again: its answer was lost.
+		for (const offset of [0, BACKUP_PART_BYTES, BACKUP_PART_BYTES]) {
+			await run(BACKUP_FILE_TTL_MS - 1);
+			expect(await refusalOf(part(BYTES))).toEqual(STALE);
+			expect(remaining(service, id)).toBe(1);
+			await part(offset);
+			expect(remaining(service, id)).toBe(BACKUP_FILE_TTL_MS);
+		}
+		await run(BACKUP_FILE_TTL_MS - 1);
+		pass(1);
+		expect(await refusalOf(part(2 * BACKUP_PART_BYTES))).toEqual(NOT_FOUND);
 		await gone();
-		expect(happened(asked)).toEqual(["opened", "applied", "made", "expired"]);
+		expect(happened(id)).toEqual(["opened", "applied", "made", "expired"]);
 
 		const left = await approve(service);
 		await ready(service, left);
-		// The computer slept: only the time of day moved on.
-		f.time.wall += BACKUP_FILE_TTL_MS;
-		tick();
+		// It goes without another request.
+		await run(BACKUP_FILE_TTL_MS);
 		await gone();
 		expect(happened(left)).toEqual(["opened", "applied", "made", "expired"]);
+	});
+
+	it("waits for its device while the computer sleeps", async () => {
+		const { clock, run, tick } = manualClock();
+		const service = hub(clock);
+		const id = await approve(service);
+		await ready(service, id);
+		await partOf(service, id)(0);
+		// On Linux only the time of day runs through the sleep, on macOS and Windows both clocks do.
+		for (const [mono, counted] of [
+			[0, 0],
+			[8 * BACKUP_FILE_TTL_MS, 15_000],
+		] as const) {
+			f.time.wall += 8 * BACKUP_FILE_TTL_MS;
+			f.time.mono += mono;
+			tick();
+			await turn();
+			expect(remaining(service, id)).toBe(BACKUP_FILE_TTL_MS - counted);
+		}
+		expect(await partOf(service, id)(BACKUP_PART_BYTES)).toMatchObject({ id });
+		await run(BACKUP_FILE_TTL_MS);
+		await gone();
+	});
+
+	it("is gone a day after its approval, whatever it gave and however the clock is set", async () => {
+		const { clock, run, tick } = manualClock();
+		const service = hub(clock);
+		const release = hold();
+		const id = await approve(service);
+		await turn();
+		const [minutes, hours] = [BACKUP_FILE_TTL_MS / 3, 10 * BACKUP_FILE_TTL_MS];
+		pass(minutes);
+		release();
+		expect(await ready(service, id)).toMatchObject({ remainingMs: BACKUP_FILE_TTL_MS });
+		f.time.wall += BACKUP_FILE_MAX_MS - 2 * minutes;
+		for (const offset of [0, BACKUP_PART_BYTES]) {
+			tick();
+			await turn();
+			expect(remaining(service, id)).toBe(minutes);
+			await partOf(service, id)(offset);
+			expect(remaining(service, id)).toBe(minutes);
+			f.time.wall -= hours;
+		}
+		await run(minutes - 1);
+		expect(remaining(service, id)).toBe(1);
+		await run(1);
+		await gone();
+		expect(refusal(() => state(service, id))).toEqual(NOT_FOUND);
+		expect(happened(id)).toEqual(["opened", "applied", "made", "expired"]);
 	});
 
 	it("may take thirty minutes to make, and not longer", async () => {
 		const approvals = createNativeApprovalsHandle(f.session, f.key, f.clock, {});
 		const service = createPendingAdminService(approvals);
 		services.push(service);
-		const pass = (ms: number): void => {
-			f.time.wall += ms;
-			f.time.mono += ms;
-		};
 		const started = async (): Promise<{ id: string; release: () => void }> => {
 			const release = hold();
 			const id = await approve(service);
@@ -425,16 +490,27 @@ describe("an approved backup", () => {
 		slow.release();
 		expect(await ready(service, slow.id)).toMatchObject({
 			byteLength: BYTES,
-			remainingMs: BACKUP_FILE_TTL_MS - BACKUP_WORK_TTL_MS,
+			remainingMs: BACKUP_FILE_TTL_MS,
 		});
 
+		const failed = (id: string) =>
+			vi.waitFor(() => expect(happened(id)).toEqual(["opened", "applied", "failed"]), {
+				timeout: 10_000,
+			});
 		const late = await started();
 		pass(BACKUP_WORK_TTL_MS + 1);
+		expect(state(service, late.id)).toBe("preparing");
 		late.release();
-		await vi.waitFor(() => expect(happened(late.id)).toEqual(["opened", "applied", "failed"]), {
-			timeout: 10_000,
-		});
+		await failed(late.id);
 		expect(refusal(() => state(service, late.id))).toEqual(NOT_FOUND);
+
+		// One that hangs gives way after an hour, and its end is still recorded once.
+		const stuck = await started();
+		pass(BACKUP_FILE_TTL_MS);
+		expect(refusal(() => state(service, stuck.id))).toEqual(NOT_FOUND);
+		await turn();
+		stuck.release();
+		await failed(stuck.id);
 	});
 
 	it("can fail on a full disk, which leaves nothing behind and blocks nothing", async () => {
