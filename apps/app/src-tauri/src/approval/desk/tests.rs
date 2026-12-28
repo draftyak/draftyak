@@ -23,10 +23,13 @@ fn clock() -> Clock {
     Clock::new(NOW, Some("America/Chicago"))
 }
 
+/// The action, the typed values and the boxes of one press.
+type Taken = (String, Vec<(String, String)>, Vec<(String, bool)>);
+
 /// What a panel saw, and what it is told to do next.
 #[derive(Default)]
 struct Script {
-    presses: Vec<(String, Vec<(String, String)>, Vec<(String, bool)>)>,
+    presses: Vec<Taken>,
     next: Option<Next>,
     /// Holds a press back until it is told to go on.
     held: Option<oneshot::Receiver<()>>,

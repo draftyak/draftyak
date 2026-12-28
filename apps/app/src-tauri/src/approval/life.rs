@@ -56,6 +56,21 @@ impl Life {
     }
 }
 
+/// Work is dropped only where it waits. After a long step without a wait, this is a place where it
+/// goes no further if its life ended meanwhile.
+pub async fn checkpoint() {
+    let mut passed = false;
+    poll_fn(|context| {
+        if passed {
+            return Poll::Ready(());
+        }
+        passed = true;
+        context.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -64,7 +79,7 @@ mod tests {
         time::Duration,
     };
 
-    use super::Life;
+    use super::{Life, checkpoint};
 
     struct Dropped<'a>(&'a AtomicBool);
     impl Drop for Dropped<'_> {
@@ -96,6 +111,19 @@ mod tests {
         assert_eq!(ended, None);
         assert!(dropped.load(Ordering::Relaxed));
         assert_eq!(life.run(async { 7 }).await, None);
+    }
+
+    #[tokio::test]
+    async fn work_that_never_waited_ends_at_its_next_checkpoint() {
+        let (life, further) = (Life::default(), AtomicBool::new(false));
+        let work = async {
+            checkpoint().await;
+            life.end();
+            checkpoint().await;
+            further.store(true, Ordering::Relaxed);
+        };
+        assert_eq!(life.run(work).await, None);
+        assert!(!further.load(Ordering::Relaxed));
     }
 
     #[tokio::test]

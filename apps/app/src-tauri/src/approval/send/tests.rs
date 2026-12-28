@@ -5,14 +5,15 @@ use std::{
 };
 
 use draftyak_protocol::{jcs::canonicalize, snapshot::send_window};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::{
     hub::{Answer, Changes},
     *,
 };
-use crate::approval::snapshot::tests::{
-    Answers, EXPIRES_AT, HUB, OUTBOX, OWNER, RUN, chat, email, scheduling,
+use crate::approval::{
+    desk::{After, Desk, PANEL_BUSY, PANEL_CHANGED, PANEL_CLOSED},
+    snapshot::tests::{Answers, EXPIRES_AT, HUB, OUTBOX, OWNER, RUN, chat, email, scheduling},
 };
 
 const DEVICE: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
@@ -40,6 +41,10 @@ struct Script {
     parties: Result<Parties, Failure>,
     /// Routes that fail, with what they answer.
     failing: HashMap<&'static str, Failure>,
+    /// Routes whose next answer waits until it is let go.
+    held: HashMap<&'static str, oneshot::Receiver<()>>,
+    /// Happens while the key is in use.
+    signing: Option<Box<dyn FnOnce() + Send>>,
     /// The state of the item once an approval has reached the hub.
     approved: &'static str,
     /// Changes the statement, or the challenge around it.
@@ -73,6 +78,8 @@ impl FakeHub {
                 epoch: 1,
             }),
             failing: HashMap::new(),
+            held: HashMap::new(),
+            signing: None,
             approved: "APPROVED",
             statement: |_| {},
             challenge: |_| {},
@@ -135,15 +142,19 @@ impl SendHub for FakeHub {
         body: Option<Zeroizing<Vec<u8>>>,
     ) -> Answer<'a, Vec<u8>> {
         Box::pin(async move {
-            let mut script = self.script();
             let body = body.map(|body| String::from_utf8(body.to_vec()).unwrap());
             let sent = body.or(id.map(str::to_owned)).unwrap_or_default();
-            script.asked.push((route, sent.clone()));
+            let held = {
+                let mut script = self.script();
+                script.asked.push((route, sent.clone()));
+                script.held.remove(route)
+            };
+            if let Some(held) = held {
+                let _ = held.await;
+            }
+            let mut script = self.script();
             if route == "send-approval"
-                && !script
-                    .failing
-                    .get(route)
-                    .is_some_and(|f| !f.may_have_applied)
+                && script.failing.get(route).is_none_or(|f| f.may_have_applied)
             {
                 script.review["state"] = json!(script.approved);
             }
@@ -169,6 +180,11 @@ impl SendHub for FakeHub {
             return Err(*failure);
         }
         script.signed.push(value.clone());
+        let signing = script.signing.take();
+        drop(script);
+        if let Some(signing) = signing {
+            signing();
+        }
         Ok(Signed {
             statement: canonicalize(&value).unwrap().into_bytes(),
             signature: SIGNATURE,
@@ -627,6 +643,90 @@ async fn after_a_lost_answer_the_hub_is_asked_and_nothing_is_sent_twice() {
     );
 }
 
+fn desk(panel: SendPanel) -> (Desk, u64, Clock) {
+    let desk = Desk::default();
+    let serial = desk.open(Box::new(panel));
+    (desk, serial, Clock::new(NOW, None))
+}
+
+async fn within(what: &str, holds: impl Fn() -> bool) {
+    for _ in 0..1000 {
+        if holds() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{what}");
+}
+
+#[tokio::test]
+async fn two_presses_on_one_form_make_one_approval() {
+    let hub = FakeHub::new(plain());
+    let (desk, serial, clock) = desk(panel(&hub).await);
+    let (release, held) = oneshot::channel();
+    hub.script().held.insert("challenge", held);
+    let take = || desk.press(serial, press(APPROVE, DIGITS, &[]), &clock);
+    let first = tokio::spawn(take().unwrap().run());
+    within("the first press asks", || hub.asked("challenge") == 1).await;
+    assert_eq!(take().err(), Some(PANEL_BUSY));
+    release.send(()).unwrap();
+    assert_eq!(first.await.unwrap(), Ok(After::Stay));
+    assert_eq!(take().err(), Some(PANEL_CHANGED));
+    assert_eq!(desk.shown().unwrap().1.title, "Approved");
+    assert_eq!((hub.asked("challenge"), hub.asked("send-approval")), (1, 1));
+    assert_eq!(hub.script().signed.len(), 1);
+}
+
+#[tokio::test]
+async fn a_window_that_closed_or_shows_another_matter_signs_and_sends_nothing_more() {
+    type End = fn(&Desk, u64, SendPanel);
+    let ends: [End; 4] = [
+        |desk, serial, _| desk.close(serial).unwrap(),
+        |desk, _, _| desk.leave(1),
+        |desk, _, _| {
+            desk.clear();
+        },
+        |desk, _, other| {
+            desk.open(Box::new(other));
+        },
+    ];
+    for end in ends {
+        // Whether it ends before or after the signature, no request follows.
+        for (route, signed) in [("challenge", 0), ("send-approval", 1)] {
+            let hub = FakeHub::new(plain());
+            let other = panel(&FakeHub::new(json!({}))).await;
+            let (desk, serial, clock) = desk(panel(&hub).await);
+            assert_eq!(desk.enter(), 1);
+            hub.script().asked.clear();
+            let (release, held) = oneshot::channel();
+            hub.script().held.insert(route, held);
+            let press = desk.press(serial, press(APPROVE, DIGITS, &[]), &clock);
+            let running = tokio::spawn(press.unwrap().run());
+            within("the press asks", || hub.asked(route) == 1).await;
+            let asked = hub.script().asked.len();
+            end(&desk, serial, other);
+            let _ = release.send(());
+            assert_eq!(running.await.unwrap(), Err(PANEL_CLOSED), "{route}");
+            assert_eq!(hub.script().asked.len(), asked, "{route}");
+            assert_eq!(hub.script().signed.len(), signed, "{route}");
+            let title = desk.shown().map(|(_, form)| form.title);
+            assert!(matches!(title, None | Some("This message can't be shown")));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_window_that_closed_while_the_key_was_in_use_sends_nothing() {
+    let hub = FakeHub::new(plain());
+    let (desk, serial, clock) = desk(panel(&hub).await);
+    let window = desk.clone();
+    hub.script().signing = Some(Box::new(move || window.close(serial).unwrap()));
+    let press = desk.press(serial, press(APPROVE, DIGITS, &[]), &clock);
+    assert_eq!(press.unwrap().run().await, Err(PANEL_CLOSED));
+    assert_eq!(hub.script().signed.len(), 1);
+    assert_eq!(hub.asked("send-approval"), 0);
+}
+
 #[tokio::test]
 async fn an_approval_needs_every_box_a_whole_pin_and_a_request_that_still_runs() {
     let hub = FakeHub::new(Answers::new(&email(), &flags()).review);
@@ -797,7 +897,7 @@ async fn an_older_or_failed_reading_never_replaces_what_is_on_show() {
 #[tokio::test]
 async fn an_item_that_cannot_be_read_is_refused_and_can_be_looked_at_again() {
     type Spoil = fn(&mut Script);
-    let cases: [(Spoil, Refusal); 7] = [
+    let cases: [(Spoil, Refusal); 11] = [
         (
             |s| s.parties = Err(refused("HUB_UNREACHABLE")),
             Refusal::Unavailable,
@@ -813,6 +913,22 @@ async fn an_item_that_cannot_be_read_is_refused_and_can_be_looked_at_again() {
         (
             |s| s.fail("status", refused("FORBIDDEN")),
             Refusal::NotPermitted,
+        ),
+        (
+            |s| s.parties = Err(refused("HUB_NOT_PAIRED")),
+            Refusal::NotPermitted,
+        ),
+        (
+            |s| s.parties = Err(refused("HUB_ANSWER_INVALID")),
+            Refusal::StatusInvalid,
+        ),
+        (
+            |s| s.fail("status", refused("HUB_ANSWER_INVALID")),
+            Refusal::StatusInvalid,
+        ),
+        (
+            |s| s.fail("send-review", refused("HUB_ANSWER_INVALID")),
+            Refusal::Invalid,
         ),
         (
             |s| s.fail("send-review", refused("NOT_FOUND")),

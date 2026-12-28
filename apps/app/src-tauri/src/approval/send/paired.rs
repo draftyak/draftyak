@@ -83,6 +83,7 @@ impl SendHub for HubClient {
             client: self.clone(),
             outbox: outbox.to_owned(),
             events: None,
+            heard: false,
             again: false,
             retry: RETRY,
         })
@@ -93,6 +94,7 @@ struct Following {
     client: HubClient,
     outbox: String,
     events: Option<HubEvents>,
+    heard: bool,
     again: bool,
     retry: Duration,
 }
@@ -110,7 +112,10 @@ impl Changes for Following {
                     continue;
                 };
                 match events.next().await {
-                    Ok(Some(DeviceEvent::Ready { .. })) => return,
+                    Ok(Some(DeviceEvent::Ready { .. })) => {
+                        self.heard = true;
+                        return;
+                    }
                     Ok(Some(DeviceEvent::Event { kind, ids, .. })) => {
                         if kind == "outbox.changed" && ids.contains(&self.outbox) {
                             return;
@@ -119,7 +124,9 @@ impl Changes for Following {
                     // It may be the hub that went, or this device's rights: reading tells.
                     Ok(Some(DeviceEvent::Reset { .. }) | None) | Err(_) => {
                         self.events = None;
-                        return;
+                        if std::mem::take(&mut self.heard) {
+                            return;
+                        }
                     }
                 }
             }

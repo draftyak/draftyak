@@ -284,12 +284,7 @@ impl Desk {
 
     /// Takes a press on the form with this number, once. A press that is refused never reaches the
     /// panel.
-    pub fn press(
-        &self,
-        serial: u64,
-        press: Press,
-        clock: &Clock,
-    ) -> Result<Pressed, &'static str> {
+    pub fn press(&self, serial: u64, press: Press, clock: &Clock) -> Result<Pressed, &'static str> {
         // A refresh has the panel only for a moment.
         let away = |state: &mut State| {
             state
@@ -401,7 +396,11 @@ impl Desk {
             Some(Next::Close) => return held.end(),
         };
         let mut state = self.lock();
-        let Some(open) = state.open.as_mut().filter(|open| open.matter == held.matter) else {
+        let Some(open) = state
+            .open
+            .as_mut()
+            .filter(|open| open.matter == held.matter)
+        else {
             drop(state);
             return held.end();
         };
