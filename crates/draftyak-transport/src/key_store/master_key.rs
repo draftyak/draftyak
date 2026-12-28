@@ -99,6 +99,33 @@ impl NativeHubMasterKeyStore {
         self.create_with_random(secure_random)
     }
 
+    /// Keeps the key that a backup gives back, for the hub that is made from it. Whatever key is
+    /// here goes, so the caller has made sure that no hub of this profile needs it. It holds the
+    /// profile as for [`Self::create_for_owned_first_initialization`].
+    pub fn keep_for_restored_hub(&self, key: &[u8; KEY_BYTES]) -> Result<(), StoreError> {
+        let _guard = OPERATIONS.lock().map_err(|_| StoreError::Unavailable)?;
+        self.record.write(key)?;
+        if self
+            .record
+            .read()?
+            .is_none_or(|stored| stored.as_slice() != key)
+        {
+            return Err(StoreError::WriteFailed);
+        }
+        Ok(())
+    }
+
+    /// Removes the key of a restore that made no hub. Never for a profile that has one: nothing
+    /// could open that any more.
+    pub fn forget_without_hub(&self) -> Result<(), StoreError> {
+        let _guard = OPERATIONS.lock().map_err(|_| StoreError::Unavailable)?;
+        self.record.remove()?;
+        if self.record.read()?.is_some() {
+            return Err(StoreError::WriteFailed);
+        }
+        Ok(())
+    }
+
     fn create_with_random(
         &self,
         fill: impl FnOnce(&mut [u8; KEY_BYTES]) -> Result<(), StoreError>,

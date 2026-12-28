@@ -30,6 +30,8 @@ struct Memory {
     read_calls: usize,
     writes: Vec<(Namespace, Vec<u8>)>,
     removes: usize,
+    /// A store that says it removed a record and didn't.
+    keep_removed: bool,
 }
 
 impl Default for Memory {
@@ -41,6 +43,7 @@ impl Default for Memory {
             read_calls: 0,
             writes: Vec::new(),
             removes: 0,
+            keep_removed: false,
         }
     }
 }
@@ -90,6 +93,10 @@ impl Backend {
         self.0.lock().expect("synthetic backend state").write_mode = mode;
     }
 
+    fn keep_removed(&self, enabled: bool) {
+        self.0.lock().expect("synthetic backend state").keep_removed = enabled;
+    }
+
     fn assert_no_mutation(&self) {
         let state = self.0.lock().expect("synthetic backend state");
         assert!(state.writes.is_empty());
@@ -136,7 +143,9 @@ impl RecordStore for Record {
     fn remove(&self) -> Result<(), StoreError> {
         let mut state = self.state();
         state.removes += 1;
-        state.records.remove(&self.namespace);
+        if !state.keep_removed {
+            state.records.remove(&self.namespace);
+        }
         Ok(())
     }
 }
@@ -466,6 +475,74 @@ fn readback_errors_leave_the_actual_written_record_untouched() {
         assert_eq!(state.writes.len(), 1);
         assert_eq!(state.removes, 0);
     }
+}
+
+#[test]
+fn a_restored_hubs_key_takes_the_place_of_any_other_and_is_read_back() {
+    for before in [None, Some(vec![0x11; 32]), Some(vec![0x11; 7])] {
+        let backend = Backend::default();
+        let (store, namespace) = default_store(&backend);
+        if let Some(before) = &before {
+            backend.seed(&namespace.0, &namespace.1, before);
+        }
+        store
+            .keep_for_restored_hub(&[0x52; 32])
+            .expect("a store that takes a key");
+        let kept = store.load().expect("the key that was kept");
+        assert_eq!(*kept.into_native_owned_material(), [0x52; 32]);
+        assert_eq!(
+            backend.0.lock().expect("synthetic backend state").removes,
+            0
+        );
+    }
+}
+
+#[test]
+fn a_restored_hubs_key_counts_only_once_it_reads_back() {
+    for mode in [
+        WriteMode::Refuse,
+        WriteMode::Ignore,
+        WriteMode::StoreThenFail,
+        WriteMode::ReplaceWith(vec![0x53; 32]),
+    ] {
+        let backend = Backend::default();
+        let (store, _) = default_store(&backend);
+        backend.write_mode(mode);
+        error(
+            store.keep_for_restored_hub(&[0x52; 32]),
+            StoreError::WriteFailed,
+        );
+    }
+    let backend = Backend::default();
+    let (store, _) = default_store(&backend);
+    backend.reads([ReadStep::Failure(StoreError::Unavailable)]);
+    error(
+        store.keep_for_restored_hub(&[0x52; 32]),
+        StoreError::Unavailable,
+    );
+}
+
+#[test]
+fn a_key_without_a_hub_is_gone_once_it_is_forgotten() {
+    let backend = Backend::default();
+    let (store, namespace) = default_store(&backend);
+    store.forget_without_hub().expect("nothing to remove");
+    backend.seed(&namespace.0, &namespace.1, &[0x52; 32]);
+    store.forget_without_hub().expect("a store that lets go");
+    assert_eq!(backend.stored(&namespace.0, &namespace.1), None);
+    error(store.load(), StoreError::Missing);
+}
+
+#[test]
+fn a_key_that_stays_is_not_called_forgotten() {
+    let backend = Backend::default();
+    let (store, namespace) = default_store(&backend);
+    backend.seed(&namespace.0, &namespace.1, &[0x52; 32]);
+    backend.keep_removed(true);
+    error(store.forget_without_hub(), StoreError::WriteFailed);
+    backend.keep_removed(false);
+    backend.reads([ReadStep::Failure(StoreError::Unavailable)]);
+    error(store.forget_without_hub(), StoreError::Unavailable);
 }
 
 #[test]
