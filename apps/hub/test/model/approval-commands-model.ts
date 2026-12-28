@@ -100,15 +100,25 @@ export const CASES = [
 	"PIN lock",
 	"policy",
 	"asked for an expired item",
+	"asked for an ended item",
 	"schedule too far ahead",
+	"proposed by a refused device",
 	"proposed before the last change",
 	"proposed without the right to send",
 	"proposed after it was sent",
 	"draft locked",
 	"draft locked by a send",
 	"draft locked by an uncertain send",
+	"proposed after the right came back",
+	"proposed after its send failed",
+	"proposed after its send wasn't found",
 	"superseded",
+	"superseded with an approval",
 	"old challenge deleted",
+	"old used challenge kept",
+	"old refused challenge kept",
+	"approved after a wait",
+	"approval under a strict policy",
 	"approval lapsed",
 	"missed",
 	"schedule missed",
@@ -122,6 +132,7 @@ export const CASES = [
 	"claimed too late",
 	"claimed without its approver",
 	"claimed in a later epoch",
+	"ended before it began",
 	"sent",
 	"failed",
 	"uncertain",
@@ -201,8 +212,9 @@ interface Draft {
 	updatedAt: number;
 	strict: boolean;
 	sent: boolean;
-	/** Whether its account may send, and whether a token for that is stored. */
+	/** Whether its account may send, got that right back once, and has a stored token. */
 	allowed: boolean;
+	regained: boolean;
 	token: boolean;
 }
 interface Item extends Plan {
@@ -278,14 +290,17 @@ class Oracle implements Calls {
 			strict: false,
 			sent: false,
 			allowed: true,
+			regained: false,
 			token: true,
 		};
 		const known = at(this.#drafts, draft),
 			mine = this.items.filter((item) => item.draft === draft),
-			live = mine.find(({ state }) => LIVE.includes(state));
-		if (this.#refusal(device)) return "PROPOSAL_STALE";
-		if (this.wall < known.updatedAt) {
-			if (!live && !known.sent && known.allowed) this.#seen["proposed before the last change"]++;
+			live = mine.find(({ state }) => LIVE.includes(state)),
+			refused = this.#refusal(device) !== undefined,
+			early = this.wall < known.updatedAt;
+		if (refused || early) {
+			if (refused !== early && !live && !known.sent && known.allowed)
+				this.#seen[refused ? "proposed by a refused device" : "proposed before the last change"]++;
 			return "PROPOSAL_STALE";
 		}
 		if (live) {
@@ -304,9 +319,13 @@ class Oracle implements Calls {
 		}
 		for (const old of mine)
 			if (PENDING.includes(old.state)) {
+				const approved = this.#live(old).length > 0;
 				this.#end(old, "SUPERSEDED", null, "policy");
-				this.#seen.superseded++;
+				this.#seen[approved ? "superseded with an approval" : "superseded"]++;
 			}
+		const last = mine.at(-1);
+		if (last?.state === "FAILED") this.#seen["proposed after its send failed"]++;
+		if (last?.reason === "not_found") this.#seen["proposed after its send wasn't found"]++;
 		this.items.push({
 			draft,
 			epoch: this.#epoch,
@@ -326,6 +345,7 @@ class Oracle implements Calls {
 			ticket: false,
 		});
 		known.updatedAt = this.wall;
+		if (known.regained) this.#seen["proposed after the right came back"]++;
 		return "done";
 	}
 	issue(item: number, device: number): string {
@@ -337,14 +357,20 @@ class Oracle implements Calls {
 			if (fault?.kind === "schedule too far ahead") this.#seen[fault.kind]++;
 			if (fault?.kind === "item expired" && this.#undoable(target))
 				this.#seen["asked for an expired item"]++;
+			if (fault?.kind === "item ended") this.#seen["asked for an ended item"]++;
 		}
 		if (fault) return fault.code;
 		for (const old of this.challenges) {
-			if (old.consumedAt !== null || old.burnedAt !== null) continue;
-			if (old.held && old.item === item && old.device === device) {
+			const past = old.wall + CHALLENGE_MS < this.wall - DAY;
+			if (old.consumedAt !== null || old.burnedAt !== null) {
+				if (past)
+					this.#seen[
+						old.consumedAt === null ? "old refused challenge kept" : "old used challenge kept"
+					]++;
+			} else if (old.held && old.item === item && old.device === device) {
 				old.held = false;
 				if (!old.removed) old.burnedAt = this.wall;
-			} else if (!old.removed && old.wall + CHALLENGE_MS < this.wall - DAY) {
+			} else if (!old.removed && past) {
 				old.removed = true;
 				this.#seen["old challenge deleted"]++;
 			}
@@ -374,7 +400,7 @@ class Oracle implements Calls {
 					// A device that isn't confirmed again has only challenges from the older epoch.
 					(first.kind === "epoch" && kind === "challenge of an older epoch"),
 			) &&
-			(first.kind !== "item expired" || this.#undoable(at(this.items, asked.item)))
+			this.#alone(first.kind, at(this.items, asked.item))
 		)
 			this.#seen[first.kind]++;
 		if (first?.kind === "wrong PIN") this.#failures++;
@@ -406,8 +432,10 @@ class Oracle implements Calls {
 			voidedAt: null,
 			reason: null,
 		});
+		if (at(this.#drafts, item.draft).strict) this.#seen["approval under a strict policy"]++;
 		// There is one user, so an item that needs two approvals keeps waiting for the other one.
 		if (item.approvals > 1) return;
+		if (schedule === null && this.wall > asked.wall) this.#seen["approved after a wait"]++;
 		item.state = schedule === null ? "APPROVED" : "SCHEDULED";
 		item.notBefore = schedule ?? this.wall + UNDO_MS;
 		item.deliverBy = deliverBy;
@@ -473,6 +501,12 @@ class Oracle implements Calls {
 		);
 		return faults;
 	}
+	/** Whether no other rule of the hub gives the same answer. */
+	#alone(kind: Fault["kind"], item: Item): boolean {
+		if (kind === "item expired") return this.#undoable(item);
+		// Storing an approved item refuses that too. One that needs a second approval isn't stored yet.
+		return kind !== "before its item" || item.approvals > 1;
+	}
 	/** Whether the undo time still fits before the schedule. If not, that refuses an expired item too. */
 	#undoable({ schedule }: Item): boolean {
 		return schedule === null || this.wall + UNDO_MS <= schedule;
@@ -534,7 +568,10 @@ class Oracle implements Calls {
 			draft = at(this.#drafts, item.draft),
 			state = ENDS[end];
 		// A request can't end before it began. Only a later proof may come with a clock that was set back.
-		if (item.state === "SENDING" && this.wall < item.updatedAt) return "PROPOSAL_STALE";
+		if (item.state === "SENDING" && this.wall < item.updatedAt) {
+			this.#seen["ended before it began"]++;
+			return "PROPOSAL_STALE";
+		}
 		item.state = state;
 		item.reason = state === "NEEDS_REAPPROVAL" ? "not_found" : null;
 		item.updatedAt = Math.max(this.wall, item.updatedAt);
@@ -568,8 +605,8 @@ class Oracle implements Calls {
 	void(index: number, reason: string): boolean {
 		const item = at(this.items, index);
 		if (!OPEN.includes(item.state)) return false;
+		if (this.#live(item).length > 0) this.#seen.voided++;
 		this.#end(item, "NEEDS_REAPPROVAL", reason, reason);
-		this.#seen.voided++;
 		return true;
 	}
 	voidOf(device: number): number {
@@ -598,7 +635,9 @@ class Oracle implements Calls {
 		}
 	}
 	regain(draft: number): void {
-		Object.assign(at(this.#drafts, draft), { allowed: true, token: true });
+		const known = at(this.#drafts, draft);
+		if (!known.allowed) known.regained = true;
+		Object.assign(known, { allowed: true, token: true });
 	}
 	tighten(draft: number): void {
 		at(this.#drafts, draft).strict = true;
@@ -1359,7 +1398,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 				await run.call(`the items of device ${device} stop`, (hub) => hub.voidOf(device));
 		},
 	),
-	/** An account or its plugin may no longer send. Often its draft is proposed again before it may. */
+	/** An account or its plugin may no longer send. Often its draft is proposed then, and once it may. */
 	lose = command(
 		"lose",
 		fc.record({
@@ -1375,7 +1414,9 @@ const nothing = fc.constant<Command | undefined>(undefined),
 			await run.call(`draft ${draft} can't be sent: ${loss}`, (hub) => hub.lose(draft, loss));
 			if (again && (await suggest(run, draft, again)) && swept)
 				await sweepOf(run, items.length - 1);
-			if (regain) await run.call(`draft ${draft} can be sent again`, (hub) => hub.regain(draft));
+			if (!regain) return;
+			await run.call(`draft ${draft} can be sent again`, (hub) => hub.regain(draft));
+			if (again) await suggest(run, draft, again);
 		},
 	),
 	epoch = command("epoch", fc.constant({}), advance),
@@ -1530,7 +1571,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 			device: choice,
 			proposal,
 			course: fc.oneof(
-				{ weight: 4, arbitrary: fc.record({ between: nothing, how: right }) },
+				{ weight: 4, arbitrary: fc.record({ between: pause, how: right }) },
 				{ weight: 5, arbitrary: fc.record({ between: nothing, how: mistake }) },
 				{ weight: 9, arbitrary: fc.record({ between: change, how: right }) },
 				{ weight: 2, arbitrary: fc.record({ between: change, how: mistake }) },
