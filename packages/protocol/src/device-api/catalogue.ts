@@ -51,7 +51,7 @@ import {
 	MessageLink,
 	MessageLinkRequest,
 } from "./messages.ts";
-import { PluginDisabled, PluginDisableRequest } from "./plugins.ts";
+import { PluginDisabled, PluginDisableRequest, PluginInventory, PluginPackage } from "./plugins.ts";
 import {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -446,6 +446,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1048576,
 		"AttachmentPart",
 	),
+	entry(
+		"plugin-package",
+		"GET",
+		"/device/v1/operations/<id>/plugin",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1048576,
+		"PluginPackage",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -563,6 +574,7 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
+	"plugin-package": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -668,6 +680,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	MessageLink,
 	AttachmentPartRequest,
 	AttachmentPart,
+	PluginPackage,
+	PluginInventory,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

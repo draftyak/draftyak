@@ -407,6 +407,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.AttachmentPart"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.PluginPackage"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.PluginInventory"
     }
   ],
   "title": "DraftYak device API v1",
@@ -6058,6 +6064,120 @@
         "data"
       ],
       "additionalProperties": false
+    },
+    "draftyak.device-api.PluginPackage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "manifest": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 349526,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "The plugin's manifest exactly as its package declares it, as unpadded base64url of its canonical JSON."
+        },
+        "inventory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 524288,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])",
+          "description": "The package and its files, as unpadded base64url of its canonical JSON."
+        }
+      },
+      "required": [
+        "id",
+        "manifest",
+        "inventory"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.PluginInventory": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "maxLength": 214,
+          "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "version": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[0-9A-Za-z.+-]+$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "integrity": {
+          "type": "string",
+          "maxLength": 95,
+          "pattern": "^sha512-[A-Za-z0-9+/]{85}[AQgw]==$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "entry": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9_@+-][A-Za-z0-9_@.+-]*(?:\\/[A-Za-z0-9_@+-][A-Za-z0-9_@.+-]*)*$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "files": {
+          "minItems": 1,
+          "maxItems": 1024,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 200,
+                "pattern": "^[A-Za-z0-9_@+-][A-Za-z0-9_@.+-]*(?:\\/[A-Za-z0-9_@+-][A-Za-z0-9_@.+-]*)*$(?![\\s\\S])",
+                "not": {
+                  "pattern": "\\n"
+                }
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 16777216
+              },
+              "sha256": {
+                "type": "string",
+                "minLength": 64,
+                "maxLength": 64,
+                "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                "description": "A SHA-256 digest as 64 lower-case hex characters."
+              }
+            },
+            "required": [
+              "path",
+              "bytes",
+              "sha256"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "integrity",
+        "entry",
+        "files"
+      ],
+      "additionalProperties": false,
+      "description": "The package of a plugin and its files: what `inventory` of a PluginPackage holds. JSON Schema can't state that the entry is one of the files, nor their order."
     }
   }
 }

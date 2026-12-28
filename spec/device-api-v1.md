@@ -473,6 +473,7 @@ serve the route yet.
 | backup-cancel | `POST /device/v1/backup/cancel` | confirmed admin, and the device that signed the operation | BackupCancelRequest / 1 KiB | BackupCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | message-link | `POST /device/v1/messages/link` | confirmed read | MessageLinkRequest / 1 KiB | MessageLink / 8 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | attachment-part | `POST /device/v1/attachments/parts` | confirmed read | AttachmentPartRequest / 1 KiB | AttachmentPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| plugin-package | `GET /device/v1/operations/<id>/plugin` | confirmed admin, and the device that created the operation | none | PluginPackage / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -861,6 +862,42 @@ leave the chosen folder or hide what kind of file it is, writes to an unfinished
 beside the chosen place, compares the SHA-256 of all parts with `sha256`, and only then
 gives the file its name. Where the system has a mark for files from the internet, the
 app sets it. If a check fails or the person stops, it deletes what it wrote.
+
+**The package behind a plugin's review.** The review of `plugin.install` and
+`plugin.upgrade` names the plugin's manifest, its hosts, its way to send and its files
+only by their hashes. Before the person enters the PIN they have to see what is behind
+these hashes, so the app asks for it once it has the review. Only native code calls
+this route.
+
+PluginPackage is `{id,manifest,inventory}`: the operation's id and two documents, each
+as the UTF-8 bytes of its canonical JSON in unpadded canonical base64url. `manifest` is
+the plugin's [manifest](plugin-manifest-v1.md) exactly as its package declares it, at
+most 262,144 bytes. `inventory`, at most 393,216 bytes, is a PluginInventory
+`{name,version,integrity,entry,files}`: the package's npm name and version, `sha512-`
+with the base64 of its archive's SHA-512, the file that the hub starts, and 1 to 1,024
+of `{path,bytes,sha256}`. The files stand in the order of their paths, each once, and
+`entry` is one of them.
+
+The app believes an answer only if `checkPluginPackage(answer,review)` holds with the
+review that it shows. The answer has the review's id. Each document is canonical, and
+the SHA-256 of its bytes is the review's `manifestDigest` or `inventoryDigest`. The
+manifest has the review's `pluginId` as its `id` and the version of `to`. Its `egress`
+has the `egressDigest`, and its `send` the `sendDigest`, which is null exactly if the
+manifest has no `send`. The inventory has the version of `to` as well.
+
+The window shows only what it reads from these two documents: the package with its
+version and SHA-512, and everything that
+[Plugin manifest v1](plugin-manifest-v1.md#pins-and-install-review) lists for an install.
+That holds for an upgrade and for switching a plugin on again too. A profile in `egress`
+stands for fixed hosts, so the app names them itself. If the manifest holds anything the
+app can't show, such as a profile it doesn't know, it says so and never asks for the
+PIN. The tools that the plugin has reported stay a hash, the `surfaceDigest`.
+
+`NOT_FOUND` is the one answer for an operation that the hub doesn't know, that has
+ended, that another device created or that is of another kind. The hub answers with
+the documents of the very version that the operation would switch on, never with those
+of a newer one, and with `UNAVAILABLE` when it can't read them. The route changes
+nothing, so the app can ask again.
 
 ## Events and failures
 

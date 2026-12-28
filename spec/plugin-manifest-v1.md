@@ -288,6 +288,8 @@ are preserved. No defaults, stripping or schema repair are applied before hashin
 Any declaration/template change changes the relevant pin, even when equivalent
 operationally. Native install/upgrade approval must pin the accepted declarations
 and complete discovered surface independently.
+A device that reviews such a pin gets the declared manifest and the package's file list
+from the `plugin-package` route of the [device API](device-api-v1.md#device-operations).
 Manifest/declaration digests keep the 256-KiB, 16-level inert-JSON bound.
 `surfaceDigest` has a separate one-MiB discovery bound, 65,536 nodes/elements
 and JCS's 64-level ceiling. Member names are limited to 256 UTF-16 code units;

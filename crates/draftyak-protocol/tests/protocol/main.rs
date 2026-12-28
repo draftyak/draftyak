@@ -9,6 +9,7 @@ mod device_api_guards;
 mod device_api_hub_key;
 mod device_api_messages;
 mod device_api_operations;
+mod device_api_plugin_package;
 mod device_api_policy;
 mod device_api_secret;
 mod device_api_unicode;

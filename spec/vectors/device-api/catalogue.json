@@ -435,6 +435,20 @@
       "response": "AttachmentPart",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "plugin-package",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/plugin",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1048576,
+      "response": "PluginPackage",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -570,6 +584,12 @@
       "FORBIDDEN",
       "NOT_FOUND",
       "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "plugin-package": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
       "UNAVAILABLE"
     ]
   },
