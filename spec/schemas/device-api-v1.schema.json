@@ -389,6 +389,12 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.PluginDisabled"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.BackupCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.BackupCancelled"
     }
   ],
   "title": "DraftYak device API v1",
@@ -5883,6 +5889,38 @@
         "registryId",
         "versionId",
         "registryGeneration"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.BackupCancelRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.BackupCancelled": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     }

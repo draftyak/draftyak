@@ -89,11 +89,6 @@ pub(super) fn part(value: &Value) -> bool {
     export_part(value).is_some()
 }
 
-/// The cancellation's request and its answer both hold only the operation's id.
-pub(super) fn cancellation(value: &Value) -> bool {
-    shape(value, &["id"]) && is_text(value, "id", id)
-}
-
 /// Whether `status` is the export of this operation, made for this device.
 pub fn check_export_status(status: &Value, context: &Value) -> bool {
     self::status(status)
