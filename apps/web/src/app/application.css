@@ -89,4 +89,9 @@ input:where([type="checkbox"], [type="radio"]) {
 	.application__view:only-of-type {
 		grid-column: 1 / -1;
 	}
+
+	/* A view without the accounts beside it. */
+	.application > section + .application__view {
+		grid-column: 1 / -1;
+	}
 }
