@@ -61,6 +61,7 @@ export type ApiAiInstance = ApiAiInstanceList["instances"][number];
 export type ApiAccountRouting = components["schemas"]["draftyak.native.AccountRouting"];
 export type ApiAccountProviderResult =
 	components["schemas"]["draftyak.native.AccountProviderResult"];
+export type ApiPolicyTightening = components["schemas"]["draftyak.native.PolicyTightening"];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -173,6 +174,14 @@ export interface ApiClient {
 		revision: number,
 		options?: ApiCallOptions,
 	): Promise<ApiAccountProviderResult>;
+	/** Takes back that this provider may have the account's content, and that it drafts by itself. */
+	withdrawProvider(
+		accountId: string,
+		instanceId: string,
+		options?: ApiCallOptions,
+	): Promise<ApiPolicyTightening>;
+	/** Takes back only that a provider drafts for the account by itself. */
+	stopAutoDraft(accountId: string, options?: ApiCallOptions): Promise<ApiPolicyTightening>;
 }
 
 const SETTINGS_BYTES = 4096;
@@ -181,6 +190,7 @@ const SCHEDULING_BYTES = 4096;
 const SCHEDULED_SENDS_BYTES = 262_144;
 const AI_INSTANCES_BYTES = 131_072;
 const ACCOUNT_ROUTING_BYTES = 32_768;
+const POLICY_BYTES = 4096;
 const PROJECTED_BYTES = 8 * 1024 * 1024;
 const encoder = new TextEncoder();
 function intrinsicUrlHref(): PropertyDescriptor["get"] {
@@ -669,6 +679,16 @@ function accountProviderResult(value: unknown, accountId: string): ApiAccountPro
 	const { outcome, routing } = fields(value, ["outcome", "routing"]);
 	if (!OUTCOMES.includes(outcome)) return fail("CLIENT_INVALID_RESPONSE");
 	return { outcome, routing: accountRouting(routing, accountId) } as ApiAccountProviderResult;
+}
+
+function policyTightening(value: unknown): ApiPolicyTightening {
+	const { autoDraftStopped, consentWithdrawn } = fields(value, [
+		"autoDraftStopped",
+		"consentWithdrawn",
+	]);
+	if (typeof autoDraftStopped !== "boolean" || typeof consentWithdrawn !== "boolean")
+		return fail("CLIENT_INVALID_RESPONSE");
+	return { autoDraftStopped, consentWithdrawn };
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1260,6 +1280,34 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 						bodySerializer: () => canonicalize(choice),
 						headers: { "content-type": "application/json" },
 					}),
+			);
+		},
+		async withdrawProvider(
+			accountId: string,
+			instanceId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiPolicyTightening> {
+			const path = {
+				accountId: identifier(accountId, "CLIENT_INVALID_REQUEST"),
+				instanceId: identifier(instanceId, "CLIENT_INVALID_REQUEST"),
+			};
+			return request(POLICY_BYTES, policyTightening, false, callOptions, (client, signal) =>
+				client.POST("/api/v1/policy/providers/{accountId}/{instanceId}/withdraw", {
+					...(signal === undefined ? {} : { signal }),
+					params: { path },
+				}),
+			);
+		},
+		async stopAutoDraft(
+			accountId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiPolicyTightening> {
+			const path = { accountId: identifier(accountId, "CLIENT_INVALID_REQUEST") };
+			return request(POLICY_BYTES, policyTightening, false, callOptions, (client, signal) =>
+				client.POST("/api/v1/policy/auto-draft/{accountId}/stop", {
+					...(signal === undefined ? {} : { signal }),
+					params: { path },
+				}),
 			);
 		},
 	});

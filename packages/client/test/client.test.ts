@@ -241,6 +241,8 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 		"requestDraftSend",
 		"saveDraftRevision",
 		"startReplyDraft",
+		"stopAutoDraft",
+		"withdrawProvider",
 	]);
 });
 
@@ -387,6 +389,8 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.listAiInstances(), false],
 		[(client) => client.getAccountRouting(accountId), true],
 		[(client) => client.chooseAccountProvider(accountId, null, 0), true],
+		[(client) => client.withdrawProvider(accountId, id(700)), false],
+		[(client) => client.stopAutoDraft(accountId), false],
 	];
 	for (const [operation, permitsNotFound] of operations) {
 		for (const [status, code] of [
@@ -453,6 +457,7 @@ test("uses the actual byte caps of each operation on complete valid JSON", async
 		[(client: Client) => client.cancelOutboxItem(outboxId), cancelled, 4096],
 		[(client: Client) => client.listAiInstances(), instanceList(), 128 * 1024],
 		[(client: Client) => client.getAccountRouting(accountId), routing(), 32 * 1024],
+		[(client: Client) => client.stopAutoDraft(accountId), tightened, 4096],
 	] as const) {
 		const encoded = JSON.stringify(value);
 		const exact = encoded + " ".repeat(maxBytes - encoder.encode(encoded).length);
@@ -516,6 +521,8 @@ test("pre-aborted calls do not invoke transport for any method", async () => {
 		() => fixture.client.listAiInstances(options),
 		() => fixture.client.getAccountRouting(accountId, options),
 		() => fixture.client.chooseAccountProvider(accountId, null, 0, options),
+		() => fixture.client.withdrawProvider(accountId, id(700), options),
+		() => fixture.client.stopAutoDraft(accountId, options),
 	])
 		await assert.rejects(operation(), fixed("CLIENT_ABORTED"));
 	assert.equal(fixture.requests.length, 0);
@@ -885,6 +892,37 @@ test("refuses an account's provider that contradicts itself or belongs to anothe
 		),
 		fixed("CLIENT_INVALID_RESPONSE"),
 	);
+});
+
+const tightened = { autoDraftStopped: true, consentWithdrawn: false };
+
+test("takes a provider or its drafting back for one account, without a body", async () => {
+	const { client, requests } = clientWith(() => json(tightened));
+	assert.deepEqual(await client.withdrawProvider(accountId, id(700)), tightened);
+	assert.deepEqual(await client.stopAutoDraft(accountId), tightened);
+	assert.deepEqual(
+		requests.map((request) => [request.method, request.url, request.body]),
+		[
+			["POST", `${origin}/api/v1/policy/providers/${accountId}/${id(700)}/withdraw`, null],
+			["POST", `${origin}/api/v1/policy/auto-draft/${accountId}/stop`, null],
+		],
+	);
+	for (const call of [
+		() => client.withdrawProvider("DYTEST", id(700)),
+		() => client.withdrawProvider(accountId, "DYTEST"),
+		() => client.stopAutoDraft("DYTEST"),
+	])
+		await assert.rejects(call, fixed("CLIENT_INVALID_REQUEST"));
+	assert.equal(requests.length, 2);
+	for (const value of [
+		{ autoDraftStopped: true },
+		{ ...tightened, consentWithdrawn: "false" },
+		{ ...tightened, accountId },
+	])
+		await assert.rejects(
+			clientWith(() => json(value)).client.withdrawProvider(accountId, id(700)),
+			fixed("CLIENT_INVALID_RESPONSE"),
+		);
 });
 
 test("refuses a scheduled send whose parts disagree or could mislead", async () => {

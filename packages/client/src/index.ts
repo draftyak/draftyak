@@ -22,6 +22,7 @@ export type {
 	ApiOutboxItem,
 	ApiOutboxPage,
 	ApiOwnerSettings,
+	ApiPolicyTightening,
 	ApiReplyDraftResult,
 	ApiScheduledSend,
 	ApiScheduledSendPage,
