@@ -471,6 +471,7 @@ serve the route yet.
 | hub-key-rotations | `POST /device/v1/hub-key/rotations` | confirmed read | HubKeyRotationsRequest / 1 KiB | HubKeyRotations / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | plugin-disable | `POST /device/v1/plugins/disable` | confirmed admin | PluginDisableRequest / 1 KiB | PluginDisabled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | backup-cancel | `POST /device/v1/backup/cancel` | confirmed admin, and the device that signed the operation | BackupCancelRequest / 1 KiB | BackupCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| message-link | `POST /device/v1/messages/link` | confirmed read | MessageLinkRequest / 1 KiB | MessageLink / 8 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -790,6 +791,42 @@ fetching and sending, that waiting messages need a new approval, that stored mai
 and sign-ins stay, and that switching the plugin on again needs the PIN. It asks
 once and has no default button. Neither form has a member for a name, a path or an
 address.
+
+**A link in a message.** The page that shows a message gets each of its links as a
+number and a host, never as an address, and it can't open one. The app does that:
+the page names the message, the number and the host that it shows, and the app asks
+the hub for the address, shows it to the person and opens it only if they agree.
+Only native code calls this route. The page has no operation for it, and the app
+gives it no address.
+
+MessageLinkRequest is `{messageId,link}` and MessageLink `{messageId,link,address}`.
+A device believes an answer only if `checkMessageLink(answer,request)` holds: it is
+about the asked message and link. The app also requires that the address has the
+host that the person saw.
+
+`link` is a number that the hub gave, 1 to 512. The hub counts a message's
+addresses when it reads the message, in the order in which they first appear, and
+one number stands for one address. Two links to different pages of one host
+have two numbers. After 512 addresses the others get no number: their links are
+shown but can't be opened. Every view of the message uses these numbers, as text and
+formatted, and a page doesn't count by itself. If the hub reads the message anew,
+the numbers can change, which is one reason to compare the host.
+
+`address` has at most 4,096 characters and is an `http` or `https` address as the
+URL standard writes it: a host in lower case, which is an IP address as a listener
+has it (an IPv6 one in brackets) or a DNS name of labels with letters, digits, `-`
+and `_`, with or without a final dot; a port only if it isn't the scheme's own; and
+then `/` and whatever follows, in visible ASCII. A name doesn't end in a number,
+because URL parsers read such a name as an IPv4 address. User information is refused,
+so is every other scheme. The signs ``"<>\^`{|}``, which that standard leaves in a
+query or a fragment, are written as escapes. A link that has no such form is shown but
+can't be opened.
+
+`NOT_FOUND` is the one answer for a message that the hub doesn't have or this device
+may not read, a number without a link, and a link whose address the hub doesn't
+have. It doesn't say which. The route takes no PIN, because it only reads. An address
+can hold a secret, such as the one in a link that resets a password, so neither side
+writes one into a log, an error or the audit log.
 
 ## Events and failures
 

@@ -7,6 +7,7 @@ mod device_api_addresses;
 mod device_api_admin;
 mod device_api_guards;
 mod device_api_hub_key;
+mod device_api_messages;
 mod device_api_operations;
 mod device_api_policy;
 mod device_api_secret;

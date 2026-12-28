@@ -45,6 +45,7 @@ import {
 } from "./export.ts";
 import { AdminKeyRotateSubject, HubKeyRotations, HubKeyRotationsRequest } from "./hub-key.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
+import { MessageLink, MessageLinkRequest } from "./messages.ts";
 import { PluginDisabled, PluginDisableRequest } from "./plugins.ts";
 import {
 	AdminAutoDraftEnableSubject,
@@ -418,6 +419,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"BackupCancelled",
 	),
+	entry(
+		"message-link",
+		"POST",
+		"/device/v1/messages/link",
+		"read",
+		"confirmed",
+		"MessageLinkRequest",
+		1024,
+		8192,
+		"MessageLink",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -515,6 +527,13 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"UNAVAILABLE",
 	]),
 	"backup-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"message-link": Object.freeze([
 		"INVALID_REQUEST",
 		"FORBIDDEN",
 		"NOT_FOUND",
@@ -622,6 +641,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	PluginDisabled,
 	BackupCancelRequest,
 	BackupCancelled,
+	MessageLinkRequest,
+	MessageLink,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

@@ -242,6 +242,16 @@ export const routes: readonly RouteVector[] = [
 		1024,
 		"BackupCancelled",
 	),
+	route(
+		"message-link",
+		"POST",
+		"messages/link",
+		"read",
+		"MessageLinkRequest",
+		1024,
+		8192,
+		"MessageLink",
+	),
 ];
 export const errors: Readonly<Record<string, number>> = {
 	INVALID_REQUEST: 400,
@@ -300,6 +310,7 @@ export const routeErrors: Readonly<Record<string, readonly string[]>> = {
 		"UNAVAILABLE",
 	],
 	"backup-cancel": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
+	"message-link": ["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "TOO_LARGE", "UNAVAILABLE"],
 };
 export const adminKinds = [
 	"plugin.install",

@@ -27,6 +27,7 @@ mod endpoint;
 pub mod export;
 pub mod hub_key;
 mod listeners;
+pub mod messages;
 pub mod plugins;
 mod policy;
 mod recovery;
@@ -88,6 +89,7 @@ routes! {
     "hub-key-rotations","POST","/device/v1/hub-key/rotations",Some("read"),"confirmed","HubKeyRotationsRequest",1024,4096,"HubKeyRotations",None,false;
     "plugin-disable","POST","/device/v1/plugins/disable",Some("admin"),"confirmed","PluginDisableRequest",1024,1024,"PluginDisabled",None,false;
     "backup-cancel","POST","/device/v1/backup/cancel",Some("admin"),"confirmed","BackupCancelRequest",1024,1024,"BackupCancelled",None,false;
+    "message-link","POST","/device/v1/messages/link",Some("read"),"confirmed","MessageLinkRequest",1024,8192,"MessageLink",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -225,6 +227,16 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
     ),
     (
         "backup-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "message-link",
         &[
             "INVALID_REQUEST",
             "FORBIDDEN",
@@ -662,6 +674,8 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "HubKeyRotations" => hub_key::rotations(value),
         "PluginDisableRequest" => plugins::disable_request(value).is_some(),
         "PluginDisabled" => plugins::disabled(value).is_some(),
+        "MessageLinkRequest" => messages::link_request(value),
+        "MessageLink" => messages::link(value),
         _ => false,
     }
 }

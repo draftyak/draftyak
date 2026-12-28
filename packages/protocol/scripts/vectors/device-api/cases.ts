@@ -12,6 +12,7 @@ import { backupValues } from "./backup.ts";
 import { adminKinds, errors, presets, routes } from "./catalogue.ts";
 import { exportValues } from "./export.ts";
 import { listenerValues } from "./listeners.ts";
+import { messageValues } from "./messages.ts";
 import { pluginValues } from "./plugins.ts";
 import { recoveryValues } from "./recovery.ts";
 import { revocationValues } from "./revocation.ts";
@@ -415,6 +416,7 @@ export function apiCases(): ApiCase[] {
 		HubKeyRotationsRequest: { hub: hubOf(publicKey) },
 		HubKeyRotations: { rotations: [rotation], more: false },
 		...pluginValues,
+		...messageValues,
 	};
 	for (const [name, value] of Object.entries(fixtures)) {
 		schema(name, value, true);
@@ -1040,6 +1042,7 @@ export function apiCases(): ApiCase[] {
 		"hub-key-rotations": fixtures.HubKeyRotationsRequest,
 		"plugin-disable": fixtures.PluginDisableRequest,
 		"backup-cancel": fixtures.BackupCancelRequest,
+		"message-link": fixtures.MessageLinkRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -1065,6 +1068,7 @@ export function apiCases(): ApiCase[] {
 		"hub-key-rotations": fixtures.HubKeyRotations,
 		"plugin-disable": fixtures.PluginDisabled,
 		"backup-cancel": fixtures.BackupCancelled,
+		"message-link": fixtures.MessageLink,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {
