@@ -10,8 +10,8 @@ import type { SqliteDatabase } from "./open.ts";
 
 const DAY_MS = 24 * 60 * 60_000;
 export const SNAPSHOT_RETENTION_MS: number = 7 * DAY_MS;
-// On Windows another process that has the new copy open, such as a scanner, can hold up a flush or a
-// rename.
+// On Windows another process that has the new copy open, such as a scanner, can hold up a flush, a
+// read or a rename.
 const HELD_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
 
 export interface SnapshotOptions {
@@ -233,11 +233,10 @@ const isHeld = (error: unknown): boolean =>
 	process.platform === "win32" &&
 	["EPERM", "EACCES", "EBUSY", "busy"].includes((error as NodeJS.ErrnoException).code ?? "");
 
-async function whenFree(step: () => void): Promise<void> {
+async function whenFree<T>(step: () => T): Promise<T> {
 	for (let attempt = 0; ; attempt++) {
 		try {
-			step();
-			return;
+			return step();
 		} catch (error) {
 			const wait = HELD_RETRY_MS[attempt];
 			if (wait === undefined || !isHeld(error)) throw error;
@@ -309,22 +308,24 @@ export async function takePreMigrationSnapshot(
 		// COPYFILE_EXCL never replaces a file. On POSIX the copy takes over the source's mode, and a
 		// database put back from an archive can be 0644.
 		fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
-		created = regularFile(target);
+		const made = regularFile(target);
+		created = made;
 		if (process.platform !== "win32") fs.chmodSync(target, 0o600);
 		code = "flush";
 		await whenFree(() => flushFile(target));
 		code = "verify";
-		const after = regularFile(source);
+		// First the copy, whose read can take a wait, and then every look at the source in one go.
+		const copied = await whenFree(() => digest(target, made));
 		const copy = regularFile(target);
+		const after = regularFile(source);
 		const original = digest(source, before);
-		const copied = digest(target, created);
 		if (
 			after.dev !== before.dev ||
 			after.ino !== before.ino ||
 			after.size !== before.size ||
 			walSize(source) !== 0n ||
-			copy.dev !== created.dev ||
-			copy.ino !== created.ino ||
+			copy.dev !== made.dev ||
+			copy.ino !== made.ino ||
 			copy.size !== before.size ||
 			original.size !== before.size ||
 			copied.size !== before.size ||
@@ -340,10 +341,9 @@ export async function takePreMigrationSnapshot(
 		if (process.platform === "win32") await whenFree(() => flushFile(target));
 		flushDirectory(settings.directory);
 		settings.resumable = true;
-		const taken = created;
 		return () => {
 			settings.resumable = false;
-			removeCreated(target, taken);
+			removeCreated(target, made);
 		};
 	} catch (error) {
 		if (created) removeCreated(target, created);
