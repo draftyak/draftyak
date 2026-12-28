@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import type { HubCompositionPlugin } from "../../src/kernel/composition.ts";
 import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import type { BundledPluginPin } from "../../src/plugins/installer/index.ts";
+import { COMPOSED, composedProfiles } from "../ai-providers/instances-fixture.ts";
 import { bootstrap } from "../authz/native-fixture.ts";
+import { exampleKinds } from "../credentials/helpers.ts";
 import { type Bundle, bundle } from "../plugins/installer-fixtures.ts";
+import { type NoteHooks, type NoteModule, noteModule } from "./composition-helpers.ts";
 import { closeSessionTransport, type SessionFixture, sessionTransport } from "./session-helpers.ts";
 
 /** A plugin that only a session's module brings. */
@@ -26,6 +29,19 @@ export function moduleBundle(version: string, options: Parameters<typeof bundle>
 
 export const pins = (...items: readonly Bundle[]): BundledPluginPin[] =>
 	items.map(({ id, lock }) => ({ id, package: lock }));
+
+/** A module that signs in the instances of its own plugin. */
+export function signInModule(f: SessionFixture, { answer, ...hooks }: NoteHooks = {}): NoteModule {
+	return noteModule(f, {
+		plugins: [MODULE_PLUGIN],
+		credentialKinds: exampleKinds("example-kind", MODULE_PLUGIN.profiles).kinds,
+		answer: (composed) => {
+			const own = { ...composed, registry: composedProfiles(COMPOSED) };
+			return answer ? answer(own) : own;
+		},
+		...hooks,
+	});
+}
 
 /** A session with an owner, so that its plugin registry opens. */
 export async function ownedSession(
