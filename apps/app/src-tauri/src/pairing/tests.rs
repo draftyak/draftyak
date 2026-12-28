@@ -20,7 +20,10 @@ use draftyak_transport::{
     tls::DialError,
 };
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
+use tokio::{
+    sync::Notify,
+    time::{sleep, timeout},
+};
 use zeroize::Zeroizing;
 
 use self::hub::{Code, EPOCH, Hub, PATIENCE, assert_without_code};
@@ -32,8 +35,12 @@ use super::{
     record::{FILE, Kept, Records, Waiting},
 };
 use crate::{
-    approval::panel::{Block, Form, Next, Panel, Press, Style},
+    approval::{
+        desk::PANEL_BUSY,
+        panel::{Block, Form, Next, Panel, Press, Style},
+    },
     autostart::tests::Folder,
+    clipboard::{Answer, Clipboard, tests::Board},
     instance::{PairingLink, PendingLink},
     transport_adapter::tests::{PROFILE, opened},
     trust::{HubStanding, HubTrust, TrustError},
@@ -55,6 +62,7 @@ struct Computer {
     store: TestStore,
     folder: Folder,
     clock: Arc<AtomicU64>,
+    board: Board,
 }
 
 struct Host {
@@ -112,6 +120,7 @@ impl Computer {
             store: TestStore::new(),
             folder: Folder::new(),
             clock: Arc::new(AtomicU64::new(NOW)),
+            board: Board::default(),
         }
     }
 
@@ -121,9 +130,14 @@ impl Computer {
     }
 
     async fn start_in(&self, host: Arc<Host>) -> App {
+        self.start_with(host, Arc::new(self.board.clone())).await
+    }
+
+    async fn start_with(&self, host: Arc<Host>, clipboard: Arc<dyn Clipboard>) -> App {
         let clock = self.clock.clone();
         let connector = Connector::open(Setup {
             surroundings: host.clone(),
+            clipboard,
             folder: self.folder.join(""),
             device_name: "Office PC".into(),
             now: Now::new(move || clock.load(SeqCst)),
@@ -177,17 +191,6 @@ async fn eventually<T>(mut look: impl FnMut() -> Option<T>) -> T {
         }
     };
     timeout(PATIENCE, looking).await.expect("this never came")
-}
-
-fn typed(action: &str, code: &str) -> Press {
-    let mut press = Press {
-        action: action.into(),
-        ..Press::default()
-    };
-    press
-        .typed
-        .insert("code".into(), Zeroizing::new(code.into()));
-    press
 }
 
 /// Presses a button that the form on show really has, and returns the next form.
@@ -376,11 +379,19 @@ async fn a_key_store_that_does_not_open_is_told_at_once_and_opened_only_on_reque
 }
 
 #[tokio::test]
-async fn a_text_that_is_no_usable_code_stays_on_the_first_step() {
+async fn native_code_takes_a_copied_code_or_link_and_tells_nothing_about_another_text() {
     let computer = Computer::new();
     let app = computer.start().await;
     let mut panel = app.connector.panel();
-    assert_eq!(panel.form().title, FIRST);
+    let first = panel.form();
+    assert_eq!(first.title, FIRST);
+    assert!(
+        first
+            .blocks
+            .iter()
+            .all(|block| matches!(block, Block::Text { .. })),
+        "the page has no field for a code"
+    );
     let good = Code::of(1).text();
     let late = Code {
         until_ms: NOW - 1,
@@ -391,36 +402,47 @@ async fn a_text_that_is_no_usable_code_stays_on_the_first_step() {
         ..Code::of(1)
     };
     let oversized = format!("{good}{}", "A".repeat(1000));
-    for (text, error) in [
-        ("", CodecError::Prefix),
-        ("123456", CodecError::Prefix),
+    for (copied, problem) in [
+        (None, Problem::Clipboard),
+        (Some(""), Problem::NoCode),
+        (Some("123456"), Problem::NoCode),
+        (Some("a password of something else"), Problem::NoCode),
         (
-            "https://hub.example/#draftyak-pair:v1:AAAA",
-            CodecError::Prefix,
+            Some("https://hub.example/#draftyak-pair:v1:AAAA"),
+            Problem::NoCode,
         ),
-        (&good.replace(":v1:", ":v2:"), CodecError::Prefix),
-        ("draftyak-pair:v1:", CodecError::Encoding),
-        (&good[..good.len() - 4], CodecError::Encoding),
-        (&oversized, CodecError::Encoding),
-        (&hidden.text(), CodecError::PayloadInvalid),
-        (&late.text(), CodecError::Expired),
+        (Some(&good.replace(":v1:", ":v2:")), Problem::NoCode),
+        (Some("draftyak-pair:v1:"), Problem::NoCode),
+        (Some(&format!("The code is {good}")), Problem::NoCode),
+        (Some(&format!("{good} {good}")), Problem::NoCode),
+        (Some(&oversized), Problem::NoCode),
+        (
+            Some(&good[..good.len() - 4]),
+            Problem::Code(CodecError::Encoding),
+        ),
+        (
+            Some(&hidden.text()),
+            Problem::Code(CodecError::PayloadInvalid),
+        ),
+        (Some(&late.text()), Problem::Code(CodecError::Expired)),
     ] {
-        assert!(matches!(
-            panel.press(typed("continue", text)).await,
-            Next::Again
-        ));
-        let form = panel.form();
+        computer.board.hold(copied);
+        let form = press(&mut panel, "paste").await;
         assert_eq!(form.title, FIRST);
-        assert_eq!(form.problem.as_deref(), Some(Problem::Code(error).text()));
+        assert_eq!(form.problem.as_deref(), Some(problem.text()));
         assert_without_code(&shown(&form));
+        let text = copied.unwrap_or_default();
+        assert!(text.is_empty() || !shown(&form).contains(text), "{text}");
         assert_eq!(app.connector.stage(), Stage::None);
     }
-    let link = format!("  draftyak://pair#{good} ");
-    let _ = panel.press(typed("continue", &link)).await;
-    let form = panel.form();
-    assert_eq!((form.title, form.problem.as_deref()), (CONSENT, None));
-    assert_eq!(press(&mut panel, "another").await.title, FIRST);
-    assert_eq!(app.connector.stage(), Stage::None);
+    for copied in [good.clone(), format!("  draftyak://pair#{good} \r\n")] {
+        computer.board.hold(Some(&copied));
+        let form = press(&mut panel, "paste").await;
+        assert_eq!((form.title, form.problem.as_deref()), (CONSENT, None));
+        assert_without_code(&shown(&form));
+        assert_eq!(press(&mut panel, "another").await.title, FIRST);
+        assert_eq!(app.connector.stage(), Stage::None);
+    }
 }
 
 #[tokio::test]
@@ -673,6 +695,8 @@ struct Window {
     asked: Arc<Mutex<Vec<Place>>>,
     /// Another matter is open in it.
     taken: Arc<AtomicBool>,
+    /// A press runs in it.
+    pressed: Arc<AtomicBool>,
 }
 
 impl Window {
@@ -681,9 +705,10 @@ impl Window {
         let show = move |mut panel: Box<dyn Panel>, place| {
             window.asked.lock().unwrap().push(place);
             panel.form();
-            if place == Place::IfFree && window.taken.load(SeqCst) {
+            let taken = place == Place::IfFree && window.taken.load(SeqCst);
+            if taken || window.pressed.load(SeqCst) {
                 panel.closed();
-                return Err("PANEL_BUSY");
+                return Err(PANEL_BUSY);
             }
             if let Some(mut old) = window.open.lock().unwrap().replace(panel) {
                 old.closed();
@@ -756,6 +781,8 @@ async fn a_link_disturbs_neither_a_running_pairing_nor_another_matter() {
     assert_eq!(window.form().title, CONSENT);
 
     let mut panel = app.comparing(&hub.code(0)).await;
+    // The window closes what the new panel takes the place of.
+    window.open.lock().unwrap().take().unwrap().closed();
     let six = numbers(&panel.form());
     pending.put(link(&Code::of(5)));
     assert_eq!(intake.link(&pending), Err("PAIR_BUSY"));
@@ -781,6 +808,51 @@ async fn a_link_disturbs_neither_a_running_pairing_nor_another_matter() {
     let form = panel.form();
     assert_ended(&form, "PAIR_CANCELLED");
     assert_eq!(form.problem, None);
+}
+
+/// Another program that takes its time to hand its text over.
+struct Slow(Arc<Notify>);
+
+impl Clipboard for Slow {
+    fn text(&self, _longest: usize) -> Answer<'_, Option<Zeroizing<String>>> {
+        Box::pin(async {
+            self.0.notified().await;
+            Ok(None)
+        })
+    }
+
+    fn copy(&self, _text: Zeroizing<String>) -> Answer<'_, ()> {
+        unreachable!("this side only pastes")
+    }
+}
+
+#[tokio::test]
+async fn a_link_that_comes_during_a_slow_paste_is_shown_after_it_and_ends_with_the_window() {
+    let computer = Computer::new();
+    let trust = opened(&computer.store, PROFILE).await;
+    let answered = Arc::new(Notify::new());
+    let host = Host::new(Some(trust), None);
+    let app = computer
+        .start_with(host, Arc::new(Slow(answered.clone())))
+        .await;
+    let (window, pending) = (Window::default(), PendingLink::default());
+    let intake = window.intake(&app);
+    let mut panel = app.connector.panel();
+    window.pressed.store(true, SeqCst);
+    let form = {
+        let link_comes = async {
+            pending.put(link(&Code::of(3)));
+            assert_eq!(intake.link(&pending), Ok(()));
+            assert!(pending.take().is_none(), "it isn't shown twice");
+            answered.notify_one();
+        };
+        tokio::join!(press(&mut panel, "paste"), link_comes).0
+    };
+    assert_eq!((form.title, form.problem.as_deref()), (CONSENT, None));
+    assert!(shown(&form).contains(&hub_id(&[3; 32])));
+    assert_eq!(app.connector.stage(), Stage::Pairing);
+    panel.closed();
+    assert_eq!(app.connector.stage(), Stage::None);
 }
 
 #[tokio::test]
@@ -914,6 +986,8 @@ fn a_blocked_local_network_is_named_only_where_the_system_blocks_one() {
 #[test]
 fn every_reason_has_a_fixed_code_and_plain_words() {
     let reasons = [
+        (Problem::NoCode, "PAIR_CLIPBOARD_NO_CODE"),
+        (Problem::Clipboard, "PAIR_CLIPBOARD_UNAVAILABLE"),
         (Problem::Code(CodecError::Prefix), "PAIR_PREFIX"),
         (Problem::CodeUsed, "PAIR_CODE_USED"),
         (Problem::Busy, "PAIR_BUSY"),

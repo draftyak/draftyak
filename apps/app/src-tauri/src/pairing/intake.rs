@@ -2,7 +2,10 @@
 //! does nothing else: whoever made it can open that step, and only the owner goes on from there.
 
 use super::{Connector, Problem, connect::Connect};
-use crate::{approval::panel::Panel, instance::PendingLink};
+use crate::{
+    approval::{desk::PANEL_BUSY, panel::Panel},
+    instance::PendingLink,
+};
 
 /// How the panel gets the approval window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -48,16 +51,20 @@ impl Intake {
             return Ok(());
         };
         let offered = self.connector.offer(link.code()).map_err(Problem::code);
-        let place = match self.connector.is_shown() {
-            true if offered == Err(Problem::Busy.code()) => return offered,
-            true => Place::Take,
-            false => Place::IfFree,
-        };
-        let shown = self.present(place);
-        if shown.is_err() {
-            pending.put_back(link);
+        let on_show = self.connector.is_shown();
+        if on_show && offered == Err(Problem::Busy.code()) {
+            return offered;
         }
-        shown.and(offered)
+        let place = if on_show { Place::Take } else { Place::IfFree };
+        match self.present(place) {
+            Ok(()) => offered,
+            // The owner's last press there still runs. What it leaves on show is this link.
+            Err(PANEL_BUSY) if on_show => offered,
+            Err(code) => {
+                pending.put_back(link);
+                Err(code)
+            }
+        }
     }
 
     fn present(&self, place: Place) -> Result<(), &'static str> {

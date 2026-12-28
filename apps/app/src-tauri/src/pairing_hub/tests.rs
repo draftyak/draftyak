@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
 
-use super::{EventStream, GRACE, OPEN, OpenWindow, PairingHub, PairingPanel, local_only};
+use super::{COPY, EventStream, GRACE, OPEN, OpenWindow, PairingHub, PairingPanel, local_only};
 use crate::{
     admin::{
         Reach,
@@ -37,6 +37,7 @@ use crate::{
         },
         panel::{Form, Next, Panel},
     },
+    clipboard::tests::Board,
     transport_adapter::{
         HubClient,
         tests::{
@@ -63,6 +64,7 @@ pub(crate) struct Side {
 pub(crate) struct Pairing {
     pub(crate) hub: FakeHub,
     side: Arc<Mutex<Side>>,
+    board: Board,
 }
 
 struct Window {
@@ -131,6 +133,7 @@ impl Pairing {
         Self {
             hub,
             side: Arc::new(Mutex::new(side)),
+            board: Board::default(),
         }
     }
 
@@ -140,7 +143,7 @@ impl Pairing {
             move || Some(Arc::new(hub.clone()) as Arc<dyn PairingHub>),
             |_| Ok(()),
         );
-        PairingPanel::new(reach, timer(&self.hub))
+        PairingPanel::new(reach, Arc::new(self.board.clone()), timer(&self.hub))
     }
 
     fn end_window(&self) {
@@ -311,13 +314,39 @@ async fn the_pin_comes_first_and_the_code_ends_with_the_form() {
     let expected = code(&hub.names().unwrap().hub, 1, &["127.0.0.1:7443".into()]);
     assert!(words(&form).contains(&expected));
     assert!(words(&form).contains("The code ends at 13:05:00."));
-    assert_eq!(actions(&form), [CLOSE]);
+    assert_eq!(actions(&form), [COPY, CLOSE]);
     assert!(form.waiting && fields(&form).is_empty() && hub.window_is_open());
 
     assert!(matches!(panel.press(press(CLOSE, None)).await, Next::Close));
     settle().await;
     assert!(!hub.window_is_open());
     assert!(!words(&panel.form()).contains("draftyak-pair"));
+}
+
+#[tokio::test]
+async fn native_code_copies_the_code_while_it_lasts_and_says_when_it_could_not() {
+    let (hub, mut panel) = shown().await;
+    let expected = code(&hub.names().unwrap().hub, 1, &["127.0.0.1:7443".into()]);
+    hub.board.hold(None);
+    let form = pressed(&mut panel, COPY, None).await;
+    assert_eq!(
+        form.problem.as_deref(),
+        Some("The code couldn't be copied. Try again.")
+    );
+    assert!(!words(&form).contains("The code was copied"));
+
+    hub.board.hold(Some("something else"));
+    let form = pressed(&mut panel, COPY, None).await;
+    assert_eq!(form.problem, None);
+    assert!(words(&form).contains("The code was copied"));
+    assert_eq!(hub.board.held(), Some(expected));
+
+    hub.board.hold(Some("something else"));
+    hub.end_window();
+    settle().await;
+    let form = pressed(&mut panel, COPY, None).await;
+    assert_eq!(actions(&form), [CLOSE]);
+    assert_eq!(hub.board.held().as_deref(), Some("something else"));
 }
 
 #[tokio::test]
@@ -362,6 +391,7 @@ async fn three_failed_claims_end_the_code_and_a_new_one_can_be_made() {
     assert!(matches!(panel.refresh(), Some(Next::Again)));
     let form = panel.form();
     assert!(!words(&form).contains("draftyak-pair"), "a dead code");
+    assert_eq!(actions(&form), [CLOSE]);
     assert!(form.waiting && panel.refresh().is_none(), "news may follow");
     hub.hub.pass(GRACE);
     assert!(matches!(panel.refresh(), Some(Next::Again)));
@@ -543,7 +573,7 @@ async fn a_code_of_another_hub_is_never_shown_and_no_hub_is_said() {
         Err(Failure::refused("HUB_IDENTITY_MISMATCH"))
     );
     let reach = Reach::new(|| None, |_| Ok(()));
-    let mut panel = PairingPanel::new(reach, timer(&hub.hub));
+    let mut panel = PairingPanel::new(reach, Arc::new(Board::default()), timer(&hub.hub));
     let form = pressed(&mut panel, OPEN, Some(PIN)).await;
     assert_eq!(form.problem.as_deref(), Some("The hub didn't answer."));
 }
@@ -555,7 +585,7 @@ fn over(client: &HubClient) -> PairingPanel {
         move || Some(Arc::new(client.clone()) as Arc<dyn PairingHub>),
         |_| Ok(()),
     );
-    PairingPanel::new(reach, Timer::system())
+    PairingPanel::new(reach, Arc::new(Board::default()), Timer::system())
 }
 
 fn text(value: Value) -> Value {

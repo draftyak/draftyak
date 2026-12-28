@@ -6,6 +6,8 @@ pub mod approval;
 pub mod autostart;
 #[cfg(any(feature = "desktop", test))]
 pub mod bootstrap;
+#[cfg(any(feature = "desktop", test))]
+pub mod clipboard;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod device_store;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]

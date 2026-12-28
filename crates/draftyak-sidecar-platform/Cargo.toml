@@ -11,6 +11,8 @@ windows-sys = { version = "=0.61.2", default-features = false, features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_Memory",
   "Win32_System_Power",
   "Win32_System_Registry",
   "Win32_System_SystemServices",
@@ -25,6 +27,7 @@ objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = [
   "std",
   "NSApplication",
+  "NSPasteboard",
   "NSResponder",
   "NSWorkspace",
 ] }
@@ -39,3 +42,4 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "=0.9.12"
+gtk = "=0.18.2"

@@ -14,6 +14,7 @@ use crate::{
         operation::{Asked, Kind, tests::asked},
         panel::Panel,
     },
+    clipboard::{Clipboard, tests::Board},
     pairing_hub::{self, PairingHub, tests::Pairing},
 };
 
@@ -50,6 +51,7 @@ async fn a_native_caller_opens_the_form_of_a_checked_operation() {
 async fn the_tray_opens_the_pairing_form_and_hears_why_not() {
     let (app, shown) = (mock_app(), Shown::default());
     assert_eq!(pairing_hub::open(app.handle()), Err("HUB_NOT_READY"));
+    app.manage(Arc::new(Board::default()) as Arc<dyn Clipboard>);
 
     let (window, works) = (shown.clone(), Arc::new(AtomicBool::new(true)));
     let broken = works.clone();
@@ -79,6 +81,7 @@ async fn the_tray_opens_the_pairing_form_and_hears_why_not() {
 #[test]
 fn the_trays_entry_opens_the_pairing_beside_the_event_loop() {
     let (app, (sender, shown)) = (mock_app(), std::sync::mpsc::channel());
+    app.manage(Arc::new(Board::default()) as Arc<dyn Clipboard>);
     install(
         app.handle(),
         || None,

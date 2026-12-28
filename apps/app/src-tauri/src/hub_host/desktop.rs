@@ -16,6 +16,7 @@ use crate::approval::{
     send::hub::{SendHub, SendSource},
 };
 use crate::bootstrap;
+use crate::clipboard;
 use crate::device_store::DeviceStore;
 use crate::forget_window;
 use crate::hub_api::HubApi;
@@ -86,6 +87,7 @@ pub(crate) fn begin<R: Runtime>(
     site: Arc<Site>,
 ) -> Result<(), Box<dyn Error>> {
     let host = host(app).ok_or(UNAVAILABLE)?;
+    app.manage(clipboard::native::of(app));
     let events: Arc<dyn HubEvents> = tray::native::start(app, choice, host.clone(), site)?;
     host.attach(&events);
 

@@ -10,8 +10,9 @@ use super::{
     intake::{Intake, Show},
 };
 use crate::{
-    instance::PendingLink, link_registration, native_profile::desktop::data_directory,
-    profile::ProfileChoice, shell::PairingDoor, tray::native::log,
+    clipboard::Clipboard, instance::PendingLink, link_registration,
+    native_profile::desktop::data_directory, profile::ProfileChoice, shell::PairingDoor,
+    tray::native::log,
 };
 
 const PACE: Duration = Duration::from_secs(2);
@@ -38,6 +39,7 @@ pub fn start<R: Runtime>(
         };
         let connector = Connector::open(Setup {
             surroundings: surroundings.clone(),
+            clipboard: app.state::<Arc<dyn Clipboard>>().inner().clone(),
             folder,
             device_name,
             now: Now::system(),
