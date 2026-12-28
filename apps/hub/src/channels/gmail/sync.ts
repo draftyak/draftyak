@@ -75,7 +75,7 @@ const RESCAN: GmailSyncStep = Object.freeze({ kind: "rescan" });
 const STALE: GmailSyncStep = Object.freeze({ kind: "stale" });
 const CANCELLED: GmailSyncStep = Object.freeze({ kind: "cancelled" });
 const TRANSIENT: GmailChannelError = Object.freeze({ code: "TRANSIENT" });
-const TOO_LONG: GmailChannelError = Object.freeze({ code: "QUOTA_EXCEEDED" });
+const TOO_LONG: GmailChannelError = Object.freeze({ code: "UNSUPPORTED" });
 const wait = (waitMs: number): GmailSyncStep => Object.freeze({ kind: "wait", waitMs });
 const paged = (more: boolean, changes: number): GmailSyncStep =>
 	Object.freeze({ kind: "page", more, changes });

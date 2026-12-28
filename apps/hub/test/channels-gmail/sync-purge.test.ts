@@ -34,8 +34,11 @@ describe("purging an account's sync records", () => {
 		const large = rawMail("m1", "DYTEST large\r\n".repeat(330_000));
 		box.bodyAnswers.push(body(mail(1), large), body(mail(2), rawMail("m2")));
 		box.bodyAnswers.push(body(mail(3), rawMail("m3")));
-		for (let left = 3; left > 0; left--)
+		for (let left = 3; left > 0; left--) {
 			expect((await prefetch.step(box.ref(), signal)).worked).toBe(true);
+			// The large body, fetched first, is then the first to go and takes several steps.
+			box.clock.advance(1);
+		}
 		box.clock.advance(DAY_MS);
 		bodies.evict(box.ref());
 		const [message] = box.messages();

@@ -45,7 +45,16 @@ describe("polling", () => {
 	async function setup() {
 		const box = await mailbox(opened);
 		const stop = new AbortController();
-		const polling = () => new GmailPolling(box.services);
+		let services = box.services;
+		let current = new GmailPolling(services);
+		/** The same one until the hub is started again. */
+		const polling = () => {
+			if (services !== box.services) {
+				services = box.services;
+				current = new GmailPolling(services);
+			}
+			return current;
+		};
 		const step = () => polling().step(box.ref(), stop.signal);
 		/** Moves time in the steps polling asks for until the next call is made. */
 		const untilCall = async (limitMs: number): Promise<number> => {
@@ -89,19 +98,39 @@ describe("polling", () => {
 	});
 
 	it("backs off, honours the provider's own wait and starts a new series after a pause", async () => {
-		const { box, untilCall } = await setup();
+		const { box, polling, untilCall } = await setup();
 		box.answers.push(refusal("RATE_LIMITED", 90_000));
 		expect(await untilCall(0)).toBe(0);
 		const waits: number[] = [];
 		for (let attempt = 2; attempt <= 9; attempt++) {
 			box.answers.push(refusal("TRANSIENT"));
+			// Asking to resume shortens none of these waits, not even the pause at the end.
+			polling().resume(box.ref());
 			waits.push(await untilCall(HOUR_MS));
 		}
 		expect(waits.map((ms) => ms / 1_000)).toEqual([90, 60, 120, 240, 480, 900, 900, 900]);
 		box.answers.push(reply(page("gh1.p.100")), reply(page("gh1.p.101")));
-		expect(await untilCall(HOUR_MS)).toBe(30_000);
+		expect(await untilCall(HOUR_MS)).toBe(60_000);
 		expect(box.state()).toMatchObject({ historyId: "100", stopCode: null });
 		expect(await untilCall(HOUR_MS)).toBe(30_000);
+	});
+
+	it("asks every quarter of an hour after an exceeded limit and never gives up", async () => {
+		const { box, polling, untilCall } = await setup();
+		box.answers.push(reply(page("gh1.p.100", [mail(1)])));
+		expect(await untilCall(0)).toBe(0);
+		const waits: number[] = [];
+		for (let attempt = 1; attempt <= 10; attempt++) {
+			box.answers.push(refusal("QUOTA_EXCEEDED"));
+			waits.push(await untilCall(HOUR_MS));
+			polling().resume(box.ref());
+		}
+		expect(waits.map((ms) => ms / 1_000)).toEqual([30, ...Array(9).fill(900)]);
+		expect(box.state()).toMatchObject({ historyId: "100", stopCode: null });
+		box.answers.push(reply(page("gh1.p.101", [mail(2)])));
+		expect(await untilCall(HOUR_MS)).toBe(900_000);
+		expect(box.state()).toMatchObject({ historyId: "101", stopCode: null });
+		expect(box.messages()).toHaveLength(2);
 	});
 
 	it("stops on revoked access, says why, and goes on when it is resumed", async () => {
@@ -133,7 +162,7 @@ describe("polling", () => {
 		expect(await step()).toEqual(WORKED);
 		box.f.store.write((sql) => sql.run("UPDATE sync_scans SET ordinal=4095"));
 		expect(await step()).toEqual(WORKED);
-		expect(polling().status(box.ref()).stopCode).toBe("QUOTA_EXCEEDED");
+		expect(polling().status(box.ref()).stopCode).toBe("UNSUPPORTED");
 		expect(await untilCall(HOUR_MS)).toBe(Number.POSITIVE_INFINITY);
 		expect(box.messages()).toHaveLength(1);
 		// Asked for again, it goes on with the same page instead of the first.
@@ -182,6 +211,22 @@ describe("polling", () => {
 		await untilCall(0);
 		box.clock.setWall(NOW);
 		expect(await untilCall(0)).toBe(0);
+	});
+
+	it("ends a wait on time although the clock was set back meanwhile", async () => {
+		const { box, untilCall } = await setup();
+		box.answers.push(
+			refusal("RATE_LIMITED", 600_000),
+			refusal("TRANSIENT"),
+			reply(page("gh1.p.100")),
+		);
+		expect(await untilCall(0)).toBe(0);
+		expect(await untilCall(240_000)).toBe(Number.POSITIVE_INFINITY);
+		box.clock.setWall(NOW - 6 * HOUR_MS);
+		expect(await untilCall(HOUR_MS)).toBe(360_000);
+		// It was no success, so the next failure is the second one.
+		expect(await untilCall(HOUR_MS)).toBe(60_000);
+		expect(box.state()).toMatchObject({ historyId: "100", stopCode: null });
 	});
 
 	it("does nothing for an account that is no longer connected", async () => {

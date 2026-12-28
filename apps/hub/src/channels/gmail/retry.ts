@@ -28,7 +28,7 @@ const retryable: Readonly<Record<PluginErrorResult["code"], boolean>> = Object.f
 	AUTH_EXPIRED: false,
 	AUTH_REVOKED: false,
 	RATE_LIMITED: true,
-	QUOTA_EXCEEDED: false,
+	QUOTA_EXCEEDED: true,
 	CURSOR_EXPIRED: false,
 	NOT_FOUND: false,
 	PERMISSION_DENIED: false,
@@ -98,7 +98,8 @@ export function planGmailPollRetry(
 		if (deliverByMs !== undefined && nowMs >= deliverByMs) return stop("deadline");
 		if (!retryable[code]) return stop("non-retryable");
 
-		let backoff = MIN_DELAY_MS;
+		// An answer that was too large, or a quota that is used up, is still so in half a minute.
+		let backoff = code === "QUOTA_EXCEEDED" ? maxBackoffMs : MIN_DELAY_MS;
 		for (let previous = 1; previous < attempt && backoff < maxBackoffMs; previous++) {
 			backoff = backoff > maxBackoffMs - backoff ? maxBackoffMs : backoff * 2;
 		}
