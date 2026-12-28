@@ -1,9 +1,12 @@
 import { deepStrictEqual } from "node:assert";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import type { Challenge, SignedEnvelope } from "@draftyak/protocol/device-api";
+import type { Account } from "@draftyak/protocol/entities/account";
 import type { Schedule } from "@draftyak/protocol/snapshot";
 import fc from "fast-check";
+import type { NativeAccounts as Accounts } from "../../src/accounts/records.ts";
 import type { NativeOutboxVoidReason } from "../../src/outbox/propose.ts";
+import type { PluginSendsEnd } from "../../src/outbox/void-triggers.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
@@ -17,20 +20,24 @@ const { closeFixture, envelope, fixture, native } = await import(
 const { version } = await import("../outbox/claim-fixture.ts");
 const { credential, gmailReceipt, move } = await import("../outbox/settle-fixture.ts");
 const { sendMigrations, SLACK_CHANNEL, ticketFor } = await import("../outbox/settle-hub.ts");
+const { NativeAccounts } = await import("../../src/accounts/records.ts");
 const { AuthzError } = await import("../../src/authz/errors.ts");
 const { pairConfirmPinScope, revokePinScope } = await import("../../src/authz/scopes.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
+const { EventLog } = await import("../../src/events/log.ts");
 const { ChallengeError } = await import("../../src/identity/challenges.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { expireNativeOutboxMissed, expireNativeOutboxPending } = await import(
-	"../../src/outbox/propose.ts"
-);
+const { nativeTickPorts } = await import("../../src/outbox/native-tick.ts");
+const { expireNativeOutboxMissed } = await import("../../src/outbox/propose.ts");
 const { ProposalError } = await import("../../src/outbox/propose-errors.ts");
 const { settleNativeOutboxSend } = await import("../../src/outbox/settle.ts");
 const { SendTicketStorage } = await import("../../src/outbox/ticket-storage.ts");
 const { claimApprovedSend, readSendClaim } = await import("../../src/outbox/verifier.ts");
 const { voidNativeOutboxItem, voidNativeOutboxItems } = await import("../../src/outbox/void.ts");
+const { endNativeAccountSends, endNativePluginSends } = await import(
+	"../../src/outbox/void-triggers.ts"
+);
 const { CONFIRMATION_PRESETS } = await import("@draftyak/protocol/entities/device");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
 const { toBase64Url } = await import("@draftyak/protocol/scalars");
@@ -56,6 +63,15 @@ const ENDS = {
 	"not found later": "NEEDS_REAPPROVAL",
 } as const;
 type End = keyof typeof ENDS;
+/** What ends all open items of an account, with the reason for the owner. */
+const LOSSES = {
+	"read-only account": null,
+	"lost sign-in": "credential_lost",
+	"revoked token": "credential_lost",
+	"plugin off": "plugin_quarantined",
+	"plugin replaced": "plugin_quarantined",
+} as const;
+type Loss = keyof typeof LOSSES;
 
 /**
  * What can be the only thing wrong with an answer, up to the policy, and then with a request for a
@@ -86,6 +102,7 @@ export const CASES = [
 	"asked for an expired item",
 	"schedule too far ahead",
 	"proposed before the last change",
+	"proposed without the right to send",
 	"proposed after it was sent",
 	"draft locked",
 	"draft locked by a send",
@@ -110,6 +127,12 @@ export const CASES = [
 	"uncertain",
 	"proved later",
 	"not found later",
+	"read-only account",
+	"lost sign-in",
+	"revoked token",
+	"plugin off",
+	"plugin replaced",
+	"swept without a token",
 ] as const;
 type Case = (typeof CASES)[number];
 export type Counts = Record<Case, number>;
@@ -126,7 +149,8 @@ type State =
 	| "FAILED"
 	| "NEEDS_REAPPROVAL"
 	| "SUPERSEDED"
-	| "EXPIRED";
+	| "EXPIRED"
+	| "CANCELLED";
 const PENDING: readonly State[] = ["PENDING_APPROVAL"],
 	APPROVED: readonly State[] = ["APPROVED", "SCHEDULED"],
 	OPEN: readonly State[] = [...PENDING, ...APPROVED],
@@ -155,10 +179,15 @@ interface Calls {
 	/** Tells how a claimed item's request ended, and lets the item and its draft follow. */
 	settle(item: number, end: End): unknown;
 	missed(item: number): unknown;
+	/** The sweep, which also ends an item that lost its token. */
 	expired(item: number): unknown;
 	void(item: number, reason: NativeOutboxVoidReason): unknown;
 	/** Every open item with an approval of this device. */
 	voidOf(device: number): unknown;
+	/** Every open item of the draft's account. Each draft has its own account and plugin here. */
+	lose(draft: number, loss: Loss): unknown;
+	/** The account may send again and has a new token if it needs one. */
+	regain(draft: number): unknown;
 	tighten(draft: number): unknown;
 	/** From the command line, or by the device itself with its PIN. */
 	revoke(device: number, itself: boolean): unknown;
@@ -168,6 +197,14 @@ interface Calls {
 	rows(): unknown;
 }
 
+interface Draft {
+	updatedAt: number;
+	strict: boolean;
+	sent: boolean;
+	/** Whether its account may send, and whether a token for that is stored. */
+	allowed: boolean;
+	token: boolean;
+}
 interface Item extends Plan {
 	readonly draft: number;
 	readonly epoch: number;
@@ -218,7 +255,7 @@ function at<T>(list: readonly T[], index: number): T {
 class Oracle implements Calls {
 	readonly #seen: Counts;
 	readonly #replayCounts: boolean;
-	readonly #drafts: { updatedAt: number; strict: boolean; sent: boolean }[] = [];
+	readonly #drafts: Draft[] = [];
 	readonly #devices: { epoch: number; revoked: boolean }[];
 	readonly #approvals: Approval[] = [];
 	readonly items: Item[] = [];
@@ -236,13 +273,19 @@ class Oracle implements Calls {
 	}
 
 	propose(draft: number, device: number, { schedule, approvals, expiresAt }: Plan): string {
-		this.#drafts[draft] ??= { updatedAt: this.wall, strict: false, sent: false };
+		this.#drafts[draft] ??= {
+			updatedAt: this.wall,
+			strict: false,
+			sent: false,
+			allowed: true,
+			token: true,
+		};
 		const known = at(this.#drafts, draft),
 			mine = this.items.filter((item) => item.draft === draft),
 			live = mine.find(({ state }) => LIVE.includes(state));
 		if (this.#refusal(device)) return "PROPOSAL_STALE";
 		if (this.wall < known.updatedAt) {
-			if (!live && !known.sent) this.#seen["proposed before the last change"]++;
+			if (!live && !known.sent && known.allowed) this.#seen["proposed before the last change"]++;
 			return "PROPOSAL_STALE";
 		}
 		if (live) {
@@ -250,6 +293,10 @@ class Oracle implements Calls {
 			else if (live.state === "UNKNOWN") this.#seen["draft locked by an uncertain send"]++;
 			else this.#seen["draft locked"]++;
 			return "DRAFT_LOCKED";
+		}
+		if (!known.allowed) {
+			this.#seen["proposed without the right to send"]++;
+			return "POLICY_DENIED";
 		}
 		if (known.sent) {
 			this.#seen["proposed after it was sent"]++;
@@ -456,8 +503,8 @@ class Oracle implements Calls {
 		}
 	}
 	/**
-	 * What `claimApprovedSend` checks by itself. Its caller in the hub also asks the policy again, so
-	 * here an approved item passes although its policy has become stricter since.
+	 * What `claimApprovedSend` checks by itself. Its caller in the hub also asks the policy again and
+	 * needs a token and a plugin that is on, so here an approved item passes without them.
 	 */
 	claim(index: number): string {
 		const item = at(this.items, index),
@@ -478,7 +525,7 @@ class Oracle implements Calls {
 		item.state = "SENDING";
 		item.updatedAt = Math.max(this.wall, item.updatedAt);
 		item.claimedAt = item.updatedAt;
-		item.ticket = this.wall < deliverBy;
+		item.ticket = this.wall < deliverBy && at(this.#drafts, item.draft).token;
 		for (const approval of live) approval.consumedAt = item.claimedAt;
 		return "done";
 	}
@@ -506,10 +553,16 @@ class Oracle implements Calls {
 	}
 	expired(index: number): boolean {
 		const item = at(this.items, index);
-		if (!PENDING.includes(item.state) || this.wall < item.expiresAt) return false;
-		const approved = this.#live(item).length > 0;
-		this.#end(item, "EXPIRED", null, "missed");
-		this.#seen[approved ? "proposal expired with an approval" : "proposal expired"]++;
+		if (PENDING.includes(item.state) && this.wall >= item.expiresAt) {
+			const approved = this.#live(item).length > 0;
+			this.#end(item, "EXPIRED", null, "missed");
+			this.#seen[approved ? "proposal expired with an approval" : "proposal expired"]++;
+			return true;
+		}
+		// Proposed after the token was gone.
+		if (!OPEN.includes(item.state) || at(this.#drafts, item.draft).token) return false;
+		this.#end(item, "NEEDS_REAPPROVAL", "credential_lost", "credential_lost");
+		this.#seen["swept without a token"]++;
 		return true;
 	}
 	void(index: number, reason: string): boolean {
@@ -528,6 +581,24 @@ class Oracle implements Calls {
 				.map(({ item }) => item),
 		);
 		return [...items].filter((item) => this.void(item, "approver_revoked")).length;
+	}
+	lose(index: number, loss: Loss): void {
+		const draft = at(this.#drafts, index),
+			reason = LOSSES[loss];
+		if (loss === "revoked token") {
+			// Nothing is left to revoke. The sweep ends what was proposed since.
+			if (!draft.token) return;
+			draft.token = false;
+		} else if (loss === "read-only account" || loss === "lost sign-in") draft.allowed = false;
+		for (const item of this.items) {
+			if (item.draft !== index || !OPEN.includes(item.state)) continue;
+			if (this.#live(item).length > 0) this.#seen[loss]++;
+			if (reason) this.#end(item, "NEEDS_REAPPROVAL", reason, reason);
+			else this.#end(item, "CANCELLED", null, "policy");
+		}
+	}
+	regain(draft: number): void {
+		Object.assign(at(this.#drafts, draft), { allowed: true, token: true });
 	}
 	tighten(draft: number): void {
 		at(this.#drafts, draft).strict = true;
@@ -693,13 +764,20 @@ class World implements Calls {
 	readonly #strict: Set<string>;
 	readonly #drafts: Candidate[] = [];
 	/** Each draft's account has a stored token, which the ticket for a request names. */
-	readonly #tokens: string[] = [];
+	readonly #tokens: (string | null)[] = [];
+	readonly #accounts: Accounts;
+	readonly #plugins: PluginSendsEnd;
 	readonly #devices: TestDevice[];
 	readonly #items: { readonly id: string; readonly version: number; readonly draft: number }[] = [];
 	readonly #challenges: Known[] = [];
 	constructor(f: Fixture, strict: Set<string>) {
 		const { store, audit, key } = f.native,
-			vault = new CredentialVault(store, audit, key);
+			now = () => f.time.wall,
+			events = new EventLog(f.accountDatabase, now),
+			ends = endNativeAccountSends(f.target),
+			vault = new CredentialVault(store, audit, key, f.clock, undefined, ends);
+		this.#accounts = new NativeAccounts(f.accountDatabase, events, audit, now, ends);
+		this.#plugins = endNativePluginSends(f.target);
 		this.f = f;
 		this.#sends = { f, vault, storage: new SendTicketStorage(store, audit, vault, key, f.clock) };
 		this.#strict = strict;
@@ -796,6 +874,7 @@ class World implements Calls {
 		const { f } = this,
 			{ id, draft } = at(this.#items, item),
 			{ ownerId, kind } = this.#ownerOf(draft),
+			token = this.#tokens[draft],
 			input = {
 				outboxId: id,
 				version: version(f, id),
@@ -809,11 +888,8 @@ class World implements Calls {
 				claimApprovedSend(f.verifier, tx, scope, input),
 			);
 			// At its very last moment an item can be claimed, but no ticket can be issued any more.
-			if (f.time.wall < facts.deliverBy)
-				this.#sends.storage.insertInTransaction(
-					tx,
-					ticketFor(facts, at(this.#tokens, draft), kind),
-				);
+			if (token && f.time.wall < facts.deliverBy)
+				this.#sends.storage.insertInTransaction(tx, ticketFor(facts, token, kind));
 		});
 	}
 	settle(item: number, end: End): void {
@@ -856,7 +932,8 @@ class World implements Calls {
 		return expireNativeOutboxMissed(this.f.target, at(this.#items, item).id);
 	}
 	expired(item: number): boolean {
-		return expireNativeOutboxPending(this.f.target, at(this.#items, item).id);
+		const { target, clock } = this.f;
+		return nativeTickPorts(target, clock).pending.expire(at(this.#items, item).id);
 	}
 	void(item: number, reason: NativeOutboxVoidReason): boolean {
 		const { target } = this.f;
@@ -870,6 +947,38 @@ class World implements Calls {
 		return target.write(
 			(tx, scope) => voidNativeOutboxItems(target, tx, scope, selector, "approver_revoked").voided,
 		);
+	}
+	lose(draft: number, loss: Loss): void {
+		const { store } = this.f.native,
+			{ pluginInstanceId } = at(this.#drafts, draft).account,
+			token = this.#tokens[draft];
+		if (loss === "read-only account") this.#change(draft, { mode: "read_only" });
+		else if (loss === "lost sign-in")
+			this.#change(draft, { status: "credential_lost", deletionDeadline: 4_000_000_000_000 });
+		else if (loss === "plugin off") this.#plugins.switchedOff({ pluginInstanceId });
+		else if (loss === "plugin replaced")
+			store.write((tx) => this.#plugins.surfaceReplaced(tx, pluginInstanceId));
+		else if (token) {
+			const owner = this.#ownerOf(draft);
+			store.write((tx) => this.#sends.vault.invalidateInTransaction(tx, token, owner, "revoke"));
+			this.#tokens[draft] = null;
+		}
+	}
+	regain(draft: number): void {
+		this.#change(draft, { mode: "full", status: "active", deletionDeadline: null });
+		if (!this.#tokens[draft]) this.#signIn(draft);
+	}
+	#change(
+		draft: number,
+		change: Partial<Pick<Account, "mode" | "status" | "deletionDeadline">>,
+	): void {
+		const { accountDatabase, native: hub } = this.f,
+			{ accountId } = at(this.#drafts, draft).binding;
+		accountDatabase.write((scope) => {
+			const now = this.#accounts.get(scope, native.owner(hub), accountId);
+			if (!now) throw new Error("DYTEST account missing");
+			this.#accounts.replace(scope, { ...now.account, ...change }, now.generation);
+		});
 	}
 	tighten(draft: number): void {
 		this.#strict.add(at(this.#drafts, draft).binding.accountId);
@@ -1185,6 +1294,9 @@ async function approved(run: Run, given: Proposal): Promise<void> {
 	const asked = await ask(run, { item: 0, device: 0 });
 	if (asked !== undefined) await answer(run, asked, "right");
 }
+/** The sweep looks at an item, which may have expired or have lost its ground. */
+const sweepOf = (run: Run, item: number): Promise<boolean> =>
+	run.call(`the sweep looks at item ${item}`, (hub) => hub.expired(item));
 const clocks = (
 	to: fc.Arbitrary<ClockMove["to"]>,
 	by: fc.Arbitrary<number>,
@@ -1247,6 +1359,25 @@ const nothing = fc.constant<Command | undefined>(undefined),
 				await run.call(`the items of device ${device} stop`, (hub) => hub.voidOf(device));
 		},
 	),
+	/** An account or its plugin may no longer send. Often its draft is proposed again before it may. */
+	lose = command(
+		"lose",
+		fc.record({
+			item: choice,
+			loss: fc.constantFrom(...(Object.keys(LOSSES) as Loss[])),
+			again: fc.oneof(fc.constant(undefined), proposal),
+			swept: fc.boolean(),
+			regain: fc.boolean(),
+		}),
+		async (run, { item, loss, again, swept, regain }) => {
+			const { items } = run.oracle,
+				{ draft } = at(items, run.oracle.item(item, OPEN));
+			await run.call(`draft ${draft} can't be sent: ${loss}`, (hub) => hub.lose(draft, loss));
+			if (again && (await suggest(run, draft, again)) && swept)
+				await sweepOf(run, items.length - 1);
+			if (regain) await run.call(`draft ${draft} can be sent again`, (hub) => hub.regain(draft));
+		},
+	),
 	epoch = command("epoch", fc.constant({}), advance),
 	restored = command("restore", fc.constant({}), restore),
 	tighten = command("tighten", fc.record({ item: choice }), (run, given) => {
@@ -1286,8 +1417,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 			run.move({ to, by, clocks: "wall" });
 			const late = run.oracle.item(item, APPROVED);
 			await run.call(`is item ${late} missed`, (hub) => hub.missed(late));
-			const old = run.oracle.item(item, PENDING);
-			await run.call(`is item ${old} expired`, (hub) => hub.expired(old));
+			await sweepOf(run, run.oracle.item(item, to === "expiry" ? PENDING : OPEN));
 		},
 	),
 	/** A claimed item's request ends, often uncertainly. Before and after, its draft is proposed. */
@@ -1326,6 +1456,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 				{ weight: 1, arbitrary: claimAt("late", nothing, 0) },
 				{ weight: 2, arbitrary: claimAt("late", nothing, 1) },
 				{ weight: 3, arbitrary: claimAt("due", revoke, 0, 1) },
+				{ weight: 3, arbitrary: claimAt("due", lose, 0, 1) },
 				{ weight: 3, arbitrary: claimAt("due", restored, 0, 1) },
 			),
 		}),
@@ -1388,6 +1519,7 @@ const nothing = fc.constant<Command | undefined>(undefined),
 		[1, tighten],
 		[1, replace],
 		[1, stop],
+		[2, lose],
 		[2, command("overtake", fc.constant({}), overtake)],
 	),
 	/** A challenge and its answer, often with one mistake or with one change in between. */
@@ -1435,6 +1567,7 @@ const anything = oneOf(
 	[5, settle],
 	[6, sweep],
 	[3, stop],
+	[4, lose],
 	[2, tighten],
 	[1, revoke],
 	[1, epoch],
