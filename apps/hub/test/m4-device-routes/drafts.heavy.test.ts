@@ -74,7 +74,8 @@ async function ask(standing: Standing, target: string, value?: unknown): Promise
 			? http(port, "GET", target)
 			: http(port, "POST", target, [], JSON.stringify(value));
 	const { status, body } = await reply(port, prepared.identities[standing], bytes);
-	return { status: Number(status), body: JSON.parse(body) };
+	const text = Buffer.from(body, "latin1").toString("utf8");
+	return { status: Number(status), body: JSON.parse(text) };
 }
 /** One digest of everything that a request for a draft or a send could change. */
 function stored(): string {
@@ -330,4 +331,20 @@ it("takes a request up to its route's limit and refuses a larger one before its 
 	const { status, body } = await reply(port, desktop, http(port, "POST", target, [], text));
 	expect(status).toBe("200");
 	expect(DraftSaveResult.parse(JSON.parse(body)).outcome).toBe("saved");
+});
+
+it("hands over a page of long revisions whole, and the rest on the next one", async () => {
+	const long = (rev: number) => emailContent({ body: `${rev}${"€".repeat(99_999)}` });
+	let current = box.create(long(1));
+	for (let rev = 2; rev <= 8; rev++) current = box.append(current, long(rev));
+	const path = draftPath(current.draft.id, "/revisions");
+	const { status, body } = await ask("cli", path);
+	expect(status).toBe(200);
+	const { revisions, nextAfterRev } = DraftRevisionPage.parse(body);
+	expect(revisions.map(({ rev }) => rev)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+	expect(revisions.every(({ rev, content }) => content.body === long(rev).body)).toBe(true);
+	expect(await ask("cli", `${path}?afterRev=${nextAfterRev}`)).toEqual({
+		status: 200,
+		body: { draftId: current.draft.id, revisions: [current.revision], nextAfterRev: null },
+	});
 });

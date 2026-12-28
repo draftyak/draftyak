@@ -12,7 +12,6 @@ import { requiredAckCodes } from "@draftyak/protocol/statements";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NativeDeviceApiContext } from "../../src/api/device/context.ts";
 import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
-import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import type { ChannelAccounts } from "../../src/channels/account-ports.ts";
 import type { AccountDisconnectPort } from "../../src/identity/pending-admin/accounts.ts";
 import type { SendChannel, SendChannelParts } from "../../src/lifecycle/send-path.ts";
@@ -104,14 +103,6 @@ afterEach(async () => {
 });
 
 type Kind = "email" | "chat";
-/** What the web asks of the owner's drafts, on the session that is open. */
-function post(session: HubSession, peer: NativeDevicePeer, step: string, body: object): unknown {
-	const router = createNativeApiRouter(session, undefined, POLICY);
-	const bytes = Buffer.from(JSON.stringify(body));
-	const answer = router.dispatch(peer, "POST", `/api/v1/drafts/${step}`, bytes);
-	expect(answer.status).toBe(200);
-	return JSON.parse(Buffer.from(answer.body).toString("utf8"));
-}
 interface Reply {
 	readonly draftId: string;
 	readonly device: TestDevice;
@@ -151,7 +142,10 @@ async function saved(kind: Kind = "email"): Promise<Reply> {
 				: ({ ownerKind: "account", ownerId, kind: "slack-token" } as const);
 		store.write((tx) => vault.createInTransaction(tx, binding, credential(kind)));
 		const draftId = draft.draft.id;
-		post(session, device.peer, `${draftId}/revisions`, { expectedRev: 1, content });
+		const path = `/api/v1/drafts/${draftId}/revisions`;
+		const bytes = Buffer.from(canonicalize({ expectedRev: 1, content }));
+		const router = createNativeApiRouter(session);
+		expect(router.dispatch(device.peer, "POST", path, bytes).status).toBe(200);
 		return { draftId, device, account };
 	} finally {
 		vault.destroy();
@@ -195,36 +189,37 @@ async function stop(): Promise<void> {
 	running = undefined;
 }
 
-/** Asks the running hub for the send, through requestDraftSend. */
-async function request({ session }: Pick<Hub, "session">, reply: Reply): Promise<Waiting> {
-	const native = await sessionTransport(session, fixture.key(), fixture.folder);
-	try {
-		const { peer } = await connect(native, reply.device);
-		const body = { expectedRev: 2, schedule: { kind: "now" } };
-		const asked = post(session, peer, `${reply.draftId}/send-requests`, body);
-		const result = DraftSendResult.parse(asked);
-		if (result.kind !== "waiting") throw new Error("DYTEST not waiting");
-		return { ...reply, id: result.item.id };
-	} finally {
-		await closeSessionTransport(native);
-	}
+interface Answer {
+	readonly status: string;
+	readonly body: unknown;
 }
-
 /** One request of the device on a connection of its own. */
-async function ask(
+async function call(
 	{ context }: Hub,
-	{ device }: Waiting,
-	route: string,
+	{ device }: Reply,
+	method: string,
+	path: string,
 	body?: unknown,
-	id = "",
-): Promise<{ readonly status: string; readonly body: unknown }> {
-	const found = DEVICE_API_ROUTES.find((row) => row.id === route);
-	if (!found) throw new Error("DYTEST route missing");
+): Promise<Answer> {
 	const { port } = context.endpoint;
 	const text = body === undefined ? "" : canonicalize(body);
-	const bytes = http(port, found.method, found.path.replace("<id>", id), [], text);
-	const answer = await reply(port, device, bytes);
+	const answer = await reply(port, device, http(port, method, path, [], text));
 	return { status: answer.status, body: JSON.parse(answer.body) };
+}
+/** Asks the running hub to send the reply. */
+async function request(hub: Hub, draft: Reply): Promise<Waiting> {
+	const path = `/api/v1/drafts/${draft.draftId}/send-requests`;
+	const wanted = { expectedRev: 2, schedule: { kind: "now" } };
+	const { status, body } = await call(hub, draft, "POST", path, wanted);
+	expect(status).toBe("200");
+	const result = DraftSendResult.parse(body);
+	if (result.kind !== "waiting") throw new Error("DYTEST not waiting");
+	return { ...draft, id: result.item.id };
+}
+async function ask(hub: Hub, item: Waiting, route: string, body?: unknown, id = "") {
+	const found = DEVICE_API_ROUTES.find((row) => row.id === route);
+	if (!found) throw new Error("DYTEST route missing");
+	return call(hub, item, found.method, found.path.replace("<id>", id), body);
 }
 async function review(hub: Hub, item: Waiting): Promise<SendReview> {
 	const answer = await ask(hub, item, "send-review", undefined, item.id);
@@ -286,9 +281,10 @@ function change({ session }: Hub, { account }: Waiting, changes: Partial<Account
 	});
 }
 
+/** A change of the account, and the state it leaves a send in that was approved before. */
 const CHANGES = [
-	["paused", { status: "paused" }],
-	["read-only", { mode: "read_only" }],
+	["paused", { status: "paused" }, "APPROVED"],
+	["read-only", { mode: "read_only" }, "NEEDS_REAPPROVAL"],
 ] as const;
 
 describe("a reply that the owner asked to send", () => {
@@ -339,8 +335,8 @@ describe("a reply that the owner asked to send", () => {
 	);
 
 	it.each(CHANGES)(
-		"isn't sent when its account is %s after the approval",
-		async (_name, changes) => {
+		"isn't sent while its account is %s, and only a pause leaves it approved",
+		async (_name, changes, left) => {
 			const reply = await saved();
 			const hub = await open(POLICY);
 			const item = await request(hub, reply);
@@ -349,8 +345,10 @@ describe("a reply that the owner asked to send", () => {
 			const { channel, pass } = startSending(hub, "email");
 			await pass(MINUTE);
 			expect(channel.requests).toEqual([]);
-			// Held, or the owner has to look at it again.
-			expect(["APPROVED", "NEEDS_REAPPROVAL"]).toContain((await review(hub, item)).state);
+			expect((await review(hub, item)).state).toBe(left);
+			change(hub, item, { status: "active", mode: "full" });
+			await pass(MINUTE);
+			expect(channel.requests).toEqual(left === "APPROVED" ? [item.id] : []);
 		},
 	);
 
@@ -443,9 +441,10 @@ describe("the sources of the approvals", () => {
 		"let a send be approved with the facts of the hub itself only (%s)",
 		async (whose) => {
 			const reply = await saved();
+			const item = await request(await open(POLICY), reply);
+			await stop();
 			const key = fixture.key();
 			const session = await fixture.open({ masterKey: key });
-			const item = await request({ session }, reply);
 			const other = sessionFixture("draftyak-send-approval-other-");
 			const otherKey = other.key();
 			const elsewhere = await other.open({ masterKey: otherKey });
