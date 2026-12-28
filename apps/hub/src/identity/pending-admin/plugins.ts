@@ -45,6 +45,7 @@ const CODES: Readonly<Record<PluginActivationErrorCode, ChallengeErrorCode>> = O
 	// Final: these are no longer the files that were reviewed.
 	files: "STALE",
 	inactive: "UNAVAILABLE",
+	unsettled: "UNAVAILABLE",
 	unavailable: "UNAVAILABLE",
 });
 const read = HubStore.prototype.read;
