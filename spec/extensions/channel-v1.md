@@ -61,7 +61,7 @@ The hub reads only a result's `structuredContent`: on success it must match the 
 
 - `channel_describe` says which family of changes the plugin reports (`email` or `chat`), which organize actions it performs at the provider (`archive`, `unarchive`, `read`, `unread`, `label`, `unlabel`; any it doesn't list stay hub-local), and whether it serves attachments and listening.
 - A message is named by a `MessageRef`: `{kind: "email", providerId}` or `{kind: "chat", channelId, ts}`. `channel_mutate` takes 1 to 100 of them, and `labelIds` (1 to 20) exactly for `label` and `unlabel`.
-- The hub cancels a call after 30 s, and `channel_sync` after 120 s; a plugin that hasn't answered 5 s after the cancellation is stopped.
+- The hub cancels a call after 30 s, and `channel_sync` after 120 s. `channel_body_fetch` and `channel_attachment_fetch` end after 30 s without progress of a saved fetch, and after 10 minutes in any case ([Saved fetches of a message](../host-channel-v1.md#saved-fetches-of-a-message)). A plugin that hasn't answered 5 s after the cancellation is stopped.
 
 ### Changes
 

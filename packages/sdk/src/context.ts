@@ -48,13 +48,14 @@ export function createPluginContext(
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
 	listener?: ListenerScope,
 	draft?: DraftCall,
+	saving?: boolean,
 ): PluginContext {
 	return Object.freeze({
 		plugin: identity.plugin,
 		...(identity.account ? { account: identity.account } : {}),
 		...(identity.instance ? { instance: identity.instance } : {}),
 		signal,
-		fetch: hostFetch(host, signal, lookupScope, draft),
+		fetch: hostFetch(host, signal, lookupScope, draft, saving),
 		ws: Object.freeze({
 			// This socket would end with the call, so a listen call has to open its own on the listener.
 			open: (url: string): Promise<HostSocket> =>
