@@ -17,7 +17,12 @@ import {
 	NativeParsedStore,
 } from "../../sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MAX_BYTES } from "../../sync/raw-store.ts";
-import { applyGmailRead, readGmailMessage, releaseGmailRead } from "./body-read.ts";
+import {
+	applyGmailRead,
+	GMAIL_BODY_TOTAL_MS,
+	readGmailMessage,
+	releaseGmailRead,
+} from "./body-read.ts";
 import { gmailListingOpen } from "./cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "./job.ts";
 import {
@@ -151,6 +156,8 @@ export class GmailBodies implements GmailAccountTask {
 	readonly #keepMs: number;
 	readonly #requests = new Map<string, Request[]>();
 	readonly #ahead = new Map<string, { messageId: string; stop: AbortController }>();
+	/** The raw messages whose bytes are still on their way. */
+	readonly #arriving = new Set<string>();
 	constructor(options: GmailBodiesOptions) {
 		this.#options = options;
 		this.#keepMs = integer(options.keepDays ?? GMAIL_BODY_KEEP_DAYS, 1, 365) * DAY_MS;
@@ -330,13 +337,14 @@ export class GmailBodies implements GmailAccountTask {
 					if (saved !== undefined) refuse();
 					const opened = this.#save(account, messageId);
 					saved = opened.rawRef;
+					this.#arriving.add(saved);
 					return opened.writer;
 				} catch (error) {
 					refused = saved === undefined;
 					throw error;
 				}
 			},
-		});
+		}).finally(() => saved !== undefined && this.#arriving.delete(saved));
 		switch (read.kind) {
 			case "found":
 				// Only the bytes this very call saved are ever taken for the message.
@@ -393,6 +401,7 @@ export class GmailBodies implements GmailAccountTask {
 				return Object.freeze({ kind: "ready", body });
 			}
 			if (row?.evictionId) return { kind: "evicting" };
+			if (row && this.#arriving.has(row.rawRef)) return { kind: "absent" };
 			const message = sql.get<{ sizeBytes: number | null }>(
 				`SELECT size_bytes AS sizeBytes FROM main.content_messages
  WHERE id=? AND account_id=? AND generation=? AND user_id=?`,
@@ -430,7 +439,10 @@ export class GmailBodies implements GmailAccountTask {
 		const { raw, services } = this.#options;
 		return transact(services.database, (scope, sql) => {
 			const before = staged(sql, account.accountId);
-			const writer = beginRaw.call(raw, scope, account, { maxBytes: RAW_CONTENT_MAX_BYTES });
+			const writer = beginRaw.call(raw, scope, account, {
+				maxBytes: RAW_CONTENT_MAX_BYTES,
+				totalMs: GMAIL_BODY_TOTAL_MS,
+			});
 			const rawRef =
 				staged(sql, account.accountId).find((ref) => !before.includes(ref)) ?? refuse();
 			const now = integer(services.clock.wallMs());

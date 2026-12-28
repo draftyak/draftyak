@@ -61,7 +61,9 @@ const renewJob = JobQueue.prototype.renew;
 const cancelJob = JobQueue.prototype.cancel;
 
 const DAY_MS = 86_400_000;
-const CALL_DEADLINE_MS = 45_000;
+/** A large message may take long on a slow line, so only one that stands still is given up. */
+const CALL_SILENCE_MS = 45_000;
+export const GMAIL_BODY_TOTAL_MS = 600_000;
 const BUSY_MS = 1_000;
 export const GMAIL_BODY_UNITS: number = GMAIL_READ_UNITS.metadata + GMAIL_READ_UNITS.raw;
 const TRANSIENT: GmailMessageRead = Object.freeze({
@@ -137,6 +139,18 @@ export function applyGmailRead(
 	});
 }
 
+/** Tells of every piece of the message that arrives. */
+function watched(writer: JsonMemberWriter, arrived: () => void): JsonMemberWriter {
+	return Object.freeze({
+		write: (bytes, signal) => {
+			if (bytes.length > 0) arrived();
+			return writer.write(bytes, signal);
+		},
+		commit: (signal) => writer.commit(signal),
+		abort: () => writer.abort(),
+	} satisfies JsonMemberWriter);
+}
+
 /** Reads one stored message from Gmail through the plugin, as the account's one running job. */
 export async function readGmailMessage(
 	services: GmailSyncServices,
@@ -181,7 +195,9 @@ export async function readGmailMessage(
 	}
 	const reply = await runGmailCall({
 		clock,
-		deadlineMs: CALL_DEADLINE_MS,
+		deadlineMs: CALL_SILENCE_MS,
+		// The mailbox's sync waits meanwhile, which a message that nobody opened isn't worth.
+		totalMs: lane === "background" ? CALL_SILENCE_MS : GMAIL_BODY_TOTAL_MS,
 		signal,
 		renew: () => {
 			lease = transact(database, (scope) => {
@@ -189,12 +205,12 @@ export async function readGmailMessage(
 				return renewJob.call(jobs, scope, lease);
 			});
 		},
-		call: (abort) =>
+		call: (abort, progressed) =>
 			channel.body({
 				account: ref,
 				jobId,
 				message: Object.freeze({ kind: "email", providerId }),
-				openRaw,
+				openRaw: () => watched(openRaw(), progressed),
 				signal: abort,
 			}),
 	});

@@ -10,23 +10,26 @@ import { FakeClock, settle } from "../kernel/fake-clock.ts";
 
 const TRANSIENT = { kind: "error", error: { code: "TRANSIENT" } };
 
-function start(options: { deadlineMs?: number; renew?: () => void } = {}) {
+function start(options: { deadlineMs?: number; totalMs?: number; renew?: () => void } = {}) {
 	const clock = new FakeClock();
 	const stop = new AbortController();
 	const { promise, resolve, reject } = Promise.withResolvers<GmailChannelReply>();
 	let signal: AbortSignal | undefined;
+	let progressed: (() => void) | undefined;
 	let result: GmailCallOutcome | undefined;
 	let renewals = 0;
 	void runGmailCall({
 		clock,
 		deadlineMs: options.deadlineMs ?? 120_000,
+		totalMs: options.totalMs,
 		signal: stop.signal,
 		renew: () => {
 			renewals++;
 			options.renew?.();
 		},
-		call: (value) => {
+		call: (value, moved) => {
 			signal = value;
+			progressed = moved;
 			return promise;
 		},
 	}).then((value) => {
@@ -38,8 +41,16 @@ function start(options: { deadlineMs?: number; renew?: () => void } = {}) {
 		resolve,
 		reject,
 		signal: () => signal,
+		progressed: () => progressed?.(),
 		result: () => result,
 		renewals: () => renewals,
+		async pass(ms: number) {
+			for (let left = ms; left > 0; left -= 5_000) {
+				await settle();
+				clock.advance(Math.min(left, 5_000));
+			}
+			await settle();
+		},
 	};
 }
 
@@ -165,6 +176,41 @@ describe("one plugin call", () => {
 		run.clock.advance(5_000);
 		await settle();
 		expect(run.result()).toEqual(TRANSIENT);
+	});
+
+	it("gives a call that gets on more time, but never more than its total", async () => {
+		const run = start({ deadlineMs: 25_000, totalMs: 60_000 });
+		for (let piece = 0; piece < 2; piece++) {
+			await run.pass(20_000);
+			run.progressed();
+		}
+		await run.pass(15_000);
+		run.progressed();
+		await run.pass(4_999);
+		expect(run.signal()?.aborted).toBe(false);
+		await run.pass(1);
+		expect(run.signal()?.aborted).toBe(true);
+		run.resolve({ kind: "result", value: "late" });
+		await settle();
+		expect(run.result()).toEqual(TRANSIENT);
+	});
+
+	it("gives up a call that stands still, however much of its total is left", async () => {
+		const run = start({ deadlineMs: 25_000, totalMs: 60_000 });
+		await run.pass(10_000);
+		run.progressed();
+		await run.pass(24_999);
+		expect(run.signal()?.aborted).toBe(false);
+		await run.pass(1);
+		expect(run.signal()?.aborted).toBe(true);
+	});
+
+	it("gives a call without a total no more time for getting on", async () => {
+		const run = start({ deadlineMs: 25_000 });
+		await run.pass(20_000);
+		run.progressed();
+		await run.pass(5_000);
+		expect(run.signal()?.aborted).toBe(true);
 	});
 
 	it("stops at once with the worker", async () => {

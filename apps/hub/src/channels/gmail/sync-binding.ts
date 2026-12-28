@@ -126,11 +126,14 @@ export type GmailCallOutcome =
 
 export interface GmailCallOptions {
 	readonly clock: TimerClock;
+	/** How long the call may take, or with `totalMs` how long it may go without progress. */
 	readonly deadlineMs: number;
+	/** The end of a call that keeps making progress. */
+	readonly totalMs?: number;
 	readonly signal: AbortSignal;
 	/** Extends the job's lease, and throws once the call's result could no longer be stored. */
 	readonly renew: () => void;
-	readonly call: (signal: AbortSignal) => Promise<GmailChannelReply>;
+	readonly call: (signal: AbortSignal, progressed: () => void) => Promise<GmailChannelReply>;
 }
 
 const RENEW_MS = 10_000;
@@ -172,12 +175,16 @@ function outcome(raw: unknown): GmailCallOutcome {
  * date or late, its result is dropped and only its end is still waited for.
  */
 export async function runGmailCall(options: GmailCallOptions): Promise<GmailCallOutcome> {
-	const { clock, deadlineMs, signal, renew, call } = options;
+	const { clock, deadlineMs, totalMs = deadlineMs, signal, renew, call } = options;
 	if (signal.aborted) return CANCELLED;
 	const controller = new AbortController();
 	const started = clock.monotonicMs();
+	let movedAt = started;
+	const progressed = (): void => {
+		movedAt = clock.monotonicMs();
+	};
 	const reply = Promise.resolve()
-		.then(() => call(controller.signal))
+		.then(() => call(controller.signal, progressed))
 		.then(outcome, () => TRANSIENT);
 	const end = async (result: GmailCallOutcome): Promise<GmailCallOutcome> => {
 		controller.abort();
@@ -185,7 +192,8 @@ export async function runGmailCall(options: GmailCallOptions): Promise<GmailCall
 		return result;
 	};
 	for (;;) {
-		const left = Math.ceil(deadlineMs - (clock.monotonicMs() - started));
+		const until = Math.min(started + totalMs, movedAt + deadlineMs);
+		const left = Math.ceil(until - clock.monotonicMs());
 		if (left <= 0) return end(TRANSIENT);
 		const step = await withDeadline(clock, Math.min(RENEW_MS, left), () => reply, signal);
 		if (signal.aborted) return end(CANCELLED);

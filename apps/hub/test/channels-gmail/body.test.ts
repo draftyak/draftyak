@@ -269,6 +269,113 @@ describe("opening a message", () => {
 	});
 });
 
+describe("a message on a slow line", () => {
+	/** A message that is being fetched, and whose bytes the test sends. */
+	async function arriving(ahead = false) {
+		const t = await setup();
+		const call = held();
+		t.box.bodyAnswers.push(call.answer);
+		const first = ahead ? undefined : t.bodies.open(t.box.ref(), t.id(1));
+		const running = ahead
+			? t.bodies.fetch(t.box.ref(), t.id(1), { lane: "background", signal: t.stop.signal })
+			: t.step();
+		await settle();
+		const [asked] = t.box.bodyCalls;
+		if (!asked) throw new Error("DYTEST call is missing");
+		const { signal } = asked;
+		const writer = asked.openRaw();
+		const pass = async (ms: number) => {
+			for (let left = ms; left > 0; left -= 5_000) {
+				t.box.clock.advance(Math.min(left, 5_000));
+				await settle();
+			}
+		};
+		const bytes = rawMail("m1", "DYTEST text 1");
+		const size = Math.ceil(bytes.length / 12);
+		return {
+			t,
+			first,
+			running,
+			signal,
+			pass,
+			send: (piece: number) =>
+				writer.write(bytes.subarray(piece * size, (piece + 1) * size), signal),
+			sendNothing: () => writer.write(new Uint8Array(), signal),
+			async finish() {
+				const raw = await writer.commit(signal);
+				call.end(reply({ message: { ...mail(1), raw } }, 80));
+				await running;
+			},
+			async refuse() {
+				call.end(refusal("TRANSIENT"));
+				await running;
+			},
+		};
+	}
+
+	it("goes on for as long as it arrives, and is there for the reader who opens it again", async () => {
+		const m = await arriving();
+		for (let piece = 0; piece < 6; piece++) {
+			await m.pass(44_999);
+			await m.send(piece);
+		}
+		expect(await m.first).toEqual({ kind: "unavailable", reason: "late" });
+		const second = m.t.bodies.open(m.t.box.ref(), m.t.id(1));
+		for (let piece = 6; piece < 12; piece++) {
+			await m.pass(piece === 6 ? 5_000 : 44_999);
+			await m.send(piece);
+		}
+		expect(await second).toEqual({ kind: "unavailable", reason: "late" });
+		const third = m.t.bodies.open(m.t.box.ref(), m.t.id(1));
+		await m.finish();
+		await m.t.step();
+		expect((await third).kind).toBe("ready");
+		expect(m.t.box.bodyCalls).toHaveLength(1);
+		expect(m.t.count("gmail_bodies")).toBe(1);
+	});
+
+	it("is given up once nothing has arrived for forty-five seconds", async () => {
+		const m = await arriving();
+		await m.pass(20_000);
+		await m.send(0);
+		await m.pass(40_000);
+		await m.sendNothing();
+		await m.pass(4_999);
+		expect(m.signal.aborted).toBe(false);
+		await m.pass(1);
+		expect(m.signal.aborted).toBe(true);
+		await m.refuse();
+		expect(m.t.count("content_parsed_messages")).toBe(0);
+		m.t.box.bodyAnswers.push(answer(1));
+		expect((await m.t.open(m.t.id(1))).kind).toBe("ready");
+	});
+
+	it("gets no more than forty-five seconds while nobody has opened it", async () => {
+		const m = await arriving(true);
+		await m.pass(40_000);
+		await m.send(0);
+		await m.pass(4_999);
+		expect(m.signal.aborted).toBe(false);
+		await m.pass(1);
+		expect(m.signal.aborted).toBe(true);
+		await m.refuse();
+	});
+
+	it("is given up after ten minutes, even while it still arrives", async () => {
+		const m = await arriving();
+		for (let piece = 0; piece < 19; piece++) {
+			await m.pass(30_000);
+			await m.send(piece % 12);
+		}
+		await m.pass(29_999);
+		expect(m.signal.aborted).toBe(false);
+		await m.pass(1);
+		expect(m.signal.aborted).toBe(true);
+		await m.refuse();
+		expect(m.t.count("content_parsed_messages")).toBe(0);
+	});
+});
+
 describe("a fetch that may not be used", () => {
 	const saved = async (call: GmailBodyCall): Promise<string> => {
 		const done = await answer(1)(call);

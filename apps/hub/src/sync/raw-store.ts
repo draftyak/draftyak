@@ -24,6 +24,7 @@ export const RAW_CONTENT_MIGRATIONS: string = fileURLToPath(
 export const RAW_CONTENT_CHUNK_BYTES = 65_536;
 export const RAW_CONTENT_MAX_BYTES: number = HOST_JSON_MEMBER_MAX_DECODED_BYTES;
 export const RAW_CONTENT_STAGING_MS = 60_000;
+export const RAW_CONTENT_STREAM_MS = 600_000;
 const MAX_TIME = 0xffffffffffff;
 const DELETE_BATCH = 64;
 const SEARCH_BATCH = 2_048;
@@ -63,6 +64,10 @@ const byteOffset = Object.getOwnPropertyDescriptor(typedArray, "byteOffset")?.ge
 export interface RawWriteLimits {
 	readonly maxBytes?: number;
 	readonly ttlMs?: number;
+}
+export interface RawStreamLimits extends RawWriteLimits {
+	/** Lets every write start `ttlMs` again, so that only silence ends the writer before this time. */
+	readonly totalMs?: number;
 }
 export interface RawContentSlice {
 	readonly bytes: Uint8Array;
@@ -188,10 +193,12 @@ interface WriterState {
 	readonly ref: MetadataAccountRef;
 	readonly expiresAt: number;
 	readonly startsAt: number;
-	readonly endsAt: number;
+	readonly ttlMs: number;
+	readonly lastsUntil: number;
 	readonly maxBytes: number;
 	readonly pending: Uint8Array;
 	readonly hash: Hash;
+	endsAt: number;
 	used: number;
 	total: number;
 	persisted: number;
@@ -293,15 +300,21 @@ export class NativeRawStore {
 		const now = monotonic(this.#clock.monotonicMs());
 		if (state.phase !== "open" || now < state.startsAt || now >= state.endsAt) refuse();
 	}
+	/** The stored row keeps its first date, which only counts once this process is gone. */
+	#prolong(state: WriterState): void {
+		const now = monotonic(this.#clock.monotonicMs());
+		state.endsAt = Math.min(state.lastsUntil, now + state.ttlMs);
+		this.#open.set(state.blobId, state.endsAt);
+	}
 	begin(
 		scope: WorkScope,
 		input: MetadataAccountRef,
-		limits: RawWriteLimits = {},
+		limits: RawStreamLimits = {},
 	): JsonMemberWriter {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input);
 			const ownerId = this.#account(scope, sql, ref);
-			const options = fields(limits, [], ["maxBytes", "ttlMs"]);
+			const options = fields(limits, [], ["maxBytes", "ttlMs", "totalMs"]);
 			const maxBytes = integer(
 				options.maxBytes === undefined ? RAW_CONTENT_MAX_BYTES : options.maxBytes,
 				0,
@@ -311,6 +324,11 @@ export class NativeRawStore {
 				options.ttlMs === undefined ? RAW_CONTENT_STAGING_MS : options.ttlMs,
 				1,
 				RAW_CONTENT_STAGING_MS,
+			);
+			const total = integer(
+				options.totalMs === undefined ? ttl : options.totalMs,
+				ttl,
+				RAW_CONTENT_STREAM_MS,
 			);
 			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - RAW_CONTENT_STAGING_MS);
 			const startsAt = monotonic(this.#clock.monotonicMs());
@@ -349,6 +367,8 @@ export class NativeRawStore {
 				ref,
 				expiresAt: createdAt + ttl,
 				startsAt,
+				ttlMs: ttl,
+				lastsUntil: startsAt + total,
 				endsAt: startsAt + ttl,
 				maxBytes,
 				pending: new Uint8Array(RAW_CONTENT_CHUNK_BYTES),
@@ -443,6 +463,7 @@ export class NativeRawStore {
 					await Promise.resolve();
 					this.#live(state);
 					signal(abortSignal);
+					if (bytes.length > 0) this.#prolong(state);
 					write.call(this.#database, (scope) =>
 						this.#work(scope, (sql) => {
 							if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
