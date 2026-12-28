@@ -259,6 +259,7 @@ describe("the owner's approval of a plugin", () => {
 		["approval", SPENT],
 		["files", STALE],
 		["inactive", UNAVAILABLE],
+		["unsettled", UNAVAILABLE],
 		["unavailable", UNAVAILABLE],
 		// The device still has the right, so there is no code for its loss.
 		["forbidden", UNAVAILABLE],
