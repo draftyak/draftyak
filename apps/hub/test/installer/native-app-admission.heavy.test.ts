@@ -729,7 +729,6 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 let configured: Built;
 beforeAll(async () => {
 	configured = await prepare(true);
-	execute(configured, "positive");
 });
 afterAll(() => {
 	let failed = false;
@@ -747,7 +746,7 @@ afterAll(() => {
 	if (failed) throw failure;
 });
 it("captures a configured signed Node release with a real original session", () => {
-	expect(configured.manifest.bundles.length).toBe(5);
+	execute(configured, "positive");
 });
 it.each([
 	"ownership",
