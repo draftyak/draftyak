@@ -67,6 +67,7 @@ desktop-tests = ["dep:draftyak-transport", "dep:tauri", "dep:tauri-build", "dep:
 draftyak-desktop-pairing = { path = "../../../crates/draftyak-desktop-pairing", optional = true }
 draftyak-native-profile-resource = { path = "../../../crates/draftyak-native-profile-resource" }
 draftyak-protocol = { path = "../../../crates/draftyak-protocol" }
+draftyak-recovery-capsule = { path = "../../../crates/draftyak-recovery-capsule" }
 draftyak-sidecar-platform = { path = "../../../crates/draftyak-sidecar-platform", optional = true }
 draftyak-transport = { path = "../../../crates/draftyak-transport", optional = true, default-features = false }
 idna = { version = "=1.1.0", default-features = false, features = ["alloc", "compiled_data"] }

@@ -43,6 +43,7 @@ pub mod power;
 #[cfg(any(feature = "desktop", test))]
 pub mod profile;
 pub mod quit;
+pub mod restore;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod shell;
 pub mod shutdown;

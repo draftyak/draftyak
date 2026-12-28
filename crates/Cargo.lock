@@ -974,6 +974,7 @@ dependencies = [
  "draftyak-desktop-pairing",
  "draftyak-native-profile-resource",
  "draftyak-protocol",
+ "draftyak-recovery-capsule",
  "draftyak-sidecar-platform",
  "draftyak-transport",
  "gtk",
