@@ -397,7 +397,12 @@ describe("a mailbox whose sign-in Google has ended", () => {
 		}).catch(() => undefined);
 		await stopped.promise;
 		const session = await hub.reopen();
-		const handle = createNativeGmailSignInHandle(session, hub.f.native.key, hub.clock);
+		const handle = createNativeGmailSignInHandle(
+			session,
+			hub.f.native.key,
+			hub.clock,
+			PUBLIC_POLICY,
+		);
 		const { credentials } = handle.get().clients;
 		expect(credentials.deadline(accountId) !== null).toBe(marked);
 		expect(account(accountId)?.status).toBe(marked ? "credential_lost" : "active");

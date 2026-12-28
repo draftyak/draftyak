@@ -5,6 +5,7 @@ import type { TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import { type HubSession, nativeMailServices } from "../../src/lifecycle/session.ts";
+import { withOwnOutbox } from "../../src/outbox/own-outbox.ts";
 import { recordInstance } from "../../src/plugins/activation/instances.ts";
 import type { BundledPluginId } from "../../src/plugins/installer/index.ts";
 import { PUBLIC_POLICY } from "./connection/google-fixture.ts";
@@ -39,7 +40,7 @@ export function mailboxSetup(
 	masterKey: MasterKey,
 	clock: TimerClock,
 ): MailboxSetup {
-	const { store, audit, devices } = session;
+	const { store, audit, devices, identity } = session;
 	const { accounts, database, events } = nativeMailServices(session);
 	const userId = devices.currentState().ownerUserId ?? "";
 	const vault = new CredentialVault(store, audit, masterKey, clock);
@@ -48,6 +49,9 @@ export function mailboxSetup(
 		vault,
 		database,
 		events,
+		audit,
+		withOutbox: (work) =>
+			withOwnOutbox({ store, audit, devices, identity, masterKey, clock }, work),
 		egressPolicy: PUBLIC_POLICY,
 		now: () => clock.wallMs(),
 	});

@@ -37,6 +37,7 @@ const [
 	{ systemClock },
 	HubSessions,
 	{ createHubLifecycle },
+	{ withOwnOutbox },
 	{ createNativeProposalProviders },
 	{ destroyNativeOutboxProposals, NativeOutboxProposals },
 	{ SendApprovalVerifier },
@@ -66,6 +67,7 @@ const [
 	import("../../src/kernel/clock.ts"),
 	import("../../src/lifecycle/session.ts"),
 	import("../../src/lifecycle/state.ts"),
+	import("../../src/outbox/own-outbox.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/propose.ts"),
 	import("../../src/outbox/verifier.ts"),
@@ -395,7 +397,7 @@ export class RuntimeHub {
 	async #prepare(options: readonly MailboxOptions[]): Promise<void> {
 		const key = this.#files.key(),
 			session = await this.#files.open({ masterKey: key }),
-			{ store, audit, devices } = session;
+			{ store, audit, devices, identity } = session;
 		for (const namespace of [
 			"content",
 			"rawcontent",
@@ -419,6 +421,12 @@ export class RuntimeHub {
 						vault,
 						database: box.database,
 						events: box.events,
+						audit,
+						withOutbox: (work) =>
+							withOwnOutbox(
+								{ store, audit, devices, identity, masterKey: key, clock: systemClock },
+								work,
+							),
 						egressPolicy: { deniedAddresses: [], deniedPorts: [] },
 					});
 				if (!noTokens)

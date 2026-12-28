@@ -17,6 +17,7 @@ import { ChallengeService } from "../../src/identity/challenges.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { withOwnOutbox } from "../../src/outbox/own-outbox.ts";
 import { NativeOutboxProposals } from "../../src/outbox/propose.ts";
 import { SendApprovalVerifier } from "../../src/outbox/verifier.ts";
 import type { SqlValue } from "../../src/store/store.ts";
@@ -98,6 +99,9 @@ function services(life: LifecycleFixture, timeoutMs: number): PurgeServices {
 			vault,
 			database: connections,
 			events: new EventLog(connections, now),
+			audit,
+			withOutbox: (work) =>
+				withOwnOutbox({ store, audit, devices: registry, identity, masterKey: key, clock }, work),
 			egressPolicy: PUBLIC_POLICY,
 			now,
 			timeoutMs,

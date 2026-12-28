@@ -10,6 +10,7 @@ import type {
 	AdminAcceptedFacts,
 } from "../../src/identity/challenges-admin.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { withOwnOutbox } from "../../src/outbox/own-outbox.ts";
 import { idOf, owner } from "../authz/native-fixture.ts";
 import { MAILBOX, PUBLIC_POLICY, REDIRECT } from "./connection/google-fixture.ts";
 import type { EmailAccount } from "./lifecycle-fixture.ts";
@@ -31,10 +32,14 @@ beforeEach(async () => {
 	account = await f.signedIn({ address: MAILBOX, pluginInstanceId });
 	approved = undefined;
 	// The installed plugin and the owner's PIN approval are stand-ins; the rest is the hub's own.
+	const { registry, store } = f.life;
+	const { audit, identity, key } = f.native;
+	const own = { store, audit, devices: registry, identity, masterKey: key, clock: f.clock };
 	signIn = new GmailSignIn({
-		store: f.life.store,
+		store,
 		vault: f.vault,
-		audit: f.native.audit,
+		audit,
+		withOutbox: (work) => withOwnOutbox(own, work),
 		authorizer: f.native.authorizer,
 		google: new GoogleSignInRequests(PUBLIC_POLICY),
 		egressPolicy: PUBLIC_POLICY,

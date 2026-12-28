@@ -5,6 +5,7 @@ import type {
 	ChannelServiceParts,
 	ChannelServicesFault,
 } from "../../lifecycle/channel-services.ts";
+import { withOwnOutbox } from "../../outbox/own-outbox.ts";
 import { SchedulerLoop, type TickContext } from "../../outbox/scheduler-loop.ts";
 import { activePluginInstance } from "../../plugins/activation/instances.ts";
 import type { SqlReader } from "../../store/store.ts";
@@ -59,13 +60,15 @@ const GMAIL_INSTANCE =
 /** Keeps every connected Gmail mailbox current through the installed plugin while the hub runs. */
 export function gmailChannelService(parts: ChannelServiceParts): ChannelService {
 	const { clock, devices, gate, mail, networkPolicy, onError, ownerUserId, plugins } = parts;
-	const { store, vault } = parts;
+	const { audit, store, vault } = parts;
 	const { cursors, database, engine, events, pages } = mail;
 	const { refresh } = new GmailAccountClients({
 		store,
 		vault,
 		database,
 		events,
+		audit,
+		withOutbox: (work) => withOwnOutbox(parts, work),
 		egressPolicy: networkPolicy,
 		now: () => clock.wallMs(),
 	});

@@ -110,6 +110,7 @@ export interface ChannelServiceParts {
 	readonly masterKey: MasterKey;
 	readonly accounts: NativeAccounts;
 	readonly devices: DeviceRegistry;
+	readonly identity: HubSession["identity"];
 	/** The session's one set. Its stores and queues only work with each other. */
 	readonly mail: NativeMailServices;
 	readonly plugins: ChannelPlugins;
@@ -306,6 +307,7 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			masterKey,
 			accounts: mail.accounts,
 			devices,
+			identity: session.identity,
 			mail,
 			plugins,
 			ownerUserId,

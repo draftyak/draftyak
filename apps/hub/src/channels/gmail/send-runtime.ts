@@ -27,7 +27,7 @@ interface StoredMail {
 
 /** Sending through Gmail for the accounts of this session, with their own tokens and synced mail. */
 export function openGmailSendChannel(parts: SendChannelParts): GmailSendChannel {
-	const { store, vault, accounts, ownerUserId, networkPolicy, clock } = parts,
+	const { store, audit, vault, accounts, outbox, ownerUserId, networkPolicy, clock } = parts,
 		now = (): number => clock.wallMs(),
 		database = new WorkDatabase(store),
 		facts = createGmailAccountFacts(parts),
@@ -36,6 +36,8 @@ export function openGmailSendChannel(parts: SendChannelParts): GmailSendChannel 
 			vault,
 			database,
 			events: new EventLog(database, now),
+			audit,
+			withOutbox: (work) => work(outbox),
 			egressPolicy: networkPolicy,
 			now,
 		});
