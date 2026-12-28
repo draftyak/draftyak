@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, globSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { reservedWord, testTier, tierFiles } from "../../../reserved-tests.ts";
 import type { StepContext } from "./registry.ts";
 
 // A package's unit tier or, with a file, that one file of its heavy tier.
@@ -41,10 +42,17 @@ interface Report {
 
 export const slashed = (file: string): string => file.replaceAll("\\", "/");
 
+// The package's fast test files, without the reserved ones, which every such run leaves out.
+const fastFiles = (root: string, folder: string): string[] =>
+	globSync(`${folder}/${tierFiles.unit}`, { cwd: root, exclude: ["**/node_modules"] })
+		.map(slashed)
+		.filter((file) => testTier(file) === "unit" && !reservedWord.test(file))
+		.toSorted();
+
 // Exit code 0 isn't enough: Vitest passes skipped tests and a heavy run without files, and only the
 // heavy tier of some packages reads DRAFTYAK_STRICT_SKIPS. So the suite's own report must show that
-// its files ran and that every test passed, except those that `maySkip` lets go. The words of the
-// package's script go to Vitest directly: ctx.turbo takes no arguments for a script, so it can
+// all its files ran and that every test passed, except those that `maySkip` lets go. The words of
+// the package's script go to Vitest directly: ctx.turbo takes no arguments for a script, so it can
 // neither pick a file nor ask for a report. The gate's build step has built the packages.
 export async function runSuite(
 	ctx: StepContext,
@@ -95,6 +103,13 @@ export async function runSuite(
 	if (covered.length === 0) return failed("the run covered no file");
 	if (file !== undefined && covered.join() !== `${folder}/${file}`) {
 		return { tests, problem: `the run covered ${covered.join(", ")}` };
+	}
+	if (file === undefined) {
+		const [left, ...more] = fastFiles(ctx.root, folder).filter((own) => !covered.includes(own));
+		if (left !== undefined) {
+			const others = more.length === 0 ? "" : ` and ${more.length} more`;
+			return { tests, problem: `the run left out ${left}${others}` };
+		}
 	}
 	const empty = files.filter(({ results }) => results.length === 0).map((entry) => entry.file);
 	if (empty.length > 0) return { tests, problem: `no tests in ${empty.join(", ")}` };
