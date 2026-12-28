@@ -523,7 +523,8 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 			cwd: app,
 			env,
 			encoding: "utf8",
-			timeout: 60000,
+			// These modes unpack and check every version that the release holds.
+			timeout: mode === "plugin-activation" || mode === "plugin-approval" ? 120000 : 60000,
 			maxBuffer: 4096,
 			windowsHide: true,
 			shell: false,

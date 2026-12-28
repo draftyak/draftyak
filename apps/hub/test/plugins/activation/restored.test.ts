@@ -41,7 +41,9 @@ describe("a plugin after a restore", { concurrent: false }, () => {
 				code: "approval",
 			});
 		expect(world.active(gmail)).toBeUndefined();
+		expect(world.service.isOn(gmail.id, gmail.version)).toBe(false);
 		world.apply(world.approval(review));
+		expect(world.service.isOn(gmail.id, gmail.version)).toBe(true);
 		await runs(world, gmail);
 	});
 
@@ -72,7 +74,9 @@ describe("a version that the running release doesn't hold", { concurrent: false 
 		await world.switchOn(gmail);
 		await world.restart([newer, slack]);
 		expect(await settled(world.service.start(gmail.id))).toEqual({ code: "release" });
+		expect(world.service.isOn(newer.id, newer.version)).toBe(false);
 		await world.switchOn(newer, "plugin.upgrade");
+		expect(world.service.isOn(newer.id, newer.version)).toBe(true);
 		await runs(world, newer);
 	});
 

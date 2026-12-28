@@ -33,6 +33,7 @@ import {
 	openNativeAppAdmission,
 } from "../../../src/installer/native-app-admission.ts";
 import { nativeApprovals, nativePluginActivations } from "../../../src/lifecycle/session.ts";
+import { stageShippedPlugins } from "../../../src/plugins/activation/index.ts";
 import { openNativePluginActivations } from "../../../src/plugins/activation/native.ts";
 import {
 	assertNativePluginInstallerCatalogueCurrent,
@@ -223,6 +224,8 @@ async function candidateInstaller(session, admission) {
 	await refuses(() => nativeAppAdmissionReviewInputs(admission, session));
 	await refuses(() => nativeAppAdmissionCandidateArchive(admission, session, candidate.id, candidate.package.version));
 }
+/** The switch unpacks the release's plugins by itself; an empty pass ends after that. */
+const madeReady = (plugins) => stageShippedPlugins(plugins, { versions: [] });
 async function pluginActivation(session, peer) {
 	const id = "channel-gmail";
 	const unavailable = "Native plugin activation unavailable.";
@@ -240,6 +243,13 @@ async function pluginActivation(session, peer) {
 	step = 1;
 	const off = [];
 	const plugins = await openNativePluginActivations(session, { host, approvals, switchedOff: (told) => off.push(told), surfaceReplaced: () => {} });
+	const registry = await session.plugins();
+	const allReady = async () => {
+		await madeReady(plugins);
+		const waiting = session.store.read((sql) => registry.list(sql)).flatMap((item) => item.waiting);
+		assert.deepEqual(waiting.map(({ version }) => version), ["99.2.3", "2.2.3", "3.2.3", "4.2.3", "5.2.3"]);
+	};
+	await allReady();
 	const approve = async (version, kind) => {
 		const candidate = await plugins.stage(id, version);
 		const review = await plugins.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });
@@ -281,6 +291,8 @@ async function pluginActivation(session, peer) {
 	assert.equal(activation.revoked && active() === undefined, true);
 	assert.deepEqual(off, [{ pluginId: id, pluginInstanceId: instance.pluginInstanceId, state: "disabled" }]);
 	await refuses(() => plugins.start(id), unavailable);
+	step = 7;
+	await allReady();
 	assert.equal(globalThis[Symbol.for("draftyak.test.installer.executed")] === true, false);
 }
 /** The session's own switch and approvals, as the app composes them. */
@@ -292,6 +304,8 @@ async function pluginApproval(session, { peer, signing }) {
 	step = 1;
 	const plugins = await nativePluginActivations(session);
 	assert.equal(plugins === await nativePluginActivations(session), true);
+	await madeReady(plugins);
+	assert.equal((await session.plugins()).findCandidate(id, "99.2.3") !== undefined, true);
 	const approve = async (version, kind) => {
 		const candidate = await plugins.stage(id, version);
 		const operation = await service.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });

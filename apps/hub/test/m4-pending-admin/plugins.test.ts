@@ -72,7 +72,7 @@ function pluginSwitch(f: ServiceFixture) {
 	};
 	const activations: Omit<
 		PluginActivations,
-		"stage" | "disable" | "quarantine" | "start" | "misused" | "save"
+		"isOn" | "stage" | "disable" | "quarantine" | "start" | "misused" | "save"
 	> = {
 		async open(peer, raw) {
 			const { kind, ids } = raw as PluginOperationRequest;
