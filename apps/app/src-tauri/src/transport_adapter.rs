@@ -14,7 +14,7 @@ use draftyak_transport::{
     key_store::PairedHub,
     tls::{DialError, PinnedConnection},
 };
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::Instant};
 
 use crate::trust::{Admission, HubTrust, TrustError};
 
@@ -22,6 +22,9 @@ use crate::trust::{Admission, HubTrust, TrustError};
 const CONNECTING: Duration = Duration::from_secs(25);
 /// Requests on the wire at once. Later ones wait, and stop waiting when the trust ends.
 const EXCHANGES: usize = 8;
+/// The hub's own limit on a pairing window. Its end can get lost with the network, so it also
+/// counts here.
+const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HubError {
@@ -125,11 +128,12 @@ impl HubClient {
     pub async fn request(&self, request: &DeviceRequest) -> Result<HubAnswer, HubError> {
         let admission = self.trust.admit()?;
         let mut answer = self.exchange(&admission, request).await?;
-        let connection = answer.take_connection();
-        Ok(HubAnswer {
-            answer,
-            window: connection.map(|connection| (connection, admission)),
-        })
+        let window = answer.take_connection().map(|connection| Window {
+            connection,
+            admission,
+            until: Instant::now() + PAIRING_WINDOW,
+        });
+        Ok(HubAnswer { answer, window })
     }
 
     /// Asks the hub what it knows about this device, and stores a later epoch it reports.
@@ -208,7 +212,12 @@ impl HubClient {
 /// The hub's answer. An opened pairing window lasts only while this is kept.
 pub struct HubAnswer {
     answer: DeviceAnswer,
-    window: Option<(HeldConnection, Admission)>,
+    window: Option<Window>,
+}
+struct Window {
+    connection: HeldConnection,
+    admission: Admission,
+    until: Instant,
 }
 impl fmt::Debug for HubAnswer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -219,15 +228,17 @@ impl HubAnswer {
     pub fn body(&self) -> &[u8] {
         self.answer.body()
     }
-    /// Completes when an opened pairing window is over, at the hub or because the trust in it
-    /// ended here. Its owner waits on this for as long as it shows the window.
+    /// Completes when an opened pairing window is over: at the hub, because its time is up, or
+    /// because the trust in the hub ended here. Its owner waits on this for as long as it shows the
+    /// window.
     pub async fn closed(&mut self) {
-        if let Some((connection, admission)) = &mut self.window {
-            let _ = admission.run(connection.closed()).await;
+        if let Some(window) = &mut self.window {
+            let over = window.admission.run(window.connection.closed());
+            let _ = tokio::time::timeout_at(window.until, over).await;
         }
-        if let Some((connection, admission)) = self.window.take() {
-            connection.end().await;
-            drop(admission);
+        if let Some(window) = self.window.take() {
+            window.connection.end().await;
+            drop(window.admission);
         }
     }
 }

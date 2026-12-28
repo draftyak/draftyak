@@ -14,6 +14,10 @@ const WINDOW: &str = "Each send has a window of 15 minutes to 24 hours after its
     is still closed when that window ends, the send is never made late: it needs your approval \
     again.";
 
+/// The list holds only sends with a time. An approved message also waits for its undo time.
+const JUST_APPROVED: &str = "A message you approved a moment ago may not have gone out yet. If \
+    DraftYak is still closed 15 minutes after your approval, that message needs your approval again.";
+
 pub fn html(number: u64, page: &Page) -> String {
     let content = match page {
         Page::Ask(list) => ask(number, list),
@@ -41,7 +45,8 @@ fn ask(number: u64, list: &List) -> String {
         Some(summary) => sends(summary),
     };
     text + &format!(
-        "<div class=\"choices\">\n\
+        "<p>{JUST_APPROVED}</p>\n\
+         <div class=\"choices\">\n\
          <form id=\"keep\" action=\"/keep\"><button autofocus>Keep running</button></form>\n\
          <form action=\"/quit/{number}\"><button>Quit anyway</button></form>\n</div>"
     )

@@ -209,8 +209,14 @@ fn the_page_says_when_it_shows_only_part_of_the_list_a_changed_one_or_none() {
     assert!(!empty.contains("<table>"));
     let unknown = ask_page(None, false);
     assert!(unknown.contains("can't read your scheduled sends"));
-    for page in [empty, unknown] {
+    for page in [page, empty, unknown] {
         assert!(page.contains("Keep running") && page.contains("Quit anyway"));
+        // The hub counts such a message as no scheduled one.
+        assert!(page.contains(
+            "<p>A message you approved a moment ago may not have gone out yet. If DraftYak is \
+             still closed 15 minutes after your approval, that message needs your approval \
+             again.</p>"
+        ));
     }
     let stopping = html(8, &Page::Stopping);
     assert!(!stopping.contains("<button"), "nothing left to choose");
