@@ -276,14 +276,21 @@ export function decodeHistoryPage(wire: unknown, options: HistoryOptions): Histo
 					changes.set(ref.providerId, change);
 				}
 			}
-			if (data.messages !== undefined) {
-				for (const entry of array(data.messages)) {
-					const ref = reference(entry),
-						matched = changes.get(ref.providerId);
-					if (!matched || matched.threadId !== ref.threadId) invalidHistory();
-				}
+			const named = data.messages === undefined ? [] : array(data.messages).map(reference);
+			if (changes.size + named.length === 0) invalidHistory();
+			for (const { providerId, threadId } of named) {
+				if ((threads.get(providerId) ?? threadId) !== threadId) invalidHistory();
+				threads.set(providerId, threadId);
+				if (changes.has(providerId) || state.get(providerId)?.kind === "deleted") continue;
+				// Google may name a message without saying what has changed, so all of it is read again.
+				changes.set(providerId, {
+					threadId,
+					message: false,
+					returned: true,
+					labels: false,
+					deleted: false,
+				});
 			}
-			if (changes.size === 0) invalidHistory();
 			const needed = new Set(reads);
 			for (const [providerId, { deleted }] of changes)
 				if (deleted) needed.delete(providerId);

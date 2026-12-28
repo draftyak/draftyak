@@ -81,6 +81,15 @@ describe("Gmail limit answers", () => {
 		},
 	);
 
+	it.each(["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"])(
+		"takes a 403 for %s as a limit",
+		(reason) => {
+			expect(gmailLimit(403, null, answer("Limit Exceeded", reason), now)).toEqual({
+				limit: "rate",
+			});
+		},
+	);
+
 	it.each([200, 400, 401, 404, 409, 500, 503])("reports no limit for HTTP %i", (status) => {
 		expect(gmailLimit(status, "60", answer("Mail sending"), now)).toBeUndefined();
 	});

@@ -9,7 +9,11 @@ export interface GmailLimitAnswer {
 	readonly retryAfterMs?: number;
 }
 
-const RATE_REASONS: ReadonlySet<unknown> = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
+const RATE_REASONS: ReadonlySet<unknown> = new Set([
+	"dailyLimitExceeded",
+	"rateLimitExceeded",
+	"userRateLimitExceeded",
+]);
 const MAIL_SENDING = /\bmail sending\b/i;
 const CONCURRENT = /\btoo many concurrent requests\b/i;
 const RETRY_AT =

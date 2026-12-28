@@ -562,8 +562,10 @@ describe("Gmail history transport", () => {
 	it.each([
 		["history", "rateLimitExceeded"],
 		["history", "userRateLimitExceeded"],
+		["history", "dailyLimitExceeded"],
 		["hydration", "rateLimitExceeded"],
 		["hydration", "userRateLimitExceeded"],
+		["hydration", "dailyLimitExceeded"],
 	] as const)(
 		"maps %s HTTP 403 reason %s without retry or a partial page",
 		async (where, reason) => {

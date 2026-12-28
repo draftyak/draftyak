@@ -218,8 +218,23 @@ describe("Gmail history page DATA reduction", () => {
 		expect(refused(() => reduce(wire))).toBe(true);
 	});
 
-	it("refuses generic summary-only history rather than silently advancing it", () => {
-		expect(refused(() => reduce(page([{ id: "1001", messages: [reference()] }]), []))).toBe(true);
+	it("reads a message again when its record doesn't say what has changed", () => {
+		const named = (historyId: string, ...ids: string[]) => ({
+			id: historyId,
+			messages: ids.map((id) => reference(id)),
+		});
+		expect(reduce(page([named("1001", "m1")])).changes).toEqual([messageChange()]);
+		expect(refused(() => reduce(page([named("1001", "m1")]), []))).toBe(true);
+		const both = { ...labels("m2"), ...named("1001", "m2", "m1") };
+		expect(reduce(page([both]), [message("m1"), message("m2")]).changes).toEqual([
+			messageChange("m1"),
+			{ kind: "email.labels", providerId: "m2", threadId: "t1", labelIds: ["INBOX"] },
+		]);
+		const after = reduce(page([deleted(), named("1002", "m1")], "1002"), []);
+		expect(after).toMatchObject({
+			changes: [{ kind: "email.deleted", providerId: "m1" }],
+			lastId: "1002",
+		});
 	});
 
 	it("does not duplicate typed changes when the summary repeats the same message", () => {
@@ -239,10 +254,14 @@ describe("Gmail history page DATA reduction", () => {
 		expect(refused(() => reduce(page([deleted(), labels("m1", "1002")], "1002")))).toBe(true);
 	});
 
-	it("refuses a summary reference absent from the typed changes", () => {
-		expect(refused(() => reduce(page([{ ...added(), messages: [reference("foreign")] }])))).toBe(
-			true,
-		);
+	it("refuses a record that names nothing, or a message in two threads", () => {
+		for (const record of [
+			{ id: "1001" },
+			{ id: "1001", messages: [] },
+			{ ...added(), messages: [reference("m1", "t2")] },
+			{ id: "1001", messages: [reference("m1", "t1"), reference("m1", "t2")] },
+		])
+			expect(refused(() => reduce(page([record])))).toBe(true);
 	});
 
 	it.each(["id", "threadId", "internalDate"])(

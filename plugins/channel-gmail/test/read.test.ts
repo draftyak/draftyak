@@ -334,6 +334,7 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 		[403, "forbidden", "PERMISSION_DENIED"],
 		[403, "rateLimitExceeded", "RATE_LIMITED"],
 		[403, "userRateLimitExceeded", "RATE_LIMITED"],
+		[403, "dailyLimitExceeded", "RATE_LIMITED"],
 		[404, undefined, "NOT_FOUND"],
 		[429, undefined, "RATE_LIMITED"],
 		[503, undefined, "TRANSIENT"],
