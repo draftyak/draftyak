@@ -1,4 +1,7 @@
-use std::fs;
+use std::{
+    fs,
+    sync::{Arc, OnceLock},
+};
 
 use serde_json::json;
 
@@ -8,6 +11,12 @@ use crate::{
     onboarding::fixture::{CODES, Scene, again, closed, followed, press, shown, vector_code},
 };
 
+/// A hub that has its owner, who hasn't confirmed the code yet.
+fn owned() -> Scene {
+    let scene = Scene::new();
+    scene.keep(2, &vector_code().0);
+    scene
+}
 /// The panel right after the PIN.
 async fn panel(scene: &Scene) -> Box<dyn Panel> {
     after_pin(&scene.keeper(), vec!["A note."]).await
@@ -45,7 +54,7 @@ fn every_start_before_the_owner_carries_the_same_code_and_none_does_afterwards()
         let code = scene.keeper().code_for_start(hub_there).unwrap();
         assert_eq!(code.unwrap(), first);
     }
-    keeper.settle().unwrap();
+    assert_eq!([(); 2].map(|()| keeper.settle().unwrap()), [false, true]);
     assert!(keeper.code_for_start(true).unwrap().is_none());
     // The folder was emptied, so the next hub starts without an owner.
     assert_eq!(keeper.code_for_start(false).unwrap().unwrap(), first);
@@ -127,6 +136,21 @@ fn a_hub_whose_code_is_gone_shows_at_its_next_start_whether_it_has_an_owner() {
 }
 
 #[test]
+fn a_hub_that_was_ready_without_taking_its_code_has_an_owner() {
+    let scene = Scene::new();
+    fs::remove_file(scene.folder.join("mk.recovery")).unwrap();
+    let keeper = scene.keeper();
+    assert_eq!(keeper.binding(), Ok(Binding::StartAgain));
+    for _ in 0..2 {
+        assert!(keeper.code_for_start(true).unwrap().is_some());
+        assert_eq!(keeper.binding(), Ok(Binding::Owned));
+    }
+    // This start made the file.
+    scene.hub_file(94);
+    assert_eq!(keeper.binding(), Ok(Binding::Bound));
+}
+
+#[test]
 fn a_new_hub_starts_beside_the_files_of_the_old_one() {
     let scene = Scene::new();
     let hub = [
@@ -176,6 +200,34 @@ fn a_new_hub_starts_beside_the_files_of_the_old_one() {
     assert!(scene.folder.join("mk.recovery").exists());
 }
 
+// Only Windows keeps a file in its place while another program has it open.
+#[cfg(windows)]
+#[test]
+fn a_hub_whose_files_can_not_all_be_moved_keeps_every_one() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let scene = Scene::new();
+    let names = ["draftyak.db", "mk.recovery", "snapshots"];
+    fs::write(scene.folder.join(names[0]), "").unwrap();
+    fs::create_dir(scene.folder.join(names[2])).unwrap();
+    let place = scene.folder.join("replaced-hub-1");
+    let (keeper, kept) = (scene.keeper(), scene.kept());
+    for name in &names[..2] {
+        let mut alone = fs::OpenOptions::new();
+        let open = alone.read(true).share_mode(0).open(scene.folder.join(name));
+        keeper.begin_anew();
+        let refused = keeper.code_for_start(true).map(|_| ());
+        assert_eq!(refused, Err("HUB_FOLDER_NOT_CLEARED"));
+        assert!(names.iter().all(|name| scene.folder.join(name).exists()));
+        assert!(!place.exists());
+        assert_eq!(scene.kept(), kept);
+        drop(open.unwrap());
+    }
+    keeper.begin_anew();
+    keeper.code_for_start(true).unwrap();
+    assert!(names.iter().all(|name| place.join(name).exists()));
+}
+
 #[test]
 fn what_a_first_start_left_that_was_cut_off_is_out_of_the_way_of_a_new_hub() {
     let scene = Scene::new();
@@ -193,6 +245,28 @@ fn what_a_first_start_left_that_was_cut_off_is_out_of_the_way_of_a_new_hub() {
     // Without it there is nothing to move and no folder to make.
     keeper.code_for_start(false).unwrap();
     assert!(!scene.folder.join("replaced-hub-2").exists());
+}
+
+#[test]
+fn a_new_hub_that_is_asked_for_during_a_start_comes_with_the_next_one() {
+    let scene = Scene::new();
+    let (codes, folder) = (scene.codes.clone(), scene.folder.join(""));
+    let own = Arc::new(OnceLock::<Arc<RecoveryKeeper>>::new());
+    let asking = own.clone();
+    let keeper = RecoveryKeeper::new(
+        move || {
+            if let Some(keeper) = asking.get() {
+                keeper.begin_anew();
+            }
+            codes.open_recovery_code(CODES)
+        },
+        move || Some(folder.clone()),
+    );
+    let keeper = own.get_or_init(|| Arc::new(keeper));
+    keeper.code_for_start(true).unwrap();
+    assert!(scene.folder.join("mk.recovery").exists());
+    keeper.code_for_start(true).unwrap();
+    assert!(!scene.folder.join("mk.recovery").exists());
 }
 
 #[test]
@@ -217,7 +291,7 @@ fn a_hub_that_can_not_be_moved_does_not_start() {
 
 #[tokio::test]
 async fn the_code_is_shown_until_two_groups_come_back_and_never_again() {
-    let scene = Scene::new();
+    let scene = owned();
     let (_, groups) = vector_code();
     let mut panel = panel(&scene).await;
     let form = shown(&*panel);
@@ -260,7 +334,7 @@ async fn the_code_is_shown_until_two_groups_come_back_and_never_again() {
 
 #[tokio::test]
 async fn a_panel_closed_early_comes_back_and_shows_the_same_code_on_request() {
-    let scene = Scene::new();
+    let scene = owned();
     let mut first = panel(&scene).await;
     closed(first.press(press("later", &[], &[])).await);
     first.closed();
@@ -291,12 +365,15 @@ async fn a_panel_closed_early_comes_back_and_shows_the_same_code_on_request() {
 
 #[tokio::test]
 async fn a_code_that_the_hub_never_took_is_not_shown() {
-    let scene = Scene::new();
+    let scene = owned();
     fs::remove_file(scene.folder.join("mk.recovery")).unwrap();
     assert!(unconfirmed(&scene.keeper()).await.is_none());
     assert!(scene.kept().is_some());
     scene.hub_file(94);
     later(&scene).await;
+    // The hub has its owner and a code from elsewhere, because no PIN ever went there from here.
+    scene.keep(1, &vector_code().0);
+    assert!(unconfirmed(&scene.keeper()).await.is_none());
 
     // It vanished or broke while the hub took the PIN.
     scene.codes.remove_record(CODES).unwrap();
@@ -310,7 +387,7 @@ async fn a_code_that_the_hub_never_took_is_not_shown() {
 
 #[tokio::test]
 async fn a_press_that_the_form_does_not_offer_does_nothing() {
-    let scene = Scene::new();
+    let scene = owned();
     let (_, groups) = vector_code();
     let mut panel = panel(&scene).await;
     let all: Vec<_> = ["first", "second"]
@@ -325,7 +402,7 @@ async fn a_press_that_the_form_does_not_offer_does_nothing() {
 
 #[tokio::test]
 async fn a_store_that_keeps_its_copy_is_told_and_tried_again() {
-    let scene = Scene::new();
+    let scene = owned();
     let (_, groups) = vector_code();
     let mut panel = panel(&scene).await;
     again(panel.press(press("ask", &[], &[])).await);
@@ -345,7 +422,7 @@ async fn a_store_that_keeps_its_copy_is_told_and_tried_again() {
 
 #[tokio::test]
 async fn a_locked_store_is_told_and_the_code_comes_once_it_opens() {
-    let scene = Scene::new();
+    let scene = owned();
     scene.codes.fail_reads(true).unwrap();
     let mut panels = [panel(&scene).await, later(&scene).await];
     for panel in &mut panels {
@@ -358,7 +435,7 @@ async fn a_locked_store_is_told_and_the_code_comes_once_it_opens() {
     scene.keep(9, &[1; 20]);
     let lost = followed(panels[0].press(press("read", &[], &[])).await);
     assert_eq!(shown(&*lost)["title"], "Your recovery code is gone");
-    scene.keep(1, &vector_code().0);
+    scene.keep(2, &vector_code().0);
     for panel in &mut panels {
         again(panel.press(press("read", &[], &[])).await);
     }
@@ -369,7 +446,7 @@ async fn a_locked_store_is_told_and_the_code_comes_once_it_opens() {
 
 #[tokio::test]
 async fn no_debug_output_holds_a_group_of_the_code() {
-    let scene = Scene::new();
+    let scene = owned();
     let form = format!("{:?}", panel(&scene).await.form());
     assert!(form.contains("Your recovery code"));
     assert!(holds_no_group(&form));

@@ -22,7 +22,6 @@ use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Ton
 /// What the hub makes from the code, as `mk.recovery` in the profile's folder.
 const HUB_FILE: &str = "mk.recovery";
 const HUB_FILE_BYTES: u64 = 94;
-const DATABASE: &str = "draftyak.db";
 /// The hub's name for the unused database of a first start that was cut off
 /// (`apps/hub/src/lifecycle/first-run.ts`).
 const UNFINISHED: &str = "draftyak.db.unfinished";
@@ -50,17 +49,19 @@ enum Kept {
     Damaged,
 }
 
-/// What the next hub start does.
+/// What the next hub start does, or what the last one did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Plan {
-    /// It carries the kept code, if there is one.
+    /// The next one carries the kept code, if there is one.
     Usual,
-    /// It carries a code that is kept nowhere. A hub without an owner refuses to start with that,
-    /// and one with an owner opens.
+    /// The last one carried it. A hub without an owner made its file from it before it was ready.
+    Carried,
+    /// The next one carries a code that is kept nowhere. A hub without an owner refuses to start
+    /// with that, and one with an owner opens.
     Ask,
-    /// The last start asked that way, so a hub that runs has an owner.
+    /// The last one asked that way, so a hub that runs has an owner.
     Asked,
-    /// It puts the hub's files aside first.
+    /// The next one puts the hub's files aside first.
     NewHub,
 }
 
@@ -101,24 +102,28 @@ impl RecoveryKeeper {
             // start is cut off too, so a failure stops nothing.
             let _ = self.put_aside(is_unfinished);
         }
-        let code = if hub_there && plan != Plan::NewHub {
+        let (code, last) = if hub_there && plan != Plan::NewHub {
             match store.load() {
-                Ok(kept) => (kept.stage == RecoveryStage::Offered).then_some(kept.code),
-                Err(StoreError::Missing | StoreError::Corrupt) => {
-                    if matches!(plan, Plan::Ask | Plan::Asked) && self.hub_has_code()? {
-                        *self.plan() = Plan::Asked;
-                        Some(RecoveryCode::random().map_err(StoreError::code)?)
-                    } else {
-                        // This must not keep a hub from starting that took its code long ago.
-                        None
-                    }
+                Ok(kept) if kept.stage == RecoveryStage::Offered => (kept.code, Plan::Carried),
+                Err(StoreError::Missing | StoreError::Corrupt)
+                    if matches!(plan, Plan::Ask | Plan::Asked) && self.hub_has_code()? =>
+                {
+                    let unknown = RecoveryCode::random().map_err(StoreError::code)?;
+                    (unknown, Plan::Asked)
                 }
+                // A missing code must not keep a hub from starting that took it long ago.
+                Ok(_) | Err(StoreError::Missing | StoreError::Corrupt) => return Ok(None),
                 Err(error) => return Err(error.code()),
             }
         } else {
-            Some(store.offer().map_err(StoreError::code)?)
+            (store.offer().map_err(StoreError::code)?, Plan::Carried)
         };
-        Ok(code.map(|code| Zeroizing::new(*code.bytes())))
+        let mut next = self.plan();
+        // What a panel asked for meanwhile counts for the next start.
+        if *next == Plan::Usual {
+            *next = last;
+        }
+        Ok(Some(Zeroizing::new(*code.bytes())))
     }
 
     /// The hub must not get an owner before it took a code that can still be shown. Otherwise
@@ -126,6 +131,10 @@ impl RecoveryKeeper {
     pub(super) fn binding(&self) -> Result<Binding, &'static str> {
         let store = self.store()?;
         if !self.hub_has_code()? {
+            if *self.plan() == Plan::Carried {
+                // Another start wouldn't change that: only a hub with an owner ignores its code.
+                return Ok(Binding::Owned);
+            }
             store.offer().map_err(StoreError::code)?;
             return Ok(Binding::StartAgain);
         }
@@ -149,15 +158,22 @@ impl RecoveryKeeper {
         *self.plan() = Plan::NewHub;
     }
 
-    /// From here on the hub may have an owner, so no later start carries the code.
-    pub(super) fn settle(&self) -> Result<(), &'static str> {
-        self.store()?.settle().map_err(StoreError::code)
+    /// From here on the hub may have an owner, so no later start carries the code. Tells whether
+    /// that was so before.
+    pub(super) fn settle(&self) -> Result<bool, &'static str> {
+        let store = self.store()?;
+        let before = store.load().map_err(StoreError::code)?.stage;
+        store.settle().map_err(StoreError::code)?;
+        Ok(before == RecoveryStage::Settled)
     }
 
-    /// What waits for the hub's owner. The hub has to hold the code too.
+    /// What waits for the hub's owner. A code that is still offered is none: the hub never got a PIN
+    /// from here, so it has its owner from elsewhere and ignores every code.
     fn waiting(&self) -> Result<Kept, &'static str> {
         match self.store()?.load() {
-            Ok(kept) if self.hub_has_code()? => Ok(Kept::Code(kept.code)),
+            Ok(kept) if kept.stage == RecoveryStage::Settled && self.hub_has_code()? => {
+                Ok(Kept::Code(kept.code))
+            }
             Ok(_) | Err(StoreError::Missing) => Ok(Kept::Nothing),
             Err(StoreError::Corrupt) => Ok(Kept::Damaged),
             Err(error) => Err(error.code()),
@@ -191,9 +207,8 @@ impl RecoveryKeeper {
     }
 }
 
-/// Moves what `goes` names into a new folder beside it and deletes nothing. The database goes last:
-/// a hub without its other files still says that it refuses the code, but one that lost only its
-/// database doesn't, so an interrupted move can be asked for again.
+/// Moves what `goes` names into a new folder beside it and deletes nothing. If one file can't move,
+/// all stay: a hub that lost only some of them no longer says what is wrong with it.
 fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder)? {
@@ -205,7 +220,6 @@ fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
     if names.is_empty() {
         return Ok(());
     }
-    names.sort_by_key(|name| name.eq_ignore_ascii_case(DATABASE));
     let mut number = 1;
     let place = loop {
         let place = folder.join(format!("replaced-hub-{number}"));
@@ -216,8 +230,14 @@ fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
             made => break made.map(|()| place)?,
         }
     };
-    for name in names {
-        fs::rename(folder.join(&name), place.join(&name))?;
+    for (at, name) in names.iter().enumerate() {
+        if let Err(error) = fs::rename(folder.join(name), place.join(name)) {
+            for name in &names[..at] {
+                let _ = fs::rename(place.join(name), folder.join(name));
+            }
+            let _ = fs::remove_dir(&place);
+            return Err(error);
+        }
     }
     Ok(())
 }
