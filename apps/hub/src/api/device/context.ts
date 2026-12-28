@@ -436,9 +436,15 @@ function dispatch(
 			return result;
 		}
 		if (isAuthorityDeviceRequest(request)) {
+			const listeners = owner.pairingListeners ?? unavailable();
+			if (request.route === "listener-status") {
+				// An address can have come or gone since the listeners were last looked at.
+				await listeners.settle();
+				admitted(owner);
+			}
 			session.store.read((db) => authorizer.requirePeerRoute(db, peer, request.route));
 			const authority = nativeDeviceAuthority(session);
-			const result = await dispatchAuthorityDeviceRequest(authority, peer, request);
+			const result = await dispatchAuthorityDeviceRequest(authority, peer, request, listeners);
 			admitted(owner);
 			return result;
 		}

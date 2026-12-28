@@ -5,8 +5,12 @@ import {
 	NativeListenError,
 	type NativeListenFailure,
 } from "../../authz/native-peer.ts";
+import { NativeAdminError } from "../../identity/admin-errors.ts";
 import type { DeviceBind } from "../../identity/device-pairing/addresses.ts";
-import { followDeviceListeners } from "../../identity/device-pairing/listener-changes.ts";
+import {
+	followDeviceListeners,
+	removeDeviceBind,
+} from "../../identity/device-pairing/listener-changes.ts";
 import { deviceListeners } from "../../identity/device-pairing/listener-record.ts";
 import { onThisComputer } from "../../identity/device-pairing/this-computer.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
@@ -22,7 +26,13 @@ export interface PairingListenerStatus {
 export interface PairingListeners {
 	/** Matches the open listeners to the record; it reports what it can't open and never fails. */
 	settle(): Promise<void>;
+	/** In the order in which an admin added them. */
 	status(): readonly PairingListenerStatus[];
+	/**
+	 * Takes an address away for an admin's device and closes it with every connection made there.
+	 * False when the record has no such address.
+	 */
+	remove(peer: NativeDevicePeer, id: string): Promise<boolean>;
 	close(): Promise<void>;
 }
 
@@ -116,10 +126,22 @@ export function openPairingListeners(
 		settle,
 		status: () =>
 			Object.freeze(
-				[...held.values()].map(({ bind: { id, address, port }, state, reached }) =>
-					Object.freeze({ id, address, port, state, reached: reached() }),
-				),
+				[...held.values()]
+					.sort((left, right) => (left.bind.id < right.bind.id ? -1 : 1))
+					.map(({ bind: { id, address, port }, state, reached }) =>
+						Object.freeze({ id, address, port, state, reached: reached() }),
+					),
 			),
+		async remove(peer: NativeDevicePeer, id: string): Promise<boolean> {
+			try {
+				session.store.write((tx) => removeDeviceBind(session, tx, id, { kind: "device", peer }));
+			} catch (error) {
+				if (error instanceof NativeAdminError && error.code === "NOT_FOUND") return false;
+				throw error;
+			}
+			await settle();
+			return true;
+		},
 		async close(): Promise<void> {
 			closed = true;
 			clearTimeout(retry);
