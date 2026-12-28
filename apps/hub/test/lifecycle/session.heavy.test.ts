@@ -84,8 +84,10 @@ const compiledSessionModes = [
 	"missing-devices",
 	"invalid-devices",
 	"missing-gmail-receipts",
+	"missing-slack-receipts",
 	"missing-accounts",
 	"missing-pluginregistry",
+	"missing-pluginactivation",
 	"missing-outbox",
 	"missing-challenges",
 	"missing-verifier",
@@ -103,7 +105,7 @@ const compiledSessionModes = [
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-four staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty-five staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -159,6 +161,7 @@ it.each(compiledSessionModes)(
 				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
+				["outbox/migrations/0003_slack_receipts.sql", "outbox/migrations/0003_slack_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 				[
 					"plugins/registry/migrations/0001_registry.sql",
@@ -167,6 +170,10 @@ it.each(compiledSessionModes)(
 				[
 					"plugins/registry/migrations/0002_candidates.sql",
 					"plugins/registry/migrations/0002_candidates.sql",
+				],
+				[
+					"plugins/activation/migrations/0001_instances.sql",
+					"plugins/activation/migrations/0001_instances.sql",
 				],
 				[
 					"outbox/propose-migrations/0001_proposals.sql",
@@ -256,9 +263,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 24,
-				businessTables: 55,
-				bookkeepingTables: 48,
+				schemas: 25,
+				businessTables: 57,
+				bookkeepingTables: 50,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

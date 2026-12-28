@@ -53,6 +53,7 @@ import {
 } from "../lib/references.ts";
 import { Checkout, type FsOps, fold, nodeFs } from "../lib/safe-fs.ts";
 import { dependencySpec, type WorkspacePackage, workspacePackages } from "../reserved-tripwire.ts";
+import { step as reservedStep } from "../steps/reserved.ts";
 import { ANY_GIT_WORD, PLACES_ALL } from "./module-rows.ts";
 import { afterAll, afterEach, beforeAll, describe, it } from "./parts.ts";
 import {
@@ -6901,6 +6902,9 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 			).length === 2 &&
 			text.split(
 				'capture(\n\t\t\t{ command: resolveBiome(root), args },\n\t\t\t{ cwd: root, env: outside(windowsChildEnv({ ...env, NO_COLOR: "1" })) },\n\t\t)',
+			).length === 2 &&
+			text.split(
+				'capture(\n\t\t\t{ command: "cargo", args },\n\t\t\t{ cwd: path.join(root, "crates"), env: outside(windowsChildEnv(env)) },\n\t\t)',
 			).length === 2,
 		"tools/verify/lib/spawn.test.ts": (text: string) =>
 			text.split("run({ command: shim, args: [] })").length === 2 &&
@@ -7055,6 +7059,17 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 			).length === 2,
 	};
 	// biome-ignore-end lint/suspicious/noTemplateCurlyInString: source text with templates.
+	// The process a listener call gives back goes to nothing: the promise's executor drops it, and so
+	// does each statement that calls the test's stop.
+	const listeners: Readonly<Record<string, (text: string) => boolean>> = {
+		"spikes/s12-sms/src/hub-standin.ts": (text: string) =>
+			once(text, 'await new Promise<void>((resolve) => process.once("SIGINT", resolve));'),
+		"spikes/sched-clock/test/timers.test.ts": (text: string) =>
+			once(text, 'return { count: () => count, stop: () => process.off("warning", listener) };') &&
+			text.split("\n\t\t\t\twarnings.stop();\n").length === 2 &&
+			text.split("\n\t\t\twarnings.stop();\n").length === 2 &&
+			text.split(".stop").length === 3,
+	};
 	const later = [
 		joinedReasons(once),
 		stubReasons(once, own),
@@ -7067,12 +7082,14 @@ function reviewReasons(once: (text: string, ...snippets: string[]) => boolean): 
 		programReasons(once, own),
 		loadReasons(once, own),
 		heldReasons(once),
+		laterReasons(once),
 		cache,
 		environments,
 		typedEnvironments,
 		gitWords,
 		signatures,
 		runnerCalls,
+		listeners,
 	];
 	return { groups: [...groups, ...later], joined: joined(shown, ...later) };
 }
@@ -7083,7 +7100,8 @@ function library(): boolean {
 	const text = readFileSync(path.join(ownRepo, "tools", "verify", "test", "temp-repo.ts"), "utf8");
 	return [
 		'const texts = new Map(files.map((rel) => [rel, readFileSync(path.join(ownRepo, rel), "utf8")]));',
-		'const dir = mkdtempSync(path.join(base, "library-"));',
+		"const dir = path.join(base, randomUUID());",
+		"mkdirSync(dir);",
 		'return (rel) => pathToFileURL(path.join(dir, ...rel.split("/"))).href;',
 	].every((statement) => text.split(statement).length === 2);
 }
@@ -8096,6 +8114,7 @@ function handedReasons(
 				"{ cwd: root, env: outside(gitChildEnv(env)) },",
 				"\tasync biome(args, env = process.env) {",
 				'{ cwd: root, env: outside(windowsChildEnv({ ...env, NO_COLOR: "1" })) },',
+				'{ cwd: path.join(root, "crates"), env: outside(windowsChildEnv(env)) },',
 			) &&
 			times(
 				text,
@@ -9130,6 +9149,130 @@ function heldReasons(
 	};
 }
 
+// The reasons of the files that only LATER_USES names, checked where a branch holds the file.
+function laterReasons(
+	once: (text: string, ...snippets: string[]) => boolean,
+): Readonly<Record<string, (text: string) => boolean>> {
+	// biome-ignore-start lint/suspicious/noTemplateCurlyInString: source text with templates.
+	const bash =
+		'const bash = process.platform === "win32" ? "C:/Program Files/Git/bin/bash.exe" : "/bin/bash";';
+	return {
+		// The spy is on the real server's method, and the servers it was called on are only closed or asked
+		// for their port.
+		"apps/hub/test/authz/native-peer-lifecycle.heavy.test.ts": (text) =>
+			once(
+				text,
+				'import { Server } from "node:net";',
+				"for (const server of contexts?.() ?? [])\n\t\tif (server instanceof Server && server.listening) server.close();",
+				'const listen = vi.spyOn(Server.prototype, "listen");\n\tcontexts = () => listen.mock.contexts;',
+				'const server = listen.mock.contexts[0];\n\t\t\tif (!(server instanceof Server)) throw new Error("Native listener not started");\n\t\t\treturn server;',
+				'listen.mockImplementationOnce(function (this: Server) {\n\t\tprocess.nextTick(() => this.emit("error", new Error("DYTEST listen failure")));\n\t\treturn this;\n\t});',
+			),
+		// Only the four names of the list are written, each with the real allocator behind it.
+		"apps/hub/test/kernel/sidecar-input.test.ts": (text) =>
+			once(
+				text,
+				'const WATCHED = ["allocUnsafe", "allocUnsafeSlow", "from", "concat"] as const;',
+				"const buffer = Buffer as unknown as Record<string, unknown>;\n\tconst alloc = Buffer.alloc;\n\tconst originals = WATCHED.map((name) => [name, buffer[name]] as const);",
+				"for (const [name, original] of originals) {\n\t\tbuffer[name] = function (this: unknown, ...args: unknown[]): unknown {\n\t\t\tif (fromReceiver()) observation.others++;\n\t\t\treturn Reflect.apply(original as (...values: unknown[]) => unknown, this, args);\n\t\t};\n\t}",
+				"for (const [name, original] of originals) buffer[name] = original;",
+			) && boundOnce(text, "WATCHED", "buffer", "originals"),
+		"apps/web/e2e/flags.spec.ts": (text) =>
+			once(
+				text,
+				"await page.addInitScript(() => {\n\t\t\t\tconst attempts: string[] = [];\n\t\t\t\tconst open = window.open;",
+				'window.open = function (this: Window, ...args: Parameters<Window["open"]>) {\n\t\t\t\t\tattempts.push("window.open");\n\t\t\t\t\treturn Reflect.apply(open, this, args);\n\t\t\t\t};',
+			),
+		"apps/web/test/inbox-workspace-observer.test.ts": (text) =>
+			once(
+				text,
+				'const fixtureWindow = new EventTarget() as EventTarget & {\n\t\treadonly inboxWorkspaceCspCountForTest: number;\n\t};\n\tvi.stubGlobal("window", fixtureWindow);',
+				"vi.unstubAllGlobals();",
+			),
+		"packages/sdk/test/socket-buffering.test.ts": (text) =>
+			once(
+				text,
+				'const listener = (reason: unknown): void => {\n\t\tunhandled.push(reason);\n\t};\n\tprocess.on("unhandledRejection", listener);\n\treleases.push(() => process.off("unhandledRejection", listener));',
+			),
+		// Before the workflow step's own text stands only a function named node, which nothing can
+		// define again; the script it runs is the text the case has just written, whole.
+		"tools/ci-checks/src/app-heavy-workflow.test.ts": (text) => {
+			const browsers =
+				'\t\t\t\t"if(process.env.PLAYWRIGHT_BROWSERS_PATH!==process.env.CAPTURE_BROWSER_EXPECTED)process.exit(24);",\n';
+			const steps = [
+				[
+					"commandStep?.run",
+					'const step = ordinary.steps.find((entry) => entry.id === "heavy-test");\nconst shardStep = shard.steps.find((entry) => entry.id === "heavy-test");',
+					"const commandStep = sharded ? shardStep : step;",
+				],
+				[
+					"run",
+					'const step = steps.find((entry) => entry.name?.startsWith("test:heavy for"));',
+					"const run = step.run;",
+				],
+			];
+			return (
+				once(
+					text.replace(browsers, ""),
+					bash,
+					'const workflow = parseYaml(readFileSync(path.join(repository, ".github/workflows/ci.yml"), "utf8"))',
+					'const root = mkdtempSync(path.join(tmpdir(), "draftyak-app-heavy-shell-"));',
+					'const capture = path.join(root, "capture.mjs");\n\t\tconst output = path.join(root, "calls.jsonl");\n\t\twriteFileSync(\n\t\t\tcapture,\n\t\t\t[\n\t\t\t\t\'import {appendFileSync} from "node:fs";\',\n\t\t\t\t\'appendFileSync(process.env.CAPTURE_OUTPUT, JSON.stringify({args:process.argv.slice(2), strict:process.env.DRAFTYAK_STRICT_SKIPS})+"\\\\n");\',\n\t\t\t\t\'if(process.env.CAPTURE_FAIL==="1")process.exit(23);\',\n\t\t\t].join("\\n"),\n\t\t);',
+				) &&
+				steps.some(([run, ...read]) =>
+					once(
+						text,
+						...read,
+						`const command = \`node() { "$CAPTURE_NODE" "$CAPTURE_SCRIPT" "$@"; }\\nreadonly -f node\\n\${${run}}\`;\n\t\tconst result = spawnSync(\n\t\t\tbash,`,
+					),
+				) &&
+				boundOnce(text, "bash", "root", "capture", "command")
+			);
+		},
+		// Before the release step's own text stand only the functions that take pnpm and node.
+		"tools/ci-checks/src/release-workflow.test.ts": (text) =>
+			once(
+				text,
+				'const file = ".github/workflows/release.yml";\nconst source = read(file);',
+				`${bash}\n\tconst steps = parse(source).jobs.windows?.steps ?? [];\n\tconst script = (id: string): string => steps.find((step) => step.id === id)?.run ?? "";`,
+				'temp = mkdtempSync(path.join(tmpdir(), "draftyak-release-workflow-"));',
+				'const standIn = `() { echo "$PRINTS"; return "$EXITS"; }`;\n\t\tconst command = `PATH=/usr/bin:/bin\\npnpm${standIn}\\nnode${standIn}\\n${text}`;\n\t\tconst child = spawnSync(\n\t\t\tbash,',
+			) &&
+			boundOnce(text, "bash", "standIn", "source", "run") &&
+			[...text.matchAll(/(?<!function )\brun\(([^,]+),/g)].every(([, step = ""]) =>
+				["script(name)", 'script("node")', 'steps.at(-1)?.run ?? ""'].includes(step),
+			),
+		// The installed vitest's own command line, as its manifest names it, on a package and settings the
+		// case has just written.
+		"tools/verify/test/m10.test.ts": (text) =>
+			once(
+				text,
+				'const tmp = mkdtempSync(path.join(tmpdir(), "draftyak-m10-"));',
+				'const { root, ctx } = workspace(table);\n\t\tconst folder = path.join(root, "apps/cli");',
+				'const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;\n\t\twrite(\n\t\t\tpath.join(folder, "vitest.config.mjs"),\n\t\t\t`import { vitestConfig } from ${JSON.stringify(shared)};\nexport default (env) => {\n\tconst config = vitestConfig(env);\n\treturn { ...config, test: { ...config.test, globals: true } };\n};\n`,\n\t\t);\n\n\t\tconst manifest = createRequire(import.meta.url).resolve("vitest/package.json");\n\t\tconst { bin } = JSON.parse(readFileSync(manifest, "utf8")) as { bin: { vitest: string } };\n\t\tconst script = [path.join(path.dirname(manifest), bin.vitest), "run", "--mode", "heavy"];',
+				"const inherited = /^(?:VITEST|TEST$|NODE_ENV$|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;\n\t\tconst clean = Object.fromEntries(\n\t\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t\t);",
+				'const passed = args.slice(args.indexOf("--") + 1);\n\t\t\tconst command = {\n\t\t\t\tcommand: process.execPath,\n\t\t\t\targs: [...script, "--configLoader", "native", ...passed],\n\t\t\t};\n\t\t\treturn (await capture(command,',
+			) && boundOnce(text, "shared", "script", "inherited", "clean"),
+		// The same on the two packages of a workspace, with their settings and tests.
+		"tools/verify/test/m5.test.ts": (text) =>
+			once(
+				text,
+				'const tmp = mkdtempSync(path.join(tmpdir(), "draftyak-m5-"));',
+				"const { root, ctx } = workspace();\n\t\tconst tests = {",
+				'const shared = pathToFileURL(path.join(repo, "vitest.shared.ts")).href;\n\t\tconst config = `import { heavyVitestConfig } from ${JSON.stringify(shared)};\nexport default (env) => {\n\tconst nothing = { description: "never there", detect: () => false };\n\tconst config = heavyVitestConfig(env, { nothing });\n\treturn { ...config, test: { ...config.test, globals: true } };\n};\n`;\n\t\tfor (const [file, source] of Object.entries(tests)) write(path.join(root, file), source);\n\t\tfor (const { folder } of table) write(path.join(root, folder, "vitest.config.mjs"), config);\n\n\t\tconst manifest = createRequire(import.meta.url).resolve("vitest/package.json");\n\t\tconst { bin } = JSON.parse(readFileSync(manifest, "utf8")) as { bin: { vitest: string } };\n\t\tconst script = [path.join(path.dirname(manifest), bin.vitest), "run"];',
+				"const inherited = /^(?:VITEST|TEST$|NODE_ENV$|FORCE_COLOR$|GITHUB_ACTIONS$|CI$)/i;\n\t\tconst clean = Object.fromEntries(\n\t\t\tObject.entries(process.env).filter(([name]) => !inherited.test(name)),\n\t\t);",
+				'const passed = args.slice(args.indexOf("--") + 1);\n\t\t\tconst command = {\n\t\t\t\tcommand: process.execPath,\n\t\t\t\targs: [...script, ...mode, "--configLoader", "native", ...passed],\n\t\t\t};\n\t\t\tconst cwd = path.join(root, args[2]?.replace("--filter=./", "") ?? "");\n\t\t\treturn (await capture(command,',
+			) && boundOnce(text, "shared", "script", "inherited", "clean"),
+		// The factory hands on the real module with one function replaced by a step that starts nothing.
+		"tools/verify/test/m1b.test.ts": (text) =>
+			once(
+				text,
+				'vi.mock("../profiles/m1.ts", async (importOriginal) => {\n\tconst actual = await importOriginal<typeof import("../profiles/m1.ts")>();\n\treturn {\n\t\t...actual,\n\t\tbenchLockWait: () => ({\n\t\t\tname: "bench-lock",\n\t\t\torder: 1,\n\t\t\tprofiles: [],\n\t\t\trun: async () => ({ status: "passed" as const }),\n\t\t}),\n\t};\n});',
+			) && text.split("vi.mock(").length === 2,
+	};
+	// biome-ignore-end lint/suspicious/noTemplateCurlyInString: source text with templates.
+}
+
 // Every group's reasons, a file's held together where more than one group names it.
 function joined(
 	...groups: readonly Readonly<Record<string, (text: string) => boolean>>[]
@@ -9179,6 +9322,31 @@ function nextToEachOther(
 		}
 	}
 	return pairs;
+}
+
+const holdsFile = (rel: string): boolean => existsSync(path.join(ownRepo, ...rel.split("/")));
+
+// A file that only the uses of later branches name and that isn't here yet: its reason is checked on
+// the branches that hold it.
+function notHereYet(file: string): boolean {
+	const named = (uses: readonly Reviewed[]): boolean => uses.some((use) => use.file === file);
+	return named(LATER_USES) && !named(REVIEWED) && !holdsFile(file);
+}
+
+// The later uses whose branch is wrong: no milestone's after m0, of the gate profiles the reserved
+// step lists, or one whose profile is here already, but not the use's file.
+function misplaced(
+	uses: readonly { readonly on: string; readonly file: string }[],
+	holds: (rel: string) => boolean,
+): string[] {
+	const { profiles } = reservedStep;
+	const milestones = profiles.slice(profiles.indexOf("m0") + 1);
+	return uses
+		.filter(
+			({ on, file }) =>
+				!milestones.includes(on) || (holds(`tools/verify/profiles/${on}.ts`) && !holds(file)),
+		)
+		.map(({ on, file }) => `${on}: ${file}`);
 }
 
 describe("the reviewed table", () => {
@@ -9272,13 +9440,32 @@ describe("the reviewed table", () => {
 		}
 	}, 300_000);
 
-	it.each(Object.entries(REVIEW_REASONS))("holds each reason of %s's entries", (file, holds) => {
+	it("names in each later use a milestone whose branch has its file", () => {
+		expect(misplaced(LATER_USES, holdsFile)).toEqual([]);
+		const use = (on: string) => [{ on, file: "a.test.ts" }];
+		const holding =
+			(...files: string[]) =>
+			(rel: string): boolean =>
+				files.includes(rel);
+		const profile = "tools/verify/profiles/m10.ts";
+		expect(misplaced(use("m10"), holding())).toEqual([]);
+		expect(misplaced(use("m10"), holding(profile, "a.test.ts"))).toEqual([]);
+		expect(misplaced(use("m10"), holding(profile))).toEqual(["m10: a.test.ts"]);
+		for (const on of ["", "m0", "m12", "main", "reserved"]) {
+			expect(misplaced(use(on), holding("a.test.ts"))).toEqual([`${on}: a.test.ts`]);
+		}
+	});
+
+	const reasons = Object.entries(REVIEW_REASONS).filter(([file]) => !notHereYet(file));
+	it.each(reasons)("holds each reason of %s's entries", (file, holds) => {
 		const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 		expect(holds(text)).toBe(true);
 	});
 
 	it("gives every entry's file a reason", () => {
-		for (const { file } of REVIEWED) expect([file, file in REVIEW_REASONS]).toEqual([file, true]);
+		for (const { file } of [...REVIEWED, ...LATER_USES]) {
+			expect([file, file in REVIEW_REASONS]).toEqual([file, true]);
+		}
 	});
 
 	// A reason's snippets that stand next to each other in a file are pinned as one span, so nothing
@@ -9292,6 +9479,7 @@ describe("the reviewed table", () => {
 		const found: string[] = [];
 		for (const group of reviewReasons(record).groups) {
 			for (const [file, holds] of Object.entries(group)) {
+				if (notHereYet(file)) continue;
 				const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 				pins = [];
 				expect([file, holds(text)]).toEqual([file, true]);
@@ -9304,7 +9492,7 @@ describe("the reviewed table", () => {
 	// Edits that break a reason, each in the file it names: each text an edit replaces stands there
 	// once, and the edited text fails the file's reason, and its copy check by the folders given.
 	// biome-ignore-start lint/suspicious/noTemplateCurlyInString: source text with templates.
-	it.each<[string, string, (readonly [string, string])[], string[]?]>([
+	const breaking: [string, string, (readonly [string, string])[], string[]?][] = [
 		[
 			"spikes/s05-desktop/test/sidecar.test.ts",
 			"a line the copy's join adds",
@@ -9587,7 +9775,44 @@ describe("the reviewed table", () => {
 				],
 			],
 		],
-	])("fails the reason of %s with %s", (file, _label, edits, folders) => {
+		[
+			"tools/ci-checks/src/app-heavy-workflow.test.ts",
+			"a command before the function named node",
+			[["const command = `node() {", "const command = `pnpm build\\nnode() {"]],
+		],
+		[
+			"tools/ci-checks/src/release-workflow.test.ts",
+			"a text that is no step's",
+			[
+				[
+					'run(script("node"), { PRINTS, EXITS: "2" })',
+					'run("pnpm build", { PRINTS, EXITS: "2" })',
+				],
+			],
+		],
+		[
+			"tools/verify/test/m10.test.ts",
+			"a script that isn't the package's own",
+			[["path.dirname(manifest), bin.vitest)", 'folder, "run.mjs")']],
+		],
+		[
+			"tools/verify/test/m5.test.ts",
+			"a script that isn't the package's own",
+			[["path.dirname(manifest), bin.vitest)", 'root, "run.mjs")']],
+		],
+		[
+			"tools/verify/test/m1b.test.ts",
+			"a second module replaced",
+			[
+				[
+					"\nconst here = path.resolve(",
+					'\nvi.mock("../lib/spawn.ts");\nconst here = path.resolve(',
+				],
+			],
+		],
+	];
+	const broken = breaking.filter(([file]) => !notHereYet(file));
+	it.each(broken)("fails the reason of %s with %s", (file, _label, edits, folders) => {
 		const text = readFileSync(path.join(ownRepo, ...file.split("/")), "utf8");
 		const edited = edits.reduce((before, [from, to]) => {
 			expect([from, before.split(from).length]).toEqual([from, 2]);
@@ -12038,8 +12263,8 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"node's path through the global object's process",
-			"const pastGlobals = (start: number): number => {\n\t\tlet k = start;\n\t\twhile (GLOBAL_OBJECTS",
-			"const pastGlobals = (start: number): number => {\n\t\tlet k = start;\n\t\twhile (false && GLOBAL_OBJECTS",
+			"let k = pastGlobals(tokens, start);",
+			"let k = start;",
 			"execFileSync(globalThis.process.execPath, [SCRIPT]);",
 			"named",
 		],
@@ -12262,7 +12487,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"node's path through String()",
-			'if (isName(tokens[from], "String") && isPunct(tokens[from + 1], "(")) {',
+			'if (string && isPunct(tokens[from + 1], "(")) {',
 			"if (false) {",
 			"execFileSync(String(process.execPath), [SCRIPT]);",
 			"named",
@@ -12298,7 +12523,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"Node's own path as argv's at(0)",
-			'path.push(index !== "" && Number(index.join("")) === 0 ? "0" : "at");',
+			'path.push(index !== null && Number(index) === 0 ? "0" : "at");',
 			'path.push("at");',
 			"execFileSync(process.argv.at(0), [SCRIPT]);",
 			"named",
@@ -12588,7 +12813,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a pattern's or an import's name for process.env",
-			'if (local?.type === "name") aliases.set(local.value, use.member);',
+			'if (local?.type === "name") bind(local.value, use.member, whole);',
 			"",
 			'import { env } from "node:process";\nenv.NODE_OPTIONS = "--require ./gen/x.cjs";',
 		],
@@ -12991,8 +13216,8 @@ const MODULE_RULES: readonly (readonly [
 		[
 			[
 				"a runner config's mode set through brackets after of as a name in a for head",
-				'return !isPunct(tokens[at + 1], "]") && (named || endsValue(tokens, at - 1));',
-				'return !isPunct(tokens[at + 1], "]") && endsValue(tokens, at - 1);',
+				'return !isPunct(tokens[at + 1], "]") && (named || ends);',
+				'return !isPunct(tokens[at + 1], "]") && ends;',
 				'var of = { mode: "test", test: {} };\nfor (const x of of["mode"] = "x/vars") void x;\nmodule.exports = of;\n',
 			],
 			[
@@ -13511,8 +13736,8 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in module bound past a type annotation",
-			"const at = declared === null ? start - 2 : declared.at;",
-			"const at = start - 2;",
+			"const at = declared === null ? first - 2 : declared.at;",
+			"const at = first - 2;",
 			'const i: any = await import("node:inspector");\nnew i.Session().connect();',
 		],
 		[
@@ -13535,7 +13760,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a loading module exported or stored under its own name",
-			"loadingModule(module) &&\n\t\t\t(exported || (shorthand && !rebinds(tokens, k) && !imported(tokens, k)))",
+			"loadingModule(module) && (exported || (shorthand && !own))",
 			"false",
 			'import * as vite from "vite";\nexport { vite };',
 		],
@@ -13649,13 +13874,13 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a built-in's prototype written by a member",
-			"if (memberWritten(tokens, chainEnd(read.at))) report(call, at);",
+			"if (defines || memberWritten(tokens, chainEnd(s, read.at))) report(call, at);",
 			"",
 			'Object.prototype.execArgv = ["--import", "./gen/x.mjs"];',
 		],
 		[
 			"a built-in's prototype in a place the reader doesn't name",
-			"if (!whole || !PROTOTYPE_READS.has(callee)) report(call, at);",
+			"if (!whole || !PROTOTYPE_READS.has(helperCall(tokens, open))) report(call, at);",
 			"",
 			'Object.defineProperty(Array.prototype, "x", { value: 1 });',
 		],
@@ -13679,7 +13904,7 @@ const MODULE_RULES: readonly (readonly [
 		],
 		[
 			"a pattern's prototype key of a built-in constructor",
-			'follow(tokens[renamed ? k + 2 : k]?.value ?? "", openerBefore(tokens, k));',
+			'follow(tokens[renamed ? k + 2 : k]?.value ?? "", pattern);',
 			"",
 			'const { prototype } = Object;\nprototype.execArgv = ["--import=./gen/x.mjs"];',
 		],
@@ -15566,8 +15791,8 @@ const MODULE_RULES: readonly (readonly [
 		"a runner config's member set through brackets is read as its key",
 		{
 			file: "tools/verify/lib/imports.ts",
-			from: 'if (isPunct(token, "[") && memberBracket(tokens, k)) {',
-			to: "if (false) {",
+			from: 'if (isPunct(token, "[") && memberBracket(tokens, k)) {\n\t\t\tconst close = ',
+			to: "if (false) {\n\t\t\tconst close = ",
 		},
 		{
 			files: {
@@ -16319,8 +16544,8 @@ const MODULE_RULES: readonly (readonly [
 			'const args = ["--version"];\nconst k = "forEach";\nargs[k]((_, i, a) => {\n\ta[i] = "-e";\n});\nspawnSync("ps", args);',
 		],
 		[
-			"an argument list's keyed member called through parentheses or a non-null assertion",
-			'while (isPunct(tokens[after], ")") || isPunct(tokens[after], "!")) after++;',
+			"an argument list's keyed member called through parentheses",
+			'while (isPunct(tokens[after], ")")) after = wrappedEnd(tokens, after) + 1;',
 			"",
 			'const args = ["--version"];\nconst k = "push";\n(args[k])("-e", "1");\nspawnSync("ps", args);',
 		],
@@ -17049,8 +17274,8 @@ const MODULE_RULES: readonly (readonly [
 		"a name a member's key reads is no binding of the program's name",
 		{
 			file: "tools/verify/lib/imports.ts",
-			from: "(!memberKey(tokens, k) &&\n\t\t\t\t\t(rebinds(tokens, k) || writtenPast(tokens, k)",
-			to: "(true &&\n\t\t\t\t\t(rebinds(tokens, k) || writtenPast(tokens, k)",
+			from: "(!memberKey(tokens, k) &&\n\t\t\t\t\t(rebinds(tokens, k, true) || writtenPast(tokens, k)",
+			to: "(true &&\n\t\t\t\t\t(rebinds(tokens, k, true) || writtenPast(tokens, k)",
 		},
 		{
 			files: {
@@ -18435,7 +18660,7 @@ describe("refs-config", () => {
 			"a folder that names a reserved word",
 			emitting({}, { ignored: { [`packages/a/zz-${w}/x.txt`]: "" } }),
 			"packages/a/zz-<reserved>: reserved",
-			'if (reservedWord.test(rel)) {\n\t\t\tcandidates.refuse(rel, "reserved");\n\t\t\treturn false;\n\t\t}\n\t\tif (kind === "file"',
+			'if (reservedWord.test(rel) && !own) {\n\t\t\tcandidates.refuse(rel, "reserved");\n\t\t\treturn false;\n\t\t}\n\t\tif (kind === "file"',
 			'if (kind === "file"',
 		],
 	];

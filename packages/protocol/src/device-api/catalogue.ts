@@ -3,15 +3,18 @@ import * as z from "zod";
 import { canConfirm, DeviceCapability } from "../entities/device.ts";
 import { canonicalize, parseStrict } from "../jcs.ts";
 import { ADMIN_KINDS, AgentSessionReviewSubject } from "../statements.ts";
+import { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import {
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
 	AdminDataBackupSubject,
+	AdminDataExportSubject,
 	AdminDeviceCapabilitiesSubject,
 	AdminPluginInstallSubject,
 	AdminPluginUpgradeSubject,
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import { BackupFile, BackupPart, BackupPartRequest } from "./backup.ts";
 import { copyByteView } from "./bytes.ts";
 import { Challenge, ChallengeRequest } from "./challenge.ts";
 import {
@@ -27,7 +30,23 @@ import {
 	SyncPause,
 } from "./common.ts";
 import { EventFrame, EventsRequest } from "./events.ts";
+import {
+	ExportCancelled,
+	ExportCancelRequest,
+	ExportPart,
+	ExportPartRequest,
+	ExportStatus,
+} from "./export.ts";
+import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
+import {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
+import { RecoveryCancelled, RecoveryCancelRequest, RecoveryStatus } from "./recovery.ts";
 import { OperationRequest, OperationReview, PairConfirmSubject, SendReview } from "./review.ts";
+import { DeviceRevocation, DeviceRevocationRequest } from "./revocation.ts";
+import { AdminSecretSetSubject, OperationSecret, OperationSecretHeld } from "./secret.ts";
 
 export interface DeviceApiRoute {
 	readonly id: string;
@@ -237,6 +256,127 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		65_536,
 		"EventFrame",
 	),
+	entry(
+		"device-revocation",
+		"POST",
+		"/device/v1/devices/revoke",
+		"approve",
+		"confirmed",
+		"DeviceRevocationRequest",
+		1024,
+		1024,
+		"DeviceRevocation",
+	),
+	entry(
+		"recovery-status",
+		"GET",
+		"/device/v1/recovery",
+		"read",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"RecoveryStatus",
+	),
+	entry(
+		"recovery-cancel",
+		"POST",
+		"/device/v1/recovery/cancel",
+		"approve",
+		"confirmed",
+		"RecoveryCancelRequest",
+		1024,
+		1024,
+		"RecoveryCancelled",
+	),
+	entry(
+		"listener-status",
+		"GET",
+		"/device/v1/listeners",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		4096,
+		"ListenerStatus",
+	),
+	entry(
+		"listener-removal",
+		"POST",
+		"/device/v1/listeners/remove",
+		"admin",
+		"confirmed",
+		"ListenerRemovalRequest",
+		1024,
+		1024,
+		"ListenerRemoved",
+	),
+	entry(
+		"backup-file",
+		"GET",
+		"/device/v1/operations/<id>/backup",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"BackupFile",
+	),
+	entry(
+		"backup-part",
+		"POST",
+		"/device/v1/backup/parts",
+		"admin",
+		"confirmed",
+		"BackupPartRequest",
+		1024,
+		1_048_576,
+		"BackupPart",
+	),
+	entry(
+		"operation-secret",
+		"POST",
+		"/device/v1/operations/<id>/secret",
+		"admin",
+		"confirmed",
+		"OperationSecret",
+		32_768,
+		1024,
+		"OperationSecretHeld",
+	),
+	entry(
+		"export-status",
+		"GET",
+		"/device/v1/operations/<id>/export",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1024,
+		"ExportStatus",
+	),
+	entry(
+		"export-part",
+		"POST",
+		"/device/v1/export/parts",
+		"admin",
+		"confirmed",
+		"ExportPartRequest",
+		1024,
+		1_048_576,
+		"ExportPart",
+	),
+	entry(
+		"export-cancel",
+		"POST",
+		"/device/v1/export/cancel",
+		"admin",
+		"confirmed",
+		"ExportCancelRequest",
+		1024,
+		1024,
+		"ExportCancelled",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -257,6 +397,67 @@ export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze
 	SCHEDULE_LIMIT: 409,
 	SCHEDULING_UNAVAILABLE: 503,
 	UNAVAILABLE: 503,
+});
+/** The codes each device operation can answer. The first fifteen routes have no list of their own. */
+export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+	"device-revocation": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"PIN_INVALID",
+		"PIN_LOCKED",
+		"UNAVAILABLE",
+	]),
+	"recovery-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"recovery-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"listener-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"listener-removal": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"backup-file": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"backup-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
+	"operation-secret": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
+	"export-status": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
+	"export-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
+	"export-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -306,6 +507,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	PairingWindow,
 	OperationRequest,
 	OperationCreated,
+	OperationSecret,
+	OperationSecretHeld,
 	SyncPause,
 	Accepted,
 	SendReview,
@@ -314,7 +517,14 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AgentSessionReviewSubject,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
+	AdminRoutingLoosenSubject,
+	AdminAutoDraftEnableSubject,
+	AdminSecretSetSubject,
+	AdminBindAddressSubject,
+	AdminAdvertisedAddressesSubject,
 	AdminDeviceCapabilitiesSubject,
+	AdminPinChangeSubject,
+	AdminDataExportSubject,
 	AdminDataBackupSubject,
 	AdminPluginInstallSubject,
 	AdminPluginUpgradeSubject,
@@ -326,6 +536,22 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	EventsRequest,
 	EventFrame,
 	ApiError,
+	DeviceRevocationRequest,
+	DeviceRevocation,
+	RecoveryStatus,
+	RecoveryCancelRequest,
+	RecoveryCancelled,
+	ListenerStatus,
+	ListenerRemovalRequest,
+	ListenerRemoved,
+	BackupFile,
+	BackupPartRequest,
+	BackupPart,
+	ExportStatus,
+	ExportPartRequest,
+	ExportPart,
+	ExportCancelRequest,
+	ExportCancelled,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

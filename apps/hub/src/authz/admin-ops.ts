@@ -63,7 +63,8 @@ export interface CliAdminOpRequest {
 	readonly kind: string;
 	/**
 	 * What the protocol's OperationRequest takes for this kind, but at most 31 ids: the audit record
-	 * names every one.
+	 * names every one. A kind whose request also holds a wanted value, such as the key of a
+	 * data.export, has no place for it here and stays closed: INVALID_REQUEST.
 	 */
 	readonly ids: readonly string[];
 	readonly pin?: string;

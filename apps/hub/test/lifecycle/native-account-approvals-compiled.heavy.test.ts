@@ -39,6 +39,7 @@ const assets = [
 	],
 	["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 	["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
+	["outbox/migrations/0003_slack_receipts.sql", "outbox/migrations/0003_slack_receipts.sql"],
 	["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 	[
 		"plugins/registry/migrations/0001_registry.sql",
@@ -47,6 +48,10 @@ const assets = [
 	[
 		"plugins/registry/migrations/0002_candidates.sql",
 		"plugins/registry/migrations/0002_candidates.sql",
+	],
+	[
+		"plugins/activation/migrations/0001_instances.sql",
+		"plugins/activation/migrations/0001_instances.sql",
 	],
 	["outbox/propose-migrations/0001_proposals.sql", "outbox/propose-migrations/0001_proposals.sql"],
 	[
@@ -154,7 +159,7 @@ it.each(["cached", "closed-before-use"] as const)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 24,
+				schemas: 25,
 				cached: mode === "cached",
 				beforeBootstrap: true,
 				closedRefused: true,

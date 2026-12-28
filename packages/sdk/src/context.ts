@@ -1,4 +1,5 @@
 import type { LookupPermit } from "@draftyak/protocol/host-channel";
+import type { DraftCall } from "./deadline.ts";
 import { type HostFetch, hostFetch } from "./fetch.ts";
 import { type HostChannel, HostError } from "./host.ts";
 import type { ListenerScope } from "./listener.ts";
@@ -46,13 +47,14 @@ export function createPluginContext(
 	// Internal serving plumbing; only the parent can authorize a presented grant.
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
 	listener?: ListenerScope,
+	draft?: DraftCall,
 ): PluginContext {
 	return Object.freeze({
 		plugin: identity.plugin,
 		...(identity.account ? { account: identity.account } : {}),
 		...(identity.instance ? { instance: identity.instance } : {}),
 		signal,
-		fetch: hostFetch(host, signal, lookupScope),
+		fetch: hostFetch(host, signal, lookupScope, draft),
 		ws: Object.freeze({
 			// This socket would end with the call, so a listen call has to open its own on the listener.
 			open: (url: string): Promise<HostSocket> =>
@@ -82,6 +84,7 @@ export function createPluginContext(
 				{ token, progress, ...(total === undefined ? {} : { total }) },
 				{ signal },
 			);
+			draft?.reported();
 		},
 	});
 }

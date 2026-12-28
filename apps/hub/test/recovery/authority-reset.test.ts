@@ -1293,6 +1293,9 @@ describe("prepared native backup authority reset", () => {
 					});
 				} else expect(saved).toEqual(prior);
 			}
+			const sent = before.sendAttempts.find((row) => row.state === "SENT");
+			expect(before.slackReceipts).toMatchObject([{ attempt_id: sent?.id }]);
+			expect(state.slackReceipts).toEqual(before.slackReceipts);
 			expect(state.approvals.find((row) => row.id === LIVE_STORED_APPROVAL)?.void_reason).toBe(
 				"restored",
 			);
