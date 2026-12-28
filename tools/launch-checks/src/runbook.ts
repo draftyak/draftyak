@@ -137,16 +137,23 @@ function checkOrder(
 		if (!seen.has(step)) report(`${what} is missing`, undefined, step);
 }
 
-function checkStep({ heading, body }: Section, { step, kind }: RunbookStep, report: Report): void {
-	const complain = (rule: string): void => report(rule, heading.number, step);
-	const text = body.map(({ plain }) => plain).join("\n");
-	const found = [
-		...text.matchAll(/\*\*(Prerequisites|Estimate|Expected|On failure|Cleanup):\*\*|^(\d+)\. /gm),
-	].map((match, index, all) => ({
+const partStart = /\*\*(Prerequisites|Estimate|Expected|On failure|Cleanup):\*\*|^(\d+)\. /gm;
+
+/** The marked parts of a step in the order of the text; each list item is a part of its own. */
+function stepParts(
+	text: string,
+): { readonly name: string; readonly item: number; readonly content: string }[] {
+	return [...text.matchAll(partStart)].map((match, index, all) => ({
 		name: match[1] ?? list,
 		item: Number(match[2]),
 		content: text.slice(match.index + match[0].length, all[index + 1]?.index).trim(),
 	}));
+}
+
+function checkStep({ heading, body }: Section, { step, kind }: RunbookStep, report: Report): void {
+	const complain = (rule: string): void => report(rule, heading.number, step);
+	const text = body.map(({ plain }) => plain).join("\n");
+	const found = stepParts(text);
 	if (kind !== "retained") {
 		const mark = kind.toUpperCase();
 		if (!new RegExp(`^\\s*\\*\\*${mark}\\.\\*\\* \\w`).test(text)) complain(`${mark} is missing`);
@@ -217,6 +224,50 @@ function checkMatrix(lines: readonly Line[], report: Report): StepCommands {
 	return commands;
 }
 
+function readLines(source: string): Line[] {
+	return source.split(/\r\n|\r|\n/).map((text, index) => ({
+		number: index + 1,
+		text,
+		plain: text.replace(/`[^`]+`/g, "code"),
+	}));
+}
+
+function readSections(lines: readonly Line[]): Section[] {
+	const headings = lines.flatMap((line) => {
+		const [, marks, title = ""] = /^ {0,3}(#{1,6})(?:\s+(.*))?$/.exec(line.text) ?? [];
+		return marks === undefined ? [] : [{ line, level: marks.length, title: title.trimEnd() }];
+	});
+	return headings.map(({ line, level, title }, index) => {
+		const next = headings.slice(index + 1).find((other) => other.level <= level);
+		const body = lines.slice(line.number, next ? next.line.number - 1 : undefined);
+		return { heading: line, title, body };
+	});
+}
+
+/** A step's paragraph as plain text, without its marked prerequisites, estimate, failure and cleanup. */
+function instructions(paragraph: string): string[] {
+	const [lead = ""] = paragraph.split(partStart, 1);
+	const told = stepParts(paragraph).filter(({ name }) => name === list || name === "Expected");
+	return [lead.trim(), ...told.map(({ content }) => content)]
+		.filter(Boolean)
+		.map((text) => text.replace(/\*\*|`/g, "").replace(/\s+/g, " "));
+}
+
+/**
+ * What each retained step of a sound document tells the owner to do and to expect: its list items,
+ * its expectation and every paragraph of its own, wherever that stands in the step.
+ */
+export function runbookProcedures(source: string): ReadonlyMap<number, readonly string[]> {
+	const procedures = new Map<number, readonly string[]>();
+	for (const { title, body } of readSections(readLines(source))) {
+		const entry = stepNamed(title);
+		if (entry?.kind !== "retained") continue;
+		const text = body.map((line) => line.text).join("\n");
+		procedures.set(entry.step, text.split(/\n\s*\n/).flatMap(instructions));
+	}
+	return procedures;
+}
+
 /** Checks the document's structure only: nothing here walks a step or accepts a result. */
 export function checkRunbookDocument(source: string, scripts: PackageScripts): RunbookDocument {
 	const problems: RunbookProblem[] = [];
@@ -227,26 +278,14 @@ export function checkRunbookDocument(source: string, scripts: PackageScripts): R
 			...(step === undefined ? {} : { step }),
 		});
 	};
-	const lines = source.split(/\r\n|\r|\n/).map((text, index) => ({
-		number: index + 1,
-		text,
-		plain: text.replace(/`[^`]+`/g, "code"),
-	}));
+	const lines = readLines(source);
 	for (const { number, plain } of lines)
 		if (unsupportedMarkdown.test(plain))
 			report(
 				"fences, HTML, link definitions, indented code and open inline code are refused",
 				number,
 			);
-	const headings = lines.flatMap((line) => {
-		const [, marks, title = ""] = /^ {0,3}(#{1,6})(?:\s+(.*))?$/.exec(line.text) ?? [];
-		return marks === undefined ? [] : [{ line, level: marks.length, title: title.trimEnd() }];
-	});
-	const sections = headings.map(({ line, level, title }, index): Section => {
-		const next = headings.slice(index + 1).find((other) => other.level <= level);
-		const body = lines.slice(line.number, next ? next.line.number - 1 : undefined);
-		return { heading: line, title, body };
-	});
+	const sections = readSections(lines);
 	checkCommands(lines, scripts, report);
 	checkOrder(
 		sections
