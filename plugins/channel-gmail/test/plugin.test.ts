@@ -172,6 +172,25 @@ describe("Gmail plugin against a mailbox", () => {
 		backend.faults.add({ kind: "rate-limit", retryAfter: 7_200 });
 		expect(await delta()).toEqual({ code: "RATE_LIMITED", retryAfterMs: 7_200_000 });
 	});
+
+	it("says why a change of labels stopped and how many messages were changed", async () => {
+		const { backend, call } = await open();
+		const archive = (...ids: string[]) =>
+			call("channel_mutate", {
+				op: "archive",
+				messages: ids.map((providerId) => ({ kind: "email", providerId })),
+			});
+		const path = /\/older\/modify$/;
+		backend.faults.add({ kind: "rate-limit", retryAfter: 60, path });
+		expect(await archive("question", "older")).toEqual({
+			code: "RATE_LIMITED",
+			retryAfterMs: 60_000,
+			detail: "confirmed 1",
+		});
+		expect(backend.message("question").labelIds).toEqual([]);
+		expect(backend.message("older").labelIds).toEqual(["INBOX"]);
+		expect(await archive("older")).toEqual({});
+	});
 });
 
 describe("Gmail plugin answers and the SDK frame", () => {
