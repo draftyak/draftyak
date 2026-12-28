@@ -33,9 +33,9 @@ import {
 } from "./tool-provenance.ts";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
-const GRAPH = "61cb9e64b491ecea358aa4d5794bdf558994d08e565f7605a392f19584a4c5a0";
-const LOCK = "d7b2eb941236880fcdf472edf5e011cc875dfd98829abd50d034c32035a31356";
-const POLICY = "e02dcb7969ed06fcda21993c3bb03b6463042ce29da313c103a56aea613453da";
+const GRAPH = "049dfbf6e9ccf440d9a8dd0eae1ca30b90e8ab0c60664258ad2d20f6fe40b022";
+const LOCK = "2c79b572d14060ce375d8f5e6fbd62eaace29371eef8922003da1384b037b781";
+const POLICY = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
@@ -564,7 +564,7 @@ function checksumRows(bytes: Uint8Array): Map<string, string | null> {
 		if (rows.has(key)) return refuse();
 		rows.set(key, checksum);
 	}
-	if (rows.size !== 530) return refuse("FOUR_ROOT_INCOMPLETE");
+	if (rows.size !== 532) return refuse("FOUR_ROOT_INCOMPLETE");
 	return rows;
 }
 function list(value: unknown): ProjectionTuple {
@@ -578,7 +578,7 @@ function graphFacts(
 	const payload = graph.tuplePayload;
 	if (
 		graph.version !== 1 ||
-		graph.packageCount !== 530 ||
+		graph.packageCount !== 532 ||
 		graph.digest !== GRAPH ||
 		hash(`draftyak/native-dependency-policy/graph/v1\0${encoded(payload)}`) !== GRAPH ||
 		payload[0] !== "graph" ||
@@ -588,7 +588,7 @@ function graphFacts(
 	const rows = list(payload[3]).map(list),
 		edges = list(payload[4]).map(list),
 		roots = list(list(payload[2])[2]).map(list);
-	if (rows.length !== 530 || roots.length !== 4 || graph.ancestorDigests.length !== TARGETS.length)
+	if (rows.length !== 532 || roots.length !== 4 || graph.ancestorDigests.length !== TARGETS.length)
 		return refuse();
 	const byKey = new Map<string, ProjectionTuple>(),
 		forward = new Map<string, Set<string>>();

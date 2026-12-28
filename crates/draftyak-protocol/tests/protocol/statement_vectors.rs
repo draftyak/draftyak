@@ -137,8 +137,10 @@ fn every_shared_statement_and_deterministic_signature() {
 }
 #[test]
 fn flags_match_typescript_corpus() {
-    let document: Value =
-        serde_json::from_str(include_str!("../../../spec/vectors/flags/flags-hash.json")).unwrap();
+    let document: Value = serde_json::from_str(include_str!(
+        "../../../../spec/vectors/flags/flags-hash.json"
+    ))
+    .unwrap();
     for case in document["cases"].as_array().unwrap() {
         let parsed = parse_flags(serde_json::to_string(&case["flags"]).unwrap().as_bytes());
         let result = parsed
@@ -155,7 +157,7 @@ fn flags_match_typescript_corpus() {
 #[test]
 fn current_send_window_requires_sharing_even_with_matching_legacy_hash_and_window() {
     let snapshots: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/snapshot/snapshots.json"
+        "../../../../spec/vectors/snapshot/snapshots.json"
     ))
     .unwrap();
     let legacy = snapshots["cases"]
@@ -166,7 +168,7 @@ fn current_send_window_requires_sharing_even_with_matching_legacy_hash_and_windo
         .unwrap()["snapshot"]
         .clone();
     let statements: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/statements/approval.send.v1.json"
+        "../../../../spec/vectors/statements/approval.send.v1.json"
     ))
     .unwrap();
     let email_case = statements["cases"]
@@ -205,8 +207,10 @@ fn current_send_window_requires_sharing_even_with_matching_legacy_hash_and_windo
 }
 
 fn matching_sharing_challenge(snapshot: &SendSnapshotV1, state: &str) -> (Value, SendStatement) {
-    let vectors: Value =
-        serde_json::from_str(include_str!("../../../spec/vectors/device-api/cases.json")).unwrap();
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../spec/vectors/device-api/cases.json"
+    ))
+    .unwrap();
     let mut fixture = vectors["cases"]
         .as_array()
         .unwrap()
@@ -249,7 +253,7 @@ fn matching_sharing_challenge(snapshot: &SendSnapshotV1, state: &str) -> (Value,
 #[test]
 fn sharing_window_guard_closes_current_challenges_without_rejecting_legacy_reviews() {
     let snapshots: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/snapshot/snapshots.json"
+        "../../../../spec/vectors/snapshot/snapshots.json"
     ))
     .unwrap();
     let legacy = snapshots["cases"]

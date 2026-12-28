@@ -6,7 +6,7 @@ use serde_json::Value;
 #[test]
 fn shared_confirmation_presets_and_policy() {
     let document: Value = serde_json::from_str(include_str!(
-        "../../../spec/vectors/pairing/confirmation-presets.json"
+        "../../../../spec/vectors/pairing/confirmation-presets.json"
     ))
     .unwrap();
     for (name, capabilities) in document["presets"].as_object().unwrap() {

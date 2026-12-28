@@ -1,6 +1,7 @@
 import path from "node:path";
 import { parseArgs } from "node:util";
 import type { listCheckout, packageDirs } from "./lib/listing.ts";
+import type { judgePins } from "./lib/pins.ts";
 import type { Checkout } from "./lib/safe-fs.ts";
 
 // The pre-install check, the last command before pnpm install: from one git listing of the
@@ -19,6 +20,7 @@ export interface PreinstallDeps {
 	readonly listCheckout: typeof listCheckout;
 	readonly packageDirs: typeof packageDirs;
 	readonly checkout: (root: string) => Checkout;
+	readonly judgePins: typeof judgePins;
 }
 
 export async function preinstallMain(
@@ -80,6 +82,10 @@ export async function preinstallMain(
 			packageInputs,
 			repeatedKey,
 			lockfileProblems,
+			pinnedLinks: (checkout, { entries }) => {
+				const tracked = entries.map((entry) => entry.path);
+				return deps.judgePins(checkout, tracked).links;
+			},
 			approvedManager,
 			toolPin,
 			reservedName: (name) => reservedWord.test(name),
@@ -201,12 +207,14 @@ if (import.meta.main) {
 			process.exitCode = 1;
 		} else {
 			const listing = await import("./lib/listing.ts");
+			const { judgePins } = await import("./lib/pins.ts");
 			const { Checkout } = await import("./lib/safe-fs.ts");
 			process.exitCode = await preinstallMain(process.argv.slice(2), root, {
 				print: (line) => console.log(line),
 				listCheckout: listing.listCheckout,
 				packageDirs: listing.packageDirs,
 				checkout: (dir) => new Checkout(dir),
+				judgePins,
 			});
 		}
 	}
