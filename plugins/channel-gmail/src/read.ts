@@ -1,4 +1,5 @@
 import { types } from "node:util";
+import { gmailLimit, limitTextSignal } from "@draftyak/gmail-mutations";
 import { MessageRef } from "@draftyak/protocol/channel-v1";
 import type { ProbeResult } from "@draftyak/protocol/extension";
 import { HOST_REQUEST_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
@@ -21,7 +22,6 @@ import {
 } from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
-import { gmailLimit, limitTextSignal } from "./limits.ts";
 
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 export type GmailMessageBody = Extract<MessageBody, { readonly kind: "email.message" }> & {

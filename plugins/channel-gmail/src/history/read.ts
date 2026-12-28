@@ -1,7 +1,7 @@
+import { gmailLimit, limitTextSignal } from "@draftyak/gmail-mutations";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
 import { GMAIL_API_BASE, GMAIL_JSON_MAX_CHUNKS, gmailMessageUrl } from "../boundary.ts";
-import { gmailLimit, limitTextSignal } from "../limits.ts";
 import {
 	copyHistoryData,
 	decodeHistoryPage,

@@ -9,7 +9,6 @@ const config: UserConfig = {
 		"src/boundary.ts",
 		"src/decode.ts",
 		"src/index.ts",
-		"src/limits.ts",
 		"src/manifest.ts",
 		"src/read.ts",
 		"src/reconcile.ts",
