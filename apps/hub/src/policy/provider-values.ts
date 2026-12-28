@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DataClass, type HubDataClass } from "@draftyak/protocol/data-class";
-import { RoutingDestination } from "@draftyak/protocol/entities/routing";
+import type { RoutingDestination } from "@draftyak/protocol/entities/routing";
 import { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { DisplayName } from "@draftyak/protocol/pairing";
@@ -27,11 +27,6 @@ export type ProviderConsentProvider = ProviderContentClass extends `${infer Area
 const contentClasses: ReadonlySet<ProviderContentClass> = new Set([
 	"gmail.content",
 	"slack.content",
-]);
-const endpointDestinations: ReadonlySet<ProviderEndpointDestination> = new Set([
-	"local",
-	"local-network",
-	"cloud",
 ]);
 const providerDestinations: ReadonlySet<ProviderDestination> = new Set([
 	"local",
@@ -170,17 +165,4 @@ export function providerConsentPinScope(
 	} catch {
 		throw refused();
 	}
-}
-/** A data-policy predicate, not permission: native grants and persistence are separate checks. */
-export function providerRouteNeedsConsent(
-	target: ProviderConsentTarget,
-	destination: unknown,
-): boolean {
-	const data = captureProviderConsentTarget(target);
-	if (data.training !== "no-train") throw refused();
-	if (typeof destination !== "string") throw refused();
-	const parsed = RoutingDestination.safeParse(destination);
-	if (!parsed.success || !endpointDestinations.has(parsed.data as ProviderEndpointDestination))
-		throw refused();
-	return parsed.data !== "local";
 }

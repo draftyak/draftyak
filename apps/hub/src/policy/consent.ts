@@ -3,6 +3,7 @@ import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, UtcMs } from "@draftyak/protocol/scalars";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { routeRefusal } from "../ai/consent.ts";
 import { providerDestination } from "../ai/routing.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
@@ -34,7 +35,6 @@ import {
 	ProviderPolicyError,
 	providerConsentPinScope,
 	providerContentClass,
-	providerRouteNeedsConsent,
 } from "./provider-values.ts";
 
 export type { ProviderConsentAcknowledgement, ProviderConsentTarget } from "./provider-values.ts";
@@ -43,7 +43,6 @@ export {
 	PROVIDER_CONSENT_VERSION,
 	ProviderPolicyError,
 	providerConsentPinScope,
-	providerRouteNeedsConsent,
 } from "./provider-values.ts";
 
 export const PROVIDER_CONSENT_MIGRATIONS: string = fileURLToPath(
@@ -127,16 +126,16 @@ function draftsAlone(target: ProviderConsentTarget): boolean {
 		rightlyClassed(target)
 	);
 }
-/** Only a provider that keeps content from training, with everything the owner had to confirm. */
+/** A route off this computer that the rule lets the owner allow with what was confirmed. */
 function assertConsentable(
 	target: ProviderConsentTarget,
 	given: ProviderConsentAcknowledgement,
 ): void {
+	const { destination } = target;
 	if (
-		target.destination === "local" ||
+		destination === "local" ||
 		!rightlyClassed(target) ||
-		!given.trainingOffAcknowledged ||
-		(target.provider === "slack" && !given.providerNamed)
+		routeRefusal(target, destination, { ...given, destination }) !== null
 	)
 		throw refused();
 }
@@ -565,10 +564,11 @@ export class NativeProviderConsent {
 		const sql = this.#sql(scope),
 			caller = requirePeer.call(this.#authorizer, sql, peer, "draft");
 		const account = this.#account(sql, caller.ownerUserId, target);
-		const leads = classification.resolution.destination;
+		const { destination } = target;
 		let consent: string | null = null;
-		if (contentDestination(target, leads) !== target.destination) throw refused();
-		if (providerRouteNeedsConsent(target, leads))
+		if (contentDestination(target, classification.resolution.destination) !== destination)
+			throw refused();
+		if (routeRefusal(target, destination, null) !== null)
 			consent = canonicalize(this.#consent(sql, caller.ownerUserId, target, account));
 		currentGrant.call(this.#authorizer, sql, caller);
 		this.#live();
@@ -618,7 +618,7 @@ export class NativeProviderConsent {
 				const sql = this.#sql(scope),
 					caller = requirePeer.call(this.#authorizer, sql, peer, "draft");
 				this.#account(sql, caller.ownerUserId, target);
-				providerRouteNeedsConsent(target, "local");
+				if (routeRefusal(target, "local", null) !== null) throw refused();
 				currentGrant.call(this.#authorizer, sql, caller);
 			});
 			const classification = await classifyEndpoint(target.endpoint, policy, signal);
