@@ -548,11 +548,13 @@ fn the_tray_and_quit_ask_the_hub_that_runs_here() {
     assert_eq!((seen.requests, seen.unexpected), (4, 0));
 }
 
+/// The hub gives a device that isn't confirmed no capabilities, and any other answer is refused.
 fn unconfirmed() -> Value {
     let mut answer = status(DEVICE, 3);
     let text = answer["text"].as_str().unwrap();
     answer["text"] = text
         .replace(r#""confirmed":true"#, r#""confirmed":false"#)
+        .replace(r#"["read","approve"]"#, "[]")
         .into();
     answer
 }
