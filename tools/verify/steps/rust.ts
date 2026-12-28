@@ -62,11 +62,14 @@ export function crateManifests(root: string): string[] {
 	return found.toSorted();
 }
 
+// A file that isn't on disk is named from its folder's real path, so that a link or 8.3 alias above
+// it resolves as it does for the files that are there.
 const real = (file: string): string => {
 	try {
 		return realpathSync.native(file);
 	} catch {
-		return path.resolve(file);
+		const { dir, base } = path.parse(path.resolve(file));
+		return base === "" ? dir : path.join(real(dir), base);
 	}
 };
 
