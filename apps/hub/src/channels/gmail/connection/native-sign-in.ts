@@ -4,6 +4,7 @@ import { consumeAccountApproval } from "../../../identity/pending-admin/accounts
 import type { TimerClock } from "../../../kernel/clock.ts";
 import type { MasterKey } from "../../../kernel/master-key.ts";
 import type { HubSession } from "../../../lifecycle/session.ts";
+import { withOwnOutbox } from "../../../outbox/own-outbox.ts";
 import { activePluginInstance } from "../../../plugins/activation/instances.ts";
 import { captureEgressPolicy } from "../../../plugins/broker/network/index.ts";
 import type { ChannelAccounts } from "../../account-ports.ts";
@@ -23,7 +24,7 @@ export interface NativeGmailSignInHandle {
  * anyone is sent to Google.
  */
 export function createNativeGmailSignInHandle(
-	session: Pick<HubSession, "store" | "audit" | "devices">,
+	session: Pick<HubSession, "store" | "audit" | "devices" | "identity">,
 	masterKey: MasterKey,
 	clock: TimerClock,
 ): NativeGmailSignInHandle {
@@ -38,7 +39,7 @@ export function createNativeGmailSignInHandle(
 		get(): GmailSignIn {
 			if (closing) return refuseFlow("UNAVAILABLE");
 			if (signIn === undefined) {
-				const { store, audit, devices } = session;
+				const { store, audit, devices, identity } = session;
 				const egressPolicy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [] });
 				vault ??= new CredentialVault(store, audit, masterKey, clock);
 				signIn = new GmailSignIn({
@@ -48,6 +49,8 @@ export function createNativeGmailSignInHandle(
 					authorizer: new Authorizer(devices),
 					google: new GoogleSignInRequests(egressPolicy, clock),
 					egressPolicy,
+					withOutbox: (work) =>
+						withOwnOutbox({ store, audit, devices, identity, masterKey, clock }, work),
 					installations: { current: (sql) => activePluginInstance(sql, "channel-gmail") },
 					approvals: { consume: consumeAccountApproval },
 					clock,

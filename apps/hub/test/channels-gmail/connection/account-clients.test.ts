@@ -47,6 +47,10 @@ beforeEach(async () => {
 		vault,
 		database,
 		events: new EventLog(database, Date.now),
+		audit: f.audit,
+		withOutbox: () => {
+			throw new Error("DYTEST no outbox");
+		},
 		egressPolicy: PUBLIC_POLICY,
 	});
 });

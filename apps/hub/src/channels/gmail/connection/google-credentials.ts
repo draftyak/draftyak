@@ -5,6 +5,8 @@ import { types } from "node:util";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { parseGmailRetryAfter } from "@draftyak/protocol/retry-after";
 import { Ulid } from "@draftyak/protocol/scalars";
+import { NativeAccounts } from "../../../accounts/records.ts";
+import type { AuditChain } from "../../../audit/chain.ts";
 import { GMAIL_TOKEN_LIFE_MS } from "../../../credentials/registry.ts";
 import {
 	CredentialError,
@@ -16,6 +18,8 @@ import {
 } from "../../../credentials/vault.ts";
 import type { EventLog } from "../../../events/log.ts";
 import type { WorkDatabase, WorkScope } from "../../../jobs/database.ts";
+import { withdrawNativeOutboxAccountInTransaction } from "../../../outbox/propose.ts";
+import { readNativeOutboxOpenPage } from "../../../outbox/void.ts";
 import {
 	captureEgressPolicy,
 	createPinnedHttpsConnection,
@@ -31,6 +35,8 @@ export const GMAIL_CREDENTIAL_MIGRATIONS: string = fileURLToPath(
 export const GMAIL_DELETION_DELAY_MS: number = 30 * 24 * 60 * 60_000;
 const HOST = "oauth2.googleapis.com";
 const MAX_RESPONSE_BYTES = 24_576;
+const LOST_MAILBOXES = `SELECT id FROM main.accounts JOIN main.gmail_credentials ON account_id=id
+ WHERE CASE WHEN json_valid(account_json) THEN json_extract(account_json,'$.status') END='credential_lost'`;
 const unavailable = (): CredentialError => new CredentialError();
 interface ExchangeAnswer {
 	readonly status: number;
@@ -43,11 +49,16 @@ export interface GoogleDesktopClient {
 	readonly clientId: string;
 	readonly clientSecret?: string;
 }
+/** Lends the hub's outbox to `work`. It can't be opened inside a write. */
+export type OutboxLoan = <T>(work: (outbox: unknown) => T) => T;
 export interface GmailCredentialOptions {
 	readonly store: HubStore;
 	readonly vault: CredentialVault;
 	readonly database: WorkDatabase;
 	readonly events: EventLog;
+	readonly audit: AuditChain;
+	/** For the messages that still wait to be sent from a mailbox whose sign-in has ended. */
+	readonly withOutbox: OutboxLoan;
 	/** Native BYO-client lookup. Never supplied by a plugin or WebView. */
 	readonly clientFor: (accountId: string) => GoogleDesktopClient;
 	readonly egressPolicy: EgressPolicy;
@@ -194,6 +205,7 @@ async function exchange(
 /** Hub-only Gmail adapter. Native account/admin authorization precedes every lifecycle call. */
 export class GmailCredentials {
 	readonly #options: GmailCredentialOptions;
+	readonly #accounts: NativeAccounts;
 	readonly #policy: EgressPolicy;
 	readonly #now: () => number;
 	readonly #delay: number;
@@ -206,6 +218,8 @@ export class GmailCredentials {
 			allowLocal: false,
 		});
 		this.#now = options.now ?? Date.now;
+		const { database, events, audit } = options;
+		this.#accounts = new NativeAccounts(database, events, audit, this.#now);
 		this.#delay = integer(options.deletionDelayMs ?? GMAIL_DELETION_DELAY_MS, 1);
 		this.#timeout = integer(options.timeoutMs ?? 15_000, 1, 60_000);
 		this.refresh = (value, context) => this.#refresh(value, context);
@@ -328,24 +342,98 @@ export class GmailCredentials {
 			return "failed";
 		}
 	}
-	/** Records Google's refusal, if the sign-in that it refused is still the stored one. */
+	/**
+	 * Records Google's refusal, if the sign-in that it refused is still the stored one. In the same
+	 * write the account says so, and what waits to be sent from it needs a new approval.
+	 */
 	#end(context: CredentialUse, row: Binding): void {
+		try {
+			this.#options.withOutbox((outbox) => this.#record(context, row, outbox));
+		} catch {
+			// One damaged message refuses all of that, but the sign-in has ended nevertheless.
+			this.#record(context, row);
+			try {
+				this.#endSends(row.account_id);
+			} catch {
+				/* A lost account sends nothing, and `endLeftSends` runs before it can be used again. */
+			}
+		}
+	}
+	#record(context: CredentialUse, row: Binding, outbox?: unknown): void {
 		const { database, vault } = this.#options;
 		database.write((scope) => {
 			const sql = database.sql(scope);
 			vault.assertRefreshCurrentInTransaction(sql, context);
-			const at = integer(this.#now());
+			const at = integer(this.#now()),
+				until = integer(at + this.#delay);
 			if (
 				sql.run(
 					"UPDATE main.gmail_credentials SET invalid_at=?,delete_at=? WHERE account_id=? AND credential_ref=? AND invalid_at IS NULL",
-					[at, integer(at + this.#delay), row.account_id, context.reference],
+					[at, until, row.account_id, context.reference],
 				).changes !== 1
 			)
 				throw unavailable();
-			this.#notify(scope, row);
+			if (this.#lose(scope, row, until) && outbox !== undefined) {
+				let after: string | null = null;
+				do {
+					after = withdrawNativeOutboxAccountInTransaction(
+						outbox,
+						sql,
+						row.account_id,
+						after,
+					).afterId;
+				} while (after !== null);
+			}
 			// Last: it ends this exchange and every use of the value, and a rollback doesn't undo that.
 			vault.invalidateInTransaction(sql, context.reference, context.binding, "revoke");
 		});
+	}
+	/** False for an account that is being disconnected, which ends its mail as well, or is gone. */
+	#lose(scope: WorkScope, row: Binding, until: number): boolean {
+		const status = this.#accounts.get(scope, row.user_id, row.account_id)?.account.status;
+		if (status !== "active" && status !== "paused") {
+			this.#notify(scope, row);
+			return false;
+		}
+		this.#accounts.loseCredentials(scope, row.user_id, row.account_id, until);
+		return true;
+	}
+	/** Each message in a write of its own, so that a damaged one protects no other. */
+	#endSends(accountId: string): void {
+		const { database, withOutbox } = this.#options;
+		withOutbox((outbox) => {
+			let cursor: string | null = null,
+				last: string | null = null;
+			do {
+				const page = readNativeOutboxOpenPage(outbox, { accountId }, cursor);
+				for (const next of page.ids) {
+					const after = last;
+					try {
+						database.write((scope) =>
+							withdrawNativeOutboxAccountInTransaction(
+								outbox,
+								database.sql(scope),
+								accountId,
+								after,
+								true,
+							),
+						);
+					} catch {
+						/* No claim accepts a damaged message either. */
+					}
+					last = next;
+				}
+				cursor = page.nextCursor;
+			} while (cursor !== null);
+		});
+	}
+	/**
+	 * Ends what a damaged message or a stop of the hub left waiting for a mailbox whose sign-in has
+	 * ended. It has to run before the mailbox is signed in again: then its approvals would count again.
+	 */
+	endLeftSends(): void {
+		const lost = this.#options.store.read((sql) => sql.all<{ id: string }>(LOST_MAILBOXES));
+		for (const { id } of lost) this.#endSends(id);
 	}
 	#tokens({ status, body }: ExchangeAnswer, refreshToken: string): GoogleTokens {
 		if (

@@ -178,8 +178,8 @@ export class SendHub {
 		this.plugins = plugins;
 		this.port = port;
 	}
-	static async open(): Promise<SendHub> {
-		const port = await portFixture(PLUGIN_NAMESPACES),
+	static async open(migrations: Readonly<Record<string, string>> = {}): Promise<SendHub> {
+		const port = await portFixture({ ...PLUGIN_NAMESPACES, ...migrations }),
 			{ store, audit, registry: devices } = port.f.native;
 		return new SendHub(port, await approvedPlugins({ store, audit, devices }));
 	}

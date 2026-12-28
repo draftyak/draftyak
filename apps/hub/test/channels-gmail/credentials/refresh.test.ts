@@ -181,6 +181,7 @@ async function fixture(rotate = false, lifeMs = 0) {
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
 		credentials: path.resolve(import.meta.dirname, "../../../src/credentials/migrations"),
+		accounts: path.resolve(import.meta.dirname, "../../../src/accounts/migrations"),
 		gmailcredentials: GMAIL_CREDENTIAL_MIGRATIONS,
 	};
 	const options = { filename, nativeBinding, masterKey: key, migrations: { ...registered, fault } };
@@ -213,6 +214,10 @@ async function fixture(rotate = false, lifeMs = 0) {
 			store,
 			database,
 			events,
+			audit,
+			withOutbox: () => {
+				throw new Error("DYTEST no outbox");
+			},
 			vault,
 			clientFor: () => {
 				if (clientFailure) throw clientFailure;

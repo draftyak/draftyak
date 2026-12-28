@@ -22,7 +22,7 @@ import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../../kernel/clock
 import { newId } from "../../../kernel/ids.ts";
 import type { EgressPolicy } from "../../../plugins/broker/network/index.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../../../store/store.ts";
-import { GmailAccountClients } from "./account-clients.ts";
+import { type GmailAccountClientOptions, GmailAccountClients } from "./account-clients.ts";
 import { FlowAccounts, type GmailInstallation } from "./flow-accounts.ts";
 import {
 	connectFlow,
@@ -78,6 +78,7 @@ export interface GmailSignInOptions {
 	readonly authorizer: Authorizer;
 	readonly google: Pick<GoogleSignInRequests, "exchange" | "address" | "revoke">;
 	readonly egressPolicy: EgressPolicy;
+	readonly withOutbox: GmailAccountClientOptions["withOutbox"];
 	/** A flow can't end in a connection without both of these, so none starts without them. */
 	readonly installations?: GmailInstallations | undefined;
 	readonly approvals?: GmailConnectApprovals | undefined;
@@ -183,7 +184,7 @@ export class GmailSignIn {
 	#flow: Flow | undefined;
 
 	constructor(options: GmailSignInOptions) {
-		const { store, vault, audit, egressPolicy, clock = systemClock } = options;
+		const { store, vault, audit, egressPolicy, withOutbox, clock = systemClock } = options;
 		const now = (): number => clock.wallMs();
 		this.#options = Object.freeze({ ...options });
 		this.#clock = clock;
@@ -195,6 +196,8 @@ export class GmailSignIn {
 			vault,
 			database: this.#database,
 			events,
+			audit,
+			withOutbox,
 			egressPolicy,
 			now,
 		});
@@ -215,6 +218,9 @@ export class GmailSignIn {
 	start(peer: NativeDevicePeer, raw: unknown): GmailFlowStatus {
 		const input = readFlowStart(raw);
 		return this.#run(() => {
+			// Messages that were left waiting end only for a device that may connect accounts.
+			this.#options.store.read((sql) => this.#admit(sql, peer));
+			this.clients.credentials.endLeftSends();
 			const previous = this.#flow;
 			const flow = this.write((scope, sql): Flow => {
 				const grant = this.#admit(sql, peer);
