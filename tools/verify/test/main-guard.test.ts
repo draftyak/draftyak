@@ -56,6 +56,7 @@ const PACKAGED: readonly string[] = [
 	"tools/packaging/src/manifest.ts",
 	"tools/packaging/src/npm.ts",
 	"tools/release-guard/src/cli.ts",
+	"tools/release-guard/src/notices-cli.ts",
 ];
 // The doctor needs no check: where import.meta.main isn't true or false, it goes by the path Node was
 // started with, and then refuses that Node with its own report.
