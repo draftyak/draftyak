@@ -12,7 +12,7 @@ use tokio::{task::JoinHandle, time::timeout};
 use super::{Browser, OpenError, Outcome, ask};
 use crate::{
     approval::panel::{Next, Panel, Press},
-    external::{Destination, Purpose},
+    external::Destination,
 };
 
 const LINK: &str = "https://a.example/b?c=d";
@@ -137,26 +137,6 @@ async fn the_owner_sees_where_a_link_goes_before_exactly_that_is_opened() {
     // A second press of the same button finds nothing left to open.
     assert!(matches!(panel.press(press("open")).await, Next::Close));
     assert_eq!(desktop.given(), [address]);
-}
-
-#[tokio::test]
-async fn the_apps_own_page_says_why_it_is_needed() {
-    let desktop = Desktop::default();
-    let consent = "https://accounts.google.com/o/oauth2/v2/auth?state=DYTEST";
-    let asking = desktop.ask(Destination::own(Purpose::GoogleSignIn, consent).unwrap());
-    let mut panel = desktop.panel().await;
-    let form = form(&panel);
-    assert_eq!(form["title"], "Continue in your browser?");
-    assert_eq!(
-        form["blocks"],
-        json!([
-            { "kind": "text", "text": Purpose::GoogleSignIn.reason() },
-            { "kind": "facts", "facts": [{ "label": "Site", "value": ["accounts.google.com"] }] },
-            { "kind": "facts", "facts": [{ "label": "Full address", "value": [consent] }] },
-        ])
-    );
-    panel.closed();
-    assert_eq!(answer(asking).await, Outcome::Declined);
 }
 
 #[tokio::test]

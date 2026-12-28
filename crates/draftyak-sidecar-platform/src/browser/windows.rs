@@ -1,4 +1,4 @@
-use std::{ptr, thread};
+use std::{hint::black_box, ptr, thread};
 
 use windows_sys::Win32::Foundation::{ERROR_CANCELLED, ERROR_NO_ASSOCIATION, GetLastError};
 use windows_sys::Win32::System::Com::{
@@ -13,17 +13,25 @@ use super::OpenError;
 
 /// Shell extensions may need COM, so the call gets a thread and an apartment of its own.
 pub(super) fn open(address: &str) -> Result<(), OpenError> {
-    let address = address.to_owned();
-    thread::Builder::new()
-        .name("open-address".into())
-        .spawn(move || execute(&address))
-        .map_err(|_| OpenError::Failed)?
-        .join()
-        .unwrap_or(Err(OpenError::Failed))
+    let mut address = wide(address);
+    let opened = thread::scope(|scope| {
+        thread::Builder::new()
+            .name("open-address".into())
+            .spawn_scoped(scope, || execute(&address))
+            .map_err(|_| OpenError::Failed)?
+            .join()
+            .unwrap_or(Err(OpenError::Failed))
+    });
+    // An address can hold a one-time secret, and this copy has done its work.
+    address.fill(0);
+    black_box(&address);
+    opened
 }
 
 fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
+    let mut wide = Vec::with_capacity(text.len() + 1);
+    wide.extend(text.encode_utf16().chain([0]));
+    wide
 }
 
 /// The address is the whole target. There are no parameters that a part of it could become.
@@ -40,9 +48,9 @@ fn request(verb: &[u16], address: &[u16]) -> SHELLEXECUTEINFOW {
 }
 
 #[allow(unsafe_code)]
-fn execute(address: &str) -> Result<(), OpenError> {
-    let (verb, address) = (wide("open"), wide(address));
-    let mut request = request(&verb, &address);
+fn execute(address: &[u16]) -> Result<(), OpenError> {
+    let verb = wide("open");
+    let mut request = request(&verb, address);
     let apartment = COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE;
     // SAFETY: this thread is new, so nothing else has chosen its apartment.
     if unsafe { CoInitializeEx(ptr::null(), apartment as u32) } < 0 {

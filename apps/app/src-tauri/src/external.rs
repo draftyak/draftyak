@@ -32,8 +32,6 @@ pub enum AddressError {
     /// It carries a user name or a password.
     SignIn,
     TooLong,
-    /// Not a host that this destination may have.
-    OtherHost,
 }
 
 impl AddressError {
@@ -42,31 +40,6 @@ impl AddressError {
             Self::Invalid => "EXTERNAL_ADDRESS_INVALID",
             Self::SignIn => "EXTERNAL_ADDRESS_SIGN_IN",
             Self::TooLong => "EXTERNAL_ADDRESS_TOO_LONG",
-            Self::OtherHost => "EXTERNAL_ADDRESS_OTHER_HOST",
-        }
-    }
-}
-
-/// A page outside that the app itself needs the owner to visit.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Purpose {
-    GoogleSignIn,
-}
-
-impl Purpose {
-    /// Every host that a page for this purpose can have.
-    fn hosts(self) -> &'static [&'static str] {
-        match self {
-            Self::GoogleSignIn => &["accounts.google.com"],
-        }
-    }
-
-    pub fn reason(self) -> &'static str {
-        match self {
-            Self::GoogleSignIn => {
-                "To connect a Gmail account, you sign in at Google in your browser and allow \
-                 DraftYak there. DraftYak never sees your Google password."
-            }
         }
     }
 }
@@ -75,7 +48,6 @@ impl Purpose {
 #[derive(Clone, Eq, PartialEq)]
 pub struct Destination {
     address: Url,
-    purpose: Option<Purpose>,
 }
 
 /// An address can hold a secret, such as a reset link, so it never reaches a log.
@@ -90,7 +62,6 @@ impl Destination {
     pub fn link(address: &str) -> Result<Self, AddressError> {
         Ok(Self {
             address: parse(address, MAX_ADDRESS)?,
-            purpose: None,
         })
     }
 
@@ -99,31 +70,11 @@ impl Destination {
     pub fn page(address: &WebAddress) -> Result<Self, AddressError> {
         Ok(Self {
             address: parse(address.as_str(), MAX_PAGE_ADDRESS)?,
-            purpose: None,
-        })
-    }
-
-    /// One of the app's own destinations, on one of its exact hosts and always encrypted.
-    pub fn own(purpose: Purpose, address: &str) -> Result<Self, AddressError> {
-        let address = parse(address, MAX_ADDRESS)?;
-        let listed = address
-            .host_str()
-            .is_some_and(|host| purpose.hosts().contains(&host));
-        if !listed || address.scheme() != "https" || address.port().is_some() {
-            return Err(AddressError::OtherHost);
-        }
-        Ok(Self {
-            address,
-            purpose: Some(purpose),
         })
     }
 
     pub fn address(&self) -> &str {
         self.address.as_str()
-    }
-
-    pub fn purpose(&self) -> Option<Purpose> {
-        self.purpose
     }
 
     pub fn site(&self) -> Site {

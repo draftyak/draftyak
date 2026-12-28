@@ -199,11 +199,7 @@ impl Panel for Question {
                 .as_deref()
                 .map(|name| line("In its own letters", name)),
         );
-        let mut blocks = Vec::new();
-        blocks.extend(self.destination.purpose().map(|purpose| Block::Text {
-            text: purpose.reason().into(),
-        }));
-        blocks.push(Block::Facts { facts });
+        let mut blocks = vec![Block::Facts { facts }];
         // The address can be long, so nothing that matters comes after it.
         blocks.extend(site.warnings.iter().map(|warning| Block::Notice {
             tone: Tone::Warning,
@@ -238,11 +234,7 @@ impl Panel for Question {
             });
         }
         Form {
-            title: if self.destination.purpose().is_some() {
-                "Continue in your browser?"
-            } else {
-                "Open this address in your browser?"
-            },
+            title: "Open this address in your browser?",
             blocks,
             problem: self.failure.map(|failure| failure.text().into()),
             buttons,

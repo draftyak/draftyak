@@ -25,8 +25,12 @@ pub enum OpenError {
 /// then opens another page than the one that was asked for.
 const MAX_ADDRESS: usize = if cfg!(windows) { 2_048 } else { 8_192 };
 
-/// Hands `address` to a call of the system, never to a program's argument list, and waits for the
-/// answer. On Linux that can take two minutes, so this isn't for the thread that draws the windows.
+/// Asks the system to open `address` and waits for the answer. On Linux that can take two minutes,
+/// so this isn't for the thread that draws the windows.
+///
+/// This app starts no program with the address. But Windows and most Linux desktops then start the
+/// browser with it as an argument, and other programs can read that. So an address with a secret of
+/// the app itself, such as the one that begins a sign-in, must not come here.
 pub fn open(address: &str) -> Result<(), OpenError> {
     if !is_plain(address) {
         return Err(OpenError::Failed);
