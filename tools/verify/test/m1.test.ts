@@ -627,6 +627,7 @@ describe("rust step", () => {
 			`cargo clippy ${app} desktop-tests --all-targets -- -D warnings`,
 			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
 			`cargo test ${app} desktop-tests --lib --test bundled_hub --test shell_acl --test sidecar --test window_security`,
+			`cargo test ${app} desktop,desktop-tests --lib`,
 			`cargo test ${app} desktop --test app_start`,
 			`cargo test ${app} native-engine-tests --test approval_window`,
 			`cargo build ${app} desktop --bin draftyak-desktop`,
