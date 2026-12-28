@@ -101,26 +101,30 @@ async function ask<T>(hub: Hub, device: TestDevice, ...asked: Asked): Promise<T>
 const statusOf = (hub: Hub, device: TestDevice, ...asked: Asked): Promise<string> =>
 	answer(hub.port, device, bytesFor(hub, ...asked));
 const installing = (ids: readonly string[]) => ({ kind: "plugin.install", ids });
-/** The owner's way from the request to the switched-on plugin, and a process of it. */
+/** The owner's way from the request to the approved version. */
+async function approve(hub: Hub, device: TestDevice, asked: ReturnType<typeof installing>) {
+	const { id } = await ask<{ id: string }>(hub, device, "new-operation", asked);
+	const review = await ask<OperationReview>(hub, device, "operation-review", undefined, id);
+	const wanted = { kind: "admin.v1", id } as const;
+	const challenge = await ask<Challenge>(hub, device, "challenge", wanted);
+	const facts = { hub: hub.session.hid, device: native.idOf(device) };
+	expect(checkChallenge(challenge, review, wanted, facts)).toBe(true);
+	const signed = envelope(challenge, device);
+	expect(await ask(hub, device, "admin", signed)).toEqual(wanted);
+	return { review, signed };
+}
+/** The same up to the switched-on plugin, and a process of it. */
 async function switchOn(hub: Hub, device: TestDevice) {
 	const { session } = hub;
 	const activations = await nativePluginActivations(session);
 	const { registryId, versionId } = await activations.stage(gmail.id, gmail.version);
 	expect(await settled(activations.start(gmail.id))).toEqual({ code: "inactive" });
 
-	const asked = installing([registryId, versionId]);
-	const { id } = await ask<{ id: string }>(hub, device, "new-operation", asked);
-	const review = await ask<OperationReview>(hub, device, "operation-review", undefined, id);
+	const { review, signed } = await approve(hub, device, installing([registryId, versionId]));
 	expect(review).toMatchObject({
 		kind: "plugin.install",
 		subject: { pluginId: gmail.id, from: null, to: { versionId, version: gmail.version } },
 	});
-	const wanted = { kind: "admin.v1", id } as const;
-	const challenge = await ask<Challenge>(hub, device, "challenge", wanted);
-	const facts = { hub: session.hid, device: native.idOf(device) };
-	expect(checkChallenge(challenge, review, wanted, facts)).toBe(true);
-	const signed = envelope(challenge, device);
-	expect(await ask(hub, device, "admin", signed)).toEqual(wanted);
 	expect(await statusOf(hub, device, "admin", signed)).toBe("409 CHALLENGE_INVALID");
 
 	const activation = await activations.start(gmail.id);
@@ -256,6 +260,35 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 			db.get<{ state: string }>("SELECT state FROM main.outbox WHERE id=?", [late]),
 		);
 	await until(() => row()?.state === "NEEDS_REAPPROVAL");
+});
+
+it("stops a plugin's messages when a version with another surface is approved", async () => {
+	const newer = { ...plugin(gmail.id, "1.0.1"), surfaceDigest: "e".repeat(64) };
+	release.signed = async (session) => {
+		const first = await signedRelease(session, gmail);
+		const second = await signedRelease(session, newer);
+		const of = (version: string) => (version === newer.version ? second : first);
+		return {
+			...first,
+			archive: (id, version) => of(version).archive(id, version),
+			check: (id, version) => of(version).check(id, version),
+		};
+	};
+	const { f, hub } = await start({
+		bundles: [...bundles, { id: newer.id, package: { ...newer.bundle.lock } }],
+	});
+	const { activations } = await switchOn(hub, f.device);
+	const mailbox = await mailboxOf(f, hub);
+	const mine = mailbox.propose([], mailbox.createAccount("full", instanceOf(hub).pluginInstanceId));
+	const other = mailbox.propose();
+	const { registryId, versionId } = await activations.stage(newer.id, newer.version);
+	expect(mailbox.outbox(mine).state).toBe("PENDING_APPROVAL");
+	await approve(hub, f.device, { kind: "plugin.upgrade", ids: [registryId, versionId] });
+	expect(mailbox.outbox(mine)).toMatchObject({
+		state: "NEEDS_REAPPROVAL",
+		stateReason: "plugin_quarantined",
+	});
+	expect(mailbox.outbox(other).state).toBe("PENDING_APPROVAL");
 });
 
 it("keeps a plugin off that misused its access while that couldn't be saved", async () => {
