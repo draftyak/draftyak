@@ -1,5 +1,5 @@
 import type { Account } from "@draftyak/protocol/entities/account";
-import { OutboxItem, type OutboxState, type StateReason } from "@draftyak/protocol/entities/outbox";
+import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import { UtcMs } from "@draftyak/protocol/scalars";
 import type { ScheduledItem } from "@draftyak/protocol/scheduled-summary";
@@ -22,12 +22,13 @@ import {
 	ownedOutboxReader,
 	scheduledItemOf,
 } from "./device/outbox-context.ts";
+import { itemOf } from "./outbox-routes.ts";
 
 export interface NativeSchedulingSources {
 	readonly outbox: NativeOutboxReadContext;
 	readonly runtime: NativeRuntimeState;
-	/** The running scheduler's holds. Without this the page says that it can't tell. */
-	readonly holds?: () => readonly HoldView[];
+	/** The running scheduler's holds. Without them the page says that it can't tell. */
+	readonly holds?: () => readonly HoldView[] | undefined;
 }
 export interface ScheduledHold {
 	readonly kind: HoldKind;
@@ -77,25 +78,6 @@ const PAGE = `SELECT o.id AS id FROM main.outbox AS o
     AND json_extract(d.payload,'$.draft.state')='open')))
  ORDER BY o.id LIMIT ?`;
 const cancelInTransaction = NativeOutboxProposals.prototype.cancelInTransaction;
-
-function itemOf(record: NativeProposalRecord): OutboxItem {
-	return OutboxItem.parse({
-		id: record.id,
-		accountId: record.accountId,
-		draftId: record.draftId,
-		rev: record.rev,
-		proposedBy: { kind: "owner", id: record.userId },
-		contentHash: record.contentHash,
-		flagsHash: record.flagsHash,
-		notBefore: record.notBefore,
-		deliverBy: record.deliverBy,
-		requiredApprovals: record.requiredApprovals,
-		createdAt: record.createdAt,
-		updatedAt: record.updatedAt,
-		state: record.state,
-		stateReason: record.stateReason,
-	});
-}
 
 function readHolds(source: NativeSchedulingSources["holds"]): readonly HoldView[] | undefined {
 	try {

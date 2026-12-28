@@ -221,7 +221,7 @@ describe("proposed native cleaned-body literal search DATA", () => {
 			),
 		);
 		if (!saved) throw new Error("Synthetic old extraction missing");
-		f.apply([{ ...emailMessage(providerId), labelIds: ["INBOX", "DYTEST-CHANGED"] }]);
+		f.apply([{ ...emailMessage(providerId), internalDate: emailMessage().internalDate + 1 }]);
 		// Negative stale-cache restoration only; no new positive parse or grant.
 		f.store.write((sql) =>
 			sql.run(
@@ -477,6 +477,16 @@ function purgeFtsMatches(): readonly { rowid: number }[] {
 	);
 }
 
+/** Messages that outlived the stored bytes they name. */
+function danglingRawRefs(): number {
+	const row = owned().store.read((sql) =>
+		sql.get<{ n: number }>(
+			"SELECT count(*) AS n FROM main.content_messages WHERE raw_ref NOT IN (SELECT id FROM main.rawcontent_objects)",
+		),
+	);
+	return row?.n ?? -1;
+}
+
 function expectPurgeScopeRefusal(ref: PurgeFixtureRef): void {
 	const f = owned(),
 		beforeRaw = purgeRawSnapshot(),
@@ -573,6 +583,7 @@ describe("native parsed purge barrier DATA", () => {
 				raw = purgeRawSnapshot(rawIds);
 			expect(remaining.length).toBeLessThanOrEqual(previousCount);
 			expect(matches).toHaveLength(remaining.length);
+			expect(danglingRawRefs()).toBe(0);
 			if (call === 0) {
 				expect(beforeParsed.length - remaining.length).toBe(500);
 				expect(1002 - matches.length).toBe(500);

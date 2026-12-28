@@ -1,7 +1,7 @@
 //! Admin review subjects: the immutable pending record that `admin.v1` binds through its digest.
 //! Each subject is checked member by member on the JSON value, so the array and one-member map
 //! forms that a serde derive would also take are refused, as TypeScript refuses them.
-use super::{display_name, is_text, safe, shape, text};
+use super::{addresses, display_name, is_text, safe, shape, text};
 use crate::{
     snapshot::{address, provider},
     statements::{
@@ -19,32 +19,71 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "account.connect",
     "account.disconnect",
     "account.mode-full",
+    "policy.routing-loosen",
+    "policy.auto-draft-enable",
+    "tool.secret-set",
+    "access.bind-address-add",
+    "access.advertised-addresses-set",
     "security.device-capabilities",
+    "security.pin-change",
+    "data.export",
     "data.backup",
     "ai.credential-connect",
     "ai.credential-disconnect",
 ];
 
 /// The fewest and most ids an operation request of `kind` names. A reviewed kind names the
-/// registry and candidate version, the account, device or AI instance its subject describes, or
-/// nothing to back up; every other admin kind keeps up to 100 until its contract adds a subject.
+/// registry and candidate version, the account and provider instance, the one account, provider
+/// instance, device or AI instance its subject describes, or nothing where that is the hub or its
+/// owner's PIN; every other admin kind keeps up to 100 until its contract adds a subject.
 pub(super) fn request_ids(kind: &str) -> (usize, usize) {
     match kind {
-        "plugin.install" | "plugin.upgrade" => (2, 2),
+        "plugin.install"
+        | "plugin.upgrade"
+        | "policy.routing-loosen"
+        | "policy.auto-draft-enable" => (2, 2),
         "account.connect"
         | "account.disconnect"
         | "account.mode-full"
+        | "tool.secret-set"
         | "security.device-capabilities"
+        | "data.export"
         | "ai.credential-connect"
         | "ai.credential-disconnect" => (1, 1),
-        "data.backup" => (0, 0),
+        "access.bind-address-add"
+        | "access.advertised-addresses-set"
+        | "security.pin-change"
+        | "data.backup" => (0, 0),
         _ => (0, 100),
+    }
+}
+
+/// The members of an operation request of `kind`: the kind and ids, and beside them the wanted
+/// value where the hub can't know it.
+pub(super) fn wanted(kind: &str, value: &Value) -> bool {
+    match kind {
+        "access.bind-address-add" => {
+            shape(value, &["kind", "ids", "address"]) && addresses::bind(&value["address"])
+        }
+        "access.advertised-addresses-set" => {
+            shape(value, &["kind", "ids", "addresses"])
+                && addresses::advertised(&value["addresses"])
+        }
+        "security.device-capabilities" => {
+            shape(value, &["kind", "ids", "capabilities"])
+                && capability_list(&value["capabilities"]).is_some()
+        }
+        "data.export" => {
+            shape(value, &["kind", "ids", "recipient"])
+                && is_text(value, "recipient", age_recipient)
+        }
+        _ => shape(value, &["kind", "ids"]),
     }
 }
 
 // These subjects are DATA. Parsing never establishes candidate provenance, current selection,
 // surface validation or accepted-operation authority.
-fn plugin_integer(value: &Value, min: u64, max: u64) -> Option<u64> {
+pub(super) fn plugin_integer(value: &Value, min: u64, max: u64) -> Option<u64> {
     if let Some(number) = value.as_u64() {
         return (min..=max).contains(&number).then_some(number);
     }
@@ -287,6 +326,35 @@ pub(super) fn device_capabilities_subject(value: &Value) -> bool {
         && is_text(value, "transportSpkiSha256", sha)
         && is_text(value, "signingKey", key)
         && safe(&value["pairedAt"])
+}
+
+/// An age X25519 public key in its written form; the hub checks the checksum.
+pub fn age_recipient(s: &str) -> bool {
+    s.strip_prefix("age1").is_some_and(|data| {
+        data.len() == 58
+            && data
+                .bytes()
+                .all(|b| b"023456789acdefghjklmnpqrstuvwxyz".contains(&b))
+    })
+}
+
+pub(super) fn data_export_subject(value: &Value) -> bool {
+    shape(
+        value,
+        &[
+            "scope",
+            "channel",
+            "account",
+            "alias",
+            "address",
+            "recipient",
+        ],
+    ) && value["scope"] == "export"
+        && value["channel"] == "email"
+        && is_text(value, "account", id)
+        && is_text(value, "alias", alias)
+        && is_text(value, "address", address)
+        && is_text(value, "recipient", age_recipient)
 }
 
 pub(super) fn data_backup_subject(value: &Value) -> bool {

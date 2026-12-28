@@ -63,7 +63,8 @@ const DUPLICATES: &[(&str, &[&str])] = &[
     ("bitflags", &["1.3.2", "2.13.2"]),
     ("getrandom", &["0.2.17", "0.3.4", "0.4.3"]),
     ("syn", &["1.0.109", "2.0.119", "3.0.9"]),
-    ("windows-sys", &["0.45.0", "0.52.0", "0.61.2"]),
+    ("windows-link", &["0.101.0", "0.2.1"]),
+    ("windows-sys", &["0.101.0", "0.45.0", "0.52.0", "0.61.2"]),
     ("aes", &["0.8.4", "0.9.2"]),
     ("base64", &["0.21.7", "0.23.1"]),
     ("bit-vec", &["0.8.0", "0.9.1"]),
@@ -141,6 +142,8 @@ const SKIPS: &[(&str, &str)] = &[
     ("windows-sys", "0.45.0"),
     ("windows-targets", "0.42.2"),
     ("winnow", "0.5.40"),
+    ("windows-sys", "0.101.0"),
+    ("windows-link", "0.101.0"),
 ];
 const LICENSE_EXCEPTIONS: &[&str] = &[
     "{ name = \"ring\", version = \"=0.17.14\", allow = [\"Apache-2.0\", \"ISC\"] }",
@@ -506,7 +509,7 @@ fn every_owned_registry_pin_is_exact_with_only_recorded_locked_versions() {
 #[test]
 fn rustcrypto_versions_and_only_the_recorded_workspace_duplicates() {
     let packages = packages(include_str!("../../Cargo.lock"));
-    assert_eq!(packages.len(), 530, "the fixed workspace inventory changed");
+    assert_eq!(packages.len(), 532, "the fixed workspace inventory changed");
     assert!(
         pins_match(&packages, RUST_CRYPTO),
         "RustCrypto versions must match the exact workspace inventory"

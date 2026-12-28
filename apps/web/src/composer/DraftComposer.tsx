@@ -1,16 +1,24 @@
 import { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/draft";
-import { OutboxItem, type OutboxState } from "@draftyak/protocol/entities/outbox";
+import { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import {
 	type FormEvent,
+	Fragment,
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 } from "react";
+import { AttachmentName } from "../conversation/AttachmentName.tsx";
+import { keyedOccurrences } from "../platform/keyed-occurrences.ts";
 import { DraftHistory } from "./DraftHistory.tsx";
+import type { DraftEditor } from "./draft-controller.ts";
+import { locksDraft } from "./draft-lock.ts";
 import { FlagList } from "./FlagList.tsx";
 import { RevisionDiff } from "./RevisionDiff.tsx";
 
@@ -20,6 +28,16 @@ export interface DraftBodyEditIntent {
 	readonly content: DraftContent;
 }
 
+/** A host that keeps the typed text itself, so that the text outlives this view. */
+export interface DraftComposerHost {
+	readonly editor: DraftEditor;
+	readonly field: RefObject<HTMLTextAreaElement | null>;
+	/** What became of the text, and what the owner can do about it. */
+	readonly notice: ReactNode;
+	/** Stands below the list of revisions. */
+	readonly olderRevisions: ReactNode;
+}
+
 export interface DraftComposerProps {
 	readonly draft: Draft;
 	readonly currentRevision: DraftRevision;
@@ -27,6 +45,7 @@ export interface DraftComposerProps {
 	readonly outboxItems: readonly OutboxItem[];
 	readonly onEditIntent: (intent: DraftBodyEditIntent) => void | Promise<void>;
 	readonly sourceBodyDisclosure?: ReactNode;
+	readonly host?: DraftComposerHost;
 }
 
 interface View {
@@ -35,14 +54,6 @@ interface View {
 	readonly revisions: readonly DraftRevision[];
 	readonly outbox: readonly OutboxItem[];
 }
-
-const LIVE: ReadonlySet<OutboxState> = new Set([
-	"APPROVED",
-	"SCHEDULED",
-	"SENDING",
-	"RETRY_WAIT",
-	"UNKNOWN",
-]);
 
 function readView(
 	draftInput: Draft,
@@ -119,22 +130,39 @@ function buffer(revision: DraftRevision): BufferState {
 	};
 }
 
+const noStore = (): (() => void) => () => {};
+const noText = (): undefined => undefined;
+
 function Editor({
 	view,
 	onEditIntent,
 	sourceBodyDisclosure,
+	host,
 }: {
 	readonly view: View;
 	readonly onEditIntent: DraftComposerProps["onEditIntent"];
 	readonly sourceBodyDisclosure: ReactNode;
+	readonly host: DraftComposerHost | undefined;
 }): ReactElement {
 	const bodyId = useId();
 	const bodyErrorId = `${bodyId}-error`;
 	const headingId = useId();
 	const sourceHeading = useId();
-	const [state, setState] = useState<BufferState>(() => buffer(view.current));
+	const [own, setState] = useState<BufferState>(() => buffer(view.current));
+	const editor = host?.editor;
+	const hosted = useSyncExternalStore(editor?.subscribe ?? noStore, editor?.getSnapshot ?? noText);
+	useLayoutEffect(() => editor?.mount(), [editor]);
+	const state =
+		hosted === undefined
+			? own
+			: {
+					...buffer(view.current),
+					baseRev: hosted.baseRev,
+					body: hosted.body,
+					pending: hosted.saving,
+				};
 	const pendingOperation = useRef<{ readonly rev: number; readonly content: string } | null>(null);
-	const [selectedRev, selectRev] = useState(view.current.rev);
+	const [selectedRev, selectRev] = useState<number>();
 	const currentContent = JSON.stringify(view.current.content);
 	useEffect(
 		() => () => {
@@ -157,16 +185,28 @@ function Editor({
 		});
 	}, [view.current, currentContent]);
 	const superseded = state.baseRev !== view.current.rev || state.baseContent !== currentContent;
-	const locked = view.outbox.some((item) => LIVE.has(item.state));
+	const locked = view.outbox.some(locksDraft);
 	const terminal = view.draft.state !== "open";
 	const dirty = state.body !== state.baseBody;
 	const parsed = DraftContent.safeParse({ ...view.current.content, body: state.body });
-	const editable = !locked && !terminal && !superseded && !state.pending && !state.requested;
-	const canRequest = editable && dirty && parsed.success;
+	const canSave = !locked && !terminal && !superseded && !state.pending && !state.requested;
+	const editable = hosted === undefined ? canSave : !locked && !terminal;
+	const canRequest = canSave && dirty && parsed.success;
 	const selected = view.revisions.find((revision) => revision.rev === selectedRev) ?? view.current;
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
 		if (!canRequest || !parsed.success || pendingOperation.current !== null) return;
+		const intent = Object.freeze({
+			draftId: view.draft.id,
+			expectedRev: state.baseRev,
+			content: freezeContent(parsed.data),
+		});
+		if (host !== undefined) {
+			// The button is disabled from now on, so the cursor goes back to the text.
+			host.field.current?.focus();
+			void onEditIntent(intent);
+			return;
+		}
 		const operation = { rev: view.current.rev, content: currentContent };
 		pendingOperation.current = operation;
 		setState((prior) => ({ ...prior, pending: true, requestFailed: false }));
@@ -181,13 +221,7 @@ function Editor({
 			}));
 		};
 		try {
-			const delivery = onEditIntent(
-				Object.freeze({
-					draftId: view.draft.id,
-					expectedRev: state.baseRev,
-					content: freezeContent(parsed.data),
-				}),
-			);
+			const delivery = onEditIntent(intent);
 			if (delivery === undefined) complete(true);
 			else
 				void Promise.resolve(delivery).then(
@@ -218,7 +252,16 @@ function Editor({
 					<dd>{view.current.content.subject || "No subject"}</dd>
 					<dt>Attachments</dt>
 					<dd>
-						{view.current.content.attachments.map((file) => file.filename).join(", ") || "None"}
+						{view.current.content.attachments.length === 0
+							? "None"
+							: keyedOccurrences(view.current.content.attachments, (file) => file.blobId).map(
+									({ key, value: file }, index) => (
+										<Fragment key={key}>
+											{index > 0 && ", "}
+											<AttachmentName name={file.filename} />
+										</Fragment>
+									),
+								)}
 					</dd>
 				</dl>
 			)}
@@ -230,10 +273,12 @@ function Editor({
 					{view.current.content.broadcast ? "; also broadcast to the channel" : ""}
 				</p>
 			)}
-			<p>Editing requests a new revision. Existing proposal snapshots remain unchanged.</p>
+			{host === undefined && (
+				<p>Editing requests a new revision. Existing proposal snapshots remain unchanged.</p>
+			)}
 			{terminal && <p>This draft is {view.draft.state} and accepts no new revisions.</p>}
-			{locked && <p>A live outbox item locks this draft.</p>}
-			{superseded && (
+			{locked && host === undefined && <p>A live outbox item locks this draft.</p>}
+			{superseded && host === undefined && (
 				<div role="status">
 					<p>The current revision changed. Load it before requesting an edit.</p>
 					<button
@@ -241,7 +286,7 @@ function Editor({
 						onClick={() => {
 							pendingOperation.current = null;
 							setState(buffer(view.current));
-							selectRev(view.current.rev);
+							selectRev(undefined);
 						}}
 					>
 						Load latest revision
@@ -252,13 +297,15 @@ function Editor({
 				<label htmlFor={bodyId}>Draft body</label>
 				<textarea
 					id={bodyId}
+					ref={host?.field}
 					aria-invalid={!parsed.success || undefined}
 					aria-describedby={parsed.success ? undefined : bodyErrorId}
 					value={state.body}
 					readOnly={!editable}
 					onChange={(event) => {
 						const body = event.currentTarget.value;
-						setState((prior) => ({ ...prior, body, requestFailed: false }));
+						if (host !== undefined) host.editor.type(body);
+						else setState((prior) => ({ ...prior, body, requestFailed: false }));
 					}}
 				/>
 				{!parsed.success && (
@@ -267,10 +314,13 @@ function Editor({
 					</p>
 				)}
 				<button type="submit" disabled={!canRequest}>
-					Request new revision
+					{host === undefined ? "Request new revision" : "Save draft"}
 				</button>
 			</form>
-			{state.pending && !superseded && <p role="status">Requesting a new revision</p>}
+			{host?.notice}
+			{host === undefined && state.pending && !superseded && (
+				<p role="status">Requesting a new revision</p>
+			)}
 			{state.requested && !superseded && (
 				<p role="status">Edit requested; waiting for a new revision.</p>
 			)}
@@ -287,6 +337,7 @@ function Editor({
 				selectedRev={selected.rev}
 				onSelectRevision={selectRev}
 			/>
+			{host?.olderRevisions}
 			<h3>Revision {selected.rev} body</h3>
 			<section aria-label={`Revision ${selected.rev} body`}>
 				<pre dir="auto">{selected.content.body}</pre>
@@ -304,6 +355,7 @@ export function DraftComposer({
 	outboxItems,
 	onEditIntent,
 	sourceBodyDisclosure,
+	host,
 }: DraftComposerProps): ReactElement {
 	const view = useMemo(
 		() => readView(draft, currentRevision, history, outboxItems),
@@ -316,6 +368,7 @@ export function DraftComposer({
 			view={view}
 			onEditIntent={onEditIntent}
 			sourceBodyDisclosure={sourceBodyDisclosure}
+			host={host}
 		/>
 	);
 }

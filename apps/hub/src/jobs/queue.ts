@@ -381,6 +381,22 @@ export class JobQueue {
 			this.#event(scope, { ...value, state: "PENDING", attempts, nextAt, leaseUntil: null });
 		});
 	}
+	/**
+	 * Removes ended jobs of one account and kind and says how many; an open one stays. No event says
+	 * so, as nothing changes for a device.
+	 */
+	forget(scope: WorkScope, accountId: string, jobKind: JobKind, jobIds: readonly string[]): number {
+		return this.#mutate(
+			scope,
+			() =>
+				this.#database
+					.sql(scope)
+					.run(
+						"DELETE FROM main.jobs WHERE id IN (SELECT value FROM json_each(?)) AND account_id=? AND kind=? AND state IN ('SUCCEEDED','FAILED','CANCELLED')",
+						[JSON.stringify(list(jobIds, id)), id(accountId), kind(jobKind)],
+					).changes,
+		);
+	}
 	renew(scope: WorkScope, lease: JobLease): JobLease {
 		return this.#mutate(scope, () => {
 			const { sql, value, wall, monotonic } = this.#consume(scope, lease);

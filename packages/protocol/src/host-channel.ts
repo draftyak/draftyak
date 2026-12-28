@@ -12,6 +12,10 @@ export const HOST_MAX_WS_DATA_LENGTH: number = HOST_MAX_FRAME_BYTES - 80;
 export const HOST_MAX_HEADER_BYTES = 16_384;
 export const HOST_MAX_ACTIVE_REQUESTS = 16;
 export const HOST_REQUEST_TIMEOUT_MS = 30_000;
+/** An `ai_draft_generate` call, or a streamed `host/fetch` during it, ends this long after its last progress. */
+export const HOST_DRAFT_IDLE_TIMEOUT_MS = 30_000;
+/** The longest such a call or fetch may take, whatever its progress. */
+export const HOST_DRAFT_TOTAL_TIMEOUT_MS = 600_000;
 export const PLUGIN_BOOTSTRAP_MAX_BYTES: number = 65_536;
 export const HOST_MAX_STREAM_BYTES = 33_554_432;
 export const HOST_JSON_MEMBER_MAX_ENTITY_BYTES = 50_331_648;

@@ -54,7 +54,6 @@ const LET_ARGV = rows({ "a let of argv": `let argv = process.argv;\n${start("arg
 const SHADOWED = rows({
 	"a block's execPath in a const pattern's": `const { execPath } = process;\n{\n\tconst execPath = ${SHELL};\n\t${start("execPath")}\n}`,
 	"a function's execPath in a const pattern's": `const { execPath } = process;\nexport function f() {\n\tconst execPath = ${SHELL};\n\t${start("execPath")}\n}`,
-	"a function's let of node's path, written again": `const { execPath } = process;\nexport function f() {\n\tlet execPath = process.execPath;\n\texecPath = ${SHELL};\n\t${start("execPath")}\n}`,
 	"a function's node in a const pattern's first of argv": `const [node] = process.argv;\nexport function f() {\n\tconst node = ${SHELL};\n\t${start("node")}\n}`,
 	"a function's node in a const pattern's first of argv in process": `const { argv: [node] } = process;\nexport function f() {\n\tconst node = ${SHELL};\n\t${start("node")}\n}`,
 	"a block's argv in a const pattern's": `const { argv } = process;\n{\n\tconst argv = [${SHELL}];\n\t${start("argv[0]")}\n}`,
@@ -64,6 +63,10 @@ const SHADOWED = rows({
 	"a block's name in a const of process": `const p = process;\n{\n\tconst p = { execPath: ${SHELL} };\n\t${start("p.execPath")}\n}`,
 	"a function's name in a const of process": `const p = process;\nexport function f() {\n\tconst p = { execPath: ${SHELL} };\n\t${start("p.execPath")}\n}`,
 	"a block's name in an import of process whole": `import p from "node:process";\n{\n\tconst p = { execPath: ${SHELL} };\n\t${start("p.execPath")}\n}`,
+});
+// The reader of process's members refuses this one too.
+const SHADOWED_LET = rows({
+	"a function's let of node's path, written again": `const { execPath } = process;\nexport function f() {\n\tlet execPath = process.execPath;\n\texecPath = ${SHELL};\n\t${start("execPath")}\n}`,
 });
 // A binding no reader reads, so its name holds no value they know.
 const UNREAD = rows({
@@ -106,6 +109,21 @@ const PARAMETERS = rows({
 	"a parameter's pattern of argv in process": `export function f({ argv } = process) {\n\t${start("argv[0]")}\n}`,
 });
 
+// A pattern's name with a default, which it holds where process has no such member.
+const DEFAULTS = rows({
+	"a const pattern's execPath with a default": `const { execPath = ${SHELL} } = process;\n${start("execPath")}`,
+	"a const pattern's execPath by another name with a default": `const { execPath: node = ${SHELL} } = process;\n${start("node")}`,
+	"a later const pattern's argv0 with a default": `const a = 1, { argv0 = ${SHELL} } = process;\n${start("argv0")}\nvoid a;`,
+	"a const pattern's argv with a default": `const { argv = [${SHELL}] } = process;\n${start("argv[0]")}`,
+	"a const pattern's first of argv with a default": `const { argv: [node = ${SHELL}] } = process;\n${start("node")}`,
+	"a const pattern's first of an argv with a default": `const { argv: [node] = [${SHELL}] } = process;\n${start("node")}`,
+	"a const pattern's execPath with a default in a runner's call": `${KIT_EXEC}const { execPath = ${SHELL} } = process;\nexec(execPath, [${PLACED}]);`,
+});
+const DEFAULT_FIRST = rows({
+	"the first of argv with a default": `const [node = ${SHELL}] = process.argv;\n${start("node")}`,
+	"the first of a const pattern's argv with a default": `const { argv } = process;\nconst [node = ${SHELL}] = argv;\n${start("node")}`,
+});
+
 // A name used outside its binding's block, which the global object may give.
 const OUTSIDE = rows({
 	"a block's const of process, used past it": `{\n\tconst p = process;\n\tp.on("exit", () => {});\n}\nglobalThis.p = { execPath: ${SHELL} };\n${start("p.execPath")}`,
@@ -134,6 +152,7 @@ const REFUSED: Rows = {
 	...LET_ALIAS,
 	...LET_ARGV,
 	...SHADOWED,
+	...SHADOWED_LET,
 	...UNREAD,
 	...BOTH,
 	...OWN_PROCESS,
@@ -141,6 +160,8 @@ const REFUSED: Rows = {
 	...OWN_PATTERN,
 	...MEMBER,
 	...PARAMETERS,
+	...DEFAULTS,
+	...DEFAULT_FIRST,
 	...OUTSIDE,
 	...OUTSIDE_PATH,
 	...LOOP,
@@ -159,6 +180,10 @@ const PATTERNS = rows({
 const PATTERN_ARGV = rows({
 	"a const pattern's argv": `const { argv } = process;\n${start("argv[0]")}`,
 	"the first of a const pattern's argv": `const { argv } = process;\nconst [node] = argv;\n${start("node")}`,
+});
+const BESIDE = rows({
+	"a const pattern's execPath beside another name's default": `const { title = "x", execPath, exitCode = 1 } = process;\n${start("execPath")}\nvoid [title, exitCode];`,
+	"the first of argv beside another place's default": `const [node, , mode = "x"] = process.argv;\n${start("node")}\nvoid mode;`,
 });
 const FIRST = rows({
 	"a const pattern's first of argv": `const [node] = process.argv;\n${start("node")}`,
@@ -190,6 +215,7 @@ const GLOBAL = rows({
 const READ: Rows = {
 	...PATTERNS,
 	...PATTERN_ARGV,
+	...BESIDE,
 	...FIRST,
 	...ALIASES,
 	...NAMED_TYPE,
@@ -210,7 +236,7 @@ const RULES: readonly (readonly [string, string, string, Rows, ...LibraryChange[
 	],
 	[
 		"the file's own name of the global object",
-		"if (sitesAt(k).length > 0) return start;",
+		'if (!spelled(tokens, tokens[k]?.value ?? "", k > start)) return -1;',
 		"",
 		OWN_GLOBAL,
 	],
@@ -232,6 +258,8 @@ const RULES: readonly (readonly [string, string, string, Rows, ...LibraryChange[
 		") continue;",
 		NESTED,
 	],
+	["a pattern's default", "if (reads && defaulted(at)) continue;", "", DEFAULTS],
+	["the default of argv's first", "if (defaulted(open + 1)) continue;", "", DEFAULT_FIRST],
 	["a loop's pattern", 'if (isPunct(tokens[openerBefore(tokens, open)], "(")) continue;', "", LOOP],
 	["a type's import", 'if (type && !isPunct(tokens[start + 2], ",")) continue;', "", TYPES],
 	["an import named type", " && start + 2 !== k - 1;", ";", NAMED_TYPE],

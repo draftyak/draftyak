@@ -24,6 +24,12 @@
       "$ref": "#/$defs/draftyak.device-api.OperationCreated"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.OperationSecret"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.OperationSecretHeld"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.SyncPause"
     },
     {
@@ -265,7 +271,28 @@
       "$ref": "#/$defs/draftyak.device-api.AdminAccountSubject"
     },
     {
+      "$ref": "#/$defs/draftyak.device-api.AdminRoutingLoosenSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminAutoDraftEnableSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminSecretSetSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminBindAddressSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminAdvertisedAddressesSubject"
+    },
+    {
       "$ref": "#/$defs/draftyak.device-api.AdminDeviceCapabilitiesSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminPinChangeSubject"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.AdminDataExportSubject"
     },
     {
       "$ref": "#/$defs/draftyak.device-api.AdminDataBackupSubject"
@@ -299,6 +326,54 @@
     },
     {
       "$ref": "#/$defs/draftyak.device-api.ApiError"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.DeviceRevocationRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.DeviceRevocation"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.RecoveryCancelled"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerRemovalRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ListenerRemoved"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.BackupFile"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.BackupPartRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.BackupPart"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportStatus"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportPartRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportPart"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportCancelRequest"
+    },
+    {
+      "$ref": "#/$defs/draftyak.device-api.ExportCancelled"
     }
   ],
   "title": "DraftYak device API v1",
@@ -457,21 +532,14 @@
             "kind": {
               "type": "string",
               "enum": [
-                "policy.routing-loosen",
-                "policy.auto-draft-enable",
                 "tool.instance-create",
-                "tool.secret-set",
                 "tool.enable",
                 "tool.posture-no-train",
                 "access.token-mint",
                 "access.grant-widen",
                 "access.cimd-host-add",
                 "access.exposure-enable",
-                "access.bind-address-add",
-                "access.advertised-addresses-set",
-                "security.pin-change",
-                "security.key-rotate",
-                "data.export"
+                "security.key-rotate"
               ]
             },
             "ids": {
@@ -500,7 +568,9 @@
               "type": "string",
               "enum": [
                 "plugin.install",
-                "plugin.upgrade"
+                "plugin.upgrade",
+                "policy.routing-loosen",
+                "policy.auto-draft-enable"
               ]
             },
             "ids": {
@@ -532,7 +602,7 @@
                 "account.connect",
                 "account.disconnect",
                 "account.mode-full",
-                "security.device-capabilities",
+                "tool.secret-set",
                 "ai.credential-connect",
                 "ai.credential-disconnect"
               ]
@@ -564,7 +634,145 @@
           "properties": {
             "kind": {
               "type": "string",
-              "const": "data.backup"
+              "const": "access.bind-address-add"
+            },
+            "ids": {
+              "maxItems": 0,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              }
+            },
+            "address": {
+              "type": "string",
+              "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "address"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "access.advertised-addresses-set"
+            },
+            "ids": {
+              "maxItems": 0,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              }
+            },
+            "addresses": {
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "addresses"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "security.device-capabilities"
+            },
+            "ids": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "capabilities": {
+              "$ref": "#/$defs/draftyak.entities.DeviceCapabilities"
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "capabilities"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "data.export"
+            },
+            "ids": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                }
+              ],
+              "items": false,
+              "minItems": 1,
+              "maxItems": 1
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 62,
+              "maxLength": 62,
+              "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
+              "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+            }
+          },
+          "required": [
+            "kind",
+            "ids",
+            "recipient"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "security.pin-change",
+                "data.backup"
+              ]
             },
             "ids": {
               "maxItems": 0,
@@ -619,6 +827,27 @@
         }
       ]
     },
+    "draftyak.entities.DeviceCapabilities": {
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/draftyak.entities.DeviceCapability"
+      },
+      "uniqueItems": true,
+      "anyOf": [
+        {
+          "maxItems": 1
+        },
+        {
+          "not": {
+            "contains": {
+              "pattern": "^host:"
+            }
+          }
+        }
+      ],
+      "description": "A device's capabilities, each once. A host:* capability is exclusive: a device that holds one holds nothing else."
+    },
     "draftyak.entities.ConfirmationPreset": {
       "type": "string",
       "enum": [
@@ -643,6 +872,42 @@
         "id"
       ],
       "additionalProperties": false
+    },
+    "draftyak.device-api.OperationSecret": {
+      "description": "The one secret a pending operation takes, sent once by the device that created it. The operation's own record says what the secret is for.",
+      "type": "object",
+      "properties": {
+        "secret": {
+          "type": "string",
+          "maxLength": 8192,
+          "pattern": "^[!-~]+$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "What the owner typed or pasted: visible ASCII, refused rather than trimmed."
+        }
+      },
+      "required": [
+        "secret"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.OperationSecretHeld": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "description": "The operation that now holds its secret. Nothing describes the secret itself."
     },
     "draftyak.device-api.SyncPause": {
       "type": "object",
@@ -1763,27 +2028,6 @@
       "pattern": "^MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[A-Za-z0-9_-]{85}[AQgw]$(?![\\s\\S])",
       "description": "A P-256 public key as canonical base64url of its 91-byte SPKI DER, uncompressed point."
     },
-    "draftyak.entities.DeviceCapabilities": {
-      "minItems": 1,
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/draftyak.entities.DeviceCapability"
-      },
-      "uniqueItems": true,
-      "anyOf": [
-        {
-          "maxItems": 1
-        },
-        {
-          "not": {
-            "contains": {
-              "pattern": "^host:"
-            }
-          }
-        }
-      ],
-      "description": "A device's capabilities, each once. A host:* capability is exclusive: a device that holds one holds nothing else."
-    },
     "draftyak.device-api.OperationReview": {
       "oneOf": [
         {
@@ -2337,6 +2581,236 @@
             },
             "kind": {
               "type": "string",
+              "const": "policy.routing-loosen"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminRoutingLoosenSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "policy.auto-draft-enable"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminAutoDraftEnableSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "tool.secret-set"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminSecretSetSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "access.bind-address-add"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminBindAddressSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "access.advertised-addresses-set"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminAdvertisedAddressesSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
               "const": "security.device-capabilities"
             },
             "digest": {
@@ -2348,6 +2822,98 @@
             },
             "subject": {
               "$ref": "#/$defs/draftyak.device-api.AdminDeviceCapabilitiesSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "security.pin-change"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminPinChangeSubject"
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 120000
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "digest",
+            "subject",
+            "expiresAt",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "kind": {
+              "type": "string",
+              "const": "data.export"
+            },
+            "digest": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "subject": {
+              "$ref": "#/$defs/draftyak.device-api.AdminDataExportSubject"
             },
             "expiresAt": {
               "type": "integer",
@@ -3288,6 +3854,556 @@
       ],
       "description": "The account an account.disconnect or account.mode-full operation acts on: the owner's alias for it, the identity only its provider sets (the mailbox address, or the workspace and user ids) and when it was connected."
     },
+    "draftyak.device-api.AdminRoutingLoosenSubject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "const": "email"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "createdAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "address": {
+              "$ref": "#/$defs/draftyak.entities.EmailAddress"
+            },
+            "instance": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "providerName": {
+              "$ref": "#/$defs/draftyak.pairing.DisplayName"
+            },
+            "profile": {
+              "type": "string",
+              "enum": [
+                "messages-api-v1",
+                "responses-api-v1",
+                "chat-completions-v1",
+                "responses-plan-v1"
+              ]
+            },
+            "endpoint": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+              "not": {
+                "pattern": "\\n"
+              },
+              "description": "Where the account's content will go: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+            },
+            "disclosureVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "The version of the disclosure text that the trusted window shows."
+            },
+            "destination": {
+              "type": "string",
+              "enum": [
+                "local-network",
+                "cloud-no-train",
+                "cloud",
+                "cloud-consumer-plan"
+              ]
+            },
+            "training": {
+              "type": "string",
+              "const": "no-train"
+            },
+            "acknowledgements": {
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "training-off",
+                  "provider-named"
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "channel",
+            "account",
+            "alias",
+            "createdAt",
+            "address",
+            "instance",
+            "providerName",
+            "profile",
+            "endpoint",
+            "disclosureVersion",
+            "destination",
+            "training",
+            "acknowledgements"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "const": "chat"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "createdAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "teamId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "selfUserId": {
+              "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+            },
+            "instance": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "providerName": {
+              "$ref": "#/$defs/draftyak.pairing.DisplayName"
+            },
+            "profile": {
+              "type": "string",
+              "enum": [
+                "messages-api-v1",
+                "responses-api-v1",
+                "chat-completions-v1",
+                "responses-plan-v1"
+              ]
+            },
+            "endpoint": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+              "not": {
+                "pattern": "\\n"
+              },
+              "description": "Where the account's content will go: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+            },
+            "disclosureVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "The version of the disclosure text that the trusted window shows."
+            },
+            "destination": {
+              "type": "string",
+              "enum": [
+                "local-network",
+                "cloud-no-train",
+                "cloud",
+                "cloud-consumer-plan"
+              ]
+            },
+            "training": {
+              "type": "string",
+              "const": "no-train"
+            },
+            "acknowledgements": {
+              "maxItems": 2,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "training-off",
+                  "provider-named"
+                ]
+              },
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "channel",
+            "account",
+            "alias",
+            "createdAt",
+            "teamId",
+            "selfUserId",
+            "instance",
+            "providerName",
+            "profile",
+            "endpoint",
+            "disclosureVersion",
+            "destination",
+            "training",
+            "acknowledgements"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A policy.routing-loosen operation: the account whose content may go to one more AI provider instance, that instance as the hub knows it, where its endpoint leads, the owner's declaration that it doesn't train on what it gets, and what the owner confirms by signing. A chat account needs training-off and provider-named, and an email account needs training-off for cloud-consumer-plan; no other acknowledgement is listed. The profile responses-plan-v1, whose provider the owner signs in to, goes only with cloud-consumer-plan. A cloud destination needs https, and the account and the instance have different ids. JSON Schema can't state these rules."
+    },
+    "draftyak.device-api.AdminAutoDraftEnableSubject": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "const": "email"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "createdAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "address": {
+              "$ref": "#/$defs/draftyak.entities.EmailAddress"
+            },
+            "instance": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "providerName": {
+              "$ref": "#/$defs/draftyak.pairing.DisplayName"
+            },
+            "profile": {
+              "type": "string",
+              "enum": [
+                "messages-api-v1",
+                "responses-api-v1",
+                "chat-completions-v1"
+              ]
+            },
+            "endpoint": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+              "not": {
+                "pattern": "\\n"
+              },
+              "description": "Where the account's content will go: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+            },
+            "disclosureVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "The version of the disclosure text that the trusted window shows."
+            },
+            "destination": {
+              "type": "string",
+              "enum": [
+                "local",
+                "cloud-no-train"
+              ]
+            }
+          },
+          "required": [
+            "channel",
+            "account",
+            "alias",
+            "createdAt",
+            "address",
+            "instance",
+            "providerName",
+            "profile",
+            "endpoint",
+            "disclosureVersion",
+            "destination"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "channel": {
+              "type": "string",
+              "const": "chat"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "createdAt": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+            },
+            "teamId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "selfUserId": {
+              "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+            },
+            "instance": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "providerName": {
+              "$ref": "#/$defs/draftyak.pairing.DisplayName"
+            },
+            "profile": {
+              "type": "string",
+              "enum": [
+                "messages-api-v1",
+                "responses-api-v1",
+                "chat-completions-v1"
+              ]
+            },
+            "endpoint": {
+              "type": "string",
+              "maxLength": 2048,
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])",
+              "not": {
+                "pattern": "\\n"
+              },
+              "description": "Where the account's content will go: http or https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is the scheme's own, and a path without a dot segment. JSON Schema can't state every rule."
+            },
+            "disclosureVersion": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991,
+              "description": "The version of the disclosure text that the trusted window shows."
+            },
+            "destination": {
+              "type": "string",
+              "enum": [
+                "local",
+                "cloud-no-train"
+              ]
+            }
+          },
+          "required": [
+            "channel",
+            "account",
+            "alias",
+            "createdAt",
+            "teamId",
+            "selfUserId",
+            "instance",
+            "providerName",
+            "profile",
+            "endpoint",
+            "disclosureVersion",
+            "destination"
+          ],
+          "additionalProperties": false
+        }
+      ],
+      "description": "A policy.auto-draft-enable operation: the account whose new mail gets a suggested draft without the owner asking each time, and the one AI provider instance that its content then goes to by itself, never one that the owner signs in to. It never sends anything. A cloud destination needs https, and the account and the instance have different ids. JSON Schema can't state these two rules."
+    },
+    "draftyak.device-api.AdminSecretSetSubject": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "intent": {
+          "type": "string",
+          "enum": [
+            "set",
+            "replace"
+          ]
+        },
+        "instanceId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "configurationRevision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "pluginId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(?:@[a-z0-9][a-z0-9._-]*\\/)?[a-z0-9][a-z0-9._-]*$(?![\\s\\S])",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "providerName": {
+          "$ref": "#/$defs/draftyak.pairing.DisplayName"
+        },
+        "endpoint": {
+          "type": "string",
+          "maxLength": 2048,
+          "allOf": [
+            {
+              "pattern": "^(https?):\\/\\/([a-z0-9.-]+|\\[[0-9a-f:]+\\])(?::([0-9]+))?(\\/[A-Za-z0-9._~!$&'()*+,;=:@/-]*)$(?![\\s\\S])"
+            },
+            {
+              "pattern": "^https:"
+            }
+          ],
+          "not": {
+            "pattern": "\\n"
+          },
+          "description": "Where the profile's draft requests go with the key: always https, a host as pairing codes write it, IPv6 as RFC 5952 has it, a port unless it is 443, and a path without a dot segment. JSON Schema can't state every rule."
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "messages-api-v1",
+            "responses-api-v1",
+            "chat-completions-v1"
+          ]
+        }
+      },
+      "required": [
+        "v",
+        "intent",
+        "instanceId",
+        "configurationRevision",
+        "pluginId",
+        "providerName",
+        "endpoint",
+        "profile"
+      ],
+      "additionalProperties": false,
+      "description": "The AI provider instance a tool.secret-set operation enters or replaces an API key for: its id, settings revision, plugin, shown name, endpoint and profile. The key itself is never part of the record."
+    },
+    "draftyak.device-api.AdminBindAddressSubject": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "maxItems": 7,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        },
+        "address": {
+          "type": "string",
+          "description": "One IP address and a port from 1024 as pairing codes write them, IPv6 as RFC 5952 has it."
+        }
+      },
+      "required": [
+        "current",
+        "address"
+      ],
+      "additionalProperties": false,
+      "description": "An access.bind-address-add operation: one more address where devices may connect to the hub, and the addresses an admin added before it, without the hub's own loopback address. JSON Schema can't state the address form."
+    },
+    "draftyak.device-api.AdminAdvertisedAddressesSubject": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        },
+        "addresses": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "description": "host:port as pairing codes write it, IPv6 as RFC 5952 has it."
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "current",
+        "addresses"
+      ],
+      "additionalProperties": false,
+      "description": "An access.advertised-addresses-set operation: the whole advertisedAddresses setting before and after it, in the order devices try them. An empty list means that nothing is set. JSON Schema can't state the address form."
+    },
     "draftyak.device-api.AdminDeviceCapabilitiesSubject": {
       "type": "object",
       "properties": {
@@ -3335,6 +4451,83 @@
       ],
       "additionalProperties": false,
       "description": "The device a security.device-capabilities operation widens: its id, name, transport pin, approval key and pairing time, the capabilities it holds and the set it will hold. Both sets are in canonical order; the new set strictly contains the held one, never adds approve, and adds admin only to a device that holds approve. JSON Schema can't state these rules."
+    },
+    "draftyak.device-api.AdminPinChangeSubject": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "const": "pin"
+        },
+        "ownerUserId": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "pinVersion": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740990,
+          "description": "The version of the PIN that the change replaces."
+        }
+      },
+      "required": [
+        "scope",
+        "ownerUserId",
+        "pinVersion"
+      ],
+      "additionalProperties": false,
+      "description": "A security.pin-change operation: whose PIN, and the version of it that the change replaces, so a record is of no use after another change. The new PIN is a secret and never part of the record."
+    },
+    "draftyak.device-api.AdminDataExportSubject": {
+      "type": "object",
+      "properties": {
+        "scope": {
+          "type": "string",
+          "const": "export"
+        },
+        "channel": {
+          "type": "string",
+          "const": "email"
+        },
+        "account": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "alias": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+          "description": "An owner-chosen account alias.",
+          "not": {
+            "pattern": "\\n"
+          }
+        },
+        "address": {
+          "$ref": "#/$defs/draftyak.entities.EmailAddress"
+        },
+        "recipient": {
+          "type": "string",
+          "minLength": 62,
+          "maxLength": 62,
+          "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
+          "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+        }
+      },
+      "required": [
+        "scope",
+        "channel",
+        "account",
+        "alias",
+        "address",
+        "recipient"
+      ],
+      "additionalProperties": false,
+      "description": "A data.export operation: the mailbox it copies and the age public key its files are encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the key is part of the record. The folder is chosen natively and isn't."
     },
     "draftyak.device-api.AdminDataBackupSubject": {
       "type": "object",
@@ -3823,6 +5016,651 @@
       },
       "required": [
         "code"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.DeviceRevocationRequest": {
+      "type": "object",
+      "properties": {
+        "device": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "pin": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 64,
+          "pattern": "^[0-9]+$(?![\\s\\S])",
+          "not": {
+            "pattern": "[\\r\\n\\u2028\\u2029]"
+          }
+        }
+      },
+      "required": [
+        "device",
+        "pin"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.DeviceRevocation": {
+      "type": "object",
+      "properties": {
+        "revoked": {
+          "type": "boolean"
+        },
+        "reapproval": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "Approved, scheduled or retrying messages that need approval again."
+        }
+      },
+      "required": [
+        "revoked",
+        "reapproval"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryStatus": {
+      "type": "object",
+      "properties": {
+        "recovery": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 26,
+                  "maxLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "description": "A ULID: 26 upper-case Crockford base32 characters."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "ready"
+                  ]
+                },
+                "startedAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+                },
+                "remainingMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 86400000,
+                  "description": "Hub running time still to pass before the recovery can be completed."
+                },
+                "lapsesAt": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+                }
+              },
+              "required": [
+                "id",
+                "state",
+                "startedAt",
+                "remainingMs",
+                "lapsesAt"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "recovery"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryCancelRequest": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "draftyak.device-api.RecoveryCancelled": {
+      "type": "object",
+      "properties": {
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "cancelled"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerStatus": {
+      "type": "object",
+      "properties": {
+        "listeners": {
+          "maxItems": 8,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 26,
+                "maxLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "description": "A ULID: 26 upper-case Crockford base32 characters."
+              },
+              "address": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 39,
+                "pattern": "^[0-9a-f.:]+$(?![\\s\\S])",
+                "not": {
+                  "pattern": "\\n"
+                }
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "listening",
+                  "denied",
+                  "address-missing",
+                  "in-use",
+                  "failed"
+                ]
+              },
+              "reached": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "address",
+              "port",
+              "state",
+              "reached"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "listeners"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerRemovalRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ListenerRemoved": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.BackupFile": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "preparing"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "ready"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "byteLength": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "sha256": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64,
+              "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+              "description": "A SHA-256 digest as 64 lower-case hex characters."
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600000,
+              "description": "How long the hub still keeps the file if no other part is fetched."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "byteLength",
+            "sha256",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "draftyak.device-api.BackupPartRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.BackupPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 699051,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "id",
+        "offset",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "preparing"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "messages": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Messages the hub has read so far."
+            },
+            "bodies": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Those of them that it has the body of."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "messages",
+            "bodies"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "ready"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "messages": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Messages in the metadata file."
+            },
+            "bodies": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991,
+              "description": "Those of them in the mbox file."
+            },
+            "files": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "const": "mbox"
+                    },
+                    "byteLength": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1074790400
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "byteLength",
+                    "sha256"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "const": "metadata"
+                    },
+                    "byteLength": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1074790400
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "byteLength",
+                    "sha256"
+                  ],
+                  "additionalProperties": false
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "remainingMs": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600000,
+              "description": "How long the hub still keeps both files if no other part is fetched."
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "messages",
+            "bodies",
+            "files",
+            "remainingMs"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "failed"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "device": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "reason": {
+              "type": "string",
+              "enum": [
+                "recipient",
+                "limit",
+                "cancelled",
+                "unavailable"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "id",
+            "device",
+            "reason"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "draftyak.device-api.ExportPartRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "file": {
+          "type": "string",
+          "enum": [
+            "mbox",
+            "metadata"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportPart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "file": {
+          "type": "string",
+          "enum": [
+            "mbox",
+            "metadata"
+          ]
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "data": {
+          "type": "string",
+          "maxLength": 699051,
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "id",
+        "file",
+        "offset",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportCancelRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "draftyak.device-api.ExportCancelled": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        }
+      },
+      "required": [
+        "id"
       ],
       "additionalProperties": false
     }

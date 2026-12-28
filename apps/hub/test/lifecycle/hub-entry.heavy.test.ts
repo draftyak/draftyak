@@ -1,12 +1,21 @@
-import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
-import { displayHubId } from "@draftyak/protocol/pairing";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
+import {
+	ENTRY,
+	frame,
+	type HubProcess,
+	initial,
+	type LaunchOptions,
+	launch,
+	PACKAGE,
+	type Ready,
+	shutdown,
+} from "./hub-process.ts";
 import type { SessionFixture } from "./session-helpers.ts";
 
 requireLoopbackNetworkGuard();
@@ -20,113 +29,15 @@ const [
 	import("./session-helpers.ts"),
 ]);
 
-const PACKAGE = path.resolve(import.meta.dirname, "../..");
-const ENTRY = path.join(PACKAGE, "dist/hub.mjs");
 const HELD_CLAIM = path.join(import.meta.dirname, "fixtures/desktop-hub-child.ts");
 const CANARY = "DYTEST-PRIVATE-DETAIL";
-const WAIT = { timeout: 60_000, interval: 25 };
 
-function frame(value: unknown): Buffer {
-	const body = Buffer.from(JSON.stringify(value), "utf8");
-	const header = Buffer.alloc(4);
-	header.writeUInt32BE(body.length);
-	return Buffer.concat([header, body]);
-}
-const initial = (key: Uint8Array = randomBytes(32), secret: Uint8Array = randomBytes(16)): Buffer =>
-	frame({
-		masterKey: Buffer.from(key).toString("hex"),
-		bootstrapSecret: Buffer.from(secret).toString("hex"),
-	});
-const shutdown = (): Buffer => frame({ shutdown: true });
-
-interface Ready {
-	readonly l2Port: number;
-	readonly hubId: string;
-	readonly hid: string;
-}
-
-interface LaunchOptions {
-	readonly folder?: string | undefined;
-	readonly entry?: string;
-	readonly execArgv?: readonly string[];
-	readonly args?: readonly string[];
-}
-
-/** Starts the built entry as the app does: over three pipes, with almost no environment. */
-function launch(options: LaunchOptions) {
-	const { folder, entry = ENTRY, execArgv = ["--disable-sigusr1"], args = [] } = options;
-	const env: NodeJS.ProcessEnv = {};
-	for (const name of ["SystemRoot", "WINDIR", "TEMP", "TMP"])
-		if (process.env[name] !== undefined) env[name] = process.env[name];
-	if (folder !== undefined) env.DRAFTYAK_DATA_DIR = folder;
-	const child = spawn(process.execPath, [...execArgv, entry, ...args], {
-		env,
-		stdio: ["pipe", "pipe", "pipe"],
-		windowsHide: true,
-	});
-	let stdout = Buffer.alloc(0);
-	let stderr = "";
-	let exit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined;
-	const closed = new Promise<void>((resolve) => {
-		child.once("close", (code, signal) => {
-			exit = { code, signal };
-			resolve();
-		});
-	});
-	child.stdin.on("error", () => {});
-	child.stdout.on("data", (chunk: Buffer) => {
-		stdout = Buffer.concat([stdout, chunk]);
-	});
-	child.stderr.on("data", (chunk: Buffer) => {
-		stderr += chunk.toString("utf8");
-	});
-	const announced = (): boolean => stdout.length > 4 && stdout.length >= 4 + stdout.readUInt32BE(0);
-	const exited = async () => {
-		await vi.waitUntil(() => exit !== undefined, WAIT);
-		return { ...exit, stdout: stdout.toString("latin1"), stderr };
-	};
-	return {
-		send: (bytes: Buffer): boolean => child.stdin.write(bytes),
-		end: () => child.stdin.end(),
-		loseStdout: () => child.stdout.destroy(),
-		terminate: () => child.kill("SIGTERM"),
-		exited,
-		says: (text: string) => vi.waitUntil(() => exit !== undefined || stderr.includes(text), WAIT),
-		async ready(): Promise<Ready> {
-			await vi.waitUntil(() => exit !== undefined || announced(), WAIT);
-			expect(announced(), stderr).toBe(true);
-			expect(stdout.length).toBe(4 + stdout.readUInt32BE(0));
-			const ready = JSON.parse(stdout.toString("utf8", 4)) as Ready;
-			expect(ready).toEqual({
-				ready: true,
-				l2Port: expect.any(Number),
-				hubId: displayHubId(ready.hid),
-				hid: expect.stringMatching(/^[0-9a-f]{64}$/),
-			});
-			return ready;
-		},
-		/** Stdout has to end with what it carried when the stop was asked for. */
-		async stopped(code: 0 | 1, stderr = ""): Promise<void> {
-			const before = stdout.toString("latin1");
-			expect(await exited()).toEqual({ code, signal: null, stdout: before, stderr });
-		},
-		async refused(code: string): Promise<void> {
-			const line = `hub: ${code}\n`;
-			expect(await exited()).toEqual({ code: 1, signal: null, stdout: "", stderr: line });
-		},
-		async cleanup(): Promise<void> {
-			if (exit === undefined) child.kill("SIGKILL");
-			await closed;
-		},
-	};
-}
-
-const children: ReturnType<typeof launch>[] = [];
+const children: HubProcess[] = [];
 const devices: FakeDevice[] = [];
 const fixtures: SessionFixture[] = [];
 const stages: string[] = [];
 
-function start(options: LaunchOptions): ReturnType<typeof launch> {
+function start(options: LaunchOptions): HubProcess {
 	const child = launch(options);
 	children.push(child);
 	return child;

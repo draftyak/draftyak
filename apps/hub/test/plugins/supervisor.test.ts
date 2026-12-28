@@ -700,6 +700,7 @@ describe("startup", () => {
 		["a truthy non-true value", () => 1 as never],
 		["a paginated tools list", () => true, { nextCursor: true }],
 		["an invalid tool name", () => true, { tools: ["bad name"] }],
+		["an error answer", () => true, { failing: "server/discover" }],
 	];
 	for (const [name, acceptSurface, line] of surfaceRefusals)
 		it(`refuses the surface on ${name}: kill, crash and revoke`, async () => {
@@ -1593,6 +1594,23 @@ describe("ends", () => {
 		expect(activation.revoked).toBe(true);
 		expect(reasons(events, "revoked")).toEqual(["surface"]);
 	});
+
+	it.each(["server/discover", "tools/list"])(
+		"counts an error answer to a later %s as a crash, not as another surface",
+		async (failing) => {
+			const { handle, activation, events } = await setup();
+			for (let crash = 1; crash <= 5; crash++) {
+				expect(activation.revoked).toBe(false);
+				const pid = await pidOf(handle);
+				await handle.callTool("run", { do: "set", failing });
+				await tick(60_000);
+				await until(() => reasons(events, "crashed").length === crash);
+				expect(isAlive(pid)).toBe(false);
+			}
+			expect(reasons(events, "crashed")).toEqual(Array(5).fill("liveness"));
+			expect(reasons(events, "revoked")).toEqual(["crash-limit"]);
+		},
+	);
 });
 
 describe("leases", () => {

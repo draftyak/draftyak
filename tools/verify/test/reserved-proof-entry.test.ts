@@ -76,6 +76,10 @@ function entry(
 			return '{"tasks":[]}';
 		},
 		biome: async (args) => ({ code: await spy.run({ command: "biome", args }), output: "" }),
+		async cargo(args) {
+			await spy.run({ command: "cargo", args });
+			return { code: 0, stdout: "", stderr: "" };
+		},
 		marksDir() {
 			order.push("marksDir");
 			throw new Error("no marks folder in this test");
@@ -169,7 +173,7 @@ describe("the proof's entry", () => {
 		expect(given?.env).toEqual({ ...on, [GATE_ROOT_ENV]: root });
 		// Everything else is lib/proof.ts's own defaults, printing through the entry.
 		expect(given?.print).toBe(deps.print);
-		for (const key of ["root", "turbo", "turboDry", "biome", "marksDir"] as const) {
+		for (const key of ["root", "turbo", "turboDry", "biome", "cargo", "marksDir"] as const) {
 			expect([key, given?.[key] === defaults[key]]).toEqual([key, true]);
 		}
 		// The entry prints nothing itself on a pass: main prints the gate's lines.

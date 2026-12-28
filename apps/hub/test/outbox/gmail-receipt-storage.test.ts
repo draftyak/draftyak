@@ -17,7 +17,7 @@ import {
 	type StoredAttempt,
 } from "../../src/outbox/ticket-storage.ts";
 import { type SendDispatch, SendTicketLedger } from "../../src/outbox/tickets.ts";
-import { HubStore } from "../../src/store/store.ts";
+import { HubStore, type SqlTransaction } from "../../src/store/store.ts";
 import { migrations, nativeBinding } from "../store/helpers.ts";
 
 const cleanup: (() => void)[] = [];
@@ -25,7 +25,11 @@ afterEach(() => {
 	for (const close of cleanup.splice(0).reverse()) close();
 });
 
-async function fixture(kind: "gmail-oauth" | "slack-token" = "gmail-oauth", faultAction?: string) {
+async function fixture(
+	kind: "gmail-oauth" | "slack-token" = "gmail-oauth",
+	faultAction?: string,
+	within?: (tx: SqlTransaction) => void,
+) {
 	const taskTempRoot = path.resolve(os.tmpdir()),
 		taskTempPrefix = "draftyak-gmail-receipt-",
 		dir = mkdtempSync(path.join(taskTempRoot, taskTempPrefix)),
@@ -137,15 +141,18 @@ async function fixture(kind: "gmail-oauth" | "slack-token" = "gmail-oauth", faul
 		};
 	// Internal DML setup proves persistence semantics, not approval, account or native IO authority.
 	const ticket = store.write((tx) => current.storage.insertInTransaction(tx, input)),
-		redemption = current.ledger.redeem({
-			ticket,
-			instanceId: input.instanceId,
-			method: input.method,
-			url: input.url,
-			contentType,
-			headers,
-			body,
-		}),
+		redemption = current.ledger.redeem(
+			{
+				ticket,
+				instanceId: input.instanceId,
+				method: input.method,
+				url: input.url,
+				contentType,
+				headers,
+				body,
+			},
+			within,
+		),
 		dispatched = current.ledger.beginDispatch(redemption);
 	const row = () =>
 		current.storage.read((tx) =>
@@ -241,6 +248,25 @@ describe("atomic native Gmail receipt persistence", () => {
 		next.store.read((tx) => f.audit.verify(tx));
 	});
 
+	it.each([true, false])(
+		"keeps SENT and its receipt whether or not the step that joins them succeeds: %s",
+		async (succeeds) => {
+			const f = await fixture("gmail-oauth", undefined, (tx) => {
+				expect(tx.get("SELECT attempt_id FROM native_gmail_send_receipts")).toBeDefined();
+				tx.run("INSERT INTO receipt_parent(id) VALUES(1)");
+				if (!succeeds) throw new Error("DYTEST-step");
+			});
+			f.prepare();
+			expect(f.ledger.completeGmailSend(f.dispatch, receipt()).attempt.state).toBe("SENT");
+			expect(f.storedReceipt()).toEqual(receipt());
+			expect(f.receiptCount()).toBe(1);
+			expect(f.store.read((db) => db.all("SELECT id FROM receipt_parent"))).toEqual(
+				succeeds ? [{ id: 1 }] : [],
+			);
+			f.store.read((db) => f.audit.verify(db));
+		},
+	);
+
 	it("reads the stored completion by outbox id after a restart", async () => {
 		const f = await fixture();
 		f.prepare();
@@ -286,6 +312,49 @@ describe("atomic native Gmail receipt persistence", () => {
 		expect(f.auditSequence()).toBe(sequence);
 		expect(f.receiptCount()).toBe(1);
 		expect(f.storedReceipt()).toEqual(receipt());
+	});
+
+	it("lets a message found later prove one send of its account only", async () => {
+		const f = await fixture(),
+			other: CredentialBinding = { ...f.owner, ownerId: newId() },
+			otherReference = f.store.write((tx) =>
+				f.vault.createInTransaction(tx, other, {
+					kind: "gmail-oauth",
+					accessToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+					refreshToken: `DYTEST-${randomBytes(24).toString("hex")}`,
+					expiresAt: f.time.wall + 3_600_000,
+				}),
+			);
+		f.prepare();
+		f.ledger.completeGmailSend(f.dispatch, receipt());
+		/** Another send that ended UNKNOWN, with the receipt that a look at the sent mail found. */
+		const later = (change: Partial<SendTicketInsert>, found: NativeGmailSendReceiptData) =>
+			f.storage.write((tx) => {
+				const { id } = f.storage.insertInTransaction(tx, {
+					...f.input,
+					...change,
+					outboxId: newId(),
+				});
+				let row = f.storage.find(tx, "ticket_id", id) as StoredAttempt;
+				for (const state of ["REDEEMED", "SENDING", "UNKNOWN"] as const)
+					row = f.storage.transition(tx, row, state);
+				return f.storage.completeGmailSendInTransaction(tx, row, found).state;
+			});
+		const { message } = receipt(),
+			sequence = f.auditSequence();
+		expect(() => later({}, receipt())).toThrow("Send ticket unavailable");
+		expect(() =>
+			later({}, { ...receipt(), message: { ...message, labelIds: ["SENT", "DYTEST-moved"] } }),
+		).toThrow("Send ticket unavailable");
+		expect(f.auditSequence()).toBe(sequence);
+		expect(f.receiptCount()).toBe(1);
+		// Another mailbox can use the same id for a message of its own.
+		const elsewhere = { accountId: other.ownerId, credentialReference: otherReference };
+		expect(later(elsewhere, receipt())).toBe("SENT");
+		expect(later({}, { ...receipt(), message: { ...message, providerId: "DYTEST-second" } })).toBe(
+			"SENT",
+		);
+		expect(f.receiptCount()).toBe(3);
 	});
 
 	it.each([
@@ -335,7 +404,7 @@ describe("atomic native Gmail receipt persistence", () => {
 		},
 	);
 
-	it("requires its own prepared Gmail dispatch and refuses generic Gmail success", async () => {
+	it("requires its own prepared Gmail dispatch", async () => {
 		const f = await fixture(),
 			other = await fixture(),
 			unprepared = await fixture();
@@ -346,12 +415,19 @@ describe("atomic native Gmail receipt persistence", () => {
 		).toThrow();
 		expect(() => unprepared.ledger.completeGmailSend(unprepared.dispatch, receipt())).toThrow();
 		expect(unprepared.row().state).toBe("SENDING");
-		expect(() => f.ledger.recordOutcome(f.dispatch, "SENT")).toThrow();
-		expect(f.row().state).toBe("SENDING");
-		expect(f.storedReceipt()).toBeUndefined();
-		const slack = await fixture("slack-token");
-		expect(slack.ledger.recordOutcome(slack.dispatch, "SENT").state).toBe("SENT");
 	});
+
+	it.each(["gmail-oauth", "slack-token"] as const)(
+		"refuses a %s success without a receipt and consumes the dispatch",
+		async (kind) => {
+			const f = await fixture(kind);
+			f.prepare();
+			expect(() => f.ledger.recordOutcome(f.dispatch, "SENT" as never)).toThrow();
+			expect(f.row().state).toBe("SENDING");
+			expect(f.receiptCount()).toBe(0);
+			expect(() => f.ledger.recordOutcome(f.dispatch, "UNKNOWN")).toThrow();
+		},
+	);
 
 	it("keeps malformed receipt failure atomic and consumes the attempted completion", async () => {
 		const f = await fixture(),
