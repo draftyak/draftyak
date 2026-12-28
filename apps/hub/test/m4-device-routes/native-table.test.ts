@@ -22,7 +22,7 @@ vi.mock("../../src/api/mail.ts", async (importOriginal) => ({
 
 // The desktop app's Rust tests compare their own table of hub operations with this file. After a
 // route changed on purpose, `pnpm --filter @draftyak/hub exec vitest run native-table -u` writes it
-// anew. A route that is served from then on leaves `device-routes-awaited.json` beside it.
+// anew. A route that the hub serves by then has to leave `device-routes-awaited.json` beside it.
 const FIXTURE = "../../../../crates/draftyak-transport/tests/fixtures/device-routes.json";
 const ID = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const VALUES = { id: ID, cursor: `1700000000000.${ID}`, revision: "7" } as const;

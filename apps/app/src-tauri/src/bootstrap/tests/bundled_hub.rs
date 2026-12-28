@@ -14,6 +14,10 @@ use std::{
 
 use draftyak_native_profile_resource::NativeProfileOwner;
 use draftyak_protocol::jcs;
+use draftyak_transport::{
+    device_events::{DeviceEvent, ResetReason},
+    device_request::PRODUCT_ROUTES,
+};
 
 use super::*;
 use crate::{
@@ -23,6 +27,8 @@ use crate::{
 };
 
 const KEY: &str = "dytest-master-key";
+const SETTINGS: &str =
+    r#"{"workingHours":{"days":["mon"],"end":"17:00","start":"09:00"},"zone":"America/Chicago"}"#;
 
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
@@ -257,5 +263,76 @@ async fn a_hub_without_its_key_stays_off_until_the_key_is_back() {
     let running = profile.start(&app);
     assert_eq!(running.ready().hid, hub.hid);
     assert_eq!(running.last.code(), None);
+    running.quit();
+}
+
+/// A request that the contract admits, about a draft and a message that no new hub has.
+fn body_of(operation: &str) -> Option<&'static [u8]> {
+    let text = match operation {
+        "discardDraft" => r#"{"expectedRev":1}"#,
+        "putOwnerSettings" => SETTINGS,
+        "requestDraftSend" => r#"{"expectedRev":1,"schedule":{"kind":"now"}}"#,
+        "saveDraftRevision" => {
+            r#"{"content":{"attachments":[],"bcc":[],"body":"DYTEST","cc":[],"channel":"email","subject":"DYTEST","to":["dytest-recipient@example.invalid"]},"expectedRev":1}"#
+        }
+        "startReplyDraft" => r#"{"mode":"reply"}"#,
+        _ => return None,
+    };
+    Some(text.as_bytes())
+}
+
+#[tokio::test]
+#[ignore = "needs the staged hub"]
+async fn the_hub_understands_each_call_of_the_page_and_an_open_stream_never_holds_it_up() {
+    let profile = Profile::new();
+    let app = profile.launch().await;
+    let running = profile.start(&app);
+    let hub = running.ready();
+    app.ready(hub).await.unwrap();
+    assert!(!status(&app, hub).await.confirmed);
+    let pin = DeviceRequest::new("bootstrap", None, Some(br#"{"pin":"602214"}"#));
+    app.client.request(&pin.unwrap()).await.unwrap();
+
+    let mut answered = Vec::new();
+    for route in PRODUCT_ROUTES {
+        let about_one = route.parameters.iter().any(|parameter| parameter.required);
+        let id = about_one.then_some(DEVICE);
+        let request = DeviceRequest::product(route.id, id, None, body_of(route.id)).unwrap();
+        match app.client.request(&request).await {
+            Ok(_) => answered.push(route.id),
+            Err(error) => assert_eq!(error.code(), "NOT_FOUND", "{}", route.id),
+        }
+    }
+    for name in ["pageAccounts", "putOwnerSettings"] {
+        assert!(answered.contains(&name), "{name}: {answered:?}");
+    }
+    let kept = DeviceRequest::product("getOwnerSettings", None, None, None);
+    let kept = app.client.request(&kept.unwrap()).await.unwrap();
+    assert_eq!(kept.body(), SETTINGS.as_bytes());
+
+    let mut events = app.client.events(None).await.unwrap();
+    let Some(DeviceEvent::Ready { cursor }) = events.next().await.unwrap() else {
+        panic!("the stream begins with its cursor");
+    };
+    running.quit();
+    assert!(matches!(events.next().await, Ok(None) | Err(_)));
+
+    let running = profile.start(&app);
+    let hub = running.ready();
+    app.ready(hub).await.unwrap();
+    assert!(status(&app, hub).await.confirmed);
+    // Each start of the hub has cursors of its own. An older one makes the page read all again.
+    let mut events = app.client.events(Some(&cursor)).await.unwrap();
+    let reason = ResetReason::ResyncRequired;
+    assert_eq!(
+        events.next().await.unwrap(),
+        Some(DeviceEvent::Reset { reason })
+    );
+    let mut events = app.client.events(None).await.unwrap();
+    let first = events.next().await.unwrap();
+    assert!(
+        matches!(first, Some(DeviceEvent::Ready { .. })),
+        "{first:?}"
+    );
     running.quit();
 }

@@ -90,7 +90,8 @@ function stream(socket, request, plan, rest) {
 			asked = true;
 			emit({ event: "stream", request: payload.toString("utf8") });
 			for (const text of plan.frames ?? []) socket.write(frame(plan.binary ? 2 : 1, text));
-			if (plan.then === "close") socket.write(frame(8, Buffer.from([3, 232])));
+			const code = plan.code ?? 1000;
+			if (plan.then === "close") socket.write(frame(8, Buffer.from([code >> 8, code & 255])));
 			if (plan.then === "drop") socket.destroy();
 		}
 	};

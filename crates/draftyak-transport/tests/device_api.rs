@@ -28,8 +28,8 @@ const DEVICE_VECTORS: &str = include_str!("../../../spec/vectors/device-api/case
 const RUNTIME_VECTORS: &str = include_str!("../../../spec/vectors/hub-runtime/routes.json");
 /// Written by the hub's own test of its route list.
 const HUB_ROUTES: &str = include_str!("fixtures/device-routes.json");
-/// Routes in the same form that the hub gets next. The hub's own list has none of them, so a row
-/// goes from here as soon as the hub serves it.
+/// Routes in the same form that the hub gets next. Its own list knows them by name at most.
+/// A row goes from here as soon as the hub serves it.
 const AWAITED_ROUTES: &str = include_str!("fixtures/device-routes-awaited.json");
 const ITEM: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RC";
 /// The values in the targets of [`HUB_ROUTES`].
