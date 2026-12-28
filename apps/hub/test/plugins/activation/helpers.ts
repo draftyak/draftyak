@@ -27,6 +27,7 @@ import {
 	type PluginApprovals,
 	type PluginReview,
 	type SwitchedOffInstance,
+	stageShippedPlugins,
 } from "../../../src/plugins/activation/index.ts";
 import { PluginActivationLifetime } from "../../../src/plugins/activation/lifetime.ts";
 import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
@@ -87,6 +88,7 @@ export async function signedRelease(session: unknown, item: TestPlugin): Promise
 	const installer = await openNativePluginInstaller(session);
 	return {
 		appVersion: "3.2.1",
+		versions: [{ id: item.id, version: item.version }],
 		archive: async () => item.bundle.archive,
 		check: async (id, version) => ({
 			installed: await installer.inspect(id, version, item.bundle.archive),
@@ -95,6 +97,10 @@ export async function signedRelease(session: unknown, item: TestPlugin): Promise
 		assertCurrent: () => {},
 	};
 }
+
+/** Resolves once everything is done that the service has begun to make ready by itself. */
+export const madeReady = (service: PluginActivations): Promise<unknown> =>
+	stageShippedPlugins(service, { versions: [] });
 
 /** Stands in for the approval service: an approval is spent once, inside the transaction. */
 class Approvals implements PluginApprovals {
@@ -166,6 +172,10 @@ export class World {
 	/** What the app release says a version answers with, when it isn't what the plugin says. */
 	readonly surfaces: Map<TestPlugin, string> = new Map();
 	releaseCurrent: boolean = true;
+	/** Each package the release has handed out so far, for unpacking. */
+	readonly handedOut: TestPlugin[] = [];
+	/** What happens before it hands one out; it can take its time, or fail. */
+	handOut: (item: TestPlugin) => Promise<void> | void = () => {};
 	/** What the service has told of, unless a test puts something else in its place. */
 	readonly told: SwitchedOffInstance[] = [];
 	switchedOff: (instance: SwitchedOffInstance) => void = (instance) => {
@@ -246,7 +256,7 @@ export class World {
 			authorizer: this.native.authorizer,
 			audit: this.native.audit,
 			registry: this.registry,
-			release: this.#release(),
+			release: this.release(),
 			lifetime: this.lifetime,
 			...this.folders,
 			host: this.#host,
@@ -292,10 +302,19 @@ export class World {
 		if (!found) throw new Error("DYTEST not in this release");
 		return found;
 	}
-	#release(): PluginRelease {
+	/** The release holds every plugin of this world, and wants the last version of each reviewed. */
+	release(): PluginRelease {
 		return {
 			appVersion: "3.2.1",
-			archive: async (id, version) => this.#plugin(id, version).bundle.archive,
+			versions: [...new Map(this.plugins.map(({ id, version }) => [id, version]))].map(
+				([id, version]) => ({ id, version }),
+			),
+			archive: async (id, version) => {
+				const item = this.#plugin(id, version);
+				this.handedOut.push(item);
+				await this.handOut(item);
+				return item.bundle.archive;
+			},
 			check: async (id, version) => {
 				const item = this.#plugin(id, version);
 				const hold = this.#hold;

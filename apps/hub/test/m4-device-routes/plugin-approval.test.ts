@@ -6,6 +6,7 @@ import {
 } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, expect, it, vi } from "vitest";
+import type { ListedPlugin } from "../../src/api/list-plugins.ts";
 import type { ChannelServiceParts } from "../../src/lifecycle/channel-services.ts";
 import type { PluginRelease } from "../../src/plugins/activation/release.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
@@ -46,7 +47,9 @@ vi.mock("../../src/artifacts/index.ts", async (original) => {
 	};
 });
 const { gmail: signInOf, token } = await import("../credentials/helpers.ts");
-const { closeSessionTransport, sessionTransport } = await import("../lifecycle/session-helpers.ts");
+const { closeSessionTransport, sessionFixture, sessionTransport } = await import(
+	"../lifecycle/session-helpers.ts"
+);
 const { envelope } = await import("../m4-pending-admin/fixture.ts");
 const { native, openMailbox, serviceFixture } = await import(
 	"../m4-pending-admin/service-fixture.ts"
@@ -103,6 +106,21 @@ async function ask<T>(hub: Hub, device: TestDevice, ...asked: Asked): Promise<T>
 const statusOf = (hub: Hub, device: TestDevice, ...asked: Asked): Promise<string> =>
 	answer(hub.port, device, bytesFor(hub, ...asked));
 const installing = (ids: readonly string[]) => ({ kind: "plugin.install", ids });
+/** The plugin as the desktop's screen gets it. */
+async function listed(hub: Hub, device: TestDevice): Promise<ListedPlugin | undefined> {
+	const { body } = await reply(hub.port, device, http(hub.port, "GET", "/api/v1/plugins"));
+	return (JSON.parse(body) as { plugins?: ListedPlugin[] }).plugins?.[0];
+}
+/** The same once the screen has a version to review; nobody asks the hub to unpack it. */
+const offered = (hub: Hub, device: TestDevice): Promise<ListedPlugin> =>
+	vi.waitFor(
+		async () => {
+			const plugin = await listed(hub, device);
+			if (!plugin?.candidate) throw new Error("DYTEST nothing to review");
+			return plugin;
+		},
+		{ timeout: 10_000 },
+	);
 /** The owner's way from the request to the approved version. */
 async function approve(hub: Hub, device: TestDevice, asked: ReturnType<typeof installing>) {
 	const { id } = await ask<{ id: string }>(hub, device, "new-operation", asked);
@@ -115,11 +133,12 @@ async function approve(hub: Hub, device: TestDevice, asked: ReturnType<typeof in
 	expect(await ask(hub, device, "admin", signed)).toEqual(wanted);
 	return { review, signed };
 }
-/** The same up to the switched-on plugin, and a process of it. */
+/** The owner's way from the list to the switched-on plugin, and a process of it. */
 async function switchOn(hub: Hub, device: TestDevice) {
 	const { session } = hub;
+	const { id: registryId, versionId, candidate, state } = await offered(hub, device);
+	expect([state, candidate]).toEqual(["available", { versionId, version: gmail.version }]);
 	const activations = await nativePluginActivations(session);
-	const { registryId, versionId } = await activations.stage(gmail.id, gmail.version);
 	expect(await settled(activations.start(gmail.id))).toEqual({ code: "inactive" });
 
 	const { review, signed } = await approve(hub, device, installing([registryId, versionId]));
@@ -128,6 +147,7 @@ async function switchOn(hub: Hub, device: TestDevice) {
 		subject: { pluginId: gmail.id, from: null, to: { versionId, version: gmail.version } },
 	});
 	expect(await statusOf(hub, device, "admin", signed)).toBe("409 CHALLENGE_INVALID");
+	expect(await listed(hub, device)).toMatchObject({ versionId, state: "enabled", candidate: null });
 
 	const activation = await activations.start(gmail.id);
 	const process = activation.instance(ulid());
@@ -250,6 +270,10 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	expect(stateOf(other)).toEqual(["PENDING_APPROVAL", null]);
 	await until(() => !isAlive(pid));
 	expect(await settled(activations.start(gmail.id))).toEqual({ code: "inactive" });
+	expect(await offered(hub, f.device)).toMatchObject({
+		state: "quarantined",
+		candidate: { version: gmail.version },
+	});
 
 	// The next start stops what was still waiting then, without being asked for anything.
 	const late = mailbox.propose([], accountId);
@@ -352,6 +376,30 @@ it("keeps a plugin off that misused its access while that couldn't be saved", as
 	const next = await runHub(f.files, { bundles });
 	const { start: again } = await nativePluginActivations(next.session);
 	expect(await settled(again(gmail.id))).toEqual({ code: "inactive" });
+});
+
+it("offers the app's plugins after the very first set-up, without another start", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	const files = sessionFixture("draftyak-plugin-setup-");
+	cleanups.push(files.remove, closeRunning);
+	const key = files.key();
+	const session = await files.open({ masterKey: key });
+	const transport = await sessionTransport(session, key, files.folder);
+	const desktop = await native.device(transport);
+	native.admit(transport, desktop);
+	await closeSessionTransport(transport);
+	await session.close();
+
+	const hub = await runHub(files, { bundles });
+	expect(await listed(hub, desktop)).toBeUndefined();
+	expect(await ask(hub, desktop, "bootstrap", { pin: native.PIN })).toMatchObject({
+		confirmed: true,
+	});
+	expect(await offered(hub, desktop)).toMatchObject({
+		pluginId: gmail.id,
+		state: "available",
+		candidate: { version: gmail.version },
+	});
 });
 
 it("starts and answers without a signed release, and refuses to switch plugins on", async () => {

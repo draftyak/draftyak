@@ -108,6 +108,8 @@ export interface PluginActivations {
 	 * damaged. It doesn't select it.
 	 */
 	stage(id: BundledPluginId, version: string): Promise<PluginCandidateRecord>;
+	/** Whether the plugin is switched on at this very version. */
+	isOn(id: BundledPluginId, version: string): boolean;
 	/**
 	 * Asks to switch a staged version on, with the contract's operation request. One operation per
 	 * plugin can be open at a time, for two minutes, and only for the device that opened it.
@@ -244,6 +246,17 @@ class Activations implements PluginActivations {
 				? registry.unpackCandidate(found, archive)
 				: registry.reserveBundledCandidate(id, version, archive, generation);
 		});
+	}
+
+	isOn(id: BundledPluginId, version: string): boolean {
+		const { lifetime, registry, store } = this.#options;
+		try {
+			if (lifetime.closing) return refuseActivation();
+			const approved = store.read((sql) => approvedInstance(sql, id));
+			return approved !== undefined && registry.selection(id)?.version === version;
+		} catch (error) {
+			throw activationError(error);
+		}
 	}
 
 	open(peer: NativeDevicePeer, raw: unknown): Promise<PluginReview> {
@@ -731,6 +744,7 @@ export async function openPluginActivations(
 	service.tell();
 	return Object.freeze({
 		stage: service.stage.bind(service),
+		isOn: service.isOn.bind(service),
 		open: service.open.bind(service),
 		review: service.review.bind(service),
 		cancel: service.cancel.bind(service),
