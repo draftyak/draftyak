@@ -337,7 +337,10 @@ The hub then creates nothing and answers `STALE`.
   may connect to the hub, and the at most seven that an admin added before it,
   without the hub's own loopback address. Each is one IP address with a port from
   1,024, never a name, and never `0.0.0.0` or `[::]`, which would open every
-  interface.
+  interface. If another program on the hub's computer uses that port when the signed
+  statement arrives, the hub adds nothing and answers `STALE`, but the operation
+  stays open. So after a `STALE` an app reads the review again: if that still
+  answers, the port is taken, and the person frees it or chooses another one.
 - `access.advertised-addresses-set`: `{current,addresses}`: the whole
   `advertisedAddresses` setting before and after, each at most eight addresses in
   the order that devices try them. Pairing codes carry them, so they decide where
