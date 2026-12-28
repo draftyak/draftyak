@@ -12,6 +12,7 @@ import {
 import { nativePluginRuntimeLifetime } from "../../lifecycle/session.ts";
 import { SendTicketLedger } from "../../outbox/tickets.ts";
 import { stopNativePluginOutbox } from "../../outbox/void-plugin.ts";
+import { endNativePluginSends } from "../../outbox/void-triggers.ts";
 import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
 import type { EgressPolicy } from "../broker/network/index.ts";
@@ -173,8 +174,10 @@ export function createNativePluginRuntime(
 		});
 		const switchedOff: NativePluginActivationsOptions["switchedOff"] = ({ pluginInstanceId }) =>
 			stopNativePluginOutbox(proposals(), pluginInstanceId);
+		const surfaceReplaced: NativePluginActivationsOptions["surfaceReplaced"] = (sql, instance) =>
+			endNativePluginSends(proposals()).surfaceReplaced(sql, instance);
 		return {
-			options: { host, approvals, switchedOff },
+			options: { host, approvals, switchedOff, surfaceReplaced },
 			channels: Object.freeze({
 				get vault() {
 					return services().vault;
