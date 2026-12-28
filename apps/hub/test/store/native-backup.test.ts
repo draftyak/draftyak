@@ -354,7 +354,8 @@ describe("pre-migration snapshots", () => {
 		});
 		const open = fs.openSync;
 		vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
-			if (flags === "r" && path.dirname(String(file)) === f.snapshots)
+			if (flags === "r" && file === f.filename) events.push("compare database");
+			else if (flags === "r" && path.dirname(String(file)) === f.snapshots)
 				events.push(["compare", ...states(f)].join(" "));
 			return open(file, flags, mode);
 		});
@@ -364,6 +365,7 @@ describe("pre-migration snapshots", () => {
 		expect(events).toEqual([
 			"snapshot partial",
 			"compare partial",
+			"compare database",
 			...(process.platform === "win32"
 				? ["snapshot unfinished"]
 				: ["directory unfinished", `directory ${T0}`]),
@@ -555,6 +557,35 @@ describe("a new snapshot that another program holds open", () => {
 			expect(states(f)).toEqual([`${T0}`]);
 		},
 	);
+
+	it("is compared once a program that shares it with nobody is done", {
+		tags: ["requires:windows"],
+	}, async () => {
+		const f = await prepared();
+		const store = f.open(f.settings);
+		addPending(f);
+		const open = fs.openSync;
+		// Node does not export libuv's Windows exclusive-sharing flag in fs.constants.
+		const exclusiveSharing = 0x10000000;
+		let holder: number | undefined;
+		const release = (): void => {
+			if (holder !== undefined) fs.closeSync(holder);
+			holder = undefined;
+		};
+		cleanups.push(release);
+		let refusal: unknown;
+		vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+			if (refusal || flags !== "r" || !String(file).includes("-partial-"))
+				return open(file, flags, mode);
+			holder = open(file, fs.constants.O_RDONLY | exclusiveSharing);
+			setTimeout(release, 50);
+			refusal = thrown(() => open(file, flags, mode));
+			throw refusal;
+		});
+		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
+		expect(refusal).toMatchObject({ code: "EBUSY" });
+		expect(states(f)).toEqual([`${T0}`]);
+	});
 
 	it("is given up after a while, and at once where only Windows would refuse", async () => {
 		const f = await prepared();
