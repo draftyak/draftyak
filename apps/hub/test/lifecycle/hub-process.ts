@@ -6,7 +6,7 @@ import { expect, vi } from "vitest";
 
 export const PACKAGE: string = path.resolve(import.meta.dirname, "../..");
 export const ENTRY: string = path.join(PACKAGE, "dist/hub.mjs");
-const WAIT = { timeout: 60_000, interval: 25 };
+export const WAIT = { timeout: 60_000, interval: 25 };
 
 export function frame(value: unknown): Buffer {
 	const body = Buffer.from(JSON.stringify(value), "utf8");

@@ -34,6 +34,7 @@ const { generateRecoveryCode, openRecoveryFile, RECOVERY_FILE } = await import(
 	"../../src/recovery/recovery-code.ts"
 );
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
+const { refusal } = await import("../m4-pending-admin/fixture.ts");
 const { serviceFixture } = await import("../m4-pending-admin/service-fixture.ts");
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -192,9 +193,11 @@ describe("the recovery code of the first start", () => {
 		await expectEnrolled(files, code);
 	});
 
-	it("is left out by a hub that has an owner and none, which opens without it", async () => {
+	it("is left out by a hub that has an owner and none, which opens but backs nothing up", async () => {
 		const f = await serviceFixture();
 		cleanups.push(() => f.close());
+		const backup = () => f.create().open(f.device.peer, { kind: "data.backup", ids: [] });
+		expect(refusal(backup)).toEqual({ code: "RECOVERY_CODE_MISSING", wire: "UNAVAILABLE" });
 		await f.retire();
 		for (const code of [undefined, generateRecoveryCode()]) {
 			const hub = await open(f.files, code);
