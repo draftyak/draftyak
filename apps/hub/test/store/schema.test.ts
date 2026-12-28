@@ -25,6 +25,7 @@ import { migrations as delivered, nativeBinding } from "./helpers.ts";
 const REFUSED = "Database schema is not recognized";
 const CLEANUP = "Database initialization cleanup unavailable";
 const COMPONENT_SCHEMAS = [
+	["pluginactivation", "0001_instances", ["plugin_instances"]],
 	["outbox", "0001_proposals", ["outbox"]],
 	["challenges", "0001_challenges", ["approval_challenges", "pair_confirm_operations"]],
 	["verifier", "0001_approvals", ["approvals"]],
@@ -110,8 +111,10 @@ function expectComponentSchemas(store: HubStore): void {
 		expect(db.all("SELECT name FROM main._migrations_tickets ORDER BY name")).toEqual([
 			{ name: "0001_send_attempts" },
 			{ name: "0002_gmail_receipts" },
+			{ name: "0003_slack_receipts" },
 		]);
-		expect(db.get("SELECT count(*) AS n FROM main.native_gmail_send_receipts")).toEqual({ n: 0 });
+		for (const table of ["native_gmail_send_receipts", "native_slack_send_receipts"])
+			expect(db.get(`SELECT count(*) AS n FROM main.${table}`)).toEqual({ n: 0 });
 	});
 }
 /** Another holder of the database key, working on the closed file directly. */

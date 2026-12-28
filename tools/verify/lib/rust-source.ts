@@ -1451,6 +1451,8 @@ export interface RustReading {
 	// Every string literal's value, escapes decoded, and the text each concat! of literal pieces
 	// makes.
 	readonly strings: readonly string[];
+	// Every identifier's name, each once, macro arguments and definitions among them.
+	readonly names: ReadonlySet<string>;
 	// Every name and string in a cfg position, in order.
 	readonly cfgNames: readonly string[];
 	// The cfg positions whose cfg is chosen where this reader can't see it.
@@ -1490,6 +1492,7 @@ export function readRust(text: string): RustReading {
 	const mods = modules(tree, bodies, unsupported);
 	const found = {
 		strings: strings(tree),
+		names: new Set(tree.tokens.flatMap(({ kind, text }) => (kind === "ident" ? [text] : []))),
 		cfgNames: cfg.names,
 		includes: includes(tree, bodies, unsupported),
 	};

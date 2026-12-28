@@ -44,6 +44,7 @@ export const TABLES: readonly Table[] = [
 		"id,outbox_id,ticket_id,payload,body,state,updated_at,audit_seq,mac",
 	),
 	table("native_gmail_send_receipts", "attempt_id,receipt", "attempt_id"),
+	table("native_slack_send_receipts", "attempt_id,receipt", "attempt_id"),
 	table("accounts", "id,user_id,plugin_instance_id,generation,account_json"),
 	table("plugin_versions", "id,plugin_id,version,descriptor,created_at"),
 	table("plugin_generations", "id,plugin_id,version_id,owner_user_id,epoch,generation,state"),
@@ -51,6 +52,10 @@ export const TABLES: readonly Table[] = [
 	table(
 		"plugin_candidates",
 		"id,registry_id,version_id,expected_generation,from_version_id,from_state,created_at",
+	),
+	table(
+		"plugin_instances",
+		"id,plugin_id,registry_id,version_id,epoch,generation,artifact_digest,surface_digest,review_digest,operation_id,activated_at",
 	),
 	table("outbox", "id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac"),
 	table("approval_challenges", challengeColumns),
@@ -74,7 +79,7 @@ export const TABLES: readonly Table[] = [
 	),
 	table("native_backup_challenges", challengeColumns),
 	table("native_runtime_settings", "singleton,sync_paused", "singleton"),
-	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,outbox,challenges,verifier,admin,adminchallenges,backup,backupops,backupchallenges"
+	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,pluginactivation,outbox,challenges,verifier,admin,adminchallenges,backup,backupops,backupchallenges"
 		.split(",")
 		.flatMap((name) => [
 			table(`_migrations_${name}`, "name,timestamp", "name"),
@@ -99,7 +104,7 @@ const indexes = nameSet(
 	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item",
 );
 const triggers = nameSet(
-	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
+	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
 );
 const tableNames = new Set([...TABLES.map((value) => value.name), "sqlite_sequence"]);
 interface Inventory {

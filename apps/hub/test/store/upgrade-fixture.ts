@@ -137,6 +137,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 				mac: sha("attempt"),
 			},
 		],
+		native_gmail_send_receipts: [{ attempt_id: id(70), receipt: Buffer.from("{}") }],
 		owner_settings: [{ user_id: userId, settings_json: '{"theme":"dark"}' }],
 		plugin_versions: [
 			{

@@ -23,6 +23,7 @@ type HubNamespace =
 	| "tickets"
 	| "accounts"
 	| "pluginregistry"
+	| "pluginactivation"
 	| "outbox"
 	| "challenges"
 	| "verifier"
@@ -48,6 +49,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	tickets: bundled("outbox/migrations"),
 	accounts: bundled("accounts/migrations"),
 	pluginregistry: bundled("plugins/registry/migrations"),
+	pluginactivation: bundled("plugins/activation/migrations"),
 	outbox: bundled("outbox/propose-migrations"),
 	challenges: bundled("identity/challenges-migrations"),
 	verifier: bundled("outbox/verifier-migrations"),
@@ -91,9 +93,11 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["credentials", "0003_open_credential_kinds.sql"],
 	["tickets", "0001_send_attempts.sql"],
 	["tickets", "0002_gmail_receipts.sql"],
+	["tickets", "0003_slack_receipts.sql"],
 	["accounts", "0001_accounts.sql"],
 	["pluginregistry", "0001_registry.sql"],
 	["pluginregistry", "0002_candidates.sql"],
+	["pluginactivation", "0001_instances.sql"],
 	["outbox", "0001_proposals.sql"],
 	["challenges", "0001_challenges.sql"],
 	["verifier", "0001_approvals.sql"],
