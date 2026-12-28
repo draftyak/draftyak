@@ -14,7 +14,13 @@ import {
 	AdminPluginUpgradeSubject,
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
-import { BackupFile, BackupPart, BackupPartRequest } from "./backup.ts";
+import {
+	BackupCancelled,
+	BackupCancelRequest,
+	BackupFile,
+	BackupPart,
+	BackupPartRequest,
+} from "./backup.ts";
 import { copyByteView } from "./bytes.ts";
 import { Challenge, ChallengeRequest } from "./challenge.ts";
 import {
@@ -401,6 +407,17 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"PluginDisabled",
 	),
+	entry(
+		"backup-cancel",
+		"POST",
+		"/device/v1/backup/cancel",
+		"admin",
+		"confirmed",
+		"BackupCancelRequest",
+		1024,
+		1024,
+		"BackupCancelled",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -495,6 +512,13 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"NOT_FOUND",
 		"TOO_LARGE",
 		"STALE",
+		"UNAVAILABLE",
+	]),
+	"backup-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
 });
@@ -596,6 +620,8 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	HubKeyRotations,
 	PluginDisableRequest,
 	PluginDisabled,
+	BackupCancelRequest,
+	BackupCancelled,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

@@ -87,6 +87,7 @@ routes! {
     "export-cancel","POST","/device/v1/export/cancel",Some("admin"),"confirmed","ExportCancelRequest",1024,1024,"ExportCancelled",None,false;
     "hub-key-rotations","POST","/device/v1/hub-key/rotations",Some("read"),"confirmed","HubKeyRotationsRequest",1024,4096,"HubKeyRotations",None,false;
     "plugin-disable","POST","/device/v1/plugins/disable",Some("admin"),"confirmed","PluginDisableRequest",1024,1024,"PluginDisabled",None,false;
+    "backup-cancel","POST","/device/v1/backup/cancel",Some("admin"),"confirmed","BackupCancelRequest",1024,1024,"BackupCancelled",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -219,6 +220,16 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "NOT_FOUND",
             "TOO_LARGE",
             "STALE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "backup-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
             "UNAVAILABLE",
         ],
     ),
@@ -641,10 +652,12 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "BackupFile" => backup::file(value),
         "BackupPartRequest" => backup::part_request(value),
         "BackupPart" => backup::part(value),
+        "BackupCancelRequest" | "BackupCancelled" | "ExportCancelRequest" | "ExportCancelled" => {
+            backup::cancellation(value)
+        }
         "ExportStatus" => export::status(value),
         "ExportPartRequest" => export::part_request(value),
         "ExportPart" => export::part(value),
-        "ExportCancelRequest" | "ExportCancelled" => export::cancellation(value),
         "HubKeyRotationsRequest" => hub_key::rotations_request(value),
         "HubKeyRotations" => hub_key::rotations(value),
         "PluginDisableRequest" => plugins::disable_request(value).is_some(),

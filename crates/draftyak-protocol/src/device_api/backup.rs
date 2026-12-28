@@ -72,6 +72,12 @@ pub(super) fn part(value: &Value) -> bool {
     backup_part(value).is_some()
 }
 
+/// A cancellation's request and its answer, of a backup or an export, both hold only the
+/// operation's id.
+pub(super) fn cancellation(value: &Value) -> bool {
+    shape(value, &["id"]) && is_text(value, "id", id)
+}
+
 /// Whether `file` is the one of this operation, made for this device.
 pub fn check_backup_file(file: &Value, context: &Value) -> bool {
     self::file(file)

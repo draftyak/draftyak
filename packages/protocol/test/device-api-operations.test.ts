@@ -208,6 +208,17 @@ describe("backup delivery over the device API", () => {
 		expect(api.checkBackupPart(part, request, { ...file, id: SNAPSHOT_IDS.login })).toBe(false);
 		expect(api.checkBackupPart(partAt(bytes, PART), { ...request, offset: 0 }, file)).toBe(false);
 	});
+	it("cancels one backup by its operation alone", () => {
+		for (const [value, valid] of [
+			[{ id: owner.operation }, true],
+			[{}, false],
+			[{ id: owner.operation, device: owner.device }, false],
+			[{ id: owner.operation, pin: "123456" }, false],
+		] as const) {
+			expect(api.checkRouteRequestBytes("backup-cancel", received(value))).toBe(valid);
+			expect(api.checkRouteResponseBytes("backup-cancel", received(value))).toBe(valid);
+		}
+	});
 	it("answers false for hostile objects instead of running or throwing them", () => {
 		const file = fileOf(randomBytes(4)),
 			throwing = new Proxy(

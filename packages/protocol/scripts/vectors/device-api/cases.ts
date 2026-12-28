@@ -1039,6 +1039,7 @@ export function apiCases(): ApiCase[] {
 		"export-cancel": fixtures.ExportCancelRequest,
 		"hub-key-rotations": fixtures.HubKeyRotationsRequest,
 		"plugin-disable": fixtures.PluginDisableRequest,
+		"backup-cancel": fixtures.BackupCancelRequest,
 	};
 	const responseValues: Record<string, unknown> = {
 		status: pending,
@@ -1063,6 +1064,7 @@ export function apiCases(): ApiCase[] {
 		"export-cancel": fixtures.ExportCancelled,
 		"hub-key-rotations": fixtures.HubKeyRotations,
 		"plugin-disable": fixtures.PluginDisabled,
+		"backup-cancel": fixtures.BackupCancelled,
 	};
 	for (const route of routes) {
 		if (route.request === "none") {

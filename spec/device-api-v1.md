@@ -470,6 +470,7 @@ serve the route yet.
 | export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | hub-key-rotations | `POST /device/v1/hub-key/rotations` | confirmed read | HubKeyRotationsRequest / 1 KiB | HubKeyRotations / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 | plugin-disable | `POST /device/v1/plugins/disable` | confirmed admin | PluginDisableRequest / 1 KiB | PluginDisabled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| backup-cancel | `POST /device/v1/backup/cancel` | confirmed admin, and the device that signed the operation | BackupCancelRequest / 1 KiB | BackupCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -545,10 +546,28 @@ the two match, the device has its backup, and only then does it ask at an offset
 equal to `byteLength`: `data` is empty, and the hub deletes its own copy. A lost
 answer or `NOT_FOUND` to this last request changes nothing for the device.
 
+BackupCancelRequest is `{id}`, and BackupCancelled `{id}` repeats it. The hub
+stops a backup that it is still making and deletes what it made of it, a finished
+file too, before it answers. From then on the operation has no file, so whatever
+the device still asks about it, another cancellation too, is `NOT_FOUND`. When the
+hub can't delete the file yet, the answer is `UNAVAILABLE`: the backup has ended
+all the same, and the hub deletes the rest later by itself, at the latest at its
+next start. A device whose answer was lost, or that got `UNAVAILABLE`, asks again
+until the answer is BackupCancelled or `NOT_FOUND`. Cancelling takes no PIN, because
+it only takes something back.
+
+The hub makes one backup at a time. While one is `preparing`, it creates and
+accepts no other `data.backup` operation and answers `UNAVAILABLE`. A finished file
+that still waits for its device holds up the other devices in the same way, while a
+new operation of the same device takes its place. So a device cancels as soon as the
+person stops the backup or the file can't be saved, and doesn't leave the file to
+its end.
+
 `NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
-that has no file, and a file that was fetched, could not be made or ran out of
-time. The hub checks the device itself on every request, so a confirmation that
-ended after the approval refuses the rest of the file with `FORBIDDEN`.
+that has no file, and a file that was fetched, was cancelled, could not be made or
+ran out of time. The hub checks the device itself on every request, so a
+confirmation that ended after the approval refuses the rest of the file with
+`FORBIDDEN`.
 
 **Export delivery.** An accepted `data.export` operation makes two files, both
 encrypted to the record's `recipient`, for the device that signed it and no
