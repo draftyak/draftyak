@@ -32,6 +32,7 @@ import {
 } from "./raw-store.ts";
 import { messageMetadataDigest, readMetadataReceipt } from "./receipt.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
+import { SEARCH, searchMatch, searchWords } from "./search.ts";
 
 export const MAX_PARSED_JSON_BYTES = 4_194_304;
 export const MAX_PARSED_ACCOUNT_BYTES = 67_108_864;
@@ -39,9 +40,8 @@ export const MAX_PARSED_ACCOUNT_RECORDS = 10_000;
 export const PARSED_READ_LIMIT = 100;
 export const PARSED_CLEANUP_LIMIT = 500;
 export const PARSED_SEARCH_SCAN_LIMIT = 100;
+/** A page ends before the mail that would take it past this. Its first mail always fits. */
 export const MAX_PARSED_SEARCH_BYTES = 4_194_304;
-export const MAX_PARSED_SEARCH_QUERY_BYTES = 1024;
-export const MAX_PARSED_SEARCH_QUERY_SCALARS = 256;
 declare const parsedSource: unique symbol;
 export interface NativeParsedSource {
 	readonly [parsedSource]: true;
@@ -380,34 +380,15 @@ function parsedScope(input: MetadataAccountRef, context: Context): string {
 		context.accountDigest,
 	].join("z");
 }
-function searchQuery(value: unknown): string {
-	const query = text(value, MAX_PARSED_SEARCH_QUERY_SCALARS * 2, 1);
-	if (
-		[...query].length > MAX_PARSED_SEARCH_QUERY_SCALARS ||
-		Buffer.byteLength(query, "utf8") > MAX_PARSED_SEARCH_QUERY_BYTES ||
-		query.normalize("NFC") !== query ||
-		/\p{Cc}/u.test(query) ||
-		!/[\p{L}\p{N}]/u.test(query)
-	)
-		refuse();
-	return query;
-}
-const ftsLiteral = (value: string): string => `"${value.replaceAll('"', '""')}"`;
-/**
- * Every word has to occur. A quoted word is text and never an operator. Without the written AND,
- * FTS5 would skip a word in which it knows no letter.
- */
-function ftsMatch(token: string, query: string): string {
-	const words = query.split(/\s+/u).filter((word) => /[\p{L}\p{N}]/u.test(word));
-	return `scope_token : ${ftsLiteral(token)}
- AND {subject addresses cleaned_body} : (${words.map(ftsLiteral).join(" AND ")})`;
-}
 /** What a page shows of a mail's header. 0009_search_headers.sql fills older rows the same way. */
 function searchedHeader(mail: ParsedMail): { subject: string; addresses: string } {
+	// SQLite counts a text only up to a NUL, but its index holds all of it.
+	const shown = (value: string, maximum: number): string =>
+		untrustedText(value, maximum).text.replaceAll("\0", " ");
 	const boxes = [mail.from, mail.replyTo, mail.to, mail.cc, mail.bcc]
 		.flatMap((list) => list.slice(0, MAX_EMAIL_LIST_ITEMS))
-		.map(({ name, address }) => `${untrustedText(name ?? "", 256).text} ${address}`);
-	return { subject: untrustedText(mail.subject, 2000).text, addresses: boxes.join("\n") };
+		.map(({ name, address }) => `${shown(name ?? "", 256)} ${address}`);
+	return { subject: shown(mail.subject, 2000), addresses: boxes.join("\n") };
 }
 interface SourceState {
 	owner: NativeParsedStore;
@@ -458,16 +439,6 @@ const STORED = `SELECT message_id AS messageId,provider_id AS providerId,thread_
   parsed_digest AS parsedDigest,association,scope_token AS scopeToken,
   CASE WHEN typeof(cleaned_body)='text' AND length(CAST(cleaned_body AS BLOB))<=160000 THEN cleaned_body END AS cleanedBody
   FROM main.content_parsed_messages`;
-// A parsed row holds a whole mail, and a common word has thousands of hits. So this only reads the
-// index of the parsed rows, whose scope token stands for the account, its generation and its owner.
-const SEARCH = `SELECT m.internal_date AS at,m.id AS id
- FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
- CROSS JOIN main.content_messages m ON m.id=p.message_id
- WHERE p.scope_token=? AND p.seq IN
- (SELECT rowid FROM main.content_parsed_fts WHERE content_parsed_fts MATCH ?)
- AND m.account_id=? AND m.generation=? AND m.user_id=? AND ${OUTSIDE_TRASH_AND_SPAM}
- AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
- ORDER BY m.internal_date DESC,m.id DESC LIMIT ?`;
 
 /** Parsed extraction DATA, not verified provider-message association, history or send authority. */
 export class NativeParsedStore {
@@ -971,7 +942,7 @@ export class NativeParsedStore {
 	): NativeParsedSearchPage {
 		return this.#work(scope, (sql) => {
 			const account = ref(input),
-				terms = searchQuery(query),
+				words = searchWords(query) ?? refuse(),
 				from = positionOf(before) ?? refuse(),
 				maximum = integer(scanLimit, 1, PARSED_SEARCH_SCAN_LIMIT),
 				context = this.#context(scope, sql, account),
@@ -983,7 +954,7 @@ export class NativeParsedStore {
 			let bytes = Buffer.byteLength(
 				JSON.stringify({
 					account,
-					query: terms,
+					query,
 					checkpoint: context.checkpoint,
 					records: [],
 					nextBefore: cursorOf({ ...NEWEST, id: "0".repeat(26) }),
@@ -992,10 +963,9 @@ export class NativeParsedStore {
 				}),
 				"utf8",
 			);
-			if (bytes > MAX_PARSED_SEARCH_BYTES) refuse();
 			const hits = sql.all<Position>(SEARCH, [
 				token,
-				ftsMatch(token, terms),
+				searchMatch(token, words),
 				account.accountId,
 				account.generation,
 				context.ownerId,
@@ -1014,10 +984,7 @@ export class NativeParsedStore {
 				if (record) {
 					const added =
 						Buffer.byteLength(JSON.stringify(record), "utf8") + (records.length === 0 ? 0 : 1);
-					if (bytes + added > MAX_PARSED_SEARCH_BYTES) {
-						if (records.length === 0) refuse();
-						break;
-					}
+					if (records.length > 0 && bytes + added > MAX_PARSED_SEARCH_BYTES) break;
 					records.push(record);
 					bytes += added;
 				}
@@ -1032,17 +999,15 @@ export class NativeParsedStore {
 				after.checkpoint.revision !== context.checkpoint.revision
 			)
 				refuse();
-			const result: NativeParsedSearchPage = Object.freeze({
+			return Object.freeze({
 				account,
-				query: terms,
+				query,
 				checkpoint: Object.freeze({ ...after.checkpoint }),
 				records: Object.freeze(records),
 				nextBefore: last && hits.length > scanned ? cursorOf(last) : null,
 				scanned,
 				coverage,
 			});
-			if (Buffer.byteLength(JSON.stringify(result), "utf8") > MAX_PARSED_SEARCH_BYTES) refuse();
-			return result;
 		});
 	}
 	cleanup(

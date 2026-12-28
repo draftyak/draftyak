@@ -294,15 +294,24 @@ describe("native parsed search DATA", () => {
 		);
 	});
 
-	it("refuses a first hit that fits stored JSON but cannot fit its whole search envelope", async () => {
-		const record = await stored("oversizedneedle", undefined, (mail) =>
+	it("goes past a mail that alone is larger than a page", async () => {
+		const at = emailMessage().internalDate,
+			older = await stored("oversizedneedle", undefined, undefined, at - 1),
+			largest = await stored("oversizedneedle", undefined, (mail) =>
 				largeData(mail, MAX_PARSED_JSON_BYTES),
 			),
+			newer = await stored("oversizedneedle", undefined, undefined, at + 1),
 			f = owned();
-		expect(Buffer.byteLength(JSON.stringify(record.mail), "utf8")).toBe(MAX_PARSED_JSON_BYTES);
-		expect(() =>
-			f.database.write((scope) => f.model.search(scope, f.ref(), "oversizedneedle")),
-		).toThrow(NativeParsedError);
+		expect(Buffer.byteLength(JSON.stringify(largest.mail), "utf8")).toBe(MAX_PARSED_JSON_BYTES);
+		let before: string | null = null;
+		for (const record of [newer, largest, older]) {
+			const page = f.database.write((scope) =>
+				f.model.search(scope, f.ref(), "oversizedneedle", before),
+			);
+			expect(page.records.map(({ messageId }) => messageId)).toEqual([record.messageId]);
+			before = page.nextBefore;
+			expect(before === null).toBe(record === older);
+		}
 	});
 });
 
