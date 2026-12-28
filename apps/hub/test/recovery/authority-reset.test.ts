@@ -51,7 +51,7 @@ const gateReleases = new Set<() => void>();
 const apply = Reflect.apply;
 const originalWrite = HubStore.prototype.write;
 const originalMigrate = HubStore.prototype.migrate;
-const originalVerify = AuditChain.prototype.verify;
+const originalVerify = AuditChain.prototype.verifyWhole;
 const originalClose = HubStore.prototype.close;
 const originalProposalDestroy = NativeOutboxProposals.prototype.destroy;
 const originalRevisionDestroy = NativeDraftRevisions.prototype.destroy;
@@ -161,7 +161,7 @@ beforeAll(async () => {
 	restoreMigrateObserver = () => {
 		migrateObserver.mockRestore();
 	};
-	const auditObserver = vi.spyOn(AuditChain.prototype, "verify").mockImplementation(function (
+	const auditObserver = vi.spyOn(AuditChain.prototype, "verifyWhole").mockImplementation(function (
 		this: AuditChain,
 		db: SqlReader,
 	): ReturnType<typeof originalVerify> {
@@ -1433,6 +1433,9 @@ describe("prepared native backup authority reset", () => {
 					});
 				} else expect(saved).toEqual(prior);
 			}
+			const sent = before.sendAttempts.find((row) => row.state === "SENT");
+			expect(before.slackReceipts).toMatchObject([{ attempt_id: sent?.id }]);
+			expect(state.slackReceipts).toEqual(before.slackReceipts);
 			expect(state.approvals.find((row) => row.id === LIVE_STORED_APPROVAL)?.void_reason).toBe(
 				"restored",
 			);

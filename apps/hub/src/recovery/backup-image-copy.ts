@@ -45,6 +45,7 @@ export const TABLES: readonly Table[] = [
 		"id,outbox_id,ticket_id,payload,body,state,updated_at,audit_seq,mac",
 	),
 	table("native_gmail_send_receipts", "attempt_id,receipt", "attempt_id"),
+	table("native_slack_send_receipts", "attempt_id,receipt", "attempt_id"),
 	table("accounts", "id,user_id,plugin_instance_id,generation,account_json"),
 	table("plugin_versions", "id,plugin_id,version,descriptor,created_at"),
 	table("plugin_generations", "id,plugin_id,version_id,owner_user_id,epoch,generation,state"),
@@ -52,6 +53,10 @@ export const TABLES: readonly Table[] = [
 	table(
 		"plugin_candidates",
 		"id,registry_id,version_id,expected_generation,from_version_id,from_state,created_at",
+	),
+	table(
+		"plugin_instances",
+		"id,plugin_id,registry_id,version_id,epoch,generation,artifact_digest,surface_digest,review_digest,operation_id,activated_at",
 	),
 	table("outbox", "id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac"),
 	table("approval_challenges", challengeColumns),
@@ -81,7 +86,7 @@ export const TABLES: readonly Table[] = [
 	table("native_runtime_settings", "singleton,sync_paused", "singleton"),
 	table("device_listener_binds", "id,epoch,address,port,added_at"),
 	table("device_listener_advertised", "singleton,epoch,addresses,set_at", "singleton"),
-	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,outbox,challenges,verifier,admin,adminchallenges,pendingadmin,backup,backupops,backupchallenges"
+	..."audit,core,devices,jobs,events,revisions,credentials,tickets,accounts,pluginregistry,pluginactivation,outbox,challenges,verifier,admin,adminchallenges,pendingadmin,backup,backupops,backupchallenges"
 		.split(",")
 		.flatMap((name) => [
 			table(`_migrations_${name}`, "name,timestamp", "name"),
@@ -94,13 +99,20 @@ export const TABLES: readonly Table[] = [
 	table("native_reply_sources", "draft_id,initial_rev,payload,mac", "draft_id"),
 	table("_migrations_replysources", "name,timestamp", "name"),
 	table("_migrations_replysources_lock", "id,is_locked"),
+	table(
+		"known_contacts",
+		"account_id,address_norm,first_kind,first_ref,first_at,last_kind,last_ref,last_at",
+		"account_id,address_norm",
+	),
+	table("_migrations_contacts", "name,timestamp", "name"),
+	table("_migrations_contacts_lock", "id,is_locked"),
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
 	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item",
 );
 const triggers = nameSet(
-	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
+	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
 );
 const tableNames = new Set([...TABLES.map((value) => value.name), "sqlite_sequence"]);
 interface Inventory {
@@ -111,17 +123,17 @@ interface Inventory {
 	readonly limit: number;
 }
 /** What an image holds. */
-export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 256 };
+export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 320 };
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(
 		"content_checkpoints,content_conversations,content_messages,content_pages,content_parsed_messages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,_migrations_chatcontent,_migrations_chatcontent_lock",
 	),
 	indexes: nameSet(
-		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread",
+		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread",
 	),
 	triggers: nameSet(
-		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_body_bi,content_parsed_body_bu",
+		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au",
 	),
 	limit: 128,
 };

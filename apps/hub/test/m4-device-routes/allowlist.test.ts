@@ -27,7 +27,7 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|message|outbox)Id\}/, ID);
+	row.path.replace(/<id>|\{(?:account|conversation|draft|message|outbox)Id\}/, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -52,6 +52,17 @@ it("lists every route of the device listener with its right, confirmation and st
 		"admin POST /device/v1/admin admin confirmed served",
 		"sync-pause POST /device/v1/sync/pause organize confirmed served",
 		"events GET /device/v1/events read confirmed served",
+		"device-revocation POST /device/v1/devices/revoke approve confirmed reserved",
+		"recovery-status GET /device/v1/recovery read confirmed reserved",
+		"recovery-cancel POST /device/v1/recovery/cancel approve confirmed reserved",
+		"listener-status GET /device/v1/listeners admin confirmed reserved",
+		"listener-removal POST /device/v1/listeners/remove admin confirmed reserved",
+		"backup-file GET /device/v1/operations/<id>/backup admin confirmed reserved",
+		"backup-part POST /device/v1/backup/parts admin confirmed reserved",
+		"operation-secret POST /device/v1/operations/<id>/secret admin confirmed reserved",
+		"export-status GET /device/v1/operations/<id>/export admin confirmed reserved",
+		"export-part POST /device/v1/export/parts admin confirmed reserved",
+		"export-cancel POST /device/v1/export/cancel admin confirmed reserved",
 		"scheduling GET /device/v1/scheduling read confirmed served",
 		"scheduling-outbox GET /device/v1/scheduling/outbox read confirmed served",
 		"client POST /device/v1/accounts/gmail/flow/client admin confirmed reserved",
@@ -72,6 +83,14 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed served",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
+		"listConversationDrafts GET /api/v1/drafts read confirmed reserved",
+		"getCurrentDraft GET /api/v1/drafts/{draftId} read confirmed reserved",
+		"pageDraftRevisions GET /api/v1/drafts/{draftId}/revisions read confirmed reserved",
+		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed reserved",
+		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed reserved",
+		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed reserved",
+		"pageOutboxItems GET /api/v1/outbox read confirmed reserved",
+		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed reserved",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
 });
@@ -91,6 +110,17 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	admin: ["admin"],
 	"sync-pause": ["organize"],
 	events: ["read"],
+	"device-revocation": ["approve"],
+	"recovery-status": ["read"],
+	"recovery-cancel": ["approve"],
+	"listener-status": ["admin"],
+	"listener-removal": ["admin"],
+	"backup-file": ["admin"],
+	"backup-part": ["admin"],
+	"operation-secret": ["admin"],
+	"export-status": ["admin"],
+	"export-part": ["admin"],
+	"export-cancel": ["admin"],
 	scheduling: ["read"],
 	"scheduling-outbox": ["read"],
 	client: ["admin"],
@@ -109,6 +139,14 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	acknowledgeSchedulingNotice: ["admin"],
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
+	listConversationDrafts: ["read"],
+	getCurrentDraft: ["read"],
+	pageDraftRevisions: ["read"],
+	saveDraftRevision: ["draft"],
+	startReplyDraft: ["draft"],
+	discardDraft: ["draft"],
+	pageOutboxItems: ["read"],
+	getOutboxItem: ["read"],
 };
 /** The rule in words, kept apart from the tables it checks. */
 function rule(row: DeviceRouteRow, peer: PeerFacts): "FORBIDDEN" | "STALE" | undefined {
@@ -207,7 +245,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"bootstrap",
 		...open,
 	]);
-	const read = ["events", "scheduling", "scheduling-outbox", ...open];
+	const read = ["events", "recovery-status", "scheduling", "scheduling-outbox", ...open];
 	const product = [
 		"getOwnerSettings",
 		"pageConversations",
@@ -218,6 +256,14 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"getSchedulingNotice",
 		"pageScheduledSends",
 		"cancelOutboxItem",
+		"listConversationDrafts",
+		"getCurrentDraft",
+		"pageDraftRevisions",
+		"saveDraftRevision",
+		"startReplyDraft",
+		"discardDraft",
+		"pageOutboxItems",
+		"getOutboxItem",
 	];
 	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
 		"status",

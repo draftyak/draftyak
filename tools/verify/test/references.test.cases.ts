@@ -9177,18 +9177,6 @@ function laterReasons(
 				"for (const [name, original] of originals) {\n\t\tbuffer[name] = function (this: unknown, ...args: unknown[]): unknown {\n\t\t\tif (fromReceiver()) observation.others++;\n\t\t\treturn Reflect.apply(original as (...values: unknown[]) => unknown, this, args);\n\t\t};\n\t}",
 				"for (const [name, original] of originals) buffer[name] = original;",
 			) && boundOnce(text, "WATCHED", "buffer", "originals"),
-		"apps/web/e2e/flags.spec.ts": (text) =>
-			once(
-				text,
-				"await page.addInitScript(() => {\n\t\t\t\tconst attempts: string[] = [];\n\t\t\t\tconst open = window.open;",
-				'window.open = function (this: Window, ...args: Parameters<Window["open"]>) {\n\t\t\t\t\tattempts.push("window.open");\n\t\t\t\t\treturn Reflect.apply(open, this, args);\n\t\t\t\t};',
-			),
-		"apps/web/test/inbox-workspace-observer.test.ts": (text) =>
-			once(
-				text,
-				'const fixtureWindow = new EventTarget() as EventTarget & {\n\t\treadonly inboxWorkspaceCspCountForTest: number;\n\t};\n\tvi.stubGlobal("window", fixtureWindow);',
-				"vi.unstubAllGlobals();",
-			),
 		"packages/sdk/test/socket-buffering.test.ts": (text) =>
 			once(
 				text,

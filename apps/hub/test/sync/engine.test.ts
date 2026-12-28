@@ -155,7 +155,7 @@ describe("native metadata request preparation", () => {
 		expect(next.request).toEqual({ mode: "resync", since: requestedSince });
 		releasePrepared(s, next);
 	});
-	it("retires one unanchored active journal and resumes from the preserved native checkpoint", async () => {
+	it("retires one unanchored active journal and lists again over the preserved native checkpoint", async () => {
 		const s = await setup();
 		const old = start(s);
 		const first = claim(s, old.ref, old.scan);
@@ -176,12 +176,13 @@ describe("native metadata request preparation", () => {
 		const current = start(s);
 		expect(job(s, partial.jobId)?.state).toBe("CANCELLED");
 		expect(() => s.engine.renew(old.ref, partial.version, held.lease)).toThrow(NativeSyncError);
-		expect(current.scan.requestMode).toBe("delta");
+		// The checkpoint is a page cursor of the retired listing, so nothing may start from it.
+		expect(current.scan.requestMode).toBe("initial");
 		expect(current.scan.cursor).toBe("DYTEST-legacy-checkpoint");
 		expect(current.scan.revision).toBe(1);
 		const latest = claim(s, current.ref, current.scan);
 		const prepared = s.engine.preparePage(current.ref, current.scan.version, latest.lease);
-		expect(prepared.request).toEqual({ mode: "delta", cursor: "DYTEST-legacy-checkpoint" });
+		expect(prepared.request).toEqual({ mode: "initial", since: NOW - 30 * DAY_MS });
 		expect(s.f.database.write((scope) => s.f.model.checkpoint(scope, s.f.ref()))).toEqual({
 			cursor: "DYTEST-legacy-checkpoint",
 			revision: 1,
@@ -879,6 +880,44 @@ describe("native sync job engine", () => {
 		expect(resumed).toEqual(first.scan);
 		expect(job(s, jobId)).toBeUndefined();
 		expect(job(s, first.jobId)?.state).toBe("PENDING");
+	});
+
+	it("replaces a scan whose job was cancelled or used up without it", async () => {
+		const s = await setup();
+		const first = start(s);
+		s.f.database.write((scope) => s.f.jobs.cancel(scope, first.jobId));
+		const second = start(s, 1);
+		expect(second.scan).toMatchObject({ scanId: second.ref.scanId, status: "active" });
+		const { lease } = claim(s, second.ref, second.scan);
+		const { clock } = s.f;
+		clock.wall += 30_000;
+		clock.monotonic += 30_000;
+		// The lease of the only attempt has ended, but until the queue says so the scan goes on.
+		expect(s.engine.enqueue(s.f.ref(), { scanId: newId(), jobId: newId() })).toEqual(second.scan);
+		s.f.database.write((scope) => s.f.jobs.recover(scope));
+		expect(job(s, lease.job.id)?.state).toBe("FAILED");
+		const third = start(s);
+		expect(third.scan.scanId).toBe(third.ref.scanId);
+		const scans = s.f.database.write((scope) => s.cursors.list(scope, s.f.ref()));
+		const status = (scanId: string) => scans.find((scan) => scan.scanId === scanId)?.status;
+		expect([first, second, third].map(({ ref }) => status(ref.scanId))).toEqual([
+			"cancelled",
+			"failed",
+			"active",
+		]);
+	});
+
+	it("gives up the attempts that are left when a scan fails for good", async () => {
+		const s = await setup();
+		const { ref, scan, jobId } = start(s);
+		const { lease } = claim(s, ref, scan);
+		const failed = s.engine.fail(ref, scan.version);
+		expect(failed).toMatchObject({ status: "failed", version: scan.version + 1 });
+		expect(job(s, jobId)).toMatchObject({ state: "CANCELLED", attempts: 1, maxAttempts: 5 });
+		expect(() => s.engine.renew(ref, failed.version, lease)).toThrow(NativeSyncError);
+		expect(s.engine.fail(ref, failed.version)).toEqual(failed);
+		expect(s.engine.cancel(ref, failed.version)).toEqual(failed);
+		expect(start(s).scan.status).toBe("active");
 	});
 
 	it("claims its exact sync job and preserves an older unrelated draft job", async () => {

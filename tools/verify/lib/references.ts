@@ -6671,21 +6671,6 @@ export const LATER_USES: readonly (Reviewed & { readonly on: string })[] = [
 		call: "[computed]",
 		tokens: "for ( const [ name , original ] of originals ) buffer [ name ] = original",
 	},
-	// The browser's page counts its calls of window.open and hands each on to the real one.
-	{
-		on: "m3",
-		file: "apps/web/e2e/flags.spec.ts",
-		call: "this",
-		tokens:
-			'window . open = function ( this : Window , . . . args : Parameters < Window [ "open" ] > ) { attempts . push ( "window.open" ) ; return Reflect . apply ( open , this , args ) ; }',
-	},
-	// The case's window is an event target it has just made, and it puts the real one back.
-	{
-		on: "m3",
-		file: "apps/web/test/inbox-workspace-observer.test.ts",
-		call: "stubGlobal",
-		tokens: 'vi . stubGlobal ( "window" , fixtureWindow )',
-	},
 	// The case takes the listener it has just added off again.
 	{
 		on: "m1",

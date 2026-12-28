@@ -259,14 +259,15 @@ describe("renderer limits and safe attachment types", () => {
 			expect(compile).not.toHaveBeenCalled();
 		},
 	);
-	it("refuses unknown and non-ASCII List-* values", async () => {
+	it("refuses unknown, blank and non-ASCII List-* values", async () => {
 		await expect(
 			renderMime({ ...input(), list: { secret: "<https://example.test>" } } as MimeInput, stamp()),
 		).rejects.toEqual(new MimeError("BAD_LIST_HEADER"));
 		for (const key of listHeaders)
-			await expect(
-				renderMime({ ...input(), list: { [key]: "Café <example.test>" } }, stamp()),
-			).rejects.toEqual(new MimeError("BAD_LIST_HEADER"));
+			for (const value of ["Café <example.test>", "", "  "])
+				await expect(renderMime({ ...input(), list: { [key]: value } }, stamp())).rejects.toEqual(
+					new MimeError("BAD_LIST_HEADER"),
+				);
 	});
 	it("refuses a MIME boundary collision before composition", async () => {
 		const compile = vi.spyOn(MailComposer.prototype, "compile");
