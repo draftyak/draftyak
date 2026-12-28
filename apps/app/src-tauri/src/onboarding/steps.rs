@@ -162,8 +162,7 @@ impl Steps {
         let client = self.host.client().ok_or(SETUP_HUB_NOT_READY)?;
         let status = client.status().await.map_err(|error| error.code())?;
         if status.confirmed {
-            let panel = unconfirmed(&self.recovery, Vec::new()).await;
-            return Ok(panel.map(|panel| Box::new(panel) as Box<dyn Panel>));
+            return Ok(unconfirmed(&self.recovery).await);
         }
         let panel = PinPanel::open(Tools {
             client,
