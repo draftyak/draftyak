@@ -11,12 +11,13 @@ import path from "node:path";
 import { inspect, types } from "node:util";
 import type { IdentityProvider } from "@draftyak/extensions";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
-import { type InstanceLookup, noInstances } from "../ai/instances/lookup.ts";
+import type { InstanceLookup } from "../ai/instances/lookup.ts";
 import {
 	createNativeAiInstancesHandle,
 	type NativeAiInstances,
 	type NativeAiInstancesHandle,
 } from "../ai/instances/service.ts";
+import { createInstanceLookup, type InstanceLookupSource } from "../ai/instances/stored-lookup.ts";
 import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
@@ -147,7 +148,7 @@ export interface HubSessionOptions {
 	readonly bundles?: readonly BundledPluginPin[];
 	/** One optional module, made for this session alone. */
 	readonly composition?: HubComposition;
-	/** Where the module finds AI instances; without it there are none. */
+	/** Where the module finds AI instances instead of among the session's own. */
 	readonly instanceLookup?: InstanceLookup;
 	/** The running hub's. With it the session does its daily maintenance while the hub is ready. */
 	readonly lifecycle?: Pick<HubLifecycle, "state">;
@@ -192,7 +193,7 @@ interface Settings {
 	readonly plugins: readonly BundledPlugin[];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
 	readonly composition: HubComposition | undefined;
-	readonly instanceLookup: InstanceLookup;
+	readonly instanceLookup: InstanceLookup | undefined;
 	readonly lifecycle: HubSessionOptions["lifecycle"];
 }
 interface Parts {
@@ -225,6 +226,7 @@ const destroyKey = MasterKey.prototype.destroy;
 const closeStore = HubStore.prototype.close;
 const assertStoreKey = HubStore.prototype.assertMasterKey;
 const currentDevices = DeviceRegistry.prototype.currentState;
+const deviceState = DeviceRegistry.prototype.state;
 const destroyAudit = AuditChain.prototype.destroy;
 const lockIdentity = HubIdentity.prototype.lock;
 const lockPins = PinService.prototype.lock;
@@ -249,6 +251,8 @@ interface NativeOwner {
 	rootStat?: BigIntStats;
 	runtimeLifetime?: PluginActivationLifetime;
 	pluginsPromise?: Promise<PluginRegistry>;
+	/** What pluginsPromise resolved to, for a reader that can't wait. */
+	registry?: PluginRegistry;
 	approvals?: NativeApprovalsHandle;
 	approvalsClosed: boolean;
 	deviceAuthority?: NativeDeviceAuthorityHandle;
@@ -538,6 +542,23 @@ export function nativeAiInstances(session: unknown): NativeAiInstances {
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	return facade;
 }
+/** What a module's lookup reads. It throws before the session is open and once it closes. */
+function lookupSource(session: HubSession | undefined): InstanceLookupSource {
+	if (!session) throw new HubSessionError("SESSION_UNAVAILABLE");
+	const owner = sessionOwner(session, "open");
+	const { store, devices } = owner.parts;
+	return {
+		store,
+		instances: nativeAiInstances(session).records,
+		owner: (db) => deviceState.call(devices, db).ownerUserId,
+		plugins() {
+			if (owner.registry) return owner.registry;
+			// A new hub gets its owner after the open, and its plugins can't open without one.
+			session.plugins().catch(() => {});
+			throw new HubSessionError("PLUGINS_UNAVAILABLE");
+		},
+	};
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,
@@ -631,7 +652,7 @@ function settings(options: unknown): Settings {
 		log,
 		bundles,
 		composition,
-		instanceLookup = noInstances,
+		instanceLookup,
 		lifecycle,
 	} = inertRecord(
 		options,
@@ -655,7 +676,7 @@ function settings(options: unknown): Settings {
 		types.isProxy(clock) ||
 		!usableClock(clock) ||
 		(log !== undefined && (typeof log !== "function" || types.isProxy(log))) ||
-		!isPlainFunction(instanceLookup) ||
+		(instanceLookup !== undefined && !isPlainFunction(instanceLookup)) ||
 		(lifecycle !== undefined &&
 			(typeof lifecycle !== "object" || lifecycle === null || types.isProxy(lifecycle)))
 	)
@@ -671,7 +692,7 @@ function settings(options: unknown): Settings {
 		plugins,
 		bundles: bundles === undefined ? undefined : snapshotPins(bundles, plugins),
 		composition: captured,
-		instanceLookup: instanceLookup as InstanceLookup,
+		instanceLookup: instanceLookup as Settings["instanceLookup"],
 		lifecycle: lifecycle as Settings["lifecycle"],
 	};
 }
@@ -1071,9 +1092,15 @@ function session(
 			} catch {
 				return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
 			}
-			const pending = opening.catch(() => {
-				throw new HubSessionError("PLUGINS_UNAVAILABLE");
-			});
+			const pending = opening.then(
+				(registry) => {
+					owner.registry = registry;
+					return registry;
+				},
+				() => {
+					throw new HubSessionError("PLUGINS_UNAVAILABLE");
+				},
+			);
 			owner.pluginsPromise = pending;
 			void pending.catch(() => {
 				if (owner.pluginsPromise === pending) owner.pluginsPromise = undefined;
@@ -1180,7 +1207,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		devices: DeviceRegistry | undefined,
 		extensions: ExtensionHost | undefined,
 		composed: ComposedModule | undefined,
-		admission: DataFolder | undefined;
+		admission: DataFolder | undefined,
+		opened: HubSession | undefined;
 	try {
 		// Authenticate the offered native key before admission creates any filesystem state.
 		const checkedKey = deriveKey.call(masterKey, "db");
@@ -1260,17 +1288,22 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 				pins,
 				masterKey,
 				clock,
-				lookup: config.instanceLookup,
+				lookup:
+					config.instanceLookup ??
+					createInstanceLookup(composition.credentialKinds, () => lookupSource(opened)),
 			});
 		}
 		assertFolder(admission, folder, folderStat);
-		return session(
+		opened = session(
 			config,
 			admission,
 			folderStat,
 			{ store, audit, identity, pins, devices, identityProvider, extensions },
 			composed,
 		);
+		// The module's lookup can't wait for the plugins, so they start to open now.
+		if (composed && !config.instanceLookup) opened.plugins().catch(() => {});
+		return opened;
 	} catch (error) {
 		stop({ extensions, devices, pins, identity });
 		if (composed) await composed.close();

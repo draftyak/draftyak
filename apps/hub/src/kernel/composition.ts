@@ -58,6 +58,11 @@ export interface HubCompositionContext {
 	readonly egressPolicy: EgressPolicy;
 	/** Accepts the module's credential kinds beside the built-in ones. */
 	readonly vault: CredentialVault;
+	/**
+	 * Finds the owner's instances that take a credential of the module's own kinds, in any state. It
+	 * throws while the module composes, until the plugins are open, in a store callback and once the
+	 * hub closes. Only a callback before a removal tells the module that an instance goes.
+	 */
 	readonly lookup: InstanceLookup;
 	readonly adminOps: AdminOpRegistry;
 	readonly lifecycle: InstanceLifecycleRegistrar<Ulid>;
