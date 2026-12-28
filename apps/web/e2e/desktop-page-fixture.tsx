@@ -15,6 +15,7 @@ import {
 	status,
 } from "../test/desktop/desktop-fixtures.ts";
 import { fakeShell, shellState } from "../test/desktop/shell-fixture.ts";
+import { send, page as sendsPage } from "../test/desktop-scheduling/sends-fixture.ts";
 import "../src/desktop/page.css";
 
 export interface ScriptedDesktop {
@@ -51,6 +52,8 @@ const answers: Partial<Record<DesktopOperation, unknown>> = {
 	pageAudit: auditPage([auditEvent(9)]),
 	getOwnerSettings: settings,
 	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
+	getSchedulingNotice: { acknowledgedAt: 1 },
+	pageScheduledSends: sendsPage([send(1, { notBefore: Date.parse("2036-01-07T15:00:00Z") })]),
 };
 const shell = fakeShell(shellState(window.firstStateForTest));
 const { refuse, selectMode } = shell;

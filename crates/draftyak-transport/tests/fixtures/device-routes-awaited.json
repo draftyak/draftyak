@@ -1,45 +1,6 @@
 [
 	{
 		"contract": "product-api",
-		"id": "acknowledgeSchedulingNotice",
-		"method": "PUT",
-		"path": "/api/v1/scheduling/notice",
-		"capability": "admin",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [],
-		"requestBytes": 0,
-		"responseBytes": 4096,
-		"item": null,
-		"targets": [
-			"/api/v1/scheduling/notice"
-		]
-	},
-	{
-		"contract": "product-api",
-		"id": "cancelOutboxItem",
-		"method": "POST",
-		"path": "/api/v1/scheduling/outbox/{outboxId}/cancel",
-		"capability": "draft",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [
-			{
-				"name": "outboxId",
-				"in": "path",
-				"required": true,
-				"form": "id"
-			}
-		],
-		"requestBytes": 0,
-		"responseBytes": 4096,
-		"item": "/outboxId",
-		"targets": [
-			"/api/v1/scheduling/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH/cancel"
-		]
-	},
-	{
-		"contract": "product-api",
 		"id": "discardDraft",
 		"method": "POST",
 		"path": "/api/v1/drafts/{draftId}/discard",
@@ -109,22 +70,6 @@
 	},
 	{
 		"contract": "product-api",
-		"id": "getSchedulingNotice",
-		"method": "GET",
-		"path": "/api/v1/scheduling/notice",
-		"capability": "read",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [],
-		"requestBytes": 0,
-		"responseBytes": 4096,
-		"item": null,
-		"targets": [
-			"/api/v1/scheduling/notice"
-		]
-	},
-	{
-		"contract": "product-api",
 		"id": "listConversationDrafts",
 		"method": "GET",
 		"path": "/api/v1/drafts",
@@ -160,54 +105,6 @@
 		"item": null,
 		"targets": [
 			"/api/v1/plugins"
-		]
-	},
-	{
-		"contract": "product-api",
-		"id": "pageAudit",
-		"method": "GET",
-		"path": "/api/v1/audit",
-		"capability": "admin",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [
-			{
-				"name": "beforeId",
-				"in": "query",
-				"required": false,
-				"form": "id"
-			}
-		],
-		"requestBytes": 0,
-		"responseBytes": 262144,
-		"item": null,
-		"targets": [
-			"/api/v1/audit",
-			"/api/v1/audit?beforeId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-		]
-	},
-	{
-		"contract": "product-api",
-		"id": "pageDevices",
-		"method": "GET",
-		"path": "/api/v1/devices",
-		"capability": "admin",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [
-			{
-				"name": "afterId",
-				"in": "query",
-				"required": false,
-				"form": "id"
-			}
-		],
-		"requestBytes": 0,
-		"responseBytes": 65536,
-		"item": null,
-		"targets": [
-			"/api/v1/devices",
-			"/api/v1/devices?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
 		]
 	},
 	{
@@ -268,30 +165,6 @@
 		"targets": [
 			"/api/v1/outbox?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH",
 			"/api/v1/outbox?accountId=01JAZ3W3B6Q8M2V0G5T9K4X7RH&before=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
-		]
-	},
-	{
-		"contract": "product-api",
-		"id": "pageScheduledSends",
-		"method": "GET",
-		"path": "/api/v1/scheduling/outbox",
-		"capability": "read",
-		"confirmation": "confirmed",
-		"state": "served",
-		"parameters": [
-			{
-				"name": "afterId",
-				"in": "query",
-				"required": false,
-				"form": "id"
-			}
-		],
-		"requestBytes": 0,
-		"responseBytes": 262144,
-		"item": null,
-		"targets": [
-			"/api/v1/scheduling/outbox",
-			"/api/v1/scheduling/outbox?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
 		]
 	},
 	{

@@ -135,6 +135,105 @@
 		"state": "served"
 	},
 	{
+		"contract": "device-api",
+		"id": "device-revocation",
+		"method": "POST",
+		"path": "/device/v1/devices/revoke",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "recovery-status",
+		"method": "GET",
+		"path": "/device/v1/recovery",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "recovery-cancel",
+		"method": "POST",
+		"path": "/device/v1/recovery/cancel",
+		"capability": "approve",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "listener-status",
+		"method": "GET",
+		"path": "/device/v1/listeners",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "listener-removal",
+		"method": "POST",
+		"path": "/device/v1/listeners/remove",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "backup-file",
+		"method": "GET",
+		"path": "/device/v1/operations/<id>/backup",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "backup-part",
+		"method": "POST",
+		"path": "/device/v1/backup/parts",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "operation-secret",
+		"method": "POST",
+		"path": "/device/v1/operations/<id>/secret",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "export-status",
+		"method": "GET",
+		"path": "/device/v1/operations/<id>/export",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "export-part",
+		"method": "POST",
+		"path": "/device/v1/export/parts",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "export-cancel",
+		"method": "POST",
+		"path": "/device/v1/export/cancel",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
 		"contract": "hub-runtime",
 		"id": "scheduling",
 		"method": "GET",
@@ -227,6 +326,54 @@
 		"item": null,
 		"targets": [
 			"/api/v1/settings"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageDevices",
+		"method": "GET",
+		"path": "/api/v1/devices",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "afterId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 65536,
+		"item": null,
+		"targets": [
+			"/api/v1/devices",
+			"/api/v1/devices?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "pageAudit",
+		"method": "GET",
+		"path": "/api/v1/audit",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "beforeId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 262144,
+		"item": null,
+		"targets": [
+			"/api/v1/audit",
+			"/api/v1/audit?beforeId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
 		]
 	},
 	{
@@ -366,7 +513,14 @@
 		"path": "/api/v1/scheduling/notice",
 		"capability": "read",
 		"confirmation": "confirmed",
-		"state": "reserved"
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/notice"
+		]
 	},
 	{
 		"contract": "product-api",
@@ -375,7 +529,14 @@
 		"path": "/api/v1/scheduling/notice",
 		"capability": "admin",
 		"confirmation": "confirmed",
-		"state": "reserved"
+		"state": "served",
+		"parameters": [],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/notice"
+		]
 	},
 	{
 		"contract": "product-api",
@@ -384,7 +545,22 @@
 		"path": "/api/v1/scheduling/outbox",
 		"capability": "read",
 		"confirmation": "confirmed",
-		"state": "reserved"
+		"state": "served",
+		"parameters": [
+			{
+				"name": "afterId",
+				"in": "query",
+				"required": false,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 262144,
+		"item": null,
+		"targets": [
+			"/api/v1/scheduling/outbox",
+			"/api/v1/scheduling/outbox?afterId=01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+		]
 	},
 	{
 		"contract": "product-api",
@@ -392,6 +568,92 @@
 		"method": "POST",
 		"path": "/api/v1/scheduling/outbox/{outboxId}/cancel",
 		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "served",
+		"parameters": [
+			{
+				"name": "outboxId",
+				"in": "path",
+				"required": true,
+				"form": "id"
+			}
+		],
+		"requestBytes": 0,
+		"responseBytes": 4096,
+		"item": "/outboxId",
+		"targets": [
+			"/api/v1/scheduling/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH/cancel"
+		]
+	},
+	{
+		"contract": "product-api",
+		"id": "listConversationDrafts",
+		"method": "GET",
+		"path": "/api/v1/drafts",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "getCurrentDraft",
+		"method": "GET",
+		"path": "/api/v1/drafts/{draftId}",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "pageDraftRevisions",
+		"method": "GET",
+		"path": "/api/v1/drafts/{draftId}/revisions",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "saveDraftRevision",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/revisions",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "startReplyDraft",
+		"method": "POST",
+		"path": "/api/v1/messages/{messageId}/drafts",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "discardDraft",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/discard",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "pageOutboxItems",
+		"method": "GET",
+		"path": "/api/v1/outbox",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
+		"id": "getOutboxItem",
+		"method": "GET",
+		"path": "/api/v1/outbox/{outboxId}",
+		"capability": "read",
 		"confirmation": "confirmed",
 		"state": "reserved"
 	}
