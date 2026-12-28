@@ -231,9 +231,31 @@ async fn a_missing_browser_is_said_and_the_address_stays_to_be_copied() {
 }
 
 #[tokio::test]
+async fn an_address_too_long_for_the_system_can_only_be_copied() {
+    let desktop = Desktop::answering([Err(OpenError::TooLong)]);
+    let asking = desktop.ask(link(LINK));
+    let mut panel = desktop.panel().await;
+    assert!(matches!(panel.press(press("open")).await, Next::Again));
+    let form = form(&panel);
+    assert!(form["problem"].as_str().unwrap().contains("too long"));
+    let advice = form["blocks"][1]["text"].as_str().unwrap();
+    assert!(advice.contains("copy the full address"));
+    assert_eq!(form["blocks"][2]["facts"][0]["value"], json!([LINK]));
+    assert_eq!(
+        form["buttons"],
+        json!([{ "action": "cancel", "label": "Close", "style": "plain", "enabled": true }])
+    );
+    assert!(panel.refresh().is_none() && !asking.is_finished());
+    assert!(matches!(panel.press(press("cancel")).await, Next::Close));
+    let code = Outcome::Unavailable("EXTERNAL_ADDRESS_TOO_LONG");
+    assert_eq!(answer(asking).await, code);
+}
+
+#[tokio::test]
 async fn giving_up_after_a_failure_tells_the_caller_why() {
     for (failure, code) in [
         (OpenError::NoBrowser, "EXTERNAL_BROWSER_MISSING"),
+        (OpenError::TooLong, "EXTERNAL_ADDRESS_TOO_LONG"),
         (OpenError::Failed, "EXTERNAL_OPEN_FAILED"),
     ] {
         for close in [false, true] {

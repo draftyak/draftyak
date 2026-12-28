@@ -16,16 +16,23 @@ pub enum OpenError {
     NoBrowser,
     /// The user called it off in a window of the system.
     Cancelled,
+    /// The system might pass on only a part of it.
+    TooLong,
     Failed,
 }
 
-const MAX_ADDRESS: usize = 4_096;
+/// Windows can cut an address of more than about 2,080 characters without a word, and the browser
+/// then opens another page than the one that was asked for.
+const MAX_ADDRESS: usize = if cfg!(windows) { 2_048 } else { 8_192 };
 
 /// Hands `address` to a call of the system, never to a program's argument list, and waits for the
 /// answer. On Linux that can take two minutes, so this isn't for the thread that draws the windows.
 pub fn open(address: &str) -> Result<(), OpenError> {
     if !is_plain(address) {
         return Err(OpenError::Failed);
+    }
+    if address.len() > MAX_ADDRESS {
+        return Err(OpenError::TooLong);
     }
     os::open(address)
 }
@@ -37,7 +44,6 @@ fn is_plain(address: &str) -> bool {
         .iter()
         .find_map(|scheme| address.strip_prefix(scheme));
     rest.is_some_and(|rest| !rest.is_empty())
-        && address.len() <= MAX_ADDRESS
         && address
             .bytes()
             .all(|byte| byte.is_ascii_graphic() && !br#""<>\^`{|}"#.contains(&byte))
@@ -77,10 +83,16 @@ mod tests {
             r"https://a.example\b",
             "https://a.example/`b`",
             "https://\u{430}.example/",
-            &format!("https://a.example/{}", "a".repeat(MAX_ADDRESS)),
         ] {
             assert!(!is_plain(address), "{address:?}");
             assert_eq!(open(address), Err(OpenError::Failed));
         }
+    }
+
+    #[test]
+    fn an_address_that_the_system_might_cut_never_reaches_it() {
+        let start = "https://a.example/";
+        let long = start.to_owned() + &"a".repeat(MAX_ADDRESS + 1 - start.len());
+        assert_eq!(open(&long), Err(OpenError::TooLong));
     }
 }

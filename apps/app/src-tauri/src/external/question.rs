@@ -7,7 +7,7 @@ use std::sync::{
 
 use tokio::sync::oneshot;
 
-use super::{Destination, host::Warning};
+use super::{AddressError, Destination, host::Warning};
 use crate::approval::{
     panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
     render::text::Text,
@@ -37,6 +37,8 @@ pub enum OpenError {
     NoBrowser,
     /// The owner called it off in a window of the system.
     Cancelled,
+    /// This system takes no address of that length.
+    TooLong,
     Failed,
 }
 
@@ -45,6 +47,7 @@ impl OpenError {
         match self {
             Self::NoBrowser => Outcome::Unavailable("EXTERNAL_BROWSER_MISSING"),
             Self::Cancelled => Outcome::Declined,
+            Self::TooLong => Outcome::Unavailable(AddressError::TooLong.code()),
             Self::Failed => Outcome::Unavailable("EXTERNAL_OPEN_FAILED"),
         }
     }
@@ -54,6 +57,9 @@ impl OpenError {
             Self::NoBrowser => {
                 "This computer names no program for web pages. Install a browser or choose one in \
                  the system's settings, then try again."
+            }
+            Self::TooLong => {
+                "This address is too long for DraftYak to hand it to a browser on this computer."
             }
             Self::Cancelled | Self::Failed => "The system didn't open this address.",
         }
@@ -211,6 +217,26 @@ impl Panel for Question {
         blocks.push(Block::Facts {
             facts: vec![line("Full address", self.destination.address())],
         });
+        // Another try would end the same way.
+        let too_long = self.failure == Some(OpenError::TooLong);
+        let mut buttons = vec![Button {
+            action: CANCEL,
+            label: if too_long { "Close" } else { "Cancel" },
+            style: Style::Plain,
+            enabled: true,
+        }];
+        if !too_long {
+            buttons.push(Button {
+                action: OPEN,
+                label: if self.failure.is_some() {
+                    "Try again"
+                } else {
+                    "Open in browser"
+                },
+                style: Style::Main,
+                enabled: true,
+            });
+        }
         Form {
             title: if self.destination.purpose().is_some() {
                 "Continue in your browser?"
@@ -219,24 +245,7 @@ impl Panel for Question {
             },
             blocks,
             problem: self.failure.map(|failure| failure.text().into()),
-            buttons: vec![
-                Button {
-                    action: CANCEL,
-                    label: "Cancel",
-                    style: Style::Plain,
-                    enabled: true,
-                },
-                Button {
-                    action: OPEN,
-                    label: if self.failure.is_some() {
-                        "Try again"
-                    } else {
-                        "Open in browser"
-                    },
-                    style: Style::Main,
-                    enabled: true,
-                },
-            ],
+            buttons,
             // So that the question goes away with its caller.
             waiting: true,
         }
