@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -448,6 +448,21 @@ describe("rust step", () => {
 		expect(await outcome(gated, folder)).toEqual(left("tests/found.rs"));
 		const elsewhere = target("checks/other.rs", { test: false });
 		expect(await outcome(found, folder, elsewhere)).toEqual(left("checks/other.rs"));
+	});
+
+	it("names a test file that isn't on disk from the checkout's real folder, so a link above it is fine", async () => {
+		const root = path.join(tmp, "linked");
+		symlinkSync(fakeRoot(workspace), root, "junction");
+		const crate = "crates/draftyak-protocol";
+		const targets = { [crate]: [target("checks/gone.rs", { test: false })] };
+		const env = { PATH: fakeBin("bin-linked", ["cargo"]) };
+		const { ctx } = context(root, env, answers(root, [crate], targets));
+		expect((await quietly(() => rust.run(ctx))).result).toEqual({
+			status: "failed",
+			reason: expect.stringMatching(
+				/^no check runs these test files: crates\/draftyak-protocol\/checks\/gone\.rs; /,
+			),
+		});
 	});
 
 	it("fails on a Cargo.toml under crates/ that isn't a member, or a root above crates/", async () => {
