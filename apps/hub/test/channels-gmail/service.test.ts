@@ -142,7 +142,7 @@ async function harness() {
 			channels: {
 				email: (given) => {
 					parts = given;
-					service = gmailChannelService(gmail)({ ...given, syncMail });
+					service = gmailChannelService({ ...given, plugins: gmail, syncMail });
 					return service;
 				},
 			},
@@ -548,7 +548,9 @@ describe("the mailboxes of a hub", () => {
 		cleanups.push(() => lifecycle.stop("shutdown"));
 		await lifecycle.unlock(() => Promise.resolve(session));
 		const gmail = new StandInGmail();
-		const create = vi.fn(gmailChannelService(gmail));
+		const create = vi.fn((parts: ChannelServiceParts) =>
+			gmailChannelService({ ...parts, plugins: gmail }),
+		);
 		const channels = { email: create };
 		expect(() => createChannelServices({ session, masterKey, lifecycle, clock, channels })).toThrow(
 			expect.objectContaining({ code: "CHANNEL_SERVICES_NO_OWNER" }),

@@ -8,6 +8,7 @@ import {
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
 import { openGmailSendChannel } from "../channels/gmail/send-runtime.ts";
+import { gmailChannelService } from "../channels/gmail/service.ts";
 import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import {
@@ -252,7 +253,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 				return terminal.then(() => path.drain());
 			})
 			.catch(ignore);
-		void started(() => context.startServices(shared))
+		void started(() =>
+			context.startServices({ ...shared, channels: { email: gmailChannelService } }),
+		)
 			.then((channels) => {
 				services = channels;
 				return terminal.then(() => channels.close());

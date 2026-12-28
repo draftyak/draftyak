@@ -2,8 +2,9 @@ import type { SyncPage } from "@draftyak/protocol/channel-v1";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
 import type { HostFetchParams } from "@draftyak/protocol/host-channel";
 import type { EmailMessageChange } from "@draftyak/protocol/normalized-change";
-import type { GmailPluginEntry } from "../../src/channels/gmail/plugin-channel.ts";
-import type { GmailPlugins } from "../../src/channels/gmail/service.ts";
+import { expect } from "vitest";
+import type { ChannelPlugins } from "../../src/lifecycle/channel-services.ts";
+import type { ChannelProcess } from "../../src/plugins/activation/channel-processes.ts";
 import {
 	type CallToolOptions,
 	type InstanceOptions,
@@ -21,7 +22,7 @@ export interface StandInCall {
 	readonly mode: AccountMode | undefined;
 	readonly tool: string;
 	readonly args: { readonly mode?: string; readonly cursor?: string };
-	readonly entry: GmailPluginEntry;
+	readonly entry: ChannelProcess;
 	/** Aborted with the call, and with the process. */
 	readonly signal: AbortSignal;
 	/** Asks Gmail for the mailbox's profile, as far as the broker lets a request through. */
@@ -96,14 +97,14 @@ class StandInProcess {
 			signal,
 			ask() {
 				const params = { method: "GET", url: `${USER}/profile`, headers: [] };
-				entry.admit(params as HostFetchParams, context);
+				entry.admit?.(params as HostFetchParams, context);
 			},
 			async save(raw, rest) {
 				const { message } = args as { message: { providerId: string } };
 				const url = `${USER}/messages/${encodeURIComponent(message.providerId)}?format=raw`;
 				const saveAs = { kind: "base64url-json-member", member: "raw" };
-				entry.admit({ method: "GET", url, headers: [], saveAs } as HostFetchParams, context);
-				const writer = entry.openRaw();
+				entry.admit?.({ method: "GET", url, headers: [], saveAs } as HostFetchParams, context);
+				const writer = entry.openRaw?.(context) ?? expect.unreachable();
 				try {
 					const half = Math.ceil(raw.length / 2);
 					await writer.write(raw.subarray(0, half), signal);
@@ -134,7 +135,7 @@ class StandInProcess {
  * Stands in for the approved Gmail plugin and for the hub's side of its processes. After the answers
  * that a test lines up, no page brings anything new and every listed message has a short text.
  */
-export class StandInGmail implements GmailPlugins {
+export class StandInGmail implements ChannelPlugins {
 	generation = "1";
 	/** Why the plugin doesn't start, while it is off. */
 	refusal: Error | undefined;
@@ -142,10 +143,10 @@ export class StandInGmail implements GmailPlugins {
 	readonly texts: StandInAnswer[] = [];
 	readonly calls: StandInCall[] = [];
 	readonly live: Set<StandInProcess> = new Set();
-	readonly attached: Set<GmailPluginEntry> = new Set();
+	readonly attached: Set<ChannelProcess> = new Set();
 	readonly #listed = new Map<string, EmailMessageChange>();
 
-	readonly start: GmailPlugins["start"] = async () => {
+	readonly start: ChannelPlugins["start"] = async () => {
 		if (this.refusal) throw this.refusal;
 		const instance = (id: string, options: InstanceOptions = {}) => {
 			for (const process of this.live)
@@ -156,7 +157,7 @@ export class StandInGmail implements GmailPlugins {
 		};
 		return { generation: this.generation, instance } as PluginActivation;
 	};
-	readonly attach: GmailPlugins["attach"] = (entry) => {
+	readonly attach: ChannelPlugins["attach"] = (entry) => {
 		this.attached.add(entry);
 		return () => void this.attached.delete(entry);
 	};

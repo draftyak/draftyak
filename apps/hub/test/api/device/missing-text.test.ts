@@ -124,7 +124,7 @@ describe("a device that opens a message", () => {
 			channels: {
 				email(parts) {
 					opened.resolve(parts.store);
-					return gmailChannelService(gmail)(parts);
+					return gmailChannelService({ ...parts, plugins: gmail });
 				},
 			},
 		});
