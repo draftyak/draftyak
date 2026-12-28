@@ -382,6 +382,9 @@ The hub then creates nothing and answers `STALE`.
   ([Pairing v1](pairing-v1.md) section 3). `epoch` is the hub's current one, which
   the change keeps. `devices`, at least 1, counts the confirmed devices that will
   have to follow ([Hub key changes](#device-operations)), the signing one included.
+  Before the PIN the window also says that every message waiting for its approval,
+  its time or a retry will need a new approval. The record has no number for them,
+  because more can come in until the operation is accepted.
   The request names no key: the hub makes it before the review, so the digest binds
   exactly the key that the owner sees, and drops it if the operation ends without
   being accepted. Only a confirmed device can ask for this operation and sign it,
@@ -631,6 +634,20 @@ a certificate with the new key, closes every connection and ends every pairing
 window, whose code names the old ID. A device that has pinned the old ID can't
 connect any more. It follows by itself, once it has proof that the key it pinned
 chose the new one.
+
+Every snapshot and every approval names the hub's ID, so a message proposed before
+the change can't be sent after it. The write that accepts the operation therefore
+ends every message that waits for its approval, its time or a retry. The message
+becomes `NEEDS_REAPPROVAL` with the reason `policy`, since no reason is about the
+hub's key, and its unused approvals end with it. Its draft can be changed and sent
+for approval again, under the new ID. A message whose account can't send any more
+may end for that reason instead. A message that is being sent, or whose outcome
+isn't known, isn't touched, but it is never tried again on its old approval.
+
+If ending one of these messages fails, the hub accepts nothing and keeps its key.
+Only a message whose own stored data is damaged doesn't hold the change up: it
+stays as it is, since it can be neither approved nor claimed, before the change or
+after it.
 
 HubKeyRotationsRequest is `{hub}`: the ID the device has pinned, or the one that
 the records it already has lead to. HubKeyRotations is `{rotations,more}`: the

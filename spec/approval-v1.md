@@ -113,7 +113,7 @@ signed by the key it replaces and the hub's clock may be set back. The consuming
 rotation flow checks the current pin, identity, epoch and permitted succession;
 parsing or signature verification alone never replaces a pin.
 [Device API v1](device-api-v1.md#device-operations) says how a paired device gets
-these statements and what it checks.
+these statements, what it checks and what the change does to waiting messages.
 
 The PIN travels beside a device statement in its protected transport, never in the
 signed body, a log or stored statement. Unregistered statement types have no generic
@@ -215,8 +215,9 @@ The consuming verifier must perform these steps:
    approval without consuming it. N-of-M waits for every required approval, all
    arriving before `notBefore` minus the undo window. A late scheduled approval is
    refused and never converted to an immediate send.
-5. Only the executor's guarded claim consumes approvals. It re-checks the epoch
-   and that each counted approver remains confirmed, authorized and not revoked.
+5. Only the executor's guarded claim consumes approvals. It re-checks the snapshot's
+   hub and epoch, and that each counted approver remains confirmed, authorized and
+   not revoked.
 
 ## Ticket minting
 
