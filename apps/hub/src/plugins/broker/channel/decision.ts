@@ -27,6 +27,8 @@ const DENIAL_CODES = [
 	"headers_invalid",
 	"method_override",
 	"account_read_only",
+	// Recorded by the transport for the body of an organize request, never by this policy.
+	"label_change",
 	"ticket_missing",
 	"ticket_off_profile",
 	"ticket_unknown",

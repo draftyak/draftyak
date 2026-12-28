@@ -1,5 +1,7 @@
+import { planGmailMutation } from "@draftyak/gmail-mutations";
 import { createMockHub } from "@draftyak/plugin-testkit";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
+import { parseStrict } from "@draftyak/protocol/jcs";
 import type { ChannelProfile } from "@draftyak/protocol/manifest";
 import { SEND_TICKET_META } from "@draftyak/protocol/send-ticket";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -7,6 +9,7 @@ import {
 	type ChannelRequest,
 	decideChannelRequest,
 } from "../../../apps/hub/src/plugins/broker/channel/decision.ts";
+import { isGmailLabelChange } from "../../../apps/hub/src/plugins/broker/channel/label-change.ts";
 import { GMAIL_PLUGIN_MANIFEST } from "../src/manifest.ts";
 import {
 	ACCOUNT,
@@ -19,8 +22,14 @@ import {
 	THREAD,
 } from "./fixtures.ts";
 
+const message = { kind: "email", providerId: "question" };
+const changes = (labelIds: readonly string[]) => [
+	...["archive", "unarchive", "read", "unread"].map((op) => ({ op, messages: [message] })),
+	...["label", "unlabel"].map((op) => ({ op, messages: [message], labelIds })),
+];
+
 /** Every kind of request the plugin makes for a full account, as it reached the provider. */
-async function requests(): Promise<ChannelRequest[]> {
+async function requests(): Promise<(ChannelRequest & { readonly body: Uint8Array })[]> {
 	const { backend, upstream } = gmailMailbox("full");
 	const hub = createMockHub({
 		mode: "in-memory",
@@ -29,7 +38,6 @@ async function requests(): Promise<ChannelRequest[]> {
 		account: { id: ACCOUNT, mode: "full" },
 	});
 	try {
-		const message = { kind: "email", providerId: "question" };
 		const call = async (name: string, args: Record<string, unknown>, meta = {}) => {
 			const result = await hub.call(name, args, meta);
 			if (result.isError) throw new Error(`${name} failed`);
@@ -40,7 +48,7 @@ async function requests(): Promise<ChannelRequest[]> {
 		backend.setLabels("question", ["INBOX"]);
 		await call("channel_sync", { mode: "delta", cursor });
 		await call("channel_body_fetch", { message });
-		await call("channel_mutate", { op: "archive", messages: [message] });
+		for (const change of changes(["Label_1", "Label_2"])) await call("channel_mutate", change);
 		const mintedAt = Date.now();
 		const ticket = hub.host.mintTicket({ ...rendered, mintedAt, deliverBy: mintedAt + 120_000 });
 		await call(
@@ -63,10 +71,11 @@ async function requests(): Promise<ChannelRequest[]> {
 				attemptAt: NOW,
 				target: { kind: "email", ...target },
 			});
-		return upstream.recorder.takeRequests().map(({ method, host, target, headers }) => ({
+		return upstream.recorder.takeRequests().map(({ method, host, target, headers, body }) => ({
 			method,
 			url: `https://${host}${target}`,
 			headers: Object.entries(headers),
+			body,
 		}));
 	} finally {
 		await hub.close();
@@ -78,7 +87,7 @@ it("declares the same Gmail profile for full and read-only accounts", () => {
 });
 
 describe("the hub's broker rules for Gmail", () => {
-	let made: ChannelRequest[];
+	let made: Awaited<ReturnType<typeof requests>>;
 	beforeAll(async () => {
 		made = await requests();
 	});
@@ -90,15 +99,43 @@ describe("the hub's broker rules for Gmail", () => {
 
 	it("let through everything the plugin requests for a full account, unchanged", () => {
 		const others: string[] = [];
-		for (const { method, url, headers } of made) {
+		for (const { method, url, headers, body } of made) {
 			const decision = decide("gmail-v1", "full", { method, url, headers });
 			if (!decision.allowed) throw new Error(`${decision.code}: ${method} ${url}`);
 			if (decision.class !== "read") others.push(decision.class);
+			if (decision.class === "organize")
+				expect(isGmailLabelChange(decision.url, parseStrict(body))).toBe(true);
 			// A ticketed send carries the rendered headers instead of the plugin's.
 			expect(decision).toMatchObject({ method, url, headers: decision.ticketed ? [] : headers });
 		}
-		expect(others).toEqual(["organize", "send"]);
+		expect(others).toEqual([...changes([]).map(() => "organize"), "send"]);
 		expect(made.map(path)).toContain(`/gmail/v1/users/me/threads/${THREAD}`);
+	});
+
+	it("let through exactly the label changes that the plugin plans", () => {
+		const own = Array.from({ length: 21 }, (_, index) => `Label_${index}`);
+		const lists = [
+			...[[], ["INBOX"], ["UNREAD"], ["TRASH"], ["SPAM"], ["STARRED"], ["INBOX", "UNREAD"]],
+			...[["Label_1"], ["Label_1", "Label_1"], ["Label_1", "INBOX"], ["Label_"], ["Label_a.b"]],
+			...[122, 123].map((length) => [`Label_${"a".repeat(length)}`]),
+			...[own.slice(1), own],
+		];
+		const plans = (labelIds: string[]) =>
+			changes(labelIds).flatMap((change) => {
+				try {
+					return planGmailMutation(change).requests.map(({ body }) => body);
+				} catch {
+					return [];
+				}
+			});
+		const planned = new Set(lists.flatMap(plans));
+		expect(planned.size).toBe(10);
+		const { url } = planGmailMutation({ op: "archive", messages: [message] }).requests[0] ?? {};
+		for (const addLabelIds of lists)
+			for (const removeLabelIds of lists) {
+				const body = JSON.stringify({ addLabelIds, removeLabelIds });
+				expect(isGmailLabelChange(url ?? "", parseStrict(body)), body).toBe(planned.has(body));
+			}
 	});
 
 	it.each([
@@ -111,8 +148,9 @@ describe("the hub's broker rules for Gmail", () => {
 				const decision = decide(profile, "read_only", request);
 				return decision.allowed ? [] : [[request.method, path(request), decision.code]];
 			});
+			const modify = ["POST", "/gmail/v1/users/me/messages/question/modify", organize];
 			expect(refused).toEqual([
-				["POST", "/gmail/v1/users/me/messages/question/modify", organize],
+				...changes([]).map(() => modify),
 				["POST", "/upload/gmail/v1/users/me/messages/send", send],
 			]);
 		},

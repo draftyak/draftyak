@@ -46,6 +46,11 @@ const titlesIn =
 	(...titles: readonly string[]): Proof[] =>
 		titles.map((title) => ({ file, title }));
 
+const broker = titlesIn("apps/hub/test/plugins/broker/host-fetch.test.ts");
+const brokerPaths = titlesIn("apps/hub/test/plugins/broker/channel/profiles.test.ts");
+const brokerRules = titlesIn("apps/hub/test/plugins/broker/channel/decision.test.ts");
+const labelChange = titlesIn("apps/hub/test/plugins/broker/channel/label-change.test.ts");
+const pluginRequests = titlesIn("plugins/channel-gmail/test/broker-profile.test.ts");
 const renderer = titlesIn("apps/hub/test/outbox/renderers/gmail-rfc5322.test.ts");
 const scheduler = titlesIn("apps/hub/test/outbox/scheduler.test.ts");
 const schedulerHeavy = titlesIn("apps/hub/test/outbox/scheduler.heavy.test.ts");
@@ -67,10 +72,34 @@ export const clauses: readonly Clause[] = Object.freeze([
 		"M5.1, M5.20",
 		"the broker's read-only rules are tested; the API, the app and scheduling are not",
 	),
-	missing(
+	proven(
 		"D04",
-		"M5.1",
-		"the host, path, method and header rules are tested; the body of a label change has no rule",
+		brokerPaths(
+			"classifies exact Gmail me profile GETs as read on both approved hosts",
+			"keeps profile reads within the literal user path and existing hosts",
+			"does not classify profile requests under other methods as reads",
+		),
+		brokerRules(
+			"allows a read with only the allowlisted plugin headers",
+			"allows organize only on a full-mode gmail-v1 account",
+			"passes classification denials through without disabling the plugin",
+			"denies invalid methods and non-canonical URLs",
+			"refuses method override headers and invalid header lists",
+		),
+		labelChange(
+			"passes for the inbox, for unread and for the owner's own labels, one way at a time",
+			"fails without a change, and for a change both ways at once",
+			"needs a batch to name up to a thousand different messages",
+			"fails with a query and for anything but an object",
+		),
+		broker(
+			"passes the label changes of the Gmail plugin on as they are",
+			"denies any other label change before it looks Gmail up, and records only who asked",
+		),
+		pluginRequests(
+			"let through everything the plugin requests for a full account, unchanged",
+			"let through exactly the label changes that the plugin plans",
+		),
 	),
 	proven(
 		"D05",

@@ -46,6 +46,7 @@ import {
 	type ChannelDenialCode,
 	type ChannelTicket,
 	decideChannelRequest,
+	isGmailLabelChange,
 	refusedChannelTicket,
 } from "./channel/index.ts";
 import {
@@ -159,18 +160,23 @@ function inlineBody({ body }: HostFetchParams): Uint8Array {
 	return bytes;
 }
 
-/** The provider also reads arguments and credentials from a body, so the query rule holds there. */
+/**
+ * The provider also reads arguments and credentials from a body, so the query rule holds there. A
+ * label change is held to its own rule too, and one that can't even be read is denied like the rest.
+ */
 function bodyDenial(
 	profile: ChannelProfile,
-	{ method, headers }: AllowedRequest,
+	{ class: found, method, url, headers }: AllowedRequest,
 	body: Uint8Array,
 ): ChannelDenialCode | undefined {
-	if (body.length === 0) return undefined;
+	const organizes = found === "organize";
+	if (body.length === 0) return organizes ? "label_change" : undefined;
 	const type = contentType(headers);
+	let fields: unknown;
 	let names: string[];
 	try {
 		if (method === "POST" && JSON_TYPE.test(type)) {
-			const fields = parseStrict(body);
+			fields = parseStrict(body);
 			if (fields === null || typeof fields !== "object" || Array.isArray(fields))
 				throw refusal("BAD_REQUEST");
 			names = Object.keys(fields);
@@ -179,12 +185,13 @@ function bodyDenial(
 			names = [...new URLSearchParams(text).keys()];
 		} else throw refusal("BAD_REQUEST");
 	} catch {
+		if (organizes) return "label_change";
 		throw refusal("BAD_REQUEST");
 	}
 	if (names.some((name) => name.startsWith("$"))) return "system_parameter";
 	if (names.some((name) => BODY_CREDENTIALS.includes(name.toLowerCase())))
 		return "query_credential";
-	return undefined;
+	return organizes && !isGmailLabelChange(url, fields) ? "label_change" : undefined;
 }
 
 function credentialFor(
@@ -359,6 +366,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		{ method, url: href, headers }: AllowedRequest,
 		body: Uint8Array,
 		own: HeldReply,
+		leaves: () => void,
 	): Promise<HostFetchResult> {
 		const url = new URL(href);
 		const { reference, owner } = credentialFor(binding, url);
@@ -454,6 +462,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				const response = await begin(opened, connection, signal, () => {
 					if (!isCurrent(context, binding)) throw fail("DENIED");
 					opened.setHeader("authorization", `Bearer ${token}`);
+					leaves();
 					opened.end(body);
 				});
 				return await receive(response, token, signal);
@@ -604,11 +613,15 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		}
 		const own = { instanceId, bytes: 0 };
 		held.add(own);
+		let left = false;
 		try {
-			return await ask(params, context, binding, decision, body, own);
+			return await ask(params, context, binding, decision, body, own, () => {
+				left = true;
+			});
 		} catch (error) {
 			held.delete(own);
-			throw error;
+			// Once it has left, a label change may have been made, so no failure calls it refused.
+			throw left && decision.class === "organize" ? refusal("TIMEOUT") : error;
 		}
 	}
 

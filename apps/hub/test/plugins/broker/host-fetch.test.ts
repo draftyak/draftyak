@@ -49,6 +49,7 @@ import { migrations, nativeBinding } from "../../store/helpers.ts";
 import { createTlsFixture } from "./tls-fixture.ts";
 
 const MESSAGES = "https://gmail.googleapis.com/gmail/v1/users/me/messages";
+const MODIFY_THREAD = "https://gmail.googleapis.com/gmail/v1/users/me/threads/t1/modify";
 const SLACK = "https://slack.com/api";
 const APPROVED = {
 	"gmail-v1": {
@@ -478,6 +479,81 @@ describe("host/fetch for channel plugins", () => {
 		f.dial = () => f.rebind({ accountMode: "read_only" });
 		expect(await f.run(organize)).toBe("DENIED");
 		expect(f.bytes).toBe(0);
+	});
+
+	it("passes the label changes of the Gmail plugin on as they are", async () => {
+		const f = await fixture();
+		const ids = Array.from({ length: 1_000 }, (_, index) => `18c2f0a1b2c3${4_096 + index}`);
+		const changes = [
+			[`${MESSAGES}/m1/modify`, '{"addLabelIds":[],"removeLabelIds":["INBOX"]}'],
+			[`${MESSAGES}/m1/modify`, '{ "addLabelIds": ["Label_1", "Label_2"] }'],
+			[MODIFY_THREAD, '{"removeLabelIds":["UNREAD"]}'],
+			[`${MESSAGES}/batchModify`, JSON.stringify({ ids, addLabelIds: ["UNREAD"] })],
+		] as const;
+		for (const [url, body] of changes) {
+			const change = { method: "POST", url, ...inline("application/json", body) } as const;
+			expect(await f.run(change)).toMatchObject({ status: 200 });
+		}
+		expect(f.bodies).toEqual(changes.map(([, body]) => body));
+		expect(f.denials()).toEqual([]);
+	});
+
+	it("denies any other label change before it looks Gmail up, and records only who asked", async () => {
+		const f = await fixture();
+		const { accountId: account, instanceId: instance } = f;
+		const url = `${MESSAGES}/m1/modify`;
+		const json = (body: string) => ({ url, ...inline("application/json", body) });
+		const archive = json('{"removeLabelIds":["INBOX"]}');
+		const asked = [
+			["label_change", json('{"addLabelIds":["TRASH"]}')],
+			["label_change", { ...json('{"addLabelIds":["SPAM"]}'), url: MODIFY_THREAD }],
+			["label_change", { ...archive, url: `${MESSAGES}/batchModify` }],
+			["label_change", { ...archive, url: `${url}?alt=json` }],
+			["label_change", json('{"removeLabelIds":["SPAM"],"removeLabelIds":["INBOX"]}')],
+			["label_change", json('{"removeLabelIds":["INBOX"]')],
+			["label_change", json('["INBOX"]')],
+			["label_change", { ...archive, ...inline("text/plain", '{"removeLabelIds":["INBOX"]}') }],
+			["label_change", { ...archive, headers: [] }],
+			["label_change", { url, headers: archive.headers }],
+			["system_parameter", json('{"$alt":"json","addLabelIds":["TRASH"]}')],
+			["query_credential", json('{"key":"DYTEST","removeLabelIds":["INBOX"]}')],
+		] as const;
+		for (const [, change] of asked)
+			expect(await f.run({ method: "POST", ...change })).toBe("DENIED");
+		expect(f.lookups).toBe(0);
+		expect(f.denials()).toEqual(
+			asked.map(([code]) => [`broker.denied.${code}`, instance, { account, instance }]),
+		);
+		expect(f.misuse).toEqual([]);
+	});
+
+	it("calls no label change refused once it has left, whatever happens to its answer", async () => {
+		const f = await fixture();
+		const change = inline("application/json", '{"removeLabelIds":["INBOX"]}');
+		const archive = { method: "POST", url: `${MESSAGES}/m1/modify`, ...change } as const;
+		const answers: ((response: ServerResponse) => unknown)[] = [
+			(response) => response.writeHead(302, { location: `${MESSAGES}/m1` }).end("{}"),
+			(response) => response.writeHead(200, { "content-encoding": "gzip" }).end("{}"),
+			(response) => response.setHeader("etag", `"${f.token}"`).end("{}"),
+			(response) => response.end(f.token),
+			(response) => response.end(randomBytes(MAX_INLINE_BYTES + 1)),
+			(response) => {
+				f.rebind({ accountMode: "read_only" });
+				response.end("{}");
+			},
+			(response) => {
+				f.revoke();
+				response.end("{}");
+			},
+		];
+		for (const answer of answers) {
+			f.rebind({});
+			f.reply = (_request, response) => answer(response);
+			expect(await f.run(archive)).toBe("TIMEOUT");
+		}
+		// Its credential is gone by now, so this one never leaves.
+		expect(await f.run(archive)).toBe("DENIED");
+		expect(f.bodies).toEqual(answers.map(() => '{"removeLabelIds":["INBOX"]}'));
 	});
 
 	it.each(["gmail-v1", "slack-v1"] as const)(
