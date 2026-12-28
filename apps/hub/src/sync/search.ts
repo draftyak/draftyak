@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import type { AccountMode } from "@draftyak/protocol/entities/common";
 import { OUTSIDE_TRASH_AND_SPAM } from "./listing.ts";
 
 export const MAX_SEARCH_QUERY_BYTES = 1024;
@@ -49,6 +50,25 @@ export function searchWords(query: unknown): readonly string[] | undefined {
 	return words.length > 0 && count <= MAX_SEARCH_WORDS ? words : undefined;
 }
 
+export interface SearchScope {
+	readonly userId: string;
+	readonly accountId: string;
+	readonly generation: number;
+	readonly pluginInstanceId: string;
+	readonly mode: AccountMode;
+}
+/** The scope tokens of an account's parsed rows begin with this. A digest of its record follows. */
+export function scopeStart(scope: SearchScope): string {
+	const hex = (value: string): string => Buffer.from(value, "utf8").toString("hex");
+	return `dyparsedv1z${[
+		hex(scope.userId),
+		hex(scope.accountId),
+		String(scope.generation),
+		hex(scope.pluginInstanceId),
+		hex(scope.mode),
+	].join("z")}z`;
+}
+
 const literal = (value: string): string => `"${value.replaceAll('"', '""')}"`;
 /**
  * Every word has to occur. A quoted word is text and never an operator. Without the written AND,
@@ -58,16 +78,30 @@ export function searchMatch(token: string, words: readonly string[]): string {
 	return `scope_token : ${literal(token)}
  AND {subject addresses cleaned_body} : (${words.map(literal).join(" AND ")})`;
 }
+/** Finds what the owner is typing: the last word may go on, and the scope takes in all its rows. */
+export function typedMatch(start: string, words: readonly string[]): string {
+	const open = isBeginning(words.at(-1) ?? "") ? " *" : "";
+	return `scope_token : ${literal(start)} *
+ AND {subject addresses cleaned_body} : (${words.map(literal).join(" AND ")}${open})`;
+}
 
 // A parsed row holds a whole mail, and a common word has thousands of hits. So this only reads the
 // index of the parsed rows, whose scope token stands for the account, its generation and its owner.
 // Without a receipt the hub can't say what delivered a message, so no list shows it either.
-export const SEARCH: string = `SELECT m.internal_date AS at,m.id AS id
+const searched = (scope: string): string => `SELECT m.internal_date AS at,m.id AS id
  FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
  CROSS JOIN main.content_messages m ON m.id=p.message_id
- WHERE p.scope_token=? AND p.seq IN
+ WHERE ${scope} AND p.seq IN
  (SELECT rowid FROM main.content_parsed_fts WHERE content_parsed_fts MATCH ?)
  AND m.account_id=? AND m.generation=? AND m.user_id=?
  AND m.received_at IS NOT NULL AND ${OUTSIDE_TRASH_AND_SPAM}
  AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
  ORDER BY m.internal_date DESC,m.id DESC LIMIT ?`;
+export const SEARCH: string = searched("p.scope_token=?");
+const IN_SCOPE = "p.scope_token>=? AND p.scope_token<?||'{'";
+/** Takes the start of the scope tokens twice where the other takes one token. */
+export const TYPED_SEARCH: string = searched(IN_SCOPE);
+/** The oldest mail that a search looks at. */
+export const OLDEST_SEARCHED: string = `SELECT min(m.internal_date) AS at
+ FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
+ CROSS JOIN main.content_messages m ON m.id=p.message_id WHERE ${IN_SCOPE}`;

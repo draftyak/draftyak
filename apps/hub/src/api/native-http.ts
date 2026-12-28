@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
-import { isMailPath } from "./mail-paths.ts";
+import { isMailPath, mailRequestBytes } from "./mail-paths.ts";
 
 export interface NativeHttpResponse {
 	readonly status: 200 | 400 | 403 | 404 | 503;
@@ -63,7 +63,7 @@ export async function readNativeHttpOperation(
 	const maxBytes =
 		method === "PUT" && path === "/api/v1/settings"
 			? SETTINGS_BYTES
-			: draftRequestBytes(method, path);
+			: mailRequestBytes(method, path) || draftRequestBytes(method, path);
 	const length = request.headers["content-length"];
 	let expected = 0;
 	if (maxBytes > 0) {
