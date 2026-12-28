@@ -532,9 +532,14 @@ describe("without an upgrade", () => {
 		expect(copies()).toEqual([]);
 	});
 
-	it.each(["SQLITE_FULL", "SQLITE_IOERR_SHMSIZE"])(
-		"says that the disk is full when SQLite can't open the database for it (%s)",
-		async (code) => {
+	it.each([
+		["SQLITE_FULL", NO_ROOM],
+		["SQLITE_IOERR_SHMSIZE", NO_ROOM],
+		// Windows answers with this one when the -shm file finds no room, but for other reasons too.
+		["SQLITE_IOERR_TRUNCATE", "STORE_UNAVAILABLE"],
+	])(
+		"names a full disk when SQLite can't open the database, but only for a code that means it (%s)",
+		async (code, message) => {
 			await earlierHub();
 			const pragma = Database.prototype.pragma;
 			vi.spyOn(Database.prototype, "pragma").mockImplementation(function (
@@ -550,7 +555,7 @@ describe("without an upgrade", () => {
 			const error = await refusal(f.open({ clock, masterKey: key }));
 			expect([error.code, error.message, error.cause]).toEqual([
 				"STORE_UNAVAILABLE",
-				NO_ROOM,
+				message,
 				undefined,
 			]);
 			expectErased(key);
