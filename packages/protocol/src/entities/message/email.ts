@@ -76,9 +76,12 @@ export const EmailMessage: z.ZodObject<
 	.meta({
 		id: "draftyak.entities.EmailMessage",
 		description:
-			"A message the hub parsed from the raw RFC 822 bytes. Until the hub has parsed a " +
-			"message, no view shows it, though it already counts as inbound for holds. Header text " +
-			"is the message's, cut to its bound, and mailboxes as Mailbox reads them; only dmarc " +
-			"and direction are the hub's own findings. The body is fetched apart.",
+			"A message the hub parsed from the raw RFC 822 bytes. While the hub doesn't hold these, " +
+			"the message shows what was read from them before, or else from the header fields that " +
+			"came with its metadata; dmarc is then none and no attachment is listed. Either way the " +
+			"snippet is empty. A message of which nothing was read is in no view, though it already " +
+			"counts as inbound for holds. Header text is the message's, cut to its bound, and " +
+			"mailboxes as Mailbox reads them; only dmarc and direction are the hub's own findings. " +
+			"The body is fetched apart.",
 	});
 export type EmailMessage = z.infer<typeof EmailMessage>;
