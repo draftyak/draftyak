@@ -6,10 +6,10 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::fmt::Debug;
 
-const SEND: &str = include_str!("../../../spec/vectors/statements/approval.send.v1.json");
-const PAIR: &str = include_str!("../../../spec/vectors/statements/pair-confirm.v1.json");
-const LOGIN: &str = include_str!("../../../spec/vectors/statements/login.v1.json");
-const ADMIN: &str = include_str!("../../../spec/vectors/statements/admin.v1.json");
+const SEND: &str = include_str!("../../../../spec/vectors/statements/approval.send.v1.json");
+const PAIR: &str = include_str!("../../../../spec/vectors/statements/pair-confirm.v1.json");
+const LOGIN: &str = include_str!("../../../../spec/vectors/statements/login.v1.json");
+const ADMIN: &str = include_str!("../../../../spec/vectors/statements/admin.v1.json");
 
 fn recorded(document: &str) -> Value {
     let document: Value = serde_json::from_str(document).unwrap();

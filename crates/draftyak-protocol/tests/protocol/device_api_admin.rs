@@ -643,7 +643,14 @@ fn review_kinds_are_exactly_the_admin_kinds_with_a_review_member() {
         "connect-chat",
         "email",
         "chat",
+        "secret-set",
+        "routing-loosen",
+        "auto-draft",
+        "bind-address",
+        "advertised-addresses",
         "device",
+        "pin-change",
+        "export",
         "backup",
         "ai-connect",
         "ai-disconnect",
@@ -721,6 +728,41 @@ fn device_subjects_widen_strictly_without_approve_and_grants_stay_within_the_sig
 }
 
 #[test]
+fn device_capability_requests_carry_the_wanted_set_in_canonical_order() {
+    let request = |capabilities: Value| json!({"kind":"security.device-capabilities","ids":[OTHER_ID],"capabilities":capabilities});
+    for mask in 0..32 {
+        assert_eq!(
+            api::check_schema("OperationRequest", &request(json!(set(mask)))),
+            mask != 0,
+            "{mask:05b}"
+        );
+    }
+    for refused in [
+        json!(["draft", "read"]),
+        json!(["read", "read"]),
+        json!(["read", "host:sms"]),
+        json!("read"),
+        Value::Null,
+    ] {
+        assert!(!api::check_schema("OperationRequest", &request(refused)));
+    }
+    let full = request(json!(["read", "draft"]));
+    for (field, value) in [
+        ("ids", json!([])),
+        ("current", json!(["read"])),
+        ("kind", json!("account.disconnect")),
+        ("kind", json!("tool.enable")),
+    ] {
+        let mut changed = full.clone();
+        changed[field] = value;
+        assert!(!api::check_schema("OperationRequest", &changed), "{field}");
+    }
+    let mut missing = full;
+    missing.as_object_mut().unwrap().remove("capabilities");
+    assert!(!api::check_schema("OperationRequest", &missing));
+}
+
+#[test]
 fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind() {
     let vectors = vectors();
     for kind in admin::ADMIN_REVIEW_KINDS {
@@ -728,7 +770,14 @@ fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind()
             "plugin.install" => "plugin-install",
             "plugin.upgrade" => "plugin-upgrade",
             "account.connect" => "connect-email",
+            "tool.secret-set" => "secret-set",
+            "policy.routing-loosen" => "routing-loosen",
+            "policy.auto-draft-enable" => "auto-draft",
+            "access.bind-address-add" => "bind-address",
+            "access.advertised-addresses-set" => "advertised-addresses",
             "security.device-capabilities" => "device",
+            "security.pin-change" => "pin-change",
+            "data.export" => "export",
             "data.backup" => "backup",
             "ai.credential-connect" => "ai-connect",
             "ai.credential-disconnect" => "ai-disconnect",
@@ -787,6 +836,80 @@ fn admin_statement_binds_op_kind_digest_and_identity_for_every_reviewable_kind()
         !matches(&own),
         "a device never changes its own capabilities"
     );
+}
+
+#[test]
+fn export_reviews_name_one_mailbox_and_only_an_age_public_key() {
+    let subject = case(&vectors(), "admin-subject-export")["value"].clone();
+    let recipient = subject["recipient"].as_str().unwrap().to_owned();
+    assert!(admin::age_recipient(&recipient));
+    assert!(api::check_schema(
+        "OperationReview",
+        &review("data.export", &subject)
+    ));
+    let secret = format!(
+        "{}{}",
+        ["AGE", "SECRET", "KEY", "1"].join("-"),
+        "Q".repeat(58)
+    );
+    for refused in [
+        json!(secret),
+        json!(secret.to_lowercase()),
+        json!(recipient.to_uppercase()),
+        json!(recipient[..61]),
+        json!(format!("{recipient}q")),
+        json!(format!("{recipient}\n")),
+        json!(format!("age1pq1{}", "q".repeat(1952))),
+        json!("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA"),
+        json!([recipient]),
+        Value::Null,
+    ] {
+        let mut changed = subject.clone();
+        changed["recipient"] = refused.clone();
+        assert!(
+            !api::check_schema("AdminDataExportSubject", &changed),
+            "{refused}"
+        );
+        assert!(!api::check_schema(
+            "OperationReview",
+            &review("data.export", &changed)
+        ));
+        let asked = json!({"kind":"data.export","ids":[subject["account"]],"recipient":refused});
+        assert!(!api::check_schema("OperationRequest", &asked), "{refused}");
+    }
+    for kind in ["data.backup", "account.disconnect", "account.connect"] {
+        assert!(!api::check_schema(
+            "OperationReview",
+            &review(kind, &subject)
+        ));
+    }
+}
+
+#[test]
+fn export_requests_name_one_account_and_the_key_that_the_review_shows() {
+    let subject = case(&vectors(), "admin-subject-export")["value"].clone();
+    let request =
+        json!({"kind":"data.export","ids":[subject["account"]],"recipient":subject["recipient"]});
+    assert!(api::check_schema("OperationRequest", &request));
+    for (field, value) in [
+        ("ids", json!([])),
+        ("ids", json!([subject["account"], OTHER_ID])),
+        ("ids", json!([OTHER_ID, OTHER_ID])),
+        ("address", subject["address"].clone()),
+        ("path", json!("mail-export")),
+        ("kind", json!("account.disconnect")),
+        ("kind", json!("tool.enable")),
+    ] {
+        let mut changed = request.clone();
+        changed[field] = value;
+        assert!(
+            !api::check_schema("OperationRequest", &changed),
+            "{changed}"
+        );
+    }
+    let mut missing = request;
+    missing.as_object_mut().unwrap().remove("recipient");
+    assert!(!api::check_schema("OperationRequest", &missing));
 }
 
 #[test]

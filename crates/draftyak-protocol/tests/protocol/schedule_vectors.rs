@@ -79,7 +79,7 @@ fn resolve_with_bundled_jiff(wall: &str, zone: &str) -> Result<(u64, String), &'
 #[test]
 fn every_shared_wall_resolution_is_checked_by_the_bundled_native_database() {
     let document: Value =
-        serde_json::from_str(include_str!("../../../spec/vectors/schedule/dst.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../spec/vectors/schedule/dst.json")).unwrap();
     let cases = document["resolutionCases"].as_array().unwrap();
     assert_eq!(cases.len(), 49);
     for case in cases {
@@ -106,7 +106,7 @@ fn every_shared_wall_resolution_is_checked_by_the_bundled_native_database() {
 #[test]
 fn shared_schedule_rendering_and_snapshot_vectors() {
     let document: Value =
-        serde_json::from_str(include_str!("../../../spec/vectors/schedule/dst.json")).unwrap();
+        serde_json::from_str(include_str!("../../../../spec/vectors/schedule/dst.json")).unwrap();
     assert_eq!(document["metadata"]["rust"]["jiff"], JIFF_VERSION);
     assert_eq!(document["metadata"]["rust"]["jiffTzdb"], JIFF_TZDB_VERSION);
     if document["metadata"]["rust"]["expectedTzdata"].as_str() != bundled_tzdata_version() {
