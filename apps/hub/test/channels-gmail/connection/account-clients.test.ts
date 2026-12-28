@@ -258,16 +258,16 @@ describe("ending a mailbox's access at Google", () => {
 		expect(google.requests).toHaveLength(1);
 	});
 
-	it("tries the token of a refresh that was cut off, which Google may have replaced", async () => {
-		const [ended, replaced] = [await mailbox(FIRST), await mailbox(FIRST)];
-		for (const accountId of [ended, replaced]) {
+	it("uses the token of a refresh that was cut off, which is still the stored one", async () => {
+		const [ended, forgotten] = [await mailbox(FIRST), await mailbox(FIRST)];
+		for (const accountId of [ended, forgotten]) {
 			google.next("/token", { kind: "lost" });
 			await expect(use(accountId)).rejects.toThrow();
 		}
 		google.requests.splice(0);
 		expect(await end(ended)).toBe("revoked");
 		google.next("/revoke", UNKNOWN);
-		expect(await end(replaced)).toBe("unavailable");
+		expect(await end(forgotten)).toBe("revoked");
 		expect(google.requests).toHaveLength(2);
 	});
 

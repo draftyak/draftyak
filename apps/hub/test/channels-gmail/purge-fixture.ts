@@ -312,6 +312,14 @@ export async function filledAccount(f: PurgeFixture): Promise<FilledAccount> {
 				mac,
 			});
 			insert("native_gmail_send_receipts", { attempt_id: attempt, receipt: Buffer.from(text()) });
+			insert("native_gmail_sends", {
+				attempt_id: attempt,
+				outbox_id: outbox,
+				account_id: accountId,
+				claimed_at: wall,
+				evidence: text(),
+				mac,
+			});
 		}
 		insert("native_provider_consents", {
 			account_id: accountId,
@@ -358,6 +366,53 @@ export async function filledAccount(f: PurgeFixture): Promise<FilledAccount> {
 			mac,
 		});
 		insert("native_reply_sources", { draft_id: draft, initial_rev: 1, payload: text(), mac });
+		insert("draft_runs", {
+			id: id(),
+			owner_id: userId,
+			account_id: accountId,
+			draft_id: draft,
+			instance_id: id(),
+			model: "DYTEST-model",
+			answer_model: "DYTEST-model",
+			prompt_sha256: mac,
+			state: "SUCCEEDED",
+			attempts: 1,
+			draft_rev: 1,
+			notes: text(),
+			started_at: wall,
+			finished_at: wall,
+		});
+		insert("known_contacts", {
+			account_id: accountId,
+			address_norm: `${text()}@example.invalid`,
+			first_kind: "verified-send",
+			first_ref: id(),
+			first_at: wall,
+			last_kind: "verified-send",
+			last_ref: id(),
+			last_at: wall,
+		});
+		insert("content_message_tokens", { token: text(), message_id: first.messageId });
+		insert("content_own_mail", {
+			account_id: accountId,
+			provider_id: text(),
+			kind: "verified-send",
+			proof: id(),
+			message_id: `<${text()}@example.invalid>`,
+		});
+		// A deleted text stays in the search index until its row here is gone.
+		const removed = {
+			seq:
+				(sql.get<{ last: number }>("SELECT max(seq) AS last FROM main.content_parsed_texts")
+					?.last ?? 0) + 1,
+			scope_token: "dytest",
+			subject: text(),
+			addresses: text(),
+			cleaned_body: text(),
+		};
+		insert("content_parsed_removed", { ...removed, account_id: accountId });
+		const { seq: rowid, ...indexed } = removed;
+		insert("content_parsed_fts", { rowid, ...indexed });
 
 		const owned = { account_id: accountId, generation },
 			ran = {

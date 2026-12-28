@@ -402,6 +402,13 @@ function purgeRawAccount(
 }
 
 /**
+ * A reply draft's link to its message names the account only in its payload. A damaged link names
+ * nobody, and must not stop the purge of any account.
+ */
+const LINKED_ACCOUNT =
+	"CASE WHEN json_valid(payload) THEN json_extract(payload,'$.binding.accountId') END";
+
+/**
  * A run's notes tell what the account's messages say, and the other two hold what the owner allowed
  * model providers for the account. A hub without drafting has none of these tables.
  */
@@ -826,18 +833,16 @@ export class NativeMetadataStore {
 				).changes;
 			}
 			clearRemovedTexts(sql, ref.accountId);
-			// A reply draft's link to its message names the account only in its payload.
 			deleted += sql.run(
 				`DELETE FROM main.native_reply_sources WHERE draft_id IN
  (SELECT draft_id FROM main.native_reply_sources
-  WHERE json_extract(payload,'$.binding.accountId')=? ORDER BY draft_id LIMIT ?)`,
+  WHERE ${LINKED_ACCOUNT}=? ORDER BY draft_id LIMIT ?)`,
 				[ref.accountId, CONTENT_PURGE_BATCH],
 			).changes;
 			const linksMore =
-				sql.get(
-					"SELECT 1 FROM main.native_reply_sources WHERE json_extract(payload,'$.binding.accountId')=? LIMIT 1",
-					[ref.accountId],
-				) !== undefined;
+				sql.get(`SELECT 1 FROM main.native_reply_sources WHERE ${LINKED_ACCOUNT}=? LIMIT 1`, [
+					ref.accountId,
+				]) !== undefined;
 			const metadataMore = [
 				"sync_page_observations",
 				"sync_scan_pages",

@@ -485,14 +485,14 @@ const UNKNOWN_TOKEN: GoogleStep = {
 };
 it.each([
 	["ends the grant", undefined, "revoked"],
-	["learns nothing if Google does not know the token", UNKNOWN_TOKEN, "unconfirmed"],
+	["takes Google's word if it does not know the token", UNKNOWN_TOKEN, "revoked"],
 ] as const)(
 	"asks with the token of a refresh that was cut off, and %s",
 	async (_, answer, revocation) => {
 		const f = await fixture(),
 			{ google } = f,
 			{ account } = await small(f);
-		// Only Google knows whether that refresh replaced the token.
+		// The stored token stays in use, so if Google does not know it, the grant has ended.
 		google.next("/token", { kind: "lost" });
 		await expect(useExpired(f, account)).rejects.toThrow();
 		google.requests.splice(0);
@@ -518,14 +518,13 @@ async function lost(f: PurgeFixture, account: EmailAccount): Promise<number> {
 	f.google.oauth.revoke(f.tokens.get(account.id)?.refreshToken as string);
 	await expect(useExpired(f, account)).rejects.toThrow();
 	f.google.requests.splice(0);
-	expect(stored(f, account)).toEqual({ account, generation });
-	expect(f.purge().due()).toEqual([]);
 	const deletionDeadline = f.time.wall + 30 * DAY;
 	// The same generation: the stored mail stays this account's, and is shown until the deadline.
 	expect(stored(f, account)).toEqual({
 		account: { ...account, status: "credential_lost", deletionDeadline },
 		generation,
 	});
+	expect(f.purge().due()).toEqual([]);
 	return deletionDeadline;
 }
 
@@ -663,9 +662,15 @@ it("cancels the unsent mail of a read-only account, whatever is wrong with anoth
 it("shows a deadline that passed while the hub was off before it deletes anything", async () => {
 	const f = await fixture(),
 		{ account, text } = await small(f);
-	f.google.oauth.revoke(f.tokens.get(account.id)?.refreshToken as string);
-	await expect(useExpired(f, account)).rejects.toThrow();
 	const deletionDeadline = f.time.wall + 30 * DAY;
+	// The refusal is on record, and the account does not say so yet.
+	f.life.store.write((sql) =>
+		sql.run("UPDATE main.gmail_credentials SET invalid_at=?,delete_at=? WHERE account_id=?", [
+			f.time.wall,
+			deletionDeadline,
+			account.id,
+		]),
+	);
 	await f.restart();
 	f.life.advance(40 * DAY);
 	expect(f.purge().due()).toEqual([]);
