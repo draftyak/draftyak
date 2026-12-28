@@ -10,7 +10,7 @@ const [
 	{ seedColleague, seedItem, storedItem },
 	{ closeRunning, dial, openStream },
 	{ answered, ask, refused, REVOKE, startRequest },
-	{ APPROVER, DESKTOP, MOBILE, narrow, recorded, writeRights },
+	{ APPROVER, DESKTOP, MOBILE, narrow, recorded, sign, writeRights },
 ] = await Promise.all([
 	import("../m4-confirmation/fixture.ts"),
 	import("../m4-confirmation/outbox-rows.ts"),
@@ -206,6 +206,22 @@ describe("taking rights from a device", { concurrent: false }, () => {
 		});
 		expect(hub.held(await hub.connect(device.client))).toEqual(DESKTOP);
 		expect(recorded(hub)).toEqual([]);
+	});
+
+	it("ends an approval that the device had signed, also when the right comes back", async () => {
+		const [device, phone] = [await confirmed(), await confirmed("mobile")];
+		await serve(async (running) => {
+			expect(await narrow(running, hub.owner, phone.id, ["read"])).toEqual(left(["read"]));
+			const before = await sign(running, device, phone.id, MOBILE);
+			expect(await narrow(running, hub.owner, device.id, APPROVER)).toEqual(left(APPROVER));
+			expect(await before.send()).toEqual(FORBIDDEN);
+			const back = await sign(running, hub.owner, device.id, DESKTOP);
+			expect((await back.send()).status).toBe("200");
+			expect(await before.send()).toEqual(refused("409", "STALE"));
+			const again = await sign(running, device, phone.id, MOBILE);
+			expect((await again.send()).status).toBe("200");
+		});
+		expect(hub.held(await hub.connect(phone.client))).toEqual(MOBILE);
 	});
 
 	it("leaves an approver when a revocation and a change of rights race", async () => {

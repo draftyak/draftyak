@@ -51,7 +51,8 @@ export type DelegatedAdminKind =
 	| "account.connect"
 	| "account.disconnect"
 	| "plugin.install"
-	| "plugin.upgrade";
+	| "plugin.upgrade"
+	| "security.device-capabilities";
 type DelegatedAdminApprovals = (operation: string) => DelegatedAdminApproval | undefined;
 const delegates = new WeakMap<PendingAdminRecords, DelegatedAdminApprovals>();
 export function delegateAdminApprovals(
