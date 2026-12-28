@@ -1,4 +1,4 @@
-import { PairingResult } from "@draftyak/protocol/pairing";
+import { type PairingPayload, PairingResult } from "@draftyak/protocol/pairing";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import type { ExtensionLogEntry } from "../../src/extensions/registry.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -12,6 +12,7 @@ const [
 	{ candidateRequest, exchange },
 	{ pairingExchange },
 	{ deviceHub },
+	{ changeListeners, heldPort },
 	{ askControl },
 	{ draftyak },
 	{ openFakeDevice },
@@ -21,6 +22,7 @@ const [
 	import("../api/device/route-helpers.ts"),
 	import("../identity/original-session-admin-fixture.ts"),
 	import("../m4-confirmation/fixture.ts"),
+	import("../m4-pairing/admin-listeners.ts"),
 	import("../support/control-client.ts"),
 	import("../support/draftyak.ts"),
 	import("../support/fake-device/client.ts"),
@@ -28,20 +30,44 @@ const [
 ]);
 
 const HOUR = 60 * 60_000;
+const VERSION = "0.4.0";
 
 let hub: DeviceHub;
 let clock: FakeClock;
 let code: string;
+let folder: string;
 const logged: ExtensionLogEntry[] = [];
+/** What the refused commands showed. */
+const elsewhere: string[] = [];
 beforeEach(async () => {
 	clock = new FakeClock(Date.now());
 	hub = await deviceHub({ clock, log: (entry) => logged.push(entry) });
 	code = await enrollRecovery(hub.session);
+	folder = hub.transport.dir;
 });
 afterEach(async () => {
 	logged.length = 0;
+	elsewhere.length = 0;
 	await hub.close();
 });
+
+async function draft(words: string[], ...answers: string[]): Promise<string> {
+	const { exit, text } = await draftyak(folder, words, ...answers);
+	expect({ words, exit, text }).toMatchObject({ exit: 0 });
+	return text;
+}
+async function refuses(words: string[], ...answers: string[]): Promise<string> {
+	const { exit, text } = await draftyak(folder, words, ...answers);
+	expect({ words, exit, text }).toMatchObject({ exit: 1 });
+	elsewhere.push(text);
+	return text;
+}
+/** The code that stands alone on its line, and what it says. The five minutes are real ones. */
+function shown(opened: string): { readonly pairingCode: string } & PairingPayload {
+	const pairingCode = opened.split("\n").find((line) => line.startsWith("draftyak-pair:v1:"));
+	if (!pairingCode) return expect.unreachable("no pairing code was shown");
+	return { pairingCode, ...decodePairingPayload(pairingCode, Date.now()) };
+}
 
 /** Pairs a new device as its app does, and returns its id and the digits on its screen. */
 async function pair(
@@ -63,22 +89,8 @@ async function pair(
 }
 
 it("replaces the lost last approver with nothing but commands at the hub's computer", async () => {
-	const folder = hub.transport.dir;
 	const lost = hub.owner;
-	const elsewhere: string[] = [];
 	let secret = "";
-	const draft = async (words: string[], ...answers: string[]): Promise<string> => {
-		const { exit, text } = await draftyak(folder, words, ...answers);
-		expect({ words, exit, text }).toMatchObject({ exit: 0 });
-		return text;
-	};
-	const refuses = async (words: string[], ...answers: string[]): Promise<string> => {
-		const { exit, text } = await draftyak(folder, words, ...answers);
-		expect({ words, exit, text }).toMatchObject({ exit: 1 });
-		elsewhere.push(text);
-		return text;
-	};
-
 	await hub.serve(async ({ port, session }) => {
 		expect(await draft(["device", "list"])).toContain(
 			`${lost.id}\n  desktop app, confirmed, can approve,`,
@@ -98,10 +110,7 @@ it("replaces the lost last approver with nothing but commands at the hub's compu
 		expect(await draft(["recovery", "status"])).toContain("its wait is over.\nAfter the wait:");
 
 		const opened = await draft(["recovery", "pair"], "yes");
-		const pairingCode = opened.split("\n").find((line) => line.startsWith("draftyak-pair:v1:"));
-		if (!pairingCode) return expect.unreachable("no pairing code was shown");
-		// The five minutes are real ones, whatever the hub's own clock says.
-		const { addr, exp, hid, sec } = decodePairingPayload(pairingCode, Date.now());
+		const { pairingCode, addr, exp, hid, sec } = shown(opened);
 		secret = sec;
 		expect({ addr, hid }).toEqual({ addr: [`127.0.0.1:${port}`], hid: session.hid });
 		expect(exp - Date.now()).toBeGreaterThan(0);
@@ -131,7 +140,7 @@ it("replaces the lost last approver with nothing but commands at the hub's compu
 		);
 		expect(await draft(["recovery", "status"])).toBe("No recovery is under way.\n");
 		await phone.close();
-	}, "0.4.0");
+	}, VERSION);
 
 	expect(hub.audit().filter((action) => /^(recovery|device)[.]/.test(action))).toEqual([
 		"device.claimed",
@@ -151,4 +160,38 @@ it("replaces the lost last approver with nothing but commands at the hub's compu
 	const written = JSON.stringify([logged, kept, elsewhere]);
 	expect(secret).toHaveLength(22);
 	for (const hidden of [secret, "draftyak-pair:", code]) expect(written).not.toContain(hidden);
+});
+
+it("opens the window for the app on this computer while no added address is open", async () => {
+	const taken = await heldPort();
+	try {
+		await changeListeners(hub.session, { kind: "bind", address: "127.0.0.1", port: taken.port });
+		await hub.serve(async ({ port }) => {
+			await draft(["recovery", "start", hub.owner.id], "yes", code);
+			await run(clock, 24 * HOUR);
+			expect(await refuses(["recovery", "pair"], "yes")).toContain(
+				"No address is open where another device could reach the hub",
+			);
+			const opened = await draft(["recovery", "pair-here"], "yes");
+			expect(shown(opened).addr).toEqual([`127.0.0.1:${port}`]);
+			expect(opened).toContain("Only the app on this computer can use it");
+		}, VERSION);
+	} finally {
+		await taken.release();
+	}
+});
+
+it("shows a code for other devices once an address leads to the hub", async () => {
+	const { port, release } = await heldPort();
+	await release();
+	const name = `hub.home.arpa:${port}`;
+	await changeListeners(hub.session, { kind: "bind", address: "127.0.0.1", port });
+	await changeListeners(hub.session, { kind: "advertise", addresses: [name] });
+	await hub.serve(async () => {
+		await draft(["recovery", "start", hub.owner.id], "yes", code);
+		await run(clock, 24 * HOUR);
+		const opened = await draft(["recovery", "pair"], "yes");
+		expect(shown(opened).addr).toEqual([name]);
+		expect(opened).not.toContain("Only the app on this computer");
+	}, VERSION);
 });

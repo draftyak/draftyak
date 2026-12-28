@@ -12,8 +12,10 @@ soon as the session is open, if its start configuration names a `version`, as th
 desktop app's hub does.
 
 When the hub stops, the channel is the first to go: it takes no more requests and
-removes its key file at once. A request that is running may finish, for up to 15
-seconds, before the session closes.
+removes its key file at once. A request that is still running may finish before the
+session closes, with up to 15 seconds for its work and 2 for its answer. The desktop
+app's hub doesn't wait that long: it ends ten seconds after the order to stop, whatever
+is still running.
 
 A hub whose channel can't open runs on without it. It logs one warning,
 `control.open_failed`, with a fixed code and no path; the desktop app's hub writes that

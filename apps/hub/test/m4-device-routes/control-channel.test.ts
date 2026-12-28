@@ -29,6 +29,7 @@ vi.mock("../../src/lifecycle/hub-control.ts", async (importOriginal) => {
 requireLoopbackNetworkGuard();
 const [
 	{ openNativeDeviceApi },
+	{ NativeDeviceTls },
 	{ assertHubSessionAdmission },
 	{ nativeBinding, sessionFixture },
 	{ askControl, controlKey },
@@ -36,6 +37,7 @@ const [
 	{ openRunningHub },
 ] = await Promise.all([
 	import("../../src/api/device/context.ts"),
+	import("../../src/authz/native-peer.ts"),
 	import("../../src/lifecycle/session.ts"),
 	import("../lifecycle/session-helpers.ts"),
 	import("../support/control-client.ts"),
@@ -127,6 +129,25 @@ describe("the control channel of a running hub", { concurrent: false }, () => {
 		resolve();
 		await stopped;
 		expect(() => assertHubSessionAdmission(hub.session)).toThrow();
+	});
+
+	it("goes with a start that fails after it opened, and opens again with the next one", async () => {
+		const { run, key } = setup();
+		let opened = false;
+		const listen = vi.spyOn(NativeDeviceTls.prototype, "listen");
+		listen.mockImplementationOnce(async () => {
+			opened = existsSync(key);
+			throw new Error("DYTEST no port is left");
+		});
+		try {
+			await expect(start()).rejects.toMatchObject({ code: "OPEN_REFUSED" });
+		} finally {
+			listen.mockRestore();
+		}
+		expect(opened).toBe(true);
+		expect(existsSync(key)).toBe(false);
+		await start();
+		expect(await askControl(run, STATUS)).toEqual(ANSWER);
 	});
 
 	it("opens only for a start that names its version", async () => {
