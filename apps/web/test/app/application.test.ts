@@ -132,7 +132,12 @@ function mount(platform: SpaPlatform, release: () => void = () => {}): MountedAp
 	document.body.append(element);
 	let application!: MountedApplication;
 	act(() => {
-		application = mountApplication(element, { platform, baseUrl: new URL(`${origin}/`) });
+		application = mountApplication(element, {
+			platform,
+			baseUrl: new URL(`${origin}/`),
+			// This hub has no list of providers, whatever the client can ask for.
+			providerCalls: { listAiInstances: undefined },
+		});
 	});
 	mounted.push({
 		application,

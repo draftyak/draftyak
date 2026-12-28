@@ -170,7 +170,7 @@ afterEach(async () => {
 
 describe("the providers in the mounted application", () => {
 	it("aren't available while the hub has no list of them", async () => {
-		const { accountReads } = await mount();
+		const { accountReads } = await mount({ listAiInstances: undefined });
 		expect(section("AI providers").textContent).toContain(UNAVAILABLE);
 		expect(within(section("AI providers")).queryByRole("button")).toBeNull();
 		const before = accountReads();
