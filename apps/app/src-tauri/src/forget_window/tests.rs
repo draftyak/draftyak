@@ -6,7 +6,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use draftyak_transport::{
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
-use super::{Host, open};
+use super::{Host, LEAVE_TRIES, OwnHub, open};
 use crate::{
     approval::panel::{Next, Panel, Press},
     autostart::tests::Folder,
@@ -89,7 +89,7 @@ impl Profile {
 struct App {
     client: Mutex<Option<Arc<HubClient>>>,
     refusal: Mutex<Option<StoreError>>,
-    own: AtomicBool,
+    hub: Mutex<Option<OwnHub>>,
     retries: AtomicU32,
     left: AtomicU32,
     /// What deleting the choice and leaving answer before they work.
@@ -104,6 +104,11 @@ impl App {
 
     fn left(&self) -> u32 {
         self.left.load(Ordering::SeqCst)
+    }
+
+    /// From here on this computer runs the hub itself.
+    fn runs(&self, hub: OwnHub) {
+        *self.hub.lock().unwrap() = Some(hub);
     }
 
     fn show(self: &Arc<Self>) -> Result<Shown, &'static str> {
@@ -126,8 +131,8 @@ impl Host for App {
         *self.refusal.lock().unwrap()
     }
 
-    fn runs_the_hub(&self) -> bool {
-        self.own.load(Ordering::SeqCst)
+    fn own_hub(&self) -> Option<OwnHub> {
+        self.hub.lock().unwrap().clone()
     }
 
     fn retry(&self) -> Result<(), &'static str> {
@@ -165,6 +170,22 @@ fn status(epoch: u64) -> Value {
     json!({ "text": body })
 }
 
+/// The hub knows this computer, and nobody has set a PIN there yet.
+fn unconfirmed() -> Value {
+    let body = format!(
+        r#"{{"capabilities":[],"confirmed":false,"deviceId":"{DEVICE}","epoch":3,"testUpstreams":false}}"#
+    );
+    json!({ "text": body })
+}
+
+fn refused() -> Value {
+    json!({ "status": 403, "text": r#"{"code":"FORBIDDEN"}"# })
+}
+
+fn gave_up(code: &str) -> OwnHub {
+    OwnHub::Failed(code.into())
+}
+
 fn press(action: &str) -> Press {
     Press {
         action: action.into(),
@@ -172,10 +193,10 @@ fn press(action: &str) -> Press {
     }
 }
 
-fn ticked(on: bool) -> Press {
+fn ticked(action: &str, on: bool) -> Press {
     Press {
-        checks: [("way-back".to_owned(), on)].into(),
-        ..press("forget")
+        checks: [("no-way-back".to_owned(), on)].into(),
+        ..press(action)
     }
 }
 
@@ -201,6 +222,9 @@ const DECISION: [(&str, &str, &str); 2] = [
     ("cancel", "Keep", "plain"),
     ("forget", "Forget hub", "danger"),
 ];
+const WARNING_FIRST: [(&str, &str, &str); 2] =
+    [("cancel", "Keep", "plain"), ("go-on", "Go on", "danger")];
+const NO_CHOICE: [(&str, &str, &str); 1] = [("cancel", "Close", "plain")];
 const ONLY_AGAIN: [(&str, &str, &str); 1] = [("retry", "Try again", "main")];
 
 fn has(form: &Value, text: &str) -> bool {
@@ -295,57 +319,198 @@ async fn forgetting_ends_a_running_request_and_returns_to_the_first_choice() {
     drop(hub);
 }
 
+const NO_SECOND_TIME: &str = "can't connect the hub's own computer to it again.";
+
 #[tokio::test]
-async fn the_hubs_own_computer_warns_first_and_asks_for_a_way_back() {
-    let (profile, hub) = Profile::paired(json!([status(3), status(3)])).await;
+async fn the_hubs_own_computer_keeps_a_hub_that_works_and_would_not_take_it_back() {
+    for script in [status(3), json!({ "drop": true })] {
+        let (profile, hub) = Profile::paired(json!([script])).await;
+        let app = profile.start().await;
+        app.runs(OwnHub::Ready);
+        let mut panel = app.show().unwrap();
+        assert_eq!(buttons(&form(&panel)), NO_CHOICE);
+        let shown = heard(&mut panel).await;
+        assert_eq!(shown["title"], "This computer keeps its hub");
+        assert!(has(&shown, NO_SECOND_TIME));
+        for promise in ["pair again", "approving device", "recovery code"] {
+            assert!(!has(&shown, promise), "{promise}");
+        }
+        for action in ["go-on", "forget", "retry", "choose", "go-on", "forget"] {
+            let pressed = panel.press(ticked(action, true)).await;
+            assert!(matches!(pressed, Next::Again));
+            assert_eq!(buttons(&form(&panel)), NO_CHOICE);
+        }
+        assert!(matches!(panel.press(press("cancel")).await, Next::Close));
+        assert!(profile.has_keys() && app.trust().admit().is_ok() && app.left() == 0);
+        drop(hub);
+    }
+}
+
+#[tokio::test]
+async fn the_hubs_own_computer_can_forget_a_hub_that_it_has_no_use_for() {
+    let another = "Go on with another device that the hub trusts.";
+    for (script, tone, told) in [
+        (refused(), "warning", another),
+        (status(2), "warning", another),
+        (unconfirmed(), "info", "The hub here has no PIN yet."),
+    ] {
+        let (profile, hub) = Profile::paired(json!([script])).await;
+        let app = profile.start().await;
+        app.runs(OwnHub::Ready);
+        let mut panel = app.show().unwrap();
+        assert_eq!(buttons(&form(&panel)), NO_CHOICE);
+        let first = heard(&mut panel).await;
+        assert_eq!(first["title"], "Forget this hub?");
+        assert_eq!(first["blocks"][1]["tone"], tone);
+        assert!(has(&first, told) && !has(&first, "pair again"));
+        assert_eq!(buttons(&first), WARNING_FIRST);
+        assert!(matches!(panel.press(press("go-on")).await, Next::Again));
+        let second = form(&panel);
+        for outcome in [
+            NO_SECOND_TIME,
+            "it syncs nothing and sends no scheduled message.",
+            "it goes on for your other devices",
+            "a hub without a PIN takes this computer back",
+        ] {
+            assert!(has(&second, outcome), "{outcome}");
+        }
+        let pressed = panel.press(ticked("forget", true)).await;
+        assert!(matches!(pressed, Next::Close));
+        assert!(!profile.has_keys() && app.left() == 1);
+        drop(hub);
+    }
+}
+
+#[tokio::test]
+async fn a_hub_that_cannot_start_with_these_keys_is_forgotten_after_a_warning() {
+    let profile = Profile::alone().await;
     let app = profile.start().await;
-    app.own.store(true, Ordering::SeqCst);
+    app.runs(OwnHub::Starting);
     let mut panel = app.show().unwrap();
-    let first = heard(&mut panel).await;
-    let warning = [("cancel", "Keep", "plain"), ("go-on", "Go on", "danger")];
-    assert_eq!(buttons(&first), warning);
-    assert!(has(&first, "the hub's own key stay, but the hub stops."));
-    assert!(!has(&first, "Revoke this computer there first"));
+    heard(&mut panel).await;
+    for other in ["HUB_ENDED_TOO_OFTEN", "HUB_MASTER_KEY_MISSING"] {
+        app.runs(gave_up(other));
+        assert!(panel.refresh().is_none());
+        assert_eq!(buttons(&form(&panel)), NO_CHOICE);
+    }
+    app.runs(gave_up("HUB_IDENTITY_MISMATCH"));
+    assert!(matches!(panel.refresh(), Some(Next::Again)));
+    let first = form(&panel);
+    assert_eq!(first["title"], "Forget the old hub?");
+    let why = "another key than the hub that this computer is paired with";
+    assert!(has(&first, why));
+    assert_eq!(buttons(&first), WARNING_FIRST);
     // The first form has no button for it, and native code doesn't take it either.
-    assert!(matches!(panel.press(ticked(true)).await, Next::Again));
-    assert_eq!(buttons(&form(&panel)), warning);
+    let pressed = panel.press(ticked("forget", true)).await;
+    assert!(matches!(pressed, Next::Again));
+    assert_eq!(buttons(&form(&panel)), WARNING_FIRST);
 
     assert!(matches!(panel.press(press("go-on")).await, Next::Again));
     let second = form(&panel);
     assert_eq!(second["title"], "Forget the hub on its own computer?");
     assert_eq!(second["blocks"][0]["tone"], "danger");
+    assert!(has(&second, "this computer can't open its mail any more"));
     assert_eq!(
         second["blocks"][2],
         json!({
             "kind": "check",
-            "name": "way-back",
-            "label": "I have another approving device or the recovery code.",
+            "name": "no-way-back",
+            "label": "I know that this computer may not get back to its mail.",
             "required": true,
             "on": false,
         })
     );
     assert_eq!(buttons(&second), DECISION);
-    for unticked in [press("forget"), ticked(false)] {
+    for unticked in [press("forget"), ticked("forget", false)] {
         assert!(matches!(panel.press(unticked).await, Next::Again));
-        assert!(has(&form(&panel), "First say that you have another"));
+        assert!(has(&form(&panel), "First say that you know"));
     }
+    // Another start of the hub went well.
+    app.runs(OwnHub::Ready);
+    let pressed = panel.press(ticked("forget", true)).await;
+    assert!(matches!(pressed, Next::Again));
+    assert_eq!(buttons(&form(&panel)), NO_CHOICE);
     assert!(profile.has_keys() && app.left() == 0);
-    assert!(matches!(panel.press(press("cancel")).await, Next::Close));
-    assert!(profile.has_keys());
 
-    let mut panel = app.show().unwrap();
+    app.runs(gave_up("HUB_IDENTITY_MISMATCH"));
     assert!(matches!(panel.press(press("go-on")).await, Next::Again));
-    assert!(matches!(panel.press(ticked(true)).await, Next::Close));
+    let pressed = panel.press(ticked("forget", true)).await;
+    assert!(matches!(pressed, Next::Close));
     assert!(!profile.has_keys() && app.left() == 1);
-    drop(hub);
+}
+
+#[tokio::test]
+async fn damaged_keys_never_keep_a_hub_here_from_starting_for_good() {
+    let profile = Profile::new();
+    let damaged = b"not a record";
+    profile.records.replace_record(PROFILE, damaged).unwrap();
+    let app = profile.start().await;
+    app.runs(gave_up("STORE_CORRUPT"));
+    let mut panel = app.show().unwrap();
+    let first = form(&panel);
+    assert_eq!(first["title"], "The stored keys can't be used");
+    assert!(has(&first, "the hub here can't start with them") && has(&first, "STORE_CORRUPT"));
+    assert!(!has(&first, "pair again"));
+    assert_eq!(buttons(&first), WARNING_FIRST);
+    assert!(matches!(panel.press(press("cancel")).await, Next::Close));
+    assert!(profile.has_keys() && app.left() == 0);
+    assert!(matches!(panel.press(press("go-on")).await, Next::Again));
+    let pressed = panel.press(ticked("forget", true)).await;
+    assert!(matches!(pressed, Next::Close));
+    assert!(!profile.has_keys() && app.left() == 1);
+}
+
+#[tokio::test]
+async fn a_computer_whose_own_hub_goes_on_without_it_can_choose_again() {
+    let (profile, key) = (Profile::new(), HubKey::new());
+    let app = profile.start().await;
+    for hub in [OwnHub::Starting, gave_up("PAIR_WINDOW_CLOSED")] {
+        app.runs(hub);
+        assert_eq!(app.show().err(), Some("HUB_NOT_PAIRED"));
+    }
+    app.runs(OwnHub::Ready);
+    let mut panel = app.show().unwrap();
+    let shown = form(&panel);
+    assert_eq!(shown["title"], "This computer isn't connected to its hub");
+    assert!(has(&shown, NO_SECOND_TIME));
+    assert!(has(&shown, "another device that the hub trusts"));
+    assert!(has(&shown, "The hub here then stops"));
+    let choices = [
+        ("cancel", "Close", "plain"),
+        ("choose", "Choose again", "danger"),
+    ];
+    assert_eq!(buttons(&shown), choices);
+    assert!(panel.refresh().is_none());
+    assert!(matches!(panel.press(press("cancel")).await, Next::Close));
+    assert_eq!(app.left(), 0);
+
+    app.kept.lock().unwrap().push_back("HUB_MODE_UNAVAILABLE");
+    assert!(matches!(panel.press(press("choose")).await, Next::Again));
+    assert!(has(&form(&panel), "(HUB_MODE_UNAVAILABLE)") && app.left() == 0);
+    // A pairing that came meanwhile stays, and so does the choice.
+    pair(&app.trust(), &key).await;
+    assert!(matches!(panel.press(press("choose")).await, Next::Again));
+    assert!(has(&form(&panel), "Nothing was deleted."));
+    assert!(profile.has_keys() && app.left() == 0);
+    app.trust().forget().await.unwrap();
+
+    let (mut panel, mut idle) = (app.show().unwrap(), app.show().unwrap());
+    assert!(matches!(panel.press(press("choose")).await, Next::Close));
+    assert_eq!(app.left(), 1);
+    *app.hub.lock().unwrap() = None;
+    assert!(matches!(idle.refresh(), Some(Next::Close)));
 }
 
 #[tokio::test]
 async fn the_form_says_what_is_wrong_with_the_hub_and_what_helps() {
-    let refused = json!({ "status": 403, "text": r#"{"code":"FORBIDDEN"}"# });
     for (script, tone, text) in [
-        (refused, "warning", "doesn't let this computer in any more"),
+        (
+            refused(),
+            "warning",
+            "doesn't let this computer in any more",
+        ),
         (status(2), "warning", "went back to an earlier state"),
+        (unconfirmed(), "info", "The hub can be reached."),
         (
             json!({ "status": 503, "text": r#"{"code":"UNAVAILABLE"}"# }),
             "info",
@@ -378,12 +543,14 @@ async fn another_key_at_the_hubs_address_is_never_trusted() {
         .set_local_address(Some(stranger.address.parse().unwrap()))
         .unwrap();
     for own in [false, true] {
-        app.own.store(own, Ordering::SeqCst);
+        *app.hub.lock().unwrap() = own.then_some(OwnHub::Ready);
         let mut panel = app.show().unwrap();
         let form = heard(&mut panel).await;
         assert_eq!(form["blocks"][1]["tone"], "danger");
         assert!(has(&form, "answers with another key, and no signed notice"));
-        assert!(has(&form, "only if you know that the hub was set up anew"));
+        let only_if = "only if you know that the hub was set up anew";
+        assert_eq!(has(&form, only_if), !own);
+        assert_eq!(buttons(&form).len(), if own { 1 } else { 2 });
         assert!(matches!(panel.press(press("cancel")).await, Next::Close));
     }
     assert!(profile.has_keys());
@@ -433,6 +600,30 @@ async fn a_failed_step_leaves_only_trying_again_also_after_a_restart() {
 }
 
 #[tokio::test]
+async fn an_unfinished_forgetting_says_what_the_hub_here_still_does() {
+    let profile = Profile::alone().await;
+    fs::write(profile.folder().join("hub-forget-unfinished"), "").unwrap();
+    let app = profile.start().await;
+    let panel = app.show().unwrap();
+    let elsewhere = "It reads, approves and sends nothing until they are deleted.";
+    assert!(has(&form(&panel), elsewhere));
+    let stopped = "and the hub here doesn't start.";
+    for (hub, told) in [
+        (gave_up("HUB_FORGET_UNFINISHED"), stopped),
+        (OwnHub::Starting, stopped),
+        (
+            OwnHub::Ready,
+            "The hub here goes on and sends what was approved before",
+        ),
+    ] {
+        app.runs(hub);
+        let shown = form(&panel);
+        assert!(has(&shown, told) && !has(&shown, "sends nothing"));
+        assert_eq!(buttons(&shown), ONLY_AGAIN);
+    }
+}
+
+#[tokio::test]
 async fn a_choice_that_stays_stored_keeps_the_profile_locked() {
     let profile = Profile::alone().await;
     let app = profile.start().await;
@@ -471,10 +662,9 @@ async fn nothing_is_deleted_when_the_profiles_folder_takes_no_note() {
 async fn the_way_back_to_the_first_choice_can_be_tried_again() {
     let profile = Profile::alone().await;
     let app = profile.start().await;
-    app.failures
-        .lock()
-        .unwrap()
-        .extend(["HUB_MODE_FIXED", "HUB_ENDING"]);
+    let mut failures = vec!["HUB_MODE_FIXED"; LEAVE_TRIES + 1];
+    failures.push("HUB_ENDING");
+    app.failures.lock().unwrap().extend(failures);
     let mut panel = app.show().unwrap();
     for (action, code) in [("forget", "HUB_MODE_FIXED"), ("retry", "HUB_ENDING")] {
         assert!(matches!(panel.press(press(action)).await, Next::Again));
@@ -484,7 +674,7 @@ async fn the_way_back_to_the_first_choice_can_be_tried_again() {
         assert_eq!(buttons(&stuck), ONLY_AGAIN);
     }
     assert!(matches!(panel.press(press("retry")).await, Next::Close));
-    assert_eq!(app.left(), 3);
+    assert_eq!(app.left() as usize, LEAVE_TRIES + 3);
 }
 
 #[tokio::test]
@@ -516,6 +706,8 @@ async fn forgetting_goes_on_when_its_window_closes() {
     let profile = Profile::alone().await;
     let app = profile.start().await;
     let running = app.trust().admit().unwrap();
+    // The app is just opening its keys when it should go back to its first choice.
+    app.failures.lock().unwrap().push_back("HUB_MODE_FIXED");
     let mut panel = app.show().unwrap();
     let pressed = timeout(Duration::from_millis(300), panel.press(press("forget"))).await;
     assert!(pressed.is_err() && profile.has_keys());
@@ -525,7 +717,7 @@ async fn forgetting_goes_on_when_its_window_closes() {
     assert_eq!(buttons(&form(&panel)), ONLY_AGAIN);
     drop(running);
     timeout(Duration::from_secs(10), async {
-        while app.left() == 0 {
+        while app.left() < 2 {
             sleep(Duration::from_millis(5)).await;
         }
     })
