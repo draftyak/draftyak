@@ -283,6 +283,22 @@ test("the reply fits a narrow and a wide window and has no WCAG A or AA violatio
 	await expectAccessible(page);
 });
 
+test("a field is high enough to press in every browser, and a check box keeps its shape", async ({
+	page,
+}) => {
+	await openReply(page);
+	await page.getByText("Choose a time").press("Enter");
+	const size = async (label: string) => {
+		const box = await page.getByLabel(label).boundingBox();
+		if (box === null) throw new Error(`DYTEST missing ${label}`);
+		return box;
+	};
+	for (const label of ["Filter loaded conversations", "Filter revisions", "Local date and time"])
+		expect((await size(label)).height, label).toBeGreaterThanOrEqual(44);
+	const { height, width } = await size("Hold it if a new message arrives");
+	expect(height).toBe(width);
+});
+
 test("a queue that didn't load says so and is loaded again by keyboard", async ({ page }) => {
 	await show(page, { screen: "workspace", queue: "loading" });
 	await expect(page.getByRole("status")).toBeVisible();
