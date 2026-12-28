@@ -252,10 +252,17 @@ test("ends without another request", async ({ page }) => {
 });
 
 for (const width of [360, 1280])
-	test(`fits a ${width} pixel wide window`, async ({ page }) => {
+	test(`fills a ${width} pixel wide window and fits it`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 900 });
 		const fits = () =>
-			page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+			page.evaluate(() => {
+				const edge = (selector: string) =>
+					Math.round(document.querySelector(selector)?.getBoundingClientRect().right ?? Number.NaN);
+				return (
+					document.documentElement.scrollWidth <= window.innerWidth &&
+					edge(".application__view") === edge(".application")
+				);
+			});
 		await open(page, "/#/settings");
 		await expect(page.getByLabel("Owner time zone")).toBeVisible();
 		expect(await fits()).toBe(true);
