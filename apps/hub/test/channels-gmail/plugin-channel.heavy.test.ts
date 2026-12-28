@@ -478,13 +478,16 @@ describe("the packaged plugin in its own process", () => {
 	it("gives up a raw message that takes too long, which is no crash of the plugin", async () => {
 		const { f, google, crashes, signIn, readBody } = await setup();
 		signIn(f.ref(), TOKEN, ["m1"]);
-		google.steps.push(pass, drip);
+		// The plugin gives up after thirty seconds too, but counts them from the first call's end.
+		google.steps.push((_response, answer) => void setTimeout(answer, 1_000), pass, pass, drip);
+		const first = readBody(f.ref(), "m1");
 		const late = await readBody(f.ref(), "m1");
+		expect((await first).reply).toMatchObject({ kind: "result", units: 80 });
 		expect(late.reply).toEqual(transient(80));
 		expect(late.bytes.length).toBeGreaterThan(0);
 		// The next call starts another process and doesn't wait for the old one to give up.
 		expect((await readBody(f.ref(), "m1")).reply).toMatchObject({ kind: "result", units: 80 });
-		await until(() => google.requests[1]?.closed === true);
+		await until(() => google.requests[3]?.closed === true);
 		expect(late.ends).toEqual(["abort"]);
 		expect(plugins().map(({ child, beside }) => [beside, isRunning(child)])).toEqual([
 			[0, false],

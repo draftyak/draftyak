@@ -37,9 +37,10 @@ const EXPIRED = `SELECT id FROM main.rawcontent_objects
  WHERE user_id=? AND state='staged' AND (expires_at<=? OR created_at>?)
  ORDER BY expires_at,id LIMIT ?`;
 // Everything that can refer to stored bytes has to be listed here. A parsed row repeats the
-// reference of its message.
+// reference of its message, and an eviction names bytes that are already on their way out.
 const UNREFERENCED = `SELECT o.id,o.expires_at AS expiresAt,CASE
  WHEN EXISTS(SELECT 1 FROM main.content_messages AS m WHERE m.account_id=o.account_id AND m.raw_ref=o.id) THEN 0
+ WHEN EXISTS(SELECT 1 FROM main.gmail_bodies AS b WHERE b.raw_ref=o.id) THEN 0
  WHEN o.id IN (SELECT ref_id FROM main.jobs WHERE state IN ('PENDING','RUNNING')) THEN 0
  WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(r.payload) AS v WHERE length(v.atom)=26) THEN 0
  WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(s.payload) AS v WHERE length(v.atom)=26) THEN 0

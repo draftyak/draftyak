@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/body.ts";
+import { readGmailMessage } from "../../src/channels/gmail/body-read.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
 import type { GmailBodyCall, GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -384,6 +385,29 @@ describe("a message on a slow line", () => {
 		expect(m.signal.aborted).toBe(true);
 		await m.refuse();
 		expect(m.t.count("content_parsed_messages")).toBe(0);
+	});
+
+	it("hands on all that its writer is told", async () => {
+		const t = await setup();
+		const given: unknown[][] = [];
+		const store = {
+			write: async () => {},
+			commit: async (...told: unknown[]) => {
+				given.push(told);
+				return { ref: newId() };
+			},
+			abort: async () => {},
+		};
+		t.box.bodyAnswers.push(async (call) => {
+			await call.openRaw().commit(...([call.signal, "DYTEST more"] as unknown as [AbortSignal]));
+			return refusal("TRANSIENT");
+		});
+		await readGmailMessage(t.box.services, t.box.ref(), t.id(1), {
+			lane: "body",
+			signal: t.stop.signal,
+			openRaw: () => store,
+		});
+		expect(given).toEqual([[expect.any(AbortSignal), "DYTEST more"]]);
 	});
 });
 

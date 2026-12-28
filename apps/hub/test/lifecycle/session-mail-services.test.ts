@@ -613,7 +613,27 @@ describe("stored bytes that nothing refers to", () => {
 		key.destroy();
 	});
 
-	it("are named in the columns of two tables, besides the text of drafts, answers and jobs", () => {
+	it("don't include the bytes of a Gmail message whose text is gone", async () => {
+		const opened = await store(mail, ref, Buffer.from("DYTEST opened"));
+		hub.session.store.write((sql) =>
+			sql.run(
+				"INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at) VALUES(?,?,1,?,1,1)",
+				[newId(), ref.accountId, opened.ref],
+			),
+		);
+		const search = async (): Promise<void> => {
+			age(DAY + 60_000);
+			await (await mail.openRawWriter(ref)).abort();
+			await searched();
+		};
+		await search();
+		expect(stored()).toEqual([opened.ref]);
+		hub.session.store.write((sql) => sql.run("DELETE FROM main.gmail_bodies", []));
+		await search();
+		expect(stored()).toEqual([]);
+	});
+
+	it("are named in the columns of four tables, besides the text of drafts, answers and jobs", () => {
 		// A new table that names stored bytes has to join the search, or they go after a day.
 		const tables = hub.session.store
 			.read((sql) =>
@@ -623,8 +643,10 @@ describe("stored bytes that nothing refers to", () => {
 			)
 			.filter((table) => /raw_?ref|blob_?(?:id|ref)/i.test(table.definition));
 		expect(tables.map((table) => table.name)).toEqual([
+			"committed_body_evictions",
 			"content_messages",
 			"content_parsed_messages",
+			"gmail_bodies",
 		]);
 	});
 

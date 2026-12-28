@@ -102,13 +102,12 @@ export class GmailCallRequests {
 		this.#opened = true;
 		const writer = raw.open();
 		return Object.freeze({
-			write: (bytes, signal) => writer.write(bytes, signal),
-			commit: async (signal) => {
-				const saved = await writer.commit(signal);
+			...writer,
+			commit: async (...told) => {
+				const saved = await writer.commit(...told);
 				this.#saved = true;
 				return saved;
 			},
-			abort: () => writer.abort(),
 		} satisfies JsonMemberWriter);
 	}
 }

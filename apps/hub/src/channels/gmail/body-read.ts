@@ -142,12 +142,11 @@ export function applyGmailRead(
 /** Tells of every piece of the message that arrives. */
 function watched(writer: JsonMemberWriter, arrived: () => void): JsonMemberWriter {
 	return Object.freeze({
+		...writer,
 		write: (bytes, signal) => {
 			if (bytes.length > 0) arrived();
 			return writer.write(bytes, signal);
 		},
-		commit: (signal) => writer.commit(signal),
-		abort: () => writer.abort(),
 	} satisfies JsonMemberWriter);
 }
 

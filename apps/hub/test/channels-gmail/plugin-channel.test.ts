@@ -845,10 +845,12 @@ describe("the raw message", () => {
 		const { signal } = new AbortController();
 		const bytes = Buffer.from("DYTEST raw");
 		await saving.write(bytes, signal);
-		expect(await saving.commit(signal)).toEqual(await writer.commit.mock.results[0]?.value);
+		// Whatever else a writer is ever told has to reach the store as well.
+		const told = [signal, "DYTEST more"] as unknown as [AbortSignal];
+		expect(await saving.commit(...told)).toEqual(await writer.commit.mock.results[0]?.value);
 		await saving.abort();
 		expect(writer.write.mock.calls).toEqual([[bytes, signal]]);
-		expect(writer.commit.mock.calls).toEqual([[signal]]);
+		expect(writer.commit.mock.calls).toEqual([told]);
 		expect(writer.abort).toHaveBeenCalledTimes(1);
 		expect(() => entry.openRaw(other)).toThrow("refused");
 		expect(admission(entry, get(RAW_URL, { saveAs: RAW }), context)).toBe("DENIED");
