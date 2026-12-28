@@ -11,7 +11,11 @@ import type { WorkScope } from "../../src/jobs/database.ts";
 import type { NativeProviderConsent as Consent } from "../../src/policy/consent.ts";
 import type { ProviderInstance, ProviderInstances } from "../../src/policy/instances.ts";
 import type { NativePolicyOperations, PolicyKind } from "../../src/policy/operations.ts";
-import type { ProviderConsentTarget } from "../../src/policy/provider-values.ts";
+import type {
+	ProviderConsentTarget,
+	ProviderDestination,
+	ProviderEndpointDestination,
+} from "../../src/policy/provider-values.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ServiceFixture } from "../m4-pending-admin/service-fixture.ts";
@@ -37,6 +41,38 @@ export const ENDPOINTS: Readonly<Record<"local" | "network" | "cloud" | "own", s
 		cloud: "https://8.8.8.8/v1/chat",
 		own: "https://api.anthropic.com/v1/messages",
 	});
+type ProviderKind = Readonly<Pick<ProviderInstance, "profile" | "endpoint">>;
+/** A server of the owner's own at one of these addresses. */
+export const serverAt = (place: "local" | "network" | "cloud"): ProviderKind =>
+	Object.freeze({ profile: "chat-completions-v1", endpoint: ENDPOINTS[place] });
+
+type Leads = Readonly<Record<ProviderEndpointDestination, ProviderDestination | null>>;
+const NAMED = "https://model.example.com/v1/chat/completions";
+const NOWHERE: Leads = { local: null, "local-network": null, cloud: null };
+const ANYWHERE: Leads = { local: "local", "local-network": "local-network", cloud: "cloud" };
+/**
+ * Every case of the routing rule: what becomes of content with each kind of provider when its
+ * endpoint leads to this computer, the local network or the internet. Null is a refusal.
+ */
+export const ROUTES: readonly (readonly [what: string, kind: ProviderKind, leads: Leads])[] = [
+	[
+		"a hosted provider at its own address",
+		{ profile: "messages-api-v1", endpoint: ENDPOINTS.own },
+		{ ...NOWHERE, cloud: "cloud-no-train" },
+	],
+	[
+		"a hosted provider at another address",
+		{ profile: "messages-api-v1", endpoint: NAMED },
+		NOWHERE,
+	],
+	["a server the owner named", { profile: "chat-completions-v1", endpoint: NAMED }, ANYWHERE],
+	[
+		"a server the owner named, without encryption",
+		{ profile: "chat-completions-v1", endpoint: NAMED.replace("https:", "http:") },
+		{ ...ANYWHERE, cloud: null },
+	],
+	["a plan", { profile: "responses-plan-v1", endpoint: NAMED }, NOWHERE],
+];
 export const PROVIDER_NAME = "DYTEST Übersetzer 例";
 
 export interface StandInProviders {
@@ -102,6 +138,8 @@ export interface PolicyFixture {
 	approve(kind: PolicyKind, ids: readonly [string, string]): Promise<OperationReview>;
 	/** Whether a stored consent lets exactly this provider have the account's content. */
 	covers(target: ProviderConsentTarget): boolean;
+	/** Whether this provider could be approved to draft for the account by itself. */
+	maySelfDraft(target: ProviderConsentTarget): boolean;
 	/** The provider that may draft for the account by itself. */
 	drafting(accountId: string): ProviderConsentTarget | undefined;
 	/** The stored row that lets a provider draft by itself. */
@@ -206,6 +244,7 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 			return review;
 		},
 		covers: (target) => inScope((scope) => consent.covers(scope, owner, target)),
+		maySelfDraft: (target) => inScope((scope) => consent.maySelfDraft(scope, owner, target)),
 		drafting: (accountId) => inScope((scope) => consent.autoDraft(scope, owner, accountId)),
 		draftRow: () =>
 			session.store.read((db) =>

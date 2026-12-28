@@ -3,6 +3,7 @@ import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, UtcMs } from "@draftyak/protocol/scalars";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { providerDestination } from "../ai/routing.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
@@ -25,16 +26,15 @@ import {
 import {
 	captureProviderConsentAcknowledgement as acknowledgement,
 	captureProviderConsentTarget,
-	draftsAlone,
 	PROVIDER_CONSENT_VERSION,
 	type ProviderConsentAcknowledgement,
 	type ProviderConsentTarget,
+	type ProviderDestination,
+	type ProviderEndpointDestination,
 	ProviderPolicyError,
 	providerConsentPinScope,
 	providerContentClass,
-	providerDestination,
 	providerRouteNeedsConsent,
-	rightlyClassed,
 } from "./provider-values.ts";
 
 export type { ProviderConsentAcknowledgement, ProviderConsentTarget } from "./provider-values.ts";
@@ -99,6 +99,34 @@ export interface PolicyTightening {
 	readonly autoDraftStopped: boolean;
 }
 
+/**
+ * Where a provider's content goes when its endpoint leads there, by the routing rule. Undefined
+ * for one that may have none: the rule refuses it, or it may train on what it gets.
+ */
+export function contentDestination(
+	target: Pick<ProviderConsentTarget, "profileId" | "endpoint" | "training">,
+	leads: ProviderEndpointDestination,
+): ProviderDestination | undefined {
+	if (target.training !== "no-train") return undefined;
+	try {
+		return providerDestination(target, leads);
+	} catch {
+		return undefined;
+	}
+}
+/** Whether the hub itself would give this provider the destination that the target names. */
+function rightlyClassed(target: ProviderConsentTarget): boolean {
+	const { destination } = target;
+	const leads = destination === "local" || destination === "local-network" ? destination : "cloud";
+	return contentDestination(target, leads) === destination;
+}
+/** Whether a provider like this could ever draft without being asked each time. */
+function draftsAlone(target: ProviderConsentTarget): boolean {
+	return (
+		(target.destination === "local" || target.destination === "cloud-no-train") &&
+		rightlyClassed(target)
+	);
+}
 /** Only a provider that keeps content from training, with everything the owner had to confirm. */
 function assertConsentable(
 	target: ProviderConsentTarget,
@@ -539,7 +567,7 @@ export class NativeProviderConsent {
 		const account = this.#account(sql, caller.ownerUserId, target);
 		const leads = classification.resolution.destination;
 		let consent: string | null = null;
-		if (providerDestination(target, leads) !== target.destination) throw refused();
+		if (contentDestination(target, leads) !== target.destination) throw refused();
 		if (providerRouteNeedsConsent(target, leads))
 			consent = canonicalize(this.#consent(sql, caller.ownerUserId, target, account));
 		currentGrant.call(this.#authorizer, sql, caller);

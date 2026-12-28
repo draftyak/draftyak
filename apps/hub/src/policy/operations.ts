@@ -33,7 +33,7 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import { classifyEndpoint } from "./classification.ts";
-import { NativeProviderConsent, type PolicyTightening } from "./consent.ts";
+import { contentDestination, NativeProviderConsent, type PolicyTightening } from "./consent.ts";
 import type { ProviderChoice } from "./consent-record.ts";
 import {
 	captureProviderInstance,
@@ -46,7 +46,6 @@ import {
 	type ProviderConsentAcknowledgement,
 	type ProviderConsentTarget,
 	type ProviderEndpointDestination,
-	providerDestination,
 } from "./provider-values.ts";
 
 export const POLICY_OPERATION_TTL_MS: number = STATEMENT_TTL_MS;
@@ -312,7 +311,7 @@ export class NativePolicyOperations {
 		const leads = reviewed?.leads ?? this.#leads(instance, now);
 		const { profile, endpoint, training } = instance;
 		const destination =
-			providerDestination({ profileId: profile, endpoint, training }, leads) ?? refuse("STALE");
+			contentDestination({ profileId: profile, endpoint, training }, leads) ?? refuse("STALE");
 		const target = captureProviderConsentTarget({
 			accountId: account.id,
 			instanceId: instance.id,
