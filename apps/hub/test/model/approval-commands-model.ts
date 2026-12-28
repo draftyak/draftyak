@@ -30,7 +30,8 @@ const { toBase64Url } = await import("@draftyak/protocol/scalars");
 const { renderLocalWallTime } = await import("@draftyak/protocol/schedule");
 const { signStatement } = await import("@draftyak/protocol/sign");
 
-// The rules' own numbers, written down here so that a changed constant in the hub shows.
+// The rules' own numbers, written down here so that a changed one in the hub shows. How far ahead a
+// send may be proposed has its own test, so here HORIZON_MS only limits the challenge and the answer.
 const MINUTE = 60_000,
 	DAY = 86_400_000,
 	CHALLENGE_MS = 120_000,
@@ -66,15 +67,18 @@ export const CASES = [
 	"wrong PIN",
 	"PIN lock",
 	"policy",
+	"asked for an expired item",
 	"schedule too far ahead",
 	"proposed before the last change",
 	"draft locked",
+	"draft locked by a send",
 	"superseded",
 	"old challenge deleted",
 	"approval lapsed",
 	"missed",
 	"schedule missed",
 	"proposal expired",
+	"proposal expired with an approval",
 	"voided",
 	"claimed",
 	"claimed again",
@@ -201,14 +205,14 @@ class Oracle implements Calls {
 		this.#drafts[draft] ??= { updatedAt: this.wall, strict: false };
 		const known = at(this.#drafts, draft),
 			mine = this.items.filter((item) => item.draft === draft),
-			live = mine.some(({ state }) => LIVE.includes(state));
+			live = mine.find(({ state }) => LIVE.includes(state));
 		if (this.#refusal(device)) return "PROPOSAL_STALE";
 		if (this.wall < known.updatedAt) {
 			if (!live) this.#seen["proposed before the last change"]++;
 			return "PROPOSAL_STALE";
 		}
 		if (live) {
-			this.#seen["draft locked"]++;
+			this.#seen[live.state === "SENDING" ? "draft locked by a send" : "draft locked"]++;
 			return "DRAFT_LOCKED";
 		}
 		for (const old of mine)
@@ -237,9 +241,14 @@ class Oracle implements Calls {
 	}
 	issue(item: number, device: number): string {
 		for (const old of this.challenges) if (this.mono - old.mono > CHALLENGE_MS) old.held = false;
-		const refusal = this.#refusal(device),
-			[fault, ...others] = refusal ? [refusal] : this.#itemFaults(at(this.items, item));
-		if (fault?.kind === "schedule too far ahead" && others.length === 0) this.#seen[fault.kind]++;
+		const target = at(this.items, item),
+			refusal = this.#refusal(device),
+			[fault, ...others] = refusal ? [refusal] : this.#itemFaults(target);
+		if (others.length === 0) {
+			if (fault?.kind === "schedule too far ahead") this.#seen[fault.kind]++;
+			if (fault?.kind === "item expired" && this.#undoable(target))
+				this.#seen["asked for an expired item"]++;
+		}
 		if (fault) return fault.code;
 		for (const old of this.challenges) {
 			if (old.consumedAt !== null || old.burnedAt !== null) continue;
@@ -275,7 +284,8 @@ class Oracle implements Calls {
 					kind === first.kind ||
 					// A device that isn't confirmed again has only challenges from the older epoch.
 					(first.kind === "epoch" && kind === "challenge of an older epoch"),
-			)
+			) &&
+			(first.kind !== "item expired" || this.#undoable(at(this.items, asked.item)))
 		)
 			this.#seen[first.kind]++;
 		if (first?.kind === "wrong PIN") this.#failures++;
@@ -374,6 +384,10 @@ class Oracle implements Calls {
 		);
 		return faults;
 	}
+	/** Whether the undo time still fits before the schedule. If not, that refuses an expired item too. */
+	#undoable({ schedule }: Item): boolean {
+		return schedule === null || this.wall + UNDO_MS <= schedule;
+	}
 	#refusal(device: number): Fault | undefined {
 		const { epoch, revoked } = at(this.#devices, device);
 		if (revoked) return { kind: "revoked", code: "DEVICE_REFUSED/DEVICE_REVOKED" };
@@ -434,8 +448,9 @@ class Oracle implements Calls {
 	expired(index: number): boolean {
 		const item = at(this.items, index);
 		if (!PENDING.includes(item.state) || this.wall < item.expiresAt) return false;
+		const approved = this.#live(item).length > 0;
 		this.#end(item, "EXPIRED", null, "missed");
-		this.#seen["proposal expired"]++;
+		this.#seen[approved ? "proposal expired with an approval" : "proposal expired"]++;
 		return true;
 	}
 	void(index: number, reason: string): boolean {
