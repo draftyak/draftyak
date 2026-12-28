@@ -202,7 +202,7 @@ describe("mounted application", () => {
 		expect(hub.requests.toSorted()).toEqual([`GET ${ACCOUNTS}`, `GET ${SETTINGS}`]);
 		expect(hub.streams).toHaveLength(1);
 		expect(stream(hub).request).toEqual({ after: null });
-		expect(screen.getByRole("list", { name: "Accounts on this page" }).children).toHaveLength(2);
+		expect(screen.getByRole("list", { name: "Accounts" }).children).toHaveLength(2);
 		expect(screen.getByText("Connecting live updates.")).toBeTruthy();
 	});
 
@@ -297,13 +297,13 @@ describe("mounted application", () => {
 		);
 		await settle();
 		expect(hub.requests.toSorted()).toEqual([`GET ${ACCOUNTS}`, `GET ${SETTINGS}`]);
-		expect(screen.getByRole("button", { name: "renamed Email" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: /^renamed/ })).toBeTruthy();
 		expect(hub.streams).toHaveLength(1);
 	});
 
 	it.each([
-		["Inbox", "#/inbox", "The inbox isn't available yet."],
-		["Review", "#/review", "Reviewing replies isn't available yet."],
+		["Inbox", "#/inbox", "Choose an account"],
+		["Review", "#/review", "Choose an account to review proposals and scheduled sends."],
 		["Settings", "#/settings", "Working days"],
 	])("opens %s from its button and from the page address", async (name, hash, text) => {
 		const hub = recordingHub();
@@ -339,16 +339,17 @@ describe("mounted application", () => {
 		async (hash) => {
 			const hub = recordingHub();
 			await open(hub, hash);
-			expect(screen.getByText("The inbox isn't available yet.")).toBeTruthy();
+			expect(screen.getByText("Choose an account")).toBeTruthy();
 			expect(window.location.hash).toBe("#/inbox");
 		},
 	);
 
 	it("keeps the chosen account and shows its newest name", async () => {
 		const hub = recordingHub();
-		await open(hub);
+		await open(hub, "#/review");
 		expect(screen.getByText("No account chosen.")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "first Email" }));
+		await settle();
 		expect(screen.getByText(/^Chosen account:/).textContent).toBe("Chosen account: first");
 		fireEvent.click(view("Settings"));
 		hub.alias = "renamed";
@@ -542,6 +543,6 @@ describe("a hub that can't be reached", () => {
 		hub.release();
 		await waitFor(() => expect(screen.getByText("Live updates current.")).toBeTruthy());
 		expect(screen.queryByRole("alert")).toBeNull();
-		expect(screen.getByRole("list", { name: "Accounts on this page" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: /^first/ })).toBeTruthy();
 	});
 });

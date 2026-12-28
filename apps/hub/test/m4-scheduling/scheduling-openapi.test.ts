@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { withMailOperations } from "../../src/api/mail-openapi.ts";
+import { NATIVE_MAIL_API_ROUTE_DESCRIPTORS } from "../../src/api/mail-routes.ts";
 import {
 	buildNativeApiOpenApi,
 	type NativeApiOpenApiDescriptor,
@@ -18,6 +19,10 @@ const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
 
+const mailSchemas = new Set<string>(
+	NATIVE_MAIL_API_ROUTE_DESCRIPTORS.map(({ response }) => response.schemaRef),
+);
+
 /** The document's own schemas in the form the export passes in: references inside each schema. */
 function schemas(): Record<string, Schema> {
 	return Object.fromEntries(
@@ -32,7 +37,7 @@ function schemas(): Record<string, Schema> {
 function build(routes: readonly unknown[], without: readonly string[] = [], mail = false) {
 	const { [OWNER_SETTINGS]: settings = {}, ...rest } = schemas();
 	for (const id of without) delete rest[id];
-	const isMail = ([id]: [string, Schema]) => id.startsWith("draftyak.inbox-api.");
+	const isMail = ([id]: [string, Schema]) => mailSchemas.has(id);
 	const own = Object.entries(rest);
 	const builder = mail
 		? withMailOperations(buildNativeApiOpenApi, Object.fromEntries(own.filter(isMail)))

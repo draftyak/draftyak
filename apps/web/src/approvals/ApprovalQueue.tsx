@@ -3,6 +3,7 @@ import { OutboxItem, type StateReason } from "@draftyak/protocol/entities/outbox
 import type { Schedule } from "@draftyak/protocol/snapshot";
 import { type ReactElement, type ReactNode, useId } from "react";
 import { FlagList } from "../composer/FlagList.tsx";
+import { AttachmentName } from "../conversation/AttachmentName.tsx";
 import { ScheduledTimestamp } from "../scheduling/ScheduledView.tsx";
 import { displayTime } from "../scheduling/scheduled-view-model.ts";
 import { proposalGroup, reviewMatches } from "./proposals.ts";
@@ -315,7 +316,7 @@ function Proposal({
 						<ul aria-label="Proposal attachments">
 							{review.snapshot.attachments.map((file) => (
 								<li key={file.key}>
-									{file.filename}, {file.contentType}, {file.size}{" "}
+									<AttachmentName name={file.filename} />, {file.contentType}, {file.size}{" "}
 									{file.size === 1 ? "byte" : "bytes"}
 								</li>
 							))}

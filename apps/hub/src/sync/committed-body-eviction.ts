@@ -403,6 +403,10 @@ export function stepCommittedBodyEviction(
 		raw = sql.get<RawRow>(RAW, [value.raw.ref]);
 		if (raw?.state !== "discarding" || raw.sha256 !== "" || !rawMatches(raw, value, row))
 			return unavailable();
+		sql.run("UPDATE main.content_messages SET raw_ref=NULL WHERE account_id=? AND raw_ref=?", [
+			value.accountId,
+			value.raw.ref,
+		]);
 	}
 	// Delete the parent only. The existing AFTER DELETE trigger uses OLD.seq,
 	// OLD.scope_token and OLD.cleaned_body to remove its exact FTS entry.

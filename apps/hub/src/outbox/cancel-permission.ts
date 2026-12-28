@@ -34,7 +34,7 @@ export function requireNativeOutboxCancelPermission(
 		nativePeerSpki(registry, peer);
 		const grant = requirePeerDevice.call(authorizer, db, peer, "draft");
 		const preset = registryFacts.call(registry, db, grant.deviceId)?.confirmedPreset;
-		if (preset !== "desktop" && preset !== "cli") throw new AuthzError("UNAVAILABLE");
+		if (preset !== "desktop" && preset !== "cli") throw new AuthzError("PRESET_REFUSED");
 		assertCurrentGrant.call(authorizer, db, grant);
 		return grant;
 	} catch (error) {

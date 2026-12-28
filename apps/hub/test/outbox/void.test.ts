@@ -22,6 +22,7 @@ const {
 	refusal,
 	resignItem,
 	setWall,
+	tamper,
 	version,
 	withFault,
 } = await import("./claim-fixture.ts");
@@ -40,9 +41,12 @@ const { NativeApprovalRestore, resetNativeApprovalStorageForRestoreInTransaction
 const { settleNativeOutboxSends } = await import("../../src/outbox/settle.ts");
 const { claimApprovedSend, readSendClaim } = await import("../../src/outbox/verifier.ts");
 const { ApprovalRows } = await import("../../src/outbox/verifier-rows.ts");
-const { readNativeOutboxOpenPage, voidNativeOutboxItem, voidNativeOutboxItems } = await import(
-	"../../src/outbox/void.ts"
-);
+const {
+	readNativeOutboxOpenPage,
+	stopNativeOutboxItems,
+	voidNativeOutboxItem,
+	voidNativeOutboxItems,
+} = await import("../../src/outbox/void.ts");
 const { sends } = await import("./settle-fixture.ts");
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -813,5 +817,98 @@ describe("stopping many items", () => {
 			"PENDING_APPROVAL",
 			"NEEDS_REAPPROVAL",
 		]);
+	});
+});
+
+describe("stopping every open item of a selector", () => {
+	const noMac = "0".repeat(64);
+	const damage = (f: Fixture, id: string): void =>
+		f.native.store.write((tx) => {
+			tx.run("UPDATE main.outbox SET mac=? WHERE id=?", [noMac, id]);
+		});
+
+	it.each(["row", "approval", "draft lock"] as const)(
+		"leaves an item with a damaged %s alone, which can't be sent either",
+		async (part) => {
+			const f = await setup(),
+				pluginInstanceId = newId(f.time.wall),
+				damaged = await approve(f, "now", on(pluginInstanceId)),
+				scheduled = await approve(f, "at", on(pluginInstanceId)),
+				waiting = await open(f, "RETRY_WAIT", on(pluginInstanceId)),
+				pending = proposal(f, on(pluginInstanceId)),
+				elsewhere = proposal(f, on(newId(f.time.wall)));
+			if (part === "row") damage(f, damaged.id);
+			else if (part === "approval")
+				tamper(f, "approvals", `SET mac='${noMac}' WHERE outbox_id='${damaged.id}'`);
+			else
+				f.native.store.write((tx) =>
+					tx.run("UPDATE main.native_draft_locks SET mac=? WHERE outbox_id=?", [noMac, damaged.id]),
+				);
+			expect(stopNativeOutboxItems(f.target, { pluginInstanceId }, "plugin_quarantined")).toEqual({
+				voided: 3,
+				damaged: 1,
+			});
+			const items = [damaged, scheduled, waiting, pending, elsewhere];
+			expect(
+				states(
+					f,
+					items.map(({ id }) => id),
+				),
+			).toEqual([
+				"APPROVED",
+				"NEEDS_REAPPROVAL",
+				"NEEDS_REAPPROVAL",
+				"NEEDS_REAPPROVAL",
+				"PENDING_APPROVAL",
+			]);
+			expect(() => claim(f, damaged.input)).toThrow();
+			expect(states(f, [damaged.id])).toEqual(["APPROVED"]);
+		},
+	);
+
+	it.each([
+		["first", 0],
+		["last", 101],
+	])("goes through every page when the %s item is damaged", async (_name, index) => {
+		const f = await setup(),
+			{ accountId, ids } = manySends(f, 102),
+			damaged = [...ids].sort()[index] ?? "",
+			stop = () => stopNativeOutboxItems(f.target, { accountId }, "credential_lost");
+		damage(f, damaged);
+		expect(stop()).toEqual({ voided: 101, damaged: 1 });
+		expect(readNativeOutboxOpenPage(f.target, { accountId }).ids).toEqual([damaged]);
+		expect(stop()).toEqual({ voided: 0, damaged: 1 });
+	});
+
+	it.each(["INSERT ON main.audit_events", "INSERT ON main.events", "UPDATE ON main.outbox"])(
+		"isn't done, and calls nothing damaged, while the hub can't write: %s",
+		async (statement) => {
+			const f = await setup(),
+				{ id, binding } = await approve(f, "now"),
+				stop = () =>
+					stopNativeOutboxItems(f.target, { accountId: binding.accountId }, "credential_lost");
+			withFault(f, statement, () => expect(stop).toThrow(stale));
+			expect(states(f, [id])).toEqual(["APPROVED"]);
+			expect(stop()).toEqual({ voided: 1, damaged: 0 });
+			expect(states(f, [id])).toEqual(["NEEDS_REAPPROVAL"]);
+		},
+	);
+
+	it("refuses another reason or selector without a change", async () => {
+		const f = await setup(),
+			{ id, binding } = await approve(f, "now"),
+			{ accountId } = binding,
+			before = everything(f);
+		for (const [selector, reason] of [
+			[{ accountId }, "missed"],
+			[{}, "policy"],
+			[{ accountId, deviceId: accountId }, "policy"],
+			[{ accountId: "short" }, "policy"],
+		] as const)
+			expect(() =>
+				stopNativeOutboxItems(f.target, selector as Selector, reason as "policy"),
+			).toThrow(stale);
+		expect(everything(f)).toEqual(before);
+		expect(states(f, [id])).toEqual(["APPROVED"]);
 	});
 });

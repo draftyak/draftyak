@@ -45,13 +45,15 @@ export const REAL: Library = {
 // Node's own loader, which loads a copy whole and holds less of it than Vitest's module runner.
 const load = createRequire(import.meta.url);
 
+const IMPORTS = "tools/verify/lib/imports.ts";
+
 // A copy of the gate's library in a new folder below `base`, with `from` in lib/imports.ts, or in
 // `file`, replaced by `to`.
 export function importsCopy(
 	base: string,
 	from: string,
 	to: string,
-	file = "tools/verify/lib/imports.ts",
+	file: string = IMPORTS,
 ): Library {
 	return libraryCopy(base, { file, from, to });
 }
@@ -83,13 +85,27 @@ export function libraryCopy(base: string, ...changes: readonly LibraryChange[]):
 	};
 }
 
+// A name counts as a file's own only where two readings of its form agree (ownName). Each change
+// leaves the other reading out, so that a rule's rows show what the rule's own reading takes.
+export const BLOCK_ALONE: LibraryChange = {
+	file: IMPORTS,
+	from: "const read = boundName(tokens, at);\n\tif (read === null || read.scope === null) return read;\n",
+	to: "const read = { scope: { start: 0, end: tokens.length } };\n",
+};
+export const FORM_ALONE: LibraryChange = {
+	file: IMPORTS,
+	from: "const block = ownBlock(tokens, at);\n\tif (block === null) return null;\n",
+	to: "const block = { start: 0, end: tokens.length };\n",
+};
+
 // A copy of lib/imports.ts alone, changed the same way, for what the scanner reads in a text.
 export function scannerCopy(
 	base: string,
 	from: string,
 	to: string,
+	...more: readonly LibraryChange[]
 ): typeof import("../lib/imports.ts") {
-	const at = mutatedLibrary(base, [{ file: "tools/verify/lib/imports.ts", from, to }]);
+	const at = mutatedLibrary(base, [{ file: IMPORTS, from, to }, ...more]);
 	return load(
 		fileURLToPath(at("tools/verify/lib/imports.ts")),
 	) as typeof import("../lib/imports.ts");

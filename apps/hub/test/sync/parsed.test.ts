@@ -399,7 +399,7 @@ describe("native parsed extraction storage", () => {
 		passes(f, source);
 		f.database.write((scope) => f.model.commit(scope, source, mail));
 		const old = savedCacheRow(f, messageId);
-		f.apply([{ ...emailMessage(), labelIds: ["INBOX", "UNREAD"] }]);
+		f.apply([{ ...emailMessage(), internalDate: emailMessage().internalDate + 1 }]);
 		expect(rowCount(f)).toBe(0);
 		restoreOldCacheRow(f, old);
 		expect(f.database.write((scope) => f.model.read(scope, f.ref(), messageId))).toBeUndefined();
