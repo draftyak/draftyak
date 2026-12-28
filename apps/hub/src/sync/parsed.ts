@@ -372,10 +372,13 @@ function ftsMatch(token: string, query: string): string {
 }
 /** What a page shows of a mail's header. 0009_search_headers.sql fills older rows the same way. */
 function searchedHeader(mail: ParsedMail): { subject: string; addresses: string } {
+	// SQLite counts a text only up to a NUL, but its index holds all of it.
+	const shown = (value: string, maximum: number): string =>
+		untrustedText(value, maximum).text.replaceAll("\0", " ");
 	const boxes = [mail.from, mail.replyTo, mail.to, mail.cc, mail.bcc]
 		.flatMap((list) => list.slice(0, MAX_EMAIL_LIST_ITEMS))
-		.map(({ name, address }) => `${untrustedText(name ?? "", 256).text} ${address}`);
-	return { subject: untrustedText(mail.subject, 2000).text, addresses: boxes.join("\n") };
+		.map(({ name, address }) => `${shown(name ?? "", 256)} ${address}`);
+	return { subject: shown(mail.subject, 2000), addresses: boxes.join("\n") };
 }
 interface SourceState {
 	owner: NativeParsedStore;
