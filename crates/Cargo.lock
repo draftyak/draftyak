@@ -1025,6 +1025,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "draftyak-recovery-capsule"
+version = "0.0.0"
+dependencies = [
+ "ring",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "draftyak-sidecar-platform"
 version = "0.0.0"
 dependencies = [
