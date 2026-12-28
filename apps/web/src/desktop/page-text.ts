@@ -47,6 +47,11 @@ export const CHOICE_HELP: readonly StatusAction[] = [seeHelp("openSetup")];
 export const LEAVE_HUB: readonly StatusAction[] = [
 	openWindow("forget", "Forget this hub", "window that asks you first"),
 ];
+export const RESTORE: StatusAction = openWindow(
+	"openRestore",
+	"Bring your hub back from a backup",
+	"window for your backup",
+);
 const UNLOCK_STORE = "If this computer asks for its password store, unlock it there first.";
 const OWN_WINDOW =
 	"It opens in a window of its own that only the DraftYak app can show. This page never sees what you enter there.";

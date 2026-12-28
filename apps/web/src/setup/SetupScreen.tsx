@@ -60,6 +60,8 @@ export interface SetupScreenProps {
 	readonly problem?: string | null;
 	/** What else the host offers after a choice that was refused with this code. */
 	readonly helpFor?: (code: string) => ReactNode;
+	/** Another way to a hub than the choice. */
+	readonly otherwise?: ReactNode;
 }
 
 function Problem({ text, code }: { readonly text: string; readonly code: string }): ReactElement {
@@ -73,7 +75,12 @@ function Problem({ text, code }: { readonly text: string; readonly code: string 
 }
 
 /** The first screen: where the hub runs. A choice counts once the native app confirms it. */
-export function SetupScreen({ shell, problem = null, helpFor }: SetupScreenProps): ReactElement {
+export function SetupScreen({
+	shell,
+	problem = null,
+	helpFor,
+	otherwise,
+}: SetupScreenProps): ReactElement {
 	const titleId = useId();
 	const questionId = useId();
 	const queries = useQueryClient();
@@ -202,6 +209,7 @@ export function SetupScreen({ shell, problem = null, helpFor }: SetupScreenProps
 							{helpFor?.(refusal)}
 						</>
 					)}
+					{otherwise}
 				</section>
 				<p className="setup-screen__privacy">
 					<svg

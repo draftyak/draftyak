@@ -66,6 +66,7 @@ const shell: DesktopShell = Object.freeze({
 	},
 	retry: () => call("shell_retry"),
 	openSetup: () => call("shell_open_setup"),
+	openRestore: () => call("shell_open_restore"),
 	openPairing: () => call("shell_open_pairing"),
 	forget: () => call("shell_forget"),
 	watch: (changed: () => void) => watchNative("shell_watch", changed),

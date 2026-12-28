@@ -120,6 +120,8 @@ export interface DesktopShell {
 	retry(): Promise<ShellState>;
 	/** Opens the trusted window for the PIN. */
 	openSetup(): Promise<ShellState>;
+	/** Opens the trusted window that brings a hub back from a backup. */
+	openRestore(): Promise<ShellState>;
 	/** Opens the trusted window for connecting to another hub. */
 	openPairing(): Promise<ShellState>;
 	/** Opens the trusted window that asks before this app forgets its hub. */

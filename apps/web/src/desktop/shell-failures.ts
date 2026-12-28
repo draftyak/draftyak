@@ -62,6 +62,14 @@ const REASONS: Reasons = [
 		"The files of the old hub couldn't be moved out of the way, so no new hub was started. Nothing was deleted. Another program may have one of them open: restart this computer, then try again.",
 	],
 	[
+		["RESTORE_RUNNING"],
+		"Your hub is coming back from a backup right now, in DraftYak's other window. Let that finish, or stop it there.",
+	],
+	[
+		["RESTORE_UNFINISHED"],
+		"What an earlier try to bring your hub back left behind couldn't be cleared, so no hub was started. Another program may have one of the files open: restart this computer, then try again.",
+	],
+	[
 		["DATA_DIR_SYNCED"],
 		"The folder with the hub's data is inside a folder that another program copies to the cloud. Such copies can damage the database, so the hub didn't start. Leave that folder out of the copies, then try again.",
 	],

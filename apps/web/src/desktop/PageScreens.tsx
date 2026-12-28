@@ -9,6 +9,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { SnapshotStore } from "../platform/snapshot-store.ts";
+import { RestoreOffer } from "../recovery/RestoreOffer.tsx";
 import { SetupFrame } from "../setup/SetupFrame.tsx";
 import { SetupScreen, type SetupScreenProps, type SetupShell } from "../setup/SetupScreen.tsx";
 import { callFailureText } from "./call-failures.ts";
@@ -19,6 +20,7 @@ import { mayChooseAgain, type PageScreen, type PageState, screenOf } from "./pag
 import {
 	CHOICE_HELP,
 	LEAVE_HUB,
+	RESTORE,
 	type StatusAction,
 	type StatusText,
 	statusText,
@@ -236,6 +238,15 @@ export function PageScreens({
 								<Actions page={page} actions={CHOICE_HELP} controller={controller} />
 							</div>
 						)
+					}
+					otherwise={
+						<RestoreOffer
+							action={RESTORE.label}
+							busy={page.running !== null}
+							onOpen={() => controller.run(RESTORE.command)}
+						>
+							<ActionReport page={page} actions={[RESTORE]} />
+						</RestoreOffer>
 					}
 				/>
 			)}
