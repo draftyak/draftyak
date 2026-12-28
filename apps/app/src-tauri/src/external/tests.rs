@@ -1,10 +1,7 @@
-use super::{
-    AddressError, Destination, MAX_ADDRESS, MAX_PAGE_ADDRESS, MailLink, Purpose, UNSAFE_SIGNS,
-};
+use super::{AddressError, Destination, MAX_ADDRESS, MAX_PAGE_ADDRESS, MailLink, UNSAFE_SIGNS};
 use crate::admin::extensions::WebAddress;
 
 const MESSAGE: &str = "01JGDYTEST0000000000000001";
-const CONSENT: &str = "https://accounts.google.com/o/oauth2/v2/auth?client_id=DYTEST&state=DYTEST";
 
 #[test]
 fn only_an_absolute_web_address_without_a_sign_in_becomes_a_destination() {
@@ -112,8 +109,7 @@ fn a_modules_page_may_be_longer_than_a_link_and_is_written_the_same_way() {
         start.to_owned() + &"a".repeat(length - start.len() - end.len()) + end
     };
     let longest = filled(MAX_PAGE_ADDRESS, "");
-    let shown = page(&longest).unwrap();
-    assert_eq!((shown.address(), shown.purpose()), (&*longest, None));
+    assert_eq!(page(&longest).unwrap().address(), longest);
     assert_eq!(Destination::link(&longest), Err(AddressError::TooLong));
     // Its last sign takes three characters once it is encoded.
     let grows = filled(MAX_PAGE_ADDRESS, "|");
@@ -126,50 +122,11 @@ fn a_modules_page_may_be_longer_than_a_link_and_is_written_the_same_way() {
 }
 
 #[test]
-fn an_own_destination_is_encrypted_and_on_exactly_a_listed_host() {
-    let own = |address: &str| Destination::own(Purpose::GoogleSignIn, address);
-    let consent = own(CONSENT).unwrap();
-    assert_eq!(consent.address(), CONSENT);
-    assert_eq!(consent.purpose(), Some(Purpose::GoogleSignIn));
-    assert_eq!(Destination::link(CONSENT).unwrap().purpose(), None);
-    for (address, error) in [
-        (
-            "http://accounts.google.com/o/oauth2/v2/auth",
-            AddressError::OtherHost,
-        ),
-        ("https://accounts.google.com:8443/", AddressError::OtherHost),
-        ("https://accounts.google.com./", AddressError::OtherHost),
-        (
-            "https://accounts.google.com.evil.example/",
-            AddressError::OtherHost,
-        ),
-        (
-            "https://evil.example/accounts.google.com",
-            AddressError::OtherHost,
-        ),
-        ("https://google.com/", AddressError::OtherHost),
-        ("https://my.accounts.google.com/", AddressError::OtherHost),
-        (
-            "https://\u{430}ccounts.google.com/",
-            AddressError::OtherHost,
-        ),
-        (
-            "https://accounts.google.com@evil.example/",
-            AddressError::SignIn,
-        ),
-        ("accounts.google.com", AddressError::Invalid),
-    ] {
-        assert_eq!(own(address), Err(error), "{address}");
-    }
-}
-
-#[test]
 fn every_refusal_has_its_own_code() {
     let codes = [
         AddressError::Invalid.code(),
         AddressError::SignIn.code(),
         AddressError::TooLong.code(),
-        AddressError::OtherHost.code(),
         MailLink::INVALID,
         MailLink::UNKNOWN,
         MailLink::OTHER_HOST,
@@ -217,7 +174,6 @@ fn a_link_that_leads_to_another_host_than_the_shown_one_is_refused() {
     let link = MailLink::new(MESSAGE.into(), 1, "bank.example".into()).unwrap();
     let destination = link.destination("https://Bank.example/login").unwrap();
     assert_eq!(destination.address(), "https://bank.example/login");
-    assert_eq!(destination.purpose(), None);
     for (address, code) in [
         ("https://evil.example/bank.example", MailLink::OTHER_HOST),
         ("https://bank.example.evil.example/", MailLink::OTHER_HOST),
