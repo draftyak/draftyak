@@ -19,6 +19,7 @@ import {
 	instancesFixture,
 	local,
 	refusal,
+	signedIn,
 } from "./instances-fixture.ts";
 
 const open: InstancesFixture[] = [];
@@ -237,35 +238,84 @@ describe("what a draft needs of an instance", () => {
 	});
 });
 
-describe("the lookup of a session", () => {
+describe("the lookup of a session's module", () => {
 	const auth = { kind: "DYTEST-auth", fields: [{ name: "key" }] };
-	const plugins: InstanceLookupSource["plugins"] = {
-		get: (id) =>
-			String(id) === "ai-messages-api"
-				? ({ installed: { manifest: { auth } } } as unknown as PluginRecord)
-				: undefined,
+	const unavailable = (): never => {
+		throw new Error("DYTEST unavailable");
 	};
-	it("finds any owner's instance in any state, once the store is open", async () => {
-		const f = await fixture();
-		let source: InstanceLookupSource | undefined;
-		const lookup = createInstanceLookup(() => source);
-		const owner = f.user();
-		const id = f.create(owner, hosted());
-		connect(f, id);
-		expect(lookup(id)).toBeUndefined();
-		source = { store: f.store, instances: f.instances, plugins };
-		// Its name and its plugin's auth block, and nothing else of it.
-		const found = { name: "Messages", auth };
+	/** A hub whose module takes the credentials of one profile. */
+	const composed = async () => {
+		const { kinds } = exampleKinds("example-kind", ["responses-plan-v1"]);
+		const f = await fixture({ profiles: composedProfiles(COMPOSED), credentialKinds: kinds });
+		const user = f.user();
+		const parts: { owner: string | null; plugins: InstanceLookupSource["plugins"] } = {
+			owner: user,
+			plugins: () => ({
+				get: (id) =>
+					["ai-plan", "ai-messages-api"].includes(id)
+						? ({ installed: { manifest: { auth } } } as unknown as PluginRecord)
+						: undefined,
+			}),
+		};
+		const source = (): InstanceLookupSource => ({
+			store: f.store,
+			instances: f.instances,
+			owner: () => parts.owner,
+			plugins: () => parts.plugins(),
+		});
+		return { f, user, kinds, parts, source, lookup: createInstanceLookup(kinds, source) };
+	};
+
+	it("finds the owner's instance in any state, by its name and its plugin's auth block", async () => {
+		const { f, user, parts, lookup } = await composed();
+		const id = f.create(user, signedIn());
+		connect(f, id, example(id), exampleValue());
+		const found = { name: "DYTEST plan", auth };
 		expect(lookup(id)).toEqual(found);
-		expect(lookup(f.create(f.user(), hosted()))).toEqual(found);
+		expect(Object.isFrozen(lookup(id))).toBe(true);
 		for (const state of ["disabled", "removing"] as const) {
-			f.store.write((tx) => f.instances.setState(tx, owner, id, state));
+			f.store.write((tx) => f.instances.setState(tx, user, id, state));
 			expect(lookup(id)).toEqual(found);
 		}
-		f.store.write((tx) => f.instances.remove(tx, owner, id));
+		f.store.write((tx) => f.instances.remove(tx, user, id));
 		expect(lookup(id)).toBeUndefined();
-		// An instance whose plugin isn't installed has no auth block.
-		expect(lookup(f.create(owner))).toBeUndefined();
+		expect(lookup(newId())).toBeUndefined();
+
+		const others = f.create(f.user(), signedIn());
+		expect(lookup(others)).toBeUndefined();
+		const own = f.create(user, signedIn());
+		parts.owner = null;
+		expect(lookup(own)).toBeUndefined();
+	});
+
+	it("doesn't find an instance that takes a key of another kind", async () => {
+		const { f, user, kinds, parts, source, lookup } = await composed();
+		const keyed = f.create(user, hosted()),
+			keyless = f.create(user, local());
+		connect(f, keyed);
+		expect(lookup(keyed)).toBeUndefined();
+		// Nor does it ask for the plugins then.
+		parts.plugins = unavailable;
+		expect([keyed, keyless].map(lookup)).toEqual([undefined, undefined]);
+		const { kinds: none } = exampleKinds("example-kind", ["responses-api-v1"]);
+		const id = f.create(user, signedIn());
+		expect(createInstanceLookup(none, source)(id)).toBeUndefined();
+		expect(() => createInstanceLookup(kinds, source)(id)).toThrow("DYTEST unavailable");
+	});
+
+	it("doesn't find an instance whose plugin isn't installed", async () => {
+		const { f, user, lookup } = await composed();
+		expect(lookup(f.create(user, signedIn({ pluginId: "ai-other" })))).toBeUndefined();
+	});
+
+	it("throws where it can't read", async () => {
+		const { f, user, kinds, lookup } = await composed();
+		const id = f.create(user, signedIn());
+		expect(() => createInstanceLookup(kinds, unavailable)(id)).toThrow("DYTEST unavailable");
 		expect(() => f.store.read(() => lookup(id))).toThrow();
+		f.tamper(
+			`DROP TRIGGER ai_instances_forward; UPDATE ai_instances SET state='disabled' WHERE id='${id}'`,
+		);
+		expect(refusal(() => lookup(id))).toBe("AI_INSTANCE_UNAVAILABLE");
 	});
 });

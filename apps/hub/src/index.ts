@@ -38,10 +38,6 @@ export {
 	type NewAiInstance,
 } from "./ai/instances/store.ts";
 export {
-	createInstanceLookup,
-	type InstanceLookupSource,
-} from "./ai/instances/stored-lookup.ts";
-export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
 	type ProviderStreamArguments,
