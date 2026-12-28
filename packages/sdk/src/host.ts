@@ -10,7 +10,13 @@ import {
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
 import type { ListenerAck, ListenerRef } from "@draftyak/protocol/listener-v1";
-import { type DraftCall, isStreamedFetch, requestLimit, startDeadline } from "./deadline.ts";
+import {
+	type DraftCall,
+	isSavedFetch,
+	isStreamedFetch,
+	requestLimit,
+	startDeadline,
+} from "./deadline.ts";
 
 export class HostError extends Error {
 	readonly code: HostErrorCode;
@@ -24,6 +30,8 @@ export interface HostRequestOptions {
 	readonly timeoutMs?: number;
 	/** The draft a streamed fetch belongs to, which gives it the draft's limits. */
 	readonly draft?: DraftCall;
+	/** Set for a saved fetch of a message or attachment call, which may take as long as that call. */
+	readonly saving?: boolean;
 	/** The listener whose authority the request presents; only the parent can grant it. */
 	readonly listener?: ListenerRef;
 }
@@ -115,11 +123,13 @@ export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}
 				throw new HostError("BAD_REQUEST");
 			}
 			let draft: DraftCall | undefined;
+			let saving: boolean | undefined;
 			let limitMs: number;
 			let timeoutMs: number;
 			try {
 				draft = options.draft;
-				limitMs = requestLimit(draft);
+				saving = options.saving;
+				limitMs = requestLimit(draft, saving);
 				timeoutMs = options.timeoutMs ?? limitMs;
 			} catch {
 				throw new HostError("BAD_REQUEST");
@@ -128,7 +138,8 @@ export function memoryHost(handler: HostHandler, options: MemoryHostOptions = {}
 				!Number.isFinite(timeoutMs) ||
 				timeoutMs <= 0 ||
 				timeoutMs > limitMs ||
-				(draft && !isStreamedFetch(method, parsed))
+				(draft && !isStreamedFetch(method, parsed)) ||
+				(saving && !isSavedFetch(method, parsed))
 			) {
 				throw new HostError("BAD_REQUEST");
 			}
