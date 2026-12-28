@@ -1,6 +1,7 @@
 [[permission]]
 identifier = "setup"
-description = "Open the next step of the first setup in the approval window."
+description = "Open the next step of the first setup, or bringing a hub back from a backup, in the approval window."
 commands.allow = [
+  "shell_open_restore",
   "shell_open_setup",
 ]

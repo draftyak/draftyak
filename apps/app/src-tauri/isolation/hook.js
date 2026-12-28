@@ -67,6 +67,7 @@
 		review_open: (body) => has(body, "id", "kind") && body.kind === "send" && matches(body.id, ID),
 		shell_forget: (body) => has(body),
 		shell_open_pairing: (body) => has(body),
+		shell_open_restore: (body) => has(body),
 		shell_open_setup: (body) => has(body),
 		shell_retry: (body) => has(body),
 		shell_select_mode: (body) =>

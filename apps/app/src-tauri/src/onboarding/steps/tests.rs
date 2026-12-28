@@ -9,7 +9,7 @@ use std::{
 use draftyak_transport::key_store::testing::TestStore;
 use serde_json::{Value, json};
 
-use super::{Host, HubStage, Steps};
+use super::{Choose, Host, HubStage, Steps};
 use crate::{
     approval::panel::Panel,
     master_key::{HubStartMaterial, LaunchSecret},
@@ -17,6 +17,7 @@ use crate::{
         FirstRun,
         choice::Choice,
         fixture::{CODES, Scene, press, shown, standing, vector_code},
+        restore::tests::Computer,
     },
     shell::Mode,
     sidecar::StartMaterial,
@@ -54,6 +55,9 @@ impl Host for FakeHost {
         self.calls.lock().unwrap().push("restart");
         Ok(())
     }
+    fn is_free(&self) -> bool {
+        !self.fixed.load(Ordering::SeqCst)
+    }
 }
 
 struct App {
@@ -63,6 +67,17 @@ struct App {
     no_window: Arc<AtomicBool>,
 }
 impl App {
+    /// One that can bring a hub back from a backup.
+    fn on(computer: &Computer, client: Option<Arc<HubClient>>, stage: HubStage) -> Self {
+        let app = Self::new(&computer.scene, client, stage);
+        let steps = Arc::into_inner(app.steps).unwrap();
+        let choose: Choose = Arc::new(|| Box::pin(async { Ok(None) }));
+        let steps = steps.with_restores(computer.restores.clone(), choose);
+        Self {
+            steps: Arc::new(steps),
+            ..app
+        }
+    }
     fn new(scene: &Scene, client: Option<Arc<HubClient>>, stage: HubStage) -> Self {
         let host = Arc::new(FakeHost {
             client,
@@ -410,4 +425,97 @@ async fn a_choice_is_kept_for_the_next_launch_and_starts_its_hub() {
     next.steps.clone().select(Mode::Connect).await.unwrap();
     let last = App::new(&scene, None, HubStage::Elsewhere);
     assert_eq!(last.steps.resume().await, Ok(Some(Mode::Connect)));
+}
+
+#[tokio::test]
+async fn a_backup_brings_a_hub_only_to_a_computer_without_one() {
+    let computer = Computer::new(&Value::Null);
+    let app = App::on(&computer, None, HubStage::Elsewhere);
+    let restore = || app.steps.clone().open_restore();
+    restore().await.unwrap();
+    assert_eq!(app.opened(), ["Bring your hub back"]);
+
+    app.host.fixed.store(true, Ordering::SeqCst);
+    assert_eq!(restore().await, Err("RESTORE_NOT_HERE"));
+    app.host.fixed.store(false, Ordering::SeqCst);
+    let database = computer.scene.folder.join("draftyak.db");
+    fs::write(&database, "").unwrap();
+    assert_eq!(restore().await, Err("RESTORE_FOLDER_NOT_EMPTY"));
+    fs::remove_file(&database).unwrap();
+    app.no_window.store(true, Ordering::SeqCst);
+    assert_eq!(restore().await, Err("DYTEST_WINDOW"));
+    app.no_window.store(false, Ordering::SeqCst);
+
+    let running = computer.restores.begin().unwrap();
+    assert_eq!(restore().await, Err("RESTORE_RUNNING"));
+    // Another hub would take its place meanwhile.
+    let select = || app.steps.clone().select(Mode::Hub);
+    assert_eq!(select().await, Err("RESTORE_RUNNING"));
+    assert_eq!(app.calls(), Vec::<&str>::new());
+    drop(running);
+    select().await.unwrap();
+    assert_eq!(app.opened(), Vec::<Value>::new());
+
+    let without = App::new(&computer.scene, None, HubStage::Elsewhere);
+    let refused = without.steps.clone().open_restore().await;
+    assert_eq!(refused, Err("RESTORE_NOT_HERE"));
+}
+
+#[tokio::test]
+async fn a_hub_that_came_back_before_the_app_ended_starts_and_asks_for_its_pin() {
+    let computer = Computer::new(&Value::Null);
+    let first = App::on(&computer, None, HubStage::Elsewhere);
+    assert_eq!(first.steps.resume().await, Ok(None));
+    // Its owner had another hub in mind before, but never connected to it.
+    let connect = first.steps.clone().select(Mode::Connect);
+    connect.await.unwrap();
+    computer.broke_off();
+    let second = App::on(&computer, None, HubStage::Elsewhere);
+    assert_eq!(second.steps.resume().await, Ok(Some(Mode::Connect)));
+    assert!(!computer.has_leftovers());
+    computer.came_back();
+    let script = json!([standing(false), standing(false), standing(true)]);
+    let (client, hub) = computer.scene.client(script).await;
+    let app = App::on(&computer, Some(client), HubStage::Starting);
+    assert_eq!(app.steps.resume().await, Ok(Some(Mode::Hub)));
+    assert_eq!(app.calls(), ["hub"]);
+
+    // While the restore itself goes on, its own window gives the hub the PIN.
+    app.set(HubStage::Ready);
+    let running = computer.restores.begin().unwrap();
+    app.steps.changed().await.unwrap();
+    assert_eq!(app.ask().await, Err("SETUP_HUB_NOT_READY"));
+    assert_eq!(app.opened(), Vec::<Value>::new());
+    drop(running);
+    for _ in 0..2 {
+        app.steps.changed().await.unwrap();
+    }
+    assert_eq!(app.opened(), ["Type the PIN of your hub"]);
+    app.ask().await.unwrap();
+    assert_eq!(app.opened(), ["Type the PIN of your hub"]);
+
+    // The app ended after the hub had taken the PIN and before that was noted here.
+    app.ask().await.unwrap();
+    assert_eq!(app.opened(), Vec::<Value>::new());
+    assert!(!computer.restores.waits_for_pin());
+    assert_eq!(hub.stop().requests, 3);
+
+    // From now on the saved choice starts it.
+    let next = App::on(&computer, None, HubStage::Elsewhere);
+    assert_eq!(next.steps.resume().await, Ok(Some(Mode::Hub)));
+    assert_eq!(next.calls(), ["hub"]);
+}
+
+#[tokio::test]
+async fn a_hub_that_came_back_starts_once_it_was_chosen() {
+    let computer = Computer::new(&Value::Null);
+    computer.came_back();
+    let app = App::on(&computer, None, HubStage::Failed);
+    let start = app.steps.restore_tools().unwrap().start;
+    start().unwrap();
+    // The host held this choice already and had given up.
+    assert_eq!(app.calls(), ["hub", "restart"]);
+    app.set(HubStage::Starting);
+    start().unwrap();
+    assert_eq!(app.calls(), ["hub"]);
 }

@@ -1,6 +1,6 @@
 //! The way out for a hub that refused the recovery code of its start. It does that only when it took
-//! another code earlier and has no owner. So there is no mail in it, as long as this app can't bring
-//! a hub back from a backup: that one has mail before it has an owner.
+//! another code earlier and has no owner. So there is no mail in it: a hub from a backup has mail
+//! before it has an owner, but this app starts that one without a code.
 
 use std::sync::Arc;
 

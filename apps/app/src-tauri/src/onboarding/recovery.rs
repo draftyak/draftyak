@@ -18,7 +18,8 @@ use zeroize::Zeroizing;
 
 use super::{blocking, done::Done, lost_code::LostCodePanel, rename};
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work};
-use crate::master_key::is_hub_file;
+use crate::master_key::{RecoveryForStart, is_hub_file};
+use crate::restore::Restores;
 
 /// What the hub makes from the code, as `mk.recovery` in the profile's folder.
 const HUB_FILE: &str = "mk.recovery";
@@ -67,6 +68,17 @@ enum Plan {
     Asked,
     /// The next one puts the hub's files aside first.
     NewHub,
+}
+
+/// The code for every start of the profile's hub. One that came from a backup has the code of that
+/// backup. Until it has its PIN, it wouldn't start with the code of an earlier hub.
+pub fn for_every_start(keeper: Arc<RecoveryKeeper>, restores: Arc<Restores>) -> RecoveryForStart {
+    Box::new(move |hub_there| {
+        if restores.waits_for_pin() {
+            return Ok(None);
+        }
+        keeper.code_for_start(hub_there)
+    })
 }
 
 /// Keeps the code in the profile's credential store. Every call can wait for the system.

@@ -52,6 +52,9 @@ impl FirstRun for Choices {
     fn open_setup(self: Arc<Self>) -> Work {
         Box::pin(async { Err("NATIVE_NO_SETUP") })
     }
+    fn open_restore(self: Arc<Self>) -> Work {
+        Box::pin(async { Err("NATIVE_NO_SETUP") })
+    }
 }
 
 #[derive(Default)]

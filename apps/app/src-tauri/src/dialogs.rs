@@ -1,5 +1,5 @@
-//! One file that the user chooses in the system's dialog: its content, or where a new one goes. No
-//! path gets out of native code.
+//! A file that the user chooses in the system's dialog: an existing one, its content, or where a new
+//! one goes. No page and no log learns where it is.
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};

@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::{UNREADABLE, read};
 
 /// The system shows no dialog, or one is open already.
-const DIALOG_UNAVAILABLE: &str = "FILE_DIALOG_UNAVAILABLE";
+pub(crate) const DIALOG_UNAVAILABLE: &str = "FILE_DIALOG_UNAVAILABLE";
 
 /// The content of the file that the user chooses, up to `limit` bytes, or `None` if they choose
 /// none. The dialog belongs to `window` and closes once nobody waits for its answer.
@@ -23,14 +23,23 @@ pub async fn read_chosen<R: Runtime>(
     question: Question,
     limit: usize,
 ) -> Result<Option<Zeroizing<Vec<u8>>>, &'static str> {
-    let show = move |owner, answer: Answer| files::choose(owner, question, answer);
-    let Some(path) = chosen(window, show).await? else {
+    let Some(path) = choose_existing(window, question).await? else {
         return Ok(None);
     };
     async_runtime::spawn_blocking(move || read(&path, limit))
         .await
         .unwrap_or(Err(UNREADABLE))
         .map(Some)
+}
+
+/// Where the file is that the user chooses, for a part of the app that hands it on. The dialog behaves
+/// as for [`read_chosen`].
+pub async fn choose_existing<R: Runtime>(
+    window: &WebviewWindow<R>,
+    question: Question,
+) -> Result<Option<PathBuf>, &'static str> {
+    let show = move |owner, answer: Answer| files::choose(owner, question, answer);
+    chosen(window, show).await
 }
 
 /// Where the user wants a new file, or `None` if they want none. The dialog begins with `name`,

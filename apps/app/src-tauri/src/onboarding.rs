@@ -20,6 +20,10 @@ mod new_hub;
 #[cfg(any(feature = "desktop", test))]
 pub mod recovery;
 #[cfg(any(feature = "desktop", test))]
+pub mod restore;
+#[cfg(any(feature = "desktop", test))]
+mod restored;
+#[cfg(any(feature = "desktop", test))]
 pub mod setup;
 #[cfg(any(feature = "desktop", test))]
 pub mod steps;
@@ -36,6 +40,8 @@ pub trait FirstRun: Send + Sync {
     fn select(self: Arc<Self>, mode: Mode) -> Work;
     /// Opens the next unfinished step in the approval window, if there is one.
     fn open_setup(self: Arc<Self>) -> Work;
+    /// Opens the approval window to bring a hub back from a backup, if this computer has none.
+    fn open_restore(self: Arc<Self>) -> Work;
 }
 
 /// Renames a file or a folder. Windows refuses that while another program has it open, such as a

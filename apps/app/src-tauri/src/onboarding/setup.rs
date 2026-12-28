@@ -21,7 +21,7 @@ use crate::{
     transport_adapter::{HubClient, HubError},
 };
 
-const PIN_DIGITS: std::ops::RangeInclusive<usize> = 6..=64;
+pub(super) const PIN_DIGITS: std::ops::RangeInclusive<usize> = 6..=64;
 const PIN: &str = "pin";
 const AGAIN: &str = "again";
 const AUTOSTART: &str = "autostart";
@@ -30,8 +30,8 @@ const CHECK: &str = "check";
 const RESTART: &str = "restart";
 const LATER: &str = "later";
 
-const LENGTH: &str = "The PIN needs 6 to 64 digits, and nothing but digits.";
-const MISMATCH: &str = "The two PINs differ. Type both again.";
+pub(super) const LENGTH: &str = "The PIN needs 6 to 64 digits, and nothing but digits.";
+pub(super) const MISMATCH: &str = "The two PINs differ. Type both again.";
 const NOT_SET: &str = "Your hub has no PIN yet. Type it again.";
 const NO_ANSWER: &str = "The hub still doesn't answer. Wait a moment, then check again.";
 const NO_APPROVAL: &str = "Your hub knows this computer, but without the right to approve messages. A device that has it can change that.";
@@ -110,7 +110,7 @@ impl PinPanel {
         let pin = press.typed.remove(PIN).unwrap_or_default();
         let again = press.typed.remove(AGAIN).unwrap_or_default();
         drop(press);
-        if !PIN_DIGITS.contains(&pin.len()) || !pin.bytes().all(|byte| byte.is_ascii_digit()) {
+        if !is_pin(&pin) {
             return self.again(LENGTH);
         }
         if *pin != *again {
@@ -221,12 +221,16 @@ impl PinPanel {
     }
 }
 
-fn can_approve(status: &DeviceStatus) -> bool {
+pub(super) fn is_pin(text: &str) -> bool {
+    PIN_DIGITS.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+pub(super) fn can_approve(status: &DeviceStatus) -> bool {
     status.confirmed && status.capabilities.contains(&DeviceCapability::Approve)
 }
 
 /// The hub's first PIN. The digits need no escaping.
-fn bootstrap(pin: &str) -> Option<DeviceRequest> {
+pub(super) fn bootstrap(pin: &str) -> Option<DeviceRequest> {
     const START: &[u8] = br#"{"pin":""#;
     const END: &[u8] = br#""}"#;
     // Reserved up front, because growing would leave a copy behind.
@@ -238,7 +242,7 @@ fn bootstrap(pin: &str) -> Option<DeviceRequest> {
 }
 
 /// Why the hub surely didn't take the PIN, and what helps.
-fn refused(error: HubError) -> String {
+pub(super) fn refused(error: HubError) -> String {
     let refusal = match error {
         HubError::Exchange(ExchangeError::Refused(refusal)) => refusal.code(),
         _ => "",

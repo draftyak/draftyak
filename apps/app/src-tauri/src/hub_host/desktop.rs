@@ -6,7 +6,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use draftyak_transport::key_store::StoreError;
+use draftyak_transport::{
+    key_store::{NativeHubMasterKeyStore, StoreError},
+    sidecar::{SidecarError, random_bootstrap_secret},
+};
 use tauri::{AppHandle, Manager, Runtime, async_runtime};
 
 use super::{Device, HUB_ALREADY_STARTED, HubHost, HubPhase, Parts};
@@ -24,11 +27,15 @@ use crate::hub_api::HubApi;
 use crate::link_registration;
 use crate::native_profile::desktop::data_directory;
 use crate::onboarding::{
-    self, FirstRun, choice::Choice, recovery::RecoveryKeeper, steps::HubStage,
+    self, FirstRun,
+    choice::Choice,
+    recovery::{RecoveryKeeper, for_every_start},
+    steps::HubStage,
 };
 use crate::pairing::{self, intake::Place};
 use crate::profile::ProfileChoice;
 use crate::quit::site::Site;
+use crate::restore::{self, Restores};
 use crate::shell::{self, Mode};
 use crate::sidecar::{self, Policy};
 use crate::transport_adapter::HubClient;
@@ -46,9 +53,11 @@ pub(crate) fn manage<R: Runtime>(
 ) -> Result<(), &'static str> {
     let scope = choice.store_scope().map_err(StoreError::code)?;
     let keeper = onboarding::native::keeper(app, scope.clone());
-    let code = keeper.clone();
-    let recovery = Box::new(move |hub_there: bool| code.code_for_start(hub_there));
+    let restores = Arc::new(Restores::new(restore_parts(app, choice)?));
+    let recovery = for_every_start(keeper.clone(), restores.clone());
     let (material, on_ready) = bootstrap::for_app(app, choice, recovery)?;
+    let settled = restores.clone();
+    let material = material.settling(move || settled.settle());
     let refusal = material.last_refusal();
     let upgrade = crate::upgrade::desktop::noted(app).ok_or(UNAVAILABLE)?;
     let material = upgrade.guard(material);
@@ -64,8 +73,27 @@ pub(crate) fn manage<R: Runtime>(
     };
     let host = HubHost::new(parts, Box::new(material), on_ready).map_err(|_| UNAVAILABLE)?;
     app.manage(keeper);
+    app.manage(restores);
     app.manage(Arc::new(host));
     Ok(())
+}
+
+fn restore_parts<R: Runtime>(
+    app: &AppHandle<R>,
+    choice: &ProfileChoice,
+) -> Result<restore::Parts, &'static str> {
+    let scope = choice.store_scope().map_err(StoreError::code)?;
+    let (holder, own) = (app.clone(), app.clone());
+    Ok(restore::Parts {
+        folder: Box::new(move || data_directory(&holder)),
+        keys: Box::new(move || {
+            let store = NativeHubMasterKeyStore::open_profile(&scope).map_err(StoreError::code)?;
+            Ok(Box::new(store))
+        }),
+        launch: Box::new(move |data| sidecar::desktop::launch_in(&own, data)),
+        secret: Box::new(|| random_bootstrap_secret().map_err(SidecarError::code)),
+        policy: Policy::default(),
+    })
 }
 
 /// The profile's device keys, with its folder as the place that says when forgetting the hub isn't
@@ -113,7 +141,8 @@ pub(crate) fn begin<R: Runtime>(
     let keeper = app.state::<Arc<RecoveryKeeper>>().inner().clone();
     let own = app.clone();
     let open = Box::new(move |panel: Box<dyn Panel>| shell::open_panel(&own, panel));
-    onboarding::native::start(app, host.clone(), host.watch(), keeper, open)?;
+    let restores = app.state::<Arc<Restores>>().inner().clone();
+    onboarding::native::start(app, host.clone(), host.watch(), keeper, restores, open)?;
 
     // After the first run, whose choice of a hub the pairing makes too.
     let own = app.clone();
@@ -155,6 +184,10 @@ impl onboarding::steps::Host for HubHost {
 
     fn restart(&self) -> Result<(), &'static str> {
         self.restart()
+    }
+
+    fn is_free(&self) -> bool {
+        self.is_free()
     }
 }
 

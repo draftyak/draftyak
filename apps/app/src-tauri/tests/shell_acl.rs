@@ -88,6 +88,10 @@ impl FirstRun for Steps {
         let taken = self.take("setup");
         Box::pin(async move { taken })
     }
+    fn open_restore(self: Arc<Self>) -> onboarding::Work {
+        let taken = self.take("restore");
+        Box::pin(async move { taken })
+    }
 }
 
 fn bare_app() -> App<MockRuntime> {
@@ -152,6 +156,7 @@ const COMMANDS: &[&str] = &[
     "review_open",
     "shell_forget",
     "shell_open_pairing",
+    "shell_open_restore",
     "shell_open_setup",
     "shell_retry",
     "shell_select_mode",
@@ -1477,15 +1482,19 @@ fn the_page_can_only_ask_for_the_setup_and_learns_the_state_or_a_fixed_code() {
     let (app, steps) = app_with_steps();
     let main = shell::open_main(app.handle()).unwrap();
     let setup = || ask(&main, "shell_open_setup", json!({}));
+    let restore = || ask(&main, "shell_open_restore", json!({}));
     let select = |mode: &str| ask(&main, "shell_select_mode", json!({"mode": mode}));
     assert_eq!(setup(), Ok(untouched()));
+    assert_eq!(restore(), Ok(untouched()));
     select("hub").unwrap();
     assert_eq!(setup().unwrap()["mode"], "hub");
-    assert_eq!(*steps.calls.lock().unwrap(), ["setup", "hub", "setup"]);
+    let calls = ["setup", "restore", "hub", "setup"];
+    assert_eq!(*steps.calls.lock().unwrap(), calls);
 
     *steps.refusal.lock().unwrap() = Some("DYTEST_REFUSED");
     let refused = Err(json!("DYTEST_REFUSED"));
     assert_eq!(setup(), refused);
+    assert_eq!(restore(), refused);
     assert_eq!(select("connect"), refused);
     assert_eq!(state(&main)["mode"], "hub");
 }
@@ -1495,7 +1504,11 @@ fn an_app_without_a_first_run_saves_and_opens_nothing() {
     let app = bare_app();
     app.manage(host());
     let main = shell::open_main(app.handle()).unwrap();
-    for command in ["shell_open_setup", "shell_select_mode"] {
+    for command in [
+        "shell_open_restore",
+        "shell_open_setup",
+        "shell_select_mode",
+    ] {
         let answer = ask(&main, command, json!({"mode": "hub"}));
         assert_eq!(answer, Err(json!("SHELL_UNAVAILABLE")), "{command}");
     }
