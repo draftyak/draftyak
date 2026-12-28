@@ -51,6 +51,8 @@ const ENTRIES: readonly (readonly [string, number])[] = [
 const PACKAGED: readonly string[] = [
 	"tools/bundle-hub/src/cli.ts",
 	"tools/installers/src/build.ts",
+	"tools/installers/src/prepare.ts",
+	"tools/native-app-release/src/cli.ts",
 	"tools/packaging/src/manifest.ts",
 	"tools/packaging/src/npm.ts",
 	"tools/release-guard/src/cli.ts",
