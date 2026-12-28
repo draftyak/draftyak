@@ -3,7 +3,10 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { INBOX_PAGE_ITEMS } from "@draftyak/protocol/inbox-api";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import { MAX_SEARCH_QUERY_SCALARS } from "../src/sync/search.ts";
+import { PLACE_AFTER, PLACE_BEFORE, PLACE_MATCH } from "../src/sync/search-place.ts";
 
 const artifact = new URL("../openapi.json", import.meta.url);
 const entities = new URL("../../../spec/schemas/entities-v1.schema.json", import.meta.url);
@@ -32,12 +35,66 @@ function object(value: unknown): Record<string, unknown> {
 	return value as Record<string, unknown>;
 }
 
+/** The search is this API's own, so its request and its answer aren't in the shared contracts. */
+function searchSchemas(accountId: unknown): Readonly<Record<string, Record<string, unknown>>> {
+	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+	const orNull = (schema: unknown): object => ({ anyOf: [schema, { type: "null" }] });
+	const closed = (properties: Record<string, unknown>): Record<string, unknown> => ({
+		type: "object",
+		properties,
+		required: Object.keys(properties),
+		additionalProperties: false,
+	});
+	const cursor = {
+		type: "string",
+		pattern: "^(?:0|[1-9][0-9]{0,15})\\.[0-7][0-9A-HJKMNP-TV-Z]{25}\\.[0-9a-f]{32}$(?![\\s\\S])",
+		description: "Where the next, older page of the same search starts.",
+	};
+	const text = (maxLength: number): object => ({ type: "string", maxLength });
+	return {
+		"draftyak.native.MailSearchRequest": closed({
+			accountId,
+			query: { type: "string", minLength: 1, maxLength: MAX_SEARCH_QUERY_SCALARS },
+			before: orNull(cursor),
+		}),
+		"draftyak.native.MailSearchPage": closed({
+			accountId,
+			hits: {
+				type: "array",
+				maxItems: INBOX_PAGE_ITEMS,
+				items: closed({
+					messageId: accountId,
+					sentAt: instant,
+					conversation: { $ref: "#/$defs/draftyak.entities.EmailConversation" },
+					place: orNull({
+						...closed({
+							field: { type: "string", enum: ["text", "people", "subject"] },
+							before: text(PLACE_BEFORE),
+							match: text(PLACE_MATCH),
+							after: text(PLACE_AFTER),
+							untrusted: { type: "boolean", const: true },
+						}),
+						description: "Untrusted text around a word that was found. Show it as data.",
+					}),
+				}),
+			},
+			nextBefore: orNull(cursor),
+			oldestAt: orNull(instant),
+			complete: { type: "boolean" },
+		}),
+	};
+}
+
 /** Each mail answer with exactly the definitions that it reaches. */
 function mailSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
 	const definitions = object(object(parseStrict(readFileSync(inbox))).$defs);
+	const shared = ["ConversationPage", "MessagePage", "MessageBody"].map(
+		(name) => `draftyak.inbox-api.${name}`,
+	);
+	const page = object(definitions["draftyak.inbox-api.ConversationPage"]);
+	const own = searchSchemas(object(page.properties).accountId);
 	return Object.fromEntries(
-		["ConversationPage", "MessagePage", "MessageBody"].map((name) => {
-			const id = `draftyak.inbox-api.${name}`;
+		[...shared, ...Object.keys(own)].map((id) => {
 			const reached: Record<string, unknown> = {};
 			const visit = (schema: unknown): void => {
 				for (const [, key = ""] of JSON.stringify(schema).matchAll(/"#\/\$defs\/([^"]+)"/g)) {
@@ -46,7 +103,7 @@ function mailSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>
 					visit(reached[key]);
 				}
 			};
-			const schema = object(definitions[id]);
+			const schema = object(own[id] ?? definitions[id]);
 			visit(schema);
 			return [id, { ...schema, $defs: reached }];
 		}),

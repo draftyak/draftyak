@@ -200,6 +200,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"putOwnerSettings",
 		"requestDraftSend",
 		"saveDraftRevision",
+		"searchMail",
 		"startReplyDraft",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({

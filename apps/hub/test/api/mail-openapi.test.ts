@@ -28,6 +28,15 @@ const messages = route(
 	"MessagePage",
 );
 const body = route("getMessageBody", "/api/v1/messages/{messageId}/body", "MessageBody");
+const native = (name: string): string => `draftyak.native.${name}`;
+const search: NativeApiOpenApiDescriptor = {
+	...body,
+	operationId: "searchMail",
+	method: "POST",
+	path: "/api/v1/search",
+	request: { schemaRef: native("MailSearchRequest"), maxBytes: 4096 },
+	response: { schemaRef: native("MailSearchPage"), maxBytes: 1_048_576 },
+};
 const settings = { ...body, operationId: "getOwnerSettings", path: "/api/v1/settings" };
 const id = { type: "string", minLength: 26, maxLength: 26 };
 const cursor = { type: "string", pattern: "^x$" };
@@ -40,6 +49,8 @@ const schemas: NativeApiOpenApiSchemas = {
 	},
 	[ref("MessagePage")]: { type: "object" },
 	[ref("MessageBody")]: { type: "object" },
+	[native("MailSearchRequest")]: { type: "object" },
+	[native("MailSearchPage")]: { type: "object" },
 };
 const other: NativeApiOpenApiDocument = {
 	openapi: "3.1.0",
@@ -61,16 +72,51 @@ function describeRoutes(
 }
 
 describe("mail reads in the API document", () => {
-	it("adds the three operations and passes everything else on", () => {
+	it("adds the four operations and passes everything else on", () => {
 		const drafts = { ...messages, path: "/api/v1/conversations/{conversationId}/drafts" };
-		const { given, document } = describeRoutes([messages, settings, body, drafts, conversations]);
+		const { given, document } = describeRoutes([
+			messages,
+			search,
+			settings,
+			body,
+			drafts,
+			conversations,
+		]);
 		expect(given).toEqual([[[settings, drafts], { DYTEST: 1 }, { DYTEST: {} }]]);
 		expect(Object.keys(document.paths)).toEqual([
 			"/api/v1/settings",
 			conversations.path,
 			messages.path,
 			body.path,
+			search.path,
 		]);
+		expect(document.paths[search.path]).toEqual({
+			post: {
+				operationId: "searchMail",
+				"x-draftyak-native-only": true,
+				"x-draftyak-capability": "read",
+				requestBody: {
+					required: true,
+					content: {
+						"application/json": {
+							schema: { $ref: `#/components/schemas/${native("MailSearchRequest")}` },
+							"x-draftyak-max-bytes": 4096,
+						},
+					},
+				},
+				responses: expect.objectContaining({
+					"200": {
+						description: expect.any(String),
+						content: {
+							"application/json": {
+								schema: { $ref: `#/components/schemas/${native("MailSearchPage")}` },
+								"x-draftyak-max-bytes": 1_048_576,
+							},
+						},
+					},
+				}),
+			},
+		});
 		const operations = [conversations, messages, body].map(({ path }) => document.paths[path]?.get);
 		expect(
 			operations.map((operation) =>
@@ -115,6 +161,8 @@ describe("mail reads in the API document", () => {
 			ref("ConversationPage"),
 			ref("MessagePage"),
 			ref("MessageBody"),
+			native("MailSearchRequest"),
+			native("MailSearchPage"),
 		]);
 		expect(document.components.schemas[ref("ConversationPage")]).toEqual({
 			type: "object",
@@ -129,21 +177,39 @@ describe("mail reads in the API document", () => {
 	});
 
 	it.each([
-		["a missing route", [conversations, messages]],
-		["a repeated route", [conversations, messages, body, body]],
+		["a missing route", [conversations, messages, search]],
+		["a search without its route", [conversations, messages, body]],
+		["a repeated route", [conversations, messages, body, search, body]],
+		[
+			"a search by its address",
+			[conversations, messages, body, { ...search, method: "GET" } as typeof search],
+		],
+		[
+			"a larger search request",
+			[
+				conversations,
+				messages,
+				body,
+				{ ...search, request: { ...search.request, maxBytes: 4097 } },
+			],
+		],
 		[
 			"another size",
-			[conversations, messages, { ...body, response: { ...body.response, maxBytes: 5 } }],
+			[conversations, messages, search, { ...body, response: { ...body.response, maxBytes: 5 } }],
 		],
 		[
 			"another right",
 			[
 				conversations,
 				messages,
+				search,
 				{ ...body, security: { nativeOnly: true, capability: "admin" } } as typeof body,
 			],
 		],
-		["fewer refusals", [conversations, messages, { ...body, errors: body.errors.slice(1) }]],
+		[
+			"fewer refusals",
+			[conversations, messages, search, { ...body, errors: body.errors.slice(1) }],
+		],
 	])("refuses %s", (_, routes) => {
 		expect(() => describeRoutes([settings, ...routes])).toThrow("Invalid native API description");
 	});
@@ -156,7 +222,7 @@ describe("mail reads in the API document", () => {
 			{ ...schemas, [ref("MessageBody")]: { type: "string" } },
 			{ ...schemas, [ref("MessageBody")]: { type: "object", not: { $ref: "#/$defs/none" } } },
 		])
-			expect(() => describeRoutes([conversations, messages, body], input)).toThrow(
+			expect(() => describeRoutes([conversations, messages, body, search], input)).toThrow(
 				"Invalid native API description",
 			);
 	});

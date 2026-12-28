@@ -86,6 +86,8 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
 			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/search/",
+			"/api/v1/searches",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -94,6 +96,7 @@ describe("native HTTP operation DATA", () => {
 			["get", "/api/v1/accounts/%2f?afterId=%2F"],
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
+			["GET", "/api/v1/search?query=x"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
 		]) {
 			const fixture = incoming(method, path);
@@ -249,6 +252,37 @@ describe("native HTTP operation DATA", () => {
 	});
 });
 
+describe("a mail search", () => {
+	const json = (length: number, type = "application/json") => ({
+		"content-length": String(length),
+		"content-type": type,
+	});
+
+	it.each([1, 4096])("is read from the %i bytes of a POST", async (size) => {
+		const { request } = incoming("POST", "/api/v1/search", json(size));
+		const pending = readNativeHttpOperation(request);
+		finish(request, [Buffer.alloc(size, 0x20)]);
+		expect((await pending).body?.byteLength).toBe(size);
+	});
+
+	it("is refused with a larger body, another type or method, or a query in its address", async () => {
+		for (const [method, path, headers] of [
+			["POST", "/api/v1/search", json(4097)],
+			["POST", "/api/v1/search", json(1, "text/plain")],
+			["POST", "/api/v1/search", {}],
+			["POST", "/api/v1/search?query=x", json(1)],
+			["PUT", "/api/v1/search", json(1)],
+			["GET", "/api/v1/search", json(1)],
+		] as const) {
+			const fixture = incoming(method, path, headers);
+			await expect(readNativeHttpOperation(fixture.request)).rejects.toMatchObject({
+				code: "INVALID_REQUEST",
+			});
+			expectReadRetired(fixture);
+		}
+	});
+});
+
 describe("draft and outbox operations", () => {
 	const draft = `/api/v1/drafts/${"0".repeat(26)}`;
 	const save = `${draft}/revisions`;
@@ -340,6 +374,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/accounts", 1_048_576],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/search", 1_048_576],
 		["/api/v1/outbox", 1_048_576],
 		["/api/v1/drafts", 2_162_688],
 		["/api/v1/messages/x/drafts", 2_162_688],
