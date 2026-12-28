@@ -34,6 +34,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     approval::render::text::hidden,
+    clipboard::{self, Clipboard},
+    instance::{LONGEST_COPY, PairingLink},
     trust::{HubStanding, HubTrust, TrustError},
 };
 pub use problem::Problem;
@@ -88,6 +90,7 @@ impl Clock for Now {
 
 pub struct Setup {
     pub surroundings: Arc<dyn Surroundings>,
+    pub clipboard: Arc<dyn Clipboard>,
     /// The folder of the profile that this app holds.
     pub folder: PathBuf,
     /// What the hub's owner sees this computer called.
@@ -206,8 +209,8 @@ struct State {
     outcome: Option<Outcome>,
     /// Why the last code or press did nothing.
     note: Option<Problem>,
-    /// The panel that is on show.
-    holder: Option<u64>,
+    /// The panels that aren't closed yet. A new one is made before an old one gives way to it.
+    holders: Vec<u64>,
     panels: u64,
     changes: u64,
 }
@@ -341,6 +344,7 @@ struct Look {
 
 struct Shared {
     surroundings: Arc<dyn Surroundings>,
+    clipboard: Arc<dyn Clipboard>,
     records: Arc<Records>,
     device_name: String,
     now: Now,
@@ -550,6 +554,7 @@ impl Connector {
             .unwrap_or_else(|_| Kept::unknown(now));
         let shared = Arc::new(Shared {
             surroundings: setup.surroundings,
+            clipboard: setup.clipboard,
             records,
             device_name: device_name(&setup.device_name),
             now: setup.now,
@@ -612,6 +617,28 @@ impl Connector {
             }
             held
         })
+    }
+
+    /// Takes the code that the owner copied, as [`Self::offer`] does. What this says about anything
+    /// else gives nothing of it away.
+    async fn paste(&self) {
+        let problem = match self.0.clipboard.text(LONGEST_COPY).await {
+            Ok(text) => match text.and_then(|text| PairingLink::from_copy(&text).ok()) {
+                Some(link) => {
+                    // The next form says what came of it.
+                    let _ = self.offer(link.code());
+                    return;
+                }
+                None => Problem::NoCode,
+            },
+            Err(clipboard::Unavailable) => Problem::Clipboard,
+        };
+        self.0.change(|state| {
+            // A link may have come in meanwhile, and then its consent is what the form shows.
+            if state.attempt.is_none() {
+                state.note = Some(problem);
+            }
+        });
     }
 
     /// Whether there is something to show, or a reason why not.
@@ -715,25 +742,26 @@ impl Connector {
         let ticket = {
             let mut state = self.0.state();
             state.panels += 1;
-            state.holder = Some(state.panels);
-            state.panels
+            let ticket = state.panels;
+            state.holders.push(ticket);
+            ticket
         };
         self.ask_now();
         connect::Connect::new(self.clone(), ticket)
     }
 
     fn is_shown(&self) -> bool {
-        self.0.state().holder.is_some()
+        !self.0.state().holders.is_empty()
     }
 
     /// The panel with this number is gone. What the owner hasn't agreed to until then ends with
-    /// it. A device whose numbers were compared goes on waiting for its hub.
+    /// the last one. A device whose numbers were compared goes on waiting for its hub.
     fn let_go(&self, ticket: u64) {
         self.0.change(|state| {
-            if state.holder != Some(ticket) {
+            state.holders.retain(|holder| *holder != ticket);
+            if !state.holders.is_empty() {
                 return;
             }
-            state.holder = None;
             state.note = None;
             state.outcome = None;
             if state.kept.waiting.is_none() {

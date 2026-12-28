@@ -88,7 +88,7 @@ pub enum Block {
         digits: bool,
         max: usize,
     },
-    /// Typed or pasted text that is shown while it is entered, such as a pairing code.
+    /// Typed or pasted text that is shown while it is entered, such as a part of a recovery code.
     Entry {
         name: &'static str,
         label: &'static str,

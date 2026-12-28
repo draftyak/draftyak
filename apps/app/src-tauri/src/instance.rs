@@ -17,6 +17,8 @@ const LINK_SCHEME: &str = "draftyak:";
 const LINK_START: &str = "draftyak://pair#";
 const CODE_PREFIX: &str = "draftyak-pair:v1:";
 const MAX_CODE_BYTES: usize = 1000;
+/// A code or its whole link as somebody copied it, with a little room for spaces around it.
+pub const LONGEST_COPY: usize = MAX_CODE_BYTES + 50;
 // `--profile`, its name and a link. One more shows that there are too many.
 const MAX_ARGUMENTS: usize = 3;
 
@@ -37,6 +39,12 @@ pub struct PairingLink(Zeroizing<String>);
 impl PairingLink {
     pub fn parse(link: &str) -> Result<Self, LaunchRefused> {
         Self::from_code(link.strip_prefix(LINK_START).ok_or(LaunchRefused)?)
+    }
+
+    /// A code, or its whole link, that the owner copied.
+    pub fn from_copy(text: &str) -> Result<Self, LaunchRefused> {
+        let text = text.trim();
+        Self::from_code(text.strip_prefix(LINK_START).unwrap_or(text))
     }
 
     fn from_code(code: &str) -> Result<Self, LaunchRefused> {

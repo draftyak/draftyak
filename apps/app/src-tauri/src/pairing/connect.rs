@@ -1,8 +1,6 @@
 //! The pairing's own steps in the approval window. What the hub calls itself is shown only for the
 //! owner's consent, marked as unproven, and never beside the numbers to compare.
 
-use std::future::ready;
-
 use draftyak_desktop_pairing::AttemptId;
 use draftyak_transport::RefusalCode;
 
@@ -12,19 +10,14 @@ use crate::approval::{
     render::text::Text,
 };
 
-const CODE: &str = "code";
-/// A code or its whole link, with a little room for spaces around it.
-const LONGEST_ENTRY: usize = 1050;
-const LINK_START: &str = "draftyak://pair#";
-
 const AGAIN: &str = "again";
 const ANOTHER: &str = "another";
 const CANCEL: &str = "cancel";
 const CLOSE: &str = "close";
 const CONNECT: &str = "connect";
-const CONTINUE: &str = "continue";
 const DIFFER: &str = "differ";
 const MATCH: &str = "match";
+const PASTE: &str = "paste";
 const STOP: &str = "stop";
 
 /// Shows one moment of the pairing. A press counts for what this shows, not for what came since.
@@ -91,14 +84,10 @@ impl Connect {
         }
     }
 
-    fn pressed(&mut self, press: &Press) -> Next {
+    async fn pressed(&mut self, press: Press) -> Next {
         let connector = &self.connector;
         match (press.action.as_str(), self.attempt()) {
-            (CONTINUE, _) => {
-                let typed = press.typed.get(CODE).map_or("", |code| code.trim());
-                // The next form says what came of it.
-                let _ = connector.offer(typed.strip_prefix(LINK_START).unwrap_or(typed));
-            }
+            (PASTE, _) => connector.paste().await,
             (CONNECT, Some(attempt)) => connector.consent(attempt),
             (MATCH, Some(attempt)) => connector.numbers_match(attempt),
             (DIFFER, Some(attempt)) => connector.numbers_differ(attempt),
@@ -122,17 +111,13 @@ impl Panel for Connect {
                 vec![
                     text(
                         "Open DraftYak on the computer that runs your hub and let it show a \
-                         pairing code for a new device. Then paste the code here.",
+                         pairing code for a new device. Bring that code to this computer, copy it \
+                         here, and then choose Paste pairing code.",
                     ),
-                    Block::Entry {
-                        name: CODE,
-                        label: "Pairing code",
-                        hint: Some("A code works once, and only for a few minutes."),
-                        max: LONGEST_ENTRY,
-                    },
+                    text("A code works once, and only for a few minutes."),
                 ],
                 vec![
-                    button(CONTINUE, "Continue", Style::Main),
+                    button(PASTE, "Paste pairing code", Style::Main),
                     button(CANCEL, "Cancel", Style::Plain),
                 ],
                 false,
@@ -152,11 +137,11 @@ impl Panel for Connect {
                         Block::Facts { facts },
                         text(
                             "Check that your hub's own screen shows the same hub ID. DraftYak \
-                             doesn't connect before you choose Connect.",
+                             doesn't connect before you choose Pair.",
                         ),
                     ],
                     vec![
-                        button(CONNECT, "Connect", Style::Main),
+                        button(CONNECT, "Pair", Style::Main),
                         button(ANOTHER, "Use another code", Style::Plain),
                         button(CANCEL, "Cancel", Style::Plain),
                     ],
@@ -259,8 +244,7 @@ impl Panel for Connect {
     }
 
     fn press(&mut self, press: Press) -> Work<'_> {
-        let next = self.pressed(&press);
-        Box::pin(ready(next))
+        Box::pin(self.pressed(press))
     }
 
     fn refresh(&mut self) -> Option<Next> {

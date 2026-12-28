@@ -25,12 +25,14 @@ use crate::{
     approval::{
         admin_confirm::{Answer, Approver, Failure, explain, passing, pin_fits},
         operation::Asked,
-        panel::{Block, Fact, Form, Next, Panel, Press, Style, Tone, Work},
+        panel::{Block, Button, Fact, Form, Next, Panel, Press, Style, Tone, Work},
         render::text::Text,
     },
+    clipboard::Clipboard,
     transport_adapter::{HubAnswer, HubClient, HubError, HubEvents},
 };
 
+const COPY: &str = "copy";
 const OPEN: &str = "open";
 /// The hub's own limit for a window. It may end one earlier, but never keeps one longer.
 const WINDOW: Duration = Duration::from_secs(300);
@@ -111,6 +113,7 @@ struct Shown {
     news: Arc<Mutex<News>>,
     window: JoinHandle<()>,
     events: JoinHandle<()>,
+    copied: bool,
     /// The form was drawn again since the code ended.
     told: bool,
 }
@@ -131,15 +134,17 @@ enum Stage {
 
 pub struct PairingPanel {
     reach: Reach,
+    clipboard: Arc<dyn Clipboard>,
     timer: Timer,
     stage: Stage,
     problem: Option<String>,
 }
 
 impl PairingPanel {
-    pub fn new(reach: Reach, timer: Timer) -> Self {
+    pub fn new(reach: Reach, clipboard: Arc<dyn Clipboard>, timer: Timer) -> Self {
         Self {
             reach,
+            clipboard,
             timer,
             stage: Stage::Pin,
             problem: None,
@@ -176,6 +181,7 @@ impl PairingPanel {
             window: tokio::spawn(hold(window, timer.clone(), news.clone())),
             events: tokio::spawn(follow(hub, stream, cursor, timer, news.clone())),
             news,
+            copied: false,
             told: false,
         })
     }
@@ -276,8 +282,12 @@ fn line(label: &'static str, value: &str) -> Fact {
 }
 
 impl Shown {
+    fn is_over(&self) -> bool {
+        news(&self.news).ended.is_some()
+    }
+
     fn blocks(&self, timer: &Timer) -> Vec<Block> {
-        if news(&self.news).ended.is_some() {
+        if self.is_over() {
             return vec![notice(
                 Tone::Info,
                 "The code was used or has ended. Looking for the device.",
@@ -290,8 +300,9 @@ impl Shown {
         }));
         let mut blocks = vec![
             Block::Text {
-                text: "Enter this code in DraftYak on the other device. It works once, and only \
-                       while this window is open. Give it to nobody else."
+                text: "Bring this code to the other device, copy it there and choose Paste \
+                       pairing code in DraftYak. It works once, and only while this window is \
+                       open. Give it to nobody else."
                     .into(),
             },
             Block::Facts { facts },
@@ -307,7 +318,21 @@ impl Shown {
             Tone::Info,
             format!("The code ends at {}.", timer.shows(self.ends)),
         ));
+        if self.copied {
+            blocks.push(notice(
+                Tone::Info,
+                "The code was copied on this computer only.",
+            ));
+        }
         blocks
+    }
+
+    fn buttons(&self) -> Vec<Button> {
+        if self.is_over() {
+            Vec::new()
+        } else {
+            vec![button(COPY, "Copy code", Style::Main)]
+        }
     }
 }
 
@@ -326,7 +351,11 @@ impl Panel for PairingPanel {
                 ],
                 vec![button(OPEN, "Show the code", Style::Main), cancel],
             ),
-            Stage::Code(shown) => (shown.blocks(&self.timer), vec![cancel]),
+            Stage::Code(shown) => {
+                let mut buttons = shown.buttons();
+                buttons.push(cancel);
+                (shown.blocks(&self.timer), buttons)
+            }
             Stage::Over => (
                 vec![notice(
                     Tone::Warning,
@@ -352,7 +381,7 @@ impl Panel for PairingPanel {
     fn press(&mut self, mut press: Press) -> Work<'_> {
         Box::pin(async move {
             self.problem = None;
-            match (press.action.as_str(), &self.stage) {
+            match (press.action.as_str(), &mut self.stage) {
                 (CLOSE, _) => {
                     self.closed();
                     return Next::Close;
@@ -360,6 +389,12 @@ impl Panel for PairingPanel {
                 (OPEN, Stage::Pin) => {
                     let pin = press.typed.remove(PIN).unwrap_or_default();
                     self.show_code(&pin).await;
+                }
+                (COPY, Stage::Code(shown)) if !shown.is_over() => {
+                    shown.copied = self.clipboard.copy(shown.code.clone()).await.is_ok();
+                    if !shown.copied {
+                        self.problem = Some("The code couldn't be copied. Try again.".to_owned());
+                    }
                 }
                 (AGAIN, Stage::Over) => self.stage = Stage::Pin,
                 _ => {}
@@ -405,8 +440,12 @@ pub fn open<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<(), &'static
     use tauri::Manager;
 
     let reach = app.try_state::<Reach>().ok_or("HUB_NOT_READY")?;
+    let clipboard = app
+        .try_state::<Arc<dyn Clipboard>>()
+        .ok_or("HUB_NOT_READY")?;
     reach.show(Box::new(PairingPanel::new(
         reach.inner().clone(),
+        clipboard.inner().clone(),
         Timer::system(),
     )))
 }

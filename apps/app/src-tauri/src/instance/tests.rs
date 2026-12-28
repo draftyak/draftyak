@@ -132,6 +132,41 @@ fn refuses_malformed_links() {
     }
 }
 
+#[test]
+fn a_copied_text_is_one_code_or_one_link_with_nothing_around_it_but_spaces() {
+    let longest = format!(
+        "{CODE_PREFIX}{}",
+        "A".repeat(MAX_CODE_BYTES - CODE_PREFIX.len())
+    );
+    for code in [CODE, &longest] {
+        for copied in [
+            code.to_owned(),
+            format!("draftyak://pair#{code}"),
+            format!("\r\n\t draftyak://pair#{code} \u{a0}\r\n"),
+        ] {
+            assert!(copied.len() <= LONGEST_COPY);
+            let link = PairingLink::from_copy(&copied).expect("a usable copy");
+            assert_eq!(link.code(), code);
+        }
+    }
+    for copied in [
+        String::new(),
+        "  ".into(),
+        CODE_PREFIX.into(),
+        format!("{longest}A"),
+        format!("{CODE} {CODE}"),
+        format!("{CODE}\n{CODE}"),
+        format!("Code: {CODE}"),
+        format!("\u{200b}{CODE}"),
+        format!("draftyak://pair#draftyak://pair#{CODE}"),
+        format!("draftyak://pair/#{CODE}"),
+        format!("https://example.invalid/#{CODE}"),
+        "draftyak-pair:v2:RFlURVNU".into(),
+    ] {
+        assert!(PairingLink::from_copy(&copied).is_err(), "{copied}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn refuses_a_link_that_is_not_unicode() {

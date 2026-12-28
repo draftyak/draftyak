@@ -9,6 +9,9 @@ use crate::trust::TrustError;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Problem {
+    /// The clipboard holds something else than a pairing code, or nothing.
+    NoCode,
+    Clipboard,
     /// The text isn't a pairing code that can be used.
     Code(CodecError),
     CodeUsed,
@@ -42,6 +45,8 @@ pub enum Problem {
 impl Problem {
     pub fn code(self) -> &'static str {
         match self {
+            Self::NoCode => "PAIR_CLIPBOARD_NO_CODE",
+            Self::Clipboard => "PAIR_CLIPBOARD_UNAVAILABLE",
             Self::Code(error) => error.code(),
             Self::CodeUsed => "PAIR_CODE_USED",
             Self::Busy => "PAIR_BUSY",
@@ -66,6 +71,14 @@ impl Problem {
 
     pub fn text(self) -> &'static str {
         match self {
+            Self::NoCode => {
+                "No DraftYak pairing code was copied. Copy the whole code from the hub's screen \
+                 and nothing else, then choose Paste pairing code again."
+            }
+            Self::Clipboard => {
+                "The system keeps DraftYak from what was copied, or another program has it just \
+                 now. Copy the code again, then choose Paste pairing code once more."
+            }
             Self::Code(CodecError::Prefix) => {
                 "This isn't a DraftYak pairing code. Copy the whole code from the hub's screen."
             }
