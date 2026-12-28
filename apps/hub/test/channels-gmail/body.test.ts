@@ -143,11 +143,22 @@ describe("opening a message", () => {
 		expect(t.box.bodyCalls).toEqual([]);
 	});
 
-	it("reads the stored bytes again after a label change", async () => {
+	it("keeps the text of a message when only its labels change", async () => {
 		const t = await setup();
 		t.box.bodyAnswers.push(answer(1));
 		await t.open(t.id(1));
 		t.box.answers.push(reply(page("gh1.p.110", [{ ...mail(1), labelIds: ["INBOX", "STARRED"] }])));
+		await t.sync();
+		expect(t.count("content_parsed_messages")).toBe(1);
+		expect((await t.bodies.open(t.box.ref(), t.id(1))).kind).toBe("ready");
+		expect(t.box.bodyCalls).toHaveLength(1);
+	});
+
+	it("reads the stored bytes again after a message moved to another conversation", async () => {
+		const t = await setup();
+		t.box.bodyAnswers.push(answer(1));
+		await t.open(t.id(1));
+		t.box.answers.push(reply(page("gh1.p.110", [mail(1, { threadId: "DYTEST-t2" })])));
 		await t.sync();
 		expect(t.count("content_parsed_messages")).toBe(0);
 		expect((await t.open(t.id(1))).kind).toBe("ready");

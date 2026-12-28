@@ -17,6 +17,7 @@ import {
 	NativeParsedStore,
 } from "../../sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MAX_BYTES } from "../../sync/raw-store.ts";
+import { clearRemovedTexts } from "../../sync/removed-texts.ts";
 import {
 	applyGmailRead,
 	GMAIL_BODY_TOTAL_MS,
@@ -588,6 +589,7 @@ export class GmailBodies implements GmailAccountTask {
 					orphan.messageId,
 					accountId,
 				]);
+				clearRemovedTexts(sql, accountId);
 				sql.run(
 					"UPDATE main.rawcontent_objects SET state='discarding',sha256='' WHERE id=? AND account_id=? AND state='committed'",
 					[orphan.rawRef, accountId],
