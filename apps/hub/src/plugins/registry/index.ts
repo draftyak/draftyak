@@ -91,7 +91,10 @@ export interface PluginRegistry {
 		archive: Uint8Array,
 		expectedGeneration: number,
 	): Promise<PluginRecord>;
-	/** Reserves installed DATA without selecting it or issuing review/activation authority. */
+	/**
+	 * Reserves installed DATA without selecting it or issuing review/activation authority. Damaged files
+	 * of a version that was recorded before are replaced as in `unpackCandidate`.
+	 */
 	reserveBundledCandidate(
 		id: BundledPluginId,
 		version: string,
@@ -106,9 +109,12 @@ export interface PluginRegistry {
 	): PluginCandidateRecord | undefined;
 	/** The candidate already reserved for this version from the current selection, if there is one. */
 	findCandidate(id: BundledPluginId, version: string): PluginCandidateRecord | undefined;
+	/** Whether a reserved candidate's files are all there as they were recorded. Reads no package. */
+	isUnpacked(candidate: PluginCandidateSelection): Promise<boolean>;
 	/**
-	 * Unpacks a reserved candidate again if its folder is gone, and refuses one that has changed. The
-	 * registry keeps what it recorded either way.
+	 * Unpacks a reserved candidate again if its files are gone or damaged. The registry keeps what it
+	 * recorded either way. Damaged files of the selected version are never replaced under it, which
+	 * refuses with `install`; the caller sees to it that no process runs from other ones any more.
 	 */
 	unpackCandidate(
 		candidate: PluginCandidateSelection,
@@ -676,10 +682,7 @@ class Records {
 			const before = preflight();
 			this.#active.add(id);
 			reserved = true;
-			let installed: InstalledPlugin;
-			try {
-				installed = await this.#installer.inspect(id, version, archive);
-			} catch {
+			const same = (): void => {
 				const current = preflight();
 				if (
 					current.owner.id !== before.owner.id ||
@@ -687,7 +690,16 @@ class Records {
 					!sameSelection(current.selected, before.selected)
 				)
 					refuse("conflict");
-				installed = await this.#installer.install(id, version, archive);
+			};
+			let installed: InstalledPlugin;
+			try {
+				installed = await this.#installer.inspect(id, version, archive);
+			} catch {
+				same();
+				installed =
+					this.#isRecorded(id, version) && before.selected?.version !== version
+						? await this.#installer.reinstall(id, version, archive, same)
+						: await this.#installer.install(id, version, archive);
 			}
 			const retained = snapshot(installed, id, lock, this.#root),
 				descriptor = encode(retained);
@@ -749,6 +761,38 @@ class Records {
 			if (reserved && id !== undefined) this.#active.delete(id);
 		}
 	}
+	#isRecorded(id: BundledPluginId, version: string): boolean {
+		return storeRead.call(
+			this.#options.store,
+			(sql: SqlReader) =>
+				sql.get("SELECT 1 AS found FROM main.plugin_versions WHERE plugin_id=? AND version=?", [
+					id,
+					version,
+				]) !== undefined,
+		) as boolean;
+	}
+	/** Reads a reserved candidate again with each call, and refuses once something has overtaken it. */
+	#reserved({
+		id,
+		registryId,
+		versionId,
+		expectedGeneration,
+	}: PluginCandidateSelection): () => PluginCandidateRecord {
+		return () => {
+			const found = this.getCandidate(registryId, versionId);
+			if (found?.id !== id || found.expectedGeneration !== expectedGeneration) refuse("conflict");
+			return found;
+		};
+	}
+	isUnpacked(candidate: PluginCandidateSelection): Promise<boolean> {
+		return this.#track(this.#isUnpacked(candidate));
+	}
+	async #isUnpacked(candidate: PluginCandidateSelection): Promise<boolean> {
+		const current = this.#reserved(candidate);
+		const intact = await this.#installer.isIntact(current().installed);
+		current();
+		return intact;
+	}
 	unpackCandidate(
 		candidate: PluginCandidateSelection,
 		archive: Uint8Array,
@@ -756,24 +800,21 @@ class Records {
 		return this.#track(this.#unpackCandidate(candidate, archive));
 	}
 	async #unpackCandidate(
-		{ id: candidateId, registryId, versionId, expectedGeneration }: PluginCandidateSelection,
+		candidate: PluginCandidateSelection,
 		archive: Uint8Array,
 	): Promise<PluginCandidateRecord> {
 		let reserved: BundledPluginId | undefined;
 		try {
-			const current = (): PluginCandidateRecord => {
-				const found = this.getCandidate(registryId, versionId);
-				if (found?.id !== candidateId || found.expectedGeneration !== expectedGeneration)
-					refuse("conflict");
-				return found;
-			};
+			const current = this.#reserved(candidate);
 			const { pluginId: id, version, installed: recorded } = current();
 			if (this.#active.has(id)) refuse("conflict");
 			this.#active.add(id);
 			reserved = id;
 			const installed = await this.#installer.inspect(id, version, archive).catch(() => {
 				current();
-				return this.#installer.install(id, version, archive);
+				return this.#installer.reinstall(id, version, archive, () => {
+					if (current().from?.version === version) refuse("install");
+				});
 			});
 			const lock = this.#pins.get(pinKey(id, version)) ?? refuse("data");
 			if (encode(snapshot(installed, id, lock, this.#root)) !== encode(recorded)) refuse("data");
@@ -964,6 +1005,7 @@ async function createPluginRegistry(
 			getCandidate: records.getCandidate.bind(records),
 			getCandidateInTransaction: records.getCandidateInTransaction.bind(records),
 			findCandidate: records.findCandidate.bind(records),
+			isUnpacked: records.isUnpacked.bind(records),
 			unpackCandidate: records.unpackCandidate.bind(records),
 			selectCandidate: records.selectCandidate.bind(records),
 			get: records.get.bind(records),

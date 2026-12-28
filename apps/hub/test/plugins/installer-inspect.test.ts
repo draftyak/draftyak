@@ -22,6 +22,7 @@ import {
 } from "../../src/plugins/installer/index.ts";
 import { INSTALLER_MUTEX_FILE } from "../../src/plugins/installer/mutex.ts";
 import {
+	artifactNames,
 	bundle,
 	EXECUTED,
 	expectInstallerMutex,
@@ -64,6 +65,62 @@ function snapshot(root: string): unknown[] {
 	visit(root);
 	return rows;
 }
+
+describe("unpacking a recorded version again", () => {
+	it.each(["changed", "linked away", "a file"])(
+		"sets aside what has its name unread when that is %s, and installs beside it",
+		async (what) => {
+			const f = fixture();
+			const item = bundle();
+			const installer = await f.open([item]);
+			const first = await installer.install(item.id, item.lock.version, item.archive);
+			const { directory } = first.bundle;
+			const outside = path.join(f.dir, "outside");
+			if (what === "changed") {
+				chmodSync(directory, 0o700);
+				writeFileSync(path.join(directory, "extra.mjs"), "DYTEST");
+			} else {
+				chmodSync(directory, 0o700);
+				renameSync(directory, outside);
+				if (what === "a file") writeFileSync(directory, "DYTEST");
+				else symlinkSync(outside, directory, process.platform === "win32" ? "junction" : "dir");
+			}
+			const kept = what === "changed" ? undefined : snapshot(outside);
+			const unused = vi.fn();
+			expect(await installer.reinstall(item.id, item.lock.version, item.archive, unused)).toEqual(
+				first,
+			);
+			expect(await installer.inspect(item.id, item.lock.version, item.archive)).toEqual(first);
+			expect(unused).toHaveBeenCalled();
+			if (kept) expect(snapshot(outside)).toEqual(kept);
+			const [aside, ...rest] = artifactNames(f.root).filter((name) => name !== finalName(item));
+			expect(rest).toEqual([]);
+			expect(aside).toMatch(/^\.damaged-[0-9a-f]{32}$/);
+			expect(globals[EXECUTED]).toBeUndefined();
+		},
+	);
+
+	it("asks nobody when nothing is there, and changes nothing when it is in use", async () => {
+		const f = fixture();
+		const item = bundle();
+		const installer = await f.open([item]);
+		const inUse = vi.fn(() => {
+			throw new Error("DYTEST in use");
+		});
+		const reinstall = () => installer.reinstall(item.id, item.lock.version, item.archive, inUse);
+		const first = await reinstall();
+		expect(inUse).not.toHaveBeenCalled();
+		const before = snapshot(f.root);
+		await expect(reinstall()).rejects.toEqual(refusal);
+		expect(inUse).toHaveBeenCalledOnce();
+		expect(snapshot(f.root)).toEqual(before);
+		const other = bundle("channel-gmail", { body: "export const other = 1;\n" });
+		await expect(
+			installer.reinstall(item.id, item.lock.version, other.archive, vi.fn()),
+		).rejects.toEqual(refusal);
+		expect(await installer.inspect(item.id, item.lock.version, item.archive)).toEqual(first);
+	});
+});
 
 describe("read-only pinned plugin inspection", () => {
 	it("reopens all five exact native pins after the installing factory closed, without writes or execution", async () => {
@@ -178,6 +235,7 @@ describe("read-only pinned plugin inspection", () => {
 			const item = bundle();
 			const installer = await f.open([item]);
 			const installed = await installer.install(item.id, item.lock.version, item.archive);
+			expect(await installer.isIntact(installed)).toBe(true);
 			const target = installed.bundle.directory;
 			const file = path.join(target, "index.mjs");
 			if (alteration === "rewritten") {
@@ -203,6 +261,7 @@ describe("read-only pinned plugin inspection", () => {
 			await expect(installer.inspect(item.id, item.lock.version, item.archive)).rejects.toEqual(
 				refusal,
 			);
+			expect(await installer.isIntact(installed)).toBe(false);
 			expect(snapshot(f.root)).toEqual(before);
 		});
 
