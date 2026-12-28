@@ -6,6 +6,7 @@ import {
 	type OperationReview,
 } from "@draftyak/protocol/device-api";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
+import { NativeAccountProviders } from "../ai/account-provider.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
@@ -92,6 +93,8 @@ export interface NativeApprovals {
 	readonly deliveries: BackupDeliveries;
 	readonly pinChange: PinChangeOperations;
 	readonly policy: NativePolicyOperations;
+	/** Which one provider each account uses; absent without a store of provider instances. */
+	readonly providers: NativeAccountProviders | undefined;
 	readonly records: PendingAdminRecords;
 	/** The kinds a composed module brings; without one it serves none. */
 	readonly registered: RegisteredAdminOperations;
@@ -241,6 +244,7 @@ export function createNativeApprovalsHandle(
 			}),
 			(part) => part.lock(),
 		);
+		const { providerInstances: instances } = ports;
 		const policy = keep(
 			new NativePolicyOperations({
 				store,
@@ -251,10 +255,24 @@ export function createNativeApprovalsHandle(
 				authorizer,
 				identity,
 				clock,
-				...(ports.providerInstances && { instances: ports.providerInstances }),
+				...(instances && { instances }),
 			}),
 			lockNativePolicyOperations,
 		);
+		const providers =
+			instances &&
+			keep(
+				new NativeAccountProviders({
+					store,
+					audit,
+					pins,
+					masterKey,
+					authorizer,
+					clock,
+					instances,
+				}),
+				(part) => part.lock(),
+			);
 		const registered = keep(
 			createRegisteredAdminOperations({ session, authorizer, clock, mode: ports.mode }),
 			(part) => part.lock(),
@@ -345,6 +363,7 @@ export function createNativeApprovalsHandle(
 			deliveries,
 			pinChange,
 			policy,
+			providers,
 			records,
 			registered,
 			challenges,

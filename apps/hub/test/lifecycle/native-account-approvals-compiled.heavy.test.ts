@@ -148,6 +148,10 @@ const assets = [
 		"ai/instances/migrations/0001_ai_instances.sql",
 		"ai/instances/migrations/0001_ai_instances.sql",
 	],
+	[
+		"ai/instances/migrations/0002_account_providers.sql",
+		"ai/instances/migrations/0002_account_providers.sql",
+	],
 ] as const;
 
 it.each(["cached", "closed-before-use"] as const)(

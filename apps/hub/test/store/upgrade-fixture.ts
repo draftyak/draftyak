@@ -154,6 +154,27 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 		native_provider_consents: [
 			{ account_id: accountId, instance_id: id(53), payload: "{}", mac: sha("consent") },
 		],
+		ai_instances: [
+			{
+				id: id(53),
+				owner_user_id: userId,
+				plugin_id: "dytest-plugin",
+				provider_name: "DYTEST server",
+				profile: "chat-completions-v1",
+				endpoint: "http://127.0.0.1:8080/v1/chat/completions",
+				allow_plaintext_lan: 0,
+				format: "json_schema",
+				model: null,
+				settings: "{}",
+				training: "no-train",
+				configuration_revision: 1,
+				state: "enabled",
+				created_at: T0,
+				audit_seq: 1,
+				audit_mac: sha("instance entry"),
+				mac: sha("instance"),
+			},
+		],
 		native_send_attempts: [
 			{
 				id: id(70),

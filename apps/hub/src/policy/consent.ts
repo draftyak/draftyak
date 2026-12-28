@@ -48,6 +48,7 @@ export {
 export const PROVIDER_CONSENT_MIGRATIONS: string = fileURLToPath(
 	new URL("./consent-migrations/", import.meta.url),
 );
+const MAX_UTC_MS = Number.MAX_SAFE_INTEGER;
 const refused = (): ProviderPolicyError => new ProviderPolicyError();
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const requireDevice = Authorizer.prototype.requireDevice;
@@ -60,6 +61,7 @@ const derive = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append;
 const verifyAudit = AuditChain.prototype.verify;
 const lookupAudit = AuditChain.prototype.lookup;
+const verifyScope = AuditChain.prototype.verifyScope;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const consumePin = PinService.prototype.consume;
 const CELLS =
@@ -91,6 +93,20 @@ interface ChoiceEvent {
 	readonly action: string;
 	readonly at: number;
 }
+
+/** What no longer fits a permission. After `account` or `device` it never counts again. */
+export type ProviderConsentLapse = "account" | "device" | "provider" | "other";
+export interface ProviderConsentStanding {
+	readonly instanceId: string;
+	/** When the owner gave the permission. */
+	readonly since: number;
+	/** Null while it counts. */
+	readonly lapsed: ProviderConsentLapse | null;
+}
+/** The provider as it is now, null if it's gone, or undefined if nobody can tell where it leads. */
+export type CurrentProvider = (
+	saved: ProviderConsentTarget,
+) => ProviderConsentTarget | null | undefined;
 
 /** What taking a choice back ended. */
 export interface PolicyTightening {
@@ -435,7 +451,7 @@ export class NativeProviderConsent {
 		accountId: string,
 		instanceId: string,
 	): ChoiceEvent | undefined {
-		verifyAudit.call(this.#audit, sql);
+		verifyScope.call(this.#audit, sql);
 		const { set, end, about } = CHOICES[choice];
 		const named = choice === "auto-draft" ? accountId : instanceId;
 		return lookupAudit
@@ -501,6 +517,67 @@ export class NativeProviderConsent {
 		assertConsentable(target, saved.acknowledgement);
 		this.#assertStanding(sql, ownerId, saved, account);
 		return saved;
+	}
+	#lapse(
+		sql: SqlTransaction,
+		ownerId: string,
+		saved: Saved,
+		current: CurrentProvider,
+	): ProviderConsentLapse | null {
+		const { target, accountGeneration } = saved;
+		const record = accountGet.call(this.#accounts, sql, ownerId, target.accountId);
+		if (record?.account.status !== "active" || record.generation !== accountGeneration)
+			return "account";
+		try {
+			this.#assertStanding(sql, ownerId, saved, this.#account(sql, ownerId, target));
+		} catch {
+			return "device";
+		}
+		const now = current(target);
+		if (now === undefined) return "other";
+		if (now === null || canonicalize(captureProviderConsentTarget(now)) !== canonicalize(target))
+			return "provider";
+		if (saved.at > this.#now()) return "other";
+		assertConsentable(target, saved.acknowledgement);
+		return null;
+	}
+	/**
+	 * Every permission the owner gave this account and didn't take back, with what keeps it from
+	 * counting now. It only reads, in the caller's transaction. A row that isn't the hub's own, or
+	 * an old one put back, holds no permission and isn't listed.
+	 */
+	standings(
+		sql: SqlTransaction,
+		ownerId: string,
+		accountId: string,
+		current: CurrentProvider,
+	): readonly ProviderConsentStanding[] {
+		this.#live();
+		assertStoreTransaction(this.#store, sql);
+		const rows = sql.all<{ payload: string; mac: string }>(
+			`SELECT ${CELLS} FROM main.native_provider_consents WHERE account_id=? ORDER BY instance_id`,
+			[accountId],
+		);
+		const standings: ProviderConsentStanding[] = [];
+		for (const row of rows) {
+			let saved: Saved;
+			try {
+				saved = readProviderConsentRecord(this.#key, row, MAX_UTC_MS, "provider-consent");
+				if (saved.target.accountId !== accountId || saved.ownerId !== ownerId) continue;
+				this.#assertLatest(sql, "provider-consent", saved);
+			} catch {
+				continue;
+			}
+			let lapsed: ProviderConsentLapse | null;
+			try {
+				lapsed = this.#lapse(sql, ownerId, saved, current);
+			} catch {
+				lapsed = "other";
+			}
+			const { instanceId } = saved.target;
+			standings.push(Object.freeze({ instanceId, since: saved.at, lapsed }));
+		}
+		return Object.freeze(standings);
 	}
 	/** Whether a consent covers exactly this provider now; one that can't be read covers nothing. */
 	covers(scope: WorkScope, ownerId: string, input: ProviderConsentTarget): boolean {

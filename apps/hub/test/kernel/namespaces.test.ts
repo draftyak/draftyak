@@ -123,6 +123,7 @@ const requiredAssets = [
 	"policy/consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
 	"ai/instances/migrations/0001_ai_instances.sql",
+	"ai/instances/migrations/0002_account_providers.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -155,6 +156,7 @@ const laterAssets = [
 	["providerconsents", "policy/consent-migrations/0002_policy_approvals.sql"],
 	["hubkeys", "identity/hub-key-rotation/migrations/0001_rotations.sql"],
 	["aiinstances", "ai/instances/migrations/0001_ai_instances.sql"],
+	["aiinstances", "ai/instances/migrations/0002_account_providers.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
 const read = vi.mocked(readFileSync);

@@ -35,7 +35,7 @@ const migrations = [
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
-	["aiinstances", ["0001_ai_instances"]],
+	["aiinstances", ["0001_ai_instances", "0002_account_providers"]],
 	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts"]],
 	["rawcontent", ["0001_raw", "0002_account_purge"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
@@ -56,7 +56,7 @@ const businessTables = [
 	"rawcontent_objects", "rawcontent_chunks",
 	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
 	"chatcontent_message_tokens",
-	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "ai_instances",
+	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "ai_instances", "ai_account_providers",
 ].sort();
 let phase = "admission";
 

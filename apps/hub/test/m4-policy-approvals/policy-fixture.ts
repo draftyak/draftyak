@@ -5,6 +5,7 @@ import type {
 	OperationReview,
 } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
+import type { NativeAccountProviders } from "../../src/ai/account-provider.ts";
 import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
 import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
@@ -125,6 +126,8 @@ export interface PolicyFixture {
 	readonly providers: StandInProviders;
 	readonly service: PendingAdminService;
 	policy(): NativePolicyOperations;
+	/** Which provider each account uses, by the same session. */
+	choices(): NativeAccountProviders;
 	/** A second reader over the same database, as the drafting services will have one. */
 	readonly consent: Consent;
 	inScope<T>(work: (scope: WorkScope) => T): T;
@@ -216,6 +219,11 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 		providers,
 		service,
 		policy: () => approvals.get().policy,
+		choices() {
+			const { providers: choices } = approvals.get();
+			if (!choices) throw new Error("DYTEST no store of providers");
+			return choices;
+		},
 		consent,
 		inScope,
 		open,
