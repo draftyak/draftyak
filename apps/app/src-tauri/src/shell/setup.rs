@@ -1,5 +1,5 @@
-//! The page's request to go on with the first run. The page names no step and no window: native code
-//! finds out what is left to do.
+//! The page's requests to go on with the first run. The page names no step, no window and no file:
+//! native code finds out what is left to do.
 
 use std::sync::Arc;
 
@@ -23,5 +23,16 @@ pub(super) async fn shell_open_setup<R: Runtime>(
 ) -> Result<ShellSnapshot, &'static str> {
     require_main(&window)?;
     first_run(&window)?.open_setup().await?;
+    snapshot(window.app_handle())
+}
+
+/// Opens the approval window to bring a hub back from a backup. The page learns no more of it than
+/// that it is open.
+#[tauri::command]
+pub(super) async fn shell_open_restore<R: Runtime>(
+    window: WebviewWindow<R>,
+) -> Result<ShellSnapshot, &'static str> {
+    require_main(&window)?;
+    first_run(&window)?.open_restore().await?;
     snapshot(window.app_handle())
 }

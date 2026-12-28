@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Work};
 
+pub(super) const TITLE: &str = "DraftYak can't use your password store";
 const AGAIN: &str = "again";
 const LATER: &str = "later";
 
@@ -43,6 +44,19 @@ impl System {
     }
 }
 
+/// What helps on this computer.
+pub(super) fn help() -> Vec<Block> {
+    blocks(THIS)
+}
+
+fn blocks(system: System) -> Vec<Block> {
+    let help = system.help().iter();
+    help.map(|text| Block::Text {
+        text: (*text).into(),
+    })
+    .collect()
+}
+
 pub(super) struct KeyStorePanel {
     system: System,
     /// Starts again what failed. The window comes back if that fails too.
@@ -66,14 +80,9 @@ impl KeyStorePanel {
 
 impl Panel for KeyStorePanel {
     fn form(&self) -> Form {
-        let help = self.system.help().iter();
         Form {
-            title: "DraftYak can't use your password store",
-            blocks: help
-                .map(|text| Block::Text {
-                    text: (*text).into(),
-                })
-                .collect(),
+            title: TITLE,
+            blocks: blocks(self.system),
             problem: self.problem.clone(),
             buttons: vec![
                 Button {

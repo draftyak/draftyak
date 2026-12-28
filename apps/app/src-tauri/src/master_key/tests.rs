@@ -241,6 +241,33 @@ fn the_recovery_code_goes_along_only_while_its_keeper_gives_one() {
 }
 
 #[test]
+fn what_is_left_of_a_restore_goes_before_anything_else_is_read() {
+    let (folder, records) = (Folder::new(), TestStore::new());
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let keeper = move |hub_there| {
+        seen.lock().unwrap().push(hub_there);
+        Ok(None)
+    };
+    let data = folder.0.clone();
+    let mut settles = 0;
+    let mut material = launch_with(&folder, &records, Box::new(keeper)).settling(move || {
+        settles += 1;
+        if settles == 1 {
+            return Err("RESTORE_UNFINISHED");
+        }
+        // The hub that came back gets its place only now.
+        fs::write(data.join("draftyak.db"), "").map_err(|_| "DYTEST_FOLDER")
+    });
+    assert_eq!(frame(&mut material), Err("RESTORE_UNFINISHED"));
+    assert_eq!(stored(&records), None, "a key was made");
+    assert_eq!(frame(&mut material), Err("HUB_MASTER_KEY_MISSING"));
+    records.replace_record(KEY, &[0x52; 32]).unwrap();
+    assert_eq!(frame(&mut material).unwrap().0, hex(&[0x52; 32]));
+    assert_eq!(*asked.lock().unwrap(), [true]);
+}
+
+#[test]
 fn a_folder_that_is_lost_or_unreadable_gets_no_key() {
     let (folder, records) = (Folder::new(), TestStore::new());
     let mut held = vec![None, Some(folder.0.join("missing")), None];

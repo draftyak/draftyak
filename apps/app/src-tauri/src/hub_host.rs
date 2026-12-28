@@ -278,6 +278,13 @@ impl HubHost {
         }
     }
 
+    /// Whether no hub runs here or is about to, and this computer belongs to none.
+    pub fn is_free(&self) -> bool {
+        let opening = self.0.inner().opening;
+        let idle = matches!(self.state().hub, HubPhase::Off | HubPhase::Failed(_));
+        !opening && idle && self.device() == Device::None
+    }
+
     /// Takes the owner's choice, opens the device's keys and starts the hub if it runs here. Returns
     /// before any of that is done. If the keys belong to a hub in the other place, that one counts.
     pub fn start(&self, mode: Mode) -> Result<(), &'static str> {

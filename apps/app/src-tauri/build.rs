@@ -19,6 +19,7 @@ fn main() {
                 "review_open",
                 "shell_forget",
                 "shell_open_pairing",
+                "shell_open_restore",
                 "shell_open_setup",
                 "shell_retry",
                 "shell_select_mode",

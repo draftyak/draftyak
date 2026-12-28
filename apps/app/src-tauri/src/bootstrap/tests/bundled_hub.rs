@@ -17,6 +17,8 @@ use draftyak_protocol::jcs;
 use draftyak_transport::{
     device_events::{DeviceEvent, ResetReason},
     device_request::PRODUCT_ROUTES,
+    key_store::StoreError,
+    sidecar::{SidecarError, random_bootstrap_secret},
 };
 use zeroize::Zeroizing;
 
@@ -24,6 +26,7 @@ use super::*;
 use crate::{
     hub_child::HubLaunch,
     master_key::{HubStartMaterial, LastRefusal},
+    restore::{Parts, Restores},
     sidecar::{HubStatus, HubSupervisor, Policy, StopOutcome},
 };
 
@@ -42,11 +45,34 @@ fn patient() -> Policy {
     }
 }
 
+pub(crate) fn resources() -> PathBuf {
+    let program = env::current_exe().expect("find this test program");
+    let folder = program.ancestors().nth(2).expect("the build folder");
+    folder.to_owned()
+}
+
+fn restores(data: &Path, records: &TestStore) -> Arc<Restores> {
+    let (data, records) = (data.to_owned(), records.clone());
+    Arc::new(Restores::new(Parts {
+        folder: Box::new(move || Some(data.clone())),
+        keys: Box::new(move || {
+            let store = records.open_master_key(KEY).map_err(StoreError::code)?;
+            Ok(Box::new(store))
+        }),
+        launch: Box::new(|data| {
+            HubLaunch::bundled(&resources(), data, env::vars_os()).map_err(|_| "DYTEST_NO_HUB")
+        }),
+        secret: Box::new(|| random_bootstrap_secret().map_err(SidecarError::code)),
+        policy: patient(),
+    }))
+}
+
 /// A profile that this process holds, with a credential store of its own.
 pub(crate) struct Profile {
     root: PathBuf,
     owner: NativeProfileOwner,
     records: TestStore,
+    pub(crate) restores: Arc<Restores>,
 }
 impl Profile {
     pub(crate) fn new() -> Self {
@@ -62,10 +88,12 @@ impl Profile {
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         ));
         let owner = NativeProfileOwner::acquire(&root.join("draftyak"), "com.draftyak.client");
+        let records = TestStore::new();
         Self {
             owner: owner.expect("hold the profile"),
+            restores: restores(&root.join("draftyak"), &records),
             root,
-            records: TestStore::new(),
+            records,
         }
     }
     pub(crate) async fn launch(&self) -> App {
@@ -79,17 +107,16 @@ impl Profile {
     }
     /// A new hub takes the recovery code that its first start brings.
     pub(crate) fn start_with(&self, app: &App, code: Option<[u8; 20]>) -> Running {
-        let program = env::current_exe().expect("find this test program");
-        let resources = program.ancestors().nth(2).expect("the build folder");
         let data = self.data();
-        let launch = HubLaunch::bundled(resources, &data, env::vars_os());
-        let records = self.records.clone();
+        let launch = HubLaunch::bundled(&resources(), &data, env::vars_os());
+        let (records, restores) = (self.records.clone(), self.restores.clone());
         let material = HubStartMaterial::new(
             move || Some(data.clone()),
             move || records.open_master_key(KEY),
             Box::new(move |_| Ok(code.map(Zeroizing::new))),
             app.secret.clone(),
-        );
+        )
+        .settling(move || restores.settle());
         let last = material.last_refusal();
         let (changed, statuses) = mpsc::channel();
         let supervisor = HubSupervisor::start(

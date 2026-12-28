@@ -187,6 +187,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
             panels::panel_close,
             panels::panel_press,
             review::review_open,
+            setup::shell_open_restore,
             setup::shell_open_setup,
             shell_retry,
             shell_select_mode,

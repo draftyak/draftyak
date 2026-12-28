@@ -223,6 +223,7 @@ fn before_the_first_choice_no_hub_runs_and_every_call_is_refused() {
     assert_eq!((state.mode, state.hub), (None, HubPhase::Off));
     assert_eq!(HubLink::state(&host), HubState::Elsewhere);
     assert_eq!(host.device(), Device::None);
+    assert!(host.is_free());
     assert!(host.client().is_none() && host.endpoint().is_none());
     assert_eq!(host.scheduled_summary(), Err(HUB_UNAVAILABLE));
     assert_eq!(host.pause_sync(true), Err(HUB_UNAVAILABLE));
@@ -320,6 +321,7 @@ fn nothing_uses_a_hub_before_its_preparation_is_done() {
         endpoint
     };
     unused();
+    assert!(!host.is_free());
     host.restart().unwrap();
     assert_eq!(host.state().hub, HubPhase::Waiting);
     let endpoint = unused();
@@ -425,6 +427,7 @@ fn an_app_that_ends_before_its_keys_are_open_starts_no_hub() {
     assert_eq!(host.leave(), Err(HUB_MODE_FIXED));
     assert_eq!(host.restart(), Ok(()), "that start is still to come");
     assert_eq!(host.device(), Device::None);
+    assert!(!host.is_free());
     assert_eq!(host.stop(DRAIN), Ok(()));
     unlock.send(()).unwrap();
     until("the keys", || !host.0.inner().opening);
@@ -448,12 +451,14 @@ fn a_profile_whose_keys_cannot_be_opened_says_why_and_can_try_again() {
     host.start(Mode::Hub).unwrap();
     failed(&host, "STORE_UNAVAILABLE");
     assert_eq!(host.device(), Device::Locked);
+    assert!(!host.is_free());
     assert_eq!(host.refusal(), Some(StoreError::Unavailable));
     assert!(host.client().is_none());
     broken.lock().unwrap().take();
     host.retry().unwrap();
     failed(&host, "DYTEST_NO_HUB");
     assert_eq!((host.device(), host.refusal()), (Device::None, None));
+    assert!(host.is_free());
     host.start(Mode::Connect).unwrap();
     reached(&host, &HubPhase::Off);
     assert_eq!(host.state().mode, Some(Mode::Connect));
@@ -725,8 +730,10 @@ fn a_hub_on_another_computer_says_how_it_knows_this_device() {
     }
 
     assert_eq!(host.leave(), Err(HUB_MODE_FIXED));
+    assert!(!host.is_free());
     async_runtime::block_on(client.trust().forget()).unwrap();
     shown(&host, Device::None);
+    assert!(host.is_free());
     host.leave().unwrap();
     assert_eq!(host.state().mode, None);
     let seen = hub.stop();

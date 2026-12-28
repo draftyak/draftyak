@@ -58,6 +58,8 @@ pub enum Refusal {
     Store(StoreError),
     /// The recovery code that has to go along isn't there, for this reason.
     Recovery(&'static str),
+    /// A hub is just coming back from a backup, or what is left of that is in the way.
+    Restore(&'static str),
 }
 impl Refusal {
     pub fn code(self) -> &'static str {
@@ -67,7 +69,7 @@ impl Refusal {
             Self::Missing => "HUB_MASTER_KEY_MISSING",
             Self::Damaged => "HUB_MASTER_KEY_DAMAGED",
             Self::Store(error) => error.code(),
-            Self::Recovery(code) => code,
+            Self::Recovery(code) | Self::Restore(code) => code,
         }
     }
 }
@@ -93,6 +95,7 @@ impl LastRefusal {
 /// Reads the key again for every start, so that a store that was locked can be unlocked in between
 /// and no key stays in this process.
 pub struct HubStartMaterial {
+    settle: Box<dyn FnMut() -> Result<(), &'static str> + Send>,
     folder: Box<dyn FnMut() -> Option<PathBuf> + Send>,
     store: Box<dyn FnMut() -> Result<NativeHubMasterKeyStore, StoreError> + Send>,
     recovery: RecoveryForStart,
@@ -115,6 +118,7 @@ impl HubStartMaterial {
         secret: LaunchSecret,
     ) -> Self {
         Self {
+            settle: Box::new(|| Ok(())),
             folder: Box::new(folder),
             store: Box::new(store),
             recovery,
@@ -123,12 +127,23 @@ impl HubStartMaterial {
         }
     }
 
+    /// `settle` ends what is left of a restore. It runs first at every start, because until then
+    /// neither the files nor the key tell whether this profile has a hub. An error is a fixed code.
+    pub fn settling(
+        mut self,
+        settle: impl FnMut() -> Result<(), &'static str> + Send + 'static,
+    ) -> Self {
+        self.settle = Box::new(settle);
+        self
+    }
+
     pub fn last_refusal(&self) -> LastRefusal {
         self.last.clone()
     }
 
     fn frame(&mut self) -> Result<StartFrame, Refusal> {
         let folder = (self.folder)().ok_or(Refusal::ProfileLost)?;
+        (self.settle)().map_err(Refusal::Restore)?;
         let hub_there = holds_hub(&folder)?;
         let store = (self.store)()?;
         let key = match store.load() {
