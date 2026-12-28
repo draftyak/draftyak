@@ -33,7 +33,7 @@ import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
 import type { BundledPluginId, InstalledPlugin } from "../../../src/plugins/installer/index.ts";
 import type { PluginCandidateRecord, PluginRegistry } from "../../../src/plugins/registry/index.ts";
 import type { PluginActivation, PluginHostHandler } from "../../../src/plugins/supervisor/index.ts";
-import type { SqlTransaction } from "../../../src/store/store.ts";
+import type { HubStore, SqlTransaction, SqlValue } from "../../../src/store/store.ts";
 import {
 	device,
 	idOf,
@@ -388,8 +388,44 @@ export class World {
 	}
 }
 
+/**
+ * What the database would hold if another plugin were on as well: the first one's rows once more,
+ * under the other id.
+ */
+export function repeatRows(
+	store: HubStore,
+	from: string,
+	to: string,
+): { readonly instanceId: string; readonly registryId: string; readonly versionId: string } {
+	const [instanceId, registryId, versionId] = [newId(), newId(), newId()] as const;
+	store.write((sql) => {
+		const repeat = (table: string, changes: Readonly<Record<string, string>>): void => {
+			const row = sql.get<Record<string, SqlValue>>(
+				`SELECT * FROM main.${table} WHERE plugin_id=?`,
+				[from],
+			);
+			if (!row) throw new Error("DYTEST plugin off");
+			const values = Object.values({ ...row, plugin_id: to, ...changes });
+			sql.run(
+				`INSERT INTO main.${table}(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
+				values,
+			);
+		};
+		repeat("plugin_versions", { id: versionId });
+		repeat("plugin_registry_identities", { id: registryId });
+		repeat("plugin_generations", { id: registryId, version_id: versionId });
+		repeat("plugin_instances", {
+			id: instanceId,
+			registry_id: registryId,
+			version_id: versionId,
+			operation_id: newId(),
+		});
+	});
+	return { instanceId, registryId, versionId };
+}
+
 export function request(
-	{ registryId, versionId }: PluginCandidateRecord,
+	{ registryId, versionId }: Pick<PluginCandidateRecord, "registryId" | "versionId">,
 	kind: PluginReview["kind"] = "plugin.install",
 ): unknown {
 	return { kind, ids: [registryId, versionId] };

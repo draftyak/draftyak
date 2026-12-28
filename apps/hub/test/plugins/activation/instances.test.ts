@@ -10,11 +10,13 @@ import {
 	isPluginInstanceOn,
 	recordInstance,
 } from "../../../src/plugins/activation/instances.ts";
-import type { BundledPluginId } from "../../../src/plugins/installer/index.ts";
+import { BUNDLED_PLUGIN_IDS, type BundledPluginId } from "../../../src/plugins/installer/index.ts";
 import type { PluginRecord, PluginRegistry } from "../../../src/plugins/registry/index.ts";
+import { PLUGIN_ID } from "../../../src/plugins/supervisor/generation.ts";
 import type { SqlTransaction } from "../../../src/store/store.ts";
 import type { Bundle } from "../installer-fixtures.ts";
 import { bundle, fixture, removeFixtures } from "../registry/helpers.ts";
+import { outcome, repeatRows } from "./helpers.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const fixtures: Fixture[] = [];
@@ -230,6 +232,25 @@ describe("the active instance of a plugin", { concurrent: false }, () => {
 		}
 	});
 
+	it("is never on for another plugin, even with every row of one that is on", async () => {
+		const { current, registry } = await setup();
+		await approve(current, registry, first);
+		const { store } = current.native;
+		const bundled = repeatRows(store, first.id, slack.id);
+		const unknown = repeatRows(store, first.id, "channel-teams");
+		const on = () =>
+			[bundled, unknown].map(({ instanceId }) =>
+				current.native.store.read((sql) => isPluginInstanceOn(sql, instanceId)),
+			);
+		expect(active(current, slack.id)?.pluginInstanceId).toBe(bundled.instanceId);
+		expect(outcome(() => active(current, "channel-teams" as BundledPluginId))).toEqual({
+			code: "input",
+		});
+		expect(on()).toEqual([true, false]);
+		await current.reopen();
+		expect(on()).toEqual([true, false]);
+	});
+
 	it("carries what the owner approved to the hub's own start check", async () => {
 		const { current, registry } = await setup();
 		const { id, selected } = await approve(current, registry, first);
@@ -251,6 +272,33 @@ describe("the instance table", { concurrent: false }, () => {
 			native.store.write((sql) => {
 				work(sql);
 			});
+	/** Inserts a whole row, but for these changes, for a plugin that is selected and not approved. */
+	async function inserter(current: Fixture, registry: PluginRegistry) {
+		const candidate = await registry.reserveBundledCandidate(slack.id, "1.0.0", slack.archive, 0);
+		const other = current.database.write((scope) => registry.selectCandidate(scope, candidate));
+		const row = {
+			id: newId(),
+			plugin_id: slack.id,
+			registry_id: other.id,
+			version_id: other.versionId,
+			epoch: 0,
+			generation: 1,
+			artifact_digest: "a".repeat(64),
+			surface_digest: "b".repeat(64),
+			review_digest: "c".repeat(64),
+			operation_id: newId(),
+			activated_at: 1,
+		};
+		return (changes: Record<string, string | number>) => {
+			const values = Object.values({ ...row, ...changes });
+			return write(current, (sql) =>
+				sql.run(
+					`INSERT INTO main.plugin_instances(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
+					values,
+				),
+			);
+		};
+	}
 
 	it("only moves an instance forward", async () => {
 		const { current, registry } = await setup();
@@ -305,33 +353,10 @@ describe("the instance table", { concurrent: false }, () => {
 	it("takes only whole rows of a known record", async () => {
 		const { current, registry } = await setup();
 		await approve(current, registry, first);
-		const candidate = await registry.reserveBundledCandidate(slack.id, "1.0.0", slack.archive, 0);
-		const other = current.database.write((scope) => registry.selectCandidate(scope, candidate));
 		const [used] = current.native.store.read((sql) =>
 			sql.all<{ id: string }>("SELECT operation_id AS id FROM main.plugin_instances"),
 		);
-		const row = {
-			id: newId(),
-			plugin_id: slack.id,
-			registry_id: other.id,
-			version_id: other.versionId,
-			epoch: 0,
-			generation: 1,
-			artifact_digest: "a".repeat(64),
-			surface_digest: "b".repeat(64),
-			review_digest: "c".repeat(64),
-			operation_id: newId(),
-			activated_at: 1,
-		};
-		const insert = (changes: Record<string, string | number>) => {
-			const values = Object.values({ ...row, ...changes });
-			return write(current, (sql) =>
-				sql.run(
-					`INSERT INTO main.plugin_instances(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
-					values,
-				),
-			);
-		};
+		const insert = await inserter(current, registry);
 		const wrong: readonly Record<string, string | number>[] = [
 			{ id: "short" },
 			{ registry_id: newId() },
@@ -345,6 +370,40 @@ describe("the instance table", { concurrent: false }, () => {
 		expect(rows(current)).toHaveLength(1);
 		insert({})();
 		expect(rows(current)).toHaveLength(2);
+	});
+
+	it("takes every id that has a plugin's form, and no other", async () => {
+		const { current, registry } = await setup();
+		const insert = await inserter(current, registry);
+		const valid = [...BUNDLED_PLUGIN_IDS, "channel-teams", "a", "7", "a-", "a--b", "x".repeat(64)];
+		const invalid = [
+			"",
+			"-a",
+			"A",
+			"CHANNEL-GMAIL",
+			"channel_gmail",
+			"channel.gmail",
+			"channel gmail",
+			"@draftyak/channel-gmail",
+			"channel-gmail\n",
+			"channel-gmail\0",
+			"channel-gmail\0A",
+			"\0",
+			"channel-gm\u00e4il",
+			"[a]",
+			"a^",
+			"a*",
+			"a?",
+			"x".repeat(65),
+		];
+		expect([...valid, ...invalid].filter((id) => PLUGIN_ID.test(id))).toEqual(valid);
+		for (const id of invalid)
+			expect(insert({ plugin_id: id }), JSON.stringify(id)).toThrow("CHECK constraint failed");
+		for (const id of valid) {
+			insert({ plugin_id: id })();
+			expect(rows(current)).toMatchObject([{ plugin_id: id }]);
+			write(current, (sql) => sql.run("DELETE FROM main.plugin_instances"))();
+		}
 	});
 
 	it("takes one row per plugin, for the bundled plugins and whole digests", async () => {
