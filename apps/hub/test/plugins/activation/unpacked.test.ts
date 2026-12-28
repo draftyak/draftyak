@@ -90,6 +90,9 @@ describe("a staged version whose files are gone or damaged", { concurrent: false
 		await world.switchOn(gmail, "plugin.upgrade");
 		await ask(await world.service.start(gmail.id), gmail);
 		expect(aside(world)).toHaveLength(1);
+		await world.restart();
+		expect(aside(world)).toEqual([]);
+		await ask(await world.service.start(gmail.id), gmail);
 	});
 });
 

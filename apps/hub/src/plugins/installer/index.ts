@@ -42,6 +42,7 @@ import {
 	materialize,
 	place,
 	recheckExisting,
+	removeSetAside,
 	rootDirectory,
 	seal,
 	setAside,
@@ -111,7 +112,8 @@ export interface PluginInstaller {
 	install(id: BundledPluginId, version: string, archive: Uint8Array): Promise<InstalledPlugin>;
 	/**
 	 * As `install`, for a version whose recorded files are gone or damaged: what has its name is moved
-	 * aside inside the directory first. `unused` runs right before the move, and refuses by throwing.
+	 * aside inside the directory first, and removed when an installer is opened there the next time.
+	 * `unused` runs right before the move, and refuses by throwing.
 	 */
 	reinstall(
 		id: BundledPluginId,
@@ -443,6 +445,10 @@ async function createPluginInstaller(
 		assertOwner();
 		const rootStat = rootDirectory(root);
 		const mutex = createInstallerMutex(root, rootStat, input.nativeBinding);
+		await removeSetAside(root, () => {
+			assertOwner();
+			mutex.acquire();
+		});
 		let closed = false;
 		const settling = new Set<Promise<void>>();
 		const active = (): void => {
