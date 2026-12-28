@@ -18,7 +18,7 @@ use crate::approval::{
 use crate::bootstrap;
 use crate::clipboard;
 use crate::device_store::DeviceStore;
-use crate::forget_window;
+use crate::forget_window::{self, OwnHub};
 use crate::hub_api::HubApi;
 use crate::native_profile::desktop::data_directory;
 use crate::onboarding::{
@@ -201,8 +201,13 @@ impl<R: Runtime> forget_window::Host for Around<R> {
         self.host.refusal()
     }
 
-    fn runs_the_hub(&self) -> bool {
-        self.host.state().mode == Some(Mode::Hub)
+    fn own_hub(&self) -> Option<OwnHub> {
+        let state = self.host.state();
+        (state.mode == Some(Mode::Hub)).then_some(match state.hub {
+            HubPhase::Ready => OwnHub::Ready,
+            HubPhase::Failed(code) => OwnHub::Failed(code),
+            _ => OwnHub::Starting,
+        })
     }
 
     fn retry(&self) -> Result<(), &'static str> {
