@@ -46,7 +46,7 @@ impl Default for Policy {
 }
 
 impl Policy {
-    pub(super) fn opens_within(&self, store_bytes: u64) -> Duration {
+    pub(crate) fn opens_within(&self, store_bytes: u64) -> Duration {
         const MIB: u64 = 1024 * 1024;
         let mibs = u32::try_from(store_bytes.div_ceil(MIB)).unwrap_or(u32::MAX);
         self.open_within

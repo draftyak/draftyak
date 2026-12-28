@@ -3,7 +3,6 @@
 //! an owner, the recovery code.
 
 use std::{
-    ffi::OsStr,
     fmt, fs,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -15,6 +14,7 @@ use draftyak_transport::{
 };
 use zeroize::Zeroizing;
 
+pub(crate) use crate::hub_child::is_hub_file;
 use crate::{
     hub_child::wire::StartFrame,
     sidecar::{StartMaterial, StartMaterialUnavailable},
@@ -165,32 +165,6 @@ fn holds_hub(folder: &Path) -> Result<bool, Refusal> {
         let entry = entry.map_err(|_| Refusal::FolderUnreadable)?;
         Ok(found || is_hub_file(&entry.file_name()))
     })
-}
-
-/// Whether the hub takes an entry of its data folder for its own: the database, or what the hub
-/// only makes beside one (`HUB_STATE` in `apps/hub/src/lifecycle/session.ts`). Its lock folder and
-/// what the app keeps there say nothing about a hub.
-pub(crate) fn is_hub_file(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_lowercase();
-    let database = ["-wal", "-shm", "-journal"]
-        .iter()
-        .find_map(|suffix| name.strip_suffix(suffix))
-        .unwrap_or(&name);
-    let extension = |database: &str| {
-        let inner = database.strip_prefix("ext-")?.strip_suffix(".db")?;
-        (!inner.is_empty()).then_some(())
-    };
-    let backup = |prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|rest| !rest.is_empty())
-    };
-    matches!(
-        name.as_str(),
-        "snapshots" | "mk.recovery" | "plugins" | "plugin-data"
-    ) || database == "draftyak.db"
-        || extension(database).is_some()
-        || backup(".backup-image-")
-        || backup(".backup-delivery-")
 }
 
 #[cfg(test)]
