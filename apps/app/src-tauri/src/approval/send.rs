@@ -22,7 +22,7 @@ mod paired;
 use hub::{Failure, Parties, SendHub, Signed};
 
 use super::{
-    life::Life,
+    life::{Life, checkpoint},
     panel::{Block, Button, Fact, Form, Item, Next, Panel, Press, Style, Tone, Work},
     render::{flag_label, status, text::Text},
     snapshot::{Fetched, Refusal, Review},
@@ -43,16 +43,23 @@ const SKEW_MS: u64 = 120_000;
 
 /// Reads the item over the paired connection and checks it.
 pub async fn fetch(hub: &dyn SendHub, outbox: &str) -> Result<Review, Refusal> {
-    let unread = |failure: Failure| match failure.code {
-        "FORBIDDEN" => Refusal::NotPermitted,
-        "NOT_FOUND" => Refusal::NotFound,
-        "HUB_IDENTITY_MISMATCH" | "HUB_OTHER_DEVICE" | "HUB_EARLIER_EPOCH" => Refusal::HubMismatch,
-        _ => Refusal::Unavailable,
+    let unread = |invalid: Refusal| {
+        move |failure: Failure| match failure.code {
+            "FORBIDDEN" | "HUB_NOT_PAIRED" | "HUB_FORGET_UNFINISHED" => Refusal::NotPermitted,
+            "NOT_FOUND" => Refusal::NotFound,
+            "HUB_IDENTITY_MISMATCH" | "HUB_OTHER_DEVICE" | "HUB_EARLIER_EPOCH" => {
+                Refusal::HubMismatch
+            }
+            // The connection itself refuses a wrong hash, another item and an answer over the limit.
+            "HUB_ANSWER_INVALID" => invalid,
+            _ => Refusal::Unavailable,
+        }
     };
-    let parties = hub.parties().await.map_err(unread)?;
-    let status = hub.ask("status", None, None).await.map_err(unread)?;
+    let status = unread(Refusal::StatusInvalid);
+    let parties = hub.parties().await.map_err(status)?;
+    let status = hub.ask("status", None, None).await.map_err(status)?;
     let review = hub.ask("send-review", Some(outbox), None);
-    let review = review.await.map_err(unread)?;
+    let review = review.await.map_err(unread(Refusal::Invalid))?;
     let scheduling = hub.ask("scheduling", None, None).await.ok();
     Review::check(
         outbox,
@@ -327,6 +334,8 @@ impl SendPanel {
             return Err(Trouble::Obstacle(obstacle));
         }
         let signed = self.hub.sign(statement).map_err(refused)?;
+        // A window that was closed while the key was in use sends nothing.
+        checkpoint().await;
         let approval = self
             .hub
             .ask("send-approval", None, Some(envelope(&signed, pin)));
@@ -351,9 +360,9 @@ impl SendPanel {
                 _ => None,
             },
             Trouble::Lost => None,
-            Trouble::Mismatch => {
-                Some("The hub offered something else to approve than what is shown here.".to_owned())
-            }
+            Trouble::Mismatch => Some(
+                "The hub offered something else to approve than what is shown here.".to_owned(),
+            ),
             Trouble::Clock => Some(
                 "This computer's clock and the hub's differ by more than two minutes. Set them \
                  right first."
@@ -556,9 +565,15 @@ fn reason(code: &str) -> String {
         }
         "SIGNATURE_INVALID" => "The hub didn't accept this device's signature.",
         "HUB_IDENTITY_MISMATCH" => "Something else answered at the hub's address.",
-        "HUB_NOT_PAIRED" | "HUB_TRUST_CHANGED" | "HUB_FORGET_UNFINISHED" | "HUB_OTHER_DEVICE"
+        "HUB_NOT_PAIRED"
+        | "HUB_TRUST_CHANGED"
+        | "HUB_FORGET_UNFINISHED"
+        | "HUB_OTHER_DEVICE"
         | "HUB_EARLIER_EPOCH" => "This device's pairing with the hub changed.",
-        "UNAVAILABLE" | "HUB_ADDRESS_UNKNOWN" | "HUB_UNREACHABLE" | "HUB_UNANSWERED"
+        "UNAVAILABLE"
+        | "HUB_ADDRESS_UNKNOWN"
+        | "HUB_UNREACHABLE"
+        | "HUB_UNANSWERED"
         | "HUB_TIMED_OUT" => "The hub didn't answer. Try again.",
         _ => return format!("The approval couldn't be made ({code})."),
     }

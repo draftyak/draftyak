@@ -62,6 +62,13 @@ fn approval() -> Press {
     }
 }
 
+fn look() -> Press {
+    Press {
+        action: "look".into(),
+        ..Press::default()
+    }
+}
+
 #[tokio::test]
 async fn an_approval_carries_this_devices_signature_over_the_hubs_own_statement() {
     let (records, key) = (TestStore::new(), HubKey::new());
@@ -148,6 +155,56 @@ async fn a_later_epoch_is_taken_in_before_the_item_is_checked() {
 }
 
 #[tokio::test]
+async fn an_answer_that_is_not_the_item_itself_is_refused_and_takes_an_open_one_away() {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let whole = review(&key, 3);
+    let spoiled = |spoil: fn(&mut Value)| {
+        let mut review = whole.clone();
+        spoil(&mut review);
+        review
+    };
+    let answers = [
+        spoiled(|review| review["contentHash"] = json!("b".repeat(64))),
+        spoiled(|review| review["flagsHash"] = json!("b".repeat(64))),
+        spoiled(|review| review["snapshot"]["body"]["text"] = json!("Another text\n")),
+        spoiled(|review| review["id"] = json!(RUN)),
+        spoiled(|review| {
+            let mut snapshot = review["snapshot"].clone();
+            snapshot["outbox"] = json!(RUN);
+            *review = Answers::new(&snapshot, &json!([])).review;
+            review["id"] = json!(RUN);
+        }),
+    ];
+    // One byte more than the contract allows, and otherwise the item itself.
+    let mut long = whole.to_string();
+    long.extend(std::iter::repeat_n(' ', 1_048_577 - long.len()));
+    let mut script = reading(&whole).to_vec();
+    script.extend(
+        answers
+            .iter()
+            .map(step)
+            .chain([json!({"text": long})])
+            .flat_map(|answer| [status(3), status(3), answer]),
+    );
+    let (hub, _) = paired(&records, PROFILE, &key, json!(script)).await;
+    let client = HubClient::new(opened(&records, PROFILE).await);
+    let read = fetch(&client, OUTBOX).await;
+    let now = Arc::new(|| Clock::new(NOW, None));
+    let mut panel = SendPanel::new(Arc::new(client.clone()), OUTBOX.into(), read, now);
+    assert_eq!(panel.form().title, "Review new email");
+    // The hub no longer answers with what is on show, so that can't be approved any more.
+    panel.press(look()).await;
+    assert_eq!(panel.refusal(), Some(Refusal::Invalid));
+    assert!(panel.form().review().is_none());
+    for index in 1..=answers.len() {
+        let read = fetch(&client, OUTBOX).await;
+        assert_eq!(read.err(), Some(Refusal::Invalid), "{index}");
+    }
+    let seen = hub.stop();
+    assert_eq!((seen.requests, seen.unexpected), (22, 0));
+}
+
+#[tokio::test]
 async fn a_failure_keeps_its_code_and_whether_it_may_have_applied() {
     let (records, key) = (TestStore::new(), HubKey::new());
     let refused = |status: u16, code: &str| json!({"status": status, "text": json!({"code": code}).to_string()});
@@ -192,7 +249,8 @@ async fn only_events_about_the_item_count_and_a_lost_stream_is_opened_again() {
             ready, event("outbox.changed", RUN), event("draft.changed", OUTBOX),
             event("outbox.changed", OUTBOX)
         ], "then": "close"},
-        {"drop": true},
+        {"status": 503},
+        {"then": "drop"},
         {"frames": [ready]}
     ]);
     let (hub, _) = paired(&records, PROFILE, &key, script).await;
@@ -201,6 +259,7 @@ async fn only_events_about_the_item_count_and_a_lost_stream_is_opened_again() {
         client,
         outbox: OUTBOX.into(),
         events: None,
+        heard: false,
         again: false,
         retry: Duration::from_millis(5),
     };
@@ -212,5 +271,5 @@ async fn only_events_about_the_item_count_and_a_lost_stream_is_opened_again() {
         assert_eq!(following.events.is_some(), heard);
     }
     drop(following);
-    assert_eq!(hub.stop().accepted, 3);
+    assert_eq!(hub.stop().accepted, 4);
 }
