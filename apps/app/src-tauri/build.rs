@@ -21,12 +21,19 @@ fn main() {
             ]),
         );
         // The manifest linked below goes into the app as well, which can hold only one.
-        #[cfg(feature = "native-engine-tests")]
+        #[cfg(any(
+            feature = "native-engine-tests",
+            all(feature = "desktop", feature = "desktop-tests")
+        ))]
         let attributes = attributes
             .windows_attributes(tauri_build::WindowsAttributes::new_without_app_manifest());
         tauri_build::try_build(attributes).expect("desktop build configuration refused");
     }
-    #[cfg(feature = "native-engine-tests")]
+    // A test program with the tray and the windows doesn't start on Windows without the manifest.
+    #[cfg(any(
+        feature = "native-engine-tests",
+        all(feature = "desktop", feature = "desktop-tests")
+    ))]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
