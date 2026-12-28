@@ -205,6 +205,13 @@ it("answers each refusal with its fixed code, and says nothing about the account
 	const third = await challenged(hub, owner, LOOSEN, [email, provider]);
 	p.providers.change(provider, { name: "DYTEST renamed" });
 	expect(await statusOf(hub, owner, "admin", envelope(third.challenge, owner))).toBe("409 STALE");
+	// Taking the provider back counts for an approval that waits, although there is nothing to end.
+	const fourth = await challenged(hub, owner, LOOSEN, [email, provider]);
+	expect(await takeBack(hub, owner, withdrawPath(email, provider))).toEqual({
+		consentWithdrawn: false,
+		autoDraftStopped: false,
+	});
+	expect(await statusOf(hub, owner, "admin", envelope(fourth.challenge, owner))).toBe("409 STALE");
 	expect(rows(hub, "native_provider_consents")).toBe(0);
 	await approve(hub, owner, LOOSEN, [email, provider]);
 	expect(await open(LOOSEN, [email, provider])).toBe("409 STALE");
