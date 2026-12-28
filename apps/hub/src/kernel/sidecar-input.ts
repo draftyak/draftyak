@@ -1,7 +1,12 @@
 import { Readable } from "node:stream";
 import { inspect, types } from "node:util";
 import { MasterKey } from "./master-key.ts";
-import { decodeLowerHex, type InitialFrame, scanSidecarFrame } from "./sidecar-frame.ts";
+import {
+	decodeLowerHex,
+	type InitialFrame,
+	type RestoreFields,
+	scanSidecarFrame,
+} from "./sidecar-frame.ts";
 
 /** The input is not an unread, unshared byte-mode Readable, or stopped being one. */
 export const SIDECAR_INPUT_SOURCE = "SIDECAR_INPUT_SOURCE";
@@ -63,10 +68,21 @@ export interface SidecarResumed {
 	readonly kind: "resumed";
 }
 export type SidecarControl = SidecarResumed | SidecarStop;
+/** What starts the hub from a backup file. The caller owns all three buffers and erases them. */
+export interface RestoreMaterial {
+	/** Exactly 20 bytes. */
+	readonly recoveryCode: Buffer;
+	/** The new PIN: 6 to 64 ASCII digits. */
+	readonly pin: Buffer;
+	/** The backup file's path: 1 to 4,096 bytes that should be UTF-8. */
+	readonly backupFile: Buffer;
+}
 export interface InitialMaterial {
 	readonly masterKey: MasterKey;
 	/** Exactly 16 bytes; the caller owns and erases this buffer. */
 	readonly bootstrapSecret: Buffer;
+	/** Only when the first frame asks for a start from a backup file. */
+	readonly restore?: RestoreMaterial;
 }
 export interface SidecarInputOptions {
 	readonly signal?: AbortSignal;
@@ -136,11 +152,27 @@ function optionSignal(options: unknown): AbortSignal | undefined {
 	throw new SidecarInputError(SIDECAR_INPUT_OPTIONS);
 }
 
-function initialMaterial(masterKey: MasterKey, bootstrapSecret: Buffer): InitialMaterial {
-	const material = { masterKey, bootstrapSecret };
+function sealed<T extends object>(material: T): Readonly<T> {
 	Object.defineProperty(material, "toJSON", { value: redacted });
 	Object.defineProperty(material, inspect.custom, { value: redacted });
 	return Object.freeze(material);
+}
+
+function restoreMaterial(bytes: Buffer, fields: RestoreFields): RestoreMaterial {
+	// All three exist before one is filled, so a failed allocation leaves nothing to erase.
+	const recoveryCode = Buffer.alloc(20);
+	const pin = Buffer.alloc(fields.pinLength);
+	const backupFile = Buffer.alloc(fields.backupFileLength);
+	decodeLowerHex(bytes, fields.recoveryCodeAt, recoveryCode);
+	bytes.copy(pin, 0, fields.pinAt, fields.pinAt + fields.pinLength);
+	decodeLowerHex(bytes, fields.backupFileAt, backupFile);
+	return sealed({ recoveryCode, pin, backupFile });
+}
+
+export function eraseRestoreMaterial(material: RestoreMaterial): void {
+	material.recoveryCode.fill(0);
+	material.pin.fill(0);
+	material.backupFile.fill(0);
 }
 
 class Receiver implements SidecarInput {
@@ -164,6 +196,7 @@ class Receiver implements SidecarInput {
 	#taken = false;
 	#masterKey: MasterKey | undefined;
 	#bootstrapSecret: Buffer | undefined;
+	#restore: RestoreMaterial | undefined;
 	#resumePending = false;
 	#waiter: ((control: SidecarControl) => void) | undefined;
 	#stop: SidecarStop | undefined;
@@ -212,10 +245,12 @@ class Receiver implements SidecarInput {
 		const bootstrapSecret = this.#bootstrapSecret;
 		if (masterKey === undefined || bootstrapSecret === undefined)
 			throw new SidecarInputError(SIDECAR_INPUT_STATE);
+		const restore = this.#restore;
 		this.#masterKey = undefined;
 		this.#bootstrapSecret = undefined;
+		this.#restore = undefined;
 		this.#taken = true;
-		return initialMaterial(masterKey, bootstrapSecret);
+		return sealed({ masterKey, bootstrapSecret, ...(restore && { restore }) });
 	}
 
 	nextControl(): Promise<SidecarControl> {
@@ -360,18 +395,22 @@ class Receiver implements SidecarInput {
 		this.#initialSeen = true;
 		const key = Buffer.alloc(32);
 		let bootstrapSecret: Buffer | undefined;
+		let restore: RestoreMaterial | undefined;
 		try {
 			bootstrapSecret = Buffer.alloc(16);
+			if (frame.restore) restore = restoreMaterial(bytes, frame.restore);
 			decodeLowerHex(bytes, frame.masterKeyAt, key);
 			decodeLowerHex(bytes, frame.bootstrapSecretAt, bootstrapSecret);
 			this.#masterKey = new MasterKey(key);
 		} catch (error) {
 			bootstrapSecret?.fill(0);
+			if (restore) eraseRestoreMaterial(restore);
 			throw error;
 		} finally {
 			key.fill(0);
 		}
 		this.#bootstrapSecret = bootstrapSecret;
+		this.#restore = restore;
 		this.#readySettled = true;
 		this.#ready.resolve();
 	}
@@ -385,8 +424,10 @@ class Receiver implements SidecarInput {
 		this.#stop = stop;
 		this.#resumePending = false;
 		this.#bootstrapSecret?.fill(0);
+		if (this.#restore) eraseRestoreMaterial(this.#restore);
 		this.#masterKey?.destroy();
 		this.#bootstrapSecret = undefined;
+		this.#restore = undefined;
 		this.#masterKey = undefined;
 		this.#header?.fill(0);
 		this.#arena?.fill(0);

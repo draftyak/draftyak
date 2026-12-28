@@ -1,5 +1,6 @@
 import path from "node:path";
 import { lowerCaseReserved, reservedWord } from "../../reserved-tests.ts";
+import type { ReservedCrate } from "./lib/allowed.ts";
 import {
 	lineEnd as jsLineEnd,
 	moduleOptions,
@@ -10,16 +11,25 @@ import {
 	specifierAnchor,
 	stylesheet,
 } from "./lib/imports.ts";
-import { parseToml, readRust, type Toml } from "./lib/rust-source.ts";
-import { anyCase } from "./lib/safe-fs.ts";
+import type { PinnedLink, Pins } from "./lib/pins.ts";
+import {
+	isTable,
+	parseToml,
+	readRust,
+	type Toml,
+	type TomlTable,
+	tableAt,
+} from "./lib/rust-source.ts";
+import { anyCase, inCrate } from "./lib/safe-fs.ts";
 
-export { ALLOWED_DOCS, ALLOWED_ROOTS } from "./lib/allowed.ts";
+export { ALLOWED_DOCS, ALLOWED_ROOTS, PINNED_FILES } from "./lib/allowed.ts";
 
 // The tree rules G1 to G7, G8a, G9, G10a and G10b, each path and config anchored where its tool
 // reads it. tripwire() is pure: the gate (lib/gate.ts) hands it the index, the untracked files git
-// doesn't ignore and a reader for the ordinary files it has kind-checked. It never asks for a
-// reserved-named file or anything in an allowed root, and never reads DRAFTYAK_RESERVED_TESTS, so
-// opting in never relaxes it. Its lines name no path or reserved word unless names is set.
+// doesn't ignore and a reader for the ordinary files it has kind-checked, a reserved crate's among
+// them. It never asks for another reserved-named file or anything in an allowed root, and never reads
+// DRAFTYAK_RESERVED_TESTS, so opting in never relaxes it. Its lines name no path or reserved word
+// unless names is set.
 
 const posix = path.posix;
 
@@ -45,6 +55,10 @@ export interface TreeInput {
 	// How a listed path is spelled on disk, where that is known (the gate's Checkout.spelling); null
 	// where it isn't.
 	readonly spelling?: (rel: string) => string | null;
+	// The reserved crates (lib/allowed.ts); none unless set.
+	readonly crates?: readonly ReservedCrate[];
+	// The pinned files that are as pinned (lib/pins.ts), for rules 5, 6 and 9; none unless set.
+	readonly pins?: Pick<Pins, "held" | "links"> & Partial<Pick<Pins, "sources">>;
 	// The rules to run, for the mutation tests; every rule unless set.
 	readonly rules?: readonly TripwireKind[];
 }
@@ -86,12 +100,12 @@ export const TRIPWIRE_RULES: readonly TripwireKind[] = Object.freeze([
 const TRIPWIRE = "reserved tripwire:";
 const COUNTED: Readonly<Record<TripwireKind, string>> = {
 	G1: "path(s) name a reserved word outside the allowed reserved roots, or spell it in upper case",
-	G2: "Rust or Cargo file(s) have a reserved name; no reserved Rust may land, in an allowed root or elsewhere",
+	G2: "Rust or Cargo file(s) have a reserved name outside the allowed reserved crates; no other reserved Rust may land, in an allowed root or elsewhere",
 	G3: 'Cargo file(s) contain "reserved"; no Cargo feature whose name contains it may be defined or enabled',
 	G4: 'Rust source(s) use a cfg named "reserved" or by a reserved word, or one this check can\'t name',
-	G5: "ordinary Rust or Cargo file(s) name a reserved word in a string or Cargo value",
+	G5: "ordinary Rust or Cargo file(s) name a reserved word in a string, a name or a Cargo value",
 	G6: "ordinary file(s) point at a reserved path or into an allowed reserved root",
-	G7: "allowed reserved root(s) or document(s) fail the integrity check",
+	G7: "allowed reserved root(s), crate(s) or document(s) fail the integrity check",
 	G8a: "tracked symlink(s) or submodule(s); none may be tracked",
 	G9: "lockfile line(s) link a reserved package into an ordinary one",
 	G10a: "file(s) or folder(s) couldn't be read; nothing about them was checked",
@@ -124,6 +138,8 @@ const REGULAR = new Set(["100644", "100755"]);
 const LINKS = new Set(["120000", "160000"]);
 const WORKSPACE = "pnpm-workspace.yaml";
 const ROOT_LOCKFILE = "pnpm-lock.yaml";
+// The list of pinned files, which names each reserved package they connect.
+const PINNED_LIST = "tools/verify/lib/allowed.ts";
 
 // A path compared with an allowed root's, in lower case, for which files the content rules read. One
 // that meets a root only through anyCase is read: where names don't fold so it is a folder of its
@@ -204,7 +220,8 @@ function byKind<T>(make: (kind: TripwireKind) => T): Record<TripwireKind, T> {
 }
 
 export function tripwire(input: TreeInput): Problems {
-	const { entries, untracked, allowedRoots, allowedDocs } = input;
+	const { entries, untracked, allowedRoots, allowedDocs, crates = [] } = input;
+	const { held: pinned, links, sources = [] } = input.pins ?? { held: [], links: [] };
 	const found = byKind(() => new Set<string>());
 	const checked = { paths: 0, untracked: 0, cargo: 0, rust: 0, modules: 0 };
 	const result = (gitExit: number | null): Problems => ({
@@ -234,13 +251,15 @@ export function tripwire(input: TreeInput): Problems {
 	for (const file of paths) {
 		if (anyCase(posix.basename(file)) === "turbo.jsonc") add("G6", file);
 		if (!reservedWord.test(file)) continue;
+		const crate = inCrate(crates, file);
 		const permitted =
+			crate ||
 			allowedRoots.some((root) => root.endsWith("/") && file.startsWith(root)) ||
 			allowedDocs.includes(file);
 		const disk = input.spelling?.(file) ?? null;
 		const lower = lowerCaseReserved(file) && (disk === null || lowerCaseReserved(disk));
 		if (!permitted || !lower) add("G1", file);
-		if (rustNamed(file)) add("G2", file);
+		if (!crate && rustNamed(file)) add("G2", file);
 	}
 	for (const [file, mode] of modes) {
 		if (LINKS.has(mode)) add("G8a", file);
@@ -250,7 +269,8 @@ export function tripwire(input: TreeInput): Problems {
 	// Content: only regular, ordinary files, each read at most once.
 	const roots = allowedRoots.map((root) => (root.endsWith("/") ? root : `${root}/`));
 	const ordinary = (file: string): boolean =>
-		!reservedWord.test(file) && !roots.some((root) => fold(file).startsWith(fold(root)));
+		inCrate(crates, file) ||
+		(!reservedWord.test(file) && !roots.some((root) => fold(file).startsWith(fold(root))));
 	const readable = new Set(
 		paths.filter((file) => ordinary(file) && REGULAR.has(modes.get(file) ?? "100644")),
 	);
@@ -292,9 +312,26 @@ export function tripwire(input: TreeInput): Problems {
 	for (const root of allowedRoots) {
 		if (!rootIntact(root, globs, paths, modes)) add("G7", root);
 	}
+	for (const crate of crates) if (!crateIntact(crate, paths, modes, read)) add("G7", crate.root);
 	for (const doc of allowedDocs) {
 		if (!/^docs\/(?:[\w.-]+\/)*[\w.-]+\.md$/.test(doc) || dotted(doc)) add("G7", doc);
 	}
+
+	// The crates that are here, each with the packages that hold a pinned file for it: only one that is
+	// here may be named, each in its places (withoutCrate).
+	const here = crates
+		.filter(({ root }) => modes.has(`${root}Cargo.toml`))
+		.map((crate): [ReservedCrate, readonly Holder[]] => [
+			crate,
+			sources
+				.filter(({ root }) => root === crate.root)
+				.map(({ manifest }) => {
+					const toml = parseToml(read(manifest) ?? "");
+					return { manifest, name: tableAt(toml, "package")?.name };
+				}),
+		]);
+	const unnamed = (file: string, text: string): string =>
+		here.reduce((rest, [crate, holders]) => withoutCrate(rest, file, crate, holders), text);
 
 	// Ordinary workspace packages by name, for turbo's pkg#task references.
 	const packages = new Map<string, string>();
@@ -326,6 +363,17 @@ export function tripwire(input: TreeInput): Problems {
 	const layered = new Set(projects.flatMap(({ layers }) => layers.map(({ file }) => file)));
 
 	const reach: Reach = (value, anchor) => reaches(value, anchor, roots);
+	// Once a pinned file connects a reserved package, other ordinary code takes such a package's name
+	// from a pinned file alone, so a string of its own that holds a reserved package's folder name
+	// counts as a pointer, and so does a reserved crate's name once that crate is here. A spike's
+	// doesn't: no other code loads one, and tools name its files.
+	const packaged = pinned.length === 0 ? [] : roots.filter((root) => !root.startsWith("spikes/"));
+	const folders = [...packaged, ...here.map(([{ root }]) => root)].map((root) =>
+		anyCase(posix.basename(root)),
+	);
+	const names = ({ literals }: ScannedModule): boolean =>
+		folders.length > 0 &&
+		literals.some(({ value }) => folders.some((name) => anyCase(value).includes(name)));
 	for (const file of readable) {
 		const kind = fileKind(file);
 		const dir = dirOf(file);
@@ -335,7 +383,9 @@ export function tripwire(input: TreeInput): Problems {
 			if (kind === "cargo" && cargoWords(text).some((value) => RESERVED_AT_START.test(value))) {
 				add("G3", file);
 			}
-			if (reservedWord.test(text)) add("G5", file);
+			// As it stands, and as Cargo reads its keys and strings: an escape may spell a name too.
+			const rest = unnamed(file, text);
+			if ([rest, ...cargoWords(rest)].some((value) => reservedWord.test(value))) add("G5", file);
 		} else if (kind === "rust") {
 			const text = read(file);
 			if (text === null) continue;
@@ -343,23 +393,31 @@ export function tripwire(input: TreeInput): Problems {
 			const named = (name: string): boolean =>
 				RESERVED_AT_START.test(name) || reservedWord.test(name);
 			if (reading.cfgUnknown > 0 || reading.cfgNames.some(named)) add("G4", file);
-			if (reading.strings.some((value) => reservedWord.test(value))) add("G5", file);
+			// A crate's own sources name what is reserved, and so may the one file pinned for it.
+			const own = inCrate(crates, file) || sources.some((item) => item.file === file);
+			const words = own ? [] : [...reading.strings, ...reading.names];
+			if (words.some((value) => reservedWord.test(value))) add("G5", file);
 		} else if (kind === "lockfile") {
 			const text = read(file);
 			if (text === null) continue;
-			const own = file === ROOT_LOCKFILE ? roots.map((root) => root.slice(0, -1)) : [];
-			for (const line of lockLines(text, own)) add("G9", `${file}:${line}`);
+			const root = file === ROOT_LOCKFILE;
+			const own = root ? roots.map((folder) => folder.slice(0, -1)) : [];
+			for (const line of lockLines(text, own, root ? links : [])) add("G9", `${file}:${line}`);
 		} else if (kind === "module" || kind === "config") {
 			const text = read(file);
 			if (text === null) continue;
 			// A scan that ends open read the file only in part, as JSON that doesn't parse.
 			const scanned = scanModule(text, moduleOptions(file));
+			const pin = pinned.find((item) => item.file === file);
+			const own: Reach = (value, anchor, field) =>
+				!(field === "module:dynamic" && pin?.specifiers.includes(value)) &&
+				reach(value, anchor, field);
 			if (scanned.open) add("G10a", file);
 			else if (
-				kind === "module" ? moduleReaches(scanned, dir, reach) : configReaches(scanned, dir, reach)
+				kind === "module" ? moduleReaches(scanned, dir, own) : configReaches(scanned, dir, reach)
 			) {
 				add("G6", file);
-			}
+			} else if (pin === undefined && file !== PINNED_LIST && names(scanned)) add("G6", file);
 		} else if (kind === "html") {
 			const text = read(file);
 			if (text === null) continue;
@@ -378,7 +436,7 @@ export function tripwire(input: TreeInput): Problems {
 			const json = object(file);
 			if (json === null) continue;
 			let points: boolean;
-			if (kind === "manifest") points = manifestReaches(json, dir, reach);
+			if (kind === "manifest") points = manifestReaches(withoutLinks(json, dir, links), dir, reach);
 			else if (kind === "tsconfig") points = tsconfigReaches(json, dir, reach, layered.has(file));
 			else points = turboReaches(json, { dir, packages, anchors: packageDirs, reach });
 			if (points) add("G6", file);
@@ -439,6 +497,111 @@ function rootIntact(
 	if (!reservedWord.test(name) || !globs.includes(`${parent}/*`)) return false;
 	if (!paths.some((file) => file.startsWith(root))) return true;
 	return REGULAR.has(modes.get(`${root}package.json`) ?? "");
+}
+
+// --- reserved crates (rules 5 and 7) ---
+
+// What a crate's folder may hold: its Cargo.toml, and the sources of its library and of its tests. A
+// build script, a program, an example, a config or a test that is a folder of its own, each of which
+// Cargo or its tools take by its name, is none of them.
+const CRATE_SOURCE = /^(?:src|tests)\/(?:[a-z\d_]+\/)*[a-z\d_]+\.rs$/;
+const CRATE_PROGRAM = /^(?:src\/(?:main\.rs$|bin\/)|tests\/[^/]+\/main\.rs$)/;
+const CRATE_ROOT = /^[a-z\d-]+\/[a-z\d-]+\/$/;
+const PACKAGE_KEYS = new Set(["name", "version", "edition", "rust-version", "license", "publish"]);
+const SPEC_KEYS = new Set(["version", "features", "default-features"]);
+
+// Whether a dependency is one the crate's entry lists: a crate of this repository by its path alone,
+// an installed one by its version and listed features. A feature turned on here is on for every crate
+// that is built with it, and a renamed package would be another one than the name says.
+function specHolds(held: string | readonly string[] | undefined, spec: Toml): boolean {
+	if (held === undefined) return false;
+	const keys = isTable(spec) ? Object.keys(spec) : [];
+	if (typeof held === "string") return isTable(spec) && keys.length === 1 && spec.path === held;
+	if (typeof spec === "string") return true;
+	const features = isTable(spec) ? (spec.features ?? []) : null;
+	return (
+		keys.every((key) => SPEC_KEYS.has(key)) &&
+		Array.isArray(features) &&
+		features.every((feature) => typeof feature === "string" && held.includes(feature))
+	);
+}
+
+// A reserved crate's entry is a reserved-named folder below one other folder; once that holds
+// anything, it holds a library and its tests alone, whose Cargo.toml says no more than a package's
+// name and facts and the listed dependencies.
+function crateIntact(
+	{ root, dependencies: listed }: ReservedCrate,
+	paths: readonly string[],
+	modes: ReadonlyMap<string, string>,
+	read: (file: string) => string | null,
+): boolean {
+	const name = posix.basename(root);
+	if (!CRATE_ROOT.test(root) || !reservedWord.test(name)) return false;
+	const held = paths.filter((file) => file.startsWith(root)).map((file) => file.slice(root.length));
+	if (held.length === 0) return true;
+	const tracked = (file: string): boolean => REGULAR.has(modes.get(`${root}${file}`) ?? "");
+	const library = (file: string): boolean =>
+		file === "Cargo.toml" || (CRATE_SOURCE.test(file) && !CRATE_PROGRAM.test(file));
+	if (!held.every(library) || !tracked("Cargo.toml") || !tracked("src/lib.rs")) return false;
+	const toml = parseToml(read(`${root}Cargo.toml`) ?? "");
+	const { package: facts, dependencies, ...others }: TomlTable = toml ?? {};
+	return (
+		isTable(facts) &&
+		isTable(dependencies) &&
+		Object.keys(others).length === 0 &&
+		facts.name === name &&
+		Object.keys(facts).every((key) => PACKAGE_KEYS.has(key)) &&
+		Object.entries(dependencies).every(([key, spec]) =>
+			specHolds(Object.hasOwn(listed, key) ? listed[key] : undefined, spec),
+		)
+	);
+}
+
+// A package that holds a pinned file for a crate: its Cargo.toml, and the name in it.
+interface Holder {
+	readonly manifest: string;
+	readonly name: Toml | undefined;
+}
+
+// A Cargo file's text less each place where it may name a crate that is here, for rule 5: the name in
+// the crate's own Cargo.toml; the member of the workspace whose folder holds the crate's; the crate's
+// package in that workspace's Cargo.lock, with the dependencies of its holders on it; and in a holder's
+// Cargo.toml one line, a dependency of nothing but the crate's path. Any other place stays, and so
+// does each of these where the file holds something else there. An empty string stands in the name's
+// place, so that what is left still parses.
+function withoutCrate(
+	text: string,
+	file: string,
+	{ root }: ReservedCrate,
+	holders: readonly Holder[],
+): string {
+	const [workspace, name] = [posix.dirname(root), posix.basename(root)];
+	const quoted = `"${name}"`;
+	const without = (rest: string): string => rest.replace(quoted, '""');
+	if (file === `${root}Cargo.toml`) return without(text);
+	if (file === `${workspace}/Cargo.toml`) {
+		const members = tableAt(parseToml(text), "workspace")?.members;
+		return Array.isArray(members) && members.includes(name) ? without(text) : text;
+	}
+	if (file === `${workspace}/Cargo.lock`) {
+		const packages = parseToml(text)?.package;
+		const tables = Array.isArray(packages) ? packages.filter(isTable) : [];
+		const own = tables.filter((item) => item.name === name);
+		const users = tables.filter(
+			({ dependencies }) => Array.isArray(dependencies) && dependencies.includes(name),
+		);
+		const local = [...own, ...users].every(({ source }) => source === undefined);
+		const held = users.every((item) => holders.some((holder) => holder.name === item.name));
+		if (own.length !== 1 || !local || !held) return text;
+		return users.reduce(without, without(text));
+	}
+	if (holders.some(({ manifest }) => manifest === file)) {
+		const at = posix.relative(posix.dirname(file), posix.dirname(`${root}x`));
+		const line = `\n${name} = { path = "${at}" }\n`;
+		const depends = isTable(tableAt(parseToml(text), "dependencies")?.[name]);
+		return depends ? text.replaceAll("\r\n", "\n").replace(line, "\n") : text;
+	}
+	return text;
 }
 
 // --- pointers (rule 6) ---
@@ -674,6 +837,35 @@ function cssReaches(urls: readonly string[], dir: string, reach: Reach): boolean
 	});
 }
 
+// Rule 6 for a file that a pinned one leads to, which lies in an allowed root itself: whether it
+// names a reserved word in anything but a path or glob that stays in the allowed roots. A package's
+// name is no such path, so a reserved package loads neither another nor a vendor's by its name.
+export function pinnedReaches(file: string, text: string, roots: readonly string[]): boolean {
+	const kind = fileKind(file);
+	const dir = dirOf(file);
+	const within = (value: string, anchor: string): boolean =>
+		expandBraces(value.replaceAll(COMPUTED, OPAQUE).replaceAll("\\", "/"))?.every((each) => {
+			const target = resolved(anchor, each);
+			return target !== null && roots.some((root) => `${target.join("/")}/`.startsWith(root));
+		}) ?? false;
+	// A page's or a stylesheet's URL is read as a name first; one that is a path is read as that next.
+	const url = (value: string, field: string): boolean =>
+		(field === "css" || field === "html") && !ABSOLUTE.test(value);
+	const reach: Reach = (value, anchor, field) => {
+		if (!reaches(value, anchor, roots)) return false;
+		return anchor === null ? !url(value, field) : ABSOLUTE.test(value) || !within(value, anchor);
+	};
+	if (kind === "module") return moduleReaches(scanModule(text, moduleOptions(file)), dir, reach);
+	if (kind === "config") return configReaches(scanModule(text, moduleOptions(file)), dir, reach);
+	if (kind === "html") return htmlReaches(page(text), dir, reach);
+	if (kind === "css") return cssReaches(stylesheet(text).urls, dir, reach);
+	const json = kind === "manifest" || kind === "tsconfig" ? parseJson(text) : undefined;
+	if (!isObject(json)) return false;
+	return kind === "manifest"
+		? manifestReaches(json, dir, reach)
+		: tsconfigReaches(json, dir, reach, false);
+}
+
 // The fields that name a package's entry points (Vite reads browser, module, jsnext:main and jsnext
 // before main), its bins and its imports map.
 export const ENTRY_FIELDS: ReadonlySet<string> = new Set([
@@ -775,6 +967,26 @@ function manifestReaches(json: JsonObject, dir: string, reach: Reach): boolean {
 		}
 		return false;
 	});
+}
+
+// The package.json of folder `dir` without the links to a reserved package that a pinned file allows
+// it: each a workspace:* entry of its dependencies, under no other field and with no other spec.
+function withoutLinks(json: JsonObject, dir: string, links: readonly PinnedLink[]): JsonObject {
+	const names = links.filter(({ importer }) => importer === dir).map(({ name }) => name);
+	const kept = (value: Json): Json =>
+		isObject(value)
+			? {
+					object: value.object.filter(
+						([name, spec]) => spec !== "workspace:*" || !names.includes(name),
+					),
+				}
+			: value;
+	return {
+		object: json.object.map(([field, value]) => [
+			field,
+			field === "dependencies" ? kept(value) : value,
+		]),
+	};
 }
 
 // biome-ignore lint/suspicious/noTemplateCurlyInString: tsconfig's placeholder for its own folder.
@@ -946,18 +1158,34 @@ function turboReaches(json: JsonObject, scope: TurboScope): boolean {
 
 const IMPORTER_KEY = /^ {2}(['"]?)(.+)\1:(?: \{\})?[ \t]*$/;
 
-// The lines that name a reserved word, other than an allowed root's own importer key.
-function lockLines(text: string, own: readonly string[]): number[] {
-	const lines: number[] = [];
+// The lines that name a reserved word, other than an allowed root's own importer key and the lines
+// pnpm writes for a link a pinned file allows: the dependency's key, workspace:* and its folder,
+// under dependencies of the importer that may have it.
+function lockLines(text: string, own: readonly string[], links: readonly PinnedLink[]): number[] {
+	const found: number[] = [];
+	const linked = new Set<number>();
 	let importers = false;
-	for (const [index, raw] of text.split("\n").entries()) {
-		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+	let importer = "";
+	let field = "";
+	const lines = text.split("\n").map((raw) => (raw.endsWith("\r") ? raw.slice(0, -1) : raw));
+	for (const [index, line] of lines.entries()) {
 		if (/^\S/.test(line)) importers = line.trimEnd() === "importers:";
-		if (!reservedWord.test(line)) continue;
 		const key = importers ? IMPORTER_KEY.exec(line)?.[2] : undefined;
-		if (key === undefined || !own.includes(key)) lines.push(index + 1);
+		if (/^ {2}\S/.test(line)) [importer, field] = [key ?? "", ""];
+		if (/^ {4}\S/.test(line)) field = line.trim();
+		for (const { name, link } of links.filter((item) => item.importer === importer)) {
+			const block = [
+				`      '${name}':`,
+				"        specifier: workspace:*",
+				`        version: link:${link}`,
+			];
+			const same = block.every((written, at) => lines[index + at] === written);
+			if (importers && field === "dependencies:" && same) linked.add(index).add(index + 2);
+		}
+		if (!reservedWord.test(line) || linked.has(index)) continue;
+		if (key === undefined || !own.includes(key)) found.push(index + 1);
 	}
-	return lines;
+	return found;
 }
 
 // --- Cargo and Rust words (rules 3 and 4) ---

@@ -56,7 +56,8 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 		"/api/v1/session",
 		"/api/v1/approvals",
 		"/api/v1/admin",
-		"/api/v1/devices",
+		"/api/v1/devices/revoke",
+		"/api/v1/audit/export",
 		"/api/v1/pairing",
 		"/api/v1/events",
 		"/api/v1/tools",
@@ -75,7 +76,49 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
-it("publishes only the settings, mail, account, sign-in and scheduling routes, for devices, in its API description", () => {
+it("has no mail route but the two lists and one message's body, and none that changes mail", () => {
+	const id = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+	const before = `before=0.${id}`;
+	for (const target of [
+		"/api/v1/mail",
+		"/api/v1/conversations/",
+		`/api/v1/conversations/${id}`,
+		`/api/v1/conversations/${id}/`,
+		`/api/v1/conversations/${id}?${before}`,
+		`/api/v1/conversations/${id}/messages/`,
+		`/api/v1/conversations/${id}/messages/${id}`,
+		`/api/v1/conversations/${id}/messages/${id}/body`,
+		"/api/v1/conversations//messages",
+		"/api/v1/messages",
+		`/api/v1/messages?conversationId=${id}`,
+		`/api/v1/messages/${id}`,
+		`/api/v1/messages/${id}/body/`,
+		`/api/v1/messages/${id}/body?`,
+		`/api/v1/messages/${id}/body?${before}`,
+		"/api/v1/messages//body",
+		`/api/v1/messages/${id}/raw`,
+		`/api/v1/messages/${id}/html`,
+		`/api/v1/messages/${id}/headers`,
+		`/api/v1/messages/${id}/attachments`,
+		`/api/v1/accounts/${id}/conversations`,
+		"/api/v1/search",
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				"NOT_FOUND",
+			);
+	for (const target of [
+		`/api/v1/conversations?accountId=${id}`,
+		`/api/v1/conversations/${id}/messages`,
+		`/api/v1/messages/${id}/body`,
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				method === "GET" ? undefined : "INVALID_REQUEST",
+			);
+});
+
+it("publishes only the settings, device, audit, mail, account, sign-in, scheduling, draft and outbox routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -93,14 +136,24 @@ it("publishes only the settings, mail, account, sign-in and scheduling routes, f
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/gmail/flow/current admin",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/audit admin",
 		"GET /api/v1/conversations read",
 		"GET /api/v1/conversations/{conversationId}/messages read",
+		"GET /api/v1/devices admin",
+		"GET /api/v1/drafts read",
+		"GET /api/v1/drafts/{draftId} read",
+		"GET /api/v1/drafts/{draftId}/revisions read",
 		"GET /api/v1/messages/{messageId}/body read",
+		"GET /api/v1/outbox read",
+		"GET /api/v1/outbox/{outboxId} read",
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",
 		"GET /api/v1/settings read",
 		"POST /api/v1/accounts/gmail/flow/cancel admin",
 		"POST /api/v1/accounts/gmail/flow/start admin",
+		"POST /api/v1/drafts/{draftId}/discard draft",
+		"POST /api/v1/drafts/{draftId}/revisions draft",
+		"POST /api/v1/messages/{messageId}/drafts draft",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",
@@ -184,4 +237,28 @@ it("refuses postponed routes and kinds with fixed codes", () => {
 			deviceApiError(new AuthzError(code as ConstructorParameters<typeof AuthzError>[0])),
 		),
 	).toEqual(["NOT_FOUND", "NOT_FOUND", "INVALID_REQUEST", "INVALID_REQUEST"]);
+});
+
+it("has no scheduling route that could approve, reschedule or send", () => {
+	const item = "/api/v1/scheduling/outbox/01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+	for (const target of [
+		"/api/v1/scheduling",
+		"/api/v1/scheduling/",
+		"/api/v1/scheduling/notice/",
+		"/api/v1/scheduling/outbox/",
+		"/api/v1/scheduling/outbox//cancel",
+		item,
+		`${item}/`,
+		`${item}/approve`,
+		`${item}/reschedule`,
+		`${item}/send`,
+		`${item}/cancel/`,
+		`${item}/cancel/now`,
+		`${item}/cancel?force=1`,
+		"/api/v1/outbox",
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				"NOT_FOUND",
+			);
 });

@@ -30,6 +30,7 @@ function button(index: number): HTMLButtonElement {
 	if (element === undefined) throw new Error("Expected attachment download button");
 	return element;
 }
+const waits = (element: HTMLButtonElement) => element.getAttribute("aria-disabled") === "true";
 function chooseSort(value: "original" | "name" | "size"): void {
 	fireEvent.change(screen.getByRole("combobox", { name: "Sort attachments" }), {
 		target: { value },
@@ -53,6 +54,19 @@ describe("MailAttachments", () => {
 		).toBeNull();
 		expect(container.textContent).not.toContain("a".repeat(64));
 		expect(buttons()[0]?.disabled).toBe(true);
+	});
+
+	it("shows the marks that would turn a name around, and a plain label for no name", () => {
+		render(
+			createElement(MailAttachments, {
+				attachments: [
+					attachment({ filename: "DYTEST-\u202efdp.exe" }),
+					attachment({ filename: "" }),
+				],
+			}),
+		);
+		expect(screen.getByText("DYTEST-\\u{202E}fdp.exe")).toBeDefined();
+		expect(screen.getByText("Attachment 2")).toBeDefined();
 	});
 
 	it("uses the singular size label only for a one-byte attachment", () => {
@@ -269,14 +283,34 @@ describe("MailAttachments", () => {
 		);
 		fireEvent.click(button(0));
 		expect(request.mock.calls).toEqual([[0]]);
-		expect(buttons().every((button) => button.disabled)).toBe(true);
+		expect(buttons().every(waits)).toBe(true);
 		await act(async () => {
 			pending.resolve();
 		});
-		expect(buttons().every((button) => !button.disabled)).toBe(true);
+		expect(buttons().some(waits)).toBe(false);
 	});
 
-	it("keeps every download disabled until the outstanding request settles", async () => {
+	it("keeps the focus on the button whose request runs", async () => {
+		const pending = deferred();
+		render(
+			createElement(MailAttachments, {
+				attachments: [attachment(), attachment({ filename: "DYTEST-second.txt" })],
+				requestDownload: () => pending.promise,
+			}),
+		);
+		button(1).focus();
+		fireEvent.click(button(1));
+		expect(waits(button(1))).toBe(true);
+		// Browsers take the focus from a disabled button.
+		expect(button(1).disabled).toBe(false);
+		await act(async () => {
+			pending.reject(new Error("DYTEST-refusal"));
+		});
+		expect(waits(button(1))).toBe(false);
+		expect(document.activeElement).toBe(button(1));
+	});
+
+	it("refuses every download until the outstanding request settles", async () => {
 		const pending = deferred();
 		const request = vi.fn(() => pending.promise);
 		render(
@@ -297,7 +331,7 @@ describe("MailAttachments", () => {
 		]);
 		expect(button(1)).toBe(first);
 		expect(button(2)).toBe(second);
-		expect(buttons().every((button) => button.disabled)).toBe(true);
+		expect(buttons().every(waits)).toBe(true);
 		fireEvent.click(button(0));
 		expect(request.mock.calls).toEqual([[0]]);
 		expect(screen.getByRole("status").textContent).toBe("Requesting attachment download");
@@ -308,7 +342,7 @@ describe("MailAttachments", () => {
 			"The attachment download could not be requested.",
 		);
 		expect(document.body.textContent).not.toContain("DYTEST-private-failure");
-		expect(buttons().every((button) => !button.disabled)).toBe(true);
+		expect(buttons().some(waits)).toBe(false);
 	});
 
 	it("handles a synchronous host refusal with fixed text and permits a later attempt", async () => {
@@ -323,7 +357,7 @@ describe("MailAttachments", () => {
 			"The attachment download could not be requested.",
 		);
 		expect(document.body.textContent).not.toContain("DYTEST-private-refusal");
-		expect(buttons()[0]?.disabled).toBe(false);
+		expect(waits(button(0))).toBe(false);
 		fireEvent.click(button(0));
 		await act(async () => {});
 		expect(request.mock.calls).toEqual([[0], [0]]);
@@ -345,13 +379,13 @@ describe("MailAttachments", () => {
 			old.reject(new Error("DYTEST-old-refusal"));
 		});
 		expect(screen.queryByRole("alert")).toBeNull();
-		expect(buttons()[0]?.disabled).toBe(true);
+		expect(waits(button(0))).toBe(true);
 		expect(first.mock.calls).toEqual([[0]]);
 		expect(second.mock.calls).toEqual([[0]]);
 		await act(async () => {
 			fresh.resolve();
 		});
-		expect(buttons()[0]?.disabled).toBe(false);
+		expect(waits(button(0))).toBe(false);
 	});
 
 	it("discards old request feedback when a different message attachment list arrives", async () => {
@@ -372,7 +406,7 @@ describe("MailAttachments", () => {
 		});
 		expect(screen.getByText("DYTEST-next-message.txt")).toBeDefined();
 		expect(screen.queryByRole("alert")).toBeNull();
-		expect(buttons()[0]?.disabled).toBe(false);
+		expect(waits(button(0))).toBe(false);
 	});
 
 	it("keeps the displayed metadata snapshot stable when its source objects mutate", () => {

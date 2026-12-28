@@ -82,6 +82,7 @@ it("gives a dev key nothing in any state and leaves the other key classes as the
 							bootstrapDone: false,
 							window,
 							pairedEpoch,
+							pairedAt: 1,
 							confirmedEpoch,
 							confirmedPreset: confirmedEpoch === null ? null : "desktop",
 							keyClass,

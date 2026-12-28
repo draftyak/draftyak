@@ -34,6 +34,8 @@ export interface SchedulingFixture {
 	readonly cli: native.TestDevice;
 	/** Pairs a phone: its draft grant is real, but it is never allowed to cancel. */
 	pairPhone(): Promise<native.TestDevice>;
+	/** Pairs another desktop, which has the same rights as the first one. */
+	pairDesktop(): Promise<native.TestDevice>;
 	close(): Promise<void>;
 }
 
@@ -62,10 +64,11 @@ async function confirmCli(f: native.NativeFixture, client: native.TestDevice): P
 	f.store.write((tx) => f.registry.confirmFromCli(tx, id, proof));
 }
 
-async function confirmMobile(
+async function confirmDevice(
 	f: native.NativeFixture,
 	approver: native.TestDevice,
 	client: native.TestDevice,
+	preset: "desktop" | "mobile",
 ): Promise<void> {
 	const nonce = toBase64Url(randomBytes(16));
 	const now = Date.now();
@@ -81,7 +84,7 @@ async function confirmMobile(
 		role: "device",
 		transportSpkiSha256: client.transportSpkiSha256,
 		signingKey: client.signingKey,
-		capabilities: CONFIRMATION_PRESETS.mobile,
+		capabilities: CONFIRMATION_PRESETS[preset],
 	};
 	const proof = await f.pins.verify(native.owner(f), native.PIN, pairConfirmPinScope(nonce));
 	f.store.write((tx) =>
@@ -90,7 +93,7 @@ async function confirmMobile(
 			{
 				approver: native.idOf(approver),
 				candidate: native.idOf(client),
-				preset: "mobile",
+				preset,
 				statement: Buffer.from(canonicalize(body)),
 				signature: signStatement("pair-confirm.v1", body, approver.privateKey),
 			},
@@ -114,8 +117,13 @@ export async function schedulingFixture(): Promise<SchedulingFixture> {
 			cli,
 			async pairPhone() {
 				const phone = await pair(original);
-				await confirmMobile(original.native, original.device, phone);
+				await confirmDevice(original.native, original.device, phone, "mobile");
 				return phone;
+			},
+			async pairDesktop() {
+				const desktop = await pair(original);
+				await confirmDevice(original.native, original.device, desktop, "desktop");
+				return desktop;
 			},
 			close: () => expiry.close(),
 		};
@@ -189,33 +197,37 @@ export function claimRequest(f: ExpiryFixture, outboxId: string): ClaimRequest {
 	};
 }
 
-// The hub has no claim yet that moves a scheduled item to SENDING. This writes the row such a claim
-// must leave: authenticated with the same key, compared with the exact row it read.
-function markSending(f: ExpiryFixture, tx: SqlTransaction, item: NativeProposalRecord): void {
+// Writes the row a change of the hub's own would leave: authenticated with the same key, compared
+// with the exact row it read.
+function rewrite(
+	f: ExpiryFixture,
+	tx: SqlTransaction,
+	item: NativeProposalRecord,
+	change: Partial<NativeProposalRecord>,
+): void {
 	const key = f.base.native.key.derive("outbox");
 	try {
 		const row = tx.get<Record<string, string | number>>(
 			"SELECT id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac FROM main.outbox WHERE id=?",
 			[item.id],
 		);
-		if (!row) throw new Error("Claim fixture row missing");
+		if (!row) throw new Error("Scheduling fixture row missing");
 		const { mac, ...before } = row;
+		const next = { ...item, ...change };
 		const after = {
 			...before,
-			state: "SENDING",
-			payload: canonicalize({
-				...item,
-				state: "SENDING",
-				updatedAt: Math.max(item.updatedAt, f.base.time.wall),
-			}),
+			user_id: next.userId,
+			state: next.state,
+			payload: canonicalize(next),
 		};
 		const signed = createHmac("sha256", key)
 			.update("draftyak/outbox-proposal/v1\n")
 			.update(canonicalize(after))
 			.digest("hex");
 		const { changes } = tx.run(
-			"UPDATE main.outbox SET state=?,payload=?,mac=? WHERE id=? AND state=? AND payload=? AND audit_seq=? AND mac=?",
+			"UPDATE main.outbox SET user_id=?,state=?,payload=?,mac=? WHERE id=? AND state=? AND payload=? AND audit_seq=? AND mac=?",
 			[
+				after.user_id,
 				after.state,
 				after.payload,
 				signed,
@@ -226,10 +238,22 @@ function markSending(f: ExpiryFixture, tx: SqlTransaction, item: NativeProposalR
 				mac ?? null,
 			],
 		);
-		if (changes !== 1) throw new Error("Claim fixture row changed");
+		if (changes !== 1) throw new Error("Scheduling fixture row changed");
 	} finally {
 		key.fill(0);
 	}
+}
+
+/** Makes an item somebody else's, with everything about it still authentic. */
+export function giveToAnotherOwner(f: ExpiryFixture, outboxId: string): string {
+	const userId = newId(f.base.time.wall);
+	f.target.write((tx) => {
+		const item = f.target.get(tx, outboxId);
+		if (!item) throw new Error("Scheduling fixture item missing");
+		tx.run("INSERT INTO main.users(id,created_at) VALUES(?,?)", [userId, f.base.time.wall]);
+		rewrite(f, tx, item, { userId, requiredUsers: [userId] });
+	});
+	return userId;
 }
 
 export interface ClaimHooks {
@@ -261,7 +285,8 @@ export function claimPort(f: ExpiryFixture, hooks: ClaimHooks = {}): ClaimPort {
 				if (!checkClaimWindow(window, now, now).ok) return "window";
 				freeze.consumeInTransaction(tx, freeze.proofInTransaction(tx, item.binding, item.id));
 				hooks.holding?.();
-				markSending(f, tx, item);
+				// The hub has no claim yet that moves a scheduled item to SENDING.
+				rewrite(f, tx, item, { state: "SENDING", updatedAt: Math.max(item.updatedAt, now) });
 				const owner = {
 					ownerKind: "account",
 					ownerId: item.accountId,
