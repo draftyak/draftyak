@@ -28,6 +28,8 @@ const EXCHANGES: usize = 8;
 /// The hub's own limit on a pairing window. Its end can get lost with the network, so it also
 /// counts here.
 const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
+/// The status of the hub's answer `FORBIDDEN`.
+const FORBIDDEN: u16 = 403;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HubError {
@@ -171,13 +173,20 @@ impl HubClient {
     /// Reads a path that the catalogues lack, for an optional module. The answer is unchecked.
     pub async fn read(&self, read: &DeviceRead) -> Result<RawAnswer, HubError> {
         let admission = self.trust.admit()?;
-        admission
+        let answered = admission
             .run(async {
                 let _permit = self.exchanges.acquire().await;
                 let connection = self.connect(admission.hub()).await?;
                 read.send(connection).await.map_err(HubError::Exchange)
             })
-            .await?
+            .await?;
+        match &answered {
+            // Here a refusal is an answer.
+            Ok(answer) if answer.status == FORBIDDEN => self.trust.doubt(),
+            Ok(_) => {}
+            Err(error) => self.heed(*error),
+        }
+        answered
     }
 
     async fn read_status(

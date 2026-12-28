@@ -296,6 +296,24 @@ async fn a_module_reads_through_the_apps_own_connection_to_its_hub() {
 }
 
 #[tokio::test]
+async fn a_modules_refused_read_makes_the_app_ask_about_this_device_again() {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let script = json!([
+        { "status": 404, "text": r#"{"code":"NOT_FOUND"}"# },
+        { "status": 403, "text": r#"{"code":"FORBIDDEN"}"# },
+    ]);
+    let (hub, _) = paired(&records, PROFILE, &key, script).await;
+    let client = HubClient::new(opened(&records, PROFILE).await);
+    let doubts = client.trust().doubts();
+    for (status, doubted) in [(404, false), (403, true)] {
+        let answer = read(client.clone(), "/device/v1/model/OP/page".to_owned()).await;
+        assert_eq!(answer.unwrap().status, status);
+        assert_eq!(doubts.has_changed().unwrap(), doubted);
+    }
+    assert_eq!(hub.stop().unexpected, 0);
+}
+
+#[tokio::test]
 async fn a_modules_read_ends_with_the_trust_in_the_hub() {
     let (records, key) = (TestStore::new(), HubKey::new());
     let (hub, _) = paired(&records, PROFILE, &key, json!([{ "silent": true }])).await;
