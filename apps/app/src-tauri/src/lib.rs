@@ -10,6 +10,8 @@ pub mod bootstrap;
 pub mod clipboard;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod device_store;
+#[cfg(any(feature = "desktop", test))]
+pub mod dialogs;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod events_adapter;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]

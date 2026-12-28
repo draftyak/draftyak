@@ -2,9 +2,12 @@
 //! unsafe code, so each such call lives here behind a safe function.
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
+#[cfg(windows)]
+mod apartment;
 pub mod browser;
 #[cfg(not(target_os = "linux"))]
 pub mod clipboard;
+pub mod files;
 #[cfg(target_os = "linux")]
 mod logind;
 #[cfg(target_os = "linux")]
