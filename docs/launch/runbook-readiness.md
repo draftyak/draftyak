@@ -13,9 +13,11 @@ marks what only the owner can supply.
 
 ## Retained steps
 
-Every fake walkthrough also waits for the rest of M11.14: a runner that ties
-each step to its automated suites. Until the runbook's matrix names an available
-command for a step, the checker accepts no fake result for it.
+The runbook's `runbook:fake` command runs the suites that are tied to a step.
+`tools/launch-checks/src/runbook-suites.ts` says which clause of the step each of
+them proves, and which backlog item brings a suite for the rest. While a clause
+is open, the step isn't walked and the checker accepts no fake pass for it from
+that command.
 
 Every installed walkthrough waits for the signed release candidate, which is the
 installers (M10.5) after the release dry run (M10.8), and for the owner's

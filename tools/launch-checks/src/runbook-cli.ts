@@ -16,7 +16,8 @@ import {
 	runbookFile,
 	runbookProcedures,
 } from "./runbook.ts";
-import type { SuiteSource, WorkspacePackage } from "./runbook-fake.ts";
+import { type SuiteSource, unprovedSteps, type WorkspacePackage } from "./runbook-fake.ts";
+import { runbookSuites } from "./runbook-suites.ts";
 
 const usage = "usage: launch-runbook <repository-root> [--document-only | --results <file>]";
 const packageFiles = ["apps", "packages", "plugins", "tools"].map(
@@ -134,7 +135,8 @@ function check(argument: string, mode?: string, file?: string): number {
 	let results: readonly RunbookResult[] = [];
 	if (file !== undefined) {
 		commit = checkedOutCommit(root);
-		results = readRunbookReport(reportBytes(file), { commit, commands, scripts });
+		const unproved = unprovedSteps(runbookSuites);
+		results = readRunbookReport(reportBytes(file), { commit, commands, scripts, unproved });
 	}
 	const { open, ...coverage } = runbookCoverage(results);
 	if (file !== undefined) fakeWalkthrough = open.length > 0 ? "incomplete" : "complete";
@@ -144,10 +146,14 @@ function check(argument: string, mode?: string, file?: string): number {
 	return open.length > 0 ? 1 : 0;
 }
 
-export function main(argv: readonly string[]): number {
-	// pnpm passes its own "--" on, behind the root that the package script names.
+/** The arguments without pnpm's own "--", which it passes on behind the package script's root. */
+export function callerArguments(argv: readonly string[]): readonly string[] {
 	const separator = argv.indexOf("--");
-	const args = separator === 0 || separator === 1 ? argv.toSpliced(separator, 1) : argv;
+	return separator === 0 || separator === 1 ? argv.toSpliced(separator, 1) : argv;
+}
+
+export function main(argv: readonly string[]): number {
+	const args = callerArguments(argv);
 	const [root, mode, file, ...rest] = args;
 	if (args.length <= 2 && ["--help", "-h"].includes(args.at(-1) ?? "")) {
 		console.log(usage);

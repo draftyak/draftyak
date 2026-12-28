@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import {
 	checkRunbookDocument,
+	fakeCommand,
 	maxReportBytes,
 	type PackageScripts,
 	RunbookReportError,
@@ -370,6 +371,7 @@ const source: RunbookSource = {
 	commit,
 	commands: checkRunbookDocument(sound, scripts).commands,
 	scripts,
+	unproved: new Set(),
 };
 
 function row(change: object = {}): object {
@@ -507,6 +509,28 @@ test("refuses a command that the checked-out commit does not have", () => {
 	expect(refusal(report([row()]), { ...source, scripts: new Map() })).toBe(
 		"row 1, step 3: the command does not exist at this commit",
 	);
+});
+
+test("suites cannot pass a step while one of its clauses has none", () => {
+	const given: RunbookSource = {
+		commit,
+		commands: new Map([
+			[3, ["pnpm demo", fakeCommand]],
+			[7, [fakeCommand]],
+		]),
+		scripts: new Map([...scripts, ["@draftyak/launch-checks", new Set(["runbook:fake"])]]),
+		unproved: new Set([3]),
+	};
+	expect(refusal(report([row({ command: fakeCommand })]), given)).toBe(
+		"row 1, step 3: a clause of this step has no suite yet, so its suites can't pass it",
+	);
+	for (const change of [
+		{ command: fakeCommand, outcome: "fake-failed" },
+		{ command: fakeCommand, outcome: "real-machine-pending" },
+		{ command: fakeCommand, step: 7 },
+		{ command: "pnpm demo" },
+	])
+		expect(readRunbookReport(report([row(change)]), given)).toEqual([row(change)]);
 });
 
 test("a refusal never repeats the report's text", () => {

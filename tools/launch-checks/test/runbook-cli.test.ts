@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, expect, onTestFinished, test, vi } from "vitest";
-import { maxReportBytes } from "../src/runbook.ts";
+import { fakeCommand, maxReportBytes } from "../src/runbook.ts";
 import { main } from "../src/runbook-cli.ts";
 
 const packageFolder = fileURLToPath(new URL("..", import.meta.url));
@@ -204,6 +204,36 @@ test("a refused row is named by number and step, without its text", () => {
 		out: [],
 		err: ["runbook results: row 3, step 1: the runbook's matrix names no such command"],
 	});
+});
+
+test("holds a pass of the suites against the clauses that have none", () => {
+	const root = repository();
+	const document = path.join(root, "docs/runbook.md");
+	const text = readFileSync(document, "utf8");
+	// Fakes can never show the warnings of an installed candidate, so step 1 keeps an open clause.
+	const named = text.replace(
+		/^(\| 1\. .*)`pnpm demo`/m,
+		(_, start) => `${start}\`${fakeCommand}\``,
+	);
+	writeFileSync(document, named);
+	mkdirSync(path.join(root, "tools/launch-checks"), { recursive: true });
+	writeFileSync(
+		path.join(root, "tools/launch-checks/package.json"),
+		'{"name":"@draftyak/launch-checks","scripts":{"runbook:fake":"node fake.mjs"}}',
+	);
+	git(root, "add", "-A");
+	git(root, "commit", "-qm", "suites");
+	const row = { ...complete[0], command: fakeCommand };
+	expect(run(root, "--results", report(root, [row]))).toEqual({
+		code: 2,
+		out: [],
+		err: [
+			"runbook results: row 1, step 1: a clause of this step has no suite yet, so its suites can't pass it",
+		],
+	});
+	const failed = run(root, "--results", report(root, [{ ...row, outcome: "fake-failed" }]));
+	expect(failed.code).toBe(1);
+	expect(failed.err).toContain("step 1: fake walkthrough failed (win32-x64)");
 });
 
 test("an unsound document exits 1 in every mode, before any report is read", () => {

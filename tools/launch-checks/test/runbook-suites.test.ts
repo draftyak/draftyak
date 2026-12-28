@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
-import { runbookFile, runbookProcedures } from "../src/runbook.ts";
+import { fakeCommand, runbookFile, runbookProcedures } from "../src/runbook.ts";
 import { readCheckout, repositoryRoot } from "../src/runbook-cli.ts";
 import { checkRunbookSuites, type SuiteSource } from "../src/runbook-fake.ts";
 import { ownerItem, runbookSuites, type StepSuites } from "../src/runbook-suites.ts";
@@ -239,4 +239,10 @@ test("refuses suites that their package may leave out or runs without Vitest", (
 		"step 3: plugins/channel-gmail/test/approved-reply.test.ts isn't run by its package's test or test:heavy script",
 		"step 6: plugins/channel-gmail/test/broker-profile.test.ts isn't run by its package's test or test:heavy script",
 	]);
+});
+
+test("the matrix names the command for the steps that have suites, and for no other", () => {
+	const rule = "the matrix must name runbook:fake exactly while the step has suites";
+	const commands = new Map(checkout.commands).set(1, ["pnpm demo"]).set(2, [fakeCommand]);
+	expect(problems({}, { commands })).toEqual([`step 1: ${rule}`, `step 2: ${rule}`]);
 });
