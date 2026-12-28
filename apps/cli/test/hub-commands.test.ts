@@ -548,7 +548,7 @@ describe("the hub commands' refusals", () => {
 		await hub?.stop();
 		expect(await run(words)).toMatchObject({
 			exit: 1,
-			text: "The hub of this data folder isn't running, or it hasn't been unlocked yet. Open the app on this computer.\n",
+			text: "The hub of this data folder isn't running, or it hasn't been unlocked yet. Open the app on this computer. If it is open and unlocked, check the folder's name, or start the app again.\n",
 		});
 		fault.code = "EACCES";
 		expect(await run(words)).toMatchObject({
