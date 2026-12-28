@@ -18,6 +18,7 @@ use zeroize::Zeroizing;
 
 use super::{blocking, done::Done, lost_code::LostCodePanel};
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work};
+use crate::master_key::is_hub_file;
 
 /// What the hub makes from the code, as `mk.recovery` in the profile's folder.
 const HUB_FILE: &str = "mk.recovery";
@@ -240,31 +241,6 @@ fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// The database, and what the hub only makes beside one (`HUB_STATE` in
-/// `apps/hub/src/lifecycle/session.ts`).
-fn is_hub_file(name: &OsStr) -> bool {
-    let name = name.to_string_lossy().to_lowercase();
-    let database = ["-wal", "-shm", "-journal"]
-        .iter()
-        .find_map(|suffix| name.strip_suffix(suffix))
-        .unwrap_or(&name);
-    let extension = |database: &str| {
-        let inner = database.strip_prefix("ext-")?.strip_suffix(".db")?;
-        (!inner.is_empty()).then_some(())
-    };
-    let backup = |prefix| {
-        name.strip_prefix(prefix)
-            .is_some_and(|rest| !rest.is_empty())
-    };
-    matches!(
-        name.as_str(),
-        "snapshots" | "mk.recovery" | "plugins" | "plugin-data"
-    ) || database == "draftyak.db"
-        || extension(database).is_some()
-        || backup(".backup-image-")
-        || backup(".backup-delivery-")
 }
 
 /// With the side files of a database, because the hub opens it once more before it replaces it.
