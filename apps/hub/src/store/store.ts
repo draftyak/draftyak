@@ -335,17 +335,16 @@ export class HubStore {
 	}
 	/**
 	 * Runs several migrate() calls as one upgrade. The first with files to apply takes the only
-	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. If the
-	 * upgrade fails, that snapshot serves the next attempt; its retention period begins only when one
-	 * is through. If the disk is full, the snapshots of earlier upgrades make way and `work` runs once
-	 * more. Until the end, write() and the snapshot methods refuse.
+	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. It serves
+	 * every later attempt too, until finishUpgrade(). If the disk is full, the snapshots of earlier
+	 * upgrades make way and `work` runs once more. Until the end, write() and the snapshot methods
+	 * refuse.
 	 */
 	async upgrade(work: (store: HubStore) => Promise<void>): Promise<void> {
 		if (this.#closed || this.#busy || this.#upgrade)
 			throw new Error("Database is unavailable or already in use");
 		const upgrade: Upgrade = { changed: false, remove: undefined };
 		this.#upgrade = upgrade;
-		let through = false;
 		try {
 			try {
 				await work(this);
@@ -354,21 +353,26 @@ export class HubStore {
 					throw error;
 				await work(this);
 			}
-			through = true;
 		} finally {
-			await this.#endUpgrade(upgrade, through);
 			this.#upgrade = undefined;
+			// A schema refusal closed the store: the file may have changed, so the snapshot stays.
+			if (!upgrade.changed && !this.#closed) upgrade.remove?.();
 		}
 	}
-	async #endUpgrade(upgrade: Upgrade, through: boolean): Promise<void> {
-		// A schema refusal closed the store: the file may have changed, so the snapshot stays.
-		if (this.#closed) return;
-		if (!upgrade.changed) upgrade.remove?.();
-		if (!through || this.#snapshots === undefined) return;
+	/**
+	 * Says that the hub has opened after its upgrade: the retention period of the snapshot begins, and
+	 * a later migrate() takes one of its own. A start with nothing left to upgrade calls it too, for
+	 * the snapshot of an earlier one. Until the end, the store is in use.
+	 */
+	async finishUpgrade(): Promise<void> {
+		if (this.#closed || this.#busy || this.#upgrade)
+			throw new Error("Database is unavailable or already in use");
+		if (this.#snapshots === undefined) return;
+		this.#busy = true;
 		try {
 			await finishPreMigrationSnapshots(this.#snapshots);
-		} catch {
-			// The upgrade stands; the next expiry or start repeats this.
+		} finally {
+			this.#busy = false;
 		}
 	}
 	async migrate(namespace: string): Promise<string[]> {
@@ -439,7 +443,9 @@ export class HubStore {
 					upgrade.changed = true;
 				// A file commits with its ledger row or not at all, so this copy repeats the unchanged
 				// database. Kept, every retry of a failing upgrade would add another.
-				if (!this.#upgrade && upgrade.remove) await this.#endUpgrade(upgrade, through);
+				if (!this.#upgrade && !upgrade.changed) upgrade.remove?.();
+				if (!this.#upgrade && through && snapshots && upgrade.remove)
+					await finishPreMigrationSnapshots(snapshots);
 			} finally {
 				this.#busy = false;
 			}

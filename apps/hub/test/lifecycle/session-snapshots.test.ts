@@ -21,6 +21,7 @@ import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { systemClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import type { HubSessionErrorCode } from "../../src/lifecycle/session.ts";
 import { SNAPSHOT_RETENTION_MS, SnapshotError } from "../../src/store/snapshots.ts";
 import { HubStore, type SqlReader } from "../../src/store/store.ts";
 import {
@@ -357,6 +358,56 @@ describe("an upgrade", () => {
 		},
 	);
 
+	it.each<[HubSessionErrorCode, () => () => void]>([
+		[
+			"IDENTITY_UNAVAILABLE",
+			() => {
+				const load = vi
+					.spyOn(HubIdentity, "loadOrCreate")
+					.mockRejectedValue(new Error("DYTEST-PRIVATE identity fault"));
+				return () => load.mockRestore();
+			},
+		],
+		[
+			"EXTENSIONS_UNAVAILABLE",
+			() => {
+				const config = path.join(f.folder, "config.json");
+				writeFileSync(config, "{ not json");
+				return () => rmSync(config);
+			},
+		],
+	])("whose version never opens (%s) leaves its copy to the next version", async (code, fail) => {
+		const hubId = await earlierHub();
+		const repair = fail();
+		for (let start = 0; start < 9; start++) {
+			expect((await refusal(openWithoutLast())).code).toBe(code);
+			expect(states()).toEqual(["unfinished"]);
+			now += DAY;
+		}
+		const [kept] = copies() as [string];
+		repair();
+		// One schema more, and no room for a copy of its own.
+		const attempts = roomForOneCopy();
+		await openAndClose();
+		expect(attempts).not.toHaveBeenCalled();
+		const done = kept.replace("unfinished", String(now));
+		expect(copies()).toEqual([done]);
+		expect(await inCopy(done)).toEqual({ hubId, namespaces: EARLIER.toSorted() });
+		expect(Object.keys(contents().ledgers)).toEqual(NAMESPACES.toSorted());
+	});
+
+	it("ends its copy when the hub opens, even with nothing left to upgrade", async () => {
+		await earlierHub();
+		vi.spyOn(HubIdentity, "loadOrCreate").mockRejectedValueOnce(new Error("DYTEST fault"));
+		expect((await refusal(openWithoutLast())).code).toBe("IDENTITY_UNAVAILABLE");
+		now += DAY;
+		const session = await openWithoutLast();
+		expect(states()).toEqual([String(T0 + DAY)]);
+		// The session can have written since, so a later migration has a copy of its own.
+		await session.store.migrate(LAST);
+		expect(namespaces(copies())).toEqual([FIRST, LAST].toSorted());
+	});
+
 	const shortages: [string, Parameters<typeof insteadOf>[1]][] = [
 		[
 			"in a statement that is undone alone",
@@ -418,6 +469,11 @@ describe("an upgrade", () => {
 		["between two schemas", ["unfinished"], (kill) => failingAt("chatcontent", kill)],
 		[
 			"after its last change",
+			["unfinished"],
+			(kill) => vi.spyOn(HubIdentity, "loadOrCreate").mockImplementation(kill),
+		],
+		[
+			"while its copy gets a time",
 			["unfinished"],
 			(kill) => {
 				const rename = fs.renameSync;

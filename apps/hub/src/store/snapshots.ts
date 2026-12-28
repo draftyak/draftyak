@@ -271,7 +271,7 @@ function holdsUnfinished(settings: SnapshotSettings): boolean {
 /**
  * A byte copy of the store's file, with its key and salt, after a TRUNCATE checkpoint moved every
  * -wal frame into it. It is flushed and compared with the file before migrate() writes anything.
- * An upgrade that was killed or failed halfway left such a copy, and a former version can open
+ * An upgrade after which the hub never opened left such a copy, and a former version can open
  * nothing else by then, so the next attempt goes on with that one and makes no other.
  * The returned function removes the copy that this call made, if it is still the same file.
  */
@@ -404,14 +404,19 @@ function changeSnapshots(
 
 /**
  * Lets the seven days of an upgrade's copy begin: the upgrade is through. A later start would go on
- * with a copy that still counts as unfinished, so this waits for a program that holds it open.
+ * with a copy that still counts as unfinished, so this waits for a program that holds it open. What
+ * fails all the same is left to the next look.
  */
 export async function finishPreMigrationSnapshots(settings: SnapshotSettings): Promise<void> {
 	settings.resumable = false;
-	const now = wallTime(settings);
-	await whenFree(() => {
-		changeSnapshots(settings, (state) => (state === UNFINISHED ? `${now}` : state));
-	});
+	try {
+		const now = wallTime(settings);
+		await whenFree(() =>
+			changeSnapshots(settings, (state) => (state === UNFINISHED ? `${now}` : state)),
+		);
+	} catch {
+		// The upgrade stands.
+	}
 }
 
 /**

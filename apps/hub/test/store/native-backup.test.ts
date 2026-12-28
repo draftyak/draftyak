@@ -587,6 +587,41 @@ describe("a new snapshot that another program holds open", () => {
 		expect(states(f)).toEqual([`${T0}`]);
 	});
 
+	it.each<[string, (store: HubStore) => Promise<unknown>]>([
+		["migrate()", (store) => store.migrate("fixture")],
+		[
+			"finishUpgrade()",
+			async (store) => {
+				await store.upgrade(async (upgraded) => {
+					await upgraded.migrate("fixture");
+				});
+				await store.finishUpgrade();
+			},
+		],
+	])(
+		"keeps the store in use until %s could end it",
+		{ tags: ["requires:windows"] },
+		async (_, end) => {
+			const f = await prepared();
+			const store = f.open(f.settings);
+			addPending(f);
+			const rename = fs.renameSync;
+			const uses: unknown[] = [];
+			vi.spyOn(fs, "renameSync").mockImplementation((from, to) => {
+				if (String(from).includes("-unfinished-")) {
+					uses.push(thrown(() => store.expireSnapshots()));
+					if (uses.length < 3) held();
+				}
+				rename(from, to);
+			});
+			await end(store);
+			const refusal = new Error("Database is unavailable or already in use");
+			expect(uses).toEqual([refusal, refusal, refusal]);
+			expect(states(f)).toEqual([`${T0}`]);
+			expect(store.expireSnapshots()).toBe(0);
+		},
+	);
+
 	it("is given up after a while, and at once where only Windows would refuse", async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
@@ -723,6 +758,7 @@ describe("upgrade()", () => {
 		expect(path.basename(onlySnapshot(f))).toMatch(/^pre-migration-later-/);
 		copies.mockRestore();
 		expect(applied(formerVersion(f))).toEqual(["0001_rows"]);
+		await store.finishUpgrade();
 		// Rows can be written after it, so a later migration has a snapshot of its own.
 		addPending(f);
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
@@ -767,9 +803,14 @@ describe("upgrade()", () => {
 		await expect(attempt()).rejects.toThrow(MigrationError);
 		expect(onlySnapshot(f)).toBe(kept);
 		addedNamespaces(f, { last: table("last_rows") });
+		// All of it is applied then, but until a hub opens with it the former version may need the copy.
+		await attempt();
+		f.clock.now += 30 * DAY;
 		const store = await attempt();
+		expect(onlySnapshot(f)).toBe(kept);
 		expect(copies).not.toHaveBeenCalled();
 		copies.mockRestore();
+		await store.finishUpgrade();
 		expect(states(f)).toEqual([`${f.clock.now}`]);
 		expect(onlySnapshot(f)).toBe(kept.replace("unfinished", `${f.clock.now}`));
 		expect(readFileSync(onlySnapshot(f)).equals(bytes)).toBe(true);
@@ -791,6 +832,7 @@ describe("upgrade()", () => {
 		expect(states(f)).toEqual(["unfinished"]);
 		f.clock.now += DAY;
 		await upgrade(["fixture", "later"]);
+		await store.finishUpgrade();
 		expect(states(f)).toEqual([`${T0 + DAY}`]);
 	});
 
@@ -1031,12 +1073,29 @@ describe("upgrade()", () => {
 			expect(() => store.removeSnapshots()).toThrow(unavailable);
 			expect(() => store.enableSnapshots(f.settings)).toThrow(unavailable);
 			await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
+			await expect(store.finishUpgrade()).rejects.toThrow(unavailable);
 			expect(applied(store)).toEqual(["0001_rows", "0002_more"]);
 		});
 		row("after");
+		const finishing = store.finishUpgrade();
+		expect(() => row("meanwhile")).toThrow(unavailable);
+		await expect(store.migrate("fixture")).rejects.toThrow(unavailable);
+		await finishing;
+		row("at last");
 		expect(store.removeSnapshots()).toBe(1);
 		store.close();
 		await expect(store.upgrade(async () => {})).rejects.toThrow(unavailable);
+		await expect(store.finishUpgrade()).rejects.toThrow(unavailable);
+	});
+
+	it("needs no snapshots to end", async () => {
+		const f = await prepared();
+		const store = f.open(undefined);
+		await store.upgrade(async (upgraded) => {
+			await upgraded.migrate("fixture");
+		});
+		await store.finishUpgrade();
+		expect(listDir(f.snapshots)).toEqual([]);
 	});
 });
 

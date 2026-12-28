@@ -957,10 +957,10 @@ function session(
  * refuses before any migration, deletes nothing and creates no identity. A first run that stopped
  * before its first schema begins again: its database is moved aside, unless it may have been a hub's.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses. After a
- * killed or failed upgrade the next start goes on with that copy, whose seven days begin when an
- * upgrade is through. If the disk is full, the copies of earlier upgrades make way. The refusal's
- * message says so when disk space is all that was missing.
+ * copies the existing database there once, before its first change; a failed copy refuses. Every
+ * start goes on with that copy until one opens the hub, and only then do its seven days begin. If
+ * the disk is full, the copies of earlier upgrades make way. The refusal's message says so when
+ * disk space is all that was missing.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1077,6 +1077,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		});
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
+		// Not before everything else has opened: until then, a former version may need the copy.
+		await store.finishUpgrade();
 		assertFolder(admission, folder, folderStat);
 		return session(config, admission, folderStat, {
 			store,
