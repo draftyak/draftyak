@@ -45,11 +45,13 @@ export function searchMatch(token: string, words: readonly string[]): string {
 
 // A parsed row holds a whole mail, and a common word has thousands of hits. So this only reads the
 // index of the parsed rows, whose scope token stands for the account, its generation and its owner.
+// Without a receipt the hub can't say what delivered a message, so no list shows it either.
 export const SEARCH: string = `SELECT m.internal_date AS at,m.id AS id
  FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
  CROSS JOIN main.content_messages m ON m.id=p.message_id
  WHERE p.scope_token=? AND p.seq IN
  (SELECT rowid FROM main.content_parsed_fts WHERE content_parsed_fts MATCH ?)
- AND m.account_id=? AND m.generation=? AND m.user_id=? AND ${OUTSIDE_TRASH_AND_SPAM}
+ AND m.account_id=? AND m.generation=? AND m.user_id=?
+ AND m.received_at IS NOT NULL AND ${OUTSIDE_TRASH_AND_SPAM}
  AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
  ORDER BY m.internal_date DESC,m.id DESC LIMIT ?`;
