@@ -185,10 +185,12 @@ const LOCKED_BY_CODE: ReadonlyMap<string, StatusText> = new Map([
 	],
 ]);
 
-/** What else helps after a failed start. The setup window only knows a hub on this computer. */
-function furtherHelp(mode: ShellMode, code: string | null): readonly StatusAction[] {
-	if (forgettingHelps(code)) return [FORGET];
-	return mode === "hub" && setupHelps(code) ? [seeHelp("openSetup")] : [];
+/** What helps after a failed start. The setup window only knows a hub on this computer. */
+function helpAfter(mode: ShellMode, code: string | null): readonly StatusAction[] {
+	if (forgettingHelps(code)) return [TRY_AGAIN, FORGET];
+	if (mode !== "hub" || !setupHelps(code)) return [TRY_AGAIN];
+	const help = seeHelp("openSetup");
+	return code === "RECOVERY_CODE_REFUSED" ? [help, TRY_AGAIN] : [TRY_AGAIN, help];
 }
 
 /** The words of one screen before the application, or null for the two that bring their own. */
@@ -202,7 +204,7 @@ export function statusText(page: PageState): StatusText | null {
 			title: mode === "hub" ? "Your hub didn't start" : "Your hub can't be reached",
 			paragraphs: [failureText(code)],
 			problem: true,
-			actions: [TRY_AGAIN, ...furtherHelp(mode, code)],
+			actions: helpAfter(mode, code),
 		};
 	if (screen === "locked") return LOCKED_BY_CODE.get(code ?? "") ?? LOCKED;
 	if (screen === "pairing" && page.shell?.device === "unconfirmed") return UNCONFIRMED;

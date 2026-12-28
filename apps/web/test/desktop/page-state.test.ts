@@ -132,7 +132,7 @@ describe("what the page shows", () => {
 	it.each([
 		[shell("hub", "failed", "none", "DATA_DIR_LOCKED"), /didn't start/, ["retry"]],
 		[shell("hub", "failed", "confirmed", "HUB_IDENTITY_MISMATCH"), /start/, ["retry", "forget"]],
-		[shell("hub", "failed", "none", "RECOVERY_CODE_REFUSED"), /start/, ["retry", "openSetup"]],
+		[shell("hub", "failed", "none", "RECOVERY_CODE_REFUSED"), /start/, ["openSetup", "retry"]],
 		[shell("hub", "failed", "none", "STORE_UNAVAILABLE"), /start/, ["retry", "openSetup"]],
 		[shell("hub", "failed", "none", "STORE_WRITE_FAILED"), /start/, ["retry", "openSetup"]],
 		[shell("connect", "failed", "none", "STORE_UNAVAILABLE"), /can't be reached/, ["retry"]],

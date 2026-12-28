@@ -84,6 +84,7 @@ afterEach(async () => {
 	await close();
 	cleanup();
 	root.remove();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -465,12 +466,55 @@ describe("the application", () => {
 		expect(notice()).toBe("");
 	});
 
+	it("connects live updates again by itself once a lost hub answers", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+		async function wait(ms: number): Promise<void> {
+			await act(async () => {
+				vi.advanceTimersByTime(ms);
+			});
+			await settle();
+		}
+		await open(shellState({ mode: "connect", hub: "off", device: "confirmed" }));
+		// Each of these streams worked. The application stays open, so their number only grows.
+		for (const pause of [250, 500, 1000, 2000, 4000, 8000, 8000, 0]) {
+			bridge.streams.at(-1)?.send({ type: "ready", cursor: "DYTEST-1" });
+			await settle();
+			bridge.streams.at(-1)?.end();
+			await settle();
+			await wait(pause);
+		}
+		expect(screen.getByText("Live update connection unavailable.")).toBeTruthy();
+		const { answer } = bridge;
+		bridge.answer = failWith("HUB_UNREACHABLE");
+		await wait(6_250);
+		expect(notice()).toMatch(/Code: HUB_UNREACHABLE$/);
+		expect(bridge.streams).toHaveLength(8);
+		bridge.answer = answer;
+		await wait(30_000);
+		expect(notice()).toBe("");
+		expect(bridge.streams).toHaveLength(9);
+		bridge.streams.at(-1)?.send({ type: "ready", cursor: "DYTEST-2" });
+		await settle();
+		expect(screen.getByText("Live updates current.")).toBeTruthy();
+		const asked = operations().length;
+		await wait(60_000);
+		expect(operations()).toHaveLength(asked);
+	});
+
 	it("shows its own notice when no request reaches the hub although it runs", async () => {
 		answers = {};
 		await open(READY);
 		expect(screen.getByRole("heading", { name: "No connection to your hub" })).toBeTruthy();
 		expect(notice()).toMatch(/^DraftYak couldn't ask your hub[.] Try again[.]/);
 		expect(document.body.textContent).not.toMatch(/DYTEST|Code:/);
+	});
+
+	it("opens without a bridge and says that it can't ask the hub", async () => {
+		shell = fakeShell(READY);
+		page = createDesktopPage(root, { shell, bridge: null });
+		await settle();
+		expect(inApplication()).toBe(true);
+		expect(notice()).toMatch(/couldn't ask your hub/);
 	});
 });
 

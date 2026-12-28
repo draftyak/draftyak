@@ -110,7 +110,7 @@ const REASONS: Reasons = [
 	],
 	[
 		["RECOVERY_CODE_REFUSED"],
-		"The hub refused the recovery code of this computer. That can pass, so try again first. If it happens again, a window of its own offers a fresh start. This hub has no PIN and no mail yet, so nothing is lost.",
+		"The hub was set up with a recovery code that this computer doesn't have, so it doesn't start. Trying again doesn't change that. A window of its own offers a new hub in its place. This one has no PIN and no mail yet, so nothing is lost.",
 	],
 	[
 		["HUB_MAINTENANCE"],
@@ -187,7 +187,7 @@ export function forgettingHelps(code: string | null): boolean {
 	return FORGET_FIRST.has(code);
 }
 
-/** For these the app's setup window says what helps when another start doesn't. */
+/** For these the app's setup window says what helps. */
 const SETUP_FIRST: ReadonlySet<string | null> = new Set([
 	"RECOVERY_CODE_REFUSED",
 	"STORE_UNAVAILABLE",

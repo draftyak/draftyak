@@ -197,6 +197,21 @@ describe("desktop platform reads", () => {
 		await platform.close();
 	});
 
+	it.each([
+		["HUB_OPERATION_FORBIDDEN", "NOT_FOUND"],
+		["HUB_REQUEST_INVALID", "INVALID_REQUEST"],
+		["HUB_ANSWER_INVALID", "INVALID_RESPONSE"],
+		["HUB_UNREACHABLE", "UNAVAILABLE"],
+		["constructor", "UNAVAILABLE"],
+	])("turns a question that ended with %s into %s", async (code, name) => {
+		const bridge = fakeBridge(() => {
+			throw Object.assign(new Error("DYTEST-private-native-path"), { code });
+		});
+		const platform = createDesktopPlatform(bridge);
+		expect(await failure(platform.status(signal()))).toBe(name);
+		await platform.close();
+	});
+
 	it("drops an answer that arrives after its caller stopped, once the call has ended", async () => {
 		const answered = Promise.withResolvers<DesktopReply>();
 		const bridge = fakeBridge(() => answered.promise);

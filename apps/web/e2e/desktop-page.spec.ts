@@ -282,9 +282,14 @@ for (const width of [360, 1280])
 	test(`fits every view into a ${width} pixel wide window`, async ({ page }) => {
 		await page.setViewportSize({ width, height: 800 });
 		await open(page, READY);
+		await expect(page.getByText("Live updates current.")).toBeVisible();
 		for (const name of VIEWS) {
 			await view(page, name).press("Enter");
 			await expect(view(page, name)).toHaveAttribute("aria-current", "page");
 			expect(await fitsWidth(page)).toBe(true);
+			// WebKit's report about its own styling of a select names the select only while it is there.
+			await page.evaluate(
+				() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))),
+			);
 		}
 	});
