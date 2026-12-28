@@ -1,3 +1,4 @@
+import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newId } from "../../src/kernel/ids.ts";
 import { nativeHubControl } from "../../src/lifecycle/session.ts";
@@ -31,6 +32,12 @@ describe("a cancellation from the hub's own computer", () => {
 			);
 		});
 
+	/** Why each approval of the item ended; null for one that is open or used up. */
+	const endings = (id: string) =>
+		f.session.store.read((db) =>
+			db.all("SELECT void_reason FROM main.approvals WHERE outbox_id=?", [id]),
+		);
+
 	beforeAll(async () => {
 		f = await schedulingFixture();
 	}, 120_000);
@@ -48,6 +55,7 @@ describe("a cancellation from the hub's own computer", () => {
 			actor_id: null,
 			refs: JSON.stringify({ outbox: item.id }),
 		});
+		expect(endings(item.id)).toEqual([{ void_reason: "policy" }]);
 		const before = stored(f.expiry);
 		await expect(claimPort(f.expiry).claim(request, signal())).resolves.toEqual({
 			kind: "refused",
@@ -81,13 +89,18 @@ describe("a cancellation from the hub's own computer", () => {
 		const requests = items.map(({ id }) => claimRequest(f.expiry, id));
 		advanceTo(f.expiry, Math.max(...requests.map(({ window }) => window.notBefore)) + 1_000);
 		const turns = async (count: number) => {
-			for (let turn = 0; turn < count; turn++) await Promise.resolve();
+			for (let passed = 0; passed < count; passed++) await turn();
 		};
 		const outcomes = await Promise.all(
 			requests.map(async (request, index) => {
+				const asked = Promise.withResolvers<void>();
+				const read = () => {
+					asked.resolve();
+					return turns(3);
+				};
 				const [claim, cancelled] = await Promise.all([
-					claimPort(f.expiry, { read: () => turns(index * 2) }).claim(request, signal()),
-					turns(10 - index * 2).then(() => cancel(request.outboxId)?.cancelled),
+					claimPort(f.expiry, { read }).claim(request, signal()),
+					asked.promise.then(() => turns(index)).then(() => cancel(request.outboxId)?.cancelled),
 				]);
 				return { id: request.outboxId, claimed: claim.kind === "claimed", cancelled };
 			}),
@@ -96,6 +109,7 @@ describe("a cancellation from the hub's own computer", () => {
 			expect(cancelled).toBe(!claimed);
 			expect(attempts(f.expiry, id)).toHaveLength(claimed ? 1 : 0);
 			expect(f.expiry.read(id)?.state).toBe(claimed ? "SENDING" : "CANCELLED");
+			expect(endings(id)).toEqual([{ void_reason: claimed ? null : "policy" }]);
 		}
 		expect(new Set(outcomes.map(({ claimed }) => claimed)).size).toBe(2);
 	});
