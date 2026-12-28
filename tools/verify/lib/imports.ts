@@ -1381,6 +1381,19 @@ function anglePair(tokens: readonly Token[], at: number): number {
 	return -1;
 }
 
+// Whether the value whose as or satisfies is tokens[cast] ends with that cast's type, or with the
+// type of a cast after it (endOfType): at tokens[to], past it where a comma in the type's own
+// arguments (as Map<string, number>) cut the value off there, or before it where a line starts a
+// statement.
+function castEnds(tokens: readonly Token[], cast: number, to: number): boolean {
+	const end = endOfType(tokens, cast + 1);
+	const next = tokens[end];
+	if (isName(next, "as") || isName(next, "satisfies")) return castEnds(tokens, end, to);
+	if (isName(next, "in") || isName(next, "instanceof")) return false;
+	if (end > to) return endsAfter(tokens, end - 1);
+	return end === to || (next?.line === true && next.type === "name");
+}
+
 // Whether tokens[from, to), after an as or a satisfies, is a type alone, of names, members, unions,
 // type arguments and brackets: an operator there means that the value goes on after its type.
 function typeAlone(tokens: readonly Token[], from: number, to: number): boolean {
@@ -1451,12 +1464,17 @@ function openersBefore(tokens: readonly Token[]): Int32Array {
 
 // Whether the name or member at tokens[at] is bound or written there rather than only read: the
 // name a declaration or an import clause binds, a parameter, a catch's binding, a name in a pattern
-// that is declared or assigned, or one written to.
-function rebinds(tokens: readonly Token[], at: number): boolean {
+// that is declared or assigned, or one written to. Most readers skip such a name, as they do one in
+// a type annotation, so one that only may be bound counts with `wide` alone, for the readers that
+// must miss no binding.
+function rebinds(tokens: readonly Token[], at: number, wide = false): boolean {
+	if (!wide && annotation(tokens, at)) return true;
 	const before = tokens[at - 1];
-	const declares = ["const", "let", "var", "function", "class", IMPORT, "as"];
+	// A word at the end of the line above is a member's name or one of its own.
+	const above = !wide && tokens[at]?.line === true;
+	const declares = above ? [] : ["const", "let", "var", "function", "class", IMPORT, "as"];
 	if (declares.some((word) => isName(before, word)) || typedLater(tokens, at)) return true;
-	const updated = isPunct(before, "++") || isPunct(before, "--");
+	const updated = updates(tokens, at - 1);
 	if ((updated && !chained(tokens, at)) || writeAfter(tokens, at) !== null) return true;
 	if (isPunct(tokens[at + 1], "=") && isPunct(tokens[at + 2], ">")) return true;
 	// A parameter's or a pattern's name stands alone: after a bracket, a comma, a key's colon, a
@@ -1464,17 +1482,19 @@ function rebinds(tokens: readonly Token[], at: number): boolean {
 	// name in a default value or a member target (x.y in [x.y] = z) binds nothing.
 	const rest = isPunct(before, ".") && isPunct(tokens[at - 2], ".") && isPunct(tokens[at - 3], ".");
 	const leads = ["(", ",", "[", "{", ":"].some((mark) => isPunct(before, mark));
-	const alone =
-		[",", ")", "]", "}", "=", ":", "?"].some((mark) => isPunct(tokens[at + 1], mark)) ||
-		isName(tokens[at + 1], "as");
-	if (!(leads || rest || MODIFIERS.has(before?.value ?? "")) || !alone) return false;
+	if (!(leads || rest || MODIFIERS.has(before?.value ?? "")) || !standsAlone(tokens, at))
+		return false;
+	let inner = at;
 	for (let open = openerBefore(tokens, at); open >= 0; open = openerBefore(tokens, open)) {
+		if (!wide && !placedIn(tokens, open, inner)) return false;
+		inner = open;
 		const close = argumentsOf(tokens, open).close;
 		const lead = tokens[open - 1];
 		if (isPunct(tokens[close + 1], "=") && isPunct(tokens[close + 2], ">")) return true;
 		if (isPunct(tokens[open], "(")) {
 			// A function's, a method's or a catch's parameters; not a statement head's parentheses.
-			if (isPunct(tokens[close + 1], "{") && !statementHead(tokens, open)) return true;
+			const body = isPunct(tokens[close + 1], "{") && !statementHead(tokens, open);
+			if (body && (wide || headed(tokens, open))) return true;
 			if (bodyAfter(tokens, close) >= 0) return true;
 		} else {
 			// A pattern that is declared or assigned, or an import clause's names; an export clause's
@@ -1482,11 +1502,49 @@ function rebinds(tokens: readonly Token[], at: number): boolean {
 			const declared =
 				["const", "let", "var"].some((word) => isName(lead, word)) || typedLater(tokens, open);
 			if (declared || writeAfter(tokens, close) !== null) return true;
-			const exported = isName(isName(lead, "type") ? tokens[open - 2] : lead, "export");
-			if (isName(tokens[close + 1], FROM) && !exported) return true;
+			const clause = isPunct(lead, ",") ? open - 3 : isName(lead, "type") ? open - 2 : open - 1;
+			if (isName(tokens[close + 1], FROM) && isName(tokens[clause], IMPORT)) return true;
 		}
 	}
 	return false;
+}
+
+// Whether what follows the name at tokens[at] may follow one a parameter list or a pattern binds.
+const standsAlone = (tokens: readonly Token[], at: number): boolean =>
+	[",", ")", "]", "}", "=", ":", "?"].some((mark) => isPunct(tokens[at + 1], mark)) ||
+	isName(tokens[at + 1], "as");
+
+// Whether tokens[inner], a name or a bracket, stands in the brackets at tokens[open] where an entry
+// of a pattern or a parameter list has what it binds: at its start, or past its modifiers, a rest's
+// dots or a key and its colon, not in a default, a type, a computed key, a member's key or an
+// argument.
+function placedIn(tokens: readonly Token[], open: number, inner: number): boolean {
+	if (isPunct(tokens[open], "[") && memberBracket(tokens, open)) return false;
+	if (angled(tokens, open + 1, inner)) return false;
+	const { args } = argumentsOf(tokens, open);
+	let at = args.find(([from, to]) => from <= inner && inner < to)?.[0] ?? -1;
+	if (isPunct(tokens[at], ".")) at += 3;
+	else if (isPunct(tokens[open], "{")) {
+		const key = isPunct(tokens[at], "[") ? argumentsOf(tokens, at).close : at;
+		if (isPunct(tokens[key + 1], ":")) at = key + 2;
+	} else while (at < inner && MODIFIERS.has(tokens[at]?.value ?? "")) at++;
+	return at === inner;
+}
+
+// Whether tokens[at] stands in type arguments, or type parameters, from tokens[from] on.
+const angled = (tokens: readonly Token[], from: number, at: number): boolean =>
+	topLevel(tokens, from, at, (token, k) => isPunct(token, "<") && anglePair(tokens, k) > at) >= 0;
+
+// Whether the { after the parentheses at tokens[open], which no if, while or the like heads, starts
+// what they head, a function's or a catch's body: not a block on the line after a call, a class's
+// body after a call in its head, whose callee may be a member or end in a }, or the block of a for
+// await.
+function headed(tokens: readonly Token[], open: number): boolean {
+	const { close } = argumentsOf(tokens, open);
+	const looped = isName(tokens[open - 1], "await") && tokens[close]?.head === true;
+	const callee = calleeEnd(tokens, open);
+	if (memberDot(tokens, callee - 1) || isPunct(tokens[callee], "}")) return false;
+	return tokens[close + 1]?.line !== true && !looped && !classBody(tokens, close + 1);
 }
 
 // The marks and words after which a { in a type starts an object type.
@@ -1800,6 +1858,8 @@ function aliasType(tokens: readonly Token[], at: number): boolean {
 // starts: (x: T): U => … or f(x: T): U { … }; -1 where no return type follows the parameters.
 function bodyAfter(tokens: readonly Token[], close: number): number {
 	if (!returnLists(tokens).has(close)) return -1;
+	const type = endOfType(tokens, close + 2);
+	if (type >= 0) return arrowAt(tokens, type) || isPunct(tokens[type], "{") ? type : -1;
 	let depth = 0;
 	for (let k = close + 2; k < tokens.length; k = step(tokens, k)) {
 		const token = tokens[k];
@@ -1811,6 +1871,333 @@ function bodyAfter(tokens: readonly Token[], close: number): number {
 		else if (token.type === "punct" && CLOSERS.has(token.value) && --depth < 0) return -1;
 	}
 	return -1;
+}
+
+// --- a name's own mentions ---
+
+// A name's own mention in the form that binds it, with the block it is sure to bind the name in;
+// null where that is none: a signature's parameter, a declare, an import, whose name is a module's, or
+// a name that binds in its own expression alone.
+interface OwnName {
+	readonly scope: Block | null;
+}
+
+// The name at tokens[at] where both readings of its form, boundName's and ownBlock's, prove it a
+// binding's own, with the part of its block that both give; null for any other mention.
+function ownName(tokens: readonly Token[], at: number): OwnName | null {
+	const read = boundName(tokens, at);
+	if (read === null || read.scope === null) return read;
+	const block = ownBlock(tokens, at);
+	if (block === null) return null;
+	const { start, end } = read.scope;
+	return { scope: { start: Math.max(start, block.start), end: Math.min(end, block.end) } };
+}
+
+// The name at tokens[at] where its form proves it a binding's own: a declarator's, a function's, a
+// class's, an enum's or a namespace's, an import clause's, an arrow's one parameter, or an entry of a
+// real parameter list or of a pattern one of those declares. null for any other mention, which may
+// read the value or write it: one in a default, a call's argument, a computed key, an assignment's
+// target.
+function boundName(tokens: readonly Token[], at: number): OwnName | null {
+	const keyword = at - 1;
+	const next = tokens[at + 1];
+	if (importedName(tokens, at) !== null) return { scope: null };
+	if (declarationWord(tokens, keyword)) return { scope: declaredIn(tokens, keyword) };
+	const made = isName(tokens[keyword], "function") || isName(tokens[keyword], "class");
+	if (made && !memberDot(tokens, at - 2) && !isPunct(tokens[at - 2], "#")) {
+		if (memberStart(tokens, keyword)) return null;
+		let first = keyword;
+		while (["async", "abstract", "default", "export"].includes(tokens[first - 1]?.value ?? "")) {
+			first--;
+		}
+		// An overload alone, a function without a body, binds nothing where the code runs.
+		const open = isPunct(next, "<") ? typeArgumentsEnd(tokens, at + 1) + 1 : at + 1;
+		const bodied = !isPunct(tokens[open], "(") || heldIn(tokens, open, open) !== null;
+		// A ; in a loop's head starts no statement.
+		const head = isPunct(tokens[openerBefore(tokens, first)], "(");
+		if (startsStatement(tokens, first) && !head) {
+			return { scope: bodied ? declaredIn(tokens, first) : null };
+		}
+		return { scope: isName(tokens[keyword], "function") ? heldIn(tokens, open, open) : null };
+	}
+	const alias = isName(tokens[keyword], "type") && ["=", "<"].some((mark) => isPunct(next, mark));
+	if (alias || ownDeclaration(tokens, at))
+		return tokens[at]?.line === true ? null : { scope: null };
+	const equals = typed(tokens, at + 1);
+	const valued = isPunct(tokens[equals], "=") && declaredTarget(tokens, equals)?.at === at;
+	const later = valued || laterDeclarators(tokens).bare.has(at) ? declarationOf(tokens, at) : -1;
+	if (later >= 0) return { scope: declaredIn(tokens, later) };
+	if (arrowAt(tokens, at + 1)) return { scope: heldIn(tokens, at, at) };
+	for (let from = at, to = at; ; ) {
+		const open = openerBefore(tokens, from);
+		if (open < 0 || !entryAt(tokens, open, from, to)) return null;
+		if (isPunct(tokens[open], "(")) {
+			const listed = typedParameter(tokens, to) || parameterList(tokens, open);
+			return listed ? { scope: heldIn(tokens, open, open) } : null;
+		}
+		if (declarationWord(tokens, open - 1)) return { scope: declaredIn(tokens, open - 1) };
+		[from, to] = [open, argumentsOf(tokens, open).close];
+		const equals = typed(tokens, to + 1);
+		if (isPunct(tokens[equals], "=") && declaredTarget(tokens, equals)?.at === to) {
+			const declared = declarationOf(tokens, open);
+			return declared < 0 ? null : { scope: declaredIn(tokens, declared) };
+		}
+	}
+}
+
+// The blocks a file's own bindings of `name` are sure to hold in, read once for each token list. One
+// whose value starts with a global's name may hold the real one, so it is none of them.
+const OWN_BLOCKS = new WeakMap<readonly Token[], Map<string, readonly Block[]>>();
+function ownBlocks(tokens: readonly Token[], name: string): readonly Block[] {
+	const read = OWN_BLOCKS.get(tokens) ?? new Map<string, readonly Block[]>();
+	const known = read.get(name);
+	if (known !== undefined) return known;
+	const blocks = placesOf(tokens, name).flatMap((at) =>
+		GLOBAL_NAMES.has(valueName(tokens, at)) ? [] : (ownName(tokens, at)?.scope ?? []),
+	);
+	OWN_BLOCKS.set(tokens, read.set(name, blocks));
+	return blocks;
+}
+
+// Whether tokens[at] stands in a block that a binding of `name` of the file's own holds in.
+const ownAt = (tokens: readonly Token[], name: string, at: number): boolean =>
+	ownBlocks(tokens, name).some(({ start, end }) => start <= at && at <= end);
+
+// Whether tokens[at] declares the name or the pattern after it: const, var, or a let or a using, each
+// of which may be a name itself, right before it on its line; but not as a member's or a field's name
+// or in an as const.
+function declarationWord(tokens: readonly Token[], at: number): boolean {
+	const word = tokens[at];
+	const next = tokens[at + 1];
+	const soft = isName(word, "let") || (isName(word, "using") && next?.type === "name");
+	const hard = isName(word, "const") || isName(word, "var");
+	if (!hard && !(soft && next?.line !== true)) return false;
+	if (memberStart(tokens, at)) return false;
+	return !memberDot(tokens, at - 1) && !["#", "as"].includes(tokens[at - 1]?.value ?? "");
+}
+
+// The block a declaration whose keyword is tokens[at] holds in, or a loop's head and its body, a block
+// or not; null for a declare, which binds nothing where the code runs.
+function declaredIn(tokens: readonly Token[], at: number): Block | null {
+	if (isName(tokens[at - 1], "declare")) return null;
+	const open = openerBefore(tokens, at);
+	if (open < 0) return { start: 0, end: tokens.length };
+	const close = argumentsOf(tokens, open).close;
+	const loop = isPunct(tokens[open], "(") && tokens[close]?.head === true;
+	return { start: open, end: loop ? Math.max(close, statementEnd(tokens, close + 1)) : close };
+}
+
+// The const, let or var whose list of declarators tokens[at] stands in at the list's own level, past
+// whole type arguments; -1 where none is, or where a < before it may open type arguments, whose
+// commas end no declarator.
+function declarationOf(tokens: readonly Token[], at: number): number {
+	for (let k = at - 1; k >= 0; k--) {
+		const token = tokens[k];
+		if (declarationWord(tokens, k)) return k;
+		if (token?.type !== "punct") continue;
+		const pair = token.value === ">" && !isPunct(tokens[k - 1], "=") ? anglePair(tokens, k) : -1;
+		if (CLOSERS.has(token.value)) k = matchingOpener(tokens, k);
+		else if (pair >= 0) k = pair;
+		else if (OPENERS.has(token.value) || token.value === "<") return -1;
+	}
+	return -1;
+}
+
+// The function whose parameters start at tokens[start], an arrow's one name or a list's (, from there
+// to its body's end, as they hold in its later defaults too; null for a signature, which has no body.
+function heldIn(tokens: readonly Token[], start: number, open: number): Block | null {
+	const close = isPunct(tokens[open], "(") ? argumentsOf(tokens, open).close : open;
+	const body = bodyOf(tokens, close);
+	if (body >= 0) return { start, end: argumentsOf(tokens, body).close };
+	const typed = bodyAfter(tokens, close);
+	const arrow = typed >= 0 ? typed : close + 1;
+	return arrowAt(tokens, arrow) ? { start, end: arrowValueEnd(tokens, start, arrow + 2) } : null;
+}
+
+// The import clause that binds the name at tokens[at]: its from, and whether it takes a type alone;
+// null for any other name.
+function importedName(
+	tokens: readonly Token[],
+	at: number,
+): { readonly from: number; readonly type: boolean } | null {
+	const listed = (token: Token | undefined): boolean =>
+		token?.type === "punct"
+			? [",", "*", "{", "}"].includes(token.value)
+			: token?.type === "name" || token?.type === "string";
+	let start = at - 1;
+	while (listed(tokens[start]) && !isName(tokens[start], IMPORT)) start--;
+	const from = isName(tokens[start], IMPORT) ? clauseFrom(tokens, start) : -1;
+	if (from <= at) return null;
+	const first = isName(tokens[at - 1], "as") ? at - 2 : at;
+	const own = isName(tokens[first - 1], "type") && first - 1 !== start + 1;
+	return { from, type: own || typeOnly(tokens, start, from + 1) };
+}
+
+// Whether tokens[from, to] is the whole target of an entry of the parameter list or the pattern
+// whose bracket is tokens[open]: past a rest's dots, a pattern's key and a parameter's modifiers,
+// before a comma, the bracket's end, a default or a parameter's type.
+function entryAt(tokens: readonly Token[], open: number, from: number, to: number): boolean {
+	const listed = isPunct(tokens[open], "(");
+	const ends = [",", ")", "]", "}", "="].some((mark) => isPunct(tokens[to + 1], mark));
+	if (!ends && !(listed && typedParameter(tokens, to))) return false;
+	let at = from;
+	if ([1, 2, 3].every((back) => isPunct(tokens[from - back], "."))) at -= 3;
+	else if (isPunct(tokens[open], "{") && isPunct(tokens[from - 1], ":")) {
+		at -= 2;
+		if (isPunct(tokens[at], "]")) at = matchingOpener(tokens, at);
+	}
+	while (listed && MODIFIERS.has(tokens[at - 1]?.value ?? "")) at--;
+	// A comma in type arguments parts no entries: (a: Held<string, process, 1>).
+	const around = (token: Token, k: number): boolean =>
+		isPunct(token, "<") && anglePair(tokens, k) > at;
+	if (topLevel(tokens, open + 1, at, around) >= 0) return false;
+	return at - 1 === open || isPunct(tokens[at - 1], ",");
+}
+
+// Whether a parameter's type, or its ? alone, follows the parameter that ends at tokens[at], which
+// no value in parentheses is followed by.
+function typedParameter(tokens: readonly Token[], at: number): boolean {
+	if (isPunct(tokens[at + 1], ":")) return true;
+	const optional = isPunct(tokens[at + 1], "?");
+	return optional && [":", ",", ")"].some((mark) => isPunct(tokens[at + 2], mark));
+}
+
+// Whether the ( at tokens[open] opens a real parameter list: an arrow's, one a return type follows, a
+// function's, a catch's, or a method's, whose name starts a member of a class or an object literal
+// and whose body opens on the line its parameters close on, as a block after a call can't.
+function parameterList(tokens: readonly Token[], open: number): boolean {
+	const close = argumentsOf(tokens, open).close;
+	if (arrowAt(tokens, close + 1) || bodyAfter(tokens, close) >= 0) return true;
+	if (functionLed(tokens, open)) return true;
+	if (!isPunct(tokens[close + 1], "{") || statementHead(tokens, open)) return false;
+	const last = calleeEnd(tokens, open);
+	if (isName(tokens[last], "catch") && !memberDot(tokens, last - 1)) return true;
+	let first = isPunct(tokens[last], "]") ? matchingOpener(tokens, last) : last;
+	if (isPunct(tokens[first - 1], "#")) first--;
+	while (isPunct(tokens[first - 1], "*") || MEMBER_MODIFIERS.has(tokens[first - 1]?.value ?? "")) {
+		first--;
+	}
+	if (memberStart(tokens, first)) return true;
+	const listed = isPunct(tokens[first - 1], "{") || isPunct(tokens[first - 1], ",");
+	return listed && tokens[close + 1]?.line !== true;
+}
+
+// Whether tokens[at] starts a member of the class or the enum whose braces hold it, as its name there
+// reads nothing: after one of them, a ;, a comma or a modifier, or on a line of its own after a whole
+// member.
+function memberStart(tokens: readonly Token[], at: number): boolean {
+	const open = openerBefore(tokens, at);
+	if (!isPunct(tokens[open], "{")) return false;
+	const lead = tokens[at - 1];
+	const starts =
+		["{", "}", ";", ","].some((mark) => isPunct(lead, mark)) ||
+		MEMBER_MODIFIERS.has(lead?.value ?? "") ||
+		(tokens[at]?.line === true && (endsValue(tokens, at - 1) || annotation(tokens, at - 1)));
+	return starts && (isName(tokens[open - 2], "enum") || classBody(tokens, open));
+}
+
+// Where the value of the arrow whose parameters start at tokens[start], read from tokens[from], is
+// sure to go on to. A function type reads the same, and its result ends before a line that can't go
+// on with it, a body's brace, an assignment or the > of type arguments it stands in; one a value is
+// cast to, or a signature returns, ends at any operator, as the value's own expression goes on after
+// it.
+function arrowValueEnd(tokens: readonly Token[], start: number, from: number): number {
+	const cast = castArrow(tokens, start);
+	let open = 0;
+	let k = from;
+	for (; k < tokens.length; k = step(tokens, k)) {
+		const token = tokens[k];
+		const last = tokens[k - 1];
+		if (token === undefined || (k > from && endsBefore(tokens, k))) break;
+		if (token.type !== "punct") {
+			const operator = ["in", "instanceof", "of"].some((word) => isName(token, word));
+			if (cast && operator) break;
+			continue;
+		}
+		if (OPENERS.has(token.value)) {
+			k = argumentsOf(tokens, k).close;
+			continue;
+		}
+		if (CLOSERS.has(token.value) || [";", ",", "${"].includes(token.value)) break;
+		const pair = token.value === ">" && !isPunct(last, "=") ? anglePair(tokens, k) : -1;
+		if (pair >= 0 && pair < start) break;
+		const equals = token.value === "=" && !["=", "!"].some((mark) => isPunct(last, mark));
+		if (equals && !isPunct(tokens[k + 1], "=") && !isPunct(tokens[k + 1], ">")) break;
+		if (cast && ![".", "!"].includes(token.value)) break;
+		if (conditional(tokens, token, k)) open++;
+		else if (token.value === ":" && open-- === 0) break;
+	}
+	return Math.min(k, tokens.length) - 1;
+}
+
+// Whether the arrow whose parameters start at tokens[start] may be a type a value is cast to, or
+// one a signature returns: an as, a satisfies or a parameter list's colon before it at its own
+// level.
+function castArrow(tokens: readonly Token[], start: number): boolean {
+	for (let k = start - 1; k >= 0; k--) {
+		const token = tokens[k];
+		if (isName(token, "as") || isName(token, "satisfies")) return true;
+		if (token?.type !== "punct") continue;
+		if (CLOSERS.has(token.value)) k = matchingOpener(tokens, k);
+		else if (OPENERS.has(token.value) || [";", ",", "${"].includes(token.value)) return false;
+		else if (token.value === ":" && isPunct(tokens[k - 1], ")")) return true;
+	}
+	return false;
+}
+
+// Whether the value or type before tokens[k] may end there: a whole one, before a brace or a line
+// that can't go on with it.
+function endsBefore(tokens: readonly Token[], k: number): boolean {
+	const type = isPunct(tokens[k - 1], ">") && !arrowAt(tokens, k - 2);
+	if (!type && !mayEndValue(tokens, k - 1)) return false;
+	const goesOn = [".", "?", ":", "&", "|"].some((mark) => isPunct(tokens[k], mark));
+	return isPunct(tokens[k], "{") || (tokens[k]?.line === true && !goesOn);
+}
+
+// The last token the statement that starts at tokens[from] is sure to go on to: a block's }; the
+// end of a label's statement, of the body after a head (for, while, if or with) or of an else's; and
+// for any other statement the last before a ;, a block or a line that can't go on with it.
+function statementEnd(tokens: readonly Token[], from: number): number {
+	if (isPunct(tokens[from], "{")) return argumentsOf(tokens, from).close;
+	if (tokens[from]?.type === "name" && isPunct(tokens[from + 1], ":")) {
+		return statementEnd(tokens, from + 2);
+	}
+	const open = isName(tokens[from + 1], "await") ? from + 2 : from + 1;
+	const close = isPunct(tokens[open], "(") ? argumentsOf(tokens, open).close : -1;
+	if (tokens[close]?.head === true) {
+		const end = statementEnd(tokens, close + 1);
+		const next = isPunct(tokens[end + 1], ";") ? end + 2 : end + 1;
+		const branches = isName(tokens[from], "if") && isName(tokens[next], "else");
+		return branches ? statementEnd(tokens, next + 1) : end;
+	}
+	let k = from;
+	for (; k < tokens.length; k = step(tokens, k)) {
+		const token = tokens[k];
+		if (k > from && endsBefore(tokens, k)) break;
+		if (token?.type !== "punct") continue;
+		if (CLOSERS.has(token.value) || token.value === ";") break;
+		if (OPENERS.has(token.value)) k = argumentsOf(tokens, k).close;
+	}
+	return Math.min(k, tokens.length) - 1;
+}
+
+// Whether the name at tokens[at] stands as a type: after an as or satisfies that casts the value
+// before it, or in an annotation.
+function typeName(tokens: readonly Token[], at: number): boolean {
+	const before = tokens[at - 1];
+	if (!isName(before, "as") && !isName(before, "satisfies")) return annotation(tokens, at);
+	if (before?.line === true) return false;
+	if (!isPunct(tokens[at - 2], "*")) return wholeAt(tokens, at - 2) || annotation(tokens, at - 2);
+	const lead = tokens[at - 3];
+	return isPunct(lead, ",") || [IMPORT, "export", "type"].some((word) => isName(lead, word));
+}
+
+// Whether tokens[at] is sure to end a value: a token endsValue takes but a word that declares, or an
+// object's }.
+function wholeAt(tokens: readonly Token[], at: number): boolean {
+	const declares = ["const", "let", "var"].some((word) => isName(tokens[at], word));
+	if (isPunct(tokens[at], "}")) return objectAt(tokens, matchingOpener(tokens, at));
+	return endsValue(tokens, at) && (!declares || memberDot(tokens, at - 1));
 }
 
 function ownBases(tokens: readonly Token[], found: readonly Scanned[], esm: boolean): OwnBases {
@@ -1826,7 +2213,7 @@ function ownBases(tokens: readonly Token[], found: readonly Scanned[], esm: bool
 		if (isName(token, "__filename") && (owned || keyed(tokens, k))) filename = false;
 		if (token.type !== "name" || owned) continue;
 		if (token.value === "with" && isPunct(tokens[k + 1], "(")) filename = false;
-		if (token.value === "__filename" && (rebinds(tokens, k) || writtenPast(tokens, k)))
+		if (token.value === "__filename" && (rebinds(tokens, k, true) || writtenPast(tokens, k)))
 			filename = false;
 		if (token.value === IMPORT && isPunct(tokens[k + 1], ".") && isName(tokens[k + 2], "meta")) {
 			const member = tokens[k + 4];
@@ -1856,6 +2243,12 @@ function branched(tokens: readonly Token[], at: number): boolean {
 		if (token === undefined || token.type !== "punct") continue;
 		if (CLOSERS.has(token.value)) {
 			k = matchingOpener(tokens, k);
+			continue;
+		}
+		if (token.value === ">" && !arrowAt(tokens, k - 1)) {
+			// A comma in type arguments ends no value.
+			const pair = anglePair(tokens, k);
+			if (pair >= 0) k = pair;
 			continue;
 		}
 		if (OPENERS.has(token.value) || token.value === "," || token.value === ";") return false;
@@ -1988,7 +2381,7 @@ function aliases(tokens: readonly Token[], found: readonly Scanned[], esm = fals
 		const element =
 			(isPunct(tokens[k + 3], ",") || isPunct(tokens[k + 3], "}")) &&
 			isPunct(tokens[openerBefore(tokens, k)], "{") &&
-			rebinds(tokens, k + 2);
+			rebinds(tokens, k + 2, true);
 		if ((isName(next, "as") || (isPunct(next, ":") && element)) && renamed?.type === "name") {
 			names.add(renamed.value);
 		} else if (!isPunct(next, "(") && !isPunct(next, ".") && endsAfter(tokens, k)) {
@@ -2238,7 +2631,7 @@ function shapeOf(tokens: readonly Token[], start: number, end: number): Shape {
 			(isName(token, "as") || isName(token, "satisfies")) &&
 			!memberDot(tokens, at - 1),
 	);
-	if (cast >= 0) return shapeOf(tokens, from, cast);
+	if (cast >= 0) return castEnds(tokens, cast, to) ? shapeOf(tokens, from, cast) : COMPUTED;
 	if (tokens[from]?.type === "string" && step(tokens, from) === to) {
 		return { literals: [{ at: from, url: false }], placed: to === from + 1, why: "template" };
 	}
@@ -2276,10 +2669,12 @@ function madeUrl(
 }
 
 // A URL made from a literal against the module, as tokens[start, end): new URL(…, import.meta.url)
-// alone, with .href or .pathname after it, or with fileURLToPath( ) around it.
+// alone, with .href or .pathname after it, or with fileURLToPath( ) around it, where the file makes
+// nothing else of either name.
 function urlShape(tokens: readonly Token[], start: number, end: number): Shape | null {
+	if (!spelled(tokens, "URL")) return null;
 	if (isName(tokens[start], "fileURLToPath") && !memberDot(tokens, start - 1)) {
-		if (!isPunct(tokens[start + 1], "(")) return null;
+		if (!isPunct(tokens[start + 1], "(") || !spelled(tokens, "fileURLToPath")) return null;
 		const { args, close } = argumentsOf(tokens, start + 1);
 		const only = args[0];
 		if (close !== end - 1 || args.length !== 1 || only === undefined) return null;
@@ -2628,35 +3023,152 @@ const VITEST_GLOBAL = /^__vitest_[\w$]*__$/;
 // The global object's names, and the members that are the global object again.
 const GLOBAL_OBJECTS = new Set(["globalThis", "global", "self", "window"]);
 const GLOBAL_MEMBERS = new Set([...GLOBAL_OBJECTS, "top", "parent", "frames"]);
-// The global object's members that run text as code.
-const GLOBAL_CODE = new Set(["eval", "Function"]);
+// Every object's members that hand it, its prototype or its constructor on, or that read or set one
+// of its keys where the readers see no key.
+const OBJECT_MEMBERS = new Set([
+	...["valueOf", "constructor", "__proto__", "__defineGetter__", "__defineSetter__"],
+	...["__lookupGetter__", "__lookupSetter__"],
+]);
+// The global object's members that run text as code, and OBJECT_MEMBERS.
+const GLOBAL_CODE = new Set(["eval", "Function", ...OBJECT_MEMBERS]);
 // The calls that take the global object and one key, and read or set that key alone.
 const KEYED_CALLS = new Set([
 	...["vi.spyOn", "Object.defineProperty", "Object.getOwnPropertyDescriptor", "Reflect.get"],
 	...["Reflect.set", "Reflect.has", "Reflect.defineProperty", "Reflect.deleteProperty"],
 	"Reflect.getOwnPropertyDescriptor",
 ]);
+// The names the readers take by their spelling alone, each with the modules an import may take it
+// from: process, the global object's names, and the helpers whose calls and values they read.
+const SPELLED = new Map<string, readonly string[]>([
+	...["process", ...GLOBAL_OBJECTS, "String", "Object", "Reflect"].map(
+		(name): [string, string[]] => [name, []],
+	),
+	["vi", ["vitest"]],
+	["URL", ["url", "node:url"]],
+	["fileURLToPath", ["url", "node:url"]],
+	["promisify", ["util", "node:util"]],
+	["expect", ["vitest", "@playwright/test"]],
+]);
+
+// The names of SPELLED that may stand for something else in a file: those it binds, but by an import
+// from one of the name's modules; and those it replaces: set on the global object, stubbed, imported
+// from a module it mocks, set on any object where the file has Node copy the built-in modules'
+// objects to their exports, or a helper's member it sets, by the helper's name and its own
+// (Object.assign).
+interface Taken {
+	readonly bound: Set<string>;
+	readonly replaced: Set<string>;
+}
+const TAKEN = new WeakMap<readonly Token[], Taken>();
+function takenNames(tokens: readonly Token[]): Taken {
+	const known = TAKEN.get(tokens);
+	if (known !== undefined) return known;
+	const taken: Taken = { bound: new Set(), replaced: new Set() };
+	TAKEN.set(tokens, taken);
+	// The one string tokens[start, end) holds; "" for a value the reader can't read.
+	const plain = (range: readonly [number, number] | undefined): string => {
+		const [start = 0, end = 0] = range ?? [];
+		const token = tokens[start];
+		return end === start + 1 && token?.type === "string" ? token.value : "";
+	};
+	// The names of a built-in module's own that Node may set again from the module's object.
+	const synced = tokens.some(({ value }) => value === "syncBuiltinESMExports")
+		? ["URL", "fileURLToPath", "promisify"]
+		: [];
+	// A member the value that ends at tokens[at] has set: of the global object, of a helper, or of what
+	// may be a built-in module.
+	const set = (at: number, key: string): void => {
+		const owner = tokens[ownerEnd(tokens, at)];
+		if (globalOwner(tokens, at)) {
+			for (const name of key === "" ? SPELLED.keys() : [key]) taken.replaced.add(name);
+		} else if (owner?.type === "name" && SPELLED.has(owner.value)) {
+			taken.replaced.add(key === "" ? owner.value : `${owner.value}.${key}`);
+		} else {
+			for (const name of synced) if (key === "" || key === name) taken.replaced.add(name);
+		}
+	};
+	const mocked = new Set<string>();
+	for (const [k, token] of tokens.entries()) {
+		if (isPunct(token, "[") && memberBracket(tokens, k)) {
+			const { close } = argumentsOf(tokens, k);
+			if (memberWritten(tokens, close)) set(k - 1, plain([k + 1, close]));
+		}
+		if (token.type !== "name") continue;
+		if (memberDot(tokens, k - 1) && memberWritten(tokens, k)) set(k - 2, token.value);
+		if (!isPunct(tokens[k + 1], "(")) continue;
+		const callee = `${tokens[k - 2]?.value}.${token.value}`;
+		const setter = KEYED_SETTERS.has(callee) || ENVIRONMENT_SETTERS.has(callee);
+		if (!setter && !["stubGlobal", "mock", "doMock"].includes(token.value)) continue;
+		const [first, second] = argumentsOf(tokens, k + 1).args;
+		if (first === undefined) continue;
+		if (setter) set(first[1] - 1, plain(second));
+		else if (token.value === "stubGlobal") taken.replaced.add(plain(first));
+		else if (isName(tokens[first[0]], IMPORT)) mocked.add(plain([first[0] + 2, first[1] - 1]));
+		else mocked.add(plain(first));
+	}
+	for (const [name, modules] of SPELLED) {
+		// A type's name binds no value, a field's nothing, and a name an import clause gives another none
+		// of its own.
+		const sites = bindingSites(tokens, name).filter((at) => {
+			const clause = importedName(tokens, at);
+			if (clause !== null) return !clause.type && !isName(tokens[at + 1], "as");
+			return !typeName(tokens, at) && !memberStart(tokens, at);
+		});
+		const sources = sites.map((at) => importedFrom(tokens, at));
+		const own = sources.every((source) => source !== null && modules.includes(source));
+		if (!own) taken.bound.add(name);
+		if (sources.some((source) => source !== null && mocked.has(source))) taken.replaced.add(name);
+	}
+	return taken;
+}
+
+// Whether a name of SPELLED is what its spelling says where a file reads it: the global's or its
+// module's, by its bare name or, for `member`, as the global object's member.
+function spelled(tokens: readonly Token[], name: string, member = false): boolean {
+	const { bound, replaced } = takenNames(tokens);
+	return !replaced.has(name) && (member || !bound.has(name));
+}
+
+// The module an import clause takes the name at tokens[at] from, under its own name; null for any
+// other binding.
+function importedFrom(tokens: readonly Token[], at: number): string | null {
+	const clause = importedName(tokens, at);
+	const listed = isPunct(tokens[openerBefore(tokens, at)], "{");
+	if (clause === null || !listed || isName(tokens[at - 1], "as")) return null;
+	return tokens[clause.from + 1]?.value ?? null;
+}
+
+// Past the global object's names that a member chain from tokens[start] starts with
+// (globalThis.process); -1 where one of them may stand for something else.
+function pastGlobals(tokens: readonly Token[], start: number): number {
+	let k = start;
+	while (tokens[k]?.type === "name" && GLOBAL_OBJECTS.has(tokens[k]?.value ?? "")) {
+		if (!isPunct(tokens[k + 1], ".")) break;
+		if (!spelled(tokens, tokens[k]?.value ?? "", k > start)) return -1;
+		k += 2;
+	}
+	return k;
+}
+
+// The helper's member called with the ( at tokens[open], as Object.assign; "" for any other callee,
+// and for one that may stand for something else.
+function helperCall(tokens: readonly Token[], open: number): string {
+	const owner = tokens[open - 3];
+	const name = tokens[open - 1];
+	const called = memberDot(tokens, open - 2) && owner?.type === "name" && name?.type === "name";
+	if (!called || memberDot(tokens, open - 4) || isPunct(tokens[open - 4], "#")) return "";
+	const callee = `${owner.value}.${name.value}`;
+	const own = spelled(tokens, owner.value) && !takenNames(tokens).replaced.has(callee);
+	return own ? callee : "";
+}
 
 // The runner's loaders and Vitest's globals, each by a name or a whole string, and each use of the
 // global object the reader can't read by name: a member by a computed key, the object handed on
 // (an argument but a keyed call's first one, an element, a spread, an alias, a returned value) or
-// read through reflection, and its eval or Function by any name.
-function runnerUses(
-	text: string,
-	tokens: readonly Token[],
-	found: readonly Scanned[],
-	names: Aliases,
-): Unplaced[] {
+// read through reflection, and one of GLOBAL_CODE by any name.
+function runnerUses(text: string, tokens: readonly Token[], found: readonly Scanned[]): Unplaced[] {
 	const items: Unplaced[] = [];
-	const own = ownScopes(tokens, names, GLOBAL_OBJECTS);
-	// A name an import clause binds is the module's export, not the global object, in the whole file.
-	const imports = new Set(
-		tokens.flatMap((token, k) =>
-			token.type === "name" && GLOBAL_OBJECTS.has(token.value) && imported(tokens, k)
-				? [token.value]
-				: [],
-		),
-	);
+	const globals = globalPlaces(tokens);
 	const report = (call: string, at: number): void => {
 		items.push({ call, why: "unread", tokens: useText(text, tokens, at) });
 	};
@@ -2664,47 +3176,102 @@ function runnerUses(
 		const word = wordAt(tokens, found, k);
 		if (token.type === "name" && RUNNER_NAME.test(token.value)) report(token.value, k);
 		else if (word !== null && VITEST_GLOBAL.test(word)) report(word, k);
-		else if (globalAt(tokens, k, own, imports) && !globalRead(tokens, found, k)) {
-			report(token.value, k);
-		}
+		else if (globals.has(k) && !globalRead(tokens, found, k)) report(token.value, k);
 	}
 	return items;
 }
 
+// The global object's names, and process, eval and Function: the names a write of which replaces the
+// real one.
+const GLOBAL_NAMES: ReadonlySet<string> = new Set(["process", ...GLOBAL_CODE, ...GLOBAL_OBJECTS]);
+
+// Each write of a name of GLOBAL_NAMES where the file binds none of its own: it puts another value in
+// the real one's place, for every module that reads it by that name.
+function globalWrites(text: string, tokens: readonly Token[], names: Aliases): Unplaced[] {
+	const own = ownScopes(tokens, names, GLOBAL_NAMES);
+	const items: Unplaced[] = [];
+	for (const [k, token] of tokens.entries()) {
+		if (token.type !== "name" || !GLOBAL_NAMES.has(token.value)) continue;
+		if (memberDot(tokens, k - 1) || isPunct(tokens[k - 1], "#") || imported(tokens, k)) continue;
+		if (own.get(token.value)?.some((block) => block.start <= k && k <= block.end)) continue;
+		// A type, a declaration of a loading value, a type alias's name and a class's field write nothing.
+		if (annotation(tokens, k) || ownBlock(tokens, k) !== null) continue;
+		if (isName(tokens[k - 1], "type") && !token.line) continue;
+		if (memberStart(tokens, k)) continue;
+		if (writeOf(tokens, k) === null) continue;
+		items.push({ call: token.value, why: "unread", tokens: useText(text, tokens, k) });
+	}
+	return items;
+}
+
+// Each place a file reads the global object at (globalAt).
+function globalPlaces(tokens: readonly Token[]): ReadonlySet<number> {
+	// A name an import clause binds is the module's export, not the global object, in the whole file.
+	const imports = new Set(
+		tokens.flatMap((token, k) =>
+			token.type === "name" &&
+			GLOBAL_OBJECTS.has(token.value) &&
+			importedName(tokens, k)?.type === false
+				? [token.value]
+				: [],
+		),
+	);
+	return new Set(tokens.flatMap((_, k) => (globalAt(tokens, k, imports) ? [k] : [])));
+}
+
 // Whether tokens[at] is the global object: a free name of GLOBAL_OBJECTS the file doesn't bind
-// there, or a member of GLOBAL_MEMBERS of one (globalThis.globalThis, window.top).
-function globalAt(
-	tokens: readonly Token[],
-	at: number,
-	own: ReadonlyMap<string, readonly Block[]>,
-	imports: ReadonlySet<string>,
-): boolean {
+// there, or a member of GLOBAL_MEMBERS of one (globalThis.globalThis, window.top), past the non-null
+// assertions, parentheses and casts around it.
+function globalAt(tokens: readonly Token[], at: number, imports: ReadonlySet<string>): boolean {
 	const token = tokens[at];
 	if (token?.type !== "name") return false;
 	// A spread's dots (...globalThis) read no member.
 	const spread = isPunct(tokens[at - 2], ".");
 	if ((isPunct(tokens[at - 1], ".") && !spread) || isPunct(tokens[at - 1], "#")) {
-		return GLOBAL_MEMBERS.has(token.value) && globalAt(tokens, at - 2, own, imports);
+		return GLOBAL_MEMBERS.has(token.value) && globalAt(tokens, ownerEnd(tokens, at - 2), imports);
 	}
 	if (!GLOBAL_OBJECTS.has(token.value) || imports.has(token.value)) return false;
-	if (isName(tokens[at - 1], "declare")) return false;
-	const local = own.get(token.value)?.some((block) => block.start <= at && at <= block.end);
-	return local !== true && !rebinds(tokens, at);
+	if (isName(tokens[at - 1], "declare") && isPunct(tokens[at + 1], "{")) return false;
+	const named = ownName(tokens, at) !== null || typeName(tokens, at) || memberStart(tokens, at);
+	return !named && !ownAt(tokens, token.value, at);
+}
+
+// Whether the value that ends at tokens[at] is only read there: neither it nor a member of it, at
+// any depth, by name or by a key, is called, tagged or written, which a typeof or a comparison of
+// the result runs first.
+function plainRead(tokens: readonly Token[], at: number): boolean {
+	for (let k = at; ; ) {
+		const next = tokens[k + 1];
+		if (callAfter(tokens, k) >= 0 || next?.type === "string" || writtenAt(tokens, k)) return false;
+		if (isPunct(next, "!") && !isPunct(tokens[k + 2], "=")) k++;
+		else if (isPunct(next, "[")) k = argumentsOf(tokens, k + 1).close;
+		else if (!isPunct(next, ".")) return true;
+		else if (tokens[k + 2]?.type === "name") k += 2;
+		else return false;
+	}
+}
+
+// Whether one of the operators `words` stands right before tokens[at], and no member of its name that
+// ends the line above (x.typeof).
+function operandOf(tokens: readonly Token[], at: number, words: readonly string[]): boolean {
+	const before = tokens[at - 1];
+	const member = memberDot(tokens, at - 2) || isPunct(tokens[at - 2], "#");
+	return before?.type === "name" && words.includes(before.value) && !member;
 }
 
 // Whether the use of the global object at tokens[at] is one the reader reads: a typeof, a
-// comparison, the right of an in, a key or a type's member, a member by name or by one plain
-// string (but eval and Function), through a cast in parentheses that group it too, and the first
-// argument of a keyed call whose key is one plain string.
+// comparison or the right of an in, but of a member's call; a key or a type's member, a member by
+// name or by one plain string (but GLOBAL_CODE), through a cast in parentheses that group it too,
+// and the first argument of a keyed call whose key is one plain string.
 function globalRead(tokens: readonly Token[], found: readonly Scanned[], at: number): boolean {
 	// The member chain that ends here (window.top) stands where its first name does.
 	const start = chainStart(tokens, at);
 	const before = tokens[start - 1];
 	const next = tokens[at + 1];
-	if (isName(before, "typeof") || isName(before, "in") || isName(before, "instanceof")) return true;
-	if (isPunct(before, "=") && (isPunct(tokens[start - 2], "=") || differs(tokens, start - 2))) {
-		return true;
-	}
+	const inert = plainRead(tokens, at);
+	if (inert && operandOf(tokens, start, ["typeof", "in", "instanceof"])) return true;
+	const equals = isPunct(tokens[start - 2], "=") || differs(tokens, start - 2);
+	if (inert && isPunct(before, "=") && equals) return true;
 	if (differs(tokens, at + 1) || (isPunct(next, "=") && isPunct(tokens[at + 2], "="))) return true;
 	const keyed = isPunct(next, ":") || (isPunct(next, "?") && isPunct(tokens[at + 2], ":"));
 	const lead =
@@ -2731,10 +3298,7 @@ function globalRead(tokens: readonly Token[], found: readonly Scanned[], at: num
 	if (start !== at) return false;
 	// The first argument of a keyed call: vi.spyOn(globalThis, "fetch").
 	const open = at - 1;
-	const callee = `${tokens[open - 3]?.value}.${tokens[open - 1]?.value}`;
-	if (!isPunct(before, "(") || !memberDot(tokens, open - 2) || !KEYED_CALLS.has(callee)) {
-		return false;
-	}
+	if (!isPunct(before, "(") || !KEYED_CALLS.has(helperCall(tokens, open))) return false;
 	const { args } = argumentsOf(tokens, open);
 	const [first, second] = args;
 	if (first === undefined || second === undefined || first[1] !== at + 1) return false;
@@ -2792,6 +3356,8 @@ function codeUses(text: string, tokens: readonly Token[], found: readonly Scanne
 			continue;
 		}
 		if (withStatement(tokens, k)) report("with", k);
+		if (token.type === "name" && token.value !== "constructor" && !VM_CODE.has(token.value))
+			continue;
 		const name = memberName(tokens, found, k);
 		if (name !== null && VM_CODE.has(name)) report(name, k);
 		else if (name === "constructor" && !constructorRead(tokens, k)) report(name, k);
@@ -2926,6 +3492,8 @@ const PROCESS_MEMBERS = new Set([
 	...["removeListener", "report", "resourceUsage", "send", "stderr", "stdin", "stdout", "umask"],
 	...["uptime", "version", "versions", "mainModule", "removeAllListeners", "title"],
 ]);
+// process's calls that return process.
+const SELF_CALLS = new Set(["on", "once", "off", "removeListener", "removeAllListeners"]);
 // The built-ins whose module object can start code, so it is read by its members alone: one handed
 // on whole, or read by a string or computed key, is refused.
 const LOADING_BUILTINS = new Set([
@@ -2936,8 +3504,9 @@ const LOADING_BUILTINS = new Set([
 // Each use of a built-in module or of process that the reader doesn't allow: a member BUILTIN_MEMBERS
 // or PROCESS_MEMBERS doesn't hold, one read by a computed key, a loading module handed on whole or
 // read by a string key, node:module's value called or constructed, process.getBuiltinModule but
-// with one literal, ShadowRealm by name, the flag that turns it on, and an extension load or grant
-// of node:sqlite.
+// with one literal, a call of SELF_CALLS whose value isn't dropped, ShadowRealm by name, the flag
+// that turns it on, an extension load or grant of node:sqlite, a stubGlobal but of one plain string
+// that is no name of SPELLED, and a mock of node:process.
 function builtinRefusals(
 	text: string,
 	tokens: readonly Token[],
@@ -2945,7 +3514,7 @@ function builtinRefusals(
 	names: Aliases,
 ): Unplaced[] {
 	const items: Unplaced[] = [];
-	for (const use of builtinUses(tokens, found, ownScopes(tokens, names, new Set(["process"])))) {
+	for (const use of builtinUses(tokens, found)) {
 		// node:vm is refused whole, as eval is.
 		if (use.module === "vm") continue;
 		const allowed =
@@ -2955,7 +3524,7 @@ function builtinRefusals(
 					? PROCESS_MEMBERS.has(use.member)
 					: (BUILTIN_MEMBERS.get(use.module)?.has(use.member) ?? false) &&
 						!(use.keyed && LOADING_BUILTINS.has(use.module));
-		if (!allowed) {
+		if (!allowed || handsBack(tokens, use, names)) {
 			items.push({
 				call: use.member ?? use.module,
 				why: "unread",
@@ -2967,11 +3536,42 @@ function builtinRefusals(
 		const word = wordAt(tokens, found, k) ?? "";
 		const shadow = SHADOW_REALM.test(word) || (token.type === "string" && SHADOW_FLAG.test(word));
 		const extension = SQLITE_EXTENSION.test(word);
-		if (shadow || extension) {
+		if (shadow || extension || replacesGlobal(tokens, found, k)) {
 			items.push({ call: word, why: "unread", tokens: useText(text, tokens, k) });
 		}
 	}
 	return items;
+}
+
+// Whether a use of process calls one of SELF_CALLS, past parentheses, casts and non-null assertions
+// around the member, or tags a template with it, other than as a statement that drops its value.
+function handsBack(tokens: readonly Token[], use: BuiltinUse, names: Aliases): boolean {
+	const { module, member, keyed, start, at } = use;
+	if (module !== "process" || !SELF_CALLS.has(member ?? "")) return false;
+	const last = keyed ? argumentsOf(tokens, at).close : at;
+	const read = unwrapped(tokens, chainStart(tokens, start), last, names);
+	const open = callAfter(tokens, read.end);
+	if (open < 0) return tokens[read.end + 1]?.type === "string";
+	return !dropped(tokens, read.start, argumentsOf(tokens, open).close);
+}
+
+// Whether tokens[at] is a stubGlobal or a mock that may replace a name the readers take by its
+// spelling: a stubGlobal member but called with one plain string that is none of SPELLED, and a
+// mock or doMock of node:process.
+function replacesGlobal(tokens: readonly Token[], found: readonly Scanned[], at: number): boolean {
+	const name = memberName(tokens, found, at) ?? "";
+	if (!["stubGlobal", "mock", "doMock"].includes(name)) return false;
+	const open = callAfter(tokens, isPunct(tokens[at + 1], "]") ? at + 1 : at);
+	const first = open < 0 ? undefined : argumentsOf(tokens, open).args[0];
+	const [start = 0, end = 0] = first ?? [];
+	if (name === "stubGlobal") {
+		const plain = tokens[start]?.type === "string" && end === step(tokens, start);
+		const key = open >= 0 && plain ? wordAt(tokens, found, start) : null;
+		return key === null || SPELLED.has(key);
+	}
+	const value = isName(tokens[start], IMPORT) ? start + 2 : start;
+	const module = tokens[value]?.type === "string" ? wordAt(tokens, found, value) : null;
+	return first !== undefined && module !== null && builtinOf(module) === "process";
 }
 
 // ShadowRealm, which runs text and imports a module in a realm of its own, the flag that turns it
@@ -2982,13 +3582,15 @@ const SHADOW_FLAG = /--experimental-shadow-realm/;
 const SQLITE_EXTENSION = /^(?:load|allow)Extension$/;
 
 // One use of a built-in module or of process: the module, the member read (null for the module
-// handed on whole, or called or constructed), whether a string key read it, and where.
+// handed on whole, or called or constructed), whether a string key read it, where, and where the
+// value whose member is read starts, which is `at` for any other use.
 interface BuiltinUse {
 	readonly module: string;
 	readonly member: string | null;
 	readonly keyed: boolean;
 	readonly called: boolean;
 	readonly at: number;
+	readonly start: number;
 }
 
 // A value tokens[from, to] past the parentheses, casts and non-null assertions written around it.
@@ -3041,28 +3643,65 @@ function globalOwner(tokens: readonly Token[], at: number): boolean {
 // The uses of Node's built-ins and of process in a module: an import clause's or a pattern's names,
 // a member of a call that loads one (require, import(), a made require, process.getBuiltinModule,
 // vi.importActual) or of a name bound to one as a whole, and such a name or call used otherwise.
-// process.getBuiltinModule with anything but one literal is a computed use of every built-in.
-// `moduleOf` names the modules read (Node's built-ins unless given), and process is read only with
-// the built-ins.
+// Every mention of such a name counts, above the declaration that binds it too, but one whose form
+// proves it a binding's own name (ownName), a key or a type. process.getBuiltinModule but called in
+// place, by name, with one literal is a computed use of every built-in. `moduleOf` names the modules
+// read (Node's built-ins unless given), and process is read only with the built-ins, whose uses are
+// read once for each token list.
+const BUILTIN_USES = new WeakMap<readonly Token[], readonly BuiltinUse[]>();
 function builtinUses(
 	tokens: readonly Token[],
 	found: readonly Scanned[],
-	own: ReadonlyMap<string, readonly Block[]>,
 	moduleOf: (value: string) => string | null = builtinOf,
-): BuiltinUse[] {
+): readonly BuiltinUse[] {
 	const withProcess = moduleOf === builtinOf;
+	const known = withProcess ? BUILTIN_USES.get(tokens) : undefined;
+	if (known !== undefined) return known;
 	const uses: BuiltinUse[] = [];
-	const wholes = new Map<string, string>();
-	const use = (module: string, member: string | null, at: number, keyed = false, called = false) =>
-		uses.push({ module, member, keyed, called, at });
+	// The names bound to a module as a whole, each with the modules and the blocks it holds one in.
+	const wholes = new Map<string, { readonly module: string; readonly scope: Block }[]>();
+	const whole: Block = { start: 0, end: tokens.length };
+	let bound = 0;
+	const bind = (name: string, module: string, scope = whole): void => {
+		const known = wholes.get(name) ?? [];
+		if (known.some((held) => held.module === module && held.scope.start === scope.start)) return;
+		wholes.set(name, [...known, { module, scope }]);
+		bound++;
+	};
+	// The module the name at tokens[at] holds there: process where one of them is, or else a loading
+	// one, or else the last bound.
+	const moduleAt = (name: string, at: number): string | undefined => {
+		const held = (wholes.get(name) ?? [])
+			.filter(({ scope }) => scope.start <= at && at <= scope.end)
+			.map(({ module }) => module);
+		return held.find((module) => module === "process") ?? held.find(loadingModule) ?? held.at(-1);
+	};
+	// Whether tokens[at] is getBuiltinModule, a member called in place with one literal.
+	const placedLoad = (at: number): boolean => {
+		const literal = tokens[at + 2];
+		const called = isPunct(tokens[at - 1], ".") && isPunct(tokens[at + 1], "(");
+		const only = literal?.type === "string" && soleEnd(tokens, at + 2) >= 0;
+		return called && only && found[literal.literal]?.computed !== true;
+	};
+	const use = (
+		module: string,
+		name: string | null,
+		at: number,
+		keyed = false,
+		called = false,
+		start = at,
+	): void => {
+		const loads = module === "process" && name === "getBuiltinModule" && !placedLoad(at);
+		uses.push({ module, member: loads ? "[computed]" : name, keyed, called, at, start });
+	};
 	// What the value that ends at tokens[end] does with the module: a member, a string or computed
 	// key, a call or construction, or nothing but being bound or loaded.
 	const after = (module: string, start: number, end: number): void => {
 		const next = tokens[end + 1];
-		// A type query reads the module's types alone.
-		if (isName(tokens[start - 1], "typeof")) return;
+		// A type query reads the module's types alone, and a typeof one member it doesn't call.
+		if (operandOf(tokens, start, ["typeof"]) && plainRead(tokens, end)) return;
 		if (isPunct(next, ".") && tokens[end + 2]?.type === "name") {
-			use(module, tokens[end + 2]?.value ?? "", end + 2);
+			use(module, tokens[end + 2]?.value ?? "", end + 2, false, false, start);
 			return;
 		}
 		if (isPunct(next, "[")) {
@@ -3071,40 +3710,45 @@ function builtinUses(
 				close === step(tokens, end + 2) && tokens[end + 2]?.type === "string"
 					? wordAt(tokens, found, end + 2)
 					: null;
-			use(module, key ?? "[computed]", end + 1, true);
+			use(module, key ?? "[computed]", end + 1, true, false, start);
 			return;
 		}
 		if (isPunct(next, "(") || isName(tokens[start - 1], "new")) {
 			use(module, null, start, false, true);
 			return;
 		}
-		const before = tokens[start - 1];
+		// An await of the value gives the value.
+		let first = start;
+		while (isName(tokens[first - 1], "await")) first--;
 		if (
-			isPunct(before, "=") &&
-			!isPunct(tokens[start - 2], "=") &&
-			!isPunct(tokens[start - 2], "!") &&
-			!castBefore(tokens, start - 1)
+			isPunct(tokens[first - 1], "=") &&
+			!isPunct(tokens[first - 2], "=") &&
+			!isPunct(tokens[first - 2], "!") &&
+			!castBefore(tokens, first - 1)
 		) {
 			// The name or pattern a declarator binds, past a type annotation, or an assignment's target.
-			const declared = declaredTarget(tokens, start - 1);
-			const at = declared === null ? start - 2 : declared.at;
+			const declared = declaredTarget(tokens, first - 1);
+			const at = declared === null ? first - 2 : declared.at;
 			const target = tokens[at];
 			// A parameter's default past an object type: (host: { platform: string } = process).
 			const typeOpen = isPunct(target, "}") ? matchingOpener(tokens, at) : -1;
 			if (declared === null && typeOpen > 0 && isPunct(tokens[typeOpen - 1], ":")) {
 				const typedName = tokens[typeOpen - 2];
-				if (typedName?.type === "name") wholes.set(typedName.value, module);
+				if (typedName?.type === "name") bind(typedName.value, module);
 				return;
 			}
 			if (target?.type === "name") {
 				// A loading module is followed through a plain const declaration only, and handed on by
 				// an exported one.
-				const constant = constAt(tokens, start, end);
+				const constant = constAt(tokens, first, end);
 				if (constant?.exported === true || (constant === null && loadingModule(module))) {
 					use(module, null, start);
 					return;
 				}
-				wholes.set(target.value, module);
+				// A const holds in its block; a loop head's, or any other name, in the whole file.
+				const headed = isPunct(tokens[openerBefore(tokens, at)], "(");
+				const scope = constant === null || headed ? null : ownName(tokens, constant.name)?.scope;
+				bind(target.value, module, scope ?? whole);
 				return;
 			}
 			if (isPunct(target, "}")) {
@@ -3114,8 +3758,7 @@ function builtinUses(
 				return;
 			}
 		}
-		const statement = isPunct(next, ";") || next === undefined || next.line;
-		if (statement && (startsStatement(tokens, start) || isName(before, "await"))) return;
+		if (dropped(tokens, first, end)) return;
 		// The first argument of a keyed call reads its one key: vi.spyOn(childProcess, "spawn").
 		const key = keyedCall(tokens, found, start, end);
 		use(module, key, start);
@@ -3165,7 +3808,7 @@ function builtinUses(
 			if (isPunct(name, "[")) use(module, "[computed]", at, true);
 			else if (isPunct(name, ".")) use(module, null, at);
 			else if (name?.type === "name" && !isName(name, "type")) use(module, name.value, at);
-			else if (isName(name, "type") && tokens[at + 1]?.type === "name") continue;
+			else if (name?.type === "string") use(module, wordAt(tokens, found, at) ?? "[computed]", at);
 		}
 	};
 	for (const [k, token] of tokens.entries()) {
@@ -3192,7 +3835,7 @@ function builtinUses(
 						isPunct(tokens[at - 1], "*") ||
 						(isName(tokens[at - 1], "as") && isPunct(tokens[at - 2], "*")))
 				) {
-					if (!isPunct(tokens[at + 1], "*")) wholes.set(name.value, module);
+					if (!isPunct(tokens[at + 1], "*")) bind(name.value, module);
 				}
 			}
 			continue;
@@ -3219,20 +3862,21 @@ function builtinUses(
 		}
 		after(module, start, end);
 	}
-	for (const [k, token] of tokens.entries()) {
+	const read = (k: number, token: Token): void => {
 		if (withProcess && token.type === "string" && wordAt(tokens, found, k) === "process") {
 			globalProcess(k);
-			continue;
+			return;
 		}
-		if (token.type !== "name") continue;
-		const dotted = isPunct(tokens[k - 1], ".") && !isPunct(tokens[k - 2], ".");
+		if (token.type !== "name" || isPunct(tokens[k - 1], "#")) return;
+		const dotted = memberDot(tokens, k - 1);
 		// The global object's process is process, past casts and non-null assertions too.
 		const owned = dotted && globalOwner(tokens, k - 2);
-		if (dotted && !(owned && token.value === "process")) continue;
+		if (dotted && !(owned && token.value === "process")) return;
 		const named = withProcess && token.value === "process";
-		const local = own.get(token.value)?.some((block) => block.start <= k && k <= block.end);
-		const module = named ? (local === true ? undefined : "process") : wholes.get(token.value);
-		if (module === undefined) continue;
+		const local = named && !dotted && ownAt(tokens, "process", k);
+		const module = named && !local ? "process" : moduleAt(token.value, k);
+		if (module === undefined) return;
+		const own = !dotted && ownName(tokens, k) !== null;
 		// A loading module exported, or stored in an object under its own name, is handed on whole.
 		const shorthand =
 			(isPunct(tokens[k - 1], "{") || isPunct(tokens[k - 1], ",")) &&
@@ -3240,31 +3884,61 @@ function builtinUses(
 		const exported =
 			exportClause(tokens, k) ||
 			(isName(tokens[k - 1], "default") && isName(tokens[k - 2], "export") && endsAfter(tokens, k));
-		if (
-			loadingModule(module) &&
-			(exported || (shorthand && !rebinds(tokens, k) && !imported(tokens, k)))
-		) {
+		if (loadingModule(module) && (exported || (shorthand && !own))) {
 			use(module, null, k);
-			continue;
+			return;
 		}
-		// The global object's process written (assigned, updated, a loop's or a pattern's target)
-		// replaces process: a use of it whole.
-		if ((rebinds(tokens, k) && !owned) || keyed(tokens, k) || imported(tokens, k)) continue;
-		if (isName(tokens[k - 1], "typeof") || annotation(tokens, k)) continue;
-		if (named && isName(tokens[k + 2], "getBuiltinModule")) {
-			const open = k + 3;
-			const literal = tokens[open + 1];
-			const placed =
-				isPunct(tokens[open], "(") &&
-				literal?.type === "string" &&
-				soleEnd(tokens, open + 1) >= 0 &&
-				found[literal.literal]?.computed !== true;
-			if (!placed) use("process", "[computed]", k + 2);
-			continue;
-		}
-		after(module, k, k);
+		// A write of the name or of the global object's process (assigned, updated, a loop's or a
+		// pattern's target) replaces process: a use of it whole.
+		const inert =
+			keyed(tokens, k) || memberStart(tokens, k) || typeName(tokens, k) || exportedFrom(tokens, k);
+		if (own || (!dotted && inert)) return;
+		// A const of the global object's process by its own name is process in its block.
+		const start = dotted ? chainStart(tokens, k) : k;
+		const constant = dotted ? constAt(tokens, start, k) : null;
+		const renamed = !isName(tokens[constant?.name ?? -1], "process");
+		after(module, renamed ? k : start, k);
+	};
+	const loads = uses.length;
+	for (let last = -1; last !== bound; ) {
+		last = bound;
+		uses.length = loads;
+		for (const [k, token] of tokens.entries()) read(k, token);
 	}
+	if (withProcess) BUILTIN_USES.set(tokens, uses);
 	return uses;
+}
+
+// Whether the value tokens[start, end] is dropped: it is the whole operand of a void, or a whole
+// expression statement, or an await's that is one.
+function dropped(tokens: readonly Token[], start: number, end: number): boolean {
+	let first = start;
+	while (isName(tokens[first - 1], "await") && !memberDot(tokens, first - 2)) first--;
+	const next = tokens[end + 1];
+	const goesOn = [".", "[", "(", "!", "?"].some((mark) => isPunct(next, mark));
+	if (operandOf(tokens, first, ["void"]) && !goesOn && next?.type !== "string") return true;
+	const operator = ["in", "instanceof"].some((word) => isName(next, word));
+	const ends =
+		next === undefined ||
+		isPunct(next, ";") ||
+		isPunct(next, "}") ||
+		(next.line && next.type === "name" && !operator);
+	const lead = tokens[first - 1];
+	const headed = isPunct(lead, ")") && lead?.head === true;
+	// In a block, a colon that is no conditional's is a case's, a default's or a label's.
+	const labelled = isPunct(lead, ":") && !branched(tokens, first - 1);
+	const starts =
+		headed ||
+		labelled ||
+		isName(lead, "else") ||
+		isName(lead, "do") ||
+		startsStatement(tokens, first) ||
+		(tokens[first]?.line === true &&
+			(endsValue(tokens, first - 1) || annotation(tokens, first - 1)));
+	const open = openerBefore(tokens, first);
+	// Only a block's { } holds a ;, a body's after a return type that is a function's among them.
+	const closed = isPunct(next, ";") && isPunct(tokens[open], "{");
+	return ends && starts && (open < 0 || closed || blockAt(tokens, open));
 }
 
 // The one plain string key of the keyed call (KEYED_CALLS) whose first argument is tokens[start,
@@ -3276,14 +3950,252 @@ function keyedCall(
 	end: number,
 ): string | null {
 	const open = start - 1;
-	const callee = `${tokens[open - 3]?.value}.${tokens[open - 1]?.value}`;
-	if (!isPunct(tokens[open], "(") || !memberDot(tokens, open - 2) || !KEYED_CALLS.has(callee)) {
-		return null;
-	}
+	if (!isPunct(tokens[open], "(") || !KEYED_CALLS.has(helperCall(tokens, open))) return null;
 	const [first, second] = argumentsOf(tokens, open).args;
 	if (first?.[1] !== end + 1 || second === undefined) return null;
 	const plain = second[1] === step(tokens, second[0]) && tokens[second[0]]?.type === "string";
 	return plain ? wordAt(tokens, found, second[0]) : null;
+}
+
+// The members of a mock's state that hold the objects its calls were made on, and the mock's call
+// that makes it return its own.
+const THIS_RECORDS = /^(?:contexts|instances)$/;
+const RETURNS_THIS = /^mockReturnThis$/;
+// The mock's calls that give it what it does or what it returns.
+const MOCK_GIVES =
+	/^(?:mock(?:Implementation|ReturnValue|ResolvedValue|RejectedValue)(?:Once)?|withImplementation)$/;
+
+// Each this, and each mock's record of one, that may be process or the global object: a this that a
+// function, method or accessor of the file reads which is given to either, by an assignment, a call
+// of a member or a keyed call, or to stubGlobal, or by MOCK_GIVES to anything but a mock function or a
+// spy of another object; mockReturnThis and THIS_RECORDS of anything but such a spy; and, in a CommonJS
+// module that isn't strict, a this in brackets outside a class and an object literal's methods, as a
+// plain function's is the global object there. Outside every bracket it is the module's exports.
+function thisUses(
+	text: string,
+	tokens: readonly Token[],
+	found: readonly Scanned[],
+	names: Aliases,
+	commonjs: boolean,
+): Unplaced[] {
+	const items: Unplaced[] = [];
+	const report = (call: string, at: number): void => {
+		items.push({ call, why: "unread", tokens: useText(text, tokens, at) });
+	};
+	const directive = /^(["'])use strict\1$/.test(text.slice(tokens[0]?.start, tokens[0]?.end));
+	const sloppy = commonjs && !(directive && isPunct(tokens[1], ";"));
+	for (let k = 0; sloppy && k < tokens.length; k++) {
+		if (isPunct(tokens[k], "{") && classBody(tokens, k)) k = argumentsOf(tokens, k).close;
+		else if (thisAt(tokens, k) && openerBefore(tokens, k) >= 0) {
+			const owner = thisOwner(tokens, k);
+			const method = !functionLed(tokens, owner) && objectAt(tokens, openerBefore(tokens, owner));
+			if (!method) report("this", k);
+		}
+	}
+	// The keyed calls on a member of either, vi.spyOn's among them, each by its (.
+	const spies = new Set<number>();
+	// Whether a function that reads its own this is given to the member of either that starts at
+	// tokens[start] and whose name or key's [ is tokens[at], or to a keyed call on it.
+	const given = (start: number, at: number): boolean => {
+		const last = isPunct(tokens[at], "[") ? argumentsOf(tokens, at).close : at;
+		const { start: s, end: e } = unwrapped(tokens, start, last, names);
+		const keyed = KEYED_CALLS.has(helperCall(tokens, s - 1));
+		const open = keyed ? s - 1 : callAfter(tokens, e);
+		const { close } = open < 0 ? { close: e } : argumentsOf(tokens, open);
+		const values = [...givenAfter(tokens, close)];
+		if (open >= 0) values.push([open + 1, close]);
+		if (keyed) spies.add(open);
+		return values.some(([from, to]) => holdsThis(tokens, from, to));
+	};
+	for (const { module, start, at } of builtinUses(tokens, found)) {
+		if (module === "process" && given(start, at)) report("this", at);
+	}
+	for (const k of globalPlaces(tokens)) {
+		const { at } = readAt(tokens, found, names, k, k, false);
+		if (given(k, at)) report("this", k);
+	}
+	for (const k of placesOf(tokens, "stubGlobal")) {
+		const [from, to] = argumentsOf(tokens, callAfter(tokens, k)).args[1] ?? [0, 0];
+		if (holdsThis(tokens, from, to)) report("this", k);
+	}
+	const recorded = tokens.some((_, k) => THIS_RECORDS.test(wordAt(tokens, found, k) ?? ""));
+	// Whether the mock's state read at tokens[k] is read for one of THIS_RECORDS: by its name, by a key
+	// the reader can't read, or, in a file that names one, by any form but a member's name.
+	const records = (k: number): boolean => {
+		let end = k;
+		while (isPunct(tokens[end + 1], "]") || isPunct(tokens[end + 1], "!")) end++;
+		if (callAfter(tokens, end) >= 0) return false;
+		if (!isPunct(tokens[end + 1], ".") && !isPunct(tokens[end + 1], "[")) return recorded;
+		const member = memberName(tokens, found, end + 2);
+		return member === null || THIS_RECORDS.test(member);
+	};
+	for (const [k, token] of tokens.entries()) {
+		const word = wordAt(tokens, found, k) ?? "";
+		const state = isName(token, "mock") || memberName(tokens, found, k) === "mock";
+		const returns = RETURNS_THIS.test(word);
+		if ((returns || (state && records(k))) && !otherSpy(tokens, k - 2, spies)) {
+			report(state ? "mock" : "return", k);
+		}
+		if (!MOCK_GIVES.test(word)) continue;
+		const member = memberDot(tokens, k - 1) || isPunct(tokens[k - 1], "[");
+		const last = isPunct(tokens[k - 1], "[") ? k + 1 : k;
+		const open = callAfter(tokens, unwrapped(tokens, chainStart(tokens, k), last, names).end);
+		const own = open >= 0 && holdsThis(tokens, open + 1, argumentsOf(tokens, open).close);
+		if (own && !(member && otherSpy(tokens, k - 2, spies, true))) report("this", k);
+	}
+	return items;
+}
+
+// Whether tokens[at] is a this read for its value: no member's or key's name, and no parameter.
+function thisAt(tokens: readonly Token[], at: number): boolean {
+	if (!isName(tokens[at], "this") || memberDot(tokens, at - 1)) return false;
+	return !isPunct(tokens[at + 1], ":") || branched(tokens, at);
+}
+
+// The functions, methods and accessors of a file, each by the ( of its parameters and the { of its
+// body, as that (; an arrow has no this of its own. Read once for each token list.
+const OWN_THIS = new WeakMap<readonly Token[], ReadonlyMap<number, number>>();
+function ownThis(tokens: readonly Token[]): ReadonlyMap<number, number> {
+	const known = OWN_THIS.get(tokens);
+	if (known !== undefined) return known;
+	const bodies = new Map<number, number>();
+	for (const [open, token] of tokens.entries()) {
+		if (!isPunct(token, "(")) continue;
+		const { close } = argumentsOf(tokens, open);
+		const typed = bodyAfter(tokens, close);
+		const body = typed >= 0 ? typed : close + 1;
+		if (functionBody(tokens, body)) bodies.set(open, open).set(body, open);
+	}
+	OWN_THIS.set(tokens, bodies);
+	return bodies;
+}
+
+// The function whose this tokens[at] reads, past the arrows and blocks it stands in, by the ( of its
+// parameters; -1 for none.
+function thisOwner(tokens: readonly Token[], at: number): number {
+	const bodies = ownThis(tokens);
+	let open = openerBefore(tokens, at);
+	while (open >= 0 && !bodies.has(open)) open = openerBefore(tokens, open);
+	return bodies.get(open) ?? -1;
+}
+
+// What the name, member or call that ends at tokens[at] is given where it stands, each tokens[start,
+// end): what an assignment, a declarator or a for-of head gives it or a pattern around it; or, where
+// its chain goes on, what MOCK_GIVES in it take.
+function givenAfter(tokens: readonly Token[], at: number): (readonly [number, number])[] {
+	const given: (readonly [number, number])[] = [];
+	let end = writeOf(tokens, at)?.end ?? at;
+	if (goesOn(tokens[end + 1])) {
+		const last = valueEnd(tokens, end + 1);
+		for (let k = end + 1; k < last; k = step(tokens, k)) {
+			const mocks = MOCK_GIVES.test(tokens[calleeEnd(tokens, k)]?.value ?? "");
+			if (isPunct(tokens[k], "(") && mocks) given.push([k + 1, argumentsOf(tokens, k).close]);
+		}
+		return given;
+	}
+	for (;;) {
+		if (writeAfter(tokens, end) !== null) given.push([end + 1, valueEnd(tokens, end + 1)]);
+		const open = openerBefore(tokens, end + 1);
+		if (open < 0 || memberBracket(tokens, open)) return given;
+		end = argumentsOf(tokens, open).close;
+	}
+}
+
+// Whether tokens[start, end) hold a function of the file that reads its own this, but in a class
+// written there, where it is the class's: one written there, one the file gives a name that is read
+// there, by an element or a key too, or one that a function called there by such a name returns.
+function holdsThis(
+	tokens: readonly Token[],
+	start: number,
+	end: number,
+	seen: Set<number> = new Set(),
+): boolean {
+	if (seen.has(start)) return false;
+	seen.add(start);
+	for (let k = start; k < end; k++) {
+		if (isPunct(tokens[k], "{") && classBody(tokens, k)) k = argumentsOf(tokens, k).close;
+		else if (thisAt(tokens, k) && thisOwner(tokens, k) >= start) return true;
+	}
+	for (let k = start; k < end; k = step(tokens, k)) {
+		const token = tokens[k];
+		if (functionBody(tokens, k) || (isPunct(token, "(") && parameterList(tokens, k))) {
+			k = argumentsOf(tokens, k).close;
+			continue;
+		}
+		const member = memberDot(tokens, k - 1) || isPunct(tokens[k - 1], "#");
+		const key = isPunct(tokens[k + 1], ":") && !branched(tokens, k);
+		if (token?.type !== "name" || key || (!member && RESERVED.has(token.value))) continue;
+		const called = callAfter(tokens, k) >= 0;
+		if (!called && !isPunct(tokens[k + 1], "[") && goesOn(tokens[k + 1])) continue;
+		const named = valuesNamed(tokens, token.value, member);
+		const values = called ? named.flatMap(([from, to]) => firstReturned(tokens, from, to)) : named;
+		if (values.some(([from, to]) => holdsThis(tokens, from, to, seen))) return true;
+	}
+	return false;
+}
+
+// The values the first function written in tokens[start, end) returns, each tokens[start, end).
+function firstReturned(
+	tokens: readonly Token[],
+	start: number,
+	end: number,
+): (readonly [number, number])[] {
+	for (let k = start; k < end; k++) {
+		if (isPunct(tokens[k], "(") && parameterList(tokens, k)) return returned(tokens, k) ?? [];
+	}
+	return [];
+}
+
+// The values a file gives a name, or a member's name, each tokens[start, end): a function declared
+// so, or a method or an accessor so named, from its parameters on, a property's value, or a
+// declarator's after its type, and what else each of the name's places is given (givenAfter).
+function valuesNamed(
+	tokens: readonly Token[],
+	name: string,
+	member: boolean,
+): (readonly [number, number])[] {
+	return placesOf(tokens, name).flatMap((k) => {
+		if (!member && memberDot(tokens, k - 1)) return [];
+		const open = callAfter(tokens, k);
+		if (isPunct(tokens[k + 1], ":")) return [[k + 2, valueEnd(tokens, k + 2)]];
+		if (ownThis(tokens).get(open) !== open) return givenAfter(tokens, k);
+		if (!member && !functionLed(tokens, open)) return [];
+		return [[open, argumentsOf(tokens, bodyOf(tokens, argumentsOf(tokens, open).close)).close]];
+	});
+}
+
+// Whether the value that ends at tokens[end] is a spy of something other than process and the global
+// object: a vi.spyOn call that is none of `spies`, or a vi.fn one with `fns`, what a mock's own calls
+// on one give, or a name that only consts bind, each to one.
+function otherSpy(
+	tokens: readonly Token[],
+	end: number,
+	spies: ReadonlySet<number>,
+	fns = false,
+): boolean {
+	const open = isPunct(tokens[end], ")") ? matchingOpener(tokens, end) : -1;
+	const callee = calleeEnd(tokens, open);
+	// A call with type arguments looks like a value in parentheses.
+	const inner = callee < open - 1 ? -1 : ownerEnd(tokens, end);
+	if (inner >= 0 && inner !== end) return otherSpy(tokens, inner, spies, fns);
+	if (inner < 0) {
+		if (fns && helperCall(tokens, callee + 1) === "vi.fn") return true;
+		if (helperCall(tokens, open) === "vi.spyOn") return !spies.has(open);
+		const mocks = memberDot(tokens, callee - 1) && /^mock/.test(tokens[callee]?.value ?? "");
+		return mocks && otherSpy(tokens, callee - 2, spies, fns);
+	}
+	const name = tokens[end];
+	if (name?.type !== "name" || memberDot(tokens, end - 1)) return false;
+	const sites = bindingSites(tokens, name.value);
+	return (
+		sites.length > 0 &&
+		sites.every((site) => {
+			const equals = typed(tokens, site + 1);
+			const last = valueEnd(tokens, equals + 1) - 1;
+			const held = isName(tokens[site - 1], "const") && last < end;
+			return held && otherSpy(tokens, valueWithin(tokens, equals + 1, last)[1], spies, fns);
+		})
+	);
 }
 
 // node:child_process's calls that start a process, and the programs a child may be: node by its
@@ -3863,9 +4775,10 @@ function childHeld(
 // token and its ); null where tokens[s, e] is no such argument.
 function promisified(tokens: readonly Token[], s: number, e: number): [number, number] | null {
 	if (!isPunct(tokens[s - 1], "(") || !isPunct(tokens[e + 1], ")")) return null;
-	if (!isName(tokens[s - 2], "promisify")) return null;
-	const start = memberDot(tokens, s - 3) ? chainStart(tokens, s - 2) : s - 2;
-	return [start, e + 1];
+	const dotted = memberDot(tokens, s - 3);
+	const own = dotted || spelled(tokens, "promisify");
+	if (!isName(tokens[s - 2], "promisify") || !own) return null;
+	return [dotted ? chainStart(tokens, s - 2) : s - 2, e + 1];
 }
 
 // The places a child process function, or node:child_process as a whole, may be read in besides a
@@ -3901,7 +4814,7 @@ function childUses(
 ): Unplaced[] {
 	const items: Unplaced[] = [];
 	const bindings = childBindings(tokens, found, names, runners);
-	const programs = programReader(tokens, found);
+	const programs = programReader(tokens, found, bindings);
 	const registered = registers(tokens);
 	for (const [k, token] of tokens.entries()) {
 		// A shell turned on for a child by options built elsewhere: { shell: true }.
@@ -4373,10 +5286,12 @@ function shellOption(
 // and UNPLACED_PROGRAM for a value that is none of these, and beside each file named by a path,
 // which the reader doesn't read and the module may have made or copied there. words(start, end): the
 // strings of an array literal, or of a name bound once to one, through spreads of such names,
-// UNPLACED_PROGRAM for any other element; null where the value is no such array.
+// UNPLACED_PROGRAM for any other element; null where the value is no such array, or a use of the
+// name may change it, as any call given it may but one of `children` (childBindings).
 function programReader(
 	tokens: readonly Token[],
 	found: readonly Scanned[],
+	children: ReadonlyMap<string, readonly ChildBinding[]> = new Map(),
 ): {
 	readonly names: (start: number, end: number) => readonly string[];
 	readonly words: (start: number, end: number) => readonly string[] | null;
@@ -4445,19 +5360,13 @@ function programReader(
 	// binding of a name read so holds where tokens[at] uses it.
 	const sole = (at: number): boolean => sitesAt(at).length === 1;
 	const holds = (at: number): boolean => within(scopes.get(sitesAt(at)[0] ?? -1), at);
-	// Past the global object's names a value starts with, where the file binds none of them.
-	const pastGlobals = (start: number): number => {
-		let k = start;
-		while (GLOBAL_OBJECTS.has(tokens[k]?.value ?? "") && isPunct(tokens[k + 1], ".")) {
-			if (sitesAt(k).length > 0) return start;
-			k += 2;
-		}
-		return k;
-	};
+	// Whether a pattern's entry from tokens[at] on has a default, which its name may hold instead.
+	const defaulted = (at: number): boolean =>
+		tokens.slice(at, valueEnd(tokens, at)).some((token) => isPunct(token, "="));
 	// Whether tokens[start, end) is process: the global object's, by its member or by the name where no
 	// binding of it holds, or a name bound to it.
 	const processAt = (start: number, end: number): boolean => {
-		const k = pastGlobals(start);
+		const k = pastGlobals(tokens, start);
 		const name = tokens[k];
 		if (end !== k + 1 || name?.type !== "name") return false;
 		if (k > start) return name.value === "process";
@@ -4475,6 +5384,7 @@ function programReader(
 			const renamed = isName(tokens[at + 1], "as") || isPunct(tokens[at + 1], ":");
 			const local = renamed ? tokens[at + 2] : key;
 			const reads = key.value === "argv" || NODE_MEMBERS.has(key.value);
+			if (reads && defaulted(at)) continue;
 			if (key.value === "argv" && isPunct(local, "[") && tokens[at + 3]?.type === "name") {
 				if (!sole(at + 3)) continue;
 				nodeNames.add(tokens[at + 3]?.value ?? "");
@@ -4542,6 +5452,7 @@ function programReader(
 			if (isPunct(token, "}") && processAt(value, end)) {
 				processPattern(k, blockOf(tokens, open));
 			} else if (isPunct(token, "]")) {
+				if (defaulted(open + 1)) continue;
 				const first = tokens[open + 1];
 				const name = tokens[value]?.value ?? "";
 				const named = end === value + 1 && argvNames.has(name) && holds(value);
@@ -4563,7 +5474,7 @@ function programReader(
 			!isPunct(tokens[k - 1], "#") &&
 			(read.has(k) ||
 				(!memberKey(tokens, k) &&
-					(rebinds(tokens, k) || writtenPast(tokens, k) || imported(tokens, k))))
+					(rebinds(tokens, k, true) || writtenPast(tokens, k) || imported(tokens, k))))
 				? [k]
 				: [],
 		);
@@ -4593,11 +5504,23 @@ function programReader(
 		}
 		return found;
 	};
+	// Whether the call whose callee ends at tokens[at] is a child process function's: by a name the
+	// file binds once, in an import clause, to one or, for a member by name, to the whole module. Any
+	// other callee may be a function or a method of the file's own, whatever its name.
+	const startsChild = (at: number): boolean => {
+		const member = memberDot(tokens, at - 1);
+		const name = member ? at - 2 : at;
+		if (memberDot(tokens, name - 1) || isPunct(tokens[name - 1], "#")) return false;
+		if (!sole(name) || !imported(tokens, sitesAt(name)[0] ?? -1)) return false;
+		const held = childHeld(children, tokens[name]?.value ?? "", name)?.call;
+		if (member) return held === null && CHILD_CALLS.has(tokens[at]?.value ?? "");
+		return CHILD_CALLS.has(held ?? "");
+	};
 	// Whether a module may change the array a name holds at tokens[use]: any use, in the block of the
 	// declaration that holds there and where that declaration holds, of the name but that one, a
 	// member read by a name of ARRAY_READS that hands the array to no callback that may change it
 	// (handsArray), and a keyed member that changes nothing (keyedChange), neither written nor
-	// deleted, a spread, and another child process call's argument list.
+	// deleted, a spread, and the argument list of another child's call (startsChild).
 	const changed = (name: string, use: number): boolean => {
 		const declaration = innermost(name, use);
 		const block = scopes.get(declaration);
@@ -4628,16 +5551,15 @@ function programReader(
 				return keyedChange(tokens, keys, close) || memberWritten(tokens, close);
 			}
 			const open = openerBefore(tokens, k);
-			const callee = tokens[open - 1]?.value ?? "";
 			const listed = argumentsOf(tokens, open).args[1];
-			const child = isPunct(tokens[open], "(") && CHILD_CALLS.has(callee);
+			const child = isPunct(tokens[open], "(") && startsChild(open - 1);
 			return !(child && listed?.[0] === k && listed[1] === k + 1);
 		});
 	};
 	// Whether tokens[start, end) is Node's own path: one of NODE_MEMBERS or NODE_VARIABLES, by name,
 	// by a string key or by at(0), of process or of a name bound to process.argv.
 	const nodeValue = (start: number, end: number): boolean => {
-		let k = pastGlobals(start);
+		let k = pastGlobals(tokens, start);
 		const base = tokens[k];
 		const path: string[] = [];
 		if (k === start && argvNames.has(base?.value ?? "") && holds(k)) path.push("argv");
@@ -4651,11 +5573,14 @@ function programReader(
 			const name = tokens[k + 1];
 			if (isPunct(tokens[k], ".") && name?.type === "name") {
 				if (name.value === "at" && isPunct(tokens[k + 2], "(")) {
+					// One number or one string is read, and any other index is some other element's.
 					const { args, close } = argumentsOf(tokens, k + 2);
-					const only = args.length === 1 ? args[0] : undefined;
-					const index =
-						only === undefined ? "" : tokens.slice(only[0], only[1]).map((t) => t.value);
-					path.push(index !== "" && Number(index.join("")) === 0 ? "0" : "at");
+					const [first = [k, k]] = args;
+					const whole = args.length === 1 && first[1] === step(tokens, first[0]);
+					const only = whole ? tokens[first[0]] : undefined;
+					const string = only?.type === "string" ? wordAt(tokens, found, first[0]) : null;
+					const index = only?.type === "value" ? only.value : string;
+					path.push(index !== null && Number(index) === 0 ? "0" : "at");
 					k = close + 1;
 					continue;
 				}
@@ -4738,7 +5663,8 @@ function programReader(
 		}
 		if (nodeValue(from, to)) return [NODE_PATH];
 		// String(x), x.toString(), x + "" and [x][0]: the same value.
-		if (isName(tokens[from], "String") && isPunct(tokens[from + 1], "(")) {
+		const string = isName(tokens[from], "String") && spelled(tokens, "String");
+		if (string && isPunct(tokens[from + 1], "(")) {
 			const { args, close } = argumentsOf(tokens, from + 1);
 			const [one] = args;
 			if (close === to - 1 && args.length === 1 && one !== undefined) {
@@ -5799,7 +6725,8 @@ function runnerCalls(
 			`^fileURLToPath \\( new URL \\( \`\\./((?:[\\w.-]+/)*)\\$\\{${parameterName.value}\\}\` , import \\. meta \\. url \\) \\)$`,
 		);
 		const match = shape.exec(written);
-		return match !== null && !/(?:^|\/)\.\.?\//.test(match[1] ?? "");
+		const own = spelled(tokens, "URL") && spelled(tokens, "fileURLToPath");
+		return own && match !== null && !/(?:^|\/)\.\.?\//.test(match[1] ?? "");
 	};
 	// Whether a Dockerfile value, tokens[range], is the text of a file read from a literal path below
 	// the caller's own folder: readFileSync(path.join(<folder>, "<file>"), "utf8"), in place or
@@ -5835,7 +6762,7 @@ function runnerCalls(
 				base,
 			)
 		) {
-			return true;
+			return !base.includes("fileURLToPath") || spelled(tokens, "fileURLToPath");
 		}
 		const joined =
 			/^path \. (?:resolve|join) \( (import \. meta \. dirname|\w+)((?: , "[\w.-]+")+)? \)$/.exec(
@@ -6186,6 +7113,12 @@ function holdsMembers(tokens: readonly Token[], open: number): boolean {
 			isPunct(tokens[around], "(") || isPunct(tokens[around], "[") || holdsMembers(tokens, around)
 		);
 	}
+	return headedByClass(tokens, open);
+}
+
+// Whether the words before the { at tokens[open] are the head of a class or an interface.
+function headedByClass(tokens: readonly Token[], open: number): boolean {
+	const around = openerBefore(tokens, open);
 	for (let at = open - 1; at > around; at--) {
 		if ([";", "{", "}"].some((mark) => isPunct(tokens[at], mark))) return false;
 		const heads = isName(tokens[at], "class") || isName(tokens[at], "interface");
@@ -6195,6 +7128,7 @@ function holdsMembers(tokens: readonly Token[], open: number): boolean {
 		let next = at + 1;
 		if (tokens[next]?.line === true) return false;
 		if (tokens[next]?.type === "name" && !clause(next)) next++;
+		else if (isName(tokens[at], "interface")) return false;
 		if (isPunct(tokens[next], "<")) next = typeArgumentsEnd(tokens, next) + 1;
 		const plain = !tokens.slice(next, open).some((token) => isName(token, "function"));
 		return next === open || (clause(next) && plain);
@@ -6485,8 +7419,17 @@ function processMembers(
 	const refs = new Map<string, (readonly [number, number])[]>(
 		["env", "execArgv", ...NODE_PATHS, "metaEnv"].map((member) => [member, []]),
 	);
-	const aliases = new Map<string, string>();
-	for (const use of builtinUses(tokens, found, ownScopes(tokens, names, new Set(["process"])))) {
+	// The names bound to one, each with the members and the blocks it holds them in.
+	const aliases = new Map<string, { readonly member: string; readonly scope: Block }[]>();
+	const whole: Block = { start: 0, end: tokens.length };
+	let bound = 0;
+	const bind = (name: string, member: string, scope: Block): void => {
+		const held = aliases.get(name) ?? [];
+		if (held.some((known) => known.member === member && known.scope.start === scope.start)) return;
+		aliases.set(name, [...held, { member, scope }]);
+		bound++;
+	};
+	for (const use of builtinUses(tokens, found)) {
 		const list = use.module === "process" ? refs.get(use.member ?? "") : undefined;
 		if (list === undefined || use.member === null) continue;
 		const { at } = use;
@@ -6495,10 +7438,10 @@ function processMembers(
 		// The first argument of a keyed call that names the member: Object.defineProperty(process, …).
 		else if (tokens[at]?.value !== use.member) list.push([at, at]);
 		else {
-			// A pattern's or an import clause's name, under its own name or another.
+			// A pattern's or an import clause's name, under its own name or another, in the whole file.
 			const renamed = isName(tokens[at + 1], "as") || isPunct(tokens[at + 1], ":");
 			const local = renamed ? tokens[at + 2] : tokens[at];
-			if (local?.type === "name") aliases.set(local.value, use.member);
+			if (local?.type === "name") bind(local.value, use.member, whole);
 		}
 	}
 	// import.meta.env, which Vitest makes a view of process.env: by name, past a non-null assertion
@@ -6516,19 +7459,10 @@ function processMembers(
 		}
 	}
 	if (aliases.size === 0 && [...refs.values()].every((list) => list.length === 0)) return refs;
-	// The blocks each alias holds in; a name a pattern or an import clause binds holds in the whole
-	// file.
-	const scopes = new Map<string, Block[]>();
-	const bind = (name: string, member: string, block: Block): void => {
-		if (aliases.has(name) && scopes.get(name) === undefined) return;
-		aliases.set(name, member);
-		const blocks = scopes.get(name) ?? [];
-		if (!blocks.some(({ start }) => start === block.start)) scopes.set(name, [...blocks, block]);
-	};
 	// A name a plain const declaration binds to one, past its wrappers; a parameter whose default it
 	// is, in its function; and the parameter of a function the file declares that it is given to.
-	for (let size = -1; size !== [...scopes.values()].flat().length; ) {
-		size = [...scopes.values()].flat().length;
+	for (let last = -1; last !== bound; ) {
+		last = bound;
 		for (const [member, list] of refs) {
 			for (const [start, end] of list) {
 				const ref = unwrapped(tokens, start, end, names);
@@ -6544,24 +7478,26 @@ function processMembers(
 			}
 		}
 		for (const [k, token] of tokens.entries()) {
-			const member = token.type === "name" ? aliases.get(token.value) : undefined;
-			if (member === undefined || memberDot(tokens, k - 1) || isPunct(tokens[k - 1], "#")) continue;
-			const blocks = scopes.get(token.value);
-			if (blocks !== undefined && !blocks.some((block) => block.start <= k && k <= block.end)) {
-				continue;
-			}
+			const held = token.type === "name" ? aliases.get(token.value) : undefined;
+			if (held === undefined || memberDot(tokens, k - 1) || isPunct(tokens[k - 1], "#")) continue;
+			const members = held.filter(({ scope }) => scope.start <= k && k <= scope.end);
 			const lead = isPunct(tokens[k - 1], "{") || isPunct(tokens[k - 1], ",");
 			const key = isPunct(tokens[k + 1], ":") && lead;
-			if (rebinds(tokens, k) || key || imported(tokens, k) || exportedFrom(tokens, k)) continue;
-			const list = refs.get(member) ?? [];
-			if (!list.some(([start]) => start === k)) list.push([k, k]);
+			if (members.length === 0 || ownName(tokens, k) !== null || key || exportedFrom(tokens, k)) {
+				continue;
+			}
+			for (const { member } of members) {
+				const list = refs.get(member) ?? [];
+				if (!list.some(([start]) => start === k)) list.push([k, k]);
+			}
 		}
 	}
 	return refs;
 }
 
 // A function's parameter whose default value is tokens[s, e]: (name = x) or (name: T = x), its name
-// and the function's body; null for any other place.
+// and the function from its parameters on, whose later defaults read it too; null for any other
+// place.
 function parameterAt(
 	tokens: readonly Token[],
 	s: number,
@@ -6571,14 +7507,11 @@ function parameterAt(
 	if (!isPunct(tokens[s - 1], "=") || !(isPunct(next, ",") || isPunct(next, ")"))) return null;
 	const open = openerBefore(tokens, s);
 	if (!isPunct(tokens[open], "(")) return null;
-	const close = argumentsOf(tokens, open).close;
-	const arrow = isPunct(tokens[close + 1], "=") && isPunct(tokens[close + 2], ">");
-	if (!arrow && !isPunct(tokens[close + 1], "{") && bodyAfter(tokens, close) < 0) return null;
-	if (statementHead(tokens, open)) return null;
+	if (!parameterList(tokens, open)) return null;
 	const at = argumentsOf(tokens, open).args.find(([from, to]) => from < s && e < to)?.[0];
 	const name = at === undefined ? undefined : tokens[at];
 	if (name?.type !== "name" || typed(tokens, (at ?? 0) + 1) !== s - 1) return null;
-	return { name: name.value, body: scopeOf(tokens, at ?? 0) };
+	return { name: name.value, body: { start: open, end: scopeOf(tokens, at ?? 0).end } };
 }
 
 // The functions a file declares by name, function f(…) or const f = (…) =>, each name's tokens.
@@ -6601,7 +7534,10 @@ function declaredFunctions(tokens: readonly Token[]): ReadonlyMap<string, readon
 }
 
 // The parameters tokens[s, e] is given to as a whole argument of a call of a function the file
-// declares by name (function f(…) or const f = (…) =>), each with that function's body.
+// declares by name (function f(…) or const f = (…) =>), each with that function from its parameters
+// on. None where the reader can't tell which parameter takes it, or what else reads it: a name the
+// file binds more than once, a spread before the argument, a this parameter, and a function that
+// names arguments.
 function givenTo(
 	tokens: readonly Token[],
 	s: number,
@@ -6614,17 +7550,24 @@ function givenTo(
 	}
 	const args = argumentsOf(tokens, open).args;
 	const index = args.findIndex(([from, to]) => from === s && to === e + 1);
-	if (index < 0) return [];
+	const spread = args.slice(0, index).some(([from]) => isPunct(tokens[from], "."));
+	if (index < 0 || spread || bindingSites(tokens, callee.value).length !== 1) return [];
 	const given: { readonly name: string; readonly body: Block }[] = [];
 	for (const k of declaredFunctions(tokens).get(callee.value) ?? []) {
 		if (k === open - 1) continue;
 		const params = isPunct(tokens[k + 1], "(") ? k + 1 : k + 2;
-		const [from, to] = argumentsOf(tokens, params).args[index] ?? [];
-		const name = from === undefined ? undefined : tokens[from];
-		const plain =
-			name?.type === "name" && (to === (from ?? 0) + 1 || isPunct(tokens[(from ?? 0) + 1], ":"));
-		if (name?.type === "name" && plain)
-			given.push({ name: name.value, body: scopeOf(tokens, from ?? 0) });
+		const listed = argumentsOf(tokens, params).args;
+		const [from, to] = listed[index] ?? [];
+		if (from === undefined || !parameterList(tokens, params)) continue;
+		const name = tokens[from];
+		const plain = name?.type === "name" && (to === from + 1 || isPunct(tokens[from + 1], ":"));
+		const body: Block = { start: params, end: scopeOf(tokens, from).end };
+		const unseen = tokens
+			.slice(body.start, body.end)
+			.some((token, at) => isName(token, "arguments") && !memberDot(tokens, params + at - 1));
+		if (plain && !unseen && !isName(tokens[listed[0]?.[0] ?? -1], "this")) {
+			given.push({ name: name.value, body });
+		}
 	}
 	return given;
 }
@@ -6693,16 +7636,16 @@ function handsArray(
 
 // Whether a keyed member of an array whose ] is tokens[close], by a key that gives `keys` (null for
 // a key the reader can't read), may change the array, written or not: a call of it in place, through
-// parentheses, a non-null assertion, an optional call's ?. or type arguments, or a template, which
-// hands a method the array as its this, but of an index, a key that names a member but one of
+// parentheses, a cast, a non-null assertion, an optional call's ?. or type arguments, or a template,
+// which hands a method the array as its this, but of an index, a key that names a member but one of
 // ARRAY_READS, and one of those that hands the array to a callback that may change it (handsArray).
 function keyedChange(
 	tokens: readonly Token[],
 	keys: readonly string[] | null,
 	close: number,
 ): boolean {
-	let after = close + 1;
-	while (isPunct(tokens[after], ")") || isPunct(tokens[after], "!")) after++;
+	let after = wrappedEnd(tokens, close) + 1;
+	while (isPunct(tokens[after], ")")) after = wrappedEnd(tokens, after) + 1;
 	// The scanner reads ?. as a dot before type arguments or a spaced (: a[k]?.<T>(b), a[k]?. (b).
 	if (isPunct(tokens[after], ".") && ["<", "("].some((mark) => isPunct(tokens[after + 1], mark))) {
 		after++;
@@ -6725,8 +7668,8 @@ function keyedChange(
 // loads, or hands it where the reader can't read what is done with it: a member of process.env
 // written or deleted by a name or a plain or constant key that is one of LOADING_VARIABLES or no
 // plain name (PLAIN_VARIABLE), or by any other key, a member read by a key the reader can't read,
-// process.env replaced, given to one of ENVIRONMENT_SETTERS but Object.assign with object
-// literals of plain keys that are plain names and name none, and any
+// one of OBJECT_MEMBERS read, process.env replaced, given to one of ENVIRONMENT_SETTERS but
+// Object.assign with object literals of plain keys that are plain names and name none, and any
 // use in no place PROCESS_PLACES names (an argument of any other call, a property's or a member
 // assignment's value, an operand of ??, || or &&, a conditional's branch, an export, a
 // destructuring, a for-in or for-of head, a with object); process.execArgv written, by a member, a
@@ -6777,9 +7720,19 @@ function environmentWrites(
 				return name !== null && plain && name !== "__proto__" && !LOADING_VARIABLES.test(name);
 			});
 		});
+	// Whether a member of either environment is one of OBJECT_MEMBERS, by its name or a key's value.
+	const handsOn = ({ at, name }: Read): boolean => {
+		const keyed = isPunct(tokens[at], "[");
+		const keys = keyed ? keyValues(at, argumentsOf(tokens, at).close) : [name ?? ""];
+		return keys?.some((key) => OBJECT_MEMBERS.has(key)) === true;
+	};
 	for (const [start, end] of refs.get("env") ?? []) {
 		const read = readAt(tokens, found, names, start, end, registered);
 		const { start: s, end: e } = read.ref;
+		if (read.place === "member" && handsOn(read)) {
+			report("env", read.at);
+			continue;
+		}
 		if (read.place === "member") {
 			const keyed = isPunct(tokens[read.at], "[");
 			const last = keyed ? argumentsOf(tokens, read.at).close : read.at;
@@ -6813,15 +7766,21 @@ function environmentWrites(
 			ENVIRONMENT_SETTERS.has(callee) &&
 			first?.[0] === s &&
 			first[1] === e + 1;
-		if (setter && callee === "Object.assign" && plainSources(rest)) continue;
+		const copies = setter && helperCall(tokens, open) === "Object.assign";
+		if (copies && plainSources(rest)) continue;
 		report(setter ? callee : "env", s);
 	}
 	// import.meta.env, which Vitest writes through to process.env: a member written or deleted by any
-	// key (its proxy has no delete trap, so a delete takes the variable from process.env), and any use
-	// in no place PROCESS_PLACES names, a setter's first argument and the value replaced among them.
+	// key (its proxy has no delete trap, so a delete takes the variable from process.env), one of
+	// OBJECT_MEMBERS read, and any use in no place PROCESS_PLACES names, a setter's first argument and
+	// the value replaced among them.
 	for (const [start, end] of refs.get("metaEnv") ?? []) {
 		const read = readAt(tokens, found, names, start, end, registered);
 		const { start: s, end: e } = read.ref;
+		if (read.place === "member" && handsOn(read)) {
+			report("import.meta.env", read.at);
+			continue;
+		}
 		if (read.place === "member") {
 			const last = isPunct(tokens[read.at], "[") ? argumentsOf(tokens, read.at).close : read.at;
 			if (memberWritten(tokens, last) || deleted(tokens, last)) report("import.meta.env", read.at);
@@ -6945,6 +7904,8 @@ const PROTOTYPE_READS = new Set([
 ]);
 // The members that reach a prototype or the Function constructor from any value.
 const INHERITED = new Set(["__proto__", "constructor", "prototype"]);
+// The older methods of every object that set an accessor on it.
+const ACCESSOR_SETTERS = new Set(["__defineGetter__", "__defineSetter__"]);
 // The symbols Symbol holds, which no file can set.
 const SYMBOLS = new Set([
 	...["asyncDispose", "asyncIterator", "dispose", "hasInstance", "isConcatSpreadable", "iterator"],
@@ -6973,9 +7934,9 @@ const NUMBER: Spelling = { words: [], named: [], number: true };
 interface MemberKeys {
 	// The key tokens[from, to] of a member of the value that ends at tokens[owner].
 	readonly spelling: (from: number, to: number, owner: number) => Spelling;
-	// Whether the value that ends at tokens[owner] is an object literal the file binds to a const once,
-	// exports nowhere and only reads, with no member of INHERITED: a call of one of its members runs
-	// a function it holds, or one of Object's own.
+	// Whether the value that ends at tokens[owner] is an object literal right before the member's
+	// bracket, or one the file binds to a const once, exports nowhere and only reads, with no member of
+	// INHERITED: a call of one of its members runs a function it holds, or one of Object's own.
 	readonly literal: (owner: number) => boolean;
 }
 
@@ -7021,15 +7982,12 @@ function memberKeys(
 		return end;
 	};
 	// The declared or assigned value from tokens[from], which ends before a line no value goes on
-	// with: one that starts with a block, a decorator, an update, a ~ or a !, but not a !=.
+	// with (breaksLine).
 	const valueFrom = (from: number): readonly [number, number] => {
 		const end = lineEnd(from);
 		for (let k = from + 1; k < end; k++) {
-			const token = tokens[k];
-			if (token?.type !== "punct" || !token.line) continue;
-			if (!["{", "@", "++", "--", "~", "!"].includes(token.value)) continue;
-			if (isPunct(token, "!") && isPunct(tokens[k + 1], "=")) continue;
-			if (openerBefore(tokens, k) === openerBefore(tokens, from)) return [from, k - 1];
+			const level = openerBefore(tokens, k) === openerBefore(tokens, from);
+			if (level && breaksLine(tokens, k)) return [from, k - 1];
 		}
 		return [from, end - 1];
 	};
@@ -7347,7 +8305,10 @@ function memberKeys(
 		return { words, named: words.filter((word) => INHERITED.has(word)), number: false };
 	}
 	const literal = (owner: number): boolean => {
-		const value = lone(owner) ? constant(owner) : null;
+		const braced = isPunct(tokens[owner], "}") && isPunct(tokens[owner + 1], "[");
+		const open = braced ? matchingOpener(tokens, owner) : -1;
+		const written = objectAt(tokens, open) ? ([open, owner] as const) : null;
+		const value = written ?? (lone(owner) ? constant(owner) : null);
 		const keys = value === null ? null : literalKeys(...value);
 		return keys?.every((key) => !INHERITED.has(key)) === true;
 	};
@@ -7406,6 +8367,7 @@ function prototypeWrites(
 		tokens.flatMap((token, k) =>
 			token.type === "name" &&
 			!memberDot(tokens, k - 1) &&
+			!annotation(tokens, k) &&
 			(rebinds(tokens, k) || imported(tokens, k))
 				? [token.value]
 				: [],
@@ -7501,7 +8463,7 @@ function prototypeWrites(
 			// A pattern's name stands after a bracket, a comma, a key's colon or a rest's dots.
 			const placed = ["{", "[", ",", ":"].some((mark) => isPunct(keyword, mark)) || spread;
 			const pattern = isPunct(tokens[open], "{") || isPunct(tokens[open], "[");
-			return pattern && placed && rebinds(tokens, k) && !importedPattern(k);
+			return pattern && placed && rebinds(tokens, k, true) && !importedPattern(k);
 		});
 	// Whether a name a const pattern binds takes a module's export, as an import clause's does: the
 	// pattern's value is an awaited import(…), or an awaited Promise.all of import(…) calls alone.
@@ -7624,16 +8586,20 @@ function prototypeWrites(
 			}
 		}
 	}
-	// The last token of the member chain that starts at tokens[at], past calls and brackets; a keyed
+	// The last token of the member chain from the member at tokens[at] on of the value that starts at
+	// tokens[start], past calls, brackets and the parentheses and casts around a part of it; a keyed
 	// member's from its bracket's end.
-	const chainEnd = (at: number): number => {
+	const chainEnd = (start: number, at: number): number => {
+		let from = start;
 		let k = isPunct(tokens[at], "[") ? argumentsOf(tokens, at).close : at;
 		for (;;) {
-			if (isPunct(tokens[k + 1], "!") && !isPunct(tokens[k + 2], "=")) k++;
-			if (isPunct(tokens[k + 1], ".") && tokens[k + 2]?.type === "name") k += 2;
-			else if (isPunct(tokens[k + 1], "[") || isPunct(tokens[k + 1], "(")) {
-				k = argumentsOf(tokens, k + 1).close;
+			const part = unwrapped(tokens, from, k, names);
+			const next = part.end + 1;
+			if (isPunct(tokens[next], ".") && tokens[next + 1]?.type === "name") k = next + 1;
+			else if (isPunct(tokens[next], "[") || isPunct(tokens[next], "(")) {
+				k = argumentsOf(tokens, next).close;
 			} else return k;
+			from = part.start;
 		}
 	};
 	// The first token of the value that ends at tokens[end]: a member chain past calls and brackets.
@@ -7658,8 +8624,7 @@ function prototypeWrites(
 		if (nodeClasses === null) {
 			const classes = { at: new Set<number>(), names: new Set<string>() };
 			nodeClasses = classes;
-			const scopes = ownScopes(tokens, names, new Set(["process"]));
-			for (const use of builtinUses(tokens, found, scopes)) {
+			for (const use of builtinUses(tokens, found)) {
 				if (!/^[A-Z]/.test(use.member ?? "")) continue;
 				const renamed = isName(tokens[use.at + 1], "as") || isPunct(tokens[use.at + 1], ":");
 				const name = tokens[renamed ? use.at + 2 : use.at];
@@ -7873,7 +8838,11 @@ function prototypeWrites(
 		const read = readAt(tokens, found, names, start, end, false);
 		const { start: s, end: e } = read.ref;
 		if (read.place === "member") {
-			if (memberWritten(tokens, chainEnd(read.at))) report(call, at);
+			const close = isPunct(tokens[read.at], "[") ? argumentsOf(tokens, read.at).close : -1;
+			const spelled = close < 0 ? null : keys.spelling(read.at + 1, close - 1, -1).words;
+			const words = spelled ?? [read.name ?? ""];
+			const defines = words.some((word) => ACCESSOR_SETTERS.has(word));
+			if (defines || memberWritten(tokens, chainEnd(s, read.at))) report(call, at);
 			return;
 		}
 		if (["typeof", "compare", "expect"].includes(read.place)) return;
@@ -7896,22 +8865,21 @@ function prototypeWrites(
 			return;
 		}
 		const open = openerBefore(tokens, s);
-		const callee = `${tokens[open - 3]?.value}.${tokens[open - 1]?.value}`;
 		const whole =
 			isPunct(tokens[open], "(") &&
-			memberDot(tokens, open - 2) &&
 			argumentsOf(tokens, open).args.some(([from, to]) => from === s && to === e + 1);
-		if (!whole || !PROTOTYPE_READS.has(callee)) report(call, at);
+		if (!whole || !PROTOTYPE_READS.has(helperCall(tokens, open))) report(call, at);
 	};
 	// The member dot at tokens[at], which a blank or a comment after ?. leaves before the bracket it
 	// reads by.
 	const dotAt = (at: number): boolean => memberDot(tokens, at);
 	// The first token of the member chain that ends at tokens[last], past its calls, brackets, type
-	// arguments, non-null assertions and private names, and whether it holds a call.
+	// arguments, non-null assertions, private names and braces, and whether it holds a call.
 	const chainOf = (last: number): { readonly start: number; readonly called: boolean } => {
 		let called = false;
 		for (let k = last; ; ) {
 			if (isPunct(tokens[k], "!")) k--;
+			else if (isPunct(tokens[k], "}")) return { start: matchingOpener(tokens, k), called };
 			else if (isPunct(tokens[k], ")") || isPunct(tokens[k], "]")) {
 				const open = matchingOpener(tokens, k);
 				const call = isPunct(tokens[k], ")");
@@ -7975,6 +8943,7 @@ function prototypeWrites(
 				return written || deleted(tokens, member) ? "written" : null;
 			}
 			if (isName(tokens[start - 1], "new") && (start !== first || fresh)) return "called";
+			if (isName(tokens[start - 1], "extends") && classHead(tokens, start - 1)) return "called";
 			const open = openerBefore(tokens, start);
 			if (!isPunct(tokens[open], "(")) return null;
 			const { args, close } = argumentsOf(tokens, open);
@@ -7999,12 +8968,13 @@ function prototypeWrites(
 			[start, end] = [open, close];
 		}
 	};
-	// Whether tokens[open, close] is a method's computed name after a modifier: async [name]() {}.
+	// Whether tokens[open, close] is a method's computed name after a modifier or another member's }:
+	// async [name]() {}.
 	const methodName = (open: number, close: number): boolean => {
 		const lead = tokens[open - 1]?.value ?? "";
 		const outer = openerBefore(tokens, open);
 		if (!isPunct(tokens[outer], "{") || blockAt(tokens, outer)) return false;
-		if (!MODIFIERS.has(lead) && !["async", "get", "set"].includes(lead)) return false;
+		if (!MODIFIERS.has(lead) && !["async", "get", "set", "}"].includes(lead)) return false;
 		const params = isPunct(tokens[close + 1], "(") ? argumentsOf(tokens, close + 1).close : -1;
 		const body = isPunct(tokens[params + 1], "{") || bodyAfter(tokens, params) >= 0;
 		return params >= 0 && (body || lead === "abstract");
@@ -8070,8 +9040,8 @@ function prototypeWrites(
 	const patternRead = (at: number, value: number, named: readonly string[]): void => {
 		const open = openerBefore(tokens, at);
 		if (named.length === 0 || !isPunct(tokens[open], "{")) return;
-		const declared = ["const", "let", "var"].some((word) => isName(tokens[open - 1], word));
-		if (!declared && writeAfter(tokens, argumentsOf(tokens, open).close) === null) return;
+		const pattern = patternStart(tokens, open);
+		if (pattern < 0) return;
 		for (const name of new Set(named)) {
 			if (name === "constructor") {
 				report(name, at);
@@ -8081,11 +9051,12 @@ function prototypeWrites(
 			const foreign = name === "prototype" && taken >= 0 && !builtin(taken);
 			if (foreign && ownClass(taken)) continue;
 			origin = foreign ? originOf(taken) : null;
-			if (tokens[value]?.type === "name") follow(tokens[value]?.value ?? "", open);
+			if (tokens[value]?.type === "name") follow(tokens[value]?.value ?? "", pattern);
 			origin = null;
 		}
 	};
 	for (const [k, token] of tokens.entries()) {
+		if (annotation(tokens, k)) continue;
 		const dotted =
 			token.type === "name" && isPunct(tokens[k - 1], ".") && !isPunct(tokens[k - 2], ".");
 		// A string key in brackets after a value: x["prototype"], x[`__proto__`].
@@ -8093,7 +9064,7 @@ function prototypeWrites(
 		const bracket =
 			token.type === "string" &&
 			isPunct(tokens[k - 1], "[") &&
-			memberBracket(tokens, k - 1) &&
+			memberBracket(tokens, k - 1, true) &&
 			isPunct(tokens[close], "]");
 		const word = dotted ? token.value : bracket ? wordAt(tokens, found, k) : null;
 		const owned = isName(tokens[k - 2], "constructor") && memberDot(tokens, k - 3);
@@ -8117,11 +9088,12 @@ function prototypeWrites(
 				end === step(tokens, k + 1) &&
 				tokens[k + 1]?.type === "string" &&
 				wordAt(tokens, found, k + 1) !== null;
-			const owner = memberBracket(tokens, k) ? ownerOf(k - 1) : -1;
+			const member = memberBracket(tokens, k, true);
+			const owner = member ? ownerOf(k - 1) : -1;
 			if (!plainKey && owner >= 0 && constructorValue(owner)) {
 				check("[computed]", owner, valueStart(end), end);
 			} else if (dotAt(k - 1)) computedMember(k, end, k - 2);
-			else if (!plainKey && memberBracket(tokens, k)) computedMember(k, end, k - 1);
+			else if (!plainKey && member) computedMember(k, end, k - 1);
 			const keyed = isPunct(tokens[k - 1], "{") || isPunct(tokens[k - 1], ",");
 			const pattern = keyed && !isPunct(tokens[k + 2], ":") && isPunct(tokens[end + 1], ":");
 			if (!plainKey && pattern && tokens[end + 2]?.type === "name") {
@@ -8151,7 +9123,8 @@ function prototypeWrites(
 				const renamed = isPunct(tokens[k + 1], ":") && tokens[k + 2]?.type === "name";
 				const foreign = token.value === "prototype" && value >= 0 && !builtin(value);
 				origin = foreign ? originOf(value) : null;
-				follow(tokens[renamed ? k + 2 : k]?.value ?? "", openerBefore(tokens, k));
+				const pattern = patternStart(tokens, openerBefore(tokens, k));
+				follow(tokens[renamed ? k + 2 : k]?.value ?? "", pattern);
 				origin = null;
 			}
 		}
@@ -8180,7 +9153,7 @@ function prototypeWrites(
 			report(callee, at);
 			return;
 		}
-		const start = chainStart(tokens, open - 1);
+		let start = chainStart(tokens, open - 1);
 		for (const key of new Set(named)) {
 			if (key === "prototype" && ownClass(owner) && !builtin(owner)) continue;
 			origin = key === "prototype" && !builtin(owner) ? originOf(owner) : null;
@@ -8193,7 +9166,7 @@ function prototypeWrites(
 		// A key the reader can't read: the value it gives, or its descriptor's, used in place.
 		let value = close;
 		if (callee !== "Reflect.get") {
-			while (isPunct(tokens[value + 1], "!")) value++;
+			({ start, end: value } = unwrapped(tokens, start, close, names));
 			const held = ["value", "get"].includes(tokens[value + 2]?.value ?? "");
 			if (!isPunct(tokens[value + 1], ".") || !held) return;
 			value += 2;
@@ -8289,7 +9262,8 @@ function scriptUrls(tokens: readonly Token[], range: readonly [number, number]):
 
 // Whether a child's script, tokens[range], is a path made from one literal against import.meta.url
 // (fileURLToPath(new URL(…, import.meta.url)) or new URL(…, import.meta.url).pathname), or a name
-// that one const declaration of the file binds to one and nothing binds again (bindingSites).
+// that one const declaration of the file, whose block holds the use, binds to one and nothing binds
+// again (bindingSites).
 function placedScript(tokens: readonly Token[], range: readonly [number, number]): boolean {
 	const made = (start: number, end: number): boolean => {
 		const shape = urlShape(tokens, start, end);
@@ -8299,13 +9273,22 @@ function placedScript(tokens: readonly Token[], range: readonly [number, number]
 	const name = range[1] === range[0] + 1 ? tokens[range[0]] : undefined;
 	if (name?.type !== "name") return false;
 	const bindings = tokens.flatMap((token, k) =>
-		isName(token, name.value) && !memberDot(tokens, k - 1) && rebinds(tokens, k) ? [k] : [],
+		isName(token, name.value) &&
+		!memberDot(tokens, k - 1) &&
+		!annotation(tokens, k) &&
+		rebinds(tokens, k)
+			? [k]
+			: [],
 	);
 	const [only] = bindings;
 	if (bindings.length !== 1 || only === undefined || !isName(tokens[only - 1], "const"))
 		return false;
 	if (!isPunct(tokens[only + 1], "=")) return false;
 	if (bindingSites(tokens, name.value).some((site) => site !== only)) return false;
+	// A const in a loop's head holds in its loop alone.
+	const block = blockOf(tokens, only);
+	const head = isPunct(tokens[openerBefore(tokens, only)], "(");
+	if (head || range[0] < block.start || range[0] > block.end) return false;
 	return made(only + 2, valueEnd(tokens, only + 2));
 }
 
@@ -8348,16 +9331,16 @@ function builtinCall(tokens: readonly Token[], at: number): boolean {
 }
 
 // The member a token reads of an object: a name after a dot, one plain string in brackets after a
-// value, or a key or shorthand name of a pattern that is declared or assigned; null for any other.
+// value, or a key or shorthand name of a pattern (patternStart); null for any other, and in a type.
 function memberName(
 	tokens: readonly Token[],
 	found: readonly Scanned[],
 	at: number,
 ): string | null {
 	const token = tokens[at];
-	if (token === undefined) return null;
+	if (token === undefined || annotation(tokens, at)) return null;
 	if (token.type === "string") {
-		const bracket = isPunct(tokens[at - 1], "[") && memberBracket(tokens, at - 1);
+		const bracket = isPunct(tokens[at - 1], "[") && memberBracket(tokens, at - 1, true);
 		return bracket && isPunct(tokens[at + 1], "]") ? wordAt(tokens, found, at) : null;
 	}
 	if (token.type !== "name") return null;
@@ -8366,9 +9349,24 @@ function memberName(
 	const keyed = [":", ",", "}", "="].some((mark) => isPunct(tokens[at + 1], mark));
 	const open = openerBefore(tokens, at);
 	if (!lead || !keyed || !isPunct(tokens[open], "{")) return null;
-	const close = argumentsOf(tokens, open).close;
-	const declared = ["const", "let", "var"].some((word) => isName(tokens[open - 1], word));
-	return declared || writeAfter(tokens, close) !== null ? token.value : null;
+	return patternStart(tokens, open) < 0 ? null : token.value;
+}
+
+// The outermost bracket of the pattern the { or [ at tokens[open] opens or stands in: one declared or
+// assigned, or a parameter's or a catch's; -1 where it is no pattern's.
+function patternStart(tokens: readonly Token[], open: number): number {
+	const outer = openerBefore(tokens, open);
+	const listed = isPunct(tokens[outer], "(");
+	const placed = outer >= 0 && placedIn(tokens, outer, open);
+	const whole = placed && !listed ? patternStart(tokens, outer) : -1;
+	if (whole >= 0) return whole;
+	const written = writeAfter(tokens, argumentsOf(tokens, open).close) !== null;
+	const later = typedLater(tokens, open) !== undefined;
+	if (written || later || declaringWord(tokens, open) >= 0) return open;
+	if (!placed || !listed) return -1;
+	const { close } = argumentsOf(tokens, outer);
+	const led = isPunct(tokens[close + 1], "{") || arrowAt(tokens, close + 1);
+	return led || bodyAfter(tokens, close) >= 0 ? open : -1;
 }
 
 // Whether the .constructor read that ends at tokens[at], of the member chain from tokens[first], only
@@ -8465,16 +9463,10 @@ function loaderUses(text: string, tokens: readonly Token[], found: readonly Scan
 	return items;
 }
 
-// Whether the key at tokens[at] is a destructuring pattern's: of braces declared or assigned, or of
-// a parameter's pattern, whose value binds a name.
+// Whether the key at tokens[at] is a destructuring pattern's (patternStart).
 function patternKey(tokens: readonly Token[], at: number): boolean {
 	const open = openerBefore(tokens, at);
-	if (!isPunct(tokens[open], "{")) return false;
-	const close = argumentsOf(tokens, open).close;
-	if (["const", "let", "var"].some((word) => isName(tokens[open - 1], word))) return true;
-	if (writeAfter(tokens, close) !== null) return true;
-	const value = tokens[at + 2];
-	return value?.type === "name" && rebinds(tokens, at + 2);
+	return isPunct(tokens[open], "{") && patternStart(tokens, open) >= 0;
 }
 
 // Vite's and Vitest's modules whose members load or run modules, config files or test files: Vite's
@@ -8501,7 +9493,7 @@ function viteUses(text: string, tokens: readonly Token[], found: readonly Scanne
 	const items: Unplaced[] = [];
 	const vite = viteBindings(tokens);
 	const moduleOf = (value: string): string | null => (VITE_MODULES.has(value) ? value : null);
-	for (const use of builtinUses(tokens, found, new Map(), moduleOf)) {
+	for (const use of builtinUses(tokens, found, moduleOf)) {
 		const { module, member, at } = use;
 		const own = member !== null && isName(tokens[at], member);
 		const spaced = memberDot(tokens, at - 1) && vite.spaces.has(tokens[at - 2]?.value ?? "");
@@ -8659,23 +9651,74 @@ function callAfter(tokens: readonly Token[], at: number): number {
 	return -1;
 }
 
-// Whether the name at tokens[at] is a type annotation's: after the : of a declared name or of a
-// parameter, or of a function's parameters, as in let worker: Worker or (f: Function) => void.
+// Whether tokens[at] stands in a type annotation (annotations), as in let worker: Worker or
+// (f: [Function]) => void, or is what a function gives in a type alias.
 function annotation(tokens: readonly Token[], at: number): boolean {
-	const colon = tokens[at - 1];
-	const named = tokens[at - 2];
-	if (!isPunct(colon, ":")) return false;
-	if (isPunct(named, ")")) return returnLists(tokens).has(at - 2) || aliasType(tokens, at);
-	if (named?.type !== "name" && !isPunct(named, "?")) return false;
-	const before = tokens[isPunct(named, "?") ? at - 4 : at - 3];
-	if (before?.type === "name" && ["const", "let", "var"].includes(before.value)) return true;
-	const open = openerBefore(tokens, at);
-	return isPunct(tokens[open], "(") && (isPunct(before, "(") || isPunct(before, ","));
+	if (annotations(tokens)[at] === 1) return true;
+	return isPunct(tokens[at - 1], ":") && isPunct(tokens[at - 2], ")") && aliasType(tokens, at);
+}
+
+// Which tokens stand in the type after the : of a name, a pattern, a field or a function
+// (typeColon), or in a type parameter's constraint and the default after it, each type read as far
+// as TypeScript reads it (endOfType), once for each token list.
+const ANNOTATIONS = new WeakMap<readonly Token[], Uint8Array>();
+function annotations(tokens: readonly Token[]): Uint8Array {
+	const known = ANNOTATIONS.get(tokens);
+	if (known !== undefined) return known;
+	const marked = new Uint8Array(tokens.length);
+	const mark = (from: number): number => {
+		const end = Math.max(endOfType(tokens, from), from);
+		marked.fill(1, from, end);
+		return end;
+	};
+	for (const [k, token] of tokens.entries()) {
+		if (isPunct(token, ":") && typeColon(tokens, k)) mark(k + 1);
+		if (!isName(token, "extends") || !constrains(tokens, k)) continue;
+		const end = mark(k + 1);
+		if (isPunct(tokens[end], "=")) mark(end + 1);
+	}
+	ANNOTATIONS.set(tokens, marked);
+	return marked;
+}
+
+// Whether the : at tokens[colon] starts a type: a declared name's or pattern's, a parameter's, what a
+// function gives, or a class's field's, whose name or modifiers follow the class's { or another
+// member's ; or }. After a }, a key but a name may go on with a value (c ? {}[key] : a).
+function typeColon(tokens: readonly Token[], colon: number): boolean {
+	if (returnLists(tokens).has(colon - 1) || annotated(tokens, colon)) return true;
+	const marked = isPunct(tokens[colon - 1], "?") || isPunct(tokens[colon - 1], "!");
+	const last = marked ? colon - 2 : colon - 1;
+	const closes = isPunct(tokens[last], "}") || isPunct(tokens[last], "]");
+	let first = closes ? matchingOpener(tokens, last) : last;
+	const listed = isPunct(tokens[first - 1], ",") || tokens[first]?.line === false;
+	if (listed && typedLater(tokens, first) !== undefined) return true;
+	if (tokens[last]?.type !== "name" && isPunct(tokens[first - 1], "}")) return false;
+	if (isPunct(tokens[first - 1], "#")) first--;
+	while (MEMBER_MODIFIERS.has(tokens[first - 1]?.value ?? "")) first--;
+	return startsStatement(tokens, first) && classOpens(tokens, openerBefore(tokens, colon));
+}
+
+// Whether the extends at tokens[at] is a type parameter's, <A extends B> or <A, const B extends C>, not
+// a class's or a member's of that name after a get, a set or an async.
+function constrains(tokens: readonly Token[], at: number): boolean {
+	const name = tokens[at - 1];
+	if (name?.type !== "name" || isName(name, "class") || MEMBER_MODIFIERS.has(name.value))
+		return false;
+	let first = at - 1;
+	while (["const", "in", "out"].some((word) => isName(tokens[first - 1], word))) first--;
+	return isPunct(tokens[first - 1], "<") || isPunct(tokens[first - 1], ",");
+}
+
+// Whether the { at tokens[open] opens a class's or an interface's own body, not an object or a
+// function in its head.
+function classOpens(tokens: readonly Token[], open: number): boolean {
+	const typed = isPunct(tokens[open - 1], ">") && !isPunct(tokens[open - 2], "=");
+	return (typed || endsValue(tokens, open - 1)) && headedByClass(tokens, open);
 }
 
 // The scopes of a file's own bindings of loading names that hold no loading value: a parameter, a
 // catch's binding, a pattern's name, a class or function declared, or a name declared with another
-// value. A use of the name inside one reads that binding.
+// value (ownName). A use of the name inside one reads that binding.
 function ownScopes(
 	tokens: readonly Token[],
 	names: Aliases,
@@ -8688,27 +9731,154 @@ function ownScopes(
 	]);
 	for (const [b, token] of tokens.entries()) {
 		if (token.type !== "name" || !loading.has(token.value)) continue;
-		if (memberDot(tokens, b - 1) || !rebinds(tokens, b) || imported(tokens, b)) continue;
-		// A pattern's key ({ vi: v } = …) names a member, not a binding of its own.
-		const lead = isPunct(tokens[b - 1], "{") || isPunct(tokens[b - 1], ",");
-		if (lead && isPunct(tokens[b + 1], ":") && isPunct(tokens[openerBefore(tokens, b)], "{"))
-			continue;
-		// A declaration whose value is a loading value binds a loading name, which this isn't.
+		const block = ownName(tokens, b)?.scope ?? null;
+		if (block === null || GLOBAL_NAMES.has(valueName(tokens, b))) continue;
+		// A declaration whose first declarator's value is a loading one binds a loading name, which this
+		// isn't.
 		const equals = typed(tokens, b + 1);
-		const declared = ["const", "let", "var"].some((word) => isName(tokens[b - 1], word));
-		if (declared && isPunct(tokens[equals], "=")) {
-			const value = tokens[equals + 1];
-			if (value?.type === "name" && loading.has(value.value)) continue;
-			if (makerValue(tokens, equals + 1, valueEnd(tokens, equals + 1), names.makers) >= 0) continue;
+		if (declaringWord(tokens, b) === b - 1 && isPunct(tokens[equals], "=")) {
+			const made = makerValue(tokens, equals + 1, valueEnd(tokens, equals + 1), names.makers) >= 0;
+			if (loading.has(valueName(tokens, b)) || made) continue;
 		}
-		scopes.set(token.value, [...(scopes.get(token.value) ?? []), scopeOf(tokens, b)]);
+		scopes.set(token.value, [...(scopes.get(token.value) ?? []), block]);
 	}
 	return scopes;
 }
 
+// The name that starts the value of the declaration of tokens[at], past parentheses; "" for none.
+function valueName(tokens: readonly Token[], at: number): string {
+	const equals = typed(tokens, at + 1);
+	if (declaringWord(tokens, at) < 0 || !isPunct(tokens[equals], "=")) return "";
+	let first = equals + 1;
+	while (isPunct(tokens[first], "(")) first++;
+	return tokens[first]?.type === "name" ? (tokens[first]?.value ?? "") : "";
+}
+
+// The block in which the name at tokens[at] is a value the file binds there itself, so that it is no
+// global: the braces around a declaration, or the loop whose head holds it, the function or the catch
+// block with a parameter or a binding of that name, and a function expression of that name. null for
+// any other place: a write, a type, an ambient declaration, an export clause's name, a class
+// expression's own name and a class's field bind none.
+function ownBlock(tokens: readonly Token[], at: number): Block | null {
+	if (typeName(tokens, at)) return null;
+	if (arrowAt(tokens, at + 1)) return { start: at, end: arrowEnd(tokens, at + 3) };
+	const lead = tokens[at - 1];
+	if (isName(lead, "function") || isName(lead, "class")) {
+		let head = at - 1;
+		while (["async", "abstract"].some((word) => isName(tokens[head - 1], word))) head--;
+		const stands =
+			startsStatement(tokens, head) ||
+			["export", "default"].some((word) => isName(tokens[head - 1], word));
+		if (isName(lead, "class")) return stands ? blockOf(tokens, at) : null;
+		const open = isPunct(tokens[at + 1], "<") ? typeArgumentsEnd(tokens, at + 1) + 1 : at + 1;
+		const body = parameterBlock(tokens, open);
+		return stands && body !== null ? blockOf(tokens, at) : body;
+	}
+	for (let target = at; ; ) {
+		const word = declaringWord(tokens, target);
+		const open = openerBefore(tokens, target);
+		if (word >= 0) {
+			if (isName(tokens[word - 1], "declare")) return null;
+			if (!isPunct(tokens[open], "(")) return blockOf(tokens, word);
+			return { start: open, end: loopEnd(tokens, argumentsOf(tokens, open).close) };
+		}
+		if (open < 0 || !standsAlone(tokens, at) || !placedIn(tokens, open, target)) return null;
+		if (isPunct(tokens[open], "(")) return parameterBlock(tokens, open);
+		target = open;
+	}
+}
+
+// The word of the declaration that binds the name or the pattern at tokens[target], as its first
+// declarator or as a later one with a value; -1 for none.
+function declaringWord(tokens: readonly Token[], target: number): number {
+	const words = tokens[target]?.line === true ? [] : ["const", "let", "var", "using"];
+	if (words.some((word) => isName(tokens[target - 1], word))) return target - 1;
+	const pattern = isPunct(tokens[target], "{") || isPunct(tokens[target], "[");
+	const last = pattern ? argumentsOf(tokens, target).close : target;
+	const equals = typed(tokens, last + 1);
+	if (!isPunct(tokens[target - 1], ",") || !isPunct(tokens[equals], "=")) return -1;
+	const declared = declaredTarget(tokens, equals);
+	if (declared?.at !== last) return -1;
+	// A type parameter's default, in a value before it, is no declarator: const f = <A, b = B>() => 1.
+	return angled(tokens, declared.word, target) ? -1 : declared.word;
+}
+
+// The function whose parameters, or the catch whose binding, stand in the parentheses at tokens[open],
+// from there to the end of its body; null for any other parentheses.
+function parameterBlock(tokens: readonly Token[], open: number): Block | null {
+	if (!isPunct(tokens[open], "(")) return null;
+	const { close } = argumentsOf(tokens, open);
+	const typed = returnLists(tokens).has(close);
+	const after = typed ? bodyAfter(tokens, close) : close + 1;
+	if (arrowAt(tokens, after)) return { start: open, end: arrowEnd(tokens, after + 2) };
+	const body = isPunct(tokens[after], "{") && !statementHead(tokens, open);
+	if (!body || !(typed || functionLed(tokens, open) || headed(tokens, open))) return null;
+	return { start: open, end: argumentsOf(tokens, after).close };
+}
+
+// The last token of the statement a loop's head, whose ) is tokens[close], repeats: past the heads of
+// other loops and ifs, its block's } or its expression's end.
+function loopEnd(tokens: readonly Token[], close: number): number {
+	let at = close + 1;
+	for (;;) {
+		const open = isName(tokens[at + 1], "await") ? at + 2 : at + 1;
+		const head = tokens[at]?.type === "name" && STATEMENT_HEADS.has(tokens[at]?.value ?? "");
+		if (!head || !isPunct(tokens[open], "(")) break;
+		at = argumentsOf(tokens, open).close + 1;
+	}
+	return arrowEnd(tokens, at, true);
+}
+
+// The last token of an arrow's body that starts at tokens[from]: a block's }, or its expression's, read
+// no further than a function type's return type goes: up to an =, a {, the > of type arguments or the
+// : of a conditional around the arrow, and a line no value goes on with. A loop's statement, which
+// reads the same, goes on past an =.
+function arrowEnd(tokens: readonly Token[], from: number, statement = false): number {
+	if (isPunct(tokens[from], "{")) return argumentsOf(tokens, from).close;
+	const end = valueEnd(tokens, from);
+	const outer = openerBefore(tokens, from);
+	let asked = 0;
+	for (let k = step(tokens, from); k < end; k = step(tokens, k)) {
+		const token = tokens[k];
+		if (token === undefined || openerBefore(tokens, k) !== outer) continue;
+		const last = tokens[k - 1];
+		const closes = isPunct(last, ">") && !isPunct(tokens[k - 2], "=");
+		if (!closes && !mayEndValue(tokens, k - 1)) continue;
+		if (token.type !== "punct") {
+			const operator = ["in", "instanceof"].some((word) => isName(token, word));
+			if (token.line && !operator) return k - 1;
+			continue;
+		}
+		if (isPunct(token, "{") || breaksLine(tokens, k)) return k - 1;
+		if (isPunct(token, ">")) {
+			const pair = anglePair(tokens, k);
+			if (pair >= 0 && pair < from) return k - 1;
+		}
+		// An = but an arrow's and a comparison's: ==, !=, <= or >=, but not after a type's own >.
+		const joined =
+			["=", "!", "<", ">"].some((mark) => isPunct(last, mark)) && last?.end === token.start;
+		const compares = joined && !(closes && anglePair(tokens, k - 1) >= from);
+		const equals = isPunct(token, "=") && !compares && !isPunct(tokens[k + 1], "=");
+		if (equals && !statement && !arrowAt(tokens, k)) return k - 1;
+		if (conditional(tokens, token, k)) asked++;
+		else if (isPunct(token, ":") && !returnLists(tokens).has(k - 1) && asked-- === 0) return k - 1;
+	}
+	return end - 1;
+}
+
+// Whether tokens[at] starts a line no value on the line above goes on with: a block, a decorator, an
+// update, a ~ or a !, but not a !=.
+function breaksLine(tokens: readonly Token[], at: number): boolean {
+	const token = tokens[at];
+	if (token?.type !== "punct" || !token.line) return false;
+	if (isPunct(token, "!") && isPunct(tokens[at + 1], "=")) return false;
+	return ["{", "@", "++", "--", "~", "!"].includes(token.value);
+}
+
 // Whether the name at tokens[at] is one an import clause binds.
 function imported(tokens: readonly Token[], at: number): boolean {
-	if (isName(tokens[at - 1], IMPORT) || isName(tokens[at + 1], FROM)) return true;
+	const led = (word: string): boolean => isName(tokens[at - 1], word);
+	if (led(IMPORT) || ((led("as") || led("type")) && isName(tokens[at + 1], FROM))) return true;
 	const open = openerBefore(tokens, at);
 	if (!isPunct(tokens[open], "{")) return false;
 	const close = argumentsOf(tokens, open).close;
@@ -8823,7 +9993,8 @@ function unwrapped(
 				memberDot(tokens, open - 2) &&
 				owner?.type === "name" &&
 				names.mockers.has(owner.value) &&
-				!memberDot(tokens, open - 4);
+				!memberDot(tokens, open - 4) &&
+				helperCall(tokens, open) !== "";
 			if (mocker) {
 				s = open - 3;
 				e++;
@@ -8935,7 +10106,7 @@ function constAt(
 	for (let k = s - 2; k >= 0 && k > s - 64; k--) {
 		const token = tokens[k];
 		if (isPunct(token, ";") || isPunct(token, "{") || isPunct(token, "}")) return null;
-		if (!isName(token, "const") || memberDot(tokens, k - 1)) continue;
+		if (!isName(token, "const") || !declarationWord(tokens, k)) continue;
 		if (tokens[k + 1]?.type !== "name" || typed(tokens, k + 2) !== s - 1) return null;
 		return { name: k + 1, exported: isName(tokens[k - 1], "export") };
 	}
@@ -8953,6 +10124,7 @@ function declaredTarget(
 	readonly at: number;
 	readonly pattern: boolean;
 	readonly keyword: string;
+	readonly word: number;
 	readonly exported: boolean;
 } | null {
 	let keyword = -1;
@@ -8965,8 +10137,8 @@ function declaredTarget(
 			continue;
 		}
 		if (token.type === "punct" && OPENERS.has(token.value)) return null;
-		if (["const", "let", "var"].includes(token.value) && token.type === "name") {
-			if (!memberDot(tokens, k - 1)) keyword = k;
+		if (token.type === "name" && DECLARING.has(token.value)) {
+			if (declarationWord(tokens, k)) keyword = k;
 			break;
 		}
 	}
@@ -8980,7 +10152,8 @@ function declaredTarget(
 		const equals = typed(tokens, last + 1);
 		if (equals === eq) {
 			const exported = isName(tokens[keyword - 1], "export");
-			return { at: last, pattern, keyword: tokens[keyword]?.value ?? "", exported };
+			const word = keyword;
+			return { at: last, pattern, keyword: tokens[word]?.value ?? "", word, exported };
 		}
 		if (isPunct(tokens[equals], ",")) {
 			at = equals + 1;
@@ -9075,9 +10248,10 @@ function readAt(
 	const callee = tokens[s - 2];
 	if (sole && memberDot(tokens, s - 3) && isName(tokens[s - 4], "Object")) {
 		const listing = ["keys", "entries", "values"].includes(callee?.value ?? "");
-		if (listing && !memberDot(tokens, s - 5)) return read("listing");
+		if (listing && helperCall(tokens, s - 1) !== "") return read("listing");
 	}
-	if (sole && isName(callee, "expect") && !memberDot(tokens, s - 3)) {
+	const expects = isName(callee, "expect") && !memberDot(tokens, s - 3);
+	if (sole && expects && spelled(tokens, "expect")) {
 		let k = e + 2;
 		if (isPunct(tokens[k], ".") && isName(tokens[k + 1], "not")) k += 2;
 		const matcher = tokens[k + 1];
@@ -9204,8 +10378,9 @@ function knownUse(
 			MODIFIERS.has(before?.value ?? "");
 		if (keyed && lead) return true;
 		if (kind === "module" && (next?.type === "string" || next?.type === "name")) return true;
-		if (annotation(tokens, at)) return true;
-		if (rebinds(tokens, at)) return rebound(tokens, at, kind, names);
+		if (typeName(tokens, at)) return true;
+		const written = writtenAt(tokens, at) && !writtenPast(tokens, at);
+		if (written || ownName(tokens, at) !== null) return rebound(tokens, at, kind, names);
 	}
 	const read = readAt(tokens, found, names, chainStart(tokens, at), at, registered);
 	if (["typeof", "compare", "mock", "expect"].includes(read.place)) return true;
@@ -9318,9 +10493,13 @@ function useText(text: string, tokens: readonly Token[], at: number): string {
 // Whether the { at tokens[open] opens a block rather than an object: after a ), an arrow, else, try,
 // finally or do, or where a statement starts.
 function blockAt(tokens: readonly Token[], open: number): boolean {
-	if (!isPunct(tokens[open], "{")) return false;
+	if (!isPunct(tokens[open], "{") || jsxBraces(tokens, open) || jsxBraces(tokens, open - 1)) {
+		return false;
+	}
 	const before = tokens[open - 1];
-	if (before === undefined || isPunct(before, ")") || startsStatement(tokens, open)) return true;
+	// After a ; in a loop's head no statement starts.
+	const starts = startsStatement(tokens, open) && !isPunct(tokens[openerBefore(tokens, open)], "(");
+	if (before === undefined || isPunct(before, ")") || starts) return true;
 	if (isPunct(before, ">") && isPunct(tokens[open - 2], "=")) return true;
 	if (["else", "try", "finally", "do"].some((word) => isName(before, word))) return true;
 	// A function's body after its return type: f(x: T): U { … }.
@@ -9328,6 +10507,15 @@ function blockAt(tokens: readonly Token[], open: number): boolean {
 		if (isPunct(tokens[k], ")") && bodyAfter(tokens, k) === open) return true;
 	}
 	return false;
+}
+
+// Whether the { at tokens[open] is a JSX expression's: it stands directly in an element, which reads as
+// parentheses whose ) has no width.
+function jsxBraces(tokens: readonly Token[], open: number): boolean {
+	const element = openerBefore(tokens, open);
+	if (!isPunct(tokens[open], "{") || !isPunct(tokens[element], "(")) return false;
+	const close = tokens[argumentsOf(tokens, element).close];
+	return close !== undefined && close.start === close.end;
 }
 
 // Whether the { at tokens[open] opens an object literal: a value may stand there, after a key's or a
@@ -9339,10 +10527,12 @@ function objectAt(tokens: readonly Token[], open: number): boolean {
 	return branched(tokens, open - 1) || objectAt(tokens, openerBefore(tokens, open - 1));
 }
 
-// Whether the ( at tokens[open] opens a statement's head: after if, while, for, with or switch where a
-// statement may stand, not as the name of a method in a class's body or an object literal.
+// Whether the ( at tokens[open] opens a statement's head: after if, while, for, for await, with or
+// switch where a statement may stand, not as the name of a method in a class's body or an object
+// literal.
 function statementHead(tokens: readonly Token[], open: number): boolean {
-	const word = tokens[open - 1];
+	const looped = isName(tokens[open - 1], "await") && isName(tokens[open - 2], "for");
+	const word = tokens[looped ? open - 2 : open - 1];
 	if (!STATEMENT_HEADS.has(word?.value ?? "") && !isName(word, "switch")) return false;
 	const holder = openerBefore(tokens, open - 1);
 	return !classBody(tokens, holder) && !objectAt(tokens, holder);
@@ -9411,7 +10601,7 @@ function bindingSites(tokens: readonly Token[], name: string): number[] {
 		!(isPunct(tokens[k - 1], ".") && !isPunct(tokens[k - 2], ".")) &&
 		!isPunct(tokens[k - 1], "#") &&
 		!memberKey(tokens, k) &&
-		(rebinds(tokens, k) ||
+		(rebinds(tokens, k, true) ||
 			writtenPast(tokens, k) ||
 			imported(tokens, k) ||
 			ownDeclaration(tokens, k) ||
@@ -10014,13 +11204,15 @@ function moduleReading(
 		...unplaced,
 		...valueUses(text, tokens, found, names),
 		...nodeModuleNames(text, tokens),
-		...runnerUses(text, tokens, found, names),
+		...runnerUses(text, tokens, found),
+		...globalWrites(text, tokens, names),
 		...metaUses(text, tokens),
 		...loaderUses(text, tokens, found),
 		...codeUses(text, tokens, found),
 		...children,
 		...runnerCalls(text, tokens, found, names, options),
 		...environmentWrites(text, tokens, found, names),
+		...thisUses(text, tokens, found, names, options.esm === false),
 	];
 	const reported = [
 		...earlier,
@@ -10314,14 +11506,17 @@ function deleted(tokens: readonly Token[], end: number): boolean {
 }
 
 // Whether the [ at tokens[at] reads a member of the value before it, rather than starting an array
-// or a pattern, or ending an array type (string[]), which holds nothing.
-function memberBracket(tokens: readonly Token[], at: number): boolean {
+// or a pattern, or ending an array type (string[]), which holds nothing. The } before it may end an
+// object, a function or a class as well as a block, and counts with `wide` alone, for the readers
+// that must miss no member.
+function memberBracket(tokens: readonly Token[], at: number, wide = false): boolean {
 	const before = tokens[at - 1];
 	if (before?.type === "name" && ["const", "let", "var"].includes(before.value)) return false;
 	// A postfix ++ or -- ends its statement before a [ on the next line.
 	if (isPunct(before, "++") || isPunct(before, "--")) return false;
 	const named = isName(before, "of") && !headBefore(tokens, at - 1);
-	return !isPunct(tokens[at + 1], "]") && (named || endsValue(tokens, at - 1));
+	const ends = (wide && isPunct(before, "}")) || endsValue(tokens, at - 1);
+	return !isPunct(tokens[at + 1], "]") && (named || ends);
 }
 
 // Whether what a for head binds or sets may end before tokens[at], which makes an of or in there
@@ -11111,9 +12306,28 @@ function classBody(tokens: readonly Token[], open: number): boolean {
 			k = matchingOpener(tokens, k);
 			continue;
 		}
-		if (isName(token, "class") && !memberDot(tokens, k - 1)) return true;
+		if (isName(token, "class") && !memberDot(tokens, k - 1) && classStart(tokens, k)) return true;
 	}
 	return false;
+}
+
+// Whether the extends at tokens[at] is a class's own, after class, a name and type parameters, and no
+// type's.
+function classHead(tokens: readonly Token[], at: number): boolean {
+	const name = isPunct(tokens[at - 1], ">") ? typeArgumentsStart(tokens, at - 1) - 1 : at - 1;
+	return isName(tokens[name], "class") || isName(tokens[name - 1], "class");
+}
+
+// Whether the class at tokens[at] starts a class rather than naming a member: a clause or the body
+// follows it, past the class's own name and type parameters.
+function classStart(tokens: readonly Token[], at: number): boolean {
+	if (isPunct(tokens[at - 1], "#") || memberStart(tokens, at)) return false;
+	const clause = (k: number): boolean =>
+		["extends", "implements"].some((word) => isName(tokens[k], word));
+	let next = at + 1;
+	if (tokens[next]?.type === "name" && !clause(next)) next++;
+	if (isPunct(tokens[next], "<")) next = typeArgumentsEnd(tokens, next) + 1;
+	return isPunct(tokens[next], "{") || clause(next);
 }
 
 // Where a method that starts at tokens[at] (its name, or get, set or async before it) ends: after its
@@ -11474,7 +12688,10 @@ function functionBody(tokens: readonly Token[], open: number): boolean {
 	for (let k = open - 1; k >= 0 && k > open - 64; k--) {
 		if (!isPunct(tokens[k], ")") || (k !== open - 1 && bodyAfter(tokens, k) !== open)) continue;
 		const list = matchingOpener(tokens, k);
-		return !statementHead(tokens, list) && !isName(tokens[list - 1], "catch");
+		// A method may be named catch; a clause follows its try's }, and a call a dot or a #.
+		const led = ["}", ".", "#"].some((mark) => isPunct(tokens[list - 2], mark));
+		const method = !led || classBody(tokens, openerBefore(tokens, list));
+		return !statementHead(tokens, list) && (method || !isName(tokens[list - 1], "catch"));
 	}
 	return false;
 }

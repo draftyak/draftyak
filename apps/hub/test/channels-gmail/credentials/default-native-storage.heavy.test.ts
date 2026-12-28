@@ -60,6 +60,7 @@ const namespaces = [
 	"tickets",
 	"accounts",
 	"pluginregistry",
+	"pluginactivation",
 	"outbox",
 	"challenges",
 	"verifier",
@@ -73,6 +74,8 @@ const namespaces = [
 	"replysources",
 	"gmailcredentials",
 	"gmailpoll",
+	"gmailconnections",
+	"contacts",
 	"content",
 	"rawcontent",
 	"chatcontent",
@@ -82,10 +85,10 @@ const schemaFiles: Readonly<Record<string, number>> = {
 	devices: 3,
 	revisions: 2,
 	credentials: 3,
-	tickets: 2,
+	tickets: 3,
 	pluginregistry: 2,
 	ownersettings: 2,
-	content: 6,
+	content: 7,
 	rawcontent: 2,
 };
 const sqlAssets = [
@@ -104,9 +107,11 @@ const sqlAssets = [
 	"credentials/migrations/0003_open_credential_kinds.sql",
 	"outbox/migrations/0001_send_attempts.sql",
 	"outbox/migrations/0002_gmail_receipts.sql",
+	"outbox/migrations/0003_slack_receipts.sql",
 	"accounts/migrations/0001_accounts.sql",
 	"plugins/registry/migrations/0001_registry.sql",
 	"plugins/registry/migrations/0002_candidates.sql",
+	"plugins/activation/migrations/0001_instances.sql",
 	"outbox/propose-migrations/0001_proposals.sql",
 	"identity/challenges-migrations/0001_challenges.sql",
 	"outbox/verifier-migrations/0001_approvals.sql",
@@ -121,12 +126,15 @@ const sqlAssets = [
 	"drafts/reply-source-migrations/0001_reply_source.sql",
 	"credential-migrations/0001_credentials.sql",
 	"poll-journal-migrations/0001_poll_journal.sql",
+	"connection-migrations/0001_connections.sql",
+	"contacts/migrations/0001_known_contacts.sql",
 	"sync/migrations/0001_content.sql",
 	"sync/migrations/0002_parsed.sql",
 	"sync/migrations/0003_sync.sql",
 	"sync/migrations/0004_sync_anchors.sql",
 	"sync/migrations/0005_parsed_search.sql",
 	"sync/migrations/0006_metadata_receipt.sql",
+	"sync/migrations/0007_keep_parsed.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
 	"chat-migrations/0001_chat.sql",
@@ -281,8 +289,8 @@ function inspect(f: Fixture, store: Store) {
 			expect(count).toBe(schemaFiles[namespace] ?? 1);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(26);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(41);
+		expect(migrations).toHaveLength(29);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(46);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

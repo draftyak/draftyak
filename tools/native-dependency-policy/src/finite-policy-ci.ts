@@ -7,7 +7,6 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import { types } from "node:util";
-import { RepositoryAuthority } from "./authority.ts";
 import { projectCargoGraph } from "./cargo-graph.ts";
 import { CURRENT_FINITE_GRAPH_TERM } from "./decision.ts";
 import {
@@ -23,10 +22,13 @@ import {
 	type NativeInputsSnapshot,
 	type NativeInputsSource,
 } from "./inputs.ts";
+import {
+	KNOWN_ADVISORIES,
+	KNOWN_ADVISORIES_END,
+	knownAdvisoryProblems,
+} from "./known-advisories.ts";
 import { proposedMobileHttpConfig } from "./mobile-http-policy.ts";
 import { captureNativeProcess } from "./native-capture.ts";
-import { createProductionProducer } from "./production.ts";
-import { runNativePolicy } from "./runner.ts";
 import { parseStrictJson } from "./strict-json.ts";
 import {
 	createNativeToolProvenanceSource,
@@ -55,6 +57,8 @@ const ENVIRONMENT = new Set([
 	"NO_COLOR",
 ]);
 const hash = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
+const decoded = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
+const advisoriesEnd = new Date(KNOWN_ADVISORIES_END).toISOString();
 
 export interface FinitePolicyCiOptions {
 	readonly repositoryRoot: string;
@@ -63,9 +67,16 @@ export interface FinitePolicyCiOptions {
 	readonly deny: string;
 	readonly environment: Readonly<Record<string, string>>;
 }
+/** The exit code of the last command and what it wrote; only the exit code decides. */
+export interface FinitePolicyCiResult {
+	readonly exitCode: number;
+	readonly report: string;
+}
 export type FinitePolicyCiCode =
 	| "FINITE_POLICY_CI_REFUSED"
+	| "FINITE_POLICY_CI_ADVISORIES"
 	| "FINITE_POLICY_CI_CHANGED"
+	| "FINITE_POLICY_CI_EXPIRED"
 	| "FINITE_POLICY_CI_STALE"
 	| "FINITE_POLICY_CI_RESOURCE_PENDING"
 	| "FINITE_POLICY_CI_PROCESS_UNCONFIRMED";
@@ -86,20 +97,26 @@ export class FinitePolicyCiError extends Error {
 	readonly code: FinitePolicyCiCode;
 	readonly commandExitCode: number | null;
 	readonly resources: FinitePolicyCiResources | null;
+	readonly problems: readonly string[];
 	constructor(
 		code: FinitePolicyCiCode,
 		commandExitCode: number | null = null,
 		resources: FinitePolicyCiResources | null = null,
+		problems: readonly string[] = [],
 	) {
 		super("finite policy CI refused");
 		this.name = "FinitePolicyCiError";
 		this.code = code;
 		this.commandExitCode = commandExitCode;
 		this.resources = resources;
+		this.problems = problems;
 	}
 }
-function refuse(code: FinitePolicyCiCode = "FINITE_POLICY_CI_REFUSED"): never {
-	throw new FinitePolicyCiError(code);
+function refuse(
+	code: FinitePolicyCiCode = "FINITE_POLICY_CI_REFUSED",
+	problems: readonly string[] = [],
+): never {
+	throw new FinitePolicyCiError(code, null, null, problems);
 }
 interface FileFact {
 	readonly file: string;
@@ -223,6 +240,10 @@ function options(value: FinitePolicyCiOptions): FinitePolicyCiOptions {
 }
 function gate(state: State): void {
 	const now = Date.now();
+	if (now >= KNOWN_ADVISORIES_END)
+		refuse("FINITE_POLICY_CI_EXPIRED", [
+			`The known advisories were accepted until ${advisoriesEnd}; each one needs a new decision.`,
+		]);
 	if (
 		!Number.isSafeInteger(now) ||
 		now < state.lastAt ||
@@ -434,7 +455,7 @@ async function unchanged(state: State): Promise<void> {
 	}
 	readers(state);
 }
-async function collect(state: State): Promise<number> {
+async function collect(state: State): Promise<FinitePolicyCiResult> {
 	const selected = state.options;
 	gate(state);
 	state.repositoryIdentity = await directory(selected.repositoryRoot);
@@ -486,8 +507,9 @@ async function collect(state: State): Promise<number> {
 		120_000,
 	);
 	const metadataBytes = await captured(state, metadata, "stdout");
-	await captured(state, metadata, "stderr");
-	if (metadata.exitCode !== 0) return metadata.exitCode ?? refuse();
+	const metadataReport = decoded(await captured(state, metadata, "stderr"));
+	if (metadata.exitCode !== 0)
+		return { exitCode: metadata.exitCode ?? refuse(), report: metadataReport };
 	const metadataObject = parseStrictJson(metadataBytes);
 	const paths = await state.inputs.bindCargoPaths(state.input, metadataObject);
 	gate(state);
@@ -497,6 +519,8 @@ async function collect(state: State): Promise<number> {
 		path.join(selected.repositoryRoot, "crates/deny.toml"),
 	);
 	state.policy = original.fact;
+	const problems = knownAdvisoryProblems(initialGraph, decoded(original.bytes));
+	if (problems.length > 0) return refuse("FINITE_POLICY_CI_ADVISORIES", problems);
 	// Reject current54e and any other policy/graph before exclusive temporary config creation.
 	const effective = proposedMobileHttpConfig(initialGraph, original.bytes);
 	state.config = await writeConfig(state, effective);
@@ -514,8 +538,6 @@ async function collect(state: State): Promise<number> {
 			state.config.file,
 			"--all-features",
 			"--locked",
-			"--format",
-			"json",
 			"--color",
 			"never",
 			"check",
@@ -523,10 +545,10 @@ async function collect(state: State): Promise<number> {
 		],
 		600_000,
 	);
-	await captured(state, result, "stdout");
-	await captured(state, result, "stderr");
+	const totals = decoded(await captured(state, result, "stdout"));
+	const findings = decoded(await captured(state, result, "stderr"));
 	await unchanged(state);
-	return result.exitCode ?? refuse();
+	return { exitCode: result.exitCode ?? refuse(), report: `${findings}\n${totals}` };
 }
 async function finish(state: State): Promise<FinitePolicyCiResources> {
 	let inputs: ReturnType<NativeInputsSource["resourceStatus"]> | null = null;
@@ -602,7 +624,9 @@ async function finish(state: State): Promise<FinitePolicyCiResources> {
 }
 
 /** Fixed CI dependency check, not the seven-source policy command or an allowance constructor. */
-export async function runFinitePolicyCi(input: FinitePolicyCiOptions): Promise<number> {
+export async function runFinitePolicyCi(
+	input: FinitePolicyCiOptions,
+): Promise<FinitePolicyCiResult> {
 	const selected = options(input),
 		startedAt = Date.now();
 	const state: State = {
@@ -627,30 +651,36 @@ export async function runFinitePolicyCi(input: FinitePolicyCiOptions): Promise<n
 		commandExitCode: null,
 	};
 	retained.add(state);
-	let code: number | undefined, failure: FinitePolicyCiCode | undefined;
+	let result: FinitePolicyCiResult | undefined, failure: FinitePolicyCiError | undefined;
 	try {
-		code = await collect(state);
+		result = await collect(state);
 	} catch (error) {
-		failure = error instanceof FinitePolicyCiError ? error.code : "FINITE_POLICY_CI_REFUSED";
+		failure =
+			error instanceof FinitePolicyCiError
+				? error
+				: new FinitePolicyCiError("FINITE_POLICY_CI_REFUSED");
 	}
 	const resources = await finish(state);
-	if (!resources.complete || failure || code === undefined) {
+	if (!resources.complete || failure || result === undefined) {
 		throw new FinitePolicyCiError(
-			failure ??
+			failure?.code ??
 				(state.processUnconfirmed
 					? "FINITE_POLICY_CI_PROCESS_UNCONFIRMED"
 					: "FINITE_POLICY_CI_RESOURCE_PENDING"),
 			state.commandExitCode,
 			resources,
+			failure?.problems,
 		);
 	}
 	gate(state);
-	return code;
+	return result;
 }
 
 const ENTRY_CODES: ReadonlySet<string> = new Set([
 	"FINITE_POLICY_CI_REFUSED",
+	"FINITE_POLICY_CI_ADVISORIES",
 	"FINITE_POLICY_CI_CHANGED",
+	"FINITE_POLICY_CI_EXPIRED",
 	"FINITE_POLICY_CI_STALE",
 	"FINITE_POLICY_CI_RESOURCE_PENDING",
 	"FINITE_POLICY_CI_PROCESS_UNCONFIRMED",
@@ -699,31 +729,27 @@ async function entryMain(): Promise<void> {
 	if (systemRoot !== undefined) environment.SYSTEMROOT = systemRoot;
 	const cargo = entryRequired(environment.CARGO),
 		cargoHome = entryRequired(environment.CARGO_HOME),
-		deny = entryRequired(process.env.DRAFTYAK_CARGO_DENY),
-		databaseRoot = entryRequired(process.env.DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT);
-	const result = await runNativePolicy({
-		phase: "item",
-		authority: new RepositoryAuthority(),
-		producer: createProductionProducer({
-			repositoryRoot: path.resolve(path.dirname(entry), "../../.."),
-			databaseRoot,
-			cargoHome,
-			expectedCargo: cargo,
-			expectedDeny: deny,
-			environment: Object.freeze(environment),
-		}),
+		deny = entryRequired(process.env.DRAFTYAK_CARGO_DENY);
+	const { exitCode, report } = await runFinitePolicyCi({
+		repositoryRoot: path.resolve(path.dirname(entry), "../../.."),
+		cargoHome,
+		cargo,
+		deny,
+		environment: Object.freeze(environment),
 	});
-	// The runner has already finalized collection and checked current authority and time.
-	const encoded = JSON.stringify(result.output);
-	if (Buffer.byteLength(encoded) > 65_536) return entryRefuse();
-	process.stdout.write(encoded + "\n");
-	process.exitCode = result.exitCode;
+	process.exitCode = exitCode;
+	// Indented with a bar, no line of it can pass for a command to the CI runner.
+	for (const line of report.split(/\r?\n/)) if (line.trim() !== "") console.log(`  | ${line}`);
+	if (exitCode !== 0) return;
+	const accepted = KNOWN_ADVISORIES.map(({ id, name, version }) => `${id} (${name} ${version})`);
+	console.log(`Accepted until ${advisoriesEnd}: ${accepted.join(", ")}`);
 }
 function entryFailed(error: unknown): void {
 	// A refusal is nonzero even when the last actual command happened to return zero.
 	process.exitCode = 1;
 	const known = error instanceof FinitePolicyCiError && ENTRY_CODES.has(error.code);
 	const resources = known ? error.resources : null;
+	for (const problem of known ? error.problems : []) console.error(problem);
 	console.error(
 		JSON.stringify({
 			code: known ? error.code : "FINITE_POLICY_CI_ENTRY_REFUSED",

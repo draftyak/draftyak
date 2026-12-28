@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { type Schema, Validator } from "@cfworker/json-schema";
 import { describe, expect, it } from "vitest";
 import type * as z from "zod";
@@ -6,15 +7,21 @@ import { schema, path as schemaPath } from "../scripts/spec/inbox-api.ts";
 import {
 	ConversationDrafts,
 	ConversationPage,
+	DraftDiscardRequest,
+	DraftDiscardResult,
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
+	DraftSendRequest,
+	DraftSendResult,
 	INBOX_API_SCHEMAS,
 	INBOX_PAGE_ITEMS,
 	MessageBody,
 	MessagePage,
 	OutboxPage,
 	PageCursor,
+	ReplyDraftRequest,
+	ReplyDraftResult,
 } from "../src/inbox-api.ts";
 import {
 	draft,
@@ -81,6 +88,30 @@ const saved = {
 	outcome: "saved",
 	current: { draft: { ...draft, rev: 5 }, revision: revision(5) },
 };
+const { current } = saved;
+const messageId = ulid(1);
+const discardedDraft = { ...current, draft: { ...current.draft, state: "discarded" } };
+const send = {
+	expectedRev: 5,
+	schedule: {
+		kind: "at",
+		notBefore: 1_798_819_200_000,
+		zone: "America/Chicago",
+		localWallTime: "2027-01-01T10:00-06:00",
+		latenessSec: 3600,
+		holdIfNewInbound: true,
+	},
+};
+const pending = {
+	...item(4),
+	draftId: draft.id,
+	rev: 5,
+	notBefore: null,
+	deliverBy: null,
+	state: "PENDING_APPROVAL",
+};
+const waiting = { kind: "waiting", item: pending };
+const refusedSend = { kind: "refused", reason: "FLAGS_CHANGED" };
 const outbox = { accountId: account, items: [item(4), item(2)], nextBefore: ulid(2) };
 
 const refused = (contract: z.ZodType, value: unknown): string[] => {
@@ -97,6 +128,14 @@ describe("inbox API contract", () => {
 		["DraftRevisionPage", history],
 		["DraftSaveRequest", save],
 		["DraftSaveResult", saved],
+		["ReplyDraftRequest", { mode: "reply" }],
+		["ReplyDraftResult", { outcome: "created", messageId, current }],
+		["ReplyDraftResult", { outcome: "refused", messageId, reason: "NO_RECIPIENTS" }],
+		["DraftDiscardRequest", { expectedRev: 5 }],
+		["DraftDiscardResult", { outcome: "discarded", current: discardedDraft }],
+		["DraftDiscardResult", { outcome: "locked", reason: "APPROVED", current }],
+		["DraftSendRequest", send],
+		["DraftSendResult", waiting],
 		["OutboxPage", outbox],
 	])("accepts %s and refuses an extra member, in code and in JSON Schema", (name, value) => {
 		const contract = INBOX_API_SCHEMAS[name] as z.ZodType;
@@ -107,11 +146,26 @@ describe("inbox API contract", () => {
 		expect(validator.validate({ ...value, approved: true }).valid).toBe(false);
 	});
 
+	it("needs nothing from Node, because the browser uses it too", () => {
+		const seen = new Set<string>();
+		const visit = (file: URL): void => {
+			if (seen.has(file.href)) return;
+			seen.add(file.href);
+			const imports = /^(?:import|export) (?!type )[^;]*? from "([^"]+)";$/gmu;
+			for (const [, from = ""] of readFileSync(file, "utf8").matchAll(imports)) {
+				expect(from, file.pathname).not.toMatch(/^node:/u);
+				if (from.startsWith(".")) visit(new URL(from, file));
+			}
+		};
+		visit(new URL("../src/inbox-api.ts", import.meta.url));
+		expect(seen.size).toBeGreaterThan(5);
+	});
+
 	it("exports every contract in one schema file", () => {
 		expect(schemaPath).toBe("schemas/inbox-api-v1.schema.json");
-		expect(Object.keys(INBOX_API_SCHEMAS)).toHaveLength(8);
+		expect(Object.keys(INBOX_API_SCHEMAS)).toHaveLength(14);
 		const validator = new Validator(jsonSchemaOf(schema) as Schema, "2020-12", false);
-		for (const value of [conversations, body, save, saved, outbox])
+		for (const value of [conversations, body, save, saved, send, waiting, refusedSend, outbox])
 			expect(validator.validate(value).valid).toBe(true);
 		expect(validator.validate({ accountId: account }).valid).toBe(false);
 	});
@@ -242,6 +296,61 @@ describe("inbox API contract", () => {
 		expect(DraftSaveRequest.safeParse({ ...save, expectedRev: 0 }).success).toBe(false);
 	});
 
+	it("starts a reply with a mode only", () => {
+		expect(ReplyDraftRequest.safeParse({ mode: "reply-all" }).success).toBe(true);
+		expect(ReplyDraftRequest.safeParse({ mode: "forward" }).success).toBe(false);
+		expect(ReplyDraftRequest.safeParse({}).success).toBe(false);
+	});
+
+	it("reports a started reply as an open draft, or why there is none", () => {
+		const existing = { outcome: "existing", messageId, current };
+		expect(ReplyDraftResult.safeParse(existing).success).toBe(true);
+		expect(refused(ReplyDraftResult, { ...existing, current: discardedDraft })).toEqual([
+			"not an open draft",
+		]);
+		const refusal = { outcome: "refused", messageId, reason: "RECIPIENT_LIMIT" };
+		expect(ReplyDraftResult.safeParse(refusal)).toEqual({ success: true, data: refusal });
+		for (const reason of ["INVALID_INPUT", "AMBIGUOUS_FROM", "AMBIGUOUS_REPLY_TO"])
+			expect(ReplyDraftResult.safeParse({ ...refusal, reason }).success).toBe(true);
+		for (const value of [
+			{ outcome: "refused", messageId },
+			{ outcome: "refused", messageId, reason: "OTHER" },
+			{ outcome: "created", messageId },
+			{ outcome: "created", messageId, reason: "NO_RECIPIENTS", current },
+		])
+			expect(ReplyDraftResult.safeParse(value).success).toBe(false);
+	});
+
+	it("names the message in every answer to a start", () => {
+		const validator = new Validator(jsonSchemaOf(ReplyDraftResult) as Schema, "2020-12", false);
+		for (const answer of [
+			{ outcome: "created", current },
+			{ outcome: "existing", current },
+			{ outcome: "refused", reason: "NO_RECIPIENTS" },
+		]) {
+			expect(validator.validate({ ...answer, messageId }).valid).toBe(true);
+			for (const value of [answer, { ...answer, messageId: "DYTEST" }]) {
+				expect(ReplyDraftResult.safeParse(value).success).toBe(false);
+				expect(validator.validate(value).valid).toBe(false);
+			}
+		}
+	});
+
+	it("says discarded only of a discarded draft, and what holds a locked one", () => {
+		expect(DraftDiscardRequest.safeParse({ expectedRev: 0 }).success).toBe(false);
+		expect(refused(DraftDiscardResult, { outcome: "discarded", current })).toEqual([
+			"the draft isn't discarded",
+		]);
+		for (const value of [current, discardedDraft])
+			expect(DraftDiscardResult.safeParse({ outcome: "conflict", current: value }).success).toBe(
+				true,
+			);
+		const locked = { outcome: "locked", reason: "PENDING_APPROVAL", current };
+		expect(DraftDiscardResult.safeParse(locked).success).toBe(true);
+		expect(DraftDiscardResult.safeParse({ ...locked, reason: "SENT" }).success).toBe(false);
+		expect(DraftDiscardResult.safeParse({ outcome: "locked", current }).success).toBe(false);
+	});
+
 	it("reports every outcome of a save with the draft as the hub holds it", () => {
 		for (const outcome of ["saved", "conflict", "locked"])
 			expect(DraftSaveResult.safeParse({ ...saved, outcome }).success).toBe(true);
@@ -250,5 +359,49 @@ describe("inbox API contract", () => {
 			DraftSaveResult.safeParse({ ...saved, current: { ...saved.current, revision: revision(4) } })
 				.success,
 		).toBe(false);
+	});
+
+	it("takes nothing but a revision and a time from a request to send", () => {
+		expect(DraftSendRequest.parse({ ...send, schedule: { kind: "now" } }).schedule).toEqual({
+			kind: "now",
+		});
+		for (const more of [
+			{ to: ["else@example.test"] },
+			{ body: "Other text" },
+			{ flags: [] },
+			{ flagsHash: "a".repeat(64) },
+			{ contentHash: "a".repeat(64) },
+			{ accountId: account },
+			{ footer: "" },
+		])
+			expect(DraftSendRequest.safeParse({ ...send, ...more }).success).toBe(false);
+		for (const schedule of [
+			undefined,
+			{ kind: "at" },
+			{ kind: "now", notBefore: send.schedule.notBefore },
+			{ ...send.schedule, latenessSec: 60 },
+			{ ...send.schedule, localWallTime: "2027-01-01T10:00" },
+			{ ...send.schedule, approved: true },
+		])
+			expect(DraftSendRequest.safeParse({ ...send, schedule }).success).toBe(false);
+		expect(DraftSendRequest.safeParse({ ...send, expectedRev: 0 }).success).toBe(false);
+	});
+
+	it("answers a request to send with a waiting item, the changed draft or one fixed reason", () => {
+		const current = { kind: "conflict", current: saved.current };
+		for (const value of [waiting, current, refusedSend])
+			expect(DraftSendResult.parse(value)).toEqual(value);
+		for (const value of [
+			{ kind: "waiting" },
+			{ kind: "approved", item: pending },
+			{ kind: "refused", reason: "OTHER" },
+			{ kind: "refused", reason: "DRAFT_LOCKED", current: saved.current },
+			{ kind: "conflict", current: { ...saved.current, revision: revision(4) } },
+		])
+			expect(DraftSendResult.safeParse(value).success).toBe(false);
+		for (const state of ["APPROVED", "SCHEDULED", "SENT", "SUPERSEDED"])
+			expect(refused(DraftSendResult, { kind: "waiting", item: { ...pending, state } })).toEqual([
+				"an item that isn't waiting for approval",
+			]);
 	});
 });

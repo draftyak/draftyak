@@ -72,7 +72,7 @@ export function createDeviceRevocation(
 	const { store, masterKey, clock, recovery } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
-	// Not the approvals' outbox: asking for that one can replace the challenge service in use.
+	// Its own outbox: a device can still be revoked when the session's approvals can't be opened.
 	const withOutbox = <T>(
 		{ audit, devices, identity }: HubSession,
 		work: (outbox: NativeOutboxProposals) => T,

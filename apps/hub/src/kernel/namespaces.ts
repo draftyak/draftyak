@@ -23,6 +23,7 @@ type HubNamespace =
 	| "tickets"
 	| "accounts"
 	| "pluginregistry"
+	| "pluginactivation"
 	| "outbox"
 	| "challenges"
 	| "verifier"
@@ -35,7 +36,9 @@ type HubNamespace =
 	| "ownersettings"
 	| "replysources"
 	| "gmailcredentials"
-	| "gmailpoll";
+	| "gmailpoll"
+	| "gmailconnections"
+	| "contacts";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -50,6 +53,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	tickets: bundled("outbox/migrations"),
 	accounts: bundled("accounts/migrations"),
 	pluginregistry: bundled("plugins/registry/migrations"),
+	pluginactivation: bundled("plugins/activation/migrations"),
 	outbox: bundled("outbox/propose-migrations"),
 	challenges: bundled("identity/challenges-migrations"),
 	verifier: bundled("outbox/verifier-migrations"),
@@ -71,7 +75,16 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 			? "channels/gmail/poll-journal-migrations"
 			: "poll-journal-migrations",
 	),
+	gmailconnections: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/connection/connection-migrations"
+			: "connection-migrations",
+	),
+	contacts: bundled("contacts/migrations"),
 });
+
+/** The namespaces added after the first release: only these may be missing from a backup. */
+export const LATER_NAMESPACES: readonly string[] = Object.freeze<HubNamespace[]>([]);
 
 /** Synced mail and chat. No backup holds these tables: a restored hub fetches their rows again. */
 export const CONTENT_NAMESPACES: Readonly<Record<ContentNamespace, string>> = Object.freeze({
@@ -105,9 +118,11 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["credentials", "0003_open_credential_kinds.sql"],
 	["tickets", "0001_send_attempts.sql"],
 	["tickets", "0002_gmail_receipts.sql"],
+	["tickets", "0003_slack_receipts.sql"],
 	["accounts", "0001_accounts.sql"],
 	["pluginregistry", "0001_registry.sql"],
 	["pluginregistry", "0002_candidates.sql"],
+	["pluginactivation", "0001_instances.sql"],
 	["outbox", "0001_proposals.sql"],
 	["challenges", "0001_challenges.sql"],
 	["verifier", "0001_approvals.sql"],
@@ -122,6 +137,8 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["replysources", "0001_reply_source.sql"],
 	["gmailcredentials", "0001_credentials.sql"],
 	["gmailpoll", "0001_poll_journal.sql"],
+	["gmailconnections", "0001_connections.sql"],
+	["contacts", "0001_known_contacts.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],
@@ -130,6 +147,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0004_sync_anchors.sql"],
 	["content", "0005_parsed_search.sql"],
 	["content", "0006_metadata_receipt.sql"],
+	["content", "0007_keep_parsed.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["chatcontent", "0001_chat.sql"],

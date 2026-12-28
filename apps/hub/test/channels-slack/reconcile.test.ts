@@ -166,6 +166,16 @@ function dispatch(...input: Parameters<typeof issue>) {
 	const { redeem, ...issued } = issue(...input);
 	return { ...issued, dispatch: hub.ledger.beginDispatch(redeem()).dispatch };
 }
+/** Slack took it. The ledger ends an attempt as sent only with Slack's receipt, which nobody reads here. */
+function taken(...input: Parameters<typeof dispatch>) {
+	const sent = dispatch(...input);
+	hub.storage.write((tx) => {
+		const row = hub.storage.find(tx, "outbox_id", sent.outboxId);
+		if (!row) throw new Error("DYTEST attempt missing");
+		hub.storage.transition(tx, row, "SENT");
+	});
+	return sent;
+}
 /** An attempt whose answer never came, ten minutes later. */
 function lost(...input: Parameters<typeof dispatch>) {
 	const sent = dispatch(...input);
@@ -440,7 +450,8 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 			gap = 10 * SECOND,
 			wire: { url?: string; body?: string } = {},
 		) => {
-			hub.ledger.recordOutcome(dispatch(change, wire).dispatch, first);
+			if (first === "SENT") taken(change, wire);
+			else hub.ledger.recordOutcome(dispatch(change, wire).dispatch, first);
 			const sent = lost({}, { gap });
 			return (await reconcile(sent.outboxId, scripted(page([row(sent.at)])).read)).state;
 		};
@@ -470,7 +481,7 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 
 	it("never credits a message from before the clock was set to one from after it", async () => {
 		time.wall += 10 * MINUTE;
-		hub.ledger.recordOutcome(dispatch().dispatch, "SENT");
+		taken();
 		time.wall -= 10 * MINUTE;
 		const sent = lost({}, { gap: MINUTE });
 		const { read } = scripted(page([row(sent.at - MINUTE)]));
@@ -571,8 +582,7 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 
 	it("refuses anything but an unanswered Slack message of this account before it reads", async () => {
 		const sending = dispatch();
-		const answered = dispatch();
-		hub.ledger.recordOutcome(answered.dispatch, "SENT");
+		const answered = taken();
 		const { rendered } = answered;
 		const update = lost({}, { url: "https://slack.com/api/chat.update" });
 		const blocks = lost({}, { body: rendered.body.replace("{", '{"blocks":[],') });
@@ -613,7 +623,7 @@ describe("finding out whether an unanswered Slack message was posted", () => {
 
 	it("counts an equal message from before a restart for a day", async () => {
 		const outcome = async (gap: number) => {
-			hub.ledger.recordOutcome(dispatch({}, { gap: 25 * HOUR }).dispatch, "SENT");
+			taken({}, { gap: 25 * HOUR });
 			restart();
 			const sent = lost({}, { gap });
 			return (await reconcile(sent.outboxId, scripted(page([row(sent.at)])).read)).state;

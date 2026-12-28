@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import fc from "fast-check";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { withPartData } from "../../scripts/vectors/device-api/backup.ts";
 import {
 	type ApiCase,
 	agentSessionFixture,
@@ -33,16 +34,18 @@ describe("cross-language device API", () => {
 		tags: ["requires:cargo"],
 	}, async () => {
 		const catalogue = read("catalogue.json");
-		const { routes, errors, capabilities, presets } = catalogue;
+		const { routes, errors, routeErrors, capabilities, presets } = catalogue;
 		expect(await checker.run("device-api", { action: "catalogue" })).toEqual({
 			routes,
 			errors,
+			routeErrors,
 			capabilities,
 			presets,
 		});
 		const vectors = readdirSync(directory)
 			.filter((name) => name.endsWith(".json"))
-			.flatMap((name) => (read(name).cases ?? []) as ApiCase[]);
+			.flatMap((name) => (read(name).cases ?? []) as ApiCase[])
+			.map(withPartData);
 		for (const vector of vectors) {
 			const fields = { ...vector };
 			if (typeof fields.padToBytes === "number") {

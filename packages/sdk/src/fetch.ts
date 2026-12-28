@@ -2,6 +2,7 @@ import {
 	type BlobRef,
 	type Bytes,
 	type HostStreamChunk as Chunk,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
@@ -13,6 +14,7 @@ import {
 	type LookupPermit,
 } from "@draftyak/protocol/host-channel";
 import { MAX_INLINE_BYTES } from "@draftyak/protocol/normalized-change";
+import { type Deadline, type DraftCall, startDeadline } from "./deadline.ts";
 import { type HostChannel, HostError } from "./host.ts";
 
 export interface HostFetchInit extends Omit<RequestInit, "body"> {
@@ -79,6 +81,9 @@ interface EarlyStream {
 interface StreamRouter {
 	acquire(consume: StreamOwner["consume"], fail: StreamOwner["fail"]): StreamLease;
 }
+// What a stored chunk takes in memory besides its data, rounded up: its frame's text and objects.
+const EARLY_CHUNK_OVERHEAD = 512;
+const EARLY_STREAM_BYTES = 1_048_576;
 const streamRouters = new WeakMap<HostChannel, StreamRouter>();
 
 function streamRouter(host: HostChannel): StreamRouter {
@@ -119,15 +124,16 @@ function streamRouter(host: HostChannel): StreamRouter {
 			early.set(chunk.streamId, mailbox);
 		}
 		if (mailbox.failed) return;
-		// At most 16 IDs, each with 16 chunks / 1 MiB encoded, stored once per channel.
-		if (mailbox.chunks.length >= 16 || mailbox.bytes + chunk.base64.length > 1_048_576) {
+		// At most 16 IDs, each with 1 MiB of encoded data and overhead, stored once per channel.
+		const bytes = mailbox.bytes + chunk.base64.length + EARLY_CHUNK_OVERHEAD;
+		if (bytes > EARLY_STREAM_BYTES) {
 			mailbox.chunks = [];
 			mailbox.bytes = 0;
 			mailbox.failed = true;
 			return;
 		}
 		mailbox.chunks.push(chunk);
-		mailbox.bytes += chunk.base64.length;
+		mailbox.bytes = bytes;
 	};
 	const router: StreamRouter = {
 		acquire(consume, fail) {
@@ -176,6 +182,7 @@ export function hostFetch(
 	defaultSignal?: AbortSignal,
 	// Internal per-call binding, not a public fetch option or native authorization.
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
+	draft?: DraftCall,
 ): HostFetch {
 	const scoped = lookupScope !== undefined;
 	const lookupPermit = lookupScope?.lookupPermit;
@@ -216,11 +223,11 @@ export function hostFetch(
 		let sequence = 0;
 		let finished = false;
 		let failure: HostError | undefined;
-		let timer: ReturnType<typeof setTimeout> | undefined;
+		let deadline: Deadline | undefined;
 		let lease: StreamLease | undefined;
 		const requestAbort = new AbortController();
 		const dispose = (): void => {
-			clearTimeout(timer);
+			deadline?.clear();
 			lease?.release();
 			signal.removeEventListener("abort", onAbort);
 		};
@@ -244,6 +251,7 @@ export function hostFetch(
 				dispose();
 				return;
 			}
+			deadline?.restart();
 			if (data.length) controller?.enqueue(data);
 			if (chunk.done) {
 				finished = true;
@@ -257,9 +265,14 @@ export function hostFetch(
 			if (signal.aborted) abort();
 			if (finished || signal.aborted) throw failure ?? new HostError("DENIED");
 			// Header latency consumes the same request budget as the streamed body.
-			timer = setTimeout(() => abort("TIMEOUT"), HOST_REQUEST_TIMEOUT_MS);
+			const expire = (): void => abort("TIMEOUT");
+			const streamed = stream === true ? draft : undefined;
+			deadline = streamed
+				? streamed.request(expire, HOST_DRAFT_TOTAL_TIMEOUT_MS)
+				: startDeadline(expire, HOST_REQUEST_TIMEOUT_MS);
 			const result = await host.request("host/fetch", params, {
 				signal: AbortSignal.any([signal, requestAbort.signal]),
+				...(streamed ? { draft: streamed } : {}),
 			});
 			if (finished || signal.aborted) throw failure ?? new HostError("DENIED");
 			if (typeof saveAs === "object") {

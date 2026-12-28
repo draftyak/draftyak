@@ -10,6 +10,7 @@ import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
+import { dispatchGmailRelay, isGmailRelay } from "../../channels/gmail/connection/flow-routes.ts";
 import {
 	createDeviceConnections,
 	type DeviceConnections,
@@ -21,7 +22,6 @@ import {
 import { createDeviceRouteGate, type DeviceRouteGate } from "../../identity/device-routes/gate.ts";
 import type { DeviceGrant } from "../../identity/devices.ts";
 import { DevicePairingAuthority } from "../../identity/devices-pairing.ts";
-import { nativePairingSas } from "../../identity/pairing-windows.ts";
 import {
 	createPendingAdminService,
 	type PendingAdminService,
@@ -35,7 +35,9 @@ import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
+	nativeApprovals,
 	nativeDeviceAuthority,
+	nativeGmailSignIn,
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
@@ -373,6 +375,11 @@ function dispatch(
 				expiresAt: record.expiresAt,
 			});
 		}
+		if (isGmailRelay(request)) {
+			const result = dispatchGmailRelay(nativeGmailSignIn(session), peer, request);
+			admitted(owner);
+			return result;
+		}
 		if (
 			(request.route === "pairing-claim" || request.route === "pairing-reveal") &&
 			owner.sidecar &&
@@ -480,10 +487,11 @@ async function openContext(
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
-				owner.api = createNativeApiRouter(session);
-				owner.admin = createPendingAdminService(session, startup.masterKey, {
-					pairConfirmSas: nativePairingSas(session),
-				});
+				owner.api = createNativeApiRouter(
+					session,
+					owner.runtime && { outbox: owner.outbox, runtime: owner.runtime },
+				);
+				owner.admin = createPendingAdminService(nativeApprovals(session));
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,

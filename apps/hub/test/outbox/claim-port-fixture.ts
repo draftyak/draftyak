@@ -87,6 +87,7 @@ export async function portFixture(): Promise<PortFixture> {
 					return decision;
 				},
 			},
+			isPluginOn: () => true,
 			clock: f.clock,
 		},
 		p: PortFixture = {
@@ -117,6 +118,20 @@ export function credential(channel: Channel, token = "DYTEST-token"): Credential
 				expiresAt: 4_000_000_000_000,
 			}
 		: { kind: "slack-token", accessToken: token, expiresAt: null };
+}
+/** Stores a new token for the item's account, which ends this long from now. */
+export function renewToken(
+	{ f, options: { vault } }: PortFixture,
+	item: ApprovedItem,
+	lifetimeMs: number,
+): string {
+	const owner = credentialOf(item),
+		value = { ...credential("email"), expiresAt: Date.now() + lifetimeMs } as CredentialValue;
+	return f.native.store.write((tx) => {
+		const { reference } = vault.describeBindingInTransaction(tx, owner);
+		vault.replaceInTransaction(tx, reference, owner, value);
+		return reference;
+	});
 }
 /** An approved item of a connected account, at the first moment at which it is due. */
 export async function approved(
