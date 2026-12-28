@@ -163,6 +163,10 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"404 NOT_FOUND",
 	],
 	listAiInstances: forRead("200"),
+	createAiInstance: forDesktop("400 INVALID_REQUEST"),
+	changeAiInstance: forDesktop("400 INVALID_REQUEST"),
+	// An instance that isn't there any more is an answer of its own.
+	removeAiInstance: forDesktop("200"),
 	getAiInstanceState: forRead("404 NOT_FOUND"),
 	getAccountRouting: forRead("404 NOT_FOUND"),
 	chooseAccountProvider: forDesktop("400 INVALID_REQUEST"),

@@ -10,6 +10,12 @@ import {
 	AI_ACCOUNTS_BASE,
 	accountProviderRequest,
 } from "./account-provider-paths.ts";
+import {
+	AI_INSTANCE_MAX_BYTES,
+	AI_INSTANCE_REMOVAL_MAX_BYTES,
+	isAiInstanceWrite,
+	removedInstanceId,
+} from "./ai-instance-change-paths.ts";
 import { AI_INSTANCES_MAX_BYTES, isAiInstancesPath } from "./ai-instance-paths.ts";
 import {
 	DEVICE_CAPABILITIES_REQUEST_BYTES,
@@ -52,7 +58,8 @@ export class NativeHttpRequestError extends Error {
 	}
 }
 
-const SETTINGS_BYTES = 4096;
+/** The settings and a new or changed AI instance have the same limit. */
+const BODY_BYTES = 4096;
 const ACCOUNT_BYTES = 1_048_576;
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(typedArray, "byteLength")?.get;
@@ -83,14 +90,17 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 }
 /** Changes without a body; HTTP clients announce an empty one on every POST and PUT. */
 const isBodylessWrite = (method: string, path: string): boolean =>
-	isBodylessSchedulingWrite(method, path) || takenBack(method, path) !== undefined;
+	isBodylessSchedulingWrite(method, path) ||
+	takenBack(method, path) !== undefined ||
+	removedInstanceId(method, path) !== undefined;
 
 /** The most bytes a change may carry; zero for a request without a body. */
 function bodyLimit(method: string, path: string): number {
 	if (hasGmailFlowBody(method, path)) return GMAIL_FLOW_REQUEST_BYTES;
+	if (isAiInstanceWrite(method, path)) return AI_INSTANCE_MAX_BYTES;
 	if (method !== "PUT") return draftRequestBytes(method, path);
 	if (path === "/api/v1/settings" || accountProviderRequest(method, path) !== undefined)
-		return SETTINGS_BYTES;
+		return BODY_BYTES;
 	return deviceOfCapabilities(path) === undefined ? 0 : DEVICE_CAPABILITIES_REQUEST_BYTES;
 }
 
@@ -189,11 +199,13 @@ export function nativeHttpResponseBytes(
 			? SCHEDULED_PAGE_MAX_BYTES
 			: isAiInstancesPath(request.path)
 				? AI_INSTANCES_MAX_BYTES
-				: isDraftApiPath(request.path)
-					? draftResponseBytes(request.path)
-					: request.path.startsWith(AI_ACCOUNTS_BASE)
-						? ACCOUNT_ROUTING_MAX_BYTES
-						: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
+				: removedInstanceId(request.method, request.path) !== undefined
+					? AI_INSTANCE_REMOVAL_MAX_BYTES
+					: isDraftApiPath(request.path)
+						? draftResponseBytes(request.path)
+						: request.path.startsWith(AI_ACCOUNTS_BASE)
+							? ACCOUNT_ROUTING_MAX_BYTES
+							: (listMaxBytes(request.path) ?? BODY_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||

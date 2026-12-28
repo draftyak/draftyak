@@ -6194,6 +6194,55 @@
         "required": ["accountId", "revision", "providerId", "refusal", "automatic", "permissions"],
         "type": "object"
       },
+      "draftyak.native.AiInstanceChange": {
+        "additionalProperties": false,
+        "description": "What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one.",
+        "properties": {
+          "configurationRevision": {
+            "maximum": 9007199254740991,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "server": {
+            "additionalProperties": false,
+            "properties": {
+              "allowPlaintextLan": {
+                "description": "The owner accepts that drafts cross the local network unencrypted.",
+                "type": "boolean"
+              },
+              "endpoint": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "format": {
+                "enum": ["json_schema", "json_object", "ollama"],
+                "type": "string"
+              }
+            },
+            "required": ["endpoint", "format", "allowPlaintextLan"],
+            "type": "object"
+          },
+          "training": {
+            "enum": ["no-train", "may-train"],
+            "type": "string"
+          }
+        },
+        "required": ["configurationRevision"],
+        "type": "object"
+      },
       "draftyak.native.AiInstanceList": {
         "additionalProperties": false,
         "properties": {
@@ -6284,6 +6333,120 @@
           }
         },
         "required": ["instances"],
+        "type": "object"
+      },
+      "draftyak.native.AiInstanceRemoval": {
+        "additionalProperties": false,
+        "description": "The notices are there only for the outcome removed: what the owner still has to know.",
+        "properties": {
+          "notices": {
+            "items": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "outcome": {
+            "enum": ["removed", "stale"],
+            "type": "string"
+          }
+        },
+        "required": ["outcome"],
+        "type": "object"
+      },
+      "draftyak.native.AiInstanceSaved": {
+        "additionalProperties": false,
+        "description": "The instance is there only for the outcome saved.",
+        "properties": {
+          "instance": {
+            "additionalProperties": false,
+            "properties": {
+              "configurationRevision": {
+                "maximum": 9007199254740991,
+                "minimum": 1,
+                "type": "integer"
+              },
+              "destination": {
+                "anyOf": [
+                  {
+                    "enum": ["local", "local-network", "cloud"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endpoint": {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              "id": {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              "model": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "name": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "pluginId": {
+                "maxLength": 214,
+                "minLength": 1,
+                "type": "string"
+              },
+              "profile": {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "state": {
+                "enum": ["enabled", "disabled", "removing"],
+                "type": "string"
+              },
+              "training": {
+                "enum": ["no-train", "may-train"],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "pluginId",
+              "profile",
+              "endpoint",
+              "model",
+              "training",
+              "configurationRevision",
+              "state",
+              "destination"
+            ],
+            "type": "object"
+          },
+          "outcome": {
+            "enum": ["saved", "stale", "invalid", "limit"],
+            "type": "string"
+          }
+        },
+        "required": ["outcome"],
         "type": "object"
       },
       "draftyak.native.AiInstanceState": {
@@ -6830,6 +6993,72 @@
           }
         },
         "required": ["capabilities", "reapproval"],
+        "type": "object"
+      },
+      "draftyak.native.NewAiInstance": {
+        "additionalProperties": false,
+        "description": "A new AI instance. The server is null for a profile that has an address of its own. A key is never part of it: that has an operation of its own, which the owner approves with the PIN.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "pluginId": {
+            "maxLength": 214,
+            "minLength": 1,
+            "type": "string"
+          },
+          "profile": {
+            "maxLength": 64,
+            "minLength": 1,
+            "type": "string"
+          },
+          "server": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "allowPlaintextLan": {
+                    "description": "The owner accepts that drafts cross the local network unencrypted.",
+                    "type": "boolean"
+                  },
+                  "endpoint": {
+                    "maxLength": 2048,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "format": {
+                    "enum": ["json_schema", "json_object", "ollama"],
+                    "type": "string"
+                  }
+                },
+                "required": ["endpoint", "format", "allowPlaintextLan"],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "training": {
+            "enum": ["no-train", "may-train"],
+            "type": "string"
+          }
+        },
+        "required": ["name", "pluginId", "profile", "model", "training", "server"],
         "type": "object"
       },
       "draftyak.native.OutboxCancelResult": {
@@ -8565,6 +8794,303 @@
           }
         },
         "x-draftyak-capability": "read",
+        "x-draftyak-native-only": true
+      },
+      "post": {
+        "operationId": "createAiInstance",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.NewAiInstance"
+              },
+              "x-draftyak-max-bytes": 4096
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AiInstanceSaved"
+                },
+                "x-draftyak-max-bytes": 4096
+              }
+            },
+            "description": "The new AI instance, or why not"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/ai/instances/{instanceId}": {
+      "put": {
+        "operationId": "changeAiInstance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instanceId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/draftyak.native.AiInstanceChange"
+              },
+              "x-draftyak-max-bytes": 4096
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AiInstanceSaved"
+                },
+                "x-draftyak-max-bytes": 4096
+              }
+            },
+            "description": "The changed AI instance, or why not"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/ai/instances/{instanceId}/remove": {
+      "post": {
+        "operationId": "removeAiInstance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "instanceId",
+            "required": true,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.AiInstanceRemoval"
+                },
+                "x-draftyak-max-bytes": 65536
+              }
+            },
+            "description": "The removal of an AI instance and what its owner still has to know"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "admin",
         "x-draftyak-native-only": true
       }
     },

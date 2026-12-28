@@ -1,5 +1,6 @@
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import type { AiInstanceAdmin } from "../ai/instances/admin.ts";
 import type { AiInstanceReads } from "../ai/instances/store.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import {
@@ -18,6 +19,11 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import {
+	createNativeAiInstanceChangeApiRoutes,
+	NATIVE_AI_INSTANCE_CHANGE_API_ROUTE_DESCRIPTORS,
+	type NativeAiInstanceChangeApiRouteDescriptor,
+} from "./ai-instance-change-routes.ts";
 import {
 	createNativeAiInstanceApiRoutes,
 	NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
@@ -121,6 +127,7 @@ export type NativeApiRouteDescriptor =
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor
 	| NativeAiInstanceApiRouteDescriptor
+	| NativeAiInstanceChangeApiRouteDescriptor
 	| NativeInstanceStateApiRouteDescriptor
 	| NativeAccountProviderApiRouteDescriptor
 	| GmailFlowApiRouteDescriptor
@@ -207,6 +214,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 	...NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
+	...NATIVE_AI_INSTANCE_CHANGE_API_ROUTE_DESCRIPTORS,
 	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
 	...NATIVE_ACCOUNT_PROVIDER_API_ROUTE_DESCRIPTORS,
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
@@ -219,7 +227,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
  * scheduling sources the router refuses scheduled lists and cancellation as unavailable, without a
  * footer policy every request to send a draft, without the hub's mode what a module shows of an AI
- * instance, and without the instances their list.
+ * instance, and without the instances their list and every change to them.
  */
 export function createNativeApiRouter(
 	session: HubSession,
@@ -227,6 +235,7 @@ export function createNativeApiRouter(
 	footerPolicy?: NativeOutboxFooterPolicy,
 	mode?: HubMode,
 	instances?: Pick<AiInstanceReads, "list">,
+	admin?: AiInstanceAdmin,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const lists = createNativeListApiRoutes(session);
@@ -234,6 +243,7 @@ export function createNativeApiRouter(
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
 	const providers = createNativeAiInstanceApiRoutes(session, instances);
+	const changes = createNativeAiInstanceChangeApiRoutes(admin);
 	const instanceState = createNativeInstanceStateApiRoute(session, mode);
 	const choices = createNativeAccountProviderApiRoutes(session);
 	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
@@ -264,6 +274,8 @@ export function createNativeApiRouter(
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);
 			if (scheduleResponse !== undefined) return scheduleResponse;
+			const changeResponse = changes.dispatch(peer, method, path, body);
+			if (changeResponse !== undefined) return changeResponse;
 			const instanceResponse = providers.dispatch(peer, method, path, body);
 			if (instanceResponse !== undefined) return instanceResponse;
 			const stateResponse = instanceState.dispatch(peer, method, path, body);
@@ -287,6 +299,7 @@ export function createNativeApiRouter(
 				return errorResponse("UNAVAILABLE");
 			}
 		},
-		dispatchLater: choices.dispatch,
+		dispatchLater: (...asked: Parameters<NativeApiRouter["dispatchLater"]>) =>
+			changes.dispatchLater(...asked) ?? choices.dispatch(...asked),
 	});
 }

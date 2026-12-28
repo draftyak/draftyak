@@ -8,6 +8,7 @@ import {
 } from "@draftyak/protocol/device-api";
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
+import { createAiInstanceAdmin } from "../../ai/instances/admin.ts";
 import { Authorizer, type RouteGrant } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../authz/native-peer.ts";
@@ -647,13 +648,6 @@ async function openContext(
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				const mode = startup.config.runtimeMode;
 				const { outbox, runtime } = owner;
-				owner.api = createNativeApiRouter(
-					session,
-					runtime && { outbox, runtime, holds: () => runtime.holds() },
-					startup.config.footerPolicy,
-					mode,
-					nativeAiInstances(session).records,
-				);
 				const { footerPolicy } = startup.config;
 				if (footerPolicy)
 					owner.facts = createNativeProposalProviders(
@@ -662,9 +656,22 @@ async function openContext(
 						footerPolicy,
 						options.clock,
 					);
-				owner.admin = createPendingAdminService(
-					startNativeApprovals(session, { proposals: owner.facts?.providers, mode }),
+				const approvals = startNativeApprovals(session, {
+					proposals: owner.facts?.providers,
+					mode,
+				});
+				const instances = nativeAiInstances(session);
+				owner.api = createNativeApiRouter(
+					session,
+					runtime && { outbox, runtime, holds: () => runtime.holds() },
+					startup.config.footerPolicy,
+					mode,
+					instances.records,
+					createAiInstanceAdmin(session, instances, (id) =>
+						approvals.get().providerKeys?.forget(id),
+					),
 				);
+				owner.admin = createPendingAdminService(approvals);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,

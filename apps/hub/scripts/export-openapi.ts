@@ -360,29 +360,56 @@ function aiInstanceSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const training = object(entity["draftyak.entities.TrainingPosture"]);
 	const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
+	const choice = (values: unknown) => ({ type: "string", enum: values });
+	const revision = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
+	const fixed = { name: text(64), pluginId: text(214), profile: text(64) };
+	const chosen = { model: nullable(text(256)), training: choice(training.enum) };
+	const server = closed({
+		endpoint: text(2048),
+		format: choice(["json_schema", "json_object", "ollama"]),
+		allowPlaintextLan: {
+			type: "boolean",
+			description: "The owner accepts that drafts cross the local network unencrypted.",
+		},
+	});
+	const instance = closed({
+		id,
+		...fixed,
+		endpoint: text(2048),
+		...chosen,
+		configurationRevision: revision,
+		state: choice(["enabled", "disabled", "removing"]),
+		destination: nullable(choice(["local", "local-network", "cloud"])),
+	});
 	return {
 		"draftyak.native.AiInstanceList": closed({
-			instances: {
-				type: "array",
-				maxItems: 32,
-				items: closed({
-					id,
-					name: text(64),
-					pluginId: text(214),
-					profile: text(64),
-					endpoint: text(2048),
-					model: nullable(text(256)),
-					training: { type: "string", enum: training.enum },
-					configurationRevision: {
-						type: "integer",
-						minimum: 1,
-						maximum: Number.MAX_SAFE_INTEGER,
-					},
-					state: { type: "string", enum: ["enabled", "disabled", "removing"] },
-					destination: nullable({ type: "string", enum: ["local", "local-network", "cloud"] }),
-				}),
-			},
+			instances: { type: "array", maxItems: 32, items: instance },
 		}),
+		"draftyak.native.NewAiInstance": {
+			...closed({ ...fixed, ...chosen, server: nullable(server) }),
+			description:
+				"A new AI instance. The server is null for a profile that has an address of its own. A key is never part of it: that has an operation of its own, which the owner approves with the PIN.",
+		},
+		"draftyak.native.AiInstanceChange": {
+			...closed({ configurationRevision: revision, ...chosen, server }),
+			required: ["configurationRevision"],
+			description:
+				"What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one.",
+		},
+		"draftyak.native.AiInstanceSaved": {
+			...closed({ outcome: choice(["saved", "stale", "invalid", "limit"]), instance }),
+			required: ["outcome"],
+			description: "The instance is there only for the outcome saved.",
+		},
+		"draftyak.native.AiInstanceRemoval": {
+			...closed({
+				outcome: choice(["removed", "stale"]),
+				notices: { type: "array", maxItems: 32, items: text(256) },
+			}),
+			required: ["outcome"],
+			description:
+				"The notices are there only for the outcome removed: what the owner still has to know.",
+		},
 	};
 }
 

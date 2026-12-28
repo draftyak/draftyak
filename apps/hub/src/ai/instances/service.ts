@@ -6,7 +6,9 @@ import { MAX_WAIT_MS, type TimerClock, withDeadline } from "../../kernel/clock.t
 import type { MasterKey } from "../../kernel/master-key.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 import {
+	type AiProfileDestination,
 	type AiProfileRegistry,
+	aiProfileDestination,
 	createBuiltinAiProfileRegistry,
 } from "../../plugins/broker/ai/index.ts";
 import { BUNDLED_PLUGINS, type BundledPlugin } from "../../plugins/installer/policy.ts";
@@ -28,6 +30,11 @@ export interface NativeAiInstances {
 	/** For the approval of a key: what it would be for, and the one place that stores it. */
 	readonly keys: AiInstanceKeys;
 	/**
+	 * Where a plugin's instances with this profile send their drafts. Undefined unless the hub has
+	 * the plugin and it serves the profile.
+	 */
+	offers(pluginId: string, profile: string): AiProfileDestination | undefined;
+	/**
 	 * Where a credential kind registers what it finishes before a removal, and the hosts it calls,
 	 * for this session. What it registers with lifecycle.ts itself is asked in every session.
 	 */
@@ -35,6 +42,11 @@ export interface NativeAiInstances {
 		InstanceLifecycleRegistry<Ulid>,
 		"registerBeforeRemove" | "registerInstanceHosts"
 	>;
+	/**
+	 * Adds what else goes with an instance, such as what its owner allowed it. `work` runs at once in
+	 * the transaction that deletes the instance, before it goes. If it throws, everything stays.
+	 */
+	registerRemoval(work: InstanceRemovalWork): void;
 	/**
 	 * The hosts an instance's data can reach, as the Security Center lists them: the server its
 	 * drafts go to, and those its credential kinds call for it.
@@ -57,6 +69,12 @@ export interface NativeAiInstances {
 		actor?: CredentialActor,
 	): Promise<readonly string[]>;
 }
+
+export type InstanceRemovalWork = (
+	tx: SqlTransaction,
+	instance: AiInstance,
+	actor: CredentialActor | undefined,
+) => void;
 
 /** Internal session lifetime seam; it is not a second public construction entry. */
 export interface NativeAiInstancesHandle {
@@ -92,6 +110,7 @@ export function createNativeAiInstancesHandle(
 	const { masterKey, clock, module, plugins = BUNDLED_PLUGINS } = parts;
 	const pending = new Set<Promise<unknown>>();
 	const rounds = new Map<string, Promise<readonly string[]>>();
+	const removals: InstanceRemovalWork[] = [];
 	const stopping = new AbortController();
 	let vault: CredentialVault | undefined;
 	let facade: NativeAiInstances | undefined;
@@ -148,6 +167,13 @@ export function createNativeAiInstancesHandle(
 		vault ??= new CredentialVault(store, audit, masterKey, clock, module?.credentialKinds);
 		const lifecycle = module?.lifecycle ?? createInstanceLifecycleRegistry<Ulid>();
 		const profiles = module?.profiles ?? createBuiltinAiProfileRegistry();
+		const offers = (pluginId: string, profile: string): AiProfileDestination | undefined =>
+			plugins.some(
+				({ id, kind, profiles: served }) =>
+					id === pluginId && kind === "ai-provider" && served.includes(profile),
+			)
+				? aiProfileDestination(profiles, profile)
+				: undefined;
 		const instances = createAiInstances({
 			store,
 			audit,
@@ -162,11 +188,7 @@ export function createNativeAiInstancesHandle(
 			instances,
 			vault,
 			credentialKinds: module?.credentialKinds,
-			serves: (pluginId, profile) =>
-				plugins.some(
-					({ id, kind, profiles: served }) =>
-						id === pluginId && kind === "ai-provider" && served.includes(profile),
-				),
+			serves: (pluginId, profile) => offers(pluginId, profile) !== undefined,
 		});
 
 		/** Removals of one instance that wait at the same time share one round of calls. */
@@ -200,10 +222,12 @@ export function createNativeAiInstancesHandle(
 				setState: whileOpen(instances.setState),
 			}),
 			keys: Object.freeze({ find: whileOpen(keys.find), set: whileOpen(keys.set) }),
+			offers: whileOpen(offers),
 			lifecycle: Object.freeze({
 				registerBeforeRemove: whileOpen(lifecycle.registerBeforeRemove),
 				registerInstanceHosts: whileOpen(lifecycle.registerInstanceHosts),
 			}),
+			registerRemoval: whileOpen((work: InstanceRemovalWork) => void removals.push(work)),
 			destinations: ({ id, endpoint }) =>
 				track(() => answered(() => lifecycle.destinationData(id, [new URL(endpoint).hostname]))),
 			remove: (ownerUserId, id, authorize, actor) =>
@@ -213,8 +237,12 @@ export function createNativeAiInstancesHandle(
 					});
 					const notices = await finished(id);
 					step(authorize, (tx) => {
+						const instance = instances.get(tx, ownerUserId, id);
 						// Of two removals that waited together the first leaves nothing for the second.
-						if (instances.get(tx, ownerUserId, id)) instances.remove(tx, ownerUserId, id, actor);
+						if (!instance) return;
+						for (const work of removals)
+							if (isThenable(work(tx, instance, actor))) refuse("AI_INSTANCE_UNAVAILABLE");
+						instances.remove(tx, ownerUserId, id, actor);
 					});
 					return notices;
 				}),

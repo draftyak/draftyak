@@ -4,6 +4,10 @@ import {
 	ACCOUNT_PROVIDER_SCHEMA_IDS,
 } from "./account-provider-openapi.ts";
 import { AI_ACCOUNTS_BASE } from "./account-provider-paths.ts";
+import {
+	AI_INSTANCE_CHANGE_OPERATIONS,
+	AI_INSTANCE_CHANGE_SCHEMA_IDS,
+} from "./ai-instance-change-openapi.ts";
 import { AI_INSTANCE_OPERATIONS, AI_INSTANCE_SCHEMA_IDS } from "./ai-instance-openapi.ts";
 import { isAiInstancesPath } from "./ai-instance-paths.ts";
 import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS } from "./draft-openapi.ts";
@@ -168,6 +172,11 @@ const DESCRIBED: readonly DescribedGroup[] = Object.freeze([
 		covers: isAiInstancesPath,
 		operations: AI_INSTANCE_OPERATIONS,
 		schemas: AI_INSTANCE_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => path.startsWith(AI_INSTANCES_BASE),
+		operations: AI_INSTANCE_CHANGE_OPERATIONS,
+		schemas: AI_INSTANCE_CHANGE_SCHEMA_IDS,
 	},
 	{
 		covers: (path: string) => path.startsWith(AI_INSTANCES_BASE),

@@ -120,7 +120,39 @@ export interface paths {
 		};
 		get: operations["listAiInstances"];
 		put?: never;
+		post: operations["createAiInstance"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/instances/{instanceId}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put: operations["changeAiInstance"];
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/instances/{instanceId}/remove": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["removeAiInstance"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2524,6 +2556,20 @@ export interface components {
 			refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
 			revision: number;
 		};
+		/** @description What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one. */
+		"draftyak.native.AiInstanceChange": {
+			configurationRevision: number;
+			model?: string | null;
+			server?: {
+				/** @description The owner accepts that drafts cross the local network unencrypted. */
+				allowPlaintextLan: boolean;
+				endpoint: string;
+				/** @enum {string} */
+				format: "json_schema" | "json_object" | "ollama";
+			};
+			/** @enum {string} */
+			training?: "no-train" | "may-train";
+		};
 		"draftyak.native.AiInstanceList": {
 			instances: {
 				configurationRevision: number;
@@ -2540,6 +2586,32 @@ export interface components {
 				/** @enum {string} */
 				training: "no-train" | "may-train";
 			}[];
+		};
+		/** @description The notices are there only for the outcome removed: what the owner still has to know. */
+		"draftyak.native.AiInstanceRemoval": {
+			notices?: string[];
+			/** @enum {string} */
+			outcome: "removed" | "stale";
+		};
+		/** @description The instance is there only for the outcome saved. */
+		"draftyak.native.AiInstanceSaved": {
+			instance?: {
+				configurationRevision: number;
+				destination: ("local" | "local-network" | "cloud") | null;
+				endpoint: string;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				model: string | null;
+				name: string;
+				pluginId: string;
+				profile: string;
+				/** @enum {string} */
+				state: "enabled" | "disabled" | "removing";
+				/** @enum {string} */
+				training: "no-train" | "may-train";
+			};
+			/** @enum {string} */
+			outcome: "saved" | "stale" | "invalid" | "limit";
 		};
 		/** @description What the owner may see of one AI instance, without a secret. The module of its provider defines the members. */
 		"draftyak.native.AiInstanceState": {
@@ -2649,6 +2721,22 @@ export interface components {
 		"draftyak.native.NarrowedDevice": {
 			capabilities: components["schemas"]["__draftyak_defs_000145"][];
 			reapproval: number;
+		};
+		/** @description A new AI instance. The server is null for a profile that has an address of its own. A key is never part of it: that has an operation of its own, which the owner approves with the PIN. */
+		"draftyak.native.NewAiInstance": {
+			model: string | null;
+			name: string;
+			pluginId: string;
+			profile: string;
+			server: {
+				/** @description The owner accepts that drafts cross the local network unencrypted. */
+				allowPlaintextLan: boolean;
+				endpoint: string;
+				/** @enum {string} */
+				format: "json_schema" | "json_object" | "ollama";
+			} | null;
+			/** @enum {string} */
+			training: "no-train" | "may-train";
 		};
 		"draftyak.native.OutboxCancelResult": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
@@ -3386,6 +3474,231 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.AiInstanceList"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	createAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.NewAiInstance"];
+			};
+		};
+		responses: {
+			/** @description The new AI instance, or why not */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceSaved"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	changeAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				instanceId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.AiInstanceChange"];
+			};
+		};
+		responses: {
+			/** @description The changed AI instance, or why not */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceSaved"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	removeAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				instanceId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The removal of an AI instance and what its owner still has to know */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceRemoval"];
 				};
 			};
 			/** @description Invalid request */
