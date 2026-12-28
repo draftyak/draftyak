@@ -570,14 +570,34 @@ const switchedOff = /\.(?:skip|todo|fails|only)\b/;
 interface FoundTest {
 	/** The targets that its tags let it run on. */
 	readonly targets: readonly Target[];
+	/** The first lines of the blocks that it stands in, the innermost first. */
+	readonly blocks: readonly string[];
 }
 
 /** The targets that no tag in this text leaves out. */
-function taggedTargets(text: string): readonly Target[] {
+export function taggedTargets(text: string): readonly Target[] {
 	const tags = text.match(/requires:[\w-]+/g) ?? [];
 	return targets.filter((target) =>
 		tags.every((name) => systemTags.get(name)?.includes(target) ?? true),
 	);
+}
+
+// Biome's indentation shows where the blocks around a place start.
+function blocksAround(source: string, index: number): string[] {
+	const depthOf = (line: string): number => line.length - line.trimStart().length;
+	const lines = source.slice(0, index).split("\n");
+	const blocks: string[] = [];
+	let depth = depthOf(lines.pop() ?? "");
+	let started = true;
+	for (const line of lines.toReversed()) {
+		const own = depthOf(line);
+		if (!line.trim() || own > depth || (own === depth && started)) continue;
+		depth = own;
+		// An "else" and the end of a wrapped table belong to a line above them.
+		started = !/^\s*[)\]}]/.test(line);
+		if (started) blocks.push(line.trim());
+	}
+	return blocks;
 }
 
 // Biome starts every test call on a line of its own, and a wrapped `each` table ends at that
@@ -602,7 +622,10 @@ function scriptTests(source: string, title: string): FoundTest[] {
 			)
 		);
 	});
-	return tests.map(([, , options = ""]) => ({ targets: taggedTargets(options) }));
+	return tests.map(({ 2: options = "", index }) => ({
+		targets: taggedTargets(options),
+		blocks: blocksAround(source, index),
+	}));
 }
 
 function rustTests(source: string, title: string, command: string): FoundTest[] {
@@ -623,7 +646,7 @@ function rustTests(source: string, title: string, command: string): FoundTest[] 
 				/^[ \t]*#\[(?:\w+::)*test\b/m.test(attributes) &&
 				covers(/^[ \t]*#\[ignore\b/m.test(attributes)),
 		)
-		.map(() => ({ targets }));
+		.map(() => ({ targets, blocks: [] }));
 }
 
 /** Each test with this written title that a run of its file includes, so none that is switched off. */
