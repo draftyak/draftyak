@@ -82,6 +82,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"pageDevices GET /api/v1/devices admin confirmed served",
 		"listPlugins GET /api/v1/plugins admin confirmed served",
 		"pageAudit GET /api/v1/audit admin confirmed served",
+		"pageMailboxes GET /api/v1/mailboxes read confirmed served",
 		"pageConversations GET /api/v1/conversations read confirmed served",
 		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed served",
 		"getMessageBody GET /api/v1/messages/{messageId}/body read confirmed served",
@@ -151,6 +152,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	putOwnerSettings: ["admin"],
 	pageDevices: ["admin"],
 	pageAudit: ["admin"],
+	pageMailboxes: ["read"],
 	pageConversations: ["read"],
 	pageMessages: ["read"],
 	getMessageBody: ["read"],
@@ -286,6 +288,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 	];
 	const product = [
 		"getOwnerSettings",
+		"pageMailboxes",
 		"pageConversations",
 		"pageMessages",
 		"getMessageBody",
@@ -381,6 +384,7 @@ it("lets a query through to the paged lists only", () => {
 	expect(paged.map((row) => row.id)).toEqual([
 		"pageDevices",
 		"pageAudit",
+		"pageMailboxes",
 		"pageConversations",
 		"pageMessages",
 		"pageAccounts",

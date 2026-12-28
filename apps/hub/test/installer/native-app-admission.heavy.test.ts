@@ -357,6 +357,8 @@ async function prepare(configured: boolean): Promise<Built> {
 
 		exports: false,
 		report: false,
+		// As in tsdown.hub.config.ts: css-tree's default build reads its grammar from node_modules.
+		alias: { "css-tree": "css-tree/dist/csstree.esm" },
 		noExternal: [/.*/],
 		sourcemap: false,
 		outputOptions: { entryFileNames: "entry.mjs", codeSplitting: false },

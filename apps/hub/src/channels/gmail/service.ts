@@ -1,3 +1,4 @@
+import { EventLog } from "../../events/log.ts";
 import { MAX_WAIT_MS } from "../../kernel/clock.ts";
 import type {
 	ChannelService,
@@ -44,6 +45,7 @@ interface Opening {
 	restsUntil: number;
 }
 
+const appendEvent = EventLog.prototype.append;
 const pruneScans = NativeSyncCursors.prototype.prune;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -161,13 +163,29 @@ export function gmailChannelService(plugins: GmailPlugins): ChannelServiceFactor
 					: now.mono - mailbox.since >= BEHIND_MS
 						? "CHANNEL_MAILBOX_BEHIND"
 						: undefined;
-			if (fault !== undefined && fault !== mailbox.told) onError(fault);
-			mailbox.told = fault;
+			if (fault !== mailbox.told) {
+				mailbox.told = fault;
+				if (fault !== undefined) onError(fault);
+				changed(account);
+			}
 			if (now.mono < mailbox.cleanAt) return;
 			const removed = transact(database, (scope) =>
 				pruneScans.call(cursors, scope, account, SYNC_PRUNE_ROWS),
 			);
 			if (removed < SYNC_PRUNE_ROWS) mailbox.cleanAt = now.mono + HOUR_MS;
+		}
+
+		/** Has the devices read again how current the mailbox is. */
+		function changed({ accountId }: MetadataAccountRef): void {
+			transact(database, (scope) =>
+				appendEvent.call(events, scope, {
+					userId: ownerUserId,
+					accountId,
+					dataClass: "gmail.metadata",
+					kind: "accounts.changed",
+					ids: [accountId],
+				}),
+			);
 		}
 
 		/** Undefined when the text may not be asked for now. */

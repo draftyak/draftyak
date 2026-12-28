@@ -56,6 +56,7 @@ const PRODUCT_API_STATES: States = {
 	pageDevices: "served",
 	listPlugins: "served",
 	pageAudit: "served",
+	pageMailboxes: "served",
 	pageConversations: "served",
 	pageMessages: "served",
 	getMessageBody: "served",
@@ -150,6 +151,7 @@ export const DEVICE_ROUTE_ALLOWLIST: readonly DeviceRouteRow[] = Object.freeze(
 const QUERY_ROUTES: ReadonlySet<string> = new Set([
 	"pageDevices",
 	"pageAudit",
+	"pageMailboxes",
 	"pageConversations",
 	"pageMessages",
 	"pageAccounts",

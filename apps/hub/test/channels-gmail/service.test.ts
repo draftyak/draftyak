@@ -194,6 +194,8 @@ async function harness() {
 					Number(paused),
 				]),
 			),
+		/** How often the devices were told to read the accounts again. */
+		told: () => all("SELECT seq FROM main.events WHERE kind='accounts.changed'").length,
 		/** Rows that the hub's own connection has changed since it was opened. */
 		changes: () => all<{ n: number }>("SELECT total_changes() AS n")[0]?.n,
 	};
@@ -380,10 +382,12 @@ describe("a connected mailbox", () => {
 		const h = await harness();
 		h.connect();
 		h.gmail.pages.push(refused("PERMISSION_DENIED"));
+		const told = h.told();
 		h.start();
 		await h.pass(5 * MINUTE);
 		expect([h.asked().length, h.stops()]).toEqual([1, ["PERMISSION_DENIED"]]);
 		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_STOPPED"]);
+		expect(h.told()).toBe(told + 1);
 	});
 
 	it("says once that nothing has got through for hours, but not while it rests", async () => {
@@ -403,12 +407,15 @@ describe("a connected mailbox", () => {
 		h.pause(false);
 		h.gmail.refusal = new PluginActivationError("unavailable");
 		await h.gmail.end();
+		const told = h.told();
 		await hours(5);
-		expect(h.troubles).toEqual([]);
+		expect([h.troubles, h.told()]).toEqual([[], told]);
 		await hours(8);
-		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_BEHIND"]);
+		expect([h.troubles, h.told()]).toEqual([["CHANNEL_MAILBOX_BEHIND"], told + 1]);
 		h.gmail.refusal = undefined;
 		await hours(2);
+		// The devices hear as well that the mailbox goes on.
+		expect(h.told()).toBe(told + 2);
 		h.gmail.refusal = new PluginActivationError("unavailable");
 		await h.gmail.end();
 		await hours(7);

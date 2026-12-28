@@ -3,6 +3,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { PluginErrorCode } from "@draftyak/protocol/errors";
 import { INBOX_PAGE_ITEMS } from "@draftyak/protocol/inbox-api";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import { MAX_SEARCH_QUERY_SCALARS } from "../src/sync/search.ts";
@@ -347,6 +348,27 @@ function listSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>
 			}),
 			$defs: definitions(entity, [AUDIT_EVENT, "draftyak.entities.AuditActor"]),
 		},
+		"draftyak.native.MailboxPage": closed({
+			mailboxes: {
+				type: "array",
+				maxItems: 50,
+				items: closed({
+					accountId: device.id,
+					generation: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+					syncedAt: {
+						...nullable({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
+						description:
+							"When the hub last had everything that the mailbox holds; null until the first time.",
+					},
+					stopCode: {
+						...nullable({ type: "string", enum: [...PluginErrorCode.options] }),
+						description:
+							"Why the hub no longer asks for mail. Only connecting the mailbox again ends that.",
+					},
+				}),
+			},
+			nextId: nullable(device.id),
+		}),
 	};
 }
 

@@ -9,6 +9,8 @@ import {
 	DEVICE_PAGE_MAX_BYTES,
 	DEVICES_PATH,
 	listMaxBytes,
+	MAILBOX_PAGE_MAX_BYTES,
+	MAILBOXES_PATH,
 	PLUGIN_LIST_MAX_BYTES,
 	PLUGINS_PATH,
 } from "./list-paths.ts";
@@ -24,19 +26,24 @@ export interface NativeListApiRoutes {
 	): NativeApiResponse | undefined;
 }
 export interface NativeListApiRouteDescriptor {
-	readonly operationId: "pageDevices" | "listPlugins" | "pageAudit";
+	readonly operationId: "pageDevices" | "listPlugins" | "pageAudit" | "pageMailboxes";
 	readonly method: "GET";
-	readonly path: typeof DEVICES_PATH | typeof PLUGINS_PATH | typeof AUDIT_PATH;
+	readonly path:
+		| typeof DEVICES_PATH
+		| typeof PLUGINS_PATH
+		| typeof AUDIT_PATH
+		| typeof MAILBOXES_PATH;
 	readonly request: Readonly<{ schemaRef: null; maxBytes: 0 }>;
 	readonly response: Readonly<{
 		schemaRef:
 			| "draftyak.native.DevicePage"
 			| "draftyak.native.PluginList"
-			| "draftyak.native.AuditPage";
+			| "draftyak.native.AuditPage"
+			| "draftyak.native.MailboxPage";
 		maxBytes: number;
 	}>;
 	readonly errors: ReadonlyArray<Readonly<{ status: 400 | 403 | 503; code: NativeApiErrorCode }>>;
-	readonly security: Readonly<{ nativeOnly: true; capability: "admin" }>;
+	readonly security: Readonly<{ nativeOnly: true; capability: "read" | "admin" }>;
 }
 
 const invalid = Object.freeze({ status: 400, code: "INVALID_REQUEST" } as const);
@@ -48,6 +55,7 @@ function descriptor(
 	path: NativeListApiRouteDescriptor["path"],
 	schemaRef: NativeListApiRouteDescriptor["response"]["schemaRef"],
 	maxBytes: number,
+	capability: NativeListApiRouteDescriptor["security"]["capability"] = "admin",
 ): NativeListApiRouteDescriptor {
 	return Object.freeze({
 		operationId,
@@ -56,7 +64,7 @@ function descriptor(
 		request: Object.freeze({ schemaRef: null, maxBytes: 0 }),
 		response: Object.freeze({ schemaRef, maxBytes }),
 		errors: Object.freeze([invalid, forbidden, unavailable]),
-		security: Object.freeze({ nativeOnly: true, capability: "admin" }),
+		security: Object.freeze({ nativeOnly: true, capability }),
 	});
 }
 
@@ -65,6 +73,13 @@ export const NATIVE_LIST_API_ROUTE_DESCRIPTORS: readonly NativeListApiRouteDescr
 		descriptor("pageDevices", DEVICES_PATH, "draftyak.native.DevicePage", DEVICE_PAGE_MAX_BYTES),
 		descriptor("listPlugins", PLUGINS_PATH, "draftyak.native.PluginList", PLUGIN_LIST_MAX_BYTES),
 		descriptor("pageAudit", AUDIT_PATH, "draftyak.native.AuditPage", AUDIT_PAGE_MAX_BYTES),
+		descriptor(
+			"pageMailboxes",
+			MAILBOXES_PATH,
+			"draftyak.native.MailboxPage",
+			MAILBOX_PAGE_MAX_BYTES,
+			"read",
+		),
 	]);
 
 const encoder = new TextEncoder();
@@ -83,7 +98,7 @@ function positionOf(path: string, list: string, name: string): string | null | u
 	return Ulid.safeParse(id).success ? id : undefined;
 }
 
-/** The lists behind the Devices, Plugins and Audit screens. None can change anything. */
+/** The lists behind the Devices, Plugins, Audit and Accounts screens. None can change anything. */
 export function createNativeListApiRoutes(session: HubSession): NativeListApiRoutes {
 	const reads = createNativeListReads(session);
 	function page(peer: NativeDevicePeer, path: string): object | undefined {
@@ -92,6 +107,10 @@ export function createNativeListApiRoutes(session: HubSession): NativeListApiRou
 		if (path.startsWith(DEVICES_PATH)) {
 			const afterId = positionOf(path, DEVICES_PATH, "afterId");
 			return afterId === undefined ? undefined : reads.pageDevices(peer, afterId);
+		}
+		if (path.startsWith(MAILBOXES_PATH)) {
+			const afterId = positionOf(path, MAILBOXES_PATH, "afterId");
+			return afterId === undefined ? undefined : reads.pageMailboxes(peer, afterId);
 		}
 		const beforeId = positionOf(path, AUDIT_PATH, "beforeId");
 		return beforeId === undefined ? undefined : reads.pageAudit(peer, beforeId);

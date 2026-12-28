@@ -16,6 +16,7 @@ const DEVICES = "draftyak.native.DevicePage";
 const PLUGINS = "draftyak.native.PluginList";
 const AUDIT = "draftyak.native.AuditPage";
 const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
+const MAILBOXES = "draftyak.native.MailboxPage";
 const INVALID = /^Invalid native API description$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
@@ -49,20 +50,26 @@ function build(
 }
 
 describe("the lists in the API document", () => {
-	it("are the ones the hub serves, for a device that may administer it", () => {
+	it("are the ones the hub serves, each for the devices that may read it", () => {
 		const { paths, components } = build(lists());
-		expect(Object.keys(paths)).toEqual(["/api/v1/audit", "/api/v1/devices", "/api/v1/plugins"]);
-		for (const [path, id, cursor, schema, bytes] of [
-			["/api/v1/devices", "pageDevices", "afterId", DEVICES, 65_536],
-			["/api/v1/plugins", "listPlugins", undefined, PLUGINS, 65_536],
-			["/api/v1/audit", "pageAudit", "beforeId", AUDIT, 262_144],
+		expect(Object.keys(paths)).toEqual([
+			"/api/v1/audit",
+			"/api/v1/devices",
+			"/api/v1/mailboxes",
+			"/api/v1/plugins",
+		]);
+		for (const [path, id, cursor, schema, bytes, right] of [
+			["/api/v1/devices", "pageDevices", "afterId", DEVICES, 65_536, "admin"],
+			["/api/v1/plugins", "listPlugins", undefined, PLUGINS, 65_536, "admin"],
+			["/api/v1/audit", "pageAudit", "beforeId", AUDIT, 262_144, "admin"],
+			["/api/v1/mailboxes", "pageMailboxes", "afterId", MAILBOXES, 16_384, "read"],
 		] as const) {
 			expect(paths[path]).toEqual(document.paths[path]);
 			expect(components.schemas[schema]).toEqual(document.components.schemas[schema]);
 			const { get, ...rest } = paths[path] ?? {};
 			expect(rest).toEqual({});
 			expect(get?.operationId).toBe(id);
-			expect(get?.["x-draftyak-capability"]).toBe("admin");
+			expect(get?.["x-draftyak-capability"]).toBe(right);
 			expect(get).not.toHaveProperty("requestBody");
 			expect(
 				get?.parameters?.map(({ name, in: place, required }) => [name, place, required]),
@@ -105,8 +112,14 @@ describe("the lists in the API document", () => {
 			expect(() => build(lists(), [], { [id]: { oneOf: [{ type: "object" }] } })).toThrow(INVALID);
 	});
 
-	it("refuse to be described without all of their schemas", () => {
-		for (const missing of [[DEVICES], [PLUGINS], [AUDIT], [DEVICES, PLUGINS, AUDIT]])
+	it("refuse to be described without every one of their schemas", () => {
+		for (const missing of [
+			[DEVICES],
+			[PLUGINS],
+			[AUDIT],
+			[MAILBOXES],
+			[DEVICES, PLUGINS, AUDIT, MAILBOXES],
+		])
 			expect(() => build(lists(), missing)).toThrow(INVALID);
 	});
 });

@@ -6790,6 +6790,88 @@
         "required": ["accountId", "query", "before"],
         "type": "object"
       },
+      "draftyak.native.MailboxPage": {
+        "additionalProperties": false,
+        "properties": {
+          "mailboxes": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "accountId": {
+                  "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                  "maxLength": 26,
+                  "minLength": 26,
+                  "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                  "type": "string"
+                },
+                "generation": {
+                  "maximum": 9007199254740991,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "stopCode": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "AUTH_EXPIRED",
+                        "AUTH_REVOKED",
+                        "RATE_LIMITED",
+                        "QUOTA_EXCEEDED",
+                        "CURSOR_EXPIRED",
+                        "NOT_FOUND",
+                        "PERMISSION_DENIED",
+                        "TRANSIENT",
+                        "INVALID_INPUT",
+                        "UNSUPPORTED",
+                        "SEND_REJECTED",
+                        "SEND_UNCERTAIN"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the hub no longer asks for mail. Only connecting the mailbox again ends that."
+                },
+                "syncedAt": {
+                  "anyOf": [
+                    {
+                      "maximum": 9007199254740991,
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "When the hub last had everything that the mailbox holds; null until the first time."
+                }
+              },
+              "required": ["accountId", "generation", "syncedAt", "stopCode"],
+              "type": "object"
+            },
+            "maxItems": 50,
+            "type": "array"
+          },
+          "nextId": {
+            "anyOf": [
+              {
+                "description": "A ULID: 26 upper-case Crockford base32 characters.",
+                "maxLength": 26,
+                "minLength": 26,
+                "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": ["mailboxes", "nextId"],
+        "type": "object"
+      },
       "draftyak.native.OutboxCancelResult": {
         "$defs": {
           "draftyak.entities.OutboxState": {
@@ -9500,6 +9582,103 @@
           }
         },
         "x-draftyak-capability": "draft",
+        "x-draftyak-native-only": true
+      }
+    },
+    "/api/v1/mailboxes": {
+      "get": {
+        "operationId": "pageMailboxes",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "afterId",
+            "required": false,
+            "schema": {
+              "description": "A ULID: 26 upper-case Crockford base32 characters.",
+              "maxLength": 26,
+              "minLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/draftyak.native.MailboxPage"
+                },
+                "x-draftyak-max-bytes": 16384
+              }
+            },
+            "description": "Mailbox page: how current each connected mailbox is"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_REQUEST"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["INVALID_REQUEST"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "FORBIDDEN"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["FORBIDDEN"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "UNAVAILABLE"
+                },
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "code": {
+                      "enum": ["UNAVAILABLE"],
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Unavailable"
+          }
+        },
+        "x-draftyak-capability": "read",
         "x-draftyak-native-only": true
       }
     },

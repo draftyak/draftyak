@@ -428,6 +428,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/devices", 65_536],
 		["/api/v1/plugins", 65_536],
 		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
+		["/api/v1/mailboxes", 16_384],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
 		["/api/v1/search", 1_048_576],
