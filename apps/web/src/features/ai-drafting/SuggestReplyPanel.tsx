@@ -83,17 +83,32 @@ function tokensText(tokens: ApiDraftRun["tokens"]): string {
 	return `${tokens.input ?? "an unknown number"} read, ${tokens.output} written`;
 }
 
+/** What of a long conversation didn't fit into the request. */
+function leftOutTexts({
+	omittedMessages,
+	truncatedCharacters,
+}: Pick<ApiDraftRun, "omittedMessages" | "truncatedCharacters">): readonly string[] {
+	const texts: string[] = [];
+	if (omittedMessages === 1) texts.push("the oldest message");
+	else if (omittedMessages) texts.push(`the ${omittedMessages} oldest messages`);
+	if (truncatedCharacters === 1) texts.push("1 character of a long message");
+	else if (truncatedCharacters) texts.push(`${truncatedCharacters} characters of long messages`);
+	return texts;
+}
+
 /** What a run used, and what the model wrote to the owner. Its words are never more than text. */
 function RunFacts({
-	run: { destination, model, ownerNotes, questions, retryAt, state, tokens },
+	run,
 	title,
 }: {
 	readonly run: ApiDraftRun;
 	readonly title: ReactNode;
 }): ReactElement {
+	const { destination, model, ownerNotes, questions, retryAt, state, tokens } = run;
 	const id = useId();
 	const running = state === "RUNNING";
 	const wait = displayTime(retryAt);
+	const leftOut = leftOutTexts(run);
 	return (
 		<section aria-labelledby={id}>
 			<h4 id={id}>{title}</h4>
@@ -110,6 +125,14 @@ function RunFacts({
 					<>
 						<dt>Tokens</dt>
 						<dd>{tokensText(tokens)}</dd>
+					</>
+				)}
+				{leftOut.length > 0 && (
+					<>
+						<dt>What the model wasn't shown</dt>
+						{leftOut.map((text) => (
+							<dd key={text}>{text}</dd>
+						))}
 					</>
 				)}
 				{wait.dateTime !== null && (

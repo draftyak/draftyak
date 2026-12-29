@@ -754,6 +754,19 @@ describe("what the model wrote", () => {
 		expect(within(panel()).queryByRole("button", { name: "Send" })).toBeNull();
 	});
 
+	it.each([
+		[2, 40, "the 2 oldest messages | 40 characters of long messages"],
+		[1, 0, "the oldest message"],
+		[0, 1, "1 character of a long message"],
+	])("tells what of a long conversation it wasn't shown", async (omitted, truncated, text) => {
+		const h = await shown({ current: suggested() });
+		const left = { omittedMessages: omitted, truncatedCharacters: truncated };
+		await reply(h, "run", succeeded(left));
+		expect(facts("About the suggestion in revision 3")).toMatchObject({
+			"What the model wasn't shown": text,
+		});
+	});
+
 	it("leaves out empty notes", async () => {
 		const h = await shown({ current: suggested() });
 		await reply(h, "run", succeeded({ ownerNotes: " \n", questions: [] }));
