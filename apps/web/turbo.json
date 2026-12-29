@@ -9,6 +9,8 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/app/src-tauri/isolation/hook.js",
+        "$TURBO_ROOT$/apps/app/src-tauri/src/backup.rs",
+        "$TURBO_ROOT$/apps/app/src-tauri/src/backup/native.rs",
         "$TURBO_ROOT$/apps/app/src-tauri/tauri.conf.json"
       ]
     }

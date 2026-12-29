@@ -6,6 +6,7 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import type { BackupController } from "../recovery/backup-controller.ts";
 import { AuditScreen } from "./AuditScreen.tsx";
 import { DevicesScreen } from "./DevicesScreen.tsx";
 import type { DesktopController, DesktopFailure, DesktopSnapshot } from "./desktop-controller.ts";
@@ -18,6 +19,8 @@ import "./desktop-screens.css";
 
 export interface DesktopScreensProps {
 	readonly controller: Pick<DesktopController, "getSnapshot" | "subscribe" | "show" | "hide">;
+	/** Without one, no backup is offered. */
+	readonly backup?: BackupController | null;
 }
 
 const SCREENS: readonly {
@@ -62,7 +65,13 @@ function statusText({ status, view, pageNumber }: DesktopSnapshot, loading: stri
 	}
 }
 
-function ScreenContent({ snapshot }: { readonly snapshot: DesktopSnapshot }): ReactElement | null {
+function ScreenContent({
+	snapshot,
+	backup,
+}: {
+	readonly snapshot: DesktopSnapshot;
+	readonly backup: BackupController | null;
+}): ReactElement | null {
 	const { access, view } = snapshot;
 	if (access === null) return null;
 	switch (view?.screen) {
@@ -71,7 +80,7 @@ function ScreenContent({ snapshot }: { readonly snapshot: DesktopSnapshot }): Re
 		case "plugins":
 			return <PluginsScreen snapshot={snapshot} list={view.list} />;
 		case "security":
-			return <SecurityScreen access={access} scheduling={view.scheduling} />;
+			return <SecurityScreen access={access} scheduling={view.scheduling} backup={backup} />;
 		case "audit":
 			return <AuditScreen page={view.page} />;
 		case "settings":
@@ -104,7 +113,7 @@ function Pages({ snapshot }: { readonly snapshot: DesktopSnapshot }): ReactEleme
 }
 
 /** The devices, plugins, security, audit and owner time zone screens of the desktop app. */
-export function DesktopScreens({ controller }: DesktopScreensProps): ReactElement {
+export function DesktopScreens({ controller, backup = null }: DesktopScreensProps): ReactElement {
 	const headingId = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
 	const { onBlur, onFocus } = useFocusFallback(heading);
@@ -161,7 +170,7 @@ export function DesktopScreens({ controller }: DesktopScreensProps): ReactElemen
 				</p>
 				{failure !== null && <p role="alert">{FAILURES[failure]}</p>}
 				<div aria-busy={status === "loading"}>
-					<ScreenContent snapshot={snapshot} />
+					<ScreenContent snapshot={snapshot} backup={backup} />
 				</div>
 				<Pages snapshot={snapshot} />
 			</section>

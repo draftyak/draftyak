@@ -1,5 +1,6 @@
 import { createDesktopPage } from "../src/desktop/create-desktop-page.tsx";
 import type { DesktopOperation, ShellState } from "../src/desktop/desktop-bridge.ts";
+import type { BackupState } from "../src/recovery/backup-port.ts";
 import {
 	auditEvent,
 	auditPage,
@@ -17,6 +18,7 @@ import {
 } from "../test/desktop/desktop-fixtures.ts";
 import { fakeShell, shellState } from "../test/desktop/shell-fixture.ts";
 import { send, page as sendsPage } from "../test/desktop-scheduling/sends-fixture.ts";
+import { backupState, fakeBackups } from "../test/recovery/backup-fixture.ts";
 import "../src/desktop/page.css";
 
 export interface ScriptedDesktop {
@@ -27,6 +29,8 @@ export interface ScriptedDesktop {
 	readonly closes: number;
 	/** The native side changes its state and says so. */
 	change(changes: Partial<ShellState>): void;
+	/** The same for the state of its backups. */
+	changeBackup(changes: Partial<BackupState>): void;
 	refuse(command: "openSetup" | "retry" | "selectMode", code: string): void;
 	/** Without a connection every request fails, and the event stream ends. */
 	setConnected(connected: boolean): void;
@@ -91,7 +95,8 @@ const live = () => bridge.streams.filter((stream) => !stream.signal.aborted && !
 
 const root = document.getElementById("root");
 if (root === null) throw new Error("DYTEST missing application root");
-const page = createDesktopPage(root, { shell, bridge });
+const backup = fakeBackups(backupState({ last: null }));
+const page = createDesktopPage(root, { shell, bridge, backup });
 
 const scripted: ScriptedDesktop = {
 	get operations() {
@@ -109,6 +114,10 @@ const scripted: ScriptedDesktop = {
 	change(changes) {
 		shell.now = shellState({ ...shell.now, ...changes });
 		shell.announce();
+	},
+	changeBackup(changes) {
+		backup.now = backupState({ ...backup.now, ...changes });
+		backup.announce();
 	},
 	refuse: shell.refuse,
 	setConnected(next) {

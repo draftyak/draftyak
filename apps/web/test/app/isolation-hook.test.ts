@@ -5,6 +5,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { afterEach, expect, it, vi } from "vitest";
 import { nativeBridge } from "../../src/desktop/native-bridge.ts";
 import { nativeShell } from "../../src/desktop/native-shell.ts";
+import { nativeBackup } from "../../src/recovery/native-backup.ts";
 import { id } from "../desktop/desktop-fixtures.ts";
 
 type Hook = (message: unknown) => unknown;
@@ -106,6 +107,46 @@ it("passes on every call that the page's bridge makes for the hub", async () => 
 	stopped.abort();
 	await stream;
 	expect(new Set(passed)).toEqual(new Set(["hub_request", "hub_events", "hub_events_stop"]));
+});
+
+it("passes on every call for a backup, which says nothing about the backup", async () => {
+	const passed: string[] = [];
+	vi.stubGlobal("isTauri", true);
+	vi.stubGlobal("window", {
+		__TAURI_INTERNALS__: {
+			transformCallback: () => 7,
+			async invoke(cmd: string, payload: Readonly<Record<string, unknown>>) {
+				const { channel } = payload;
+				const message = call(
+					cmd,
+					channel instanceof Channel ? { channel: channel.toJSON() } : payload,
+				);
+				expect(hook(message)).toBe(message);
+				passed.push(cmd);
+				return { step: "idle", percent: null, silent: false, code: null, last: null };
+			},
+		},
+	});
+	const backup = nativeBackup();
+	backup?.watch(() => {});
+	await backup?.state();
+	await backup?.start();
+	await backup?.choose();
+	await backup?.stop();
+	expect(passed).toEqual([
+		"backup_watch",
+		"backup_state",
+		"backup_start",
+		"backup_choose",
+		"backup_stop",
+	]);
+	for (const cmd of passed)
+		for (const more of [{ path: "DYTEST" }, { channel: "__CHANNEL__:7", id: ITEM }, null])
+			expect(() => hook(call(cmd, more)), cmd).toThrow("SHELL_IPC_FORBIDDEN");
+	expect(() => hook(call("backup_watch", {}))).toThrow("SHELL_IPC_FORBIDDEN");
+	expect(() => hook(call("backup_start", { channel: "__CHANNEL__:7" }))).toThrow(
+		"SHELL_IPC_FORBIDDEN",
+	);
 });
 
 it("refuses hub calls in any other form", () => {

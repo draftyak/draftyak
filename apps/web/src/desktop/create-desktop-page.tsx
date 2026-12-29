@@ -4,6 +4,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { type MountedApplication, mountApplication } from "../app/mount-application.tsx";
 import { createSnapshotStore } from "../platform/snapshot-store.ts";
+import type { BackupPort } from "../recovery/backup-port.ts";
 import type { DesktopBridge, DesktopShell, ShellMode } from "./desktop-bridge.ts";
 import {
 	createDesktopPlatform,
@@ -22,6 +23,8 @@ export interface DesktopPageOptions {
 	readonly shell: DesktopShell | null;
 	/** The way to the hub, if there is one. The page owns it from here on and closes it once. */
 	readonly bridge: DesktopBridge | null;
+	/** The native app's backups, if it makes any. */
+	readonly backup?: BackupPort | null;
 }
 
 export interface DesktopPage {
@@ -43,7 +46,7 @@ const ASK_LOST_HUB_MS = 30_000;
 /** The desktop app's page: the screens up to a confirmed computer, then the application. */
 export function createDesktopPage(
 	root: HTMLElement,
-	{ shell, bridge: given }: DesktopPageOptions,
+	{ shell, bridge: given, backup = null }: DesktopPageOptions,
 ): DesktopPage {
 	const bridge = given ?? createUnavailableBridge();
 	const trouble = createSnapshotStore<HubTrouble>(null);
@@ -81,7 +84,7 @@ export function createDesktopPage(
 				platform,
 				baseUrl: new URL(DESKTOP_API_ORIGIN),
 				history: createMemoryHistory(),
-				extend: (parts) => createDesktopViews(platform, parts),
+				extend: (parts) => createDesktopViews(platform, parts, backup),
 			}),
 		);
 		const stopAsking = askWhileLost(platform, application);
