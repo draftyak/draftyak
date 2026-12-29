@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { DataClass } from "@draftyak/protocol/data-class";
 import { SendReview } from "@draftyak/protocol/device-api";
+import type { Account } from "@draftyak/protocol/entities/account";
 import { OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import { type Flag, Flags, flagsHash } from "@draftyak/protocol/flags";
 import { canonicalize } from "@draftyak/protocol/jcs";
@@ -181,6 +182,14 @@ Object.freeze(NATIVE_OUTBOX_VOID_REASONS);
 export type NativeOutboxVoidReason = (typeof NATIVE_OUTBOX_VOID_REASONS)[number];
 /** What became of an item whose ground is gone. */
 export type NativeOutboxWithdrawal = "withdrawn" | "kept" | "damaged";
+/** How the items that an account still had waiting ended when it was disconnected. */
+export interface NativeOutboxDisconnectCounts {
+	readonly cancelled: number;
+	/** A send attempt may have delivered these. */
+	readonly unknown: number;
+	/** How many of both couldn't be verified. */
+	readonly damaged: number;
+}
 interface Move {
 	readonly from: readonly OutboxState[];
 	readonly state: OutboxState;
@@ -255,6 +264,23 @@ const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
 const endApprovals = ApprovalRows.prototype.end;
 const assertApprovalsIntact = ApprovalRows.prototype.assertIntact;
+const listed = (states: readonly OutboxState[]): string =>
+	states.map((state) => `'${state}'`).join(",");
+const WAITING = `state IN (${listed(moves["outbox.cancelled"].from)})`;
+const WAITING_ITEMS = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
+ FROM main.outbox WHERE account_id=? AND ${WAITING} ORDER BY id`;
+const UNKNOWN_STATE = `SELECT 1 FROM main.outbox WHERE account_id=?
+ AND state NOT IN (${listed(OutboxState.options)}) LIMIT 1`;
+/** The last thing that the log says about a send of each of these items. */
+const LAST_SENDS = `SELECT json_extract(refs,'$.outbox') AS id,action,max(seq) AS seq
+ FROM main.audit_events WHERE action LIKE 'send.%'
+ AND json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)) GROUP BY 1`;
+/** After any other of its entries, a send may have gone out. */
+const nothingSent: ReadonlySet<string> = new Set([
+	"send.failed",
+	"send.needs_reapproval",
+	"send.expired",
+]);
 const ROW = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,
  CASE WHEN typeof(user_id)='text' AND length(CAST(user_id AS BLOB))=26 THEN user_id ELSE NULL END AS user_id,
  CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id ELSE NULL END AS account_id,
@@ -1263,6 +1289,109 @@ export class NativeOutboxProposals {
 			return "withdrawn";
 		});
 	}
+	/**
+	 * Ends every item that an account still has waiting when it is disconnected, for good. A damaged
+	 * item doesn't hold that up, since nothing is sent from the account any more. Only its id and its
+	 * state count then, and the log names it as damaged.
+	 */
+	endForDisconnect(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		accountId: string,
+	): NativeOutboxDisconnectCounts {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const { ownerUserId } = registry.state.call(this.#registry, tx),
+				stored: AccountRecord | undefined = apply(accountGet, this.#accounts, [
+					tx,
+					ownerUserId ?? refused(),
+					id(accountId),
+				]),
+				account = stored?.account;
+			if (account?.status !== "disconnecting" || tx.get(UNKNOWN_STATE, [accountId])) refused();
+			const waiting = tx
+				.all<{ id: string | null }>(WAITING_ITEMS, [accountId])
+				.map((row) => id(row.id));
+			if (waiting.length === 0) return Object.freeze({ cancelled: 0, unknown: 0, damaged: 0 });
+			// Once a send of it began, only a damaged item can still be waiting.
+			const sent = new Set(
+					tx
+						.all<{ id: string; action: string }>(LAST_SENDS, [JSON.stringify(waiting)])
+						.filter(({ action }) => !nothingSent.has(action))
+						.map((row) => row.id),
+				),
+				stays = (outboxId: string): boolean =>
+					original.withdrawItem.call(this, tx, scope, outboxId, null) !== "withdrawn",
+				// Asked twice, because a read that failed only once looks like damage.
+				damaged = waiting
+					.filter((outboxId) => !sent.has(outboxId) && stays(outboxId))
+					.filter(stays);
+			for (const outboxId of damaged) this.#endDamaged(tx, scope, account, outboxId, false);
+			// A draft has one item at most that is live or may have been sent, so these follow the others.
+			for (const outboxId of sent) this.#endDamaged(tx, scope, account, outboxId, true);
+			return Object.freeze({
+				cancelled: waiting.length - sent.size,
+				unknown: sent.size,
+				damaged: damaged.length + sent.size,
+			});
+		});
+	}
+	#endDamaged(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		account: Account,
+		outboxId: string,
+		sent: boolean,
+	): void {
+		const at = this.#now(),
+			log = (action: "outbox.damaged" | "outbox.unknown" | "outbox.cancelled") =>
+				revision.auditOutboxInTransaction.call(this.#revisions, tx, action, outboxId);
+		let intact = true,
+			loaded: Loaded | undefined;
+		try {
+			this.#assertApprovalsIntact(tx, outboxId);
+		} catch {
+			// Damaged approvals stay as they are, since nothing accepts them.
+			intact = false;
+		}
+		if (intact) this.#endApprovals(tx, outboxId, at, "policy");
+		log("outbox.damaged");
+		try {
+			loaded = sent ? undefined : this.#authenticatedLoad(tx, outboxId);
+		} catch {
+			/* The row says nothing that could be kept. */
+		}
+		if (loaded) {
+			// Only the approvals or the draft are damaged. The draft stays locked and goes with its account.
+			const { record: item } = loaded,
+				updatedAt = Math.max(at, item.updatedAt);
+			this.#save(
+				scope,
+				{ ...item, state: "CANCELLED", stateReason: null, updatedAt },
+				"outbox.cancelled",
+				false,
+				loaded,
+			);
+			return;
+		}
+		// This entry also outdates every earlier copy of the row, for good.
+		log(sent ? "outbox.unknown" : "outbox.cancelled");
+		if (
+			tx.run(`UPDATE main.outbox SET state=? WHERE id=? AND account_id=? AND ${WAITING}`, [
+				sent ? "UNKNOWN" : "CANCELLED",
+				outboxId,
+				account.id,
+			]).changes !== 1
+		)
+			refused();
+		appendEvent.call(this.#events, scope, {
+			userId: account.userId,
+			accountId: account.id,
+			dataClass: account.channel === "email" ? "gmail.content" : "slack.content",
+			kind: "outbox.changed",
+			ids: [outboxId],
+		});
+	}
 	/** Reads all that `#end` relies on before anything changes, because a write can't be undone in part. */
 	#assertEndable(tx: SqlTransaction, item: NativeProposalRecord): void {
 		const { draft, lockId } = revision.currentInTransaction.call(this.#revisions, tx, item.binding);
@@ -1973,6 +2102,7 @@ const original = Object.freeze({
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
 	withdrawItem: NativeOutboxProposals.prototype.withdrawItem,
+	endForDisconnect: NativeOutboxProposals.prototype.endForDisconnect,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
 	isDamaged: NativeOutboxProposals.prototype.isDamaged,
 	settle: NativeOutboxProposals.prototype.settle,
@@ -2077,6 +2207,20 @@ export function withdrawNativeOutboxTarget(
 	reason: NativeOutboxVoidReason | null,
 ): NativeOutboxWithdrawal {
 	return original.withdrawItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/**
+ * Ends all that an account still has waiting, in the write that disconnects it. The account's stored
+ * status has to say so already. A refusal undoes all of that write.
+ */
+export function endNativeOutboxForDisconnectInTransaction(
+	target: unknown,
+	tx: SqlTransaction,
+	accountId: string,
+): NativeOutboxDisconnectCounts {
+	const receiver = actual(target);
+	return original.join.call(receiver, tx, (joined: SqlTransaction, scope: WorkScope) =>
+		original.endForDisconnect.call(receiver, joined, scope, accountId),
+	) as NativeOutboxDisconnectCounts;
 }
 /** Tightens one item in the caller's write; the target accepts only the void reasons. */
 export function voidNativeOutboxTarget(
