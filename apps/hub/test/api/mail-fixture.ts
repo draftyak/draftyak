@@ -30,6 +30,7 @@ import { type NativeApiFixture, openNativeApi } from "./native-api-fixture.ts";
 /** Marks what no answer may contain. */
 export const HTML = "<p>DYTEST-secret-html</p>";
 export const CURSOR = "DYTEST-secret-cursor";
+export const ADDRESS = "https://example.invalid/?token=DYTEST-secret-link";
 const RAW = new TextEncoder().encode("Subject: DYTEST-secret-raw\r\n\r\nDYTEST");
 const rawSha256 = createHash("sha256").update(RAW).digest("hex");
 
@@ -82,6 +83,7 @@ export function parsedMail(changes: Partial<ParsedMail> = {}): ParsedMail {
 			links: [],
 			suspectedInstructions: false,
 		},
+		linkAddresses: [ADDRESS],
 		...(changes.bodyRefusal === undefined && { untrustedHtml: HTML }),
 		attachments: [],
 		...changes,

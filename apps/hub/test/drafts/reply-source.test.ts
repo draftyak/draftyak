@@ -834,6 +834,20 @@ describe("native immutable reply source association", () => {
 		expect(savedLink(f, input.draftId)).toEqual(row);
 	});
 
+	it("still finds the mail when the addresses of its links are stored with it", async () => {
+		const f = await fixture(),
+			source = await f.seed("DYTEST https://a.example.invalid/?token=DYTEST-link"),
+			input = creation(f, source),
+			first = createLink(f, input, source);
+		const stored = f.store.read((sql) =>
+			sql.get<{ json: string }>("SELECT parsed_json AS json FROM main.content_parsed_messages"),
+		);
+		expect(stored?.json).toContain("token=DYTEST-link");
+		expect(readLink(f, input)).toEqual(first);
+		expect(answeredMail(f, input)).toEqual(source.mail);
+		expect(JSON.stringify(source.mail)).not.toContain("DYTEST-link");
+	});
+
 	it("refuses another extraction of the same raw message that changes only Reply-To", async () => {
 		const f = await fixture(),
 			source = await f.seed(),

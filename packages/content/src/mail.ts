@@ -40,6 +40,8 @@ export interface ParsedMail {
 	readonly references?: string;
 	readonly date?: string;
 	readonly body: HygieneResult;
+	/** Where the body's links lead, link 1 first. For the hub alone: a page gets only the hosts. */
+	readonly linkAddresses?: readonly string[];
 	/** Accepted decoded MIME HTML, still untrusted display data; never prompt text. */
 	readonly untrustedHtml?: string;
 	/** The body was withheld; headers, authentication and attachment metadata remain available. */

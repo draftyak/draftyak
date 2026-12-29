@@ -14,7 +14,14 @@ import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { HubStore, type SqlReader } from "../../src/store/store.ts";
 import { admit, bootstrap, device, idOf, type TestDevice } from "../authz/native-fixture.ts";
-import { CURSOR, HTML, type Mailbox, type MailFixture, openMailApi } from "./mail-fixture.ts";
+import {
+	ADDRESS,
+	CURSOR,
+	HTML,
+	type Mailbox,
+	type MailFixture,
+	openMailApi,
+} from "./mail-fixture.ts";
 import { closeNativeApis, openNativeApi } from "./native-api-fixture.ts";
 
 // mail.ts keeps these methods when it loads, so both hooks go in first.
@@ -35,7 +42,7 @@ Authorizer.prototype.assertCurrentGrant = function (...input) {
 	if (userId === undefined) assertGrant.apply(this, input);
 };
 const { createNativeApiRouter } = await import("../../src/api/router.ts");
-const { MAIL_ROW_BYTES } = await import("../../src/api/mail.ts");
+const { createNativeMailReads, MAIL_ROW_BYTES } = await import("../../src/api/mail.ts");
 
 let f: MailFixture;
 let owner: TestDevice;
@@ -369,7 +376,7 @@ describe("what is shown", () => {
 			expect(get(path)).toEqual(UNAVAILABLE);
 	});
 
-	it("never answers with the HTML, a raw reference or a provider cursor", async () => {
+	it("never answers with the HTML, a link's address, a raw reference or a provider cursor", async () => {
 		const box = await f.mailbox();
 		const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
 		const stored = f.session.store.read((sql) =>
@@ -379,6 +386,7 @@ describe("what is shown", () => {
 			),
 		);
 		expect(stored).toMatchObject({ json: expect.stringContaining(HTML), raw: box.rawRef });
+		expect(stored?.json).toContain(ADDRESS);
 		expect(stored?.cursor).toContain(CURSOR);
 		const conversationId = onlyConversation(box);
 		for (const path of [conversationsPath(box.id), messagesPath(conversationId), bodyPath(id)]) {
@@ -387,6 +395,43 @@ describe("what is shown", () => {
 			expect(text).not.toMatch(/DYTEST-secret|untrustedHtml|rawSha256|<p>/);
 			expect(text).not.toContain(box.rawRef);
 		}
+		const others = [box.thread("a"), box.search("DYTEST")];
+		expect(JSON.stringify(others)).toContain("DYTEST-secret-html");
+		expect(JSON.stringify(others)).not.toContain(ADDRESS);
+	});
+});
+
+describe("where a link leads", () => {
+	const address = (messageId: string, link: number, peer = owner.peer): string | undefined =>
+		createNativeMailReads(f.session).getLinkAddress(peer, messageId, link);
+
+	it("is said for each number that the message has", async () => {
+		const box = await f.mailbox();
+		const linkAddresses = Array.from({ length: 512 }, (_, index) => `https://a.invalid/${index}`);
+		const [id, none] = box.seed([
+			{ thread: "a", at: 1, labels: ["SPAM"], mail: { linkAddresses } },
+			{ thread: "a", at: 2, mail: { linkAddresses: [] } },
+		]) as [string, string];
+		expect(linkAddresses.map((_, index) => address(id, index + 1))).toEqual(linkAddresses);
+		expect(address(none, 1)).toBeUndefined();
+		expect(address(box.seed([{ thread: "a", at: 3 }])[0] as string, 2)).toBeUndefined();
+	});
+
+	it("isn't said for a number or an id that can't be", async () => {
+		const [id] = (await f.mailbox()).seed([{ thread: "a", at: 1 }]) as [string];
+		const invalid = expect.objectContaining({ code: "INVALID_REQUEST" });
+		for (const link of [0, -1, 1.5, 513, Number.NaN, "1" as unknown as number])
+			expect(() => address(id, link)).toThrow(invalid);
+		expect(() => address("DYTEST", 1)).toThrow(invalid);
+	});
+
+	it("isn't said to a device without the right to read, nor to another user", async () => {
+		const [id] = (await f.mailbox()).seed([{ thread: "a", at: 1 }]) as [string];
+		expect(address(id, 1)).toBe(ADDRESS);
+		const forbidden = expect.objectContaining({ code: "FORBIDDEN" });
+		expect(() => address(id, 1, unconfirmed.peer)).toThrow(forbidden);
+		userId = newId();
+		expect(() => address(id, 1)).toThrow(forbidden);
 	});
 });
 
@@ -625,6 +670,8 @@ describe("what looks the same as an unknown id", () => {
 		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
 		expect(get(messagesPath(conversationId, `5.${newId()}`))).toEqual(NOT_FOUND);
 		expect(get(bodyPath(messageId))).toEqual(NOT_FOUND);
+		const reads = createNativeMailReads(f.session);
+		expect(reads.getLinkAddress(owner.peer, messageId, 1)).toBeUndefined();
 		expect(box.id).toBeDefined();
 	};
 	const idsOf = (messageId: string): string =>

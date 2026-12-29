@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ParsedMail } from "@draftyak/content";
+import { MAX_LINKS } from "@draftyak/content/links";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
 import { MAX_EMAIL_LIST_ITEMS } from "@draftyak/protocol/entities/common";
 import { EmailConversation } from "@draftyak/protocol/entities/conversation";
@@ -83,6 +84,11 @@ export interface NativeMailReads {
 		conversationId: string,
 		before: string | null,
 	): MessagePage | undefined;
+	/**
+	 * Where the message's link with this number leads. An address can hold a secret, so it is for
+	 * the app alone: no page and no log gets it.
+	 */
+	getLinkAddress(peer: NativeDevicePeer, messageId: string, link: number): string | undefined;
 	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | undefined;
 	/** The query and what it finds are the owner's alone: no error, log or event may hold them. */
 	searchMail(
@@ -152,6 +158,8 @@ const MESSAGES = `SELECT m.internal_date AS at,m.id AS id FROM ${PARSED} WHERE $
  ORDER BY m.internal_date DESC,m.id DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
 const OLDEST = `SELECT m.id AS id FROM ${PARSED} WHERE ${IN_THREAD}
  ORDER BY m.internal_date,m.id LIMIT 1`;
+const OWN_MESSAGE =
+	"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?";
 // INBOX and UNREAD come first, so that the limit can't hide them.
 const LABELS = `SELECT l.value AS label FROM ${PARSED} JOIN json_each(m.label_json) l
  WHERE ${IN_THREAD} GROUP BY l.value
@@ -552,15 +560,20 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 					);
 				});
 			},
+			getLinkAddress(peer, messageId, link): string | undefined {
+				const selected = requestId(messageId);
+				if (!Number.isInteger(link) || link < 1 || link > MAX_LINKS)
+					throw new MailReadError("INVALID_REQUEST");
+				return answer(peer, (sql, owner) => {
+					const found = located(sql, owner, OWN_MESSAGE, selected);
+					const message = found && stored(sql, found.box, selected);
+					return message?.mail.linkAddresses?.[link - 1];
+				});
+			},
 			getMessageBody(peer, messageId): MessageBody | undefined {
 				const selected = requestId(messageId);
 				return answer(peer, (sql, owner) => {
-					const found = located(
-						sql,
-						owner,
-						"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?",
-						selected,
-					);
+					const found = located(sql, owner, OWN_MESSAGE, selected);
 					const mail = found && stored(sql, found.box, selected);
 					return mail && Object.freeze(MessageBody.parse(body(found.box, mail)));
 				});
