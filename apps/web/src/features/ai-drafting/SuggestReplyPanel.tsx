@@ -35,6 +35,8 @@ export interface SuggestReplyPanelProps {
 	readonly snapshot: ReadyDraft;
 	/** Why the hub didn't write a suggestion by itself, once it reports that for a conversation. */
 	readonly automaticRefusal?: string | null;
+	/** Shows the page where the owner chooses and sets up AI providers, if there is one. */
+	readonly onOpenProviders?: (() => void) | undefined;
 }
 
 const BLOCKS: Readonly<Partial<Record<AskBlock, string>>> = {
@@ -43,6 +45,19 @@ const BLOCKS: Readonly<Partial<Record<AskBlock, string>>> = {
 	undecided: "Decide first which text to keep, then ask.",
 	"too-long": "What you wrote here is too long for your hub. Shorten it, then ask.",
 };
+
+/** What the owner can settle on the page with the AI providers: reasons of a route, then of a refusal. */
+const SET_UP_THERE: ReadonlySet<string> = new Set([
+	"not-chosen",
+	"provider",
+	"not-allowed",
+	"NOT_CHOSEN",
+	"NOT_ALLOWED",
+	"DISABLED",
+	"MODEL_MISSING",
+	"KEY_MISSING",
+	"CONSENT_MISSING",
+]);
 
 function readyText({ revision, superseded }: ReadyDraft, rev: number): string {
 	if (revision.rev < rev) return "The suggestion is ready and is being loaded.";
@@ -202,13 +217,14 @@ export function SuggestReplyPanel({
 	suggestions,
 	snapshot,
 	automaticRefusal = null,
+	onOpenProviders,
 }: SuggestReplyPanelProps): ReactElement | null {
 	const { draft, revision, changed, waiting } = snapshot;
 	const read = () => suggestions.get(draft.id);
 	const state = useSyncExternalStore(suggestions.subscribe, read, read);
 	const id = useId();
 	const keptFocus = useKeptFocus();
-	const { instruction, written, providers } = state;
+	const { instruction, written, providers, route } = state;
 	const block = askBlock(snapshot, state);
 	// Once the reply is sent or dropped, it doesn't matter any more how a request went.
 	const attempt = block === "never" ? null : state.attempt;
@@ -224,6 +240,10 @@ export function SuggestReplyPanel({
 	const failed = tried?.state === "FAILED" ? tried : null;
 	const failedAt = failed === null ? undefined : providerOf(failed);
 	const problem = problemText(attempt);
+	const setUp =
+		block !== "never" &&
+		(SET_UP_THERE.has(route?.refusal ?? "") ||
+			(attempt?.status === "declined" && SET_UP_THERE.has(attempt.reason)));
 	const why = block === null ? undefined : BLOCKS[block];
 	const ask = ({ detail }: MouseEvent): void => {
 		// The answer to the first click of a double click can bring a text that nobody has read yet.
@@ -249,7 +269,7 @@ export function SuggestReplyPanel({
 						A suggestion becomes the next revision of this reply and takes the place of its text.
 						The text before it stays in the revision history. No mail is sent.
 					</p>
-					<WhoGetsWhat providers={providers} route={state.route} />
+					<WhoGetsWhat providers={providers} route={route} />
 					{automaticRefusal !== null && (
 						<p>Not suggested automatically. {automaticRefusalText(automaticRefusal)}</p>
 					)}
@@ -297,6 +317,11 @@ export function SuggestReplyPanel({
 					</p>
 				)}
 			</div>
+			{setUp && onOpenProviders !== undefined && (
+				<button type="button" onClick={onOpenProviders}>
+					Go to your AI providers
+				</button>
+			)}
 			{failed !== null && failedAt !== undefined && (
 				<DraftFailureHelp
 					key={`${failed.id}-help`}

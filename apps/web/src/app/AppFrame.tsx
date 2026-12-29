@@ -1,7 +1,10 @@
 import {
+	type Context,
+	createContext,
 	type MouseEvent,
 	type ReactElement,
 	type ReactNode,
+	useCallback,
 	useId,
 	useLayoutEffect,
 	useRef,
@@ -29,6 +32,11 @@ const VIEWS = [
 	{ view: "providers", label: "AI providers" },
 ] as const;
 
+/** Leads to another view as the navigation bar does: the frame says so if it can't. */
+export const FrameNavigation: Context<(view: AppView) => void> = createContext<
+	(view: AppView) => void
+>(() => {});
+
 export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): ReactElement {
 	const mainId = useId();
 	const mainRef = useRef<HTMLElement>(null);
@@ -48,7 +56,7 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 		};
 	}, [activeView, onNavigate]);
 
-	function navigate(view: AppView): void {
+	const navigate = useCallback((view: AppView): void => {
 		const binding = currentBinding.current;
 		if (binding === null) return;
 		const request = ++generation.current;
@@ -63,7 +71,7 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 			if (currentBinding.current === binding && generation.current === request)
 				setNavigationError(true);
 		}
-	}
+	}, []);
 
 	function skipToContent(event: MouseEvent<HTMLAnchorElement>): void {
 		if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
@@ -108,7 +116,9 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 					{navigationError && <p role="alert">Navigation unavailable. Try again.</p>}
 				</div>
 				<div className="app-frame__content">
-					{validView ? children : <p role="alert">View unavailable</p>}
+					<FrameNavigation value={navigate}>
+						{validView ? children : <p role="alert">View unavailable</p>}
+					</FrameNavigation>
 				</div>
 			</main>
 		</div>

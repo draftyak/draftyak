@@ -27,6 +27,8 @@ export interface DraftPaneProps {
 	readonly sourceBody?: ReactNode;
 	/** With this the owner can ask for a suggestion that becomes the draft's next revision. */
 	readonly suggestions?: Suggestions;
+	/** Shows the page where the owner chooses and sets up AI providers, if there is one. */
+	readonly onOpenProviders?: (() => void) | undefined;
 	/** With this the owner can ask for a send of the saved reply. */
 	readonly sendRequests?: SendRequests;
 	/** The owner's time zone, null while it isn't known. */
@@ -272,6 +274,7 @@ function composerSlot(
 		conversationId,
 		sourceBody,
 		suggestions,
+		onOpenProviders,
 		sendRequests,
 		ownerZone = null,
 	}: Omit<DraftPaneProps, "renderInbox">,
@@ -310,7 +313,11 @@ function composerSlot(
 							onOtherDraft={onOtherDraft}
 						/>
 						{suggestions !== undefined && (
-							<SuggestReplyPanel suggestions={suggestions} snapshot={snapshot} />
+							<SuggestReplyPanel
+								suggestions={suggestions}
+								snapshot={snapshot}
+								onOpenProviders={onOpenProviders}
+							/>
 						)}
 						{sendRequests !== undefined && (
 							<SendRequestPanel
@@ -335,6 +342,7 @@ export function DraftPane({
 	conversationId,
 	sourceBody,
 	suggestions,
+	onOpenProviders,
 	sendRequests,
 	ownerZone,
 	renderInbox,
@@ -365,7 +373,16 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody, suggestions, sendRequests, ownerZone },
+			{
+				controller,
+				accountId,
+				conversationId,
+				sourceBody,
+				suggestions,
+				onOpenProviders,
+				sendRequests,
+				ownerZone,
+			},
 			snapshot,
 			field,
 			openOther,
@@ -376,6 +393,7 @@ export function DraftPane({
 		conversationId,
 		sourceBody,
 		suggestions,
+		onOpenProviders,
 		sendRequests,
 		ownerZone,
 		snapshot,

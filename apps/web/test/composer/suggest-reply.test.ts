@@ -169,6 +169,7 @@ function facts(name: string): Record<string, string> {
 	return rows;
 }
 const LAST = "About the last attempt";
+const PROVIDERS = "Go to your AI providers";
 const WRITING = "The suggestion is being written. This can take a few minutes.";
 const IN_EDITOR = "The suggestion is in the editor now, as revision 3. Check it before you use it.";
 
@@ -359,6 +360,26 @@ describe("the provider of the account", () => {
 		await answered(h, { current: current(2) });
 		await fail(h, "route");
 		expect(text()).toContain(unnamed);
+	});
+
+	it.each(["not-chosen", "provider", "not-allowed"])(
+		"can be set up on another page after %s, if the application has it",
+		async (refusal) => {
+			const h = await asked();
+			await reply(h, "route", { providerId: null, refusal });
+			expect(screen.queryByRole("button", { name: PROVIDERS })).toBeNull();
+			const open = vi.fn();
+			h.view.rerender(pane(h, { onOpenProviders: open }));
+			press(button(PROVIDERS));
+			expect(open).toHaveBeenCalledOnce();
+		},
+	);
+
+	it("leads nowhere if the owner can't change the reason on that page", async () => {
+		const h = await asked();
+		h.view.rerender(pane(h, { onOpenProviders: vi.fn() }));
+		await reply(h, "route", { providerId: null, refusal: "account" });
+		expect(screen.queryByRole("button", { name: PROVIDERS })).toBeNull();
 	});
 
 	it("isn't asked for again once the reply was sent", async () => {
@@ -583,6 +604,24 @@ describe("when nothing is started", () => {
 		press(askButton());
 		expect(problem()).toBeUndefined();
 		expect(calls(h, "ask")).toHaveLength(2);
+	});
+
+	it.each([
+		["NOT_CHOSEN", 1],
+		["NOT_ALLOWED", 1],
+		["DISABLED", 1],
+		["MODEL_MISSING", 1],
+		["KEY_MISSING", 1],
+		["CONSENT_MISSING", 1],
+		["PLUGIN_OFF", 0],
+		["ACCOUNT_INACTIVE", 0],
+	])("leads to the AI providers after %s, if that helps", async (refusal, count) => {
+		const h = await shown();
+		h.view.rerender(pane(h, { onOpenProviders: vi.fn() }));
+		expect(screen.queryByRole("button", { name: PROVIDERS })).toBeNull();
+		press(askButton());
+		await reply(h, "ask", answer("refused", { refusal }));
+		expect(screen.queryAllByRole("button", { name: PROVIDERS })).toHaveLength(count);
 	});
 
 	it.each([

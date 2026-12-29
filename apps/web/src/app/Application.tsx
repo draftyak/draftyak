@@ -146,7 +146,15 @@ export function Application({
 		setAliases(new Map([...aliases, ...names]));
 	}
 	const viewProps = useMemo(
-		() => ({ controller, providers, mail, lastPage, listPlace, account, chooseAccount }),
+		() => ({
+			controller,
+			providers,
+			mail,
+			lastPage,
+			listPlace,
+			account,
+			chooseAccount,
+		}),
 		[controller, providers, mail, lastPage, listPlace, account, chooseAccount],
 	);
 	const content = useRef<HTMLDivElement>(null);
