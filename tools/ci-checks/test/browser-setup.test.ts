@@ -8,11 +8,8 @@ import {
 	planBrowserSetup,
 } from "../src/browser-setup.ts";
 
-const nativeSpawn = vi.hoisted(() => vi.fn());
-vi.mock("node:child_process", async (original) => ({
-	...(await original<typeof import("node:child_process")>()),
-	spawnSync: nativeSpawn,
-}));
+const installInTries = vi.hoisted(() => vi.fn());
+vi.mock(import("../src/system-packages.ts"), () => ({ installInTries }));
 
 const directory = path.resolve("browser cache");
 const cli = path.resolve("locked workspace", "playwright", "cli.js");
@@ -32,7 +29,7 @@ function fake(status = 0): BrowserSetupDependencies & {
 			browsers: ["chromium", "webkit"],
 			browsersPath: (input: NodeJS.ProcessEnv) => input.PLAYWRIGHT_BROWSERS_PATH ?? "",
 		})),
-		run: vi.fn(() => status),
+		run: vi.fn(async () => status),
 	};
 }
 
@@ -118,29 +115,20 @@ describe("selected heavy browser setup", () => {
 		);
 		expect(installed.version).toBe("1.64.1");
 		const input = env("spikes/s04-oauth-as");
-		nativeSpawn.mockReset().mockReturnValue({ status: 0 });
-		expect(await installBrowsers(input)).toBe(0);
-		expect(nativeSpawn).toHaveBeenCalledExactlyOnceWith(
+		installInTries.mockResolvedValue(19);
+		expect(await installBrowsers(input)).toBe(19);
+		expect(installInTries).toHaveBeenCalledExactlyOnceWith(
 			process.execPath,
 			[expectedCli, "install", "--with-deps", "chromium", "webkit"],
-			{ env: input, stdio: "inherit", windowsHide: true },
+			input,
 		);
-		nativeSpawn.mockReturnValue({ status: 19 });
-		expect(await installBrowsers(input)).toBe(19);
-		nativeSpawn.mockReturnValue({ status: null });
-		expect(await installBrowsers(input)).toBe(1);
-		const failure = new Error("fixture native spawn failure");
-		nativeSpawn.mockReturnValue({ error: failure, status: null });
-		await expect(installBrowsers(input)).rejects.toBe(failure);
 	});
 
 	it("propagates nonzero exit status and tool failures", async () => {
 		const deps = fake(23);
 		expect(await installBrowsers(env("spikes/s03-mcp-sdk"), deps)).toBe(23);
 		const failure = new Error("fixture spawn failure");
-		deps.run.mockImplementation(() => {
-			throw failure;
-		});
+		deps.run.mockRejectedValue(failure);
 		await expect(installBrowsers(env("spikes/s03-mcp-sdk"), deps)).rejects.toBe(failure);
 		deps.load.mockRejectedValue(failure);
 		deps.run.mockClear();

@@ -1,7 +1,7 @@
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runCli, setOutputs, UsageError } from "./lib.ts";
+import { installInTries } from "./system-packages.ts";
 
 const browserSpikes = new Set(["spikes/s03-mcp-sdk", "spikes/s04-oauth-as"]);
 
@@ -18,7 +18,11 @@ export interface BrowserInstaller {
 
 export interface BrowserSetupDependencies {
 	readonly load: () => Promise<BrowserInstaller>;
-	readonly run: (command: string, args: readonly string[], env: NodeJS.ProcessEnv) => number;
+	readonly run: (
+		command: string,
+		args: readonly string[],
+		env: NodeJS.ProcessEnv,
+	) => Promise<number>;
 }
 
 // Selection is the existing complete heavy selection, not a second spike classifier.
@@ -47,11 +51,7 @@ const dependencies: BrowserSetupDependencies = {
 			browsersPath: prefetch.browsersPath,
 		};
 	},
-	run: (command, args, env) => {
-		const result = spawnSync(command, [...args], { env, stdio: "inherit", windowsHide: true });
-		if (result.error) throw result.error;
-		return result.status ?? 1;
-	},
+	run: (command, args, env) => installInTries(command, args, env),
 };
 
 export async function installBrowsers(

@@ -5027,13 +5027,34 @@ export const REVIEWED: readonly Reviewed[] = [
 		tokens:
 			"spawn ( command , args , { cwd : options . cwd ? ? spikeDir , env : options . env , timeout : 600_000 , windowsHide : true , } )",
 	},
-	// The setup's run starts the command its plan names, Node on the installed Playwright CLI, never
-	// through a shell.
+	// The tries of an install run Node on the installed Playwright CLI, which the browser setup names, or
+	// apt-get and dpkg through sudo, and end one that takes too long with taskkill, or with ps and kill,
+	// never through a shell. The test's commands are on paper.
 	{
 		file: "tools/ci-checks/src/browser-setup.ts",
-		call: "spawnSync",
+		call: "installInTries",
+		tokens: "installInTries ( command , args , env )",
+	},
+	{
+		file: "tools/ci-checks/src/system-packages.ts",
+		call: "run",
+		tokens: "run ( invocation , { env : { . . . env } , onLifecycle } )",
+	},
+	{
+		file: "tools/ci-checks/src/system-packages.ts",
+		call: "capture",
 		tokens:
-			'spawnSync ( command , [ . . . args ] , { env , stdio : "inherit" , windowsHide : true } )',
+			"endTree ( root : number , platform : NodeJS . Platform = process . platform , start : typeof capture = capture , )",
+	},
+	{
+		file: "tools/ci-checks/test/system-packages.test.ts",
+		call: "installPackages",
+		tokens: "installPackages ( names , env , options )",
+	},
+	{
+		file: "tools/ci-checks/test/system-packages.test.ts",
+		call: "endTree",
+		tokens: 'endTree ( 10 , "linux" , start )',
 	},
 	// exec and execAsync run the native executable their caller names (git, gh), never through a
 	// shell.
@@ -7164,6 +7185,14 @@ export const RUNNERS: ReadonlyMap<string, ReadonlyMap<string, string | RunnerRow
 			["admitNativeSupervisor", fixed("git")],
 			["runNativeSupervisor", fixed("node")],
 			["verifyNativeSupervisorSource", fixed("git")],
+		),
+	],
+	[
+		"tools/ci-checks/src/system-packages.ts",
+		rows(
+			["endTree", fixed("sudo")],
+			["installInTries", { program: "@0", words: "@1", bounds: ["own-file"] }],
+			["installPackages", fixed("sudo")],
 		),
 	],
 	["tools/ci-checks/test/temp-repo.ts", rows(["tempRepo", fixed("git")])],
