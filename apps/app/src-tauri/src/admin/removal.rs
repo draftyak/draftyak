@@ -291,7 +291,11 @@ fn rights_now(device: &Device) -> Option<String> {
 }
 
 async fn recovering(hub: &dyn DeviceHub) -> Result<bool, Failure> {
-    let answer = hub.ask("recovery-status", None, None).await?;
+    let answer = match hub.ask("recovery-status", None, None).await {
+        // A hub that doesn't know the question yet has no recovery either.
+        Err(failure) if failure.code == "NOT_FOUND" => return Ok(false),
+        answer => answer?,
+    };
     let answer = jcs::parse_strict(&answer).map_err(|_| INVALID)?;
     Ok(!answer["recovery"].is_null())
 }
@@ -307,7 +311,11 @@ fn outcome(answer: &[u8]) -> Option<Stage> {
 
 fn refused(code: &'static str) -> String {
     match code {
-        "NOT_FOUND" => "The hub doesn't know this device any more. Load the list of devices again.",
+        // Also the answer of a hub that can't remove devices yet.
+        "NOT_FOUND" => {
+            "The hub didn't remove this device. It may not be able to do that yet. Look at the \
+             list of devices."
+        }
         "FORBIDDEN" => {
             "The hub refused this, and nothing was changed. This computer may not remove devices \
              any more, or no other device could approve afterwards."
