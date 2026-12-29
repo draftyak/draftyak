@@ -55,6 +55,7 @@ export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.Repl
 export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
 export type ApiDraftSendResult = components["schemas"]["draftyak.inbox-api.DraftSendResult"];
 export type ApiDraftAsk = components["schemas"]["draftyak.native.DraftAsk"];
+/** A newer hub can answer with a refusal, a reason or a place that isn't in these lists. */
 export type ApiDraftAskAnswer = components["schemas"]["draftyak.native.DraftAskAnswer"];
 export type ApiDraftRun = components["schemas"]["draftyak.native.DraftRun"];
 export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
@@ -647,11 +648,17 @@ function aiInstanceList(value: unknown): ApiAiInstanceList {
 	return { instances: instances.map((row: unknown) => aiInstance(row)) };
 }
 
-/** A newer hub may name a reason that this client doesn't know. It's still a refusal. */
+const CODE = /^[A-Z][A-Z_]{0,63}$/;
+const PLACE = /^[a-z][a-z-]{0,63}$/;
+/** A newer hub may name a reason or a place that this client doesn't know, so its form decides. */
+function named(value: unknown, form: RegExp): value is string {
+	return typeof value === "string" && form.test(value);
+}
+
 function sendResult(value: unknown): DraftSendResult {
 	if ((value as { kind?: unknown } | null)?.kind !== "refused") return DraftSendResult.parse(value);
 	const { reason } = fields(value, ["kind", "reason"]);
-	return typeof reason === "string" && /^[A-Z][A-Z_]{0,63}$/.test(reason)
+	return named(reason, CODE)
 		? { kind: "refused", reason: reason as SendRefusal }
 		: fail("CLIENT_INVALID_RESPONSE");
 }
@@ -771,40 +778,6 @@ function aiInstanceBody(value: unknown): string {
 	return fail("CLIENT_INVALID_REQUEST");
 }
 
-const RUN_FAILURES: readonly unknown[] = [
-	"INVALID_OUTPUT",
-	"REFUSED",
-	"TRUNCATED",
-	"UNEXPECTED",
-	"KEY_REFUSED",
-	"REQUEST_REFUSED",
-	"RATE_LIMITED",
-	"QUOTA_EXCEEDED",
-	"TIMED_OUT",
-	"UNAVAILABLE",
-	"ROUTE_REFUSED",
-	"DRAFT_CHANGED",
-	"INTERRUPTED",
-];
-const RUN_DESTINATIONS: readonly unknown[] = [
-	"local",
-	"local-network",
-	"cloud-no-train",
-	"cloud",
-	"cloud-consumer-plan",
-	null,
-];
-const DRAFT_REFUSALS: readonly unknown[] = [
-	"NOT_CHOSEN",
-	"NOT_ALLOWED",
-	"DISABLED",
-	"MODEL_MISSING",
-	"KEY_MISSING",
-	"PLUGIN_OFF",
-	"CONSENT_MISSING",
-	"ACCOUNT_INACTIVE",
-	"UNAVAILABLE",
-];
 const NO_RUN: readonly unknown[] = ["conflict", "locked", "incomplete", "unreadable", "refused"];
 
 function whole(value: unknown, least = 0): value is number {
@@ -844,11 +817,11 @@ function draftRun(value: unknown, belongs: { id?: string; draftId?: string }): A
 		(belongs.id !== undefined && belongs.id !== id) ||
 		(belongs.draftId !== undefined && belongs.draftId !== draftId) ||
 		(state === "FAILED"
-			? !RUN_FAILURES.includes(reason)
+			? !named(reason, CODE) || reason === "CANCELLED"
 			: state === "CANCELLED"
 				? reason !== "CANCELLED"
 				: (state !== "RUNNING" && !written) || reason !== null) ||
-		!RUN_DESTINATIONS.includes(run.destination) ||
+		!(run.destination === null || named(run.destination, PLACE)) ||
 		(tokens !== null &&
 			!((tokens.input === null || whole(tokens.input)) && whole(tokens.output))) ||
 		(written ? !whole(draftRev, 1) || !note(ownerNotes, 1000) : draftRev !== null) ||
@@ -880,7 +853,7 @@ function draftAskAnswer(value: unknown, draftId: string): ApiDraftAskAnswer {
 	const { outcome, refusal, run } = fields(value, ["outcome", "refusal", "run"]);
 	const shown = run === null ? null : draftRun(run, { draftId });
 	if (
-		(outcome === "refused" ? !DRAFT_REFUSALS.includes(refusal) : refusal !== null) ||
+		(outcome === "refused" ? !named(refusal, CODE) : refusal !== null) ||
 		(outcome === "started"
 			? shown === null
 			: outcome !== "busy" && (!NO_RUN.includes(outcome) || shown !== null))

@@ -1691,6 +1691,13 @@ test("asks for a draft, reads the run and stops it", async () => {
 		assert.deepEqual(await clientWith(() => json(value)).client.askForDraft(ask), value);
 });
 
+test("takes a reason, a place and a refusal that only a newer hub knows", async () => {
+	const later = { ...failed, reason: "DYTEST_LATER", destination: "dytest-later" };
+	assert.deepEqual(await clientWith(() => json(later)).client.getDraftRun(runId), later);
+	const refused = { outcome: "refused", refusal: "DYTEST_LATER", run: null };
+	assert.deepEqual(await clientWith(() => json(refused)).client.askForDraft(ask), refused);
+});
+
 test("asks the hub nothing for an ask or a run id that it would refuse", async () => {
 	const { client, requests } = clientWith(() => json(running));
 	for (const value of [
@@ -1722,7 +1729,7 @@ test("refuses a run or an answer to an ask that contradicts itself or the reques
 		{ ...running, ownerNotes: "" },
 		{ ...running, questions: ["DYTEST"] },
 		{ ...running, omittedMessages: 0 },
-		{ ...running, destination: "refused" },
+		{ ...running, destination: "https://example.invalid" },
 		{ ...running, model: "DYTEST\nmodel" },
 		{ ...running, instanceId: "instance" },
 		{ ...succeeded, reason: "REFUSED" },
@@ -1738,6 +1745,7 @@ test("refuses a run or an answer to an ask that contradicts itself or the reques
 		{ ...succeeded, finishedAt: null },
 		{ ...failed, reason: null },
 		{ ...failed, reason: "CANCELLED" },
+		{ ...failed, reason: "<b>no</b>" },
 		{ ...failed, retryAt: 1.5 },
 		{ ...stopped, reason: "INTERRUPTED" },
 	]) {
@@ -1752,7 +1760,7 @@ test("refuses a run or an answer to an ask that contradicts itself or the reques
 		{ outcome: "started", refusal: "DISABLED", run: running },
 		{ outcome: "conflict", refusal: null, run: running },
 		{ outcome: "refused", refusal: null, run: null },
-		{ outcome: "refused", refusal: "DYTEST", run: null },
+		{ outcome: "refused", refusal: "<b>no</b>", run: null },
 		{ outcome: "refused", refusal: "DISABLED", run: running },
 		{ outcome: "queued", refusal: null, run: null },
 	])
