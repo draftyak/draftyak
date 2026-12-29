@@ -4,6 +4,7 @@ import type {
 	AccountsRecord,
 	AccountsSnapshot,
 } from "./accounts-controller.ts";
+import { SIGN_IN_AGAIN, SIGN_IN_PLACE } from "./sign-in-again.ts";
 
 export type ReadyAccountsSnapshot = Extract<AccountsSnapshot, { status: "ready" }>;
 
@@ -64,6 +65,11 @@ function readyPage(
 								>
 									{label}
 								</button>
+							)}
+							{record.signInNeeded !== null && (
+								<p>
+									{SIGN_IN_AGAIN[record.signInNeeded]} {SIGN_IN_PLACE}
+								</p>
 							)}
 						</li>
 					);

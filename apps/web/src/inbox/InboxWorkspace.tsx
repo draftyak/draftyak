@@ -13,12 +13,18 @@ import { DraftComposer, type DraftComposerProps } from "../composer/DraftCompose
 import { ConversationView, type ConversationViewProps } from "../conversation/ConversationView.tsx";
 import { ConversationList, type ConversationListProps } from "./ConversationList.tsx";
 import { readConversation, readConversations } from "./presentation.ts";
+import type { SignInReason } from "./sign-in-again.ts";
 import "./inbox-workspace.css";
 
 export type InboxWorkspaceAccounts =
 	| { readonly status: "loading" }
 	| { readonly status: "error"; readonly retry: () => void }
-	| { readonly status: "ready"; readonly items: readonly Account[] };
+	| {
+			readonly status: "ready";
+			readonly items: readonly Account[];
+			/** The accounts that need a new sign-in although their status doesn't say so. */
+			readonly signIns?: ReadonlyMap<Account["id"], SignInReason>;
+	  };
 
 export type InboxWorkspaceComposer = {
 	/** Originating presentation snapshot; these IDs confer no request authority. */

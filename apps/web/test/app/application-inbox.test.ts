@@ -52,6 +52,8 @@ function scriptedHub() {
 		failing: undefined as RegExp | undefined,
 		hold: undefined as RegExp | undefined,
 		settings: true,
+		/** A restore signed every account out. */
+		restored: false,
 		closes: 0,
 		send(_frame: unknown): void {},
 		endStream(): void {},
@@ -95,7 +97,7 @@ function scriptedHub() {
 				accounts: hub.accounts.map((value) => ({
 					account: account(value),
 					generation: 1,
-					signInNeeded: null,
+					signInNeeded: hub.restored ? "restored" : null,
 				})),
 				nextId: hub.nextAccounts,
 			};
@@ -293,6 +295,22 @@ describe("the inbox of the application", () => {
 		expect(field().value).toBe("My reply");
 		await press("Save my text on top of revision 2");
 		expect(screen.getByText("Saved as revision 3 (Owner).")).toBeTruthy();
+	});
+
+	it("asks for a new sign-in after a restore until the hub says that there is one", async () => {
+		const line = /^Sign in again: this hub was restored from a backup\./;
+		hub.restored = true;
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await chooseAccount(/first/);
+		expect(screen.getAllByText(line)).toHaveLength(1);
+		await view("Settings");
+		expect(screen.getAllByText(line)).toHaveLength(2);
+		hub.restored = false;
+		await event("DYTEST-2");
+		expect(screen.queryByText(line)).toBeNull();
+		await view("Inbox");
+		expect(screen.queryByText(line)).toBeNull();
 	});
 
 	it("keeps the open conversation while another view is shown", async () => {

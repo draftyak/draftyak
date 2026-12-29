@@ -115,6 +115,27 @@ test("reads a conversation, edits its reply and saves it by keyboard", async ({ 
 	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
 });
 
+test("asks for a new sign-in after a restore until there is one", async ({ page }) => {
+	const line = page.getByText(/^Sign in again: this hub was restored from a backup\./);
+	await page.setViewportSize({ width: 360, height: 640 });
+	await open(page);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	await page.evaluate(() => window.hubForTest.setRestored(true));
+	await account(page, /^first/).press("Enter");
+	await expect(line).toBeVisible();
+	await expect(page.getByText("appear here by themselves")).toHaveCount(0);
+	await accessible(page);
+	await view(page, "Settings").press("Enter");
+	await expect(line).toHaveCount(2);
+	await expect(page.getByText("Connected.")).toHaveCount(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+		true,
+	);
+	await accessible(page);
+	await page.evaluate(() => window.hubForTest.setRestored(false));
+	await expect(line).toHaveCount(0);
+});
+
 test("asks before the browser's back button drops a reply", async ({ page }) => {
 	await open(page, "/#/settings");
 	await view(page, "Inbox").press("Enter");

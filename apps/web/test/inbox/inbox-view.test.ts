@@ -660,6 +660,32 @@ describe("accounts", () => {
 	});
 });
 
+describe("an account that needs a new sign-in after a restore", () => {
+	it.each(["active", "paused"] as const)("says so of an %s one, and what to do", async (status) => {
+		const items = [account(FIRST, { status }), account(SECOND)];
+		const h = mount({
+			accounts: { status: "ready", items, signIns: new Map([[FIRST, "restored"]]) },
+		});
+		await h.answer("list", conversations([]));
+		expect(
+			[...h.container.querySelectorAll(".inbox-view__note")].map((note) => note.textContent),
+		).toEqual([
+			"Sign in again: this hub was restored from a backup. If the plugin of this account still waits for approval, approve it first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
+		]);
+		h.update({ accounts: { status: "ready", items: [account(FIRST)], signIns: new Map() } });
+		expect(screen.queryByText(/^Sign in again/)).toBeNull();
+	});
+
+	it("says nothing of it at another account", async () => {
+		const items = [account(FIRST), account(SECOND)];
+		const h = mount({
+			accounts: { status: "ready", items, signIns: new Map([[SECOND, "restored"]]) },
+		});
+		await h.answer("list", conversations([conversation(1)]));
+		expect(h.container.querySelector(".inbox-view__note")).toBeNull();
+	});
+});
+
 describe("leaving the open conversation", () => {
 	it("asks first and keeps the conversation when the owner stays", async () => {
 		const h = await opened();

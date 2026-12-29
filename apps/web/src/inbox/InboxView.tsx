@@ -27,6 +27,7 @@ import {
 } from "./InboxWorkspace.tsx";
 import type { ListPlace } from "./list-place.ts";
 import { displayTime } from "./presentation.ts";
+import { SIGN_IN_AGAIN, SIGN_IN_PLACE, type SignInReason } from "./sign-in-again.ts";
 import "./inbox-view.css";
 
 export type KnownAccounts = Extract<InboxWorkspaceAccounts, { readonly status: "ready" }>;
@@ -75,7 +76,12 @@ const NOTHING_OPEN: ConversationSnapshot = Object.freeze({ status: "none", conve
 const REPLY = ".inbox-workspace__composer";
 const PANES = `.inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
 
-function accountNote(account: Account, empty: boolean): string | undefined {
+function accountNote(
+	account: Account,
+	signIn: SignInReason | undefined,
+	empty: boolean,
+): string | undefined {
+	if (signIn !== undefined) return `${SIGN_IN_AGAIN[signIn]} ${SIGN_IN_PLACE}`;
 	const { historyLimitDays: days } = account;
 	switch (account.status) {
 		case "paused":
@@ -322,7 +328,9 @@ export function InboxView({
 			: composer.accountId === accountId && composer.conversationId === conversationId
 				? composer
 				: { ...scope, status: "loading" };
-	const note = account && accountNote(account, rows?.conversations.length === 0);
+	const note =
+		account &&
+		accountNote(account, known?.signIns?.get(account.id), rows?.conversations.length === 0);
 
 	return (
 		<div
