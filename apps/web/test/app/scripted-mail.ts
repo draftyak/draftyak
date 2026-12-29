@@ -13,6 +13,8 @@ export interface ScriptedMail {
 	writeDraft(conversation: number, body: string): void;
 	/** The run at work saves its suggestion as the next revision and ends. */
 	finishRun(body: string): void;
+	/** The run at work ends without a suggestion. */
+	failRun(reason: NonNullable<ApiDraftRun["reason"]>): void;
 }
 
 interface Reply {
@@ -193,6 +195,11 @@ export function scriptedMail(): ScriptedMail {
 		};
 	}
 
+	function failRun(reason: NonNullable<ApiDraftRun["reason"]>): void {
+		if (run?.state !== "RUNNING") throw new Error("DYTEST no run at work");
+		run = { ...run, state: "FAILED", reason, finishedAt: 4000 };
+	}
+
 	async function answerRun(request: Request, path: string): Promise<unknown> {
 		const reads = request.method === "GET";
 		if (path === "" && !reads) {
@@ -259,5 +266,10 @@ export function scriptedMail(): ScriptedMail {
 		return { outcome: "saved", current: replies.get(value - 400) };
 	}
 
-	return { answer, writeDraft: (value, body) => void write(value, body, AGENT), finishRun };
+	return {
+		answer,
+		writeDraft: (value, body) => void write(value, body, AGENT),
+		finishRun,
+		failRun,
+	};
 }

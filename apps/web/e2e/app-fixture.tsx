@@ -1,10 +1,10 @@
 import type { EventFrame } from "@draftyak/protocol/device-api";
 import { mountApplication } from "../src/app/mount-application.tsx";
 import type { SpaPlatform } from "../src/platform/spa-platform.ts";
-import { id, scriptedMail } from "../test/app/scripted-mail.ts";
+import { id, type ScriptedMail, scriptedMail } from "../test/app/scripted-mail.ts";
 import { scriptedProviders } from "../test/app/scripted-providers.ts";
 
-export interface ScriptedHub {
+export interface ScriptedHub extends Pick<ScriptedMail, "failRun"> {
 	readonly requests: readonly string[];
 	readonly streams: number;
 	readonly closed: boolean;
@@ -13,6 +13,8 @@ export interface ScriptedHub {
 	loseAccount(value: number): void;
 	/** The run at work saves this suggestion, and the hub says that something changed. */
 	finishRun(body: string): void;
+	/** The next request for a suggestion gets this answer, and nothing is started. */
+	refuseRun(status: number, answer: unknown): void;
 	sendEvent(): void;
 	/** What the approval window of the desktop app was asked to show, oldest first. */
 	readonly reviews: readonly string[];
@@ -37,6 +39,7 @@ const providers = scriptedProviders();
 const { openReview, ...providerCalls } = providers.calls;
 let reachable = window.hubOffForTest !== true;
 let closed = false;
+let refusedRun: (() => Response) | undefined;
 let streams = 0;
 let cursor = 0;
 let receiveFrame: ((frame: EventFrame) => void) | undefined;
@@ -93,6 +96,11 @@ const platform: SpaPlatform = {
 		}
 		if (url.pathname === "/device/v1/scheduling")
 			return json({ mode: "service", scheduler: "running", syncPaused: false });
+		if (url.pathname === "/api/v1/draft-runs" && refusedRun !== undefined) {
+			const refused = refusedRun();
+			refusedRun = undefined;
+			return refused;
+		}
 		const answer = await mail.answer(request);
 		return answer === undefined ? json({ code: "NOT_FOUND" }, 404) : json(answer);
 	},
@@ -135,6 +143,10 @@ const scripted: ScriptedHub = {
 	finishRun(body) {
 		mail.finishRun(body);
 		scripted.sendEvent();
+	},
+	failRun: mail.failRun,
+	refuseRun(status, answer) {
+		refusedRun = () => json(answer, status);
 	},
 	sendEvent() {
 		cursor++;
