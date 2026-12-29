@@ -801,6 +801,50 @@ describe("an earlier suggestion", () => {
 	});
 });
 
+describe("the suggested text", () => {
+	const MARK = "This text is a suggestion. Nobody has changed it yet.";
+	const marked = () => why(body()) === MARK;
+
+	it("is marked as a suggestion until the owner changes it", async () => {
+		const h = await shown();
+		expect(document.body.textContent).not.toContain(MARK);
+		await started(h);
+		await looked(h, succeeded());
+		await answered(h, { current: suggested() });
+		expect(marked()).toBe(true);
+		write(body(), "Suggested text 3, changed");
+		expect(document.body.textContent).not.toContain(MARK);
+		write(body(), "Suggested text 3");
+		expect(marked()).toBe(true);
+		write(body(), "My text");
+		press(button("Save draft"));
+		await reply(h, "save", { outcome: "saved", current: current(4, "My text") });
+		expect(document.body.textContent).not.toContain(MARK);
+	});
+
+	it("keeps the mark when it is only saved again", async () => {
+		const h = await shown({ current: suggested() });
+		expect(marked()).toBe(true);
+		act(() => void h.controller.saveAgain());
+		await reply(h, "save", { outcome: "saved", current: current(4, "Suggested text 3") });
+		expect(marked()).toBe(true);
+	});
+
+	it("isn't marked while the owner's own text is in the editor, or after it was sent", async () => {
+		const h = await shown();
+		write(body(), "My text");
+		event(h);
+		await answered(h, { current: suggested() });
+		expect(document.body.textContent).not.toContain(MARK);
+		press(button("Drop my text and use revision 3"));
+		expect(marked()).toBe(true);
+		event(h);
+		const { draft, revision } = suggested();
+		await answered(h, { current: { draft: { ...draft, state: "sent" }, revision } });
+		expect(document.body.textContent).not.toContain(MARK);
+	});
+});
+
 describe("when no suggestion can be asked for", () => {
 	it("waits for an approved send, a save and an instruction that fits", async () => {
 		const h = await shown({ current: current(2), items: [proposal(70, "APPROVED", { rev: 2 })] });
@@ -863,6 +907,19 @@ describe("when no suggestion can be asked for", () => {
 		expect(screen.queryByRole("region", { name: "Suggest a reply" })).toBeNull();
 		await h.suggestions().ask(DRAFT, 2);
 		expect(h.openCalls()).toEqual([]);
+	});
+
+	it("isn't told how the request went once the reply was sent", async () => {
+		const h = await shown();
+		await started(h);
+		await looked(h, succeeded());
+		await answered(h, { current: suggested() });
+		expect(news()).toBe(IN_EDITOR);
+		event(h);
+		const { draft, revision } = suggested();
+		await answered(h, { current: { draft: { ...draft, state: "sent" }, revision } });
+		expect(news()).toBe("");
+		expect(facts("About the suggestion in revision 3").Model).toBe("dytest-model");
 	});
 
 	it("still shows what is known about the suggestion of a reply that was sent", async () => {

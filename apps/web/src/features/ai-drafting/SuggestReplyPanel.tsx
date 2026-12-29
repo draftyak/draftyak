@@ -208,8 +208,10 @@ export function SuggestReplyPanel({
 	const state = useSyncExternalStore(suggestions.subscribe, read, read);
 	const id = useId();
 	const keptFocus = useKeptFocus();
-	const { attempt, instruction, written, providers } = state;
+	const { instruction, written, providers } = state;
 	const block = askBlock(snapshot, state);
+	// Once the reply is sent or dropped, it doesn't matter any more how a request went.
+	const attempt = block === "never" ? null : state.attempt;
 	const suggested = suggestedRevision(snapshot);
 	const about = written !== null && written.id === suggested?.author.id ? written : null;
 	const tried =

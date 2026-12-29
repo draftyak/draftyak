@@ -10,7 +10,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import { SuggestReplyPanel } from "../features/ai-drafting/SuggestReplyPanel.tsx";
-import type { Suggestions } from "../features/ai-drafting/suggestions.ts";
+import { type Suggestions, suggestedRevision } from "../features/ai-drafting/suggestions.ts";
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
@@ -82,6 +82,15 @@ function textMessage(snapshot: ReadyDraft): Message | undefined {
 	return news(
 		`Saved as revision ${newest}.${changed ? " What you wrote since isn't saved yet." : ""}`,
 	);
+}
+
+/** A suggestion is marked as one until the owner changes it. Saving it unchanged doesn't count. */
+function originText(snapshot: ReadyDraft): string | undefined {
+	const { draft, revision, changed } = snapshot;
+	const suggested = suggestedRevision(snapshot)?.content.body;
+	return draft.state === "open" && !changed && suggested === revision.content.body
+		? "This text is a suggestion. Nobody has changed it yet."
+		: undefined;
 }
 
 function DraftNotice({
@@ -291,6 +300,7 @@ function composerSlot(
 			host: {
 				editor: snapshot.editor,
 				field,
+				origin: originText(snapshot),
 				notice: (
 					<>
 						<DraftNotice
