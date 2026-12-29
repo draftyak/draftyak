@@ -709,8 +709,16 @@ async fn forgetting_goes_on_when_its_window_closes() {
     // The app is just opening its keys when it should go back to its first choice.
     app.failures.lock().unwrap().push_back("HUB_MODE_FIXED");
     let mut panel = app.show().unwrap();
-    let pressed = timeout(Duration::from_millis(300), panel.press(press("forget"))).await;
-    assert!(pressed.is_err() && profile.has_keys());
+    let begun = async {
+        while buttons(&form(&app.show().unwrap())) != ONLY_AGAIN {
+            sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = panel.press(press("forget")) => panic!("the window didn't wait"),
+        begun = timeout(Duration::from_secs(10), begun) => begun.expect("nothing was forgotten"),
+    }
+    assert!(profile.has_keys());
     panel.closed();
     drop(panel);
     let panel = app.show().unwrap();

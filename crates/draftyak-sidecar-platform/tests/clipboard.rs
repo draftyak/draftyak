@@ -6,7 +6,8 @@ use std::{ffi::c_void, ptr};
 
 use draftyak_sidecar_platform::clipboard::{copy, text};
 use windows_sys::Win32::System::DataExchange::{
-    IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    CloseClipboard, EmptyClipboard, IsClipboardFormatAvailable, OpenClipboard,
+    RegisterClipboardFormatW,
 };
 use windows_sys::core::w;
 
@@ -48,6 +49,16 @@ fn move_to_an_own_station() {
     }
 }
 
+/// Every process of this logon gets the same station, so an earlier run may have left its last text.
+fn empty() {
+    // SAFETY: no window owns the clipboard, and it is closed again at once.
+    unsafe {
+        assert_ne!(OpenClipboard(ptr::null_mut()), 0, "the clipboard is busy");
+        assert_ne!(EmptyClipboard(), 0);
+        assert_ne!(CloseClipboard(), 0);
+    }
+}
+
 fn holds(format: u32) -> bool {
     // SAFETY: only asks whether the format is there.
     unsafe { IsClipboardFormatAvailable(format) != 0 }
@@ -56,6 +67,7 @@ fn holds(format: u32) -> bool {
 #[test]
 fn a_text_is_read_within_its_limit_and_copied_without_a_history() {
     move_to_an_own_station();
+    empty();
     assert_eq!(text(64), Ok(None), "there is nothing yet");
 
     let name = w!("ExcludeClipboardContentFromMonitorProcessing");

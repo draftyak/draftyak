@@ -594,6 +594,7 @@ async fn a_restart_ends_what_the_owner_had_not_agreed_to_and_keeps_the_rest() {
     computer.store.fail_writes(false).unwrap();
     until(&mut panel, CONNECTED).await;
     assert_eq!(app.standing(), HubStanding::Paired(hub.id()));
+    computer.until_nothing_waits().await;
     let app = computer.start().await;
     assert_eq!(app.connector.stage(), Stage::None);
     assert_eq!(app.standing(), HubStanding::Paired(hub.id()));

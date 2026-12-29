@@ -15,7 +15,6 @@ use super::resident::{Resident, System};
 use crate::autostart::native::for_profile;
 use crate::instance::desktop::stop_listening;
 use crate::pairing::native::ask_now;
-use crate::pairing_hub;
 use crate::power::native::SystemPower;
 use crate::profile::ProfileChoice;
 use crate::quit::native::Screen;
@@ -102,9 +101,10 @@ pub(crate) fn open_main_then<R: Runtime>(
 }
 
 /// "Pair a device": the PIN and the hub's code in the approval window.
+#[cfg(any(windows, target_os = "macos", all(test, feature = "desktop-tests")))]
 pub(crate) fn open_pairing<R: Runtime>(app: &AppHandle<R>) {
     beside(app, |app| {
-        if let Err(code) = pairing_hub::open(app) {
+        if let Err(code) = crate::pairing_hub::open(app) {
             log(code);
         }
     });
