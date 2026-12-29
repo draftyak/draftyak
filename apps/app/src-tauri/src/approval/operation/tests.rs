@@ -900,8 +900,8 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
         (Kind::PluginUpgrade, "from"),
         (Kind::PluginUpgrade, "to"),
     ];
-    let kinds = Kind::ALL.into_iter().filter(|kind| !kind.takes_secret());
-    for (kind, inside) in kinds.map(|kind| (kind, "")).chain(nested) {
+    let whole = Kind::ALL.map(|kind| (kind, ""));
+    for (kind, inside) in whole.into_iter().chain(nested) {
         let mut record = subject(kind);
         assert!(laid_out(kind, &record).is_some(), "{kind:?}");
         let members = match inside {
@@ -940,6 +940,10 @@ fn a_record_with_more_than_its_layout_knows_is_refused() {
         (Kind::DataExport, "channel", json!("chat")),
         (Kind::DataBackup, "scope", json!("everything")),
         (Kind::PluginInstall, "intent", json!("replace")),
+        (Kind::ToolSecretSet, "intent", json!("remove")),
+        (Kind::ToolSecretSet, "profile", json!("responses-plan-v1")),
+        (Kind::ToolSecretSet, "endpoint", json!("api.example.test")),
+        (Kind::PinChange, "scope", json!("key")),
     ] {
         let mut record = subject(kind);
         record[member] = value;
@@ -954,6 +958,7 @@ fn every_record_of_the_shared_vectors_has_a_full_layout() {
         include_str!("../../../../../../spec/vectors/device-api/addresses.json"),
         include_str!("../../../../../../spec/vectors/device-api/cases.json"),
         include_str!("../../../../../../spec/vectors/device-api/policy.json"),
+        include_str!("../../../../../../spec/vectors/device-api/secret.json"),
     ]
     .map(|text| serde_json::from_str::<Value>(text).unwrap());
     for kind in Kind::ALL {

@@ -501,8 +501,8 @@ impl Operation {
             }],
             Kind::DataBackup => return None,
             Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject)?,
-            Kind::ToolSecretSet => return Some(secrets::provider_key(self.subject())),
-            Kind::PinChange => return Some(secrets::pin_change(self.subject())),
+            Kind::ToolSecretSet => secrets::provider_key(subject)?,
+            Kind::PinChange => secrets::pin_change(subject)?,
         };
         subject.was_read_in_full().then_some(blocks)
     }
