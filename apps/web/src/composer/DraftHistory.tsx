@@ -8,7 +8,7 @@ export interface DraftHistoryProps {
 	readonly onSelectRevision: (rev: number) => void;
 }
 
-const AUTHORS: Readonly<Record<DraftAuthorKind, string>> = {
+export const AUTHORS: Readonly<Record<DraftAuthorKind, string>> = {
 	owner: "Owner",
 	ai: "Automation",
 	agent: "Agent",

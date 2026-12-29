@@ -1092,18 +1092,24 @@ describe("hub errors reach the 2025 client readably", () => {
 			},
 		});
 		await expect(down).rejects.toThrow(HUB_DOWN);
+		// Held here until the end: a garbage collection takes a request that only its own signal's
+		// listener refers to, and the time limit then reaches nobody.
+		const held: Request[] = [];
 		const silent = startBridge(InMemoryTransport.createLinkedPair()[0], {
 			hub: {
 				url: HUB_URL,
 				token: TOKEN,
-				fetch: (request) =>
-					new Promise((_resolve, reject) => {
+				fetch: (request) => {
+					held.push(request);
+					return new Promise((_resolve, reject) => {
 						request.signal.addEventListener("abort", () => reject(request.signal.reason));
-					}),
+					});
+				},
 			},
 			discoverTimeoutMs: 20,
 		});
 		await expect(silent).rejects.toThrow(HUB_DOWN);
+		expect(held).toHaveLength(1);
 		expect(DISCOVER_TIMEOUT_MS).toBe(10_000);
 		record("hubErrors", {
 			refusedToken: "readable",

@@ -1,5 +1,6 @@
 import type { ParsedMail } from "@draftyak/content/mail";
 import { type ReactElement, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AttachmentName } from "./AttachmentName.tsx";
 import "./mail-attachments.css";
 
 export type AttachmentDownloadIntent = (index: number) => void | Promise<void>;
@@ -156,14 +157,16 @@ export function MailAttachments(props: MailAttachmentsProps): ReactElement | nul
 			<ul>
 				{displayedRows.map((item) => (
 					<li key={item.key}>
-						<bdi>{item.filename || `Attachment ${item.index + 1}`}</bdi>
+						<AttachmentName name={item.filename ?? `Attachment ${item.index + 1}`} />
 						<span>
 							{" "}
 							{item.mimeType} · {item.size} {item.size === 1 ? "byte" : "bytes"}{" "}
 						</span>
 						<button
 							type="button"
-							disabled={requestDownload === undefined || pending !== null}
+							disabled={requestDownload === undefined}
+							// A disabled button would lose the keyboard focus while its request runs.
+							aria-disabled={pending !== null}
 							onClick={() => download(item.index)}
 						>
 							Download attachment {item.index + 1}

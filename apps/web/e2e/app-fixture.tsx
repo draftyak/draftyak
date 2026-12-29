@@ -1,12 +1,15 @@
 import type { EventFrame } from "@draftyak/protocol/device-api";
 import { mountApplication } from "../src/app/mount-application.tsx";
 import type { SpaPlatform } from "../src/platform/spa-platform.ts";
+import { id, scriptedMail } from "../test/app/scripted-mail.ts";
 
 export interface ScriptedHub {
 	readonly requests: readonly string[];
 	readonly streams: number;
 	readonly closed: boolean;
 	setReachable(reachable: boolean): void;
+	/** The hub forgets this account and says that something changed. */
+	loseAccount(value: number): void;
 	sendEvent(): void;
 	close(): Promise<void>;
 }
@@ -18,7 +21,7 @@ declare global {
 	}
 }
 
-const id = (value: number): string => String(value).padStart(26, "0");
+const mail = scriptedMail();
 let reachable = window.hubOffForTest !== true;
 let closed = false;
 let streams = 0;
@@ -29,6 +32,10 @@ let settings: unknown = {
 	workingHours: { days: ["mon", "tue"], start: "09:00", end: "17:00" },
 };
 const requests: string[] = [];
+const accounts = new Map([
+	[1, "first"],
+	[2, "second"],
+]);
 
 function json(value: unknown, status = 200): Response {
 	return new Response(JSON.stringify(value), {
@@ -63,9 +70,18 @@ const platform: SpaPlatform = {
 		requests.push(`${request.method} ${url.pathname}${url.search}`);
 		if (!reachable) throw new Error("DYTEST private transport detail");
 		if (url.pathname === "/api/v1/accounts")
-			return json({ accounts: [account(1, "first"), account(2, "second")], nextId: null });
-		if (request.method === "PUT") settings = await request.json();
-		return json(settings);
+			return json({
+				accounts: [...accounts].map(([value, alias]) => account(value, alias)),
+				nextId: null,
+			});
+		if (url.pathname === "/api/v1/settings") {
+			if (request.method === "PUT") settings = await request.json();
+			return json(settings);
+		}
+		if (url.pathname === "/device/v1/scheduling")
+			return json({ mode: "service", scheduler: "running", syncPaused: false });
+		const answer = await mail.answer(request);
+		return answer === undefined ? json({ code: "NOT_FOUND" }, 404) : json(answer);
 	},
 	events(_request, signal, receive) {
 		if (!reachable) return Promise.reject(new Error("DYTEST private stream detail"));
@@ -97,6 +113,10 @@ const scripted: ScriptedHub = {
 	},
 	setReachable(next) {
 		reachable = next;
+	},
+	loseAccount(value) {
+		accounts.delete(value);
+		scripted.sendEvent();
 	},
 	sendEvent() {
 		cursor++;

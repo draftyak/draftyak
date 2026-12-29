@@ -6,6 +6,7 @@ import {
 	canonicalToolsV1,
 	type JsonObject,
 	TOOL_EXTENSION_ID,
+	TOOL_PROBE_TIMEOUT_MS,
 	type ToolArgumentsV1,
 	type ToolKind,
 	type ToolResultsV1,
@@ -119,7 +120,12 @@ export function defineToolPlugin<const M extends DeclaredKinds>(
 			description: schema.entry.description,
 			inputSchema: schema.arguments,
 			outputSchema: schema.result,
-			timeoutMs: name in toolKindsV1 ? toolKindsV1[name as ToolKind].timeoutMs : 5000,
+			timeoutMs:
+				name === "tool_probe"
+					? TOOL_PROBE_TIMEOUT_MS
+					: name in toolKindsV1
+						? toolKindsV1[name as ToolKind].timeoutMs
+						: 5000,
 			async handler(args: unknown, context: PluginContext): Promise<unknown> {
 				const restricted = toolContext(context);
 				const parsed = schema.arguments.safeParse(dataCopy(args));

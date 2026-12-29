@@ -36,6 +36,17 @@ const DEVICE_API_STATES: States = {
 	admin: "served",
 	"sync-pause": "served",
 	events: "served",
+	"device-revocation": "reserved",
+	"recovery-status": "reserved",
+	"recovery-cancel": "reserved",
+	"listener-status": "reserved",
+	"listener-removal": "reserved",
+	"backup-file": "reserved",
+	"backup-part": "reserved",
+	"operation-secret": "reserved",
+	"export-status": "reserved",
+	"export-part": "reserved",
+	"export-cancel": "reserved",
 };
 const HUB_RUNTIME_STATES: States = { scheduling: "served", "scheduling-outbox": "served" };
 const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", relay: "reserved" };
@@ -53,6 +64,14 @@ const PRODUCT_API_STATES: States = {
 	acknowledgeSchedulingNotice: "served",
 	pageScheduledSends: "served",
 	cancelOutboxItem: "served",
+	listConversationDrafts: "reserved",
+	getCurrentDraft: "reserved",
+	pageDraftRevisions: "reserved",
+	saveDraftRevision: "reserved",
+	startReplyDraft: "reserved",
+	discardDraft: "reserved",
+	pageOutboxItems: "reserved",
+	getOutboxItem: "reserved",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>

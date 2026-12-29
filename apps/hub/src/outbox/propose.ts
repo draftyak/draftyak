@@ -179,15 +179,14 @@ export const NATIVE_OUTBOX_VOID_REASONS = [
 ] as const;
 Object.freeze(NATIVE_OUTBOX_VOID_REASONS);
 export type NativeOutboxVoidReason = (typeof NATIVE_OUTBOX_VOID_REASONS)[number];
+/** What became of an item whose ground is gone. */
+export type NativeOutboxWithdrawal = "withdrawn" | "kept" | "damaged";
 interface Move {
 	readonly from: readonly OutboxState[];
 	readonly state: OutboxState;
 	readonly reasons: readonly (StateReason | null)[];
 }
-/**
- * Where a stored item can go, from which states and with which reason. No attempt leaves UNKNOWN yet;
- * once one can, `outbox.sent` and `outbox.failed` may start there too.
- */
+/** Where a stored item can go, from which states and with which reason. */
 const moves = {
 	"outbox.superseded": { from: ["PENDING_APPROVAL"], state: "SUPERSEDED", reasons: [null] },
 	"outbox.missed": {
@@ -196,7 +195,7 @@ const moves = {
 		reasons: ["missed"],
 	},
 	"outbox.cancelled": {
-		from: ["PENDING_APPROVAL", "APPROVED", "SCHEDULED"],
+		from: ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "RETRY_WAIT"],
 		state: "CANCELLED",
 		reasons: [null],
 	},
@@ -206,10 +205,11 @@ const moves = {
 		reasons: NATIVE_OUTBOX_VOID_REASONS,
 	},
 	"outbox.claimed": { from: ["APPROVED", "SCHEDULED"], state: "SENDING", reasons: [null] },
-	"outbox.sent": { from: ["SENDING"], state: "SENT", reasons: [null] },
+	"outbox.sent": { from: ["SENDING", "UNKNOWN"], state: "SENT", reasons: [null] },
 	"outbox.failed": { from: ["SENDING"], state: "FAILED", reasons: [null] },
 	"outbox.refused": { from: ["SENDING"], state: "NEEDS_REAPPROVAL", reasons: ["policy"] },
 	"outbox.unknown": { from: ["SENDING"], state: "UNKNOWN", reasons: [null] },
+	"outbox.not_found": { from: ["UNKNOWN"], state: "NEEDS_REAPPROVAL", reasons: ["not_found"] },
 } as const satisfies Record<string, Move>;
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
@@ -223,6 +223,7 @@ const revision = Object.freeze({
 	currentInTransaction: NativeDraftRevisions.prototype.currentInTransaction,
 	appendInTransaction: NativeDraftRevisions.prototype.appendInTransaction,
 	auditOutboxInTransaction: NativeDraftRevisions.prototype.auditOutboxInTransaction,
+	assertConsumedInTransaction: NativeDraftRevisions.prototype.assertConsumedInTransaction,
 	settleConsumedInTransaction: NativeDraftRevisions.prototype.settleConsumedInTransaction,
 });
 const freeze = Object.freeze({
@@ -252,6 +253,7 @@ const workSql = WorkDatabase.prototype.sql;
 const workAbort = WorkDatabase.prototype.abort;
 const appendEvent = EventLog.prototype.append;
 const endApprovals = ApprovalRows.prototype.end;
+const assertApprovalsIntact = ApprovalRows.prototype.assertIntact;
 const ROW = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,
  CASE WHEN typeof(user_id)='text' AND length(CAST(user_id AS BLOB))=26 THEN user_id ELSE NULL END AS user_id,
  CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id ELSE NULL END AS account_id,
@@ -286,6 +288,13 @@ const recordKeys = [
 	"createdAt",
 	"updatedAt",
 ] as const;
+/** Names the lock that the item's claim has used up. */
+const consumedLock = ({ binding, rev, lockId, id }: NativeProposalRecord) => ({
+	...binding,
+	expectedRev: rev,
+	lockId,
+	outboxId: id,
+});
 function distinctIds(raw: unknown, empty = false): readonly string[] {
 	const values = captureDraftData(raw);
 	if (!Array.isArray(values) || values.length < (empty ? 0 : 1) || values.length > 16) refused();
@@ -490,13 +499,14 @@ export class NativeOutboxProposals {
 	readonly #database: WorkDatabase;
 	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
-	/** All that the target can do to approvals: end them. It never reads, adds or spends one here. */
+	/** All that the target can do to approvals: end them. It never adds, spends or hands one out. */
 	readonly #endApprovals: (
 		tx: SqlTransaction,
 		outboxId: string,
 		at: number,
 		reason: StateReason,
 	) => void;
+	readonly #assertApprovalsIntact: (tx: SqlTransaction, outboxId: string) => void;
 	readonly #owner: object;
 	readonly #settings: Required<NativeOutboxSettings>;
 	readonly #providers: NativeProposalProviders;
@@ -590,6 +600,7 @@ export class NativeOutboxProposals {
 		this.#accounts = new NativeAccounts(this.#database, this.#events, audit, () => this.#now());
 		const approvals = new ApprovalRows(store, audit, masterKey);
 		this.#endApprovals = (...ending) => endApprovals.apply(approvals, ending);
+		this.#assertApprovalsIntact = (...item) => assertApprovalsIntact.apply(approvals, item);
 		owners.set(this, store);
 	}
 	assertActive(): void {
@@ -647,7 +658,7 @@ export class NativeOutboxProposals {
 		)
 			refused();
 		const latest = tx.get<{ seq: number }>(
-			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown','outbox.cancelled','outbox.revoked') ORDER BY seq DESC LIMIT 1",
+			"SELECT seq FROM main.audit_events WHERE refs=? AND action IN ('outbox.proposed','outbox.superseded','outbox.approved','outbox.missed','outbox.restored','outbox.expired','outbox.claimed','outbox.voided','outbox.sent','outbox.failed','outbox.refused','outbox.unknown','outbox.cancelled','outbox.revoked','outbox.not_found') ORDER BY seq DESC LIMIT 1",
 			[canonicalize({ outbox: value.id })],
 		);
 		if (latest?.seq !== row.audit_seq) refused();
@@ -1188,21 +1199,19 @@ export class NativeOutboxProposals {
 	#end(
 		scope: WorkScope,
 		loaded: Loaded,
-		action: "outbox.superseded" | "outbox.missed" | "outbox.voided",
+		action: "outbox.superseded" | "outbox.missed" | "outbox.cancelled" | "outbox.voided",
 		reason: StateReason,
 		now: number,
 	): void {
 		const tx = workSql.call(this.#database, scope),
 			item = loaded.record,
+			{ state } = moves[action],
 			at = Math.max(now, item.updatedAt);
 		this.#endApprovals(tx, item.id, at, reason);
 		// The claim has used up the lock of a waiting retry, so the draft returns as after a failed send.
 		if (item.state === "RETRY_WAIT")
 			revision.settleConsumedInTransaction.call(this.#revisions, tx, {
-				...item.binding,
-				expectedRev: item.rev,
-				lockId: item.lockId,
-				outboxId: item.id,
+				...consumedLock(item),
 				outcome: "returned",
 			});
 		else freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
@@ -1210,14 +1219,51 @@ export class NativeOutboxProposals {
 			scope,
 			{
 				...item,
-				state: moves[action].state,
-				stateReason: action === "outbox.superseded" ? null : reason,
+				state,
+				stateReason: state === "NEEDS_REAPPROVAL" ? reason : null,
 				updatedAt: at,
 			},
 			action,
 			false,
 			loaded,
 		);
+	}
+	/**
+	 * Stops one open item because of something else that the caller's write commits: with a reason, or
+	 * for good without one. A damaged item stays as it is and doesn't hold that write up, since no
+	 * approval or claim accepts it either.
+	 */
+	withdrawItem(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		outboxId: string,
+		reason: StateReason | null,
+	): NativeOutboxWithdrawal {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const open: readonly OutboxState[] = moves["outbox.cancelled"].from;
+			let loaded: Loaded;
+			try {
+				loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
+				if (!open.includes(loaded.record.state)) return "kept";
+				this.#assertEndable(tx, loaded.record);
+			} catch {
+				return "damaged";
+			}
+			// No void reason says that the account may not send. Its approvals end by the hub's own policy.
+			if (reason === null) this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now());
+			else this.#end(scope, loaded, "outbox.voided", reason, this.#now());
+			return "withdrawn";
+		});
+	}
+	/** Reads all that `#end` relies on before anything changes, because a write can't be undone in part. */
+	#assertEndable(tx: SqlTransaction, item: NativeProposalRecord): void {
+		const { draft, lockId } = revision.currentInTransaction.call(this.#revisions, tx, item.binding);
+		if (draft.state !== "open" || lockId !== item.lockId) refused();
+		this.#assertApprovalsIntact(tx, item.id);
+		if (item.state === "RETRY_WAIT")
+			revision.assertConsumedInTransaction.call(this.#revisions, tx, consumedLock(item));
+		else freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
 	}
 	/** Stops one open item in the caller's write. One that is under way or finished stays as it is. */
 	voidItem(tx: SqlTransaction, scope: WorkScope, outboxId: string, reason: StateReason): boolean {
@@ -1228,6 +1274,31 @@ export class NativeOutboxProposals {
 			if (!open.includes(loaded.record.state)) return false;
 			this.#end(scope, loaded, "outbox.voided", reason, this.#now());
 			return true;
+		});
+	}
+	/**
+	 * Whether the item's own row, unused approvals or draft are damaged. Nothing can stop such an item
+	 * then, but nothing can send it either: a claim and an approval check the same data.
+	 */
+	isDamaged(tx: SqlTransaction, scope: WorkScope, outboxId: string): boolean {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const known = id(outboxId);
+			try {
+				const { record: item } = this.#authenticatedLoad(tx, known) ?? refused();
+				this.#assertApprovalsIntact(tx, item.id);
+				// The claim has used up the lock of a waiting retry.
+				if (item.state !== "RETRY_WAIT")
+					freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+				else if (
+					revision.currentInTransaction.call(this.#revisions, tx, item.binding).lockId !==
+					item.lockId
+				)
+					refused();
+				return false;
+			} catch {
+				return true;
+			}
 		});
 	}
 	#supersede(scope: WorkScope, draftId: string): void {
@@ -1540,10 +1611,18 @@ export class NativeOutboxProposals {
 			authorizer.assertCurrentGrant.call(this.#authorizer, tx, grant);
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
 			this.#supersede(scope, bound.draftId);
-			return revision.appendInTransaction.call(this.#revisions, tx, {
+			const saved = revision.appendInTransaction.call(this.#revisions, tx, {
 				...captured,
 				author: { kind: "owner", id: grant.userId },
 			});
+			appendEvent.call(this.#events, scope, {
+				userId: grant.ownerUserId,
+				accountId: bound.accountId,
+				dataClass: bound.channel === "email" ? "gmail.content" : "slack.content",
+				kind: "drafts.changed",
+				ids: [bound.draftId],
+			});
+			return saved;
 		});
 	}
 	apply(scope: WorkScope, proof: VerifiedSendApproval): SendApplyResult {
@@ -1669,7 +1748,9 @@ export class NativeOutboxProposals {
 			if (!loaded || loaded.record.userId !== grant.ownerUserId) return undefined;
 			const item = loaded.record,
 				open: readonly OutboxState[] = moves["outbox.cancelled"].from;
-			if (!open.includes(item.state)) return Object.freeze({ cancelled: false, record: item });
+			// The claim has used up the lock of a waiting retry, so there is none left to win here.
+			if (item.state === "RETRY_WAIT" || !open.includes(item.state))
+				return Object.freeze({ cancelled: false, record: item });
 			freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
 			const saved = this.#save(
 				scope,
@@ -1773,7 +1854,8 @@ export class NativeOutboxProposals {
 			if (actualTx !== tx) refused();
 			const loaded = this.#load(tx, outboxId) ?? refused(),
 				item = loaded.record,
-				ending = sendEnding(readSendAttemptInTransaction(this.#store, tx, item), afterRestart);
+				attempt = readSendAttemptInTransaction(this.#store, tx, item),
+				ending = sendEnding(attempt, item, afterRestart);
 			if (!ending) {
 				if (item.state !== "SENDING") refused();
 				return { item, changed: false };
@@ -1785,10 +1867,7 @@ export class NativeOutboxProposals {
 			if (item.state === state && item.stateReason === stateReason) return { item, changed: false };
 			if (ending.draft)
 				revision.settleConsumedInTransaction.call(this.#revisions, tx, {
-					...item.binding,
-					expectedRev: item.rev,
-					lockId: item.lockId,
-					outboxId: item.id,
+					...consumedLock(item),
 					outcome: ending.draft,
 				});
 			else if (
@@ -1871,7 +1950,9 @@ const original = Object.freeze({
 	apply: NativeOutboxProposals.prototype.apply,
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
+	withdrawItem: NativeOutboxProposals.prototype.withdrawItem,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
+	isDamaged: NativeOutboxProposals.prototype.isDamaged,
 	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
@@ -1964,6 +2045,16 @@ export function assertNativeOutboxClaimed(
 ): void {
 	original.assertClaimed.call(actual(target), scope, facts, spent);
 }
+/** For a cause outside the outbox, whose write a damaged item must not stop. */
+export function withdrawNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+	reason: NativeOutboxVoidReason | null,
+): NativeOutboxWithdrawal {
+	return original.withdrawItem.call(actual(target), tx, scope, outboxId, reason);
+}
 /** Tightens one item in the caller's write; the target accepts only the void reasons. */
 export function voidNativeOutboxTarget(
 	target: unknown,
@@ -1973,6 +2064,15 @@ export function voidNativeOutboxTarget(
 	reason: StateReason,
 ): boolean {
 	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/** Tells an item that can't be stopped because of its own damaged data from a hub that can't write. */
+export function isNativeOutboxItemDamaged(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	outboxId: string,
+): boolean {
+	return original.isDamaged.call(actual(target), tx, scope, outboxId);
 }
 /** The identifier conveys no outcome: the target reads the attempt itself. */
 export function settleNativeOutboxTarget(

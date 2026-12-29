@@ -7,6 +7,11 @@ import {
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
 import {
+	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+	type NativeDraftApiRouteDescriptor,
+} from "./draft-openapi.ts";
+import { createNativeDraftApiRoutes } from "./draft-routes.ts";
+import {
 	createNativeListApiRoutes,
 	NATIVE_LIST_API_ROUTE_DESCRIPTORS,
 	type NativeListApiRouteDescriptor,
@@ -16,6 +21,7 @@ import {
 	NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	type NativeMailApiRouteDescriptor,
 } from "./mail-routes.ts";
+import { createNativeOutboxApiRoutes } from "./outbox-routes.ts";
 import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
 import {
 	createNativeSchedulingApiRoutes,
@@ -73,7 +79,8 @@ export type NativeApiRouteDescriptor =
 	| NativeListApiRouteDescriptor
 	| NativeMailApiRouteDescriptor
 	| NativeAccountApiRouteDescriptor
-	| NativeSchedulingApiRouteDescriptor;
+	| NativeSchedulingApiRouteDescriptor
+	| NativeDraftApiRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -153,6 +160,7 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_MAIL_API_ROUTE_DESCRIPTORS,
 	...NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
+	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 ]);
 
 /**
@@ -168,6 +176,8 @@ export function createNativeApiRouter(
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
+	const drafts = createNativeDraftApiRoutes(session);
+	const outbox = createNativeOutboxApiRoutes(session);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -185,6 +195,9 @@ export function createNativeApiRouter(
 			if (accountResponse !== undefined) return accountResponse;
 			const scheduleResponse = schedules.dispatch(peer, method, path, body);
 			if (scheduleResponse !== undefined) return scheduleResponse;
+			const draftResponse =
+				drafts.dispatch(peer, method, path, body) ?? outbox.dispatch(peer, method, path, body);
+			if (draftResponse !== undefined) return draftResponse;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

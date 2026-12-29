@@ -9,6 +9,7 @@ import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
 	assertEncryptedKeyIdentity,
 	createEncryptedKeyIdentity,
+	DatabaseCleanupError,
 	openEncrypted,
 	type SqliteDatabase,
 } from "../../src/store/open.ts";
@@ -119,7 +120,7 @@ function refused(work: () => unknown): void {
 	} catch (value) {
 		error = value;
 	}
-	expect(error).toBeInstanceOf(Error);
+	expect(error).toBeInstanceOf(DatabaseCleanupError);
 	expect((error as Error).message).toBe(cleanupFailure);
 	expect(String(error)).not.toContain(directory);
 	expect(String(error)).not.toContain("private-");

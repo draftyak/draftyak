@@ -88,6 +88,8 @@ skip = [
     { name = "windows-sys", version = "=0.45.0", reason = "Exact proposed desktop graph 680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86; no other version scope" },
     { name = "windows-targets", version = "=0.42.2", reason = "Exact proposed desktop graph 680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86; no other version scope" },
     { name = "winnow", version = "=0.5.40", reason = "Exact proposed desktop graph 680b944db8fdc9dbf22ac7ad590ba686a1b5b085aaa52a883448fa6d96bfdf86; no other version scope" },
+    { name = "windows-sys", version = "=0.101.0", reason = "zbus 6.9.0 requires windows-sys 0.101 on Windows only, where nothing uses zbus, so no target builds it" },
+    { name = "windows-link", version = "=0.101.0", reason = "windows-sys 0.101.0 requires windows-link 0.101; windows-sys 0.61.2 and jiff require 0.2.1" },
 ]
 deny = [
     { name = "reqwest" },
