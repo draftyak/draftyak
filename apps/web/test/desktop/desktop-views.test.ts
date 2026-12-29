@@ -9,7 +9,7 @@ import {
 } from "../../src/desktop/desktop-platform.ts";
 import { createDesktopViews } from "../../src/desktop/desktop-views.tsx";
 import type { OwnerSettingsState } from "../../src/settings/settings-state.ts";
-import { page, send } from "../desktop-scheduling/sends-fixture.ts";
+import { page, send, ulid } from "../desktop-scheduling/sends-fixture.ts";
 import {
 	device,
 	devicePage,
@@ -182,6 +182,35 @@ describe("the scheduled messages", () => {
 		act(() => notify());
 		await settle();
 		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
+	});
+});
+
+describe("the trusted window", () => {
+	const open = (code: string) => {
+		bridge.review = () => code;
+		return views.openReview?.({ kind: "send", ids: [ulid(1)] }, new AbortController().signal);
+	};
+
+	it.each([
+		["opened", "opened", null],
+		["PANEL_BUSY", "BUSY", "PANEL_BUSY"],
+		["DEVICE_NOT_CONFIRMED", "UNCONFIRMED", "DEVICE_NOT_CONFIRMED"],
+		["DEVICE_CAPABILITY_MISSING", "FORBIDDEN", "DEVICE_CAPABILITY_MISSING"],
+		["NOT_FOUND", "STALE", "NOT_FOUND"],
+		["OPERATION_MISMATCH", "INVALID", "OPERATION_MISMATCH"],
+		["REVIEW_ID_INVALID", "UNAVAILABLE", "REVIEW_ID_INVALID"],
+		["HUB_NOT_READY", "UNAVAILABLE", "HUB_NOT_READY"],
+		// These the open window shows itself.
+		["REVIEW_NOT_FOUND", "explained", null],
+		["REVIEW_NOT_PERMITTED", "explained", null],
+		["REVIEW_EXPIRED", "explained", null],
+	])("answers %s with %s", async (native, wanted, code) => {
+		expect(await open(native)).toMatchObject({ status: wanted, code });
+	});
+
+	it("gives the app's own words for what helps, and none for a code without them", async () => {
+		expect((await open("HUB_NOT_READY"))?.help).toMatch(/^DraftYak isn't connected to your hub/);
+		expect((await open("DYTEST_UNKNOWN"))?.help).toBeUndefined();
 	});
 });
 

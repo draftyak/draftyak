@@ -9,6 +9,8 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { SendSteps } from "../approvals/SendSteps.tsx";
+import type { SendApprovals } from "../approvals/send-approvals.ts";
 import { useKeptFocus } from "../approvals/use-kept-focus.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
@@ -28,6 +30,8 @@ export interface SendRequestPanelProps {
 	/** The owner's time zone, null while it isn't known. */
 	readonly ownerZone: string | null;
 	readonly onSaveAgain: () => Promise<void>;
+	/** With this the owner goes on from here: to the window that approves, or to taking a send back. */
+	readonly approvals?: SendApprovals | undefined;
 }
 
 type Lateness = Extract<Schedule, { readonly kind: "at" }>["latenessSec"];
@@ -199,8 +203,10 @@ export function SendRequestPanel({
 	snapshot,
 	ownerZone,
 	onSaveAgain,
+	approvals,
 }: SendRequestPanelProps): ReactElement {
 	const { draft, revision, waiting } = snapshot;
+	const live = snapshot.locks[0] ?? waiting;
 	const read = () => requests.get(draft.id);
 	const last = useSyncExternalStore(requests.subscribe, read, read);
 	const id = useId();
@@ -252,6 +258,9 @@ export function SendRequestPanel({
 				{problem !== undefined && <p role="alert">{problem}</p>}
 				{why !== undefined && <p>{why}</p>}
 			</div>
+			{approvals !== undefined && live !== null && !ended && (
+				<SendSteps key={live.id} approvals={approvals} item={live} ownerZone={ownerZone} />
+			)}
 			{block === "lost" && (
 				<button type="button" onClick={act(() => requests.tryAgain(draft.id))}>
 					Try again

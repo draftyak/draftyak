@@ -1,5 +1,5 @@
 import { ApiClientError } from "@draftyak/client";
-import { type OutboxItem, StateReason } from "@draftyak/protocol/entities/outbox";
+import { type OutboxItem, type OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { DraftSendRequest, SendRefusal } from "@draftyak/protocol/inbox-api";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { DraftComposer } from "../../src/composer/DraftComposer.tsx";
 import { DraftPane, type DraftPaneProps } from "../../src/composer/DraftPane.tsx";
 import { createSendRequests } from "../../src/composer/send-request.ts";
+import { approvalsHarness, closeApprovals } from "../approvals/approvals-fixture.ts";
 import {
 	ACCOUNT,
 	answerReading,
@@ -125,6 +126,7 @@ const LOST = /^The hub didn't answer, so it isn't clear whether it took your req
 afterEach(async () => {
 	cleanup();
 	await closeHarnesses();
+	await closeApprovals();
 });
 
 describe("asking for a send", () => {
@@ -723,6 +725,84 @@ describe("a refusal", () => {
 		await reply(h, { kind: "refused", reason: "FLAGS_CHANGED" });
 		write("My text");
 		expect(screen.queryByRole("button", { name: "Save the reply again" })).toBeNull();
+	});
+});
+
+describe("the owner's next step for a send", () => {
+	const OPEN = "Open the trusted window";
+	const step = (): string | null | undefined =>
+		panel().querySelector('.send-steps [role="status"]')?.textContent;
+	const steps = (): readonly (string | null)[] =>
+		[...panel().querySelectorAll(".send-steps button")].map(({ textContent }) => textContent);
+	const approved = proposal(70, "APPROVED", { rev: 2, updatedAt: 1000, notBefore: 11_000 });
+
+	it("leads to the window that approves it and then shows what the hub says", async () => {
+		const { approvals, openReview } = approvalsHarness();
+		const h = await shown(undefined, { approvals });
+		expect(steps()).toEqual([]);
+		press(now());
+		await reply(h, { kind: "waiting", item: waits() });
+		expect(steps()).toEqual([OPEN]);
+		await act(async () => press(button(OPEN)));
+		expect(openReview).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "send", ids: [waits().id] },
+			expect.any(AbortSignal),
+		);
+		expect(step()).toBe("The trusted window opened. You approve or refuse this send there.");
+		expect(news()).toBe(WAITING_NOW);
+		event(h);
+		await answered(h, { current: current(2), items: [approved] });
+		expect(step()).toBe("This send is approved.");
+		expect(steps()).toEqual(["Take back"]);
+		expect(document.activeElement?.textContent).toBe("Send this reply");
+	});
+
+	it.each<[OutboxState, object, string]>([
+		["REJECTED", {}, REJECTED],
+		["EXPIRED", {}, "Revision 2 wasn't sent, because it wasn't approved in time."],
+		["SUPERSEDED", {}, "Another request took the place of the one for revision 2."],
+		[
+			"NEEDS_REAPPROVAL",
+			{ stateReason: "policy" },
+			"Revision 2 wasn't sent, because the rules for sending changed. To send it, ask again and approve it again.",
+		],
+		["NEEDS_REAPPROVAL", { stateReason: "not_found" }, UNCONFIRMED],
+		["SENT", {}, "This reply was sent."],
+	])("ends with the send: %s %j", async (state, change, text) => {
+		const { approvals } = approvalsHarness();
+		const h = await shown({ current: current(2), items: [waits()] }, { approvals });
+		await act(async () => press(button(OPEN)));
+		event(h);
+		const over = current(2, undefined, undefined, { state: state === "SENT" ? "sent" : "open" });
+		await answered(h, { current: over, items: [proposal(70, state, { rev: 2, ...change })] });
+		expect(news()).toBe(text);
+		expect(steps()).toEqual([]);
+		expect(document.activeElement?.textContent).toBe("Send this reply");
+	});
+
+	it("takes an approved send back and has the reply read again", async () => {
+		const { approvals, cancelOutboxItem, onNews } = approvalsHarness();
+		const h = await shown({ current: current(2), items: [approved] }, { approvals });
+		await act(async () => press(button("Take back")));
+		expect(cancelOutboxItem.mock.calls.map(([outboxId]) => outboxId)).toEqual([approved.id]);
+		expect(step()).toBe("This send was taken back, so it doesn't go out.");
+		expect(onNews).toHaveBeenCalledOnce();
+		event(h);
+		await answered(h, { current: current(2), items: [proposal(70, "CANCELLED", { rev: 2 })] });
+		expect(news()).toBe("Revision 2 wasn't sent, because the send was cancelled.");
+		expect(steps()).toEqual([]);
+		expect(off(now())).toBe(false);
+	});
+
+	it("names the app in a browser and offers no button for the window", async () => {
+		const { approvals } = approvalsHarness("browser");
+		await shown({ current: current(2), items: [waits()] }, { approvals });
+		expect(steps()).toEqual([]);
+		expect(
+			within(panel()).getByText(
+				"This page can't open that window. Approve this send in the DraftYak app, on a computer that your hub has confirmed.",
+			),
+		).toBeDefined();
 	});
 });
 

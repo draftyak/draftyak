@@ -5,10 +5,14 @@ import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
 	type ApplicationExtension,
+	type ExtendedApplication,
 	type MountApplicationOptions,
 	type MountedApplication,
 	mountApplication,
 } from "../../src/app/mount-application.tsx";
+import type { OpenReview } from "../../src/approvals/send-approvals.ts";
+import { mailbox } from "../desktop/desktop-fixtures.ts";
+import { id, scriptedMail } from "./scripted-mail.ts";
 
 vi.hoisted(() => {
 	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
@@ -57,6 +61,36 @@ const extend: MountApplicationOptions["extend"] = ({ ownerSettings }) => {
 	zone = () => ownerSettings.getSnapshot();
 	return extension;
 };
+/** The application with the mail of two accounts, as a host's own view gets it. */
+async function mountWithMail(): Promise<ExtendedApplication> {
+	const mail = scriptedMail();
+	const accounts = [1, 2].map((value) => ({
+		account: { ...mailbox, id: id(value), alias: `dytest-${value}` },
+		generation: 1,
+	}));
+	let host: ExtendedApplication | undefined;
+	await mount({
+		history: createMemoryHistory(),
+		platform: {
+			async fetch(request) {
+				const { pathname } = new URL(request.url);
+				if (pathname === "/api/v1/accounts") return Response.json({ accounts, nextId: null });
+				if (pathname === "/api/v1/settings") return Response.json(SETTINGS);
+				const answer = await mail.answer(request);
+				return Response.json(answer ?? { code: "NOT_FOUND" }, { status: answer ? 200 : 404 });
+			},
+			events: (_request, signal) =>
+				new Promise((resolve) => signal.addEventListener("abort", () => resolve())),
+			async close() {},
+		},
+		extend(application) {
+			host = application;
+			return extension;
+		},
+	});
+	if (host === undefined) throw new Error("DYTEST the host got no application");
+	return host;
+}
 const labels = () =>
 	screen
 		.getAllByRole("button")
@@ -137,6 +171,20 @@ it("takes the host's view away while the hub can't be reached", async () => {
 	fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 	await settle();
 	expect(screen.getByText("DYTEST hub view")).toBeTruthy();
+});
+
+it("opens the host's window for an approval, and has none without it", async () => {
+	expect((await mountWithMail()).approvals.canOpen()).toBe(false);
+	await act(async () => application?.close());
+	const openReview = vi.fn<OpenReview>(async () => ({ status: "opened", code: null }));
+	extension = { ...extension, openReview };
+	const { approvals } = await mountWithMail();
+	expect(approvals.canOpen()).toBe(true);
+	await act(() => approvals.open(id(700)));
+	expect(openReview).toHaveBeenCalledExactlyOnceWith(
+		{ kind: "send", ids: [id(700)] },
+		expect.any(AbortSignal),
+	);
 });
 
 it("ends the host's views with the application and waits for them", async () => {

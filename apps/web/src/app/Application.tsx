@@ -11,6 +11,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { ReviewController } from "../approvals/review-controller.ts";
+import type { SendApprovals } from "../approvals/send-approvals.ts";
 import type { DraftController } from "../composer/draft-controller.ts";
 import type { SendRequests } from "../composer/send-request.ts";
 import type { ConversationController } from "../conversation/conversation-controller.ts";
@@ -42,6 +43,8 @@ export interface MailControllers {
 	/** Asks for a send of a saved reply. The drafts show what became of it. */
 	readonly sends: SendRequests;
 	readonly review: ReviewController;
+	/** Opens the window that approves a send, where there is one, and takes an approved send back. */
+	readonly approvals: SendApprovals;
 }
 
 /** What every view gets, and all it gets. */

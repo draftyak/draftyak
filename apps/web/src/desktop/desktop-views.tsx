@@ -3,6 +3,7 @@ import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import { type ReactElement, type ReactNode, useEffect, useId, useSyncExternalStore } from "react";
 import type { ApplicationController } from "../app/application-controller.ts";
 import type { ApplicationExtension } from "../app/mount-application.tsx";
+import type { OpenReview } from "../approvals/send-approvals.ts";
 import { DesktopScheduledView } from "../desktop-scheduling/DesktopScheduledView.tsx";
 import {
 	createSchedulingNoticeController,
@@ -16,6 +17,7 @@ import {
 import { createSnapshotStore, type SnapshotStore } from "../platform/snapshot-store.ts";
 import { createBackupController } from "../recovery/backup-controller.ts";
 import type { BackupPort } from "../recovery/backup-port.ts";
+import { knownCallFailure } from "./call-failures.ts";
 import { DesktopScreens } from "./DesktopScreens.tsx";
 import { createDesktopController, type DesktopFailure } from "./desktop-controller.ts";
 import {
@@ -106,7 +108,7 @@ function ScheduledView({ parts }: { readonly parts: ScheduledParts }): ReactElem
 	);
 }
 
-/** The two views that only the desktop app has: the scheduled messages and the hub itself. */
+/** The two views that only the desktop app has, and its window that approves a send. */
 export function createDesktopViews(
 	platform: DesktopPlatform,
 	{ ownerSettings }: Pick<ApplicationController, "ownerSettings">,
@@ -146,6 +148,13 @@ export function createDesktopViews(
 			},
 		},
 	});
+	const openReview: OpenReview = async (review, signal) => {
+		const { status, code } = await platform.openReview(review, signal);
+		// The window is open then, and it shows the refusal itself.
+		if (code?.startsWith("REVIEW_") && code !== "REVIEW_ID_INVALID")
+			return { status: "explained", code: null };
+		return { status, code, help: knownCallFailure(code) };
+	};
 	const sends = createScheduledSendsController(client, NO_APPROVAL);
 	const notice = createSchedulingNoticeController(client);
 	const backup = backups && createBackupController(backups);
@@ -196,6 +205,7 @@ export function createDesktopViews(
 				component: () => <DesktopScreens controller={hub} backup={backup} />,
 			},
 		] as const),
+		openReview,
 		async refetch(signal: AbortSignal): Promise<void> {
 			const outcomes = await Promise.allSettled([refetchHub(signal), refetchSends(signal)]);
 			if (outcomes.some(({ status }) => status === "rejected"))

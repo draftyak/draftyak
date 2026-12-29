@@ -8,6 +8,7 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import type { SendApprovals } from "../approvals/send-approvals.ts";
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { DiscardDraft } from "./DiscardDraft.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
@@ -28,6 +29,8 @@ export interface DraftPaneProps {
 	readonly sendRequests?: SendRequests;
 	/** The owner's time zone, null while it isn't known. */
 	readonly ownerZone?: string | null;
+	/** With this the owner can go on to the approval of a send, and take an approved one back. */
+	readonly approvals?: SendApprovals | undefined;
 	readonly renderInbox: (composer: InboxWorkspaceComposer) => ReactNode;
 }
 
@@ -235,6 +238,7 @@ function composerSlot(
 		sourceBody,
 		sendRequests,
 		ownerZone = null,
+		approvals,
 	}: Omit<DraftPaneProps, "renderInbox">,
 	snapshot: DraftSnapshot,
 	field: TextField,
@@ -276,6 +280,7 @@ function composerSlot(
 								snapshot={snapshot}
 								ownerZone={ownerZone}
 								onSaveAgain={controller.saveAgain}
+								approvals={approvals}
 							/>
 						)}
 					</>
@@ -294,6 +299,7 @@ export function DraftPane({
 	sourceBody,
 	sendRequests,
 	ownerZone,
+	approvals,
 	renderInbox,
 }: DraftPaneProps): ReactElement {
 	const snapshot = useSyncExternalStore(
@@ -322,12 +328,21 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone },
+			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, approvals },
 			snapshot,
 			field,
 			openOther,
 		);
-	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, snapshot]);
+	}, [
+		controller,
+		accountId,
+		conversationId,
+		sourceBody,
+		sendRequests,
+		ownerZone,
+		approvals,
+		snapshot,
+	]);
 	return (
 		<>
 			{renderInbox(composer)}

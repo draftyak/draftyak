@@ -7,6 +7,8 @@ import { AttachmentName } from "../conversation/AttachmentName.tsx";
 import { ScheduledTimestamp } from "../scheduling/ScheduledView.tsx";
 import { displayTime } from "../scheduling/scheduled-view-model.ts";
 import { proposalGroup, reviewMatches } from "./proposals.ts";
+import { SendSteps } from "./SendSteps.tsx";
+import type { SendApprovals } from "./send-approvals.ts";
 
 export type MissingReview = "loading" | "failed" | "unchecked";
 
@@ -21,6 +23,8 @@ export interface ApprovalQueueProps {
 	readonly newestOnly?: boolean;
 	/** Follows a proposal's element while it is on the page, and returns how to stop. */
 	readonly watch?: (outboxId: string, element: Element) => () => void;
+	/** Leads from a waiting proposal to the window that approves it, where the host has one. */
+	readonly approvals?: SendApprovals | undefined;
 }
 
 interface DisplayAttachment {
@@ -243,12 +247,14 @@ function Proposal({
 	missing,
 	ownerZone,
 	onRetryReview,
+	approvals,
 }: {
 	readonly item: OutboxItem;
 	readonly review: ReviewDisplay | undefined;
 	readonly missing: MissingReview | undefined;
 	readonly ownerZone: string;
 	readonly onRetryReview: ApprovalQueueProps["onRetryReview"];
+	readonly approvals: ApprovalQueueProps["approvals"];
 }): ReactElement {
 	const headingId = useId();
 	return (
@@ -332,6 +338,14 @@ function Proposal({
 					<FlagList flags={review.flags} />
 				</section>
 			)}
+			{item.state === "PENDING_APPROVAL" && approvals?.canOpen() && (
+				<SendSteps
+					approvals={approvals}
+					item={item}
+					ownerZone={ownerZone}
+					describedBy={headingId}
+				/>
+			)}
 		</article>
 	);
 }
@@ -360,6 +374,7 @@ export function ApprovalQueue({
 	ownerZone = "UTC",
 	newestOnly = false,
 	watch,
+	approvals,
 }: ApprovalQueueProps): ReactElement {
 	const heading = useId();
 	const items = readItems(input);
@@ -377,8 +392,9 @@ export function ApprovalQueue({
 			) : (
 				<>
 					<p>
-						You approve a proposal in the trusted window of the desktop app. This page can't approve
-						or send anything.
+						You approve a proposal in the trusted window of the desktop app
+						{approvals?.canOpen() === false && ", on a computer that your hub has confirmed"}. This
+						page can't approve or send anything.
 					</p>
 					<ul>
 						{pending.map((item) => (
@@ -389,6 +405,7 @@ export function ApprovalQueue({
 									missing={Object.hasOwn(missing, item.id) ? missing[item.id] : undefined}
 									ownerZone={ownerZone}
 									onRetryReview={onRetryReview}
+									approvals={approvals}
 								/>
 							</QueueEntry>
 						))}
