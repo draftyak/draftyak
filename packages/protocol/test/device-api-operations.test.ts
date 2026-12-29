@@ -258,6 +258,14 @@ describe("export delivery over the device API", () => {
 		files: [fileOf("mbox", mbox), fileOf("metadata", metadata)] as const,
 		remainingMs: 1_000,
 	});
+	const chatStatusOf = (messages: Buffer) => ({
+		state: "ready" as const,
+		...binding,
+		messages: counts.messages,
+		bodies: counts.messages,
+		files: [fileOf("messages", messages)] as const,
+		remainingMs: 1_000,
+	});
 	const partAt = (file: api.ExportFileKind, bytes: Buffer, offset: number): api.ExportPart => ({
 		id: owner.operation,
 		file,
@@ -268,6 +276,7 @@ describe("export delivery over the device API", () => {
 		for (const status of [
 			preparing,
 			statusOf(randomBytes(10), randomBytes(20)),
+			chatStatusOf(randomBytes(10)),
 			...["recipient", "limit", "cancelled", "unavailable"].map(failed),
 		]) {
 			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
@@ -325,7 +334,7 @@ describe("export delivery over the device API", () => {
 				for (let offset = 0; offset < byteLength; offset += PART) {
 					saved.push(ask(file, offset));
 					// The answer was lost, so the device asks for the same part again.
-					expect(ask(file, offset)).toEqual(saved.at(-1));
+					expect(ask(file, offset).equals(saved.at(-1) as Buffer)).toBe(true);
 				}
 				expect(createHash("sha256").update(Buffer.concat(saved)).digest("hex")).toBe(sha256);
 			}
@@ -357,6 +366,54 @@ describe("export delivery over the device API", () => {
 			expect(
 				api.checkRouteResponseBytes("export-status", received({ ...status, files: list })),
 				JSON.stringify(list),
+			).toBe(valid);
+	});
+	it("gives a chat account's messages as one file, each of them with its body", () => {
+		for (const length of [1, PART - 1, PART, PART + 1]) {
+			const bytes = randomBytes(length),
+				status: api.ExportStatus = chatStatusOf(bytes);
+			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
+			const ask = (file: api.ExportFileKind, offset: number): Buffer | undefined => {
+				const request = { id: status.id, file, offset };
+				expect(api.checkRouteRequestBytes("export-part", received(request))).toBe(true);
+				const part = partAt(file, bytes, offset);
+				expect(api.checkRouteResponseBytes("export-part", received(part))).toBe(true);
+				return api.checkExportPart(part, request, status)
+					? Buffer.from(part.data, "base64url")
+					: undefined;
+			};
+			const saved: Buffer[] = [];
+			for (let offset = 0; offset < length; offset += PART)
+				saved.push(ask("messages", offset) as Buffer);
+			expect(Buffer.concat(saved).equals(bytes)).toBe(true);
+			// It is the last file, so the request that lets the hub delete it stands at its end.
+			expect(ask("messages", length)).toHaveLength(0);
+			for (const other of ["mbox", "metadata"] as const)
+				for (const offset of [0, length]) expect(ask(other, offset), other).toBeUndefined();
+			const mail = statusOf(bytes, bytes),
+				request = { id: mail.id, file: "messages", offset: 0 };
+			expect(api.checkExportPart(partAt("messages", bytes, 0), request, mail)).toBe(false);
+		}
+	});
+	it("never mixes a chat account's file with those of a mail account", () => {
+		const status = chatStatusOf(randomBytes(1)),
+			[messages] = status.files,
+			[mbox, metadata] = statusOf(randomBytes(1), randomBytes(1)).files;
+		for (const [change, valid] of [
+			[{}, true],
+			[{ messages: 0, bodies: 0 }, true],
+			[{ bodies: status.bodies - 1 }, false],
+			[{ files: [{ ...messages, byteLength: LARGEST }] }, true],
+			[{ files: [{ ...messages, byteLength: LARGEST + 1 }] }, false],
+			[{ files: [messages, messages] }, false],
+			[{ files: [mbox, messages] }, false],
+			[{ files: [messages, metadata] }, false],
+			[{ files: [mbox, metadata, messages] }, false],
+			[{ files: [mbox, metadata] }, true],
+		] as const)
+			expect(
+				api.checkRouteResponseBytes("export-status", received({ ...status, ...change })),
+				JSON.stringify(change),
 			).toBe(valid);
 	});
 	it("leaves room for what age adds to the largest export", () => {

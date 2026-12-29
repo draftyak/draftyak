@@ -4609,52 +4609,114 @@
       "description": "A security.key-rotate operation: the hub's present and new ID, each the SHA-256 of an identity key as devices pin it, the hub's epoch, and how many confirmed devices will have to follow, the signing one included. The two IDs differ, which JSON Schema can't state."
     },
     "draftyak.device-api.AdminDataExportSubject": {
-      "type": "object",
-      "properties": {
-        "scope": {
-          "type": "string",
-          "const": "export"
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string",
+              "const": "export"
+            },
+            "channel": {
+              "type": "string",
+              "const": "email"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "address": {
+              "$ref": "#/$defs/draftyak.entities.EmailAddress"
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 62,
+              "maxLength": 62,
+              "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
+              "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+            }
+          },
+          "required": [
+            "scope",
+            "channel",
+            "account",
+            "alias",
+            "address",
+            "recipient"
+          ],
+          "additionalProperties": false
         },
-        "channel": {
-          "type": "string",
-          "const": "email"
-        },
-        "account": {
-          "type": "string",
-          "minLength": 26,
-          "maxLength": 26,
-          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
-          "description": "A ULID: 26 upper-case Crockford base32 characters."
-        },
-        "alias": {
-          "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
-          "description": "An owner-chosen account alias.",
-          "not": {
-            "pattern": "\\n"
-          }
-        },
-        "address": {
-          "$ref": "#/$defs/draftyak.entities.EmailAddress"
-        },
-        "recipient": {
-          "type": "string",
-          "minLength": 62,
-          "maxLength": 62,
-          "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
-          "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+        {
+          "type": "object",
+          "properties": {
+            "scope": {
+              "type": "string",
+              "const": "export"
+            },
+            "channel": {
+              "type": "string",
+              "const": "chat"
+            },
+            "account": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+              "description": "A ULID: 26 upper-case Crockford base32 characters."
+            },
+            "alias": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,31}$(?![\\s\\S])",
+              "description": "An owner-chosen account alias.",
+              "not": {
+                "pattern": "\\n"
+              }
+            },
+            "teamId": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "selfUserId": {
+              "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+            },
+            "recipient": {
+              "type": "string",
+              "minLength": 62,
+              "maxLength": 62,
+              "pattern": "^age1[ac-hj-np-z02-9]{58}$(?![\\s\\S])",
+              "description": "An age X25519 public key: age1 and 58 lower-case Bech32 characters."
+            }
+          },
+          "required": [
+            "scope",
+            "channel",
+            "account",
+            "alias",
+            "teamId",
+            "selfUserId",
+            "recipient"
+          ],
+          "additionalProperties": false
         }
-      },
-      "required": [
-        "scope",
-        "channel",
-        "account",
-        "alias",
-        "address",
-        "recipient"
       ],
-      "additionalProperties": false,
-      "description": "A data.export operation: the mailbox it copies and the age public key its files are encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the key is part of the record. The folder is chosen natively and isn't."
+      "description": "A data.export operation: the account whose messages it copies and the age public key its files are encrypted to. Whoever holds the matching secret key can read all of them, so the key is part of the record. The folder is chosen natively and isn't."
     },
     "draftyak.device-api.AdminDataBackupSubject": {
       "type": "object",
@@ -5564,81 +5626,120 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991,
-              "description": "Messages in the metadata file."
+              "description": "Messages in the metadata file or in the messages file."
             },
             "bodies": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9007199254740991,
-              "description": "Those of them in the mbox file."
+              "description": "Those of them in the mbox file, or all in the messages file."
             },
             "files": {
-              "type": "array",
-              "prefixItems": [
+              "anyOf": [
                 {
-                  "type": "object",
-                  "properties": {
-                    "file": {
-                      "type": "string",
-                      "const": "mbox"
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "const": "mbox"
+                        },
+                        "byteLength": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1074790400
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64,
+                          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                          "description": "A SHA-256 digest as 64 lower-case hex characters."
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "byteLength",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
                     },
-                    "byteLength": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 1074790400
-                    },
-                    "sha256": {
-                      "type": "string",
-                      "minLength": 64,
-                      "maxLength": 64,
-                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
-                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "const": "metadata"
+                        },
+                        "byteLength": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1074790400
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64,
+                          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                          "description": "A SHA-256 digest as 64 lower-case hex characters."
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "byteLength",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "file",
-                    "byteLength",
-                    "sha256"
                   ],
-                  "additionalProperties": false
+                  "items": false,
+                  "minItems": 2,
+                  "maxItems": 2
                 },
                 {
-                  "type": "object",
-                  "properties": {
-                    "file": {
-                      "type": "string",
-                      "const": "metadata"
-                    },
-                    "byteLength": {
-                      "type": "integer",
-                      "minimum": 1,
-                      "maximum": 1074790400
-                    },
-                    "sha256": {
-                      "type": "string",
-                      "minLength": 64,
-                      "maxLength": 64,
-                      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
-                      "description": "A SHA-256 digest as 64 lower-case hex characters."
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "file": {
+                          "type": "string",
+                          "const": "messages"
+                        },
+                        "byteLength": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1074790400
+                        },
+                        "sha256": {
+                          "type": "string",
+                          "minLength": 64,
+                          "maxLength": 64,
+                          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+                          "description": "A SHA-256 digest as 64 lower-case hex characters."
+                        }
+                      },
+                      "required": [
+                        "file",
+                        "byteLength",
+                        "sha256"
+                      ],
+                      "additionalProperties": false
                     }
-                  },
-                  "required": [
-                    "file",
-                    "byteLength",
-                    "sha256"
                   ],
-                  "additionalProperties": false
+                  "items": false,
+                  "minItems": 1,
+                  "maxItems": 1
                 }
-              ],
-              "items": false,
-              "minItems": 2,
-              "maxItems": 2
+              ]
             },
             "remainingMs": {
               "type": "integer",
               "minimum": 1,
               "maximum": 3600000,
-              "description": "How long the hub still keeps both files if no other part is fetched."
+              "description": "How long the hub still keeps the files if no other part is fetched."
             }
           },
           "required": [
@@ -5707,7 +5808,8 @@
           "type": "string",
           "enum": [
             "mbox",
-            "metadata"
+            "metadata",
+            "messages"
           ]
         },
         "offset": {
@@ -5737,7 +5839,8 @@
           "type": "string",
           "enum": [
             "mbox",
-            "metadata"
+            "metadata",
+            "messages"
           ]
         },
         "offset": {

@@ -103,6 +103,7 @@ export type SubjectName =
 	| "pin-change"
 	| "key-rotate"
 	| "export"
+	| "export-chat"
 	| "backup"
 	| "plugin-install"
 	| "plugin-upgrade"
@@ -241,6 +242,16 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				account: id.account,
 				alias: "gmail-1",
 				address: "owner@example.test",
+				recipient: ageRecipient,
+			};
+		case "export-chat":
+			return {
+				scope: "export",
+				channel: "chat",
+				account: id.account,
+				alias: "slack-1",
+				teamId: "T0123ABCD",
+				selfUserId: "U0123ABCD",
 				recipient: ageRecipient,
 			};
 		case "backup":
@@ -510,6 +521,7 @@ export function adminCases(): ApiCase[] {
 		chat = adminSubject("chat"),
 		device = adminSubject("device"),
 		exported = adminSubject("export"),
+		exportedChat = adminSubject("export-chat"),
 		backup = adminSubject("backup");
 	const subjects: readonly [SubjectName, ObjectValue][] = [
 		["connect-email", adminSubject("connect-email")],
@@ -525,6 +537,7 @@ export function adminCases(): ApiCase[] {
 		["pin-change", adminSubject("pin-change")],
 		["key-rotate", adminSubject("key-rotate")],
 		["export", exported],
+		["export-chat", exportedChat],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
 		["plugin-upgrade", adminSubject("plugin-upgrade")],
@@ -545,6 +558,7 @@ export function adminCases(): ApiCase[] {
 		"pin-change": "AdminPinChangeSubject",
 		"key-rotate": "AdminKeyRotateSubject",
 		export: "AdminDataExportSubject",
+		"export-chat": "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
 		"plugin-upgrade": "AdminPluginUpgradeSubject",
@@ -565,6 +579,7 @@ export function adminCases(): ApiCase[] {
 		"pin-change": "security.pin-change",
 		"key-rotate": "security.key-rotate",
 		export: "data.export",
+		"export-chat": "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
 		"plugin-upgrade": "plugin.upgrade",
@@ -792,6 +807,7 @@ export function adminCases(): ApiCase[] {
 			const fits =
 				subjectFor(kind) === name ||
 				(kind === "account.connect" && name === "connect-chat") ||
+				(kind === "data.export" && name === "export-chat") ||
 				((kind === "account.disconnect" || kind === "account.mode-full") && name === "chat");
 			const fixture = adminFixture(kind, subject);
 			schema(`review-${kind}-${name}`, "OperationReview", fixture.review, fits);
@@ -984,12 +1000,29 @@ export function adminCases(): ApiCase[] {
 		refuse(`export-${label}`, "export", { ...exported, ...change });
 	for (const [label, recipient] of badRecipients)
 		refuse(`export-recipient-${label}`, "export", { ...exported, recipient });
-	refuse("export-chat-account", "export", {
-		...without(exported, "address"),
-		channel: "chat",
-		teamId: "T0123ABCD",
-		selfUserId: "U0123ABCD",
-	});
+	for (const key of Object.keys(exportedChat))
+		refuse(`export-chat-missing-${key}`, "export-chat", without(exportedChat, key));
+	accept("export-chat-no-team", "export-chat", { ...exportedChat, teamId: null });
+	accept("export-chat-team-256", "export-chat", { ...exportedChat, teamId: "T".repeat(256) });
+	for (const [label, change] of [
+		["path", { path: "chat-export" }],
+		["created", { createdAt }],
+		["address", { address: "owner@example.test" }],
+		["scope-backup", { scope: "backup" }],
+		["channel-email", { channel: "email" }],
+		["channel-upper-case", { channel: "Chat" }],
+		["account-lower-case", { account: id.account.toLowerCase() }],
+		["alias-upper-case", { alias: "Slack-1" }],
+		["team-empty", { teamId: "" }],
+		["team-space", { teamId: "T 1" }],
+		["team-257", { teamId: "T".repeat(257) }],
+		["user-null", { selfUserId: null }],
+		["user-space", { selfUserId: "U 1" }],
+		["recipient-null", { recipient: null }],
+		["recipient-upper-case", { recipient: ageRecipient.toUpperCase() }],
+		["recipient-secret-key", { recipient: `AGE-SECRET-KEY-1${"Q".repeat(46)}` }],
+	] as const)
+		refuse(`export-chat-${label}`, "export-chat", { ...exportedChat, ...change });
 	for (const [label, change, valid] of [
 		["recipient", {}, true],
 		...badRecipients.map(
@@ -1132,6 +1165,11 @@ export function adminCases(): ApiCase[] {
 		["alias", "export", exported, "alias", "gmail-2"],
 		["address", "export", exported, "address", "other@example.test"],
 		["recipient", "export", exported, "recipient", `age1${"q".repeat(58)}`],
+		["account", "export-chat", exportedChat, "account", id.author],
+		["alias", "export-chat", exportedChat, "alias", "slack-2"],
+		["team", "export-chat", exportedChat, "teamId", "T0123ABCE"],
+		["user", "export-chat", exportedChat, "selfUserId", "U0123ABCE"],
+		["recipient", "export-chat", exportedChat, "recipient", `age1${"q".repeat(58)}`],
 		[
 			"capabilities",
 			"device",

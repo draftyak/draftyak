@@ -224,8 +224,8 @@ An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
 still make no valid subject from the hub's current records: an address that was
 added before or would be the ninth, an unchanged list, a set the device can't be
 widened to, a key for an instance whose endpoint isn't `https`, an export of a
-chat account, or another new key for a hub that has changed its key 4,096 times.
-The hub then creates nothing and answers `STALE`.
+chat account by a hub that can't make one yet, or another new key for a hub that
+has changed its key 4,096 times. The hub then creates nothing and answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -393,15 +393,17 @@ The hub then creates nothing and answers `STALE`.
   being accepted. Only a confirmed device can ask for this operation and sign it,
   with the PIN; the command line can't.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
-  recipient}`: one mailbox, and the age public key its files are encrypted to.
+  recipient}` or `{scope:'export',channel:'chat',account,alias,teamId,selfUserId,
+  recipient}`: one account, with its provider's address or ids as in
+  `account.disconnect`, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
-  matching secret key can read the whole mailbox, so the record names the key;
-  a secret key and every other recipient form are refused. This contract checks
-  only the written form, so the hub checks the Bech32 checksum before it creates
-  the operation, answering `INVALID_REQUEST` if it is wrong, and the executor
-  checks it again before it reads any mail. The folder is chosen natively and is
-  not part of the record, and the hub hands the files to no device but the one
-  that signed. No chat account has an export subject yet.
+  matching secret key can read all of the account's messages in them, so the record
+  names the key; a secret key and every other recipient form are refused. This
+  contract checks only the written form, so the hub checks the Bech32 checksum
+  before it creates the operation, answering `INVALID_REQUEST` if it is wrong, and
+  the executor checks it again before it reads any message. The folder is chosen
+  natively and is not part of the record, and the hub hands the files to no device
+  but the one that signed.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
 - `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI
@@ -575,55 +577,61 @@ ran out of time. The hub checks the device itself on every request, so a
 confirmation that ended after the approval refuses the rest of the file with
 `FORBIDDEN`.
 
-**Export delivery.** An accepted `data.export` operation makes two files, both
-encrypted to the record's `recipient`, for the device that signed it and no
-other: `mbox` holds the messages whose bodies the hub has stored, and `metadata`
-describes every message the hub knows of the account. The `<id>` and every `id`
-here is that operation's. ExportStatus is one of:
+**Export delivery.** An accepted `data.export` operation makes files for the
+device that signed it and no other, each encrypted to the record's `recipient`. A
+mail account has two: `mbox` holds the messages whose bodies the hub has stored,
+and `metadata` describes every message the hub knows of the account. A chat
+account has one: `messages`, a line of JSON for every message that the hub has
+stored, with its text. The `<id>` and every `id` here is that operation's.
+ExportStatus is one of:
 
 - `{state:'preparing',id,device,messages,bodies}` from the acceptance on, while the
   hub works: how many messages it has read so far, and how many of them it has the
-  body of. Both are 0 until it has read the first one.
+  body of. Both are 0 until it has read the first one. For a chat account they are
+  always the same number.
 - `{state:'ready',id,device,messages,bodies,files,remainingMs}`. The counts are
-  final now: the messages in `metadata`, and those of them in `mbox`. `files` is
+  final now: the messages in `metadata`, and those of them in `mbox`; for a chat
+  account both are the messages in `messages`. `files` has the size and SHA-256 of
+  each whole file. For a mail account it is
   `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
-  both and in this order: the size and SHA-256 of each whole file. A file has at
-  most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
-  encryption adds. `remainingMs` is how long the hub still keeps both if no other
-  part is fetched.
+  both and in this order, and for a chat account
+  `[{file:'messages',byteLength,sha256}]`. A file has at most 1,074,790,400 bytes:
+  1 GiB before encryption, and 1 MiB for what encryption adds. `remainingMs` is how
+  long the hub still keeps the files if no other part is fetched.
 - `{state:'failed',id,device,reason}`: the export has ended, and the hub answers no
   part of it any more. `reason` is `recipient` when the key is not a valid age key,
-  `limit` when the mailbox is larger than an export may be, `cancelled` when the
+  `limit` when the account holds more than an export may, `cancelled` when the
   device cancelled it or one of the events below ended it, and otherwise
   `unavailable`.
 
 `device` is the device that signed. No event tells it of a new state, so it asks
 again. Before it asks for a part, a device requires
 `checkExportStatus(status,{operation,device})`: the operation it signed and its
-own id.
+own id. It also takes only the files that belong to the record's `channel`.
 
 ExportPartRequest is `{id,file,offset}` and ExportPart `{id,file,offset,data}`,
 with that file's bytes from that offset in unpadded canonical base64url. The parts
-go in order, first all of `mbox` and then all of `metadata`, each from offset 0.
-Each holds exactly 524,288 bytes, the last one of a file the rest. The hub answers
-the next part, or the one before again, however often its answer is lost; any
-other part, or an export that isn't ready, is `STALE`. Nothing is asked at the end
-of `mbox`: that is `STALE` too.
+go in order, each file from offset 0, and all of `mbox` before the first one of
+`metadata`. Each holds exactly 524,288 bytes, the last one of a file the rest. The
+hub answers the next part, or the one before again, however often its answer is
+lost; any other part, or an export that isn't ready, is `STALE`. Nothing is asked
+at the end of `mbox`: that is `STALE` too.
 `checkExportPart(part,request,status)` holds only for exactly the part asked.
 
-The hub keeps both ready files for an hour, and each part that it answers starts
-the hour again, so that a large mailbox also arrives over a slow line. At the
+The hub keeps the ready files for an hour, and each part that it answers starts
+the hour again, so that a large export also arrives over a slow line. At the
 latest 24 hours after the operation was accepted the files are gone. They can wait
 that long because they are encrypted. `remainingMs`, 1 to 3,600,000, always tells
 the time to the nearer of these two ends. Both count as for a backup. The answer
 `failed` stays for an hour.
 
 After the last part of a file the device compares the SHA-256 of its parts with
-`sha256`. It deletes what it saved of both files when a check fails or the
-download stops before the end. Once both match, the device has its export, and
-only then does it ask for `metadata` at an offset equal to its `byteLength`:
-`data` is empty, and the hub deletes both files. A lost answer or `NOT_FOUND` to
-this last request changes nothing for the device.
+`sha256`. It deletes everything that it saved of the export when a check fails or
+the download stops before the end. Once every file matches, the device has its
+export, and only then does it ask for the last file, `metadata` or `messages`, at
+an offset equal to its `byteLength`: `data` is empty, and the hub deletes all the
+files. A lost answer or `NOT_FOUND` to this last request changes nothing for the
+device.
 
 ExportCancelRequest is `{id}`, and ExportCancelled `{id}` repeats it. The hub
 stops an export that is still running and deletes what it made of it, finished
@@ -635,7 +643,7 @@ takes something back.
 
 An export, a ready one too, also ends when the device that signed is revoked or
 loses `admin`, when the exported account is disconnected, and when the hub is
-locked, paused or restarted. The hub then deletes both files, and the state is
+locked, paused or restarted. The hub then deletes the files, and the state is
 `failed` with `cancelled`; after a restart the hub knows nothing of the export any
 more. A file that the hub can't delete at once, or that a crash left, never keeps an
 export open or blocks the next one: the hub tries again later and at its next start.
@@ -650,7 +658,7 @@ so a confirmation that ended after the approval refuses the rest of the files wi
 `FORBIDDEN`.
 
 No member names a folder, a file name or an address: the app chooses where the
-files go and what they are called. Mail stands in no answer except as the
+files go and what they are called. A message stands in no answer except as the
 encrypted bytes of a part. These forms grant nothing by themselves, and a hub that
 doesn't serve the routes yet answers `NOT_FOUND`.
 
