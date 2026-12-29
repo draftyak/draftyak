@@ -1,0 +1,37 @@
+.send-steps,
+.send-steps > div {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	overflow-wrap: anywhere;
+}
+
+.send-steps {
+	margin-block: 0.75rem;
+}
+
+.send-steps p {
+	margin: 0;
+}
+
+.send-steps [role="alert"] {
+	padding-inline-start: 0.75rem;
+	border-inline-start: 0.25rem solid currentColor;
+}
+
+.send-steps button {
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	font: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.send-steps button:focus-visible {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.2rem;
+}
+
+.send-steps button[aria-disabled="true"] {
+	opacity: 0.6;
+}
