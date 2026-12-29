@@ -698,6 +698,38 @@ describe("disconnecting an account", () => {
 		expect(run).toHaveBeenCalledTimes(2);
 	});
 
+	it("deletes after a repeated approval, also when the first deletion found nothing and ended", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const clock = new FakeClock(f.time.wall, f.time.mono);
+		const accountId = f.createAccount();
+		let busy: Promise<unknown> | undefined;
+		const write: AccountDisconnectPort["write"] = (work) => {
+			if (busy) return disconnect.write(work);
+			const done = takenBack(disconnect, work);
+			// Until this has ended, nobody can read the store.
+			busy = f.session.store.migrate("core");
+			return done;
+		};
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, write }),
+			}),
+		);
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+		await busy;
+		expect(clock.pending().map(({ ms }) => ms)).toEqual([15_000]);
+		clock.elapse();
+		await settle();
+		expect(clock.pending()).toEqual([]);
+		expect(purge.steps).toEqual([]);
+
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+		await service.close();
+	});
+
 	it("lets the hub close when a deletion goes on after it was told to stop", async () => {
 		const f = await setup();
 		const { disconnect } = channel(f);
