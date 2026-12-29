@@ -13,11 +13,15 @@ use draftyak_protocol::{
 };
 use serde_json::{Value, json};
 
+use self::{record::Record, wanted::Wanted};
 use super::{
     panel::{Block, Fact, Tone},
     render::{people, text::Text},
     time::Clock,
 };
+
+mod record;
+pub mod wanted;
 
 /// The kinds that have a layout. Every other kind is refused before the hub is asked.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -113,7 +117,10 @@ impl Kind {
         match self {
             Self::PairConfirm => "The device is confirmed and can use this hub now.",
             Self::AccountConnect => "The hub accepted this and connects the account.",
-            Self::AccountDisconnect => "The hub accepted this and disconnects the account.",
+            Self::AccountDisconnect => {
+                "The hub accepted this. It cancels the account's waiting messages, deletes what it \
+                 stored from it and gives up its access."
+            }
             Self::AccountModeFull => {
                 "Messages can be sent from this account now. Each one still needs your approval."
             }
@@ -137,6 +144,8 @@ pub enum Refusal {
     Digest,
     /// The record is about something else than what was asked for.
     Mismatch,
+    /// The record holds something that its layout has no place or no words for.
+    Layout,
     /// This device isn't confirmed at the hub.
     Unconfirmed,
     /// This device may not ask for this, or would give away more than it has.
@@ -151,6 +160,7 @@ impl Refusal {
             Self::Invalid => "OPERATION_REVIEW_INVALID",
             Self::Digest => "OPERATION_DIGEST_MISMATCH",
             Self::Mismatch => "OPERATION_MISMATCH",
+            Self::Layout => "OPERATION_NOT_SHOWN",
             Self::Unconfirmed => "DEVICE_NOT_CONFIRMED",
             Self::Capability => "DEVICE_CAPABILITY_MISSING",
         }
@@ -158,12 +168,13 @@ impl Refusal {
 }
 
 /// What a caller asks for: a kind, IDs and, for a new device, the rights it gets. Nothing else
-/// ever comes from outside native code.
+/// ever comes from outside native code, which adds the value that some kinds also need.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Asked {
     kind: Kind,
     ids: Vec<String>,
     preset: Option<ConfirmationPreset>,
+    wanted: Option<Wanted>,
 }
 
 impl Asked {
@@ -175,9 +186,26 @@ impl Asked {
                 .map(|preset| serde_json::from_value(json!(preset)))
                 .transpose()
                 .map_err(|_| Refusal::Request)?,
+            wanted: None,
         };
-        if device_api::check_route_request("new-operation", Some(&asked.request())) {
-            Ok(asked)
+        match Wanted::sample(asked.kind) {
+            Some(sample) => asked.clone().with(sample).map(|_| asked),
+            None => asked.checked(),
+        }
+    }
+
+    /// The same with the value that its kind needs, for a caller in native code.
+    pub fn with(self, wanted: Wanted) -> Result<Self, Refusal> {
+        Self {
+            wanted: Some(wanted),
+            ..self
+        }
+        .checked()
+    }
+
+    fn checked(self) -> Result<Self, Refusal> {
+        if device_api::check_route_request("new-operation", Some(&self.request())) {
+            Ok(self)
         } else {
             Err(Refusal::Request)
         }
@@ -187,11 +215,19 @@ impl Asked {
         self.kind
     }
 
+    /// Whether the owner still has to enter the value that this kind needs.
+    pub fn lacks_value(&self) -> bool {
+        self.wanted.is_none() && Wanted::sample(self.kind).is_some()
+    }
+
     /// The body of `new-operation`.
     pub fn request(&self) -> Value {
         let mut request = json!({"kind": self.kind.name(), "ids": self.ids});
         if let Some(preset) = self.preset {
             request["preset"] = json!(preset);
+        }
+        if let Some(wanted) = &self.wanted {
+            request[wanted.member()] = wanted.value();
         }
         request
     }
@@ -240,6 +276,10 @@ impl Asked {
             && self
                 .preset
                 .is_none_or(|preset| subject["preset"] == json!(preset))
+            && self
+                .wanted
+                .as_ref()
+                .is_none_or(|wanted| subject[wanted.member()] == wanted.value())
     }
 }
 
@@ -273,10 +313,14 @@ impl Operation {
         {
             return Err(Refusal::Mismatch);
         }
-        Ok(Self {
+        let operation = Self {
             kind: asked.kind,
             review,
-        })
+        };
+        match operation.layout(&Clock::new(0, None)) {
+            Some(_) => Ok(operation),
+            None => Err(Refusal::Layout),
+        }
     }
 
     /// Gives no device more than this one has, and never changes this one.
@@ -304,7 +348,7 @@ impl Operation {
     }
 
     pub fn id(&self) -> &str {
-        text(&self.review, "id")
+        self.review["id"].as_str().unwrap_or_default()
     }
 
     /// The hub's record as it was received, for [`device_api::check_challenge`].
@@ -314,6 +358,14 @@ impl Operation {
 
     fn subject(&self) -> &Value {
         &self.review["subject"]
+    }
+
+    /// The new device's ID and the digits that the owner compares. No other kind has any.
+    pub fn comparison(&self) -> Option<[&str; 2]> {
+        let subject = self.subject();
+        (self.kind == Kind::PairConfirm)
+            .then(|| [&subject["candidate"], &subject["sas"]])
+            .map(|pair| pair.map(|value| value.as_str().unwrap_or_default()))
     }
 
     /// How long the hub said this operation still lives.
@@ -342,32 +394,46 @@ impl Operation {
 
     /// Everything the record holds, in the fixed layout of its kind.
     pub fn blocks(&self, clock: &Clock) -> Vec<Block> {
-        let subject = self.subject();
-        match self.kind {
-            Kind::PairConfirm => new_device(subject),
-            Kind::AccountConnect => connect(subject),
-            Kind::AccountDisconnect => existing_account(
-                subject,
-                clock,
-                "DraftYak stops reading this account and can't send from it any more.",
-            ),
+        self.layout(clock).unwrap_or_default()
+    }
+
+    /// `None` for a record that this layout can't show in full. The clock doesn't change that.
+    fn layout(&self, clock: &Clock) -> Option<Vec<Block>> {
+        let subject = &Record::new(self.subject());
+        let blocks = match self.kind {
+            Kind::PairConfirm => new_device(subject)?,
+            Kind::AccountConnect => connect(subject)?,
+            Kind::AccountDisconnect => {
+                let mut blocks = existing_account(
+                    subject,
+                    clock,
+                    "DraftYak stops reading this account and can't send from it any more.",
+                )?;
+                blocks.push(Block::Notice {
+                    tone: Tone::Warning,
+                    text: "The hub also deletes everything it stored from this account, your \
+                           drafts included, cancels its messages that still wait to be sent and \
+                           gives up its access. This can't be undone. The account itself keeps \
+                           its messages."
+                        .into(),
+                });
+                blocks
+            }
             Kind::AccountModeFull => existing_account(
                 subject,
                 clock,
                 "This account can only be read so far. After this, messages can be sent from it \
                  too. Each one still needs your approval.",
-            ),
-            Kind::DeviceCapabilities => more_rights(subject, clock),
-            Kind::DataBackup => vec![Block::Text {
+            )?,
+            Kind::DeviceCapabilities => more_rights(subject, clock)?,
+            Kind::DataBackup if subject["scope"] == "backup" => vec![Block::Text {
                 text: "The hub makes one encrypted backup of its data for this computer.".into(),
             }],
-            Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject),
-        }
+            Kind::DataBackup => return None,
+            Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject)?,
+        };
+        subject.was_read_in_full().then_some(blocks)
     }
-}
-
-fn text<'a>(value: &'a Value, member: &str) -> &'a str {
-    value[member].as_str().unwrap_or_default()
 }
 
 fn fact(label: &'static str, value: &str) -> Fact {
@@ -406,53 +472,61 @@ fn hash(label: &'static str, hex: &str) -> Fact {
     fact(label, &groups.join(" "))
 }
 
-fn keys(subject: &Value) -> [Fact; 2] {
-    let approval = base64url_decode(text(subject, "signingKey")).unwrap_or_default();
+fn keys(subject: &Record) -> [Fact; 2] {
+    let approval = base64url_decode(subject.text("signingKey")).unwrap_or_default();
     [
         hash(
             "Fingerprint of its connection key",
-            text(subject, "transportSpkiSha256"),
+            subject.text("transportSpkiSha256"),
         ),
         hash("Fingerprint of its approval key", &sha256_hex(&approval)),
     ]
 }
 
-fn right(capability: &str) -> &'static str {
-    match capability {
+pub fn right(capability: &str) -> Option<&'static str> {
+    Some(match capability {
         "read" => "read mail and messages",
         "draft" => "write drafts",
         "organize" => "sort and archive",
         "approve" => "approve sending and new devices",
         "admin" => "change accounts, devices and settings",
-        _ => "unknown",
-    }
+        _ => return None,
+    })
 }
 
-fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> String {
-    capabilities
+fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> Option<String> {
+    let rights: Option<Vec<_>> = capabilities
         .into_iter()
-        .map(|capability| right(capability.as_str().unwrap_or_default()))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
+        .map(|capability| right(capability.as_str()?))
+        .collect();
+    Some(rights?.join(", "))
 }
 
 const CLAIMED_NAME: &str = "The device chose this name. It proves nothing.";
 
 /// The digits stand alone in front, so that no name can pass for them.
-fn new_device(subject: &Value) -> Vec<Block> {
-    let digits = text(subject, "sas");
+fn new_device(subject: &Record) -> Option<Vec<Block>> {
+    if subject["role"] != "device" {
+        return None;
+    }
+    let digits = subject.text("sas");
     let (first, last) = digits.split_at_checked(3).unwrap_or((digits, ""));
-    let mut facts = vec![noted("Name", text(subject, "name"), CLAIMED_NAME)];
+    let mut facts = vec![noted("Name", subject.text("name"), CLAIMED_NAME)];
     facts.extend(keys(subject));
     facts.extend([
-        fact("Device ID", text(subject, "candidate")),
-        fact("It may then", &rights(list(&subject["capabilities"]))),
+        fact("Device ID", subject.text("candidate")),
+        fact(
+            "Confirmed as",
+            match subject.text("preset") {
+                "desktop" => "A computer",
+                "mobile" => "A phone or tablet",
+                "cli" => "A command line",
+                _ => return None,
+            },
+        ),
+        fact("It may then", &rights(subject.list("capabilities"))?),
     ]);
-    vec![
+    Some(vec![
         Block::Text {
             text: "A device wants to use this hub. Compare these digits with the ones on its \
                    screen."
@@ -463,59 +537,67 @@ fn new_device(subject: &Value) -> Vec<Block> {
             groups: vec![first.to_owned(), last.to_owned()],
         },
         Block::Facts { facts },
-    ]
+    ])
 }
 
 /// The service and who the account belongs to there. Only the service itself sets these.
-fn holder(subject: &Value) -> Vec<Fact> {
+fn holder(subject: &Record) -> Option<Vec<Fact>> {
     let mut facts = Vec::new();
-    if subject["channel"] == "email" {
-        let person = people::person(text(subject, "address"), &[]);
-        let marks: Vec<&str> = person
-            .badges
-            .iter()
-            .map(|badge| badge.label.as_str())
-            .collect();
-        facts.push(fact("Service", "Email"));
-        facts.push(Fact {
-            label: "Address",
-            value: person.address,
-            note: (!marks.is_empty()).then(|| marks.join(". ")),
-        });
-        facts.extend(person.decoded.map(|value| Fact {
-            label: "Address as it displays",
-            value,
-            note: None,
-        }));
-    } else {
-        facts.push(fact("Service", "Chat"));
-        facts.push(fact(
-            "Workspace",
-            subject["teamId"].as_str().unwrap_or("None"),
-        ));
-        facts.push(fact("User", text(subject, "selfUserId")));
+    match subject.text("channel") {
+        "email" => {
+            let person = people::person(subject.text("address"), &[]);
+            let marks: Vec<&str> = person
+                .badges
+                .iter()
+                .map(|badge| badge.label.as_str())
+                .collect();
+            facts.push(fact("Service", "Email"));
+            facts.push(Fact {
+                label: "Address",
+                value: person.address,
+                note: (!marks.is_empty()).then(|| marks.join(". ")),
+            });
+            facts.extend(person.decoded.map(|value| Fact {
+                label: "Address as it displays",
+                value,
+                note: None,
+            }));
+        }
+        "chat" => {
+            facts.push(fact("Service", "Chat"));
+            facts.push(fact(
+                "Workspace",
+                subject["teamId"].as_str().unwrap_or("None"),
+            ));
+            facts.push(fact("User", subject.text("selfUserId")));
+        }
+        _ => return None,
     }
-    facts.push(fact("Name in DraftYak", text(subject, "alias")));
-    facts
+    facts.push(fact("Name in DraftYak", subject.text("alias")));
+    Some(facts)
 }
 
-fn connect(subject: &Value) -> Vec<Block> {
-    let full = subject["mode"] == "full";
-    let past = match subject["historyLimitDays"].as_u64() {
-        Some(1) => "The last day".to_owned(),
-        _ => format!("The last {} days", subject["historyLimitDays"]),
+fn connect(subject: &Record) -> Option<Vec<Block>> {
+    let full = match subject.text("mode") {
+        "full" => true,
+        "read_only" => false,
+        _ => return None,
     };
-    let mut facts = holder(subject);
+    let past = match subject["historyLimitDays"].as_u64()? {
+        1 => "The last day".to_owned(),
+        days => format!("The last {days} days"),
+    };
+    let mut facts = holder(subject)?;
     facts.extend([
         fact("Mode", if full { "Read and send" } else { "Read only" }),
         fact("Past messages", &past),
         number("Version of the data notice", &subject["disclosureVersion"]),
-        fact("Account ID", text(subject, "account")),
-        fact("Owner ID", text(subject, "ownerUserId")),
-        fact("Connection ID", text(subject, "pluginInstanceId")),
+        fact("Account ID", subject.text("account")),
+        fact("Owner ID", subject.text("ownerUserId")),
+        fact("Connection ID", subject.text("pluginInstanceId")),
         number("Record version", &subject["v"]),
     ]);
-    vec![
+    Some(vec![
         Block::Text {
             text: if full {
                 "The hub reads this account from now on, and messages can be sent from it. Each \
@@ -526,85 +608,89 @@ fn connect(subject: &Value) -> Vec<Block> {
             .into(),
         },
         Block::Facts { facts },
-    ]
+    ])
 }
 
-fn existing_account(subject: &Value, clock: &Clock, effect: &str) -> Vec<Block> {
-    let mut facts = holder(subject);
+fn existing_account(subject: &Record, clock: &Clock, effect: &str) -> Option<Vec<Block>> {
+    let mut facts = holder(subject)?;
     facts.extend([
         moment("Connected since", &subject["createdAt"], clock),
-        fact("Account ID", text(subject, "account")),
+        fact("Account ID", subject.text("account")),
     ]);
-    vec![
+    Some(vec![
         Block::Text {
             text: effect.to_owned(),
         },
         Block::Facts { facts },
-    ]
+    ])
 }
 
-fn more_rights(subject: &Value, clock: &Clock) -> Vec<Block> {
-    let current = list(&subject["current"]);
-    let after = list(&subject["capabilities"]);
+fn more_rights(subject: &Record, clock: &Clock) -> Option<Vec<Block>> {
+    let current = subject.list("current");
+    let after = subject.list("capabilities");
     let added = after.iter().filter(|right| !current.contains(right));
     let mut facts = vec![
-        noted("Name", text(subject, "name"), CLAIMED_NAME),
-        fact("New rights", &rights(added)),
-        fact("Rights so far", &rights(current)),
-        fact("Rights after this", &rights(after)),
+        noted("Name", subject.text("name"), CLAIMED_NAME),
+        fact("New rights", &rights(added)?),
+        fact("Rights so far", &rights(current)?),
+        fact("Rights after this", &rights(after)?),
     ];
     facts.extend(keys(subject));
     facts.extend([
         moment("Paired since", &subject["pairedAt"], clock),
-        fact("Device ID", text(subject, "device")),
+        fact("Device ID", subject.text("device")),
     ]);
-    vec![
+    Some(vec![
         Block::Text {
             text: "This device gets rights that it doesn't have yet.".into(),
         },
         Block::Facts { facts },
-    ]
+    ])
 }
 
-fn plugin(subject: &Value) -> Vec<Block> {
-    let (from, to) = (&subject["from"], &subject["to"]);
+fn plugin(subject: &Record) -> Option<Vec<Block>> {
     let mut facts = vec![
-        fact("Plugin", text(subject, "pluginId")),
+        fact("Plugin", subject.text("pluginId")),
         fact(
             "Change",
-            match text(subject, "intent") {
+            match subject.text("intent") {
+                "install" => "First use",
                 "upgrade" => "Another version",
                 "re-enable" => "Switched on again",
-                _ => "First use",
+                _ => return None,
             },
         ),
-        fact("Version", text(to, "version")),
-        fact("Made for app version", text(to, "appVersion")),
-        hash("Hash of its files", text(to, "inventoryDigest")),
-        hash("Hash of its permissions", text(to, "manifestDigest")),
-        hash("Hash of its hosts", text(to, "egressDigest")),
-        match to["sendDigest"].as_str() {
+        fact("Version", subject.text("to.version")),
+        fact("Made for app version", subject.text("to.appVersion")),
+        hash("Hash of its files", subject.text("to.inventoryDigest")),
+        hash("Hash of its permissions", subject.text("to.manifestDigest")),
+        hash("Hash of its hosts", subject.text("to.egressDigest")),
+        match subject["to.sendDigest"].as_str() {
             Some(digest) => hash("Hash of how it sends", digest),
             None => fact("Sending", "It declares none"),
         },
-        hash("Hash of its functions", text(to, "surfaceDigest")),
-        number("Entry number", &to["registryGeneration"]),
-        fact("Version ID", text(to, "versionId")),
+        hash("Hash of its functions", subject.text("to.surfaceDigest")),
+        number("Entry number", &subject["to.registryGeneration"]),
+        fact("Version ID", subject.text("to.versionId")),
     ];
-    if !from.is_null() {
+    if !subject["from"].is_null() {
         facts.extend([
-            noted("Version so far", text(from, "version"), text(from, "state")),
-            number("Entry number so far", &from["registryGeneration"]),
-            fact("Version ID so far", text(from, "versionId")),
+            noted(
+                "Version so far",
+                subject.text("from.version"),
+                subject.text("from.state"),
+            ),
+            number("Entry number so far", &subject["from.registryGeneration"]),
+            fact("Version ID so far", subject.text("from.versionId")),
         ]);
     }
     facts.extend([
-        fact("Plugin entry ID", text(subject, "registryId")),
-        fact("Owner ID", text(subject, "ownerUserId")),
+        fact("Plugin entry ID", subject.text("registryId")),
+        fact("Owner ID", subject.text("ownerUserId")),
         number("Hub epoch", &subject["epoch"]),
         number("Record version", &subject["v"]),
     ]);
-    vec![
+    Some(vec![
         Block::Facts { facts },
         Block::Notice {
             tone: Tone::Warning,
@@ -612,7 +698,7 @@ fn plugin(subject: &Value) -> Vec<Block> {
                    can't be shown here, so this can't be confirmed in this window."
                 .into(),
         },
-    ]
+    ])
 }
 
 #[cfg(test)]

@@ -26,7 +26,7 @@ use super::{Answer, Approver, Failure, Halt, Names, confirm, explain, propose};
 use crate::{
     approval::operation::{
         Asked, Kind, Operation,
-        tests::{CANDIDATE, OWNER, asked, subject},
+        tests::{CANDIDATE, OWNER, asked, named, subject},
     },
     transport_adapter::{
         HubClient,
@@ -193,7 +193,13 @@ impl FakeHub {
                         .find(|subject| subject["candidate"] == body["ids"][0])
                         .cloned()
                         .ok_or("NOT_FOUND")?,
-                    _ => subject(Kind::find(kind).unwrap()),
+                    _ => {
+                        let mut subject = subject(Kind::find(kind).unwrap());
+                        if let Some(rights) = body.get("capabilities") {
+                            subject["capabilities"] = rights.clone();
+                        }
+                        subject
+                    }
                 };
                 let review = json!({
                     "id": id, "kind": kind, "digest": jcs_sha256(&subject).unwrap(),
@@ -765,6 +771,17 @@ async fn a_device_without_the_right_or_revoked_meanwhile_confirms_nothing() {
         Err(Halt::Over("FORBIDDEN"))
     );
     assert_eq!(hub.state().effects.len(), 0);
+}
+
+#[tokio::test]
+async fn nothing_is_asked_while_a_value_is_missing() {
+    let hub = FakeHub::new().await;
+    let failure = propose(&hub, &named(Kind::DeviceCapabilities)).await;
+    assert_eq!(
+        failure.unwrap_err(),
+        Failure::refused("OPERATION_REQUEST_INVALID")
+    );
+    assert!(hub.state().routes.is_empty());
 }
 
 #[tokio::test]

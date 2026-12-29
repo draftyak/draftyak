@@ -337,6 +337,7 @@ impl fmt::Debug for HubEvents {
 }
 impl HubEvents {
     /// Runs `work` beside the stream. The end of the trust in its hub ends both.
+    #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
     pub(crate) async fn during<T>(&mut self, work: impl Future<Output = T>) -> Result<T, HubError> {
         let admission = self.0.as_ref().map(|(_, admission)| admission);
         let result = match admission {

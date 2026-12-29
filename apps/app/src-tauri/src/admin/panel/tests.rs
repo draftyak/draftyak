@@ -4,14 +4,20 @@ use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
 use super::{AGAIN, AdminPanel, CLOSE, CONFIRM, DIFFER, MATCH, PIN as FIELD, Timer};
-use crate::approval::{
-    admin_confirm::tests::{FakeHub, PIN, START},
-    operation::{
-        Kind,
-        tests::{asked, subject},
+use crate::{
+    admin::differing::Differing,
+    approval::{
+        admin_confirm::{
+            explain,
+            tests::{FakeHub, PIN, START},
+        },
+        operation::{
+            Asked, Kind,
+            tests::{asked, subject},
+        },
+        panel::{Block, Form, Next, Panel, Press},
+        time::Clock,
     },
-    panel::{Form, Next, Panel, Press},
-    time::Clock,
 };
 
 /// This computer's time runs with the hub's.
@@ -56,11 +62,23 @@ pub(crate) fn fields(form: &Form) -> Vec<String> {
         .collect()
 }
 
+/// The names of the boxes in a form that are ticked.
+pub(crate) fn ticked(form: &Form) -> Vec<&'static str> {
+    let boxes = form.blocks.iter().filter_map(|block| match block {
+        Block::Check { name, on: true, .. } => Some(*name),
+        _ => None,
+    });
+    boxes.collect()
+}
+
+async fn open(hub: &FakeHub, asked: Asked) -> Result<AdminPanel, &'static str> {
+    let differing = Differing::default();
+    AdminPanel::open(Arc::new(hub.clone()), timer(hub), differing, asked).await
+}
+
 async fn opened(kind: Kind) -> (FakeHub, AdminPanel) {
     let hub = FakeHub::new().await;
-    let panel = AdminPanel::open(Arc::new(hub.clone()), timer(&hub), asked(kind))
-        .await
-        .unwrap();
+    let panel = open(&hub, asked(kind)).await.unwrap();
     (hub, panel)
 }
 
@@ -117,6 +135,31 @@ async fn a_new_device_needs_the_comparison_before_the_pin() {
     let state = hub.state();
     assert_eq!(state.effects.len(), 0);
     assert!(!state.routes.contains(&"challenge"));
+}
+
+#[tokio::test]
+async fn digits_that_were_found_different_are_not_shown_again() {
+    let (hub, differing) = (FakeHub::new().await, Differing::default());
+    let open = || {
+        let (hub, timer) = (Arc::new(hub.clone()), timer(&hub));
+        AdminPanel::open(hub, timer, differing.clone(), asked(Kind::PairConfirm))
+    };
+    for action in [MATCH, CLOSE, DIFFER] {
+        let mut panel = open().await.unwrap();
+        panel.press(press(action, None)).await;
+    }
+    let refused = open().await.err();
+    assert_eq!(refused, Some("PAIR_DIGITS_DIFFERED"));
+    assert_eq!(
+        explain("PAIR_DIGITS_DIFFERED"),
+        "You said that this device shows other digits. Pair it again with a new code."
+    );
+
+    let mut paired_again = subject(Kind::PairConfirm);
+    paired_again["sas"] = json!("550011");
+    hub.state().subject = Some(paired_again);
+    let panel = open().await.unwrap();
+    assert!(words(&panel.form()).contains(r#""groups":["550","011"]"#));
 }
 
 #[tokio::test]
@@ -274,12 +317,7 @@ async fn a_plugin_is_shown_with_its_hashes_and_can_not_be_confirmed() {
 async fn without_a_checked_operation_there_is_no_form() {
     let hub = FakeHub::new().await;
     hub.state().refused = Some(("new-operation", "FORBIDDEN"));
-    let refused = AdminPanel::open(
-        Arc::new(hub.clone()),
-        timer(&hub),
-        asked(Kind::AccountConnect),
-    )
-    .await;
+    let refused = open(&hub, asked(Kind::AccountConnect)).await;
     assert_eq!(refused.err(), Some("FORBIDDEN"));
 }
 
@@ -312,7 +350,8 @@ async fn setting_the_clock_gives_a_request_no_more_time() {
         move || Duration::from_millis(behind.state().now),
         || Clock::new(START - 3_600_000, None),
     );
-    let mut panel = AdminPanel::open(Arc::new(hub.clone()), timer, asked(Kind::DataBackup))
+    let (client, backup) = (Arc::new(hub.clone()), asked(Kind::DataBackup));
+    let mut panel = AdminPanel::open(client, timer, Differing::default(), backup)
         .await
         .unwrap();
     hub.pass(Duration::from_secs(120));

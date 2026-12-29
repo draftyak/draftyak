@@ -6,7 +6,7 @@ use draftyak_protocol::{
 use draftyak_transport::statements::RETAINED_ADMIN_KINDS;
 use serde_json::{Value, json};
 
-use super::{Asked, Kind, Operation, Refusal};
+use super::{Asked, Kind, Operation, Refusal, wanted::Wanted};
 use crate::approval::{panel::Block, time::Clock};
 
 pub(crate) const ACCOUNT: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RD";
@@ -15,6 +15,18 @@ pub(crate) const CANDIDATE: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RM";
 const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
+/// Kinds that have a record in the contract and no layout here.
+const WITHOUT_LAYOUT: [&str; 9] = [
+    "policy.routing-loosen",
+    "policy.auto-draft-enable",
+    "tool.secret-set",
+    "access.bind-address-add",
+    "access.advertised-addresses-set",
+    "security.pin-change",
+    "data.export",
+    "ai.credential-connect",
+    "ai.credential-disconnect",
+];
 
 /// A record of each kind, as the hub would write it.
 pub(crate) fn subject(kind: Kind) -> Value {
@@ -65,7 +77,20 @@ pub(crate) fn subject(kind: Kind) -> Value {
     }
 }
 
-pub(crate) fn asked(kind: Kind) -> Asked {
+/// The value in the record above, for the kinds that need one from the owner.
+fn wanted(kind: Kind) -> Option<Wanted> {
+    let value = |member: &str| subject(kind)[member].clone();
+    match kind {
+        Kind::DeviceCapabilities => {
+            let rights = serde_json::from_value(value("capabilities"));
+            Some(Wanted::Rights(rights.unwrap()))
+        }
+        _ => None,
+    }
+}
+
+/// Everything about the record above that a caller may name.
+pub(crate) fn named(kind: Kind) -> Asked {
     let subject = subject(kind);
     let id = |value: &Value| value.as_str().unwrap().to_owned();
     let ids = match kind {
@@ -79,6 +104,13 @@ pub(crate) fn asked(kind: Kind) -> Asked {
     };
     let preset = (kind == Kind::PairConfirm).then_some("desktop");
     Asked::new(kind.name(), &ids, preset).unwrap()
+}
+
+pub(crate) fn asked(kind: Kind) -> Asked {
+    match wanted(kind) {
+        Some(wanted) => named(kind).with(wanted).unwrap(),
+        None => named(kind),
+    }
 }
 
 fn review(kind: Kind, subject: &Value) -> Value {
@@ -97,11 +129,20 @@ fn shown(blocks: &[Block]) -> String {
     serde_json::to_string(blocks).unwrap()
 }
 
+fn clock() -> Clock {
+    Clock::new(1_792_342_800_000, Some("America/Chicago"))
+}
+
 fn layout(kind: Kind, subject: &Value) -> Vec<Block> {
-    let clock = Clock::new(1_792_342_800_000, Some("America/Chicago"));
     read(&asked(kind), &review(kind, subject))
         .unwrap()
-        .blocks(&clock)
+        .blocks(&clock())
+}
+
+/// The layout alone, for a record that the contract doesn't know yet.
+fn laid_out(kind: Kind, subject: &Value) -> Option<Vec<Block>> {
+    let review = review(kind, subject);
+    Operation { kind, review }.layout(&clock())
 }
 
 fn facts(blocks: &[Block]) -> Value {
@@ -126,9 +167,13 @@ fn fact<'a>(facts: &'a Value, label: &str) -> &'a Value {
 fn only_reviewed_kinds_can_be_asked_for() {
     let named: Vec<&str> = Kind::ALL.iter().map(|kind| kind.name()).collect();
     for kind in ADMIN_REVIEW_KINDS {
-        assert!(named.contains(kind), "{kind} has no layout");
+        let shown = named.contains(kind);
+        assert_ne!(shown, WITHOUT_LAYOUT.contains(kind), "{kind}");
     }
-    assert_eq!(named.len(), ADMIN_REVIEW_KINDS.len() + 1);
+    assert_eq!(
+        named.len() + WITHOUT_LAYOUT.len(),
+        ADMIN_REVIEW_KINDS.len() + 1
+    );
     let others = [
         "agent-session",
         "login",
@@ -200,6 +245,38 @@ fn a_request_takes_exactly_the_ids_and_the_preset_of_its_kind() {
         Asked::new("plugin.install", &twice, None),
         Err(Refusal::Request)
     );
+}
+
+#[test]
+fn a_value_comes_only_from_native_code_and_the_record_repeats_it() {
+    let every: Vec<Wanted> = Kind::ALL.into_iter().filter_map(wanted).collect();
+    for kind in Kind::ALL {
+        let named = named(kind);
+        assert_eq!(named.lacks_value(), wanted(kind).is_some(), "{kind:?}");
+        assert!(!asked(kind).lacks_value());
+        for value in &every {
+            let taken = named.clone().with(value.clone());
+            let own = wanted(kind).as_ref() == Some(value);
+            assert_eq!(taken.is_ok(), own, "{kind:?} {value:?}");
+        }
+    }
+
+    let kind = Kind::DeviceCapabilities;
+    let mut other = subject(kind);
+    other["capabilities"] = json!(["read", "organize"]);
+    assert_eq!(
+        read(&asked(kind), &review(kind, &other)).unwrap_err(),
+        Refusal::Mismatch
+    );
+    for rights in [
+        vec![],
+        vec![DeviceCapability::Draft, DeviceCapability::Read],
+    ] {
+        assert_eq!(
+            named(kind).with(Wanted::Rights(rights)),
+            Err(Refusal::Request)
+        );
+    }
 }
 
 #[test]
@@ -368,6 +445,7 @@ fn the_digits_stand_alone_and_no_name_passes_for_them() {
         .unwrap();
     assert_eq!(approval.split(' ').count(), 16);
     assert_ne!(approval, connection.as_str().unwrap());
+    assert_eq!(fact(&facts, "Confirmed as")["value"], json!(["A computer"]));
     assert_eq!(
         fact(&facts, "It may then")["value"],
         json!([
@@ -407,6 +485,32 @@ fn a_new_account_says_what_is_read_and_sent() {
 }
 
 #[test]
+fn disconnecting_an_account_says_all_that_it_ends() {
+    let kind = Kind::AccountDisconnect;
+    let blocks = serde_json::to_value(layout(kind, &subject(kind))).unwrap();
+    assert_eq!(
+        blocks[0]["text"],
+        "DraftYak stops reading this account and can't send from it any more."
+    );
+    let last = blocks.as_array().unwrap().last().unwrap();
+    assert_eq!(
+        last,
+        &json!({
+            "kind": "notice",
+            "tone": "warning",
+            "text": "The hub also deletes everything it stored from this account, your drafts \
+                     included, cancels its messages that still wait to be sent and gives up its \
+                     access. This can't be undone. The account itself keeps its messages.",
+        })
+    );
+    assert_eq!(
+        kind.accepted(),
+        "The hub accepted this. It cancels the account's waiting messages, deletes what it stored \
+         from it and gives up its access."
+    );
+}
+
+#[test]
 fn every_member_of_a_record_is_on_the_screen() {
     fn leaves(value: &Value, found: &mut Vec<String>) {
         match value {
@@ -434,6 +538,77 @@ fn every_member_of_a_record_is_on_the_screen() {
                 other => other.replace(' ', ""),
             };
             assert!(text.contains(&said), "{kind:?} leaves out {member}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_record_with_more_than_its_layout_knows_is_refused() {
+    let nested = [
+        (Kind::PluginInstall, "to"),
+        (Kind::PluginUpgrade, "from"),
+        (Kind::PluginUpgrade, "to"),
+    ];
+    let whole = Kind::ALL.map(|kind| (kind, ""));
+    for (kind, inside) in whole.into_iter().chain(nested) {
+        let mut record = subject(kind);
+        assert!(laid_out(kind, &record).is_some(), "{kind:?}");
+        let members = match inside {
+            "" => &mut record,
+            member => &mut record[member],
+        };
+        members["later"] = json!("A member that nobody would see");
+        assert!(laid_out(kind, &record).is_none(), "{kind:?} {inside}");
+    }
+    for (kind, member, value) in [
+        (Kind::PairConfirm, "role", json!("browser")),
+        (Kind::PairConfirm, "preset", json!("kiosk")),
+        (Kind::PairConfirm, "capabilities", json!(["read", "erase"])),
+        (Kind::AccountConnect, "channel", json!("phone")),
+        (Kind::AccountConnect, "mode", json!("organize")),
+        (Kind::AccountDisconnect, "channel", json!("phone")),
+        (Kind::AccountModeFull, "channel", json!("phone")),
+        (Kind::DeviceCapabilities, "current", json!(["erase"])),
+        (
+            Kind::DeviceCapabilities,
+            "capabilities",
+            json!(["read", "erase"]),
+        ),
+        (Kind::DataBackup, "scope", json!("everything")),
+        (Kind::PluginInstall, "intent", json!("replace")),
+    ] {
+        let mut record = subject(kind);
+        record[member] = value;
+        assert!(laid_out(kind, &record).is_none(), "{kind:?} {member}");
+    }
+}
+
+#[test]
+fn every_record_of_the_shared_vectors_has_a_full_layout() {
+    let vectors = [
+        include_str!("../../../../../../spec/vectors/device-api/admin.json"),
+        include_str!("../../../../../../spec/vectors/device-api/cases.json"),
+    ]
+    .map(|text| serde_json::from_str::<Value>(text).unwrap());
+    for kind in Kind::ALL {
+        let schema = match kind {
+            Kind::PairConfirm => "PairConfirmSubject",
+            Kind::AccountConnect => "AdminAccountConnectSubject",
+            Kind::AccountDisconnect | Kind::AccountModeFull => "AdminAccountSubject",
+            Kind::DeviceCapabilities => "AdminDeviceCapabilitiesSubject",
+            Kind::DataBackup => "AdminDataBackupSubject",
+            Kind::PluginInstall => "AdminPluginInstallSubject",
+            Kind::PluginUpgrade => "AdminPluginUpgradeSubject",
+        };
+        let valid: Vec<&Value> = vectors
+            .iter()
+            .flat_map(|vectors| vectors["cases"].as_array().unwrap())
+            .filter(|case| case["schema"] == schema && case["valid"] == true)
+            .collect();
+        assert!(!valid.is_empty(), "{schema}");
+        for case in valid {
+            let blocks = laid_out(kind, &case["value"]);
+            assert!(blocks.is_some(), "{kind:?} {}", case["id"]);
         }
     }
 }

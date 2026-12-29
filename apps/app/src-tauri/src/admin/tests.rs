@@ -8,10 +8,13 @@ use std::sync::{
 
 use tauri::{Manager, test::mock_app};
 
-use super::{Reach, install, open};
+use super::{Reach, install, open, panel::tests::actions};
 use crate::{
     approval::{
-        operation::{Asked, Kind, tests::asked},
+        operation::{
+            Asked, Kind,
+            tests::{asked, named},
+        },
         panel::Panel,
     },
     clipboard::{Clipboard, tests::Board},
@@ -36,15 +39,20 @@ async fn a_native_caller_opens_the_form_of_a_checked_operation() {
             Ok(())
         },
     );
-    for kind in [Kind::DataBackup, Kind::AccountConnect] {
-        open(&reach, asked(kind)).await.unwrap();
+    let rights = Kind::DeviceCapabilities;
+    for asked in [asked(Kind::DataBackup), asked(rights), named(rights)] {
+        open(&reach, asked).await.unwrap();
     }
-    assert_eq!(titles(&shown), ["Back up this hub", "Connect an account"]);
+    let more = "Give a device more rights";
+    assert_eq!(titles(&shown), ["Back up this hub", more, more]);
+    let first = |at: usize| actions(&shown.lock().unwrap()[at].form())[0];
+    assert_eq!(first(1), "confirm");
+    assert_eq!(first(2), "continue", "the rights are asked for first");
 
     hub.hub.state().refused = Some(("new-operation", "FORBIDDEN"));
     let refused = open(&reach, asked(Kind::DataBackup)).await;
     assert_eq!(refused, Err("FORBIDDEN"));
-    assert_eq!(titles(&shown).len(), 2, "no form without an operation");
+    assert_eq!(titles(&shown).len(), 3, "no form without an operation");
 }
 
 #[tokio::test]

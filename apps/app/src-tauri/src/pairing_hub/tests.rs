@@ -1,5 +1,6 @@
 //! The hub's side of pairing in memory: one window at a time, three tries, and an end together
-//! with the connection that asked for it. The last tests go over a real pinned connection.
+//! with the connection that asked for it. A window that ends first says nothing on that connection,
+//! as at the real hub. The last tests go over a real pinned connection.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
@@ -17,7 +18,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use zeroize::Zeroizing;
 
-use super::{COPY, EventStream, GRACE, OPEN, OpenWindow, PairingHub, PairingPanel, local_only};
+use super::{
+    COPY, EventStream, GRACE, OPEN, OpenWindow, PairingHub, PairingPanel, WINDOW, local_only,
+};
 use crate::{
     admin::{
         Reach,
@@ -51,8 +54,10 @@ use crate::{
 #[derive(Default)]
 pub(crate) struct Side {
     addresses: Vec<String>,
-    /// Tells the open window's connection that it is over.
-    window: Option<(u32, watch::Sender<bool>)>,
+    /// The number of the open window.
+    window: Option<u32>,
+    /// The ends of the connections that windows were asked for on.
+    connections: Vec<watch::Sender<bool>>,
     made: u32,
     tries: u32,
     streams: Vec<mpsc::UnboundedSender<DeviceEvent>>,
@@ -94,14 +99,9 @@ impl OpenWindow for Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        let mut side = locked(&self.side);
-        if side
+        locked(&self.side)
             .window
-            .as_ref()
-            .is_some_and(|(number, _)| *number == self.number)
-        {
-            side.window = None;
-        }
+            .take_if(|number| *number == self.number);
     }
 }
 
@@ -137,48 +137,58 @@ impl Pairing {
         }
     }
 
-    fn panel(&self) -> PairingPanel {
+    fn reach(&self) -> Reach {
         let hub = self.clone();
-        let reach = Reach::new(
+        Reach::new(
             move || Some(Arc::new(hub.clone()) as Arc<dyn PairingHub>),
             |_| Ok(()),
-        );
+        )
+    }
+
+    fn panel_in(&self, reach: Reach) -> PairingPanel {
         PairingPanel::new(reach, Arc::new(self.board.clone()), timer(&self.hub))
     }
 
-    fn end_window(&self) {
-        if let Some((_, over)) = locked(&self.side).window.take() {
-            let _ = over.send(true);
+    fn panel(&self) -> PairingPanel {
+        self.panel_in(self.reach())
+    }
+
+    /// The hub closes every connection too, as it does when it stops.
+    fn hang_up(&self) {
+        let mut side = locked(&self.side);
+        side.window = None;
+        for connection in side.connections.drain(..) {
+            let _ = connection.send(true);
         }
     }
 
     /// A device uses the code of the open window, and the hub then has it waiting.
     fn claim(&self, candidate: &str, digits: &str) -> Result<(), &'static str> {
-        if locked(&self.side).window.is_none() {
-            return Err("PAIR_WINDOW_CLOSED");
-        }
-        self.end_window();
+        locked(&self.side)
+            .window
+            .take()
+            .ok_or("PAIR_WINDOW_CLOSED")?;
         self.wait_for(candidate, digits);
         self.announce(&[candidate]);
         Ok(())
     }
 
+    /// A device that pairs again keeps its ID and gets new digits.
     fn wait_for(&self, candidate: &str, digits: &str) {
         let mut device = subject(Kind::PairConfirm);
         device["candidate"] = json!(candidate);
         device["sas"] = json!(digits);
         let mut state = self.hub.state();
-        state.waiting.as_mut().unwrap().push(device);
+        let waiting = state.waiting.as_mut().unwrap();
+        waiting.retain(|device| device["candidate"] != candidate);
+        waiting.push(device);
     }
 
     fn failed_claim(&self) {
-        let tries = {
-            let mut side = locked(&self.side);
-            side.tries += 1;
-            side.tries
-        };
-        if tries == 3 {
-            self.end_window();
+        let mut side = locked(&self.side);
+        side.tries += 1;
+        if side.tries == 3 {
+            side.window = None;
         }
     }
 
@@ -230,7 +240,6 @@ impl PairingHub for Pairing {
                 .may("approve")
                 .and_then(|()| self.hub.check_pin(&request["pin"]))
                 .map_err(Failure::refused)?;
-            self.end_window();
             let pin = self.names()?.hub;
             let (over, ended) = watch::channel(false);
             let mut side = locked(&self.side);
@@ -238,7 +247,8 @@ impl PairingHub for Pairing {
             side.tries = 0;
             let number = side.made;
             let pairing_code = code(&pin, number, &side.addresses);
-            side.window = Some((number, over));
+            side.window = Some(number);
+            side.connections.push(over);
             drop(side);
             Ok(Box::new(Window {
                 number,
@@ -313,8 +323,8 @@ async fn the_pin_comes_first_and_the_code_ends_with_the_form() {
     let form = pressed(&mut panel, OPEN, Some(PIN)).await;
     let expected = code(&hub.names().unwrap().hub, 1, &["127.0.0.1:7443".into()]);
     assert!(words(&form).contains(&expected));
-    assert!(words(&form).contains("The code ends at 13:05:00."));
-    assert_eq!(actions(&form), [COPY, CLOSE]);
+    assert!(words(&form).contains("The code ends at 13:05:00, or after three wrong tries."));
+    assert_eq!(actions(&form), [COPY, AGAIN, CLOSE]);
     assert!(form.waiting && fields(&form).is_empty() && hub.window_is_open());
 
     assert!(matches!(panel.press(press(CLOSE, None)).await, Next::Close));
@@ -342,10 +352,10 @@ async fn native_code_copies_the_code_while_it_lasts_and_says_when_it_could_not()
     assert_eq!(hub.board.held(), Some(expected));
 
     hub.board.hold(Some("something else"));
-    hub.end_window();
+    hub.hang_up();
     settle().await;
     let form = pressed(&mut panel, COPY, None).await;
-    assert_eq!(actions(&form), [CLOSE]);
+    assert_eq!(actions(&form), [AGAIN, CLOSE]);
     assert_eq!(hub.board.held().as_deref(), Some("something else"));
 }
 
@@ -381,28 +391,52 @@ async fn a_claim_after_the_form_is_gone_finds_no_window() {
 }
 
 #[tokio::test]
-async fn three_failed_claims_end_the_code_and_a_new_one_can_be_made() {
+async fn a_code_that_failed_three_times_can_be_replaced_from_its_own_form() {
     let (hub, mut panel) = shown().await;
     let first = words(&panel.form());
     for _ in 0..3 {
         hub.failed_claim();
     }
     settle().await;
+    assert_eq!(hub.claim(CANDIDATE, "004917"), Err("PAIR_WINDOW_CLOSED"));
+    assert!(panel.refresh().is_none(), "the hub doesn't tell");
+    let form = panel.form();
+    assert!(words(&form).contains("Make a new one if the other device doesn't take it"));
+    assert_eq!(actions(&form), [COPY, AGAIN, CLOSE]);
+
+    let again = pressed(&mut panel, AGAIN, None).await;
+    assert_eq!(fields(&again), [FIELD], "every code needs the PIN");
+    assert!(!words(&again).contains("draftyak-pair"), "a dead code");
+    let second = pressed(&mut panel, OPEN, Some(PIN)).await;
+    assert!(words(&second).contains("draftyak-pair") && words(&second) != first);
+    hub.claim(CANDIDATE, "004917").unwrap();
+    settle().await;
+    found(&mut panel);
+}
+
+#[tokio::test]
+async fn a_new_code_ends_the_one_before_it() {
+    let (hub, mut panel) = shown().await;
+    pressed(&mut panel, AGAIN, None).await;
+    assert!(!hub.window_is_open());
+    assert_eq!(hub.claim(CANDIDATE, "004917"), Err("PAIR_WINDOW_CLOSED"));
+}
+
+#[tokio::test]
+async fn a_hub_that_hangs_up_ends_the_code() {
+    let (hub, mut panel) = shown().await;
+    hub.hang_up();
+    settle().await;
     assert!(matches!(panel.refresh(), Some(Next::Again)));
     let form = panel.form();
     assert!(!words(&form).contains("draftyak-pair"), "a dead code");
-    assert_eq!(actions(&form), [CLOSE]);
+    assert_eq!(actions(&form), [AGAIN, CLOSE]);
     assert!(form.waiting && panel.refresh().is_none(), "news may follow");
     hub.hub.pass(GRACE);
     assert!(matches!(panel.refresh(), Some(Next::Again)));
     let over = panel.form();
     assert!(words(&over).contains("The code has ended."));
     assert_eq!(actions(&over), [AGAIN, CLOSE]);
-
-    let again = pressed(&mut panel, AGAIN, None).await;
-    assert_eq!(fields(&again), [FIELD], "every code needs the PIN");
-    let second = pressed(&mut panel, OPEN, Some(PIN)).await;
-    assert!(words(&second).contains("draftyak-pair") && words(&second) != first);
 }
 
 #[tokio::test]
@@ -410,7 +444,7 @@ async fn a_code_lasts_five_minutes_at_most() {
     let (hub, mut panel) = shown().await;
     hub.hub.pass(Duration::from_secs(299));
     assert!(panel.refresh().is_none());
-    assert!(words(&panel.form()).contains("The code ends at 13:05:00."));
+    assert!(words(&panel.form()).contains("The code ends at 13:05:00,"));
     hub.hub.pass(Duration::from_secs(1));
     assert!(matches!(panel.refresh(), Some(Next::Again)));
     settle().await;
@@ -432,17 +466,13 @@ async fn a_device_that_came_just_in_time_is_still_found() {
 }
 
 #[tokio::test]
-async fn a_second_window_ends_the_first() {
+async fn a_second_window_lives_on_when_the_first_form_closes() {
     let (hub, mut first) = shown().await;
     let mut second = hub.panel();
     pressed(&mut second, OPEN, Some(PIN)).await;
     assert!(hub.window_is_open());
-    assert!(matches!(first.refresh(), Some(Next::Again)));
-    assert!(!words(&first.form()).contains("draftyak-pair"));
-    hub.hub.pass(GRACE);
-    assert!(matches!(first.refresh(), Some(Next::Again)));
-    assert_eq!(actions(&first.form()), [AGAIN, CLOSE]);
-    assert!(second.refresh().is_none());
+    assert!(first.refresh().is_none() && second.refresh().is_none());
+    assert_eq!(actions(&first.form()), [COPY, AGAIN, CLOSE]);
     assert!(words(&second.form()).contains("draftyak-pair"));
     drop(first);
     settle().await;
@@ -490,6 +520,67 @@ async fn a_second_waiting_device_never_takes_the_place_of_the_first() {
     assert!(form.contains(r#""groups":["004","917"]"#) && !form.contains("998"));
     let created = hub.hub.state().made;
     assert_eq!(created, 1, "nothing is asked about the second one");
+}
+
+#[tokio::test]
+async fn a_device_with_other_digits_is_only_shown_again_with_new_ones() {
+    let hub = Pairing::new().await;
+    let reach = hub.reach();
+    let open = async || {
+        let mut panel = hub.panel_in(reach.clone());
+        pressed(&mut panel, OPEN, Some(PIN)).await;
+        panel
+    };
+    let mut panel = open().await;
+    hub.claim(CANDIDATE, "004917").unwrap();
+    settle().await;
+    found(&mut panel).press(press("differ", None)).await;
+
+    let mut panel = open().await;
+    hub.announce(&[CANDIDATE]);
+    settle().await;
+    assert!(panel.refresh().is_none(), "the same digits again");
+    hub.claim(CANDIDATE, "550011").unwrap();
+    settle().await;
+    let form = words(&found(&mut panel).form());
+    assert!(form.contains(r#""groups":["550","011"]"#));
+}
+
+#[tokio::test]
+async fn a_named_device_is_asked_about_until_the_hub_answers() {
+    let (hub, mut panel) = shown().await;
+    hub.hub.state().refused = Some(("new-operation", "UNAVAILABLE"));
+    hub.claim(CANDIDATE, "004917").unwrap();
+    let asked = || {
+        let state = hub.hub.state();
+        let asked = state
+            .routes
+            .iter()
+            .filter(|route| **route == "new-operation");
+        asked.count()
+    };
+    for _ in 0..200 {
+        if asked() > 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(asked() > 3);
+    hub.hub.pass(WINDOW + GRACE);
+    assert!(matches!(panel.refresh(), Some(Next::Again)));
+    assert!(words(&panel.form()).contains("Looking for the device."));
+    assert!(panel.refresh().is_none(), "the hub still owes an answer");
+
+    hub.hub.state().refused = None;
+    let mut next = None;
+    for _ in 0..200 {
+        next = panel.refresh();
+        if next.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(matches!(next, Some(Next::Open(_))));
 }
 
 #[tokio::test]
@@ -570,7 +661,7 @@ async fn a_code_of_another_hub_is_never_shown_and_no_hub_is_said() {
     let other = json!({"pairingCode": code(&"f".repeat(64), 1, &["127.0.0.1:1".into()])});
     assert_eq!(
         super::read_code(other.to_string().as_bytes(), &names.hub),
-        Err(Failure::refused("HUB_IDENTITY_MISMATCH"))
+        Err(Failure::refused("PAIR_CODE_OTHER_HUB"))
     );
     let reach = Reach::new(|| None, |_| Ok(()));
     let mut panel = PairingPanel::new(reach, Arc::new(Board::default()), timer(&hub.hub));

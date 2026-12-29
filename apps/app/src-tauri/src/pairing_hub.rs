@@ -1,6 +1,7 @@
 //! "Pair a device" on the hub's computer: the PIN, the hub's code for as long as its window lives,
 //! and then the comparison with the device that used it. The hub ends the window together with the
-//! connection it was opened on, so closing the form is what closes the window.
+//! connection it was opened on, so closing the form is what closes the window. A window that ends
+//! first leaves the connection open, so the form can't tell that its code is dead.
 
 use std::{
     future::Future,
@@ -14,12 +15,13 @@ use draftyak_protocol::jcs;
 use draftyak_transport::{
     device_events::DeviceEvent, device_request::DeviceRequest, payload::Payload,
 };
-use tokio::task::JoinHandle;
+use tokio::{sync::mpsc, task::JoinHandle, time};
 use zeroize::Zeroizing;
 
 use crate::{
     admin::{
         Reach,
+        differing::Differing,
         panel::{AGAIN, AdminPanel, CLOSE, PIN, Timer, button, notice, pin_field},
     },
     approval::{
@@ -39,7 +41,6 @@ const WINDOW: Duration = Duration::from_secs(300);
 /// How long the hub's news about a device may arrive after its window ended.
 const GRACE: Duration = Duration::from_secs(4);
 const RETRY: Duration = Duration::from_secs(1);
-const TRIES: usize = 3;
 /// What a device that is paired with this form may do. The confirmation shows it in words.
 const PRESET: &str = "desktop";
 
@@ -98,6 +99,8 @@ impl PairingHub for HubClient {
 #[derive(Default)]
 struct News {
     ended: Option<Duration>,
+    /// The hub named a device and hasn't said yet whether it has digits for it.
+    asking: bool,
     device: Option<AdminPanel>,
 }
 
@@ -113,6 +116,7 @@ struct Shown {
     news: Arc<Mutex<News>>,
     window: JoinHandle<()>,
     events: JoinHandle<()>,
+    asking: JoinHandle<()>,
     copied: bool,
     /// The form was drawn again since the code ended.
     told: bool,
@@ -120,8 +124,9 @@ struct Shown {
 
 impl Drop for Shown {
     fn drop(&mut self) {
-        self.window.abort();
-        self.events.abort();
+        for work in [&self.window, &self.events, &self.asking] {
+            work.abort();
+        }
     }
 }
 
@@ -173,13 +178,20 @@ impl PairingPanel {
         let window = hub.open_window(body.as_bytes()).await?;
         let (code, addresses) = read_code(window.body(), &hub.names()?.hub)?;
         let news = Arc::new(Mutex::new(News::default()));
-        let timer = self.timer.clone();
+        let (named, names) = mpsc::unbounded_channel();
+        let first = Waiting {
+            hub: hub.clone(),
+            timer: self.timer.clone(),
+            differing: self.reach.differing(),
+            news: news.clone(),
+        };
         Ok(Shown {
             code,
             addresses,
             ends: asked_at + WINDOW,
-            window: tokio::spawn(hold(window, timer.clone(), news.clone())),
-            events: tokio::spawn(follow(hub, stream, cursor, timer, news.clone())),
+            window: tokio::spawn(hold(window, self.timer.clone(), news.clone())),
+            events: tokio::spawn(follow(hub, stream, cursor, named)),
+            asking: tokio::spawn(first.find(names)),
             news,
             copied: false,
             told: false,
@@ -200,7 +212,7 @@ fn read_code(body: &[u8], hub: &str) -> Result<(Zeroizing<String>, Vec<String>),
         .map(|byte| format!("{byte:02x}"))
         .collect();
     if pin != hub {
-        return Err(Failure::refused("HUB_IDENTITY_MISMATCH"));
+        return Err(Failure::refused("PAIR_CODE_OTHER_HUB"));
     }
     Ok((code, payload.native_addresses().to_vec()))
 }
@@ -212,31 +224,29 @@ async fn hold(mut window: Box<dyn OpenWindow>, timer: Timer, shared: Arc<Mutex<N
     news(&shared).ended = Some(timer.now());
 }
 
-/// Waits for the first device that the hub has digits for. A later one never takes its place.
+/// Passes on every device that the hub names, also over a stream that broke in between.
 async fn follow(
     hub: Arc<dyn PairingHub>,
     mut stream: Box<dyn EventStream>,
     cursor: String,
-    timer: Timer,
-    shared: Arc<Mutex<News>>,
+    named: mpsc::UnboundedSender<String>,
 ) {
     let mut after = Some(cursor);
     loop {
         match stream.next().await {
             Ok(Some(DeviceEvent::Event { cursor, kind, ids })) => {
                 after = Some(cursor);
-                if kind == "devices.changed"
-                    && let Some(device) = waiting(&hub, &timer, ids).await
-                {
-                    news(&shared).device = Some(device);
-                    return;
+                if kind == "devices.changed" {
+                    for id in ids {
+                        let _ = named.send(id);
+                    }
                 }
             }
             Ok(Some(DeviceEvent::Ready { cursor })) => after = Some(cursor),
             Ok(Some(DeviceEvent::Reset { .. })) => after = None,
             Ok(None) | Err(_) => {
                 stream = loop {
-                    tokio::time::sleep(RETRY).await;
+                    time::sleep(RETRY).await;
                     if let Ok(stream) = hub.listen(after.clone()).await {
                         break stream;
                     }
@@ -246,21 +256,52 @@ async fn follow(
     }
 }
 
-/// The hub refuses a comparison for every device that isn't waiting for one, so asking tells.
-async fn waiting(hub: &Arc<dyn PairingHub>, timer: &Timer, ids: Vec<String>) -> Option<AdminPanel> {
-    for id in ids {
-        let Ok(asked) = Asked::new("pair-confirm", &[id], Some(PRESET)) else {
-            continue;
-        };
-        for _ in 0..TRIES {
-            match AdminPanel::open(hub.clone(), timer.clone(), asked.clone()).await {
-                Ok(panel) => return Some(panel),
-                Err(code) if passing(code) => tokio::time::sleep(RETRY).await,
-                Err(_) => break,
+/// The search for the first device that the hub has digits for. A later one never takes its place.
+struct Waiting {
+    hub: Arc<dyn PairingHub>,
+    timer: Timer,
+    differing: Differing,
+    news: Arc<Mutex<News>>,
+}
+
+impl Waiting {
+    /// The hub refuses a comparison for every device that isn't waiting for one, so asking tells.
+    /// While it can't answer, the same devices are asked about again.
+    async fn find(self, mut names: mpsc::UnboundedReceiver<String>) {
+        let mut open: Vec<Asked> = Vec::new();
+        loop {
+            let first = if open.is_empty() {
+                let Some(id) = names.recv().await else {
+                    return;
+                };
+                Some(id)
+            } else {
+                time::sleep(RETRY).await;
+                None
+            };
+            let more = std::iter::from_fn(|| names.try_recv().ok());
+            for id in first.into_iter().chain(more) {
+                if let Ok(asked) = Asked::new("pair-confirm", &[id], Some(PRESET))
+                    && !open.contains(&asked)
+                {
+                    open.push(asked);
+                }
             }
+            news(&self.news).asking = !open.is_empty();
+            for asked in std::mem::take(&mut open) {
+                let (hub, timer) = (self.hub.clone(), self.timer.clone());
+                match AdminPanel::open(hub, timer, self.differing.clone(), asked.clone()).await {
+                    Ok(device) => {
+                        news(&self.news).device = Some(device);
+                        return;
+                    }
+                    Err(code) if passing(code) => open.push(asked),
+                    Err(_) => {}
+                }
+            }
+            news(&self.news).asking = !open.is_empty();
         }
     }
-    None
 }
 
 /// Whether only programs on this computer can reach `address`.
@@ -316,7 +357,12 @@ impl Shown {
         }
         blocks.push(notice(
             Tone::Info,
-            format!("The code ends at {}.", timer.shows(self.ends)),
+            format!(
+                "The code ends at {}, or after three wrong tries. Make a new one if the other \
+                 device doesn't take it, or if that device shows six digits and nothing happens \
+                 here.",
+                timer.shows(self.ends)
+            ),
         ));
         if self.copied {
             blocks.push(notice(
@@ -339,6 +385,7 @@ impl Shown {
 impl Panel for PairingPanel {
     fn form(&self) -> Form {
         let cancel = button(CLOSE, "Cancel", Style::Plain);
+        let again = |style| button(AGAIN, "Make a new code", style);
         let (blocks, buttons) = match &self.stage {
             Stage::Pin => (
                 vec![
@@ -353,19 +400,17 @@ impl Panel for PairingPanel {
             ),
             Stage::Code(shown) => {
                 let mut buttons = shown.buttons();
-                buttons.push(cancel);
+                buttons.extend([again(Style::Plain), cancel]);
                 (shown.blocks(&self.timer), buttons)
             }
             Stage::Over => (
                 vec![notice(
                     Tone::Warning,
                     "The code has ended. It lasts five minutes and allows three tries. No device \
-                     was confirmed.",
+                     was confirmed. If the other device shows six digits, pair it again with a \
+                     new code.",
                 )],
-                vec![
-                    button(AGAIN, "Make a new code", Style::Main),
-                    button(CLOSE, "Close", Style::Plain),
-                ],
+                vec![again(Style::Main), button(CLOSE, "Close", Style::Plain)],
             ),
             Stage::Closed => (Vec::new(), vec![button(CLOSE, "Close", Style::Main)]),
         };
@@ -396,7 +441,7 @@ impl Panel for PairingPanel {
                         self.problem = Some("The code couldn't be copied. Try again.".to_owned());
                     }
                 }
-                (AGAIN, Stage::Over) => self.stage = Stage::Pin,
+                (AGAIN, Stage::Code(_) | Stage::Over) => self.stage = Stage::Pin,
                 _ => {}
             }
             Next::Again
@@ -408,20 +453,20 @@ impl Panel for PairingPanel {
             return None;
         };
         let now = self.timer.now();
-        let (device, ended) = {
+        let (device, asking, ended) = {
             let mut news = news(&shown.news);
             if now >= shown.ends {
                 // Whatever the hub's clock says, the code ends here.
                 shown.window.abort();
                 news.ended.get_or_insert(shown.ends);
             }
-            (news.device.take(), news.ended)
+            (news.device.take(), news.asking, news.ended)
         };
         if let Some(device) = device {
             self.closed();
             return Some(Next::Open(Box::new(device)));
         }
-        if now.saturating_sub(ended?) >= GRACE {
+        if now.saturating_sub(ended?) >= GRACE && !asking {
             self.stage = Stage::Over;
             return Some(Next::Again);
         }

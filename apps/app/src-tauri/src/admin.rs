@@ -1,12 +1,16 @@
 //! Operations that the owner confirms with the PIN in the approval window. A caller names a kind
 //! and IDs; everything that is shown comes from the paired hub.
 
+#[cfg(any(feature = "desktop", test))]
+pub mod differing;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod door;
 #[cfg(any(feature = "desktop", test))]
 pub mod extensions;
 #[cfg(any(feature = "desktop", test))]
 pub mod panel;
+#[cfg(any(feature = "desktop", test))]
+pub mod wanted;
 
 #[cfg(any(feature = "desktop", test))]
 pub use reach::*;
@@ -15,7 +19,11 @@ pub use reach::*;
 mod reach {
     use std::sync::Arc;
 
-    use super::panel::{AdminPanel, Timer};
+    use super::{
+        differing::Differing,
+        panel::{AdminPanel, Timer},
+        wanted::WantedPanel,
+    };
     use crate::{
         approval::{operation::Asked, panel::Panel},
         pairing_hub::PairingHub,
@@ -24,11 +32,13 @@ mod reach {
     type Hub = dyn Fn() -> Option<Arc<dyn PairingHub>> + Send + Sync;
     type Show = dyn Fn(Box<dyn Panel>) -> Result<(), &'static str> + Send + Sync;
 
-    /// Where native code finds the paired hub and the approval window.
+    /// Where native code finds the paired hub and the approval window, and what the owner found
+    /// different so far.
     #[derive(Clone)]
     pub struct Reach {
         hub: Arc<Hub>,
         show: Arc<Show>,
+        differing: Differing,
     }
 
     impl Reach {
@@ -39,6 +49,7 @@ mod reach {
             Self {
                 hub: Arc::new(hub),
                 show: Arc::new(show),
+                differing: Differing::default(),
             }
         }
 
@@ -50,14 +61,24 @@ mod reach {
         pub fn show(&self, panel: Box<dyn Panel>) -> Result<(), &'static str> {
             (self.show)(panel)
         }
+
+        pub fn differing(&self) -> Differing {
+            self.differing.clone()
+        }
     }
 
-    /// Makes the operation that `asked` names and opens the approval window for it. Native
-    /// callers use this, and the main window's command does too.
+    /// Makes the operation that `asked` names and opens the approval window for it. When the owner
+    /// still has to enter something for it, the window asks for that first. Native callers use
+    /// this, and the main window's command does too.
     pub async fn open(reach: &Reach, asked: Asked) -> Result<(), &'static str> {
-        let panel = AdminPanel::open(reach.hub()?, Timer::system(), asked).await?;
+        let (hub, timer, differing) = (reach.hub()?, Timer::system(), reach.differing());
+        let panel: Box<dyn Panel> = if asked.lacks_value() {
+            Box::new(WantedPanel::open(hub, timer, differing, asked).await?)
+        } else {
+            Box::new(AdminPanel::open(hub, timer, differing, asked).await?)
+        };
         let reach = reach.clone();
-        tokio::task::spawn_blocking(move || reach.show(Box::new(panel)))
+        tokio::task::spawn_blocking(move || reach.show(panel))
             .await
             .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
     }

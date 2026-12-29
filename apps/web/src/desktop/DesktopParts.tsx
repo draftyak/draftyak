@@ -67,9 +67,22 @@ const REVIEW_STATES: Readonly<Record<DesktopReviewState["status"], string>> = {
 	UNAVAILABLE: "The review window could not be opened.",
 };
 
+/** Why the app itself opened no window, where trying again wouldn't help. */
+const REVIEW_REASONS: ReadonlyMap<string | null, string> = new Map([
+	[
+		"OPERATION_NOT_SHOWN",
+		"This app can't show all of this request. Update DraftYak on this computer, then try again.",
+	],
+	[
+		"PAIR_DIGITS_DIFFERED",
+		"You said that this device shows other digits. Pair it again with a new code.",
+	],
+]);
+
 function reviewText({ status, code }: DesktopReviewState): string {
 	const text = REVIEW_STATES[status];
-	return status === "UNAVAILABLE" ? `${text} ${knownCallFailure(code) ?? "Try again."}` : text;
+	if (status !== "UNAVAILABLE") return text;
+	return `${text} ${REVIEW_REASONS.get(code) ?? knownCallFailure(code) ?? "Try again."}`;
 }
 
 const REVIEW_NEEDS: Readonly<Record<DesktopReview["kind"], string>> = {
