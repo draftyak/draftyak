@@ -106,6 +106,8 @@ export interface Mailbox {
 	/** Drops the message's parsed row, as another date does, until it is parsed again. */
 	unparse(record: NativeParsedRecord): void;
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
+	/** The stored message as the hub reads it now. */
+	read(record: NativeParsedRecord): NativeParsedRecord | undefined;
 	/** As the owner's change of the mode does it: every message has to be received again after it. */
 	changeMode(mode: Account["mode"]): void;
 	/** The provider reports the message as deleted. */
@@ -277,6 +279,7 @@ export function mailbox(
 			);
 		},
 		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		read: (record) => database.write((scope) => parsed.read(scope, ref, record.messageId)),
 		changeMode(next): void {
 			const { generation } = database.write((scope) =>
 				accounts.replace(scope, { ...account, mode: next }, ref.generation),

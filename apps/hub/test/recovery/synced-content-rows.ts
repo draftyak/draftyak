@@ -7,6 +7,7 @@ export const CONTENT_ROW_TABLES = [
 	"content_conversations",
 	"content_messages",
 	"content_message_tokens",
+	"content_own_mail",
 	"content_pages",
 	"content_parsed_messages",
 	"content_parsed_removed",
@@ -62,6 +63,13 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		label_json: JSON.stringify([marker]),
 	});
 	put("content_message_tokens", { message_id: message, token: marker });
+	put("content_own_mail", {
+		account_id: account.account_id,
+		provider_id: marker,
+		kind: "provider-sent",
+		proof: DIGEST,
+		message_id: `<${marker}@example.invalid>`,
+	});
 	put("content_pages", {
 		...account,
 		job_id: job,

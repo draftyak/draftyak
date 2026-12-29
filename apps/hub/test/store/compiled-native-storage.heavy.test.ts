@@ -117,6 +117,7 @@ const assets = [
 	["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
 	["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
 	["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
+	["sync/migrations/0013_own_mail.sql", "sync/migrations/0013_own_mail.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
@@ -303,7 +304,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(44);
+		expect(assets).toHaveLength(45);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
