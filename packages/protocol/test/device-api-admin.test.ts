@@ -47,11 +47,13 @@ const names: readonly SubjectName[] = [
 	"pin-change",
 	"key-rotate",
 	"export",
+	"export-chat",
 	"backup",
 	"plugin-install",
 	"plugin-upgrade",
 	...aiSubjectNames,
 ];
+const exportNames = ["export", "export-chat"] as const;
 const fixture = (kind: string, subject?: unknown, statementKind?: string): Fixture =>
 	adminFixture(kind, subject, statementKind) as unknown as Fixture;
 const check = (f: Fixture): boolean =>
@@ -124,12 +126,15 @@ describe("admin review kinds", () => {
 			exported = fixture("data.export");
 		expect(check(backup)).toBe(true);
 		expect(check(exported)).toBe(true);
+		expect(check(fixture("data.export", adminSubject("export-chat")))).toBe(true);
 		for (const [kind, name] of [
 			["data.export", "backup"],
 			["data.export", "email"],
 			["data.export", "chat"],
 			["data.backup", "export"],
+			["data.backup", "export-chat"],
 			["account.disconnect", "export"],
+			["account.disconnect", "export-chat"],
 		] as const) {
 			const foreign = fixture(kind, adminSubject(name));
 			expect(api.OperationReview.safeParse(foreign.review).success, `${kind} ${name}`).toBe(false);
@@ -138,8 +143,8 @@ describe("admin review kinds", () => {
 		expect(check(signed(backup, { kind: "data.export" }))).toBe(false);
 		expect(check(signed(exported, { kind: "data.backup" }))).toBe(false);
 	});
-	it("ask for and review an export only with an age public key to encrypt to", () => {
-		const subject = adminSubject("export");
+	it.each(exportNames)("ask for and review an %s only with an age public key", (name) => {
+		const subject = adminSubject(name);
 		const request = { kind: "data.export", ids: [subject.account] };
 		const secret = `${["AGE", "SECRET", "KEY", "1"].join("-")}${"Q".repeat(58)}`;
 		for (const recipient of [
@@ -169,8 +174,8 @@ describe("admin review kinds", () => {
 			expect(check(f)).toBe(false);
 		}
 	});
-	it("ask for an export with the account and the key that the review then shows", () => {
-		const subject = adminSubject("export");
+	it.each(exportNames)("ask for an %s with the account and key that its review shows", (name) => {
+		const subject = adminSubject(name);
 		const request = { kind: "data.export", ids: [subject.account], recipient: ageRecipient };
 		const asked = api.OperationRequest.parse(request);
 		expect(asked).toEqual(request);
@@ -181,7 +186,8 @@ describe("admin review kinds", () => {
 			{ ids: [] },
 			{ ids: [subject.account, SNAPSHOT_IDS.op] },
 			{ ids: [subject.account, subject.account] },
-			{ address: subject.address },
+			{ address: "owner@example.test" },
+			{ channel: subject.channel },
 			{ path: "mail-export" },
 			{ kind: "account.disconnect" },
 			{ kind: "tool.enable" },
@@ -253,6 +259,7 @@ describe("admin subjects", () => {
 		]);
 		expect(required("AdminDataExportSubject")).toEqual([
 			["account", "address", "alias", "channel", "recipient", "scope"],
+			["account", "alias", "channel", "recipient", "scope", "selfUserId", "teamId"],
 		]);
 		expect(required("AdminDataBackupSubject")).toEqual([["scope"]]);
 		expect(required("AdminBindAddressSubject")).toEqual([["address", "current"]]);
@@ -289,6 +296,7 @@ describe("admin subjects", () => {
 			"pin-change": api.AdminPinChangeSubject,
 			"key-rotate": api.AdminKeyRotateSubject,
 			export: api.AdminDataExportSubject,
+			"export-chat": api.AdminDataExportSubject,
 			backup: api.AdminDataBackupSubject,
 			"plugin-install": api.AdminPluginInstallSubject,
 			"plugin-upgrade": api.AdminPluginUpgradeSubject,

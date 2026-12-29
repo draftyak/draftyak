@@ -142,6 +142,70 @@ fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
 }
 
 #[test]
+fn a_chat_account_has_one_file_in_which_every_message_has_its_body() {
+    const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let part_bytes = export::EXPORT_PART_BYTES;
+    let largest = export::EXPORT_FILE_MAX_BYTES;
+    let file =
+        |file: &str, length: u64| json!({"file":file,"byteLength":length,"sha256":"a".repeat(64)});
+    let status = |messages: u64, bodies: u64, files: Vec<Value>| {
+        json!({"state":"ready","id":ID,"device":"01ARZ3NDEKTSV4RRFFQ69G5FAW","messages":messages,
+            "bodies":bodies,"files":files,"remainingMs":1000})
+    };
+    let messages = || file("messages", 1);
+    for (value, valid) in [
+        (status(1200, 1200, vec![messages()]), true),
+        (status(0, 0, vec![messages()]), true),
+        (status(1200, 1199, vec![messages()]), false),
+        (status(1200, 1200, vec![file("messages", largest)]), true),
+        (
+            status(1200, 1200, vec![file("messages", largest + 1)]),
+            false,
+        ),
+        (status(1200, 1200, vec![messages(), messages()]), false),
+        (
+            status(1200, 1200, vec![messages(), file("metadata", 1)]),
+            false,
+        ),
+        (status(1200, 1200, vec![file("mbox", 1), messages()]), false),
+    ] {
+        assert_eq!(
+            api::check_route_response("export-status", &value),
+            valid,
+            "{value}"
+        );
+    }
+
+    let chat = status(1200, 1200, vec![file("messages", part_bytes + 7)]);
+    let mail = status(
+        1200,
+        300,
+        vec![
+            file("mbox", part_bytes + 7),
+            file("metadata", part_bytes + 7),
+        ],
+    );
+    let answered = |status: &Value, kind: &str, offset: u64, bytes: u64| {
+        let request = json!({"id":ID,"file":kind,"offset":offset});
+        assert!(api::check_route_request("export-part", Some(&request)));
+        let data = base64url_encode(&vec![0; usize::try_from(bytes).unwrap()]);
+        let part = json!({"id":ID,"file":kind,"offset":offset,"data":data});
+        export::check_export_part(&part, &request, status)
+    };
+    assert!(answered(&chat, "messages", 0, part_bytes));
+    assert!(answered(&chat, "messages", part_bytes, 7));
+    // It is the last file, so the request that lets the hub delete it stands at its end.
+    assert!(answered(&chat, "messages", part_bytes + 7, 0));
+    assert!(!answered(&chat, "messages", part_bytes, 6));
+    for kind in ["mbox", "metadata"] {
+        assert!(!answered(&chat, kind, 0, part_bytes));
+        assert!(!answered(&chat, kind, part_bytes + 7, 0));
+    }
+    assert!(!answered(&mail, "messages", 0, part_bytes));
+    assert!(!answered(&mail, "messages", part_bytes + 7, 0));
+}
+
+#[test]
 fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
     let file =
         |file: &str, length: u64| json!({"file":file,"byteLength":length,"sha256":"a".repeat(64)});

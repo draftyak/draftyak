@@ -98,9 +98,9 @@ describe("cross-language admin reviews and challenges", () => {
 												}
 											: kind === "data.export"
 												? {
-														...adminSubject("export"),
+														...adminSubject(channel === "email" ? "export" : "export-chat"),
 														alias,
-														address,
+														...(channel === "email" ? { address } : { teamId }),
 														recipient: `age1${Buffer.from(pin).toString("hex").replace(/[1b]/g, "q").slice(0, 58)}`,
 													}
 												: kind === "security.key-rotate"
@@ -203,10 +203,10 @@ describe("cross-language admin reviews and challenges", () => {
 				.map(([text, at, other]) => text.slice(0, at) + other + text.slice(at + 1)),
 			fc.string({ unit: fc.constantFrom(...letters, ..."1bioAGE-"), maxLength: 70 }),
 		);
-		const subject = adminSubject("export");
 		const seen = { taken: 0, refused: 0 };
 		await fc.assert(
-			fc.asyncProperty(recipient, async (text) => {
+			fc.asyncProperty(recipient, fc.boolean(), async (text, chat) => {
+				const subject = adminSubject(chat ? "export-chat" : "export");
 				const request = { kind: "data.export", ids: [subject.account], recipient: text };
 				const record = { ...subject, recipient: text };
 				const valid = OperationRequest.safeParse(request).success;

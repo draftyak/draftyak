@@ -7,19 +7,22 @@ export const EXPORT_PART_BYTES: typeof PART_BYTES = PART_BYTES;
 /** The most bytes in each file: 1 GiB before encryption, and 1 MiB for what encryption adds. */
 export const EXPORT_FILE_MAX_BYTES = 1_074_790_400;
 
-/** `mbox` holds the stored messages, `metadata` describes every message of the account. */
-export type ExportFileKind = "mbox" | "metadata";
+/**
+ * Of a mail account, `mbox` holds the stored messages and `metadata` describes every message. Of a
+ * chat account, `messages` holds every stored message.
+ */
+export type ExportFileKind = "mbox" | "metadata" | "messages";
 interface ExportBinding {
 	/** The accepted `data.export` operation. */
 	readonly id: string;
 	/** The device that signed it, the only one that gets the files. */
 	readonly device: string;
 }
-/** What the hub has read so far, and in `ready` what the two files hold. */
+/** What the hub has read so far, and in `ready` what the files hold. */
 interface ExportCounts {
-	/** The messages that `metadata` describes. */
+	/** The messages in `metadata`, or those in `messages`. */
 	readonly messages: number;
-	/** Those of them whose stored body is in `mbox`. */
+	/** Those of them whose stored body is in `mbox`. In `messages` every message has its body. */
 	readonly bodies: number;
 }
 export interface ExportFile<Kind extends ExportFileKind = ExportFileKind> {
@@ -27,13 +30,16 @@ export interface ExportFile<Kind extends ExportFileKind = ExportFileKind> {
 	readonly byteLength: number;
 	readonly sha256: string;
 }
+/** Of a mail account, or of a chat account, in the order their parts are fetched. */
+type ExportFiles =
+	| readonly [ExportFile<"mbox">, ExportFile<"metadata">]
+	| readonly [ExportFile<"messages">];
 export type ExportStatus =
 	| (ExportBinding & ExportCounts & { readonly state: "preparing" })
 	| (ExportBinding &
 			ExportCounts & {
 				readonly state: "ready";
-				/** Both files, in the order their parts are fetched. */
-				readonly files: readonly [ExportFile<"mbox">, ExportFile<"metadata">];
+				readonly files: ExportFiles;
 				readonly remainingMs: number;
 			})
 	| (ExportBinding & {
@@ -59,17 +65,24 @@ export const ExportStatus: z.ZodType<ExportStatus> = z
 				state: z.literal("ready"),
 				id: Ulid,
 				device: Ulid,
-				messages: count("Messages in the metadata file."),
-				bodies: count("Those of them in the mbox file."),
-				files: z.tuple([
-					z.strictObject({ file: z.literal("mbox"), ...contents }),
-					z.strictObject({ file: z.literal("metadata"), ...contents }),
+				messages: count("Messages in the metadata file or in the messages file."),
+				bodies: count("Those of them in the mbox file, or all in the messages file."),
+				files: z.union([
+					z.tuple([
+						z.strictObject({ file: z.literal("mbox"), ...contents }),
+						z.strictObject({ file: z.literal("metadata"), ...contents }),
+					]),
+					z.tuple([z.strictObject({ file: z.literal("messages"), ...contents })]),
 				]),
 				remainingMs: z.int().min(1).max(3_600_000).meta({
-					description: "How long the hub still keeps both files if no other part is fetched.",
+					description: "How long the hub still keeps the files if no other part is fetched.",
 				}),
 			})
-			.refine(countsAgree, { message: "more bodies than messages" }),
+			.refine(countsAgree, { message: "more bodies than messages" })
+			.refine(
+				({ messages, bodies, files }) => files[0].file !== "messages" || bodies === messages,
+				{ message: "a message of a chat account without its body" },
+			),
 		z.strictObject({
 			state: z.literal("failed"),
 			id: Ulid,
@@ -79,7 +92,7 @@ export const ExportStatus: z.ZodType<ExportStatus> = z
 	])
 	.meta({ id: "draftyak.device-api.ExportStatus" });
 
-const fileKind = z.enum(["mbox", "metadata"]);
+const fileKind = z.enum(["mbox", "metadata", "messages"]);
 export interface ExportPartRequest {
 	readonly id: string;
 	readonly file: ExportFileKind;
@@ -88,7 +101,7 @@ export interface ExportPartRequest {
 export const ExportPartRequest: z.ZodType<ExportPartRequest> = z
 	.strictObject({ id: Ulid, file: fileKind, offset: z.int().min(0) })
 	.meta({ id: "draftyak.device-api.ExportPartRequest" });
-/** A backup's part and the file it belongs to: at one offset, parts of the two files look alike. */
+/** A backup's part and the file it belongs to: at one offset, parts of two files look alike. */
 export interface ExportPart {
 	readonly id: string;
 	readonly file: ExportFileKind;
@@ -140,15 +153,16 @@ export function checkExportPart(part: unknown, request: unknown, status: unknown
 		if (!answer.success || !asked.success || !whole.success || whole.data.state !== "ready")
 			return false;
 		const { id, file, offset } = asked.data,
-			[mbox, metadata] = whole.data.files,
-			{ byteLength } = file === "mbox" ? mbox : metadata;
+			files: readonly ExportFile[] = whole.data.files,
+			byteLength = files.find((each) => each.file === file)?.byteLength;
 		return (
+			byteLength !== undefined &&
 			whole.data.id === id &&
 			answer.data.id === id &&
 			answer.data.file === file &&
 			answer.data.offset === offset &&
 			// Only the last file is asked for at its end: the first part of `metadata` follows `mbox`.
-			(offset < byteLength || file === "metadata") &&
+			(offset < byteLength || file !== "mbox") &&
 			isPart(answer.data.data, offset, byteLength)
 		);
 	} catch {
