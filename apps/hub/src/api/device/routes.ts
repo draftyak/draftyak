@@ -35,6 +35,7 @@ import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
 import { ChallengeError } from "../../identity/challenges-support.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import { MailReadError } from "../mail.ts";
 import {
 	isNativeHttpPath,
 	type NativeHttpDispatch,
@@ -62,12 +63,23 @@ import {
 	matchAuthorityDeviceRoute,
 	readAuthorityDeviceRequest,
 } from "./authority-routes.ts";
+import {
+	encodeMessageDeviceResult,
+	isMessageDeviceRoute,
+	type MessageDeviceRequest,
+	type MessageDeviceResult,
+	matchMessageDeviceRoute,
+	messageDeviceRequestBytes,
+	messageDeviceRouteMethod,
+	readMessageDeviceRequest,
+} from "./message-routes.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
 	| { readonly route: "scheduling" }
 	| { readonly route: "scheduling-outbox" }
 	| { readonly route: "send-review"; readonly id: string }
+	| MessageDeviceRequest
 	| { readonly route: "bootstrap"; readonly body: BootstrapRequest }
 	| { readonly route: "sync-pause"; readonly body: SyncPause }
 	| { readonly route: "pairing-window"; readonly body: PairingWindowRequest }
@@ -79,6 +91,7 @@ export type NativeDeviceRequest =
 export type NativeDeviceRouteResult =
 	| DeviceStatus
 	| SendReview
+	| MessageDeviceResult
 	| SchedulingStatus
 	| ScheduledSummary
 	| SyncPause
@@ -208,6 +221,11 @@ function match(request: IncomingMessage): Route {
 		if (request.method !== "GET") return refuse("INVALID_REQUEST");
 		sendReviewId(target);
 		return "send-review";
+	}
+	const message = matchMessageDeviceRoute(target);
+	if (message !== undefined) {
+		if (request.method !== messageDeviceRouteMethod(message)) return refuse("INVALID_REQUEST");
+		return message;
 	}
 	if (target === "/device/v1/pairing/windows") {
 		if (request.method !== "POST") return refuse("INVALID_REQUEST");
@@ -345,6 +363,7 @@ function failureCode(error: unknown): string {
 			const parsed = PairingRefusal.safeParse({ code });
 			if (parsed.success) return parsed.data.code;
 		}
+		if (error instanceof MailReadError) return error.code;
 		if (error instanceof ChallengeError) return error.wire;
 		return deviceApiError(error);
 	} catch {
@@ -598,6 +617,24 @@ export function attachNativeDeviceHttp(
 				const connection = captured.get("connection");
 				if (connection !== undefined && connection !== "keep-alive")
 					return refuse("INVALID_REQUEST");
+			}
+			if (isMessageDeviceRoute(route)) {
+				const limit = messageDeviceRequestBytes(route);
+				const bytes = await receive(
+					request,
+					contentLength(captured, limit, route),
+					limit,
+					bodyRefusal(route),
+				);
+				const asked = readMessageDeviceRequest(route, bytes) ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const result = (await dispatch(asked)) ?? refuse("NOT_FOUND");
+				if (closed || ending || socket.destroyed) return;
+				return send(
+					response,
+					200,
+					encodeMessageDeviceResult(asked, result) ?? refuse("UNAVAILABLE"),
+				);
 			}
 			if (isAdminDeviceRoute(route)) {
 				const limit = adminDeviceRequestBytes(route);

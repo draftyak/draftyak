@@ -63,6 +63,7 @@ const REVISION = JSON.stringify({
 		attachments: [],
 	},
 });
+const ATTACHMENT_PART = `{"messageId":"${ID}","offset":0,"sha256":"${"0".repeat(64)}"}`;
 const SEND_NOW = '{"expectedRev":1,"schedule":{"kind":"now"}}';
 // A well-formed request where one answers, and a body only its handler can refuse elsewhere.
 const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
@@ -74,6 +75,8 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	events: (port) => upgrade(port),
 	"device-revocation": (port) => http(port, "POST", "/device/v1/devices/revoke", [], "{}"),
 	"recovery-cancel": (port) => http(port, "POST", "/device/v1/recovery/cancel", [], "{}"),
+	"attachment-part": (port) =>
+		http(port, "POST", "/device/v1/attachments/parts", [], ATTACHMENT_PART),
 	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
@@ -133,7 +136,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	"plugin-disable": absent,
 	"backup-cancel": absent,
 	"message-link": absent,
-	"attachment-part": absent,
+	"attachment-part": forRead("404 NOT_FOUND"),
 	"plugin-package": absent,
 	scheduling: forRead("200"),
 	"scheduling-outbox": forRead("200"),

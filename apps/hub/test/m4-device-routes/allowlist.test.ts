@@ -68,7 +68,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"plugin-disable POST /device/v1/plugins/disable admin confirmed reserved",
 		"backup-cancel POST /device/v1/backup/cancel admin confirmed reserved",
 		"message-link POST /device/v1/messages/link read confirmed reserved",
-		"attachment-part POST /device/v1/attachments/parts read confirmed reserved",
+		"attachment-part POST /device/v1/attachments/parts read confirmed served",
 		"plugin-package GET /device/v1/operations/<id>/plugin admin confirmed reserved",
 		"scheduling GET /device/v1/scheduling read confirmed served",
 		"scheduling-outbox GET /device/v1/scheduling/outbox read confirmed served",
