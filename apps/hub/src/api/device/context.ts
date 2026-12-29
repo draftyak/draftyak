@@ -759,7 +759,7 @@ async function openContext(
 		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
-		if (startup) openPlugins(session);
+		if (startup && session.devices.currentState().bootstrapDone) openPlugins(session);
 		return context;
 	} catch (error) {
 		if (!owner.session) throw error;
