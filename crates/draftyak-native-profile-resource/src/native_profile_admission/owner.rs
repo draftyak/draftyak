@@ -8,15 +8,19 @@ use crate::profile_synced_policy::{
 };
 use std::error::Error;
 use std::fmt;
+use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::Path;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::unix::{
-    UnixAcquireFailure as PlatformAcquireFailure, UnixProfileResource as PlatformResource,
+    LOCK_NAME, UnixAcquireFailure as PlatformAcquireFailure,
+    UnixProfileResource as PlatformResource,
 };
 #[cfg(windows)]
 use super::windows::{
-    WindowsAcquireFailure as PlatformAcquireFailure, WindowsProfileResource as PlatformResource,
+    LOCK_NAME, WindowsAcquireFailure as PlatformAcquireFailure,
+    WindowsProfileResource as PlatformResource,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -81,6 +85,20 @@ impl NativeProfileOwner {
             Err(retained) => Err(NativeProfileAcquireFailure {
                 retained: Some(retained),
             }),
+        }
+    }
+
+    /// Whether an app has held this directory as its profile at any time. It takes, checks and
+    /// creates nothing.
+    pub fn was_held(data_directory: &Path) -> io::Result<bool> {
+        match fs::symlink_metadata(data_directory.join(LOCK_NAME)) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
     }
 

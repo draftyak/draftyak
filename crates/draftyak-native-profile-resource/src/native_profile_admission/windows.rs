@@ -38,7 +38,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, GetComputerNameW};
 
-const LOCK_NAME: &str = "native-profile.lock";
+pub(super) const LOCK_NAME: &str = "native-profile.lock";
 const MAX_SECURITY_BYTES: usize = 256 * 1024;
 const MAX_TOKEN_BYTES: usize = 64 * 1024;
 const MAX_ACE_COUNT: usize = 1024;

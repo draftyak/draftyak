@@ -133,7 +133,7 @@ pub(crate) fn current_canonical_home() -> Result<Option<CanonicalHome>, Canonica
 }
 
 #[cfg(windows)]
-pub(crate) use windows_home::CanonicalHomeFailure;
+pub(crate) use windows_home::{CanonicalHomeFailure, local_app_data};
 
 /// The lookup opens nothing here that would have to be closed.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -295,7 +295,10 @@ mod windows_home {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, GetCurrentThread, OpenProcessToken, OpenThreadToken,
     };
-    use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+    use windows_sys::Win32::UI::Shell::{
+        FOLDERID_LocalAppData, FOLDERID_Profile, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+    };
+    use windows_sys::core::GUID;
 
     pub(super) struct WindowsBackend {
         tokens: Vec<LookupToken>,
@@ -514,6 +517,35 @@ mod windows_home {
         }
     }
 
+    /// The shell's path of a folder of this token's user, or of the current user without a token.
+    fn known_folder(folder: &GUID, token: HANDLE) -> Option<PathBuf> {
+        let _apartment = Apartment::initialize()?;
+        let mut allocated = KnownFolderPath(null_mut());
+        let status = unsafe {
+            SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT as u32, token, &mut allocated.0)
+        };
+        if status != S_OK || allocated.0.is_null() {
+            return None;
+        }
+        let mut units = Vec::new();
+        for index in 0..=MAX_PATH_UTF16_UNITS {
+            // SAFETY: the shell's string ends with a zero, and this loop stops there.
+            let unit = unsafe { *allocated.0.add(index) };
+            if unit == 0 {
+                return (!units.is_empty()).then(|| PathBuf::from(OsString::from_wide(&units)));
+            }
+            if index == MAX_PATH_UTF16_UNITS {
+                return None;
+            }
+            units.push(unit);
+        }
+        None
+    }
+
+    pub(crate) fn local_app_data() -> Option<PathBuf> {
+        known_folder(&FOLDERID_LocalAppData, null_mut())
+    }
+
     impl Backend for WindowsBackend {
         type User = WindowsUser;
         type Failure = CanonicalHomeFailure;
@@ -527,32 +559,8 @@ mod windows_home {
         }
 
         fn home_for_user(&mut self, user: &Self::User) -> Option<PathBuf> {
-            let _apartment = Apartment::initialize()?;
-            let mut allocated = KnownFolderPath(null_mut());
-            let status = unsafe {
-                SHGetKnownFolderPath(
-                    &FOLDERID_Profile,
-                    KF_FLAG_DEFAULT as u32,
-                    self.tokens.get(user.index)?.handle.as_raw_handle(),
-                    &mut allocated.0,
-                )
-            };
-            if status != S_OK || allocated.0.is_null() {
-                return None;
-            }
-            let mut units = Vec::new();
-            for index in 0..=MAX_PATH_UTF16_UNITS {
-                // SAFETY: the shell's string ends with a zero, and this loop stops there.
-                let unit = unsafe { *allocated.0.add(index) };
-                if unit == 0 {
-                    return (!units.is_empty()).then(|| PathBuf::from(OsString::from_wide(&units)));
-                }
-                if index == MAX_PATH_UTF16_UNITS {
-                    return None;
-                }
-                units.push(unit);
-            }
-            None
+            let token = self.tokens.get(user.index)?.handle.as_raw_handle();
+            known_folder(&FOLDERID_Profile, token)
         }
 
         fn canonical_directory(&mut self, original: &Self::User, path: &Path) -> Option<PathBuf> {
