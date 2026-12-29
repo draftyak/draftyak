@@ -1,7 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { SendRefusal } from "@draftyak/protocol/inbox-api";
 import { expect, type Page } from "@playwright/test";
 import type { ScriptedHub } from "./app-fixture.tsx";
-import { openPage, pressTab, applicationTest as test } from "./fixture-page.ts";
+import { openPage, pressTab, tabTo, applicationTest as test } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
@@ -33,6 +34,18 @@ async function accessible(page: Page): Promise<void> {
 		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
 		.analyze();
 	expect(result.violations.map(({ id }) => id)).toEqual([]);
+}
+
+async function openReply(page: Page): Promise<void> {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	await expect(page.getByLabel("Draft body")).toHaveValue("Reply 11");
+}
+
+async function discardByKey(page: Page): Promise<void> {
+	await page.getByRole("button", { name: "Discard draft" }).press("Enter");
+	await page.getByRole("button", { name: "Discard the draft" }).press("Enter");
 }
 
 test("moves through the three views by keyboard", async ({ page }) => {
@@ -134,6 +147,174 @@ test("asks for a new sign-in after a restore until there is one", async ({ page 
 	await accessible(page);
 	await page.evaluate(() => window.hubForTest.setRestored(false));
 	await expect(line).toHaveCount(0);
+});
+
+test("asks for a send at a chosen time in the owner's time zone", async ({ page }) => {
+	await openReply(page);
+	await page.getByText("Choose a time").press("Enter");
+	const time = page.getByLabel("Local date and time");
+	// A hub takes a time up to 30 days ahead.
+	const day = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+	await time.fill(`${day}T10:00`);
+	await time.press("Enter");
+	const chosen = `${day} 10:00 (UTC, UTC+00:00)`;
+	await expect(page.getByText(`Chosen: ${chosen}.`)).toBeVisible();
+	await accessible(page);
+	await page.getByRole("button", { name: "Ask to send at a chosen time" }).press("Enter");
+	await expect(
+		page.getByText(
+			`Nothing has been sent. Revision 1 waits for your approval in the trusted window of the desktop app. It's planned for ${chosen}. If you change the reply and save it, this request is withdrawn.`,
+		),
+	).toBeVisible();
+	await accessible(page);
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
+});
+
+/** Why the hub can refuse to prepare a send. A draft that is locked already has one. */
+const NO_SEND = Object.keys({
+	FLAGS_CHANGED: true,
+	MAIL_MISSING: true,
+	MAIL_PROCESSING: true,
+	ACCOUNT_READ_ONLY: true,
+	ACCOUNT_INACTIVE: true,
+	RECIPIENT_MISSING: true,
+	BCC_UNSUPPORTED: true,
+	ATTACHMENTS_UNAVAILABLE: true,
+	CONTENT_UNSUPPORTED: true,
+	SCHEDULE_TIME_INVALID: true,
+	LOCAL_TIME_MISMATCH: true,
+	SCHEDULE_LIMIT: true,
+	SCHEDULING_UNAVAILABLE: true,
+	UNAVAILABLE: true,
+} satisfies Record<Exclude<SendRefusal, "DRAFT_LOCKED">, true>) as SendRefusal[];
+
+test("gives its own reason for each refusal of a send", async ({ page }) => {
+	await openReply(page);
+	const ask = page.getByRole("button", { name: "Ask to send now" });
+	const reason = page.getByRole("region", { name: "Send this reply" }).getByRole("alert");
+	const reasons = [""];
+	for (const how of [...NO_SEND, "FORBIDDEN" as const]) {
+		await page.evaluate((next) => window.hubForTest.spoilNext(next), how);
+		await ask.press("Enter");
+		await expect(reason).not.toHaveText(reasons.at(-1) ?? "");
+		reasons.push(await reason.innerText());
+	}
+	expect(new Set(reasons).size).toBe(NO_SEND.length + 2);
+	await expect(ask).toBeFocused();
+	await accessible(page);
+	await page.evaluate(() => {
+		window.hubForTest.putSend(11, "APPROVED");
+		window.hubForTest.spoilNext("DRAFT_LOCKED");
+	});
+	await ask.press("Enter");
+	await expect(reason).toHaveText(/^This reply already has a send/);
+	await expect(ask).toHaveAttribute("aria-disabled", "true");
+	await accessible(page);
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(
+		NO_SEND.length + 2,
+	);
+});
+
+test("discards a reply with its unsaved text by keyboard alone", async ({ page }) => {
+	await openReply(page);
+	const reply = page.getByLabel("Draft body");
+	await reply.fill("Not saved yet");
+	const discard = page.getByRole("button", { name: "Discard draft" });
+	await tabTo(page, discard);
+	await page.keyboard.press("Enter");
+	const question = page.getByRole("dialog", { name: "Discard this draft?" });
+	await expect(question).toBeVisible();
+	await expect(question).toContainText("The text that you haven't saved is lost as well.");
+	await expect(question.getByRole("button", { name: "Keep the draft" })).toBeFocused();
+	await accessible(page);
+	await page.keyboard.press("Escape");
+	await expect(question).toBeHidden();
+	await expect(discard).toBeFocused();
+	await expect(reply).toHaveValue("Not saved yet");
+	await page.keyboard.press("Space");
+	await tabTo(page, question.getByRole("button", { name: "Discard the draft" }));
+	await page.keyboard.press("Enter");
+	const part = page.getByRole("region", { name: "Discard this draft" });
+	await expect(part).toBeFocused();
+	await expect(part).toHaveText("The draft was discarded.");
+	await expect(question).toBeHidden();
+	await expect(discard).toBeHidden();
+	await expect(reply).toHaveValue("Reply 11");
+	await expect(reply).not.toBeEditable();
+	await expect(page.getByRole("button", { name: "Ask to send now" })).toBeHidden();
+	await accessible(page);
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
+	await conversation(page, /^Subject 12/).press("Enter");
+	await expect(reply).toHaveValue("Reply 12");
+	await conversation(page, /^Subject 11/).press("Enter");
+	await expect(page.getByText("No reply draft")).toBeVisible();
+});
+
+const REFUSALS: readonly (readonly [string, () => void, string, boolean])[] = [
+	[
+		"a newer revision came first",
+		() => window.hubForTest.writeDraft(11, "Reply 11 from an agent"),
+		"The draft wasn't discarded, because revision 2 (Agent) came first. Look at it before you discard it.",
+		true,
+	],
+	[
+		"the draft was sent first",
+		() => window.hubForTest.putSend(11, "SENT"),
+		"The draft wasn't discarded, because it was sent first.",
+		false,
+	],
+	[
+		"a request for a send waits for approval",
+		() => window.hubForTest.putSend(11, "PENDING_APPROVAL"),
+		"A request to send this draft waits for your approval, so it can't be discarded now. To withdraw the request, change the text and save it. Then you can discard the draft.",
+		true,
+	],
+	[
+		"an approved send holds the draft",
+		() => window.hubForTest.putSend(11, "APPROVED"),
+		"An approved send holds this draft, so it can't be discarded now.",
+		true,
+	],
+	[
+		"the hub refuses it",
+		() => window.hubForTest.spoilNext("FORBIDDEN"),
+		"The hub refused to discard the draft, so nothing was changed.",
+		true,
+	],
+];
+for (const [name, change, words, stays] of REFUSALS)
+	test(`says why a draft wasn't discarded when ${name}`, async ({ page }) => {
+		await openReply(page);
+		await page.evaluate(change);
+		await discardByKey(page);
+		const part = page.getByRole("region", { name: "Discard this draft" });
+		await expect(part.getByText(words)).toBeVisible();
+		const discard = page.getByRole("button", { name: "Discard draft" });
+		await expect(stays ? discard : part).toBeFocused();
+		await expect(page.getByRole("dialog")).toBeHidden();
+		await accessible(page);
+		expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
+	});
+
+test("finds out whether a draft was discarded when no answer comes", async ({ page }) => {
+	await openReply(page);
+	const part = page.getByRole("region", { name: "Discard this draft" });
+	await page.evaluate(() => window.hubForTest.setReachable(false));
+	await discardByKey(page);
+	await expect(part.getByRole("alert")).toHaveText(
+		"The hub can't be reached, so it isn't clear whether the draft was discarded.",
+	);
+	await accessible(page);
+	await page.evaluate(() => window.hubForTest.setReachable(true));
+	await part.getByRole("button", { name: "Check again" }).press("Enter");
+	await expect(part.getByRole("alert")).toHaveText(
+		"The draft wasn't discarded. You can try again.",
+	);
+	await page.evaluate(() => window.hubForTest.spoilNext("answer lost"));
+	await discardByKey(page);
+	await expect(part).toHaveText("The draft was discarded.");
+	await expect(part).toBeFocused();
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(2);
 });
 
 test("asks before the browser's back button drops a reply", async ({ page }) => {

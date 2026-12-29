@@ -1,15 +1,18 @@
 import type { EventFrame } from "@draftyak/protocol/device-api";
+import type { SendRefusal } from "@draftyak/protocol/inbox-api";
 import { mountApplication } from "../src/app/mount-application.tsx";
 import type { SpaPlatform } from "../src/platform/spa-platform.ts";
-import { id, scriptedMail } from "../test/app/scripted-mail.ts";
+import { id, type ScriptedMail, scriptedMail } from "../test/app/scripted-mail.ts";
 
-export interface ScriptedHub {
+export interface ScriptedHub extends Pick<ScriptedMail, "writeDraft" | "putSend"> {
 	readonly requests: readonly string[];
 	readonly streams: number;
 	readonly closed: boolean;
 	setReachable(reachable: boolean): void;
 	/** A restore signed every account out; `false` once each has a new sign-in. */
 	setRestored(restored: boolean): void;
+	/** The next request to send or discard a reply is refused, or it's done and its answer is lost. */
+	spoilNext(how: SendRefusal | "FORBIDDEN" | "answer lost"): void;
 	/** The hub forgets this account and says that something changed. */
 	loseAccount(value: number): void;
 	sendEvent(): void;
@@ -27,6 +30,7 @@ const mail = scriptedMail();
 let reachable = window.hubOffForTest !== true;
 let closed = false;
 let restored = false;
+let spoiled: Parameters<ScriptedHub["spoilNext"]>[0] | undefined;
 let streams = 0;
 let cursor = 0;
 let receiveFrame: ((frame: EventFrame) => void) | undefined;
@@ -84,7 +88,12 @@ const platform: SpaPlatform = {
 		}
 		if (url.pathname === "/device/v1/scheduling")
 			return json({ mode: "service", scheduler: "running", syncPaused: false });
+		const how = /\/(?:discard|send-requests)$/.test(url.pathname) ? spoiled : undefined;
+		if (how !== undefined) spoiled = undefined;
+		if (how === "FORBIDDEN") return json({ code: how }, 403);
+		if (how !== undefined && how !== "answer lost") return json({ kind: "refused", reason: how });
 		const answer = await mail.answer(request);
+		if (how === "answer lost") throw new Error("DYTEST private transport detail");
 		return answer === undefined ? json({ code: "NOT_FOUND" }, 404) : json(answer);
 	},
 	events(_request, signal, receive) {
@@ -122,6 +131,11 @@ const scripted: ScriptedHub = {
 		restored = next;
 		scripted.sendEvent();
 	},
+	spoilNext(how) {
+		spoiled = how;
+	},
+	writeDraft: mail.writeDraft,
+	putSend: mail.putSend,
 	loseAccount(value) {
 		accounts.delete(value);
 		scripted.sendEvent();
