@@ -100,7 +100,8 @@ pub fn ignored(ch: char) -> bool {
 }
 
 /// Those and the other controls, format characters, line and paragraph separators, blank symbols,
-/// the object character (WebKit draws nothing for it), private use and noncharacters.
+/// private use, noncharacters, and what WebKit (U+FFFC) or Segoe UI (U+1CBB and U+1CBC) draws as
+/// nothing.
 pub fn hidden(ch: char) -> bool {
     let point = u32::from(ch);
     ignored(ch)
@@ -113,6 +114,7 @@ pub fn hidden(ch: char) -> bool {
                 | 0x70f
                 | 0x890..=0x891
                 | 0x8e2
+                | 0x1cbb..=0x1cbc
                 | 0x2028..=0x2029
                 | 0x2800
                 | 0xe000..=0xf8ff
