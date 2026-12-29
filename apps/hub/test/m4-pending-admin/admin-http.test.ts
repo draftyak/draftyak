@@ -38,7 +38,7 @@ const { pairingExchange } = await import("../identity/original-session-admin-fix
 const { nativeBinding, sessionFixture } = await import("../lifecycle/session-helpers.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { envelope, misSigned, SAS } = await import("./fixture.ts");
-const { finished, KIND, madeUpModule, subjectOf } = await import("./module-fixture.ts");
+const { ACTION, finished, KIND, madeUpModule, subjectOf } = await import("./module-fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { OPERATION_AUTHORIZATION_BYTES } = await import(
@@ -435,8 +435,8 @@ it("keeps no pending operation or challenge across a restart", async () => {
 
 const authorizationPath = (id: string): string => `/device/v1/ai/${id}/authorization`;
 /** A review of the made-up module's operation and the owner's signed answer to it. */
-async function reviewed(hub: NativeDeviceContext, device: TestDevice, account: string) {
-	const asked = { kind: KIND, ids: [account] };
+async function reviewed(hub: NativeDeviceContext, device: TestDevice, instance: string) {
+	const asked = { kind: KIND, ids: [instance] };
 	const { id } = await answer<{ id: string }>(
 		"new-operation",
 		post(hub, device, "new-operation", asked),
@@ -454,13 +454,13 @@ it("approves a composed module's operation and sends exactly what the module say
 	let given: { status: number; body: Record<string, unknown> } | undefined;
 	const module = madeUpModule(f.files, { authorization: () => given });
 	const hub = await serve(f, module.composition);
-	const [account, device] = [newId(), native.idOf(f.device)];
-	const { id, shown, wanted, signed } = await reviewed(hub, f.device, account);
-	expect(shown).toMatchObject({ id, kind: KIND, subject: subjectOf(account) });
+	const [instance, device] = [newId(), native.idOf(f.device)];
+	const { id, shown, wanted, signed } = await reviewed(hub, f.device, instance);
+	expect(shown).toMatchObject({ id, kind: KIND, subject: subjectOf(instance) });
 	expect(module.ops).toEqual([]);
 	expect(await answer("admin", post(hub, f.device, "admin", signed))).toEqual(wanted);
-	const approval = { device, approvedAt: expect.any(Number), subject: subjectOf(account) };
-	expect(module.ops).toEqual([{ id, kind: KIND, ids: [account], approval }]);
+	const approval = { device, approvedAt: expect.any(Number), subject: subjectOf(instance) };
+	expect(module.ops).toEqual([{ id, kind: KIND, ids: [instance], approval }]);
 
 	const longest = "x".repeat(OPERATION_AUTHORIZATION_BYTES - canonicalize({ text: "" }).length);
 	const next = () => ask(hub, f.device, "GET", authorizationPath(id));
@@ -542,6 +542,6 @@ it("runs no approved operation after a restart", async () => {
 	const session = await f.files.open({ folder: image, composition: last });
 	const log = session.store.read((db) => session.audit.exportVerifiedJsonl(db).jsonl);
 	expect(log.split("\n").filter((line) => line.includes(id))).toEqual([
-		expect.stringContaining("admin.account.disconnect.approved"),
+		expect.stringContaining(`${ACTION}.approved`),
 	]);
 });

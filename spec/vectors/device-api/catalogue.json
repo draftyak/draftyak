@@ -211,6 +211,160 @@
       "response": "EventFrame",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "device-revocation",
+      "method": "POST",
+      "path": "/device/v1/devices/revoke",
+      "role": "device",
+      "capability": "approve",
+      "confirmation": "confirmed",
+      "request": "DeviceRevocationRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "DeviceRevocation",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "recovery-status",
+      "method": "GET",
+      "path": "/device/v1/recovery",
+      "role": "device",
+      "capability": "read",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "RecoveryStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "recovery-cancel",
+      "method": "POST",
+      "path": "/device/v1/recovery/cancel",
+      "role": "device",
+      "capability": "approve",
+      "confirmation": "confirmed",
+      "request": "RecoveryCancelRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "RecoveryCancelled",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "listener-status",
+      "method": "GET",
+      "path": "/device/v1/listeners",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 4096,
+      "response": "ListenerStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "listener-removal",
+      "method": "POST",
+      "path": "/device/v1/listeners/remove",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ListenerRemovalRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "ListenerRemoved",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "backup-file",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/backup",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "BackupFile",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "backup-part",
+      "method": "POST",
+      "path": "/device/v1/backup/parts",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "BackupPartRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1048576,
+      "response": "BackupPart",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "operation-secret",
+      "method": "POST",
+      "path": "/device/v1/operations/<id>/secret",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "OperationSecret",
+      "requestBytes": 32768,
+      "responseBytes": 1024,
+      "response": "OperationSecretHeld",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-status",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/export",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1024,
+      "response": "ExportStatus",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-part",
+      "method": "POST",
+      "path": "/device/v1/export/parts",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ExportPartRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1048576,
+      "response": "ExportPart",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "export-cancel",
+      "method": "POST",
+      "path": "/device/v1/export/cancel",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "ExportCancelRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "ExportCancelled",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -232,6 +386,86 @@
     "SCHEDULE_LIMIT": 409,
     "SCHEDULING_UNAVAILABLE": 503,
     "UNAVAILABLE": 503
+  },
+  "routeErrors": {
+    "device-revocation": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "PIN_INVALID",
+      "PIN_LOCKED",
+      "UNAVAILABLE"
+    ],
+    "recovery-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "recovery-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "listener-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "listener-removal": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "backup-file": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "backup-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "operation-secret": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "export-status": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "UNAVAILABLE"
+    ],
+    "export-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "export-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ]
   },
   "capabilities": {
     "approval.send.v1": "approve",

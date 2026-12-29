@@ -10,7 +10,7 @@ import {
 	type SubjectName,
 } from "../scripts/vectors/device-api/admin.ts";
 import { aiSubjectNames } from "../scripts/vectors/device-api/ai-credential.ts";
-import { encoded } from "../scripts/vectors/device-api/cases.ts";
+import { ageRecipient, encoded } from "../scripts/vectors/device-api/cases.ts";
 import { SNAPSHOT_IDS } from "../scripts/vectors/snapshot.ts";
 import * as api from "../src/device-api.ts";
 import type { DeviceCapability } from "../src/entities/device.ts";
@@ -31,14 +31,21 @@ const vectors = read("vectors/device-api/admin.json") as {
 	subjectPairs: number;
 	grantPairs: number;
 	grants: { id: string; held: unknown; subject: unknown; valid: boolean }[];
-	cases: { id: string }[];
+	cases: { id: string; value?: { digest?: string } }[];
 };
 const names: readonly SubjectName[] = [
 	"connect-email",
 	"connect-chat",
 	"email",
 	"chat",
+	"secret-set",
+	"routing-loosen",
+	"auto-draft",
+	"bind-address",
+	"advertised-addresses",
 	"device",
+	"pin-change",
+	"export",
 	"backup",
 	"plugin-install",
 	"plugin-upgrade",
@@ -88,21 +95,119 @@ describe("admin review kinds", () => {
 				expect(api.checkRouteResponse("operation-review", f.review)).toBe(false);
 			}
 	});
-	it("review Back up now as data.backup and keep data.export refused", () => {
-		const backup = fixture("data.backup");
-		const exported = fixture("data.export", adminSubject("backup"));
-		expect(check(backup)).toBe(true);
-		expect(api.OperationReview.safeParse(exported.review).success).toBe(false);
-		expect(check(exported)).toBe(false);
-		expect(check(signed(backup, { kind: "data.export" }))).toBe(false);
+	it("keep the digests of the subjects released before", () => {
+		const released = {
+			"plugin.install-plugin-install":
+				"f727269cacd4425bbfc40395f5ff914839fa532089f47a6432fc132664adef51",
+			"plugin.upgrade-plugin-upgrade":
+				"0815e817821e0fb5f08e15cca8dd87647ac6c7f354179210e08897acc53528d7",
+			"account.connect-connect-email":
+				"f0c61342b1b46f3e259249a8a071862e4a269c0a53a8c41a19febe88305b5cd7",
+			"account.connect-connect-chat":
+				"6bdc22e93bdc9b8249f64f9dc4a49d201101ed8a79dabe9a49d4cf91f229552b",
+			"account.disconnect-email":
+				"5726c85ced3278ab5d1b93cc366e3718ca1416d66ce4e1600cfd7be7abc1a2fc",
+			"account.mode-full-chat": "0ac18be3a82d0873dc1520d6f575d3f8af68504d431323806426382b7bdcdddc",
+			"security.device-capabilities-device":
+				"8aa376b488cb992dadc4f66e3253d2973a2fcfb25ed8becf6a44009a16bb2277",
+			"data.backup-backup": "4ce76e333b0ccb4e39bbb304936c875eed3d14f5e5a8b6b95b0f944a1319a6a2",
+		};
+		for (const [name, digest] of Object.entries(released))
+			expect(
+				vectors.cases.find((value) => value.id === `admin-review-${name}`)?.value?.digest,
+				name,
+			).toBe(digest);
 	});
-	it("hold the three subjects in the schema catalogue as the exported objects", () => {
+	it("review an export and a backup each under its own kind", () => {
+		const backup = fixture("data.backup"),
+			exported = fixture("data.export");
+		expect(check(backup)).toBe(true);
+		expect(check(exported)).toBe(true);
+		for (const [kind, name] of [
+			["data.export", "backup"],
+			["data.export", "email"],
+			["data.export", "chat"],
+			["data.backup", "export"],
+			["account.disconnect", "export"],
+		] as const) {
+			const foreign = fixture(kind, adminSubject(name));
+			expect(api.OperationReview.safeParse(foreign.review).success, `${kind} ${name}`).toBe(false);
+			expect(check(foreign), `${kind} ${name}`).toBe(false);
+		}
+		expect(check(signed(backup, { kind: "data.export" }))).toBe(false);
+		expect(check(signed(exported, { kind: "data.backup" }))).toBe(false);
+	});
+	it("ask for and review an export only with an age public key to encrypt to", () => {
+		const subject = adminSubject("export");
+		const request = { kind: "data.export", ids: [subject.account] };
+		const secret = `${["AGE", "SECRET", "KEY", "1"].join("-")}${"Q".repeat(58)}`;
+		for (const recipient of [
+			undefined,
+			null,
+			"",
+			secret,
+			secret.toLowerCase(),
+			ageRecipient.toUpperCase(),
+			ageRecipient.slice(0, -1),
+			`${ageRecipient}q`,
+			`${ageRecipient}\n`,
+			`age1pq1${"q".repeat(1952)}`,
+			"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA",
+			[ageRecipient],
+		]) {
+			const f = fixture("data.export", { ...subject, recipient: recipient ?? null });
+			expect(
+				api.AdminDataExportSubject.safeParse({ ...subject, recipient }).success,
+				`${recipient}`,
+			).toBe(false);
+			expect(
+				api.OperationRequest.safeParse({ ...request, recipient }).success,
+				`${recipient}`,
+			).toBe(false);
+			expect(api.OperationReview.safeParse(f.review).success).toBe(false);
+			expect(check(f)).toBe(false);
+		}
+	});
+	it("ask for an export with the account and the key that the review then shows", () => {
+		const subject = adminSubject("export");
+		const request = { kind: "data.export", ids: [subject.account], recipient: ageRecipient };
+		const asked = api.OperationRequest.parse(request);
+		expect(asked).toEqual(request);
+		const shown = api.OperationReview.parse(fixture("data.export", subject).review);
+		if (asked.kind !== "data.export" || shown.kind !== asked.kind) throw Error("another kind");
+		expect(shown.subject).toMatchObject({ account: asked.ids[0], recipient: asked.recipient });
+		for (const change of [
+			{ ids: [] },
+			{ ids: [subject.account, SNAPSHOT_IDS.op] },
+			{ ids: [subject.account, subject.account] },
+			{ address: subject.address },
+			{ path: "mail-export" },
+			{ kind: "account.disconnect" },
+			{ kind: "tool.enable" },
+		])
+			expect(
+				api.OperationRequest.safeParse({ ...request, ...change }).success,
+				JSON.stringify(change),
+			).toBe(false);
+	});
+	it("hold their subjects in the schema catalogue as the exported objects", () => {
 		expect(api.DEVICE_API_SCHEMAS.AdminAccountConnectSubject).toBe(api.AdminAccountConnectSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminAccountSubject).toBe(api.AdminAccountSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminSecretSetSubject).toBe(api.AdminSecretSetSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminDeviceCapabilitiesSubject).toBe(
 			api.AdminDeviceCapabilitiesSubject,
 		);
+		expect(api.DEVICE_API_SCHEMAS.AdminDataExportSubject).toBe(api.AdminDataExportSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminDataBackupSubject).toBe(api.AdminDataBackupSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminBindAddressSubject).toBe(api.AdminBindAddressSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminAdvertisedAddressesSubject).toBe(
+			api.AdminAdvertisedAddressesSubject,
+		);
+		expect(api.DEVICE_API_SCHEMAS.AdminRoutingLoosenSubject).toBe(api.AdminRoutingLoosenSubject);
+		expect(api.DEVICE_API_SCHEMAS.AdminAutoDraftEnableSubject).toBe(
+			api.AdminAutoDraftEnableSubject,
+		);
+		expect(api.DEVICE_API_SCHEMAS.AdminPinChangeSubject).toBe(api.AdminPinChangeSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginInstallSubject).toBe(api.AdminPluginInstallSubject);
 		expect(api.DEVICE_API_SCHEMAS.AdminPluginUpgradeSubject).toBe(api.AdminPluginUpgradeSubject);
 	});
@@ -121,6 +226,18 @@ describe("admin subjects", () => {
 			["account", "address", "alias", "channel", "createdAt"],
 			["account", "alias", "channel", "createdAt", "selfUserId", "teamId"],
 		]);
+		expect(required("AdminSecretSetSubject")).toEqual([
+			[
+				"configurationRevision",
+				"endpoint",
+				"instanceId",
+				"intent",
+				"pluginId",
+				"profile",
+				"providerName",
+				"v",
+			],
+		]);
 		expect(required("AdminDeviceCapabilitiesSubject")).toEqual([
 			[
 				"capabilities",
@@ -132,13 +249,40 @@ describe("admin subjects", () => {
 				"transportSpkiSha256",
 			],
 		]);
+		expect(required("AdminDataExportSubject")).toEqual([
+			["account", "address", "alias", "channel", "recipient", "scope"],
+		]);
 		expect(required("AdminDataBackupSubject")).toEqual([["scope"]]);
+		expect(required("AdminBindAddressSubject")).toEqual([["address", "current"]]);
+		expect(required("AdminAdvertisedAddressesSubject")).toEqual([["addresses", "current"]]);
+		expect(required("AdminPinChangeSubject")).toEqual([["ownerUserId", "pinVersion", "scope"]]);
+		const provider = [
+			"destination",
+			"disclosureVersion",
+			"endpoint",
+			"instance",
+			"profile",
+			"providerName",
+		];
+		const accounts = required("AdminAccountSubject");
+		for (const [id, own] of [
+			["AdminRoutingLoosenSubject", [...provider, "acknowledgements", "training"]],
+			["AdminAutoDraftEnableSubject", provider],
+		] as const)
+			expect(required(id)).toEqual(accounts.map((account) => [...account, ...own].toSorted()));
 		const schemas = {
 			"connect-email": api.AdminAccountConnectSubject,
 			"connect-chat": api.AdminAccountConnectSubject,
 			email: api.AdminAccountSubject,
 			chat: api.AdminAccountSubject,
+			"secret-set": api.AdminSecretSetSubject,
+			"routing-loosen": api.AdminRoutingLoosenSubject,
+			"auto-draft": api.AdminAutoDraftEnableSubject,
+			"bind-address": api.AdminBindAddressSubject,
+			"advertised-addresses": api.AdminAdvertisedAddressesSubject,
 			device: api.AdminDeviceCapabilitiesSubject,
+			"pin-change": api.AdminPinChangeSubject,
+			export: api.AdminDataExportSubject,
 			backup: api.AdminDataBackupSubject,
 			"plugin-install": api.AdminPluginInstallSubject,
 			"plugin-upgrade": api.AdminPluginUpgradeSubject,
@@ -194,6 +338,49 @@ describe("admin subjects", () => {
 					grantSubject(["read", "draft", "organize"], capabilities),
 				).success,
 			).toBe(false);
+	});
+});
+
+describe("the security.device-capabilities request", () => {
+	const request = { kind: "security.device-capabilities", ids: [SNAPSHOT_IDS.candidate] };
+	it("carries every set in canonical order, unchanged", () => {
+		for (const capabilities of sets) {
+			const parsed = api.OperationRequest.safeParse({ ...request, capabilities });
+			expect(parsed.success, `${capabilities}`).toBe(capabilities.length > 0);
+			if (parsed.success) expect(parsed.data).toEqual({ ...request, capabilities });
+		}
+		const reversed = [...capabilityOrder].reverse();
+		expect(api.OperationRequest.safeParse({ ...request, capabilities: reversed }).success).toBe(
+			false,
+		);
+	});
+	it("asks for the set that the review then shows", () => {
+		const subject = adminSubject("device");
+		const asked = api.OperationRequest.parse({
+			kind: request.kind,
+			ids: [subject.device],
+			capabilities: subject.capabilities,
+		});
+		const shown = api.OperationReview.parse(fixture(request.kind, subject).review);
+		if (asked.kind !== "security.device-capabilities" || shown.kind !== asked.kind)
+			throw Error("another kind");
+		expect(shown.subject).toMatchObject({
+			device: asked.ids[0],
+			capabilities: asked.capabilities,
+		});
+	});
+	it("needs the set, and no other kind takes one", () => {
+		expect(api.OperationRequest.safeParse(request).success).toBe(false);
+		const capabilities = ["read", "draft"];
+		for (const change of [{ current: ["read"] }, { ids: [] }, { capabilities: undefined }])
+			expect(
+				api.OperationRequest.safeParse({ ...request, capabilities, ...change }).success,
+				JSON.stringify(change),
+			).toBe(false);
+		for (const kind of ["account.disconnect", "tool.enable", "pair-confirm"])
+			expect(api.OperationRequest.safeParse({ ...request, kind, capabilities }).success, kind).toBe(
+				false,
+			);
 	});
 });
 

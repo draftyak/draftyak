@@ -2,10 +2,8 @@ import type { OperationRequest } from "@draftyak/protocol/device-api";
 import type { ConfirmationPreset } from "@draftyak/protocol/entities/device";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminOpResult } from "../../src/authz/admin-ops.ts";
-import type {
-	PendingAdminPorts,
-	PendingAdminService,
-} from "../../src/identity/pending-admin/service.ts";
+import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
+import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { MadeUpModule, ModuleHooks } from "./module-fixture.ts";
@@ -16,7 +14,7 @@ const { count, envelope, fixture, misSigned, refusal, refusalOf, refused, row, S
 	"./fixture.ts"
 );
 const { native, serviceFixture } = await import("./service-fixture.ts");
-const { finished, KIND, madeUpModule, subjectOf } = await import("./module-fixture.ts");
+const { ACTION, finished, KIND, madeUpModule, subjectOf } = await import("./module-fixture.ts");
 const { ChallengeError, ChallengeService } = await import("../../src/identity/challenges.ts");
 const { createRegisteredAdminOperations } = await import(
 	"../../src/identity/pending-admin/registered.ts"
@@ -35,8 +33,8 @@ interface Made {
 	readonly module: MadeUpModule;
 	readonly service: PendingAdminService;
 }
-const PORTS: PendingAdminPorts = { mode: "sidecar", pairConfirmSas: () => SAS };
-async function setup(hooks: ModuleHooks = {}, ports: PendingAdminPorts = PORTS): Promise<Made> {
+const PORTS: NativeApprovalPorts = { mode: "sidecar", pairConfirmSas: () => SAS };
+async function setup(hooks: ModuleHooks = {}, ports: NativeApprovalPorts = PORTS): Promise<Made> {
 	let module: MadeUpModule | undefined;
 	const f = await serviceFixture(undefined, (files) => {
 		module = madeUpModule(files, hooks);
@@ -46,7 +44,7 @@ async function setup(hooks: ModuleHooks = {}, ports: PendingAdminPorts = PORTS):
 	if (!module) throw new Error("DYTEST module missing");
 	return { f, module, service: f.create(ports) };
 }
-const asks = (account: string = newId()): OperationRequest => ({ kind: KIND, ids: [account] });
+const asks = (instance: string = newId()): OperationRequest => ({ kind: KIND, ids: [instance] });
 const signed = (service: PendingAdminService, id: string, device: TestDevice, pin?: string) =>
 	envelope(service.challenge(device.peer, { kind: "admin.v1", id }), device, pin);
 /** Another device of the owner, confirmed by the first one. */
@@ -77,7 +75,7 @@ const history = (f: ServiceFixture, id: string): AuditRow[] =>
 const ended = (f: ServiceFixture, id: string, end: "completed" | "failed") =>
 	vi.waitFor(() =>
 		expect(history(f, id).at(-1)).toEqual({
-			action: `admin.account.disconnect.${end}`,
+			action: `${ACTION}.${end}`,
 			actor: { kind: "hub", id: null },
 			refs: { operation: id },
 		}),
@@ -100,21 +98,21 @@ describe("an operation that a composed module registered", () => {
 		});
 		const { f, module, service } = made;
 		const device = native.idOf(f.device);
-		const account = newId();
+		const instance = newId();
 		expect(module.ports.map(({ mode }) => mode)).toEqual(["sidecar"]);
 		expect(module.ports[0]?.device(device)).toMatchObject({ deviceId: device, window: "sidecar" });
 		expect(module.ports[0]?.device(newId())).toBeUndefined();
 
-		const { id } = service.open(f.device.peer, asks(account));
-		expect(module.asked).toEqual([["subject", [account], { device }]]);
+		const { id } = service.open(f.device.peer, asks(instance));
+		expect(module.asked).toEqual([["subject", [instance], { device }]]);
 		f.time.mono += 500.75;
 		const wanted = { kind: "admin.v1", id } as const;
 		const review = service.review(f.device.peer, id);
 		expect(review).toEqual({
 			id,
 			kind: KIND,
-			digest: jcsSha256(subjectOf(account)),
-			subject: subjectOf(account),
+			digest: jcsSha256(subjectOf(instance)),
+			subject: subjectOf(instance),
 			expiresAt: f.time.wall + 120_000,
 			remainingMs: 119_499,
 		});
@@ -126,17 +124,17 @@ describe("an operation that a composed module registered", () => {
 		const given = envelope(challenge, f.device);
 		f.time.wall += 25;
 		expect(await service.accept(f.device.peer, "admin.v1", given)).toEqual(wanted);
-		const approval = { device, approvedAt: f.time.wall, subject: subjectOf(account) };
-		expect(module.ops).toEqual([{ id, kind: KIND, ids: [account], approval }]);
+		const approval = { device, approvedAt: f.time.wall, subject: subjectOf(instance) };
+		expect(module.ops).toEqual([{ id, kind: KIND, ids: [instance], approval }]);
 		const [op] = module.ops;
 		for (const part of [op, op?.ids, op?.approval, op?.approval?.subject])
 			expect(Object.isFrozen(part)).toBe(true);
-		expect(found).toEqual([f.time.wall, "admin.account.disconnect.approved"]);
+		expect(found).toEqual([f.time.wall, `${ACTION}.approved`]);
 		await ended(f, id, "completed");
 		expect(history(f, id)[0]).toEqual({
-			action: "admin.account.disconnect.approved",
+			action: `${ACTION}.approved`,
 			actor: { kind: "device", id: device },
-			refs: { operation: id, target: account },
+			refs: { operation: id, target: instance },
 		});
 
 		const again = await refusalOf(service.accept(f.device.peer, "admin.v1", given));
@@ -212,9 +210,9 @@ describe("an operation that a composed module registered", () => {
 		const { f, module, service } = made;
 		const second = await confirmed(made, "desktop");
 		const phone = await confirmed(made, "mobile");
-		const [first, account] = [newId(), newId()];
+		const [first, instance] = [newId(), newId()];
 		const { id } = service.open(f.device.peer, asks(first));
-		const { id: own } = service.open(second.peer, asks(account));
+		const { id: own } = service.open(second.peer, asks(instance));
 		const given = signed(service, id, f.device);
 		const notFound = refused("NOT_FOUND");
 		expect(refusal(() => service.review(second.peer, id))).toEqual(notFound);
@@ -228,7 +226,7 @@ describe("an operation that a composed module registered", () => {
 		await service.accept(second.peer, "admin.v1", signed(service, own, second));
 		await service.accept(f.device.peer, "admin.v1", given);
 		expect(module.ops.map((op) => [op.id, op.ids[0], op.approval?.device])).toEqual([
-			[own, account, native.idOf(second)],
+			[own, instance, native.idOf(second)],
 			[id, first, native.idOf(f.device)],
 		]);
 
@@ -258,15 +256,15 @@ describe("a review builder", () => {
 		let answer: () => unknown = () => undefined;
 		const made = await setup({ subject: () => answer() });
 		const { f, module, service } = made;
-		const account = newId();
+		const instance = newId();
 		return {
 			...made,
-			account,
+			instance,
 			/** The refusal of one request, which must leave nothing behind. */
 			refusedWith(work: () => unknown) {
 				answer = work;
 				const before = module.asked.length;
-				const got = refusal(() => service.open(f.device.peer, asks(account)));
+				const got = refusal(() => service.open(f.device.peer, asks(instance)));
 				expect(module.asked).toHaveLength(before + 1);
 				expect(count(f, "pending_admin_operations")).toBe(0);
 				return got;
@@ -318,17 +316,17 @@ describe("a review builder", () => {
 	});
 
 	it("is never waited for", async () => {
-		const { account, refusedWith } = await answering();
+		const { instance, refusedWith } = await answering();
 		const trap = vi.fn();
 		for (const work of [
 			() => new Promise(() => {}),
-			async () => subjectOf(account),
+			async () => subjectOf(instance),
 			// Nobody else would see this rejection, and it would end the process.
 			async () => {
 				throw new Refused("NOT_FOUND");
 			},
 			// biome-ignore lint/suspicious/noThenProperty: a then accessor the hub must refuse, not adopt.
-			() => Object.defineProperty({ ...subjectOf(account) }, "then", { get: trap }),
+			() => Object.defineProperty({ ...subjectOf(instance) }, "then", { get: trap }),
 		])
 			expect(refusedWith(work)).toEqual(refused("UNAVAILABLE"));
 		await new Promise((resolve) => setImmediate(resolve));
@@ -336,10 +334,10 @@ describe("a review builder", () => {
 	});
 
 	it("shows nothing that its kind's contract doesn't know or that names another target", async () => {
-		const { account, refusedWith } = await answering();
-		const trap = vi.fn(() => account);
-		const subject = subjectOf(account);
-		const { address: _address, ...incomplete } = subject;
+		const { instance, refusedWith } = await answering();
+		const trap = vi.fn(() => instance);
+		const subject = subjectOf(instance);
+		const { account: _account, ...incomplete } = subject;
 		for (const [index, shown] of [
 			undefined,
 			null,
@@ -348,13 +346,13 @@ describe("a review builder", () => {
 			{},
 			incomplete,
 			{ ...subject, note: "DYTEST" },
-			{ ...subject, createdAt: 1.5 },
-			{ ...subject, alias: "DYTEST\u0000" },
+			{ ...subject, account: 1.5 },
+			{ ...subject, name: "DYTEST\u0000" },
 			subjectOf(newId()),
-			Object.defineProperty({ ...subject }, "account", { enumerable: true, get: trap }),
+			Object.defineProperty({ ...subject }, "instance", { enumerable: true, get: trap }),
 			new Proxy(subject, { get: trap, ownKeys: trap as never }),
 			new (class {
-				readonly account = account;
+				readonly instance = instance;
 			})(),
 		].entries())
 			expect(
@@ -372,30 +370,36 @@ describe("a review builder", () => {
 				return kept[0];
 			},
 		});
-		const account = newId();
-		const { id } = service.open(f.device.peer, asks(account));
-		const change = (alias: string): unknown => Object.assign(kept[0] ?? {}, { alias, extra: true });
-		change("dytest-other");
+		const instance = newId();
+		const { id } = service.open(f.device.peer, asks(instance));
+		const change = (name: string): unknown => Object.assign(kept[0] ?? {}, { name, extra: true });
+		change("DYTEST other");
 		const { subject, digest } = service.review(f.device.peer, id);
-		expect([subject, digest]).toEqual([subjectOf(account), jcsSha256(subjectOf(account))]);
+		expect([subject, digest]).toEqual([subjectOf(instance), jcsSha256(subjectOf(instance))]);
 		const given = signed(service, id, f.device);
-		change("dytest-another");
+		change("DYTEST another");
 		await service.accept(f.device.peer, "admin.v1", given);
-		expect(module.ops[0]?.approval?.subject).toEqual(subjectOf(account));
+		expect(module.ops[0]?.approval?.subject).toEqual(subjectOf(instance));
 	});
 });
 
 describe("what a device may ask for", () => {
 	it("is only a kind with both a builder and a handler, and never one of the hub's own", async () => {
 		const unavailable = refused("KIND_UNAVAILABLE", "INVALID_REQUEST");
-		const { f, module, service } = await setup({ reviews: [KIND], runs: ["data.export"] });
+		const other = { kind: "security.pin-change", ids: [] } as const;
+		const { f, module, service } = await setup({ reviews: [KIND], runs: [other.kind] });
 		expect(refusal(() => service.open(f.device.peer, asks()))).toEqual(unavailable);
-		expect(refusal(() => service.open(f.device.peer, { kind: "data.export", ids: [] }))).toEqual(
-			unavailable,
-		);
+		expect(refusal(() => service.open(f.device.peer, other))).toEqual(unavailable);
 		expect(module.asked).toEqual([]);
 
-		for (const kind of ["account.mode-full", "data.backup", "account.unknown", "pair-confirm"]) {
+		for (const kind of [
+			"account.connect",
+			"account.disconnect",
+			"account.mode-full",
+			"data.backup",
+			"account.unknown",
+			"pair-confirm",
+		]) {
 			const hub = await serviceFixture(
 				undefined,
 				(files) => madeUpModule(files, { reviews: [kind] }).composition,
@@ -406,6 +410,31 @@ describe("what a device may ask for", () => {
 				kind,
 			).toEqual(refused("UNAVAILABLE"));
 		}
+	});
+
+	it("is no kind whose request wants more than its ids, which the module never sees", async () => {
+		const request = {
+			kind: "data.export",
+			ids: [newId()],
+			recipient: `age1${"q".repeat(58)}`,
+		} as const;
+		const { f, module, service } = await setup({
+			reviews: [request.kind],
+			runs: [request.kind],
+			subject: ([account]) => ({
+				scope: "export",
+				channel: "email",
+				account,
+				alias: "dytest",
+				address: "dytest-owner@example.invalid",
+				recipient: `age1${"p".repeat(58)}`,
+			}),
+		});
+		expect(refusal(() => service.open(f.device.peer, request))).toEqual(
+			refused("KIND_UNAVAILABLE", "INVALID_REQUEST"),
+		);
+		expect(module.asked).toEqual([]);
+		expect(count(f, "pending_admin_operations")).toBe(0);
 	});
 
 	it("needs a composed module and a known way of running", async () => {
@@ -617,8 +646,8 @@ describe("closing in the middle", () => {
 		const later = await f.files.open({ composition: madeUpModule(f.files).composition });
 		const log = later.store.read((db) => later.audit.exportVerifiedJsonl(db).jsonl);
 		expect(log.split("\n").filter((line) => line.includes(id))).toEqual([
-			expect.stringContaining("admin.account.disconnect.approved"),
-			expect.stringContaining("admin.account.disconnect.failed"),
+			expect.stringContaining(`${ACTION}.approved`),
+			expect.stringContaining(`${ACTION}.failed`),
 		]);
 	});
 });

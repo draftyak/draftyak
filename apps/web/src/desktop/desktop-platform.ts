@@ -1,5 +1,6 @@
 import type { DeviceStatus, EventFrame, EventsRequest } from "@draftyak/protocol/device-api";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
+import { INBOX_RESPONSE_BYTES, PageCursor } from "@draftyak/protocol/inbox-api";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import type * as z from "zod";
@@ -61,7 +62,7 @@ export interface DesktopPlatform extends SpaPlatform, DesktopHub {
 	openPage(page: KnownPage, signal: AbortSignal): Promise<void>;
 }
 
-type Target = Pick<DesktopCall, "operation" | "id">;
+type Target = Omit<DesktopCall, "body">;
 interface OwnedReply extends DesktopReply {
 	readonly body: Uint8Array<ArrayBuffer>;
 }
@@ -74,11 +75,37 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	pageAudit: 262_144,
 	getOwnerSettings: 4096,
 	putOwnerSettings: 4096,
+	pageConversations: INBOX_RESPONSE_BYTES,
+	pageMessages: INBOX_RESPONSE_BYTES,
+	getMessageBody: INBOX_RESPONSE_BYTES,
 	pageAccounts: 1_048_576,
 	getAccount: 1_048_576,
+	getSchedulingNotice: 4096,
+	acknowledgeSchedulingNotice: 4096,
+	pageScheduledSends: 262_144,
+	cancelOutboxItem: 4096,
 	getAiInstanceState: 4096,
 });
 const SETTINGS_BYTES = 4096;
+/** The typed client's requests by name: the fixed ones, then those with an id and maybe a cursor. */
+const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
+	["GET /api/v1/settings", "getOwnerSettings"],
+	["PUT /api/v1/settings", "putOwnerSettings"],
+	["GET /api/v1/accounts", "pageAccounts"],
+	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
+	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
+	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
+]);
+const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
+	[/^GET \/api\/v1\/conversations\?accountId=([^&]+)(?:&before=(.+))?$/, "pageConversations"],
+	[/^GET \/api\/v1\/conversations\/([^/]+)\/messages(?:\?before=(.+))?$/, "pageMessages"],
+	[/^GET \/api\/v1\/messages\/(.+)\/body$/, "getMessageBody"],
+	[/^GET \/api\/v1\/accounts\/(.+)$/, "getAccount"],
+	[/^GET \/api\/v1\/accounts\?afterId=(.+)$/, "pageAccounts"],
+	[/^GET \/api\/v1\/scheduling\/outbox\?afterId=(.+)$/, "pageScheduledSends"],
+	[/^POST \/api\/v1\/scheduling\/outbox\/(.+)\/cancel$/, "cancelOutboxItem"],
+	[/^GET \/api\/v1\/ai\/instances\/([^/]+)\/state$/, "getAiInstanceState"],
+]);
 const FRAME_LENGTH = 65_536;
 const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
 	[400, "INVALID_REQUEST"],
@@ -119,20 +146,22 @@ function ownReply(reply: DesktopReply, operation: DesktopOperation): OwnedReply 
 	return refuse("INVALID_RESPONSE");
 }
 
-/** The app's own API requests by name. Any other method, origin, path or query is refused. */
+/** The operation a request stands for. Any other method, origin, path or query is refused. */
 function targetOf(request: Request): Target {
 	const url = new URL(request.url);
 	const line = `${request.method} ${url.pathname}${url.search}${url.hash}`;
 	if (url.origin === DESKTOP_API_ORIGIN) {
-		if (line === "GET /api/v1/settings") return { operation: "getOwnerSettings", id: null };
-		if (line === "PUT /api/v1/settings") return { operation: "putOwnerSettings", id: null };
-		if (line === "GET /api/v1/accounts") return { operation: "pageAccounts", id: null };
-		const [, form, id] = /^GET \/api\/v1\/accounts([/]|[?]afterId=)(.+)$/.exec(line) ?? [];
-		if (id !== undefined && Ulid.safeParse(id).success)
-			return { operation: form === "/" ? "getAccount" : "pageAccounts", id };
-		const instance = /^GET \/api\/v1\/ai\/instances\/([^/]+)\/state$/.exec(line)?.[1];
-		if (Ulid.safeParse(instance).success)
-			return { operation: "getAiInstanceState", id: instance ?? null };
+		const fixed = REQUESTS.get(line);
+		if (fixed !== undefined) return { operation: fixed, id: null, before: null };
+		for (const [form, operation] of ID_REQUESTS) {
+			const [, id, before = null] = form.exec(line) ?? [];
+			if (
+				id !== undefined &&
+				Ulid.safeParse(id).success &&
+				(before === null || PageCursor.safeParse(before).success)
+			)
+				return { operation, id, before };
+		}
 	}
 	return refuse("INVALID_REQUEST");
 }
@@ -184,11 +213,11 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 	}
 
 	async function invoke(
-		{ operation, id }: Target,
+		{ operation, id, before }: Target,
 		body: Uint8Array | null,
 		active: AbortSignal,
 	): Promise<OwnedReply> {
-		const reply = await bridge.request(Object.freeze({ operation, id, body }), active);
+		const reply = await bridge.request(Object.freeze({ operation, id, before, body }), active);
 		return active.aborted ? refuse("UNAVAILABLE") : ownReply(reply, operation);
 	}
 
@@ -200,7 +229,7 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 	): Promise<Value> {
 		return own(signal, async (active) => {
 			if (id !== null && !Ulid.safeParse(id).success) return refuse("INVALID_REQUEST");
-			return checked(schema, await invoke({ operation, id }, null, active));
+			return checked(schema, await invoke({ operation, id, before: null }, null, active));
 		});
 	}
 
@@ -234,7 +263,10 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 					body = new Uint8Array(await request.arrayBuffer());
 					if (body.byteLength === 0 || body.byteLength > SETTINGS_BYTES)
 						return refuse("INVALID_REQUEST");
-				}
+				} else if (request.method !== "GET" && (await request.arrayBuffer()).byteLength > 0)
+					return refuse("INVALID_REQUEST");
+				// Reading the body takes a moment, in which the caller can give up.
+				if (active.aborted) return refuse("UNAVAILABLE");
 				const reply = await invoke(target, body, active);
 				return new Response(reply.body, {
 					status: reply.status,

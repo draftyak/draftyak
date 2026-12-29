@@ -23,6 +23,9 @@ describe("explicit Slack mass-mention token DATA", () => {
 		["<!channel>", "@channel"],
 		["<!everyone>", "@everyone"],
 		["<!here>", "@here"],
+		["<!channel|channel>", "@channel"],
+		["<!everyone|>", "@everyone"],
+		["<!here|DYTEST label>", "@here"],
 	])("maps %s to its fixed canonical detail", (token, detail) => {
 		expectTokens(`DYTEST before ${token} after`, [detail]);
 	});
@@ -51,7 +54,7 @@ describe("explicit Slack mass-mention token DATA", () => {
 		"@channel @everyone @here",
 		"&lt;!channel&gt; &lt;!everyone&gt; &lt;!here&gt;",
 		"<!CHANNEL> <!Everyone> <!Here>",
-		"<! channel> <!everyone > <!here|DYTEST-label>",
+		"<! channel> <!everyone > <!here-DYTEST>",
 	])("leaves unsupported forms outside this token subset %#", (body) => {
 		expectTokens(body, []);
 	});

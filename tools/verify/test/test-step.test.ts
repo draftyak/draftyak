@@ -146,9 +146,10 @@ describe("isolated verification unit-test step", () => {
 
 // CI's changes job says whether a pull request can affect them (tools/ci-checks/src/changes.ts).
 describe("the gate's slow tests", () => {
-	it("are the files in parts and two more, left out only when the variable is false", () => {
+	it("are the files in parts and two more, left out only when the variable is false, alone only when it is only", () => {
 		const text = readFileSync(path.join(import.meta.dirname, "..", "vitest.config.ts"), "utf8");
 		expect(text).toContain('process.env.DRAFTYAK_GATE_TESTS === "false" ? slow : [];');
+		expect(text).toContain('process.env.DRAFTYAK_GATE_TESTS === "only" && env.mode === "test";');
 		const left: string[] = JSON.parse(/^const slow = (\[.+\]);$/m.exec(text)?.[1] ?? "[]");
 		expect(left).toEqual([
 			"test/*.[0-9]*.test.ts",

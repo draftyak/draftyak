@@ -99,8 +99,10 @@ const lockHeld = (): boolean => {
 		return true;
 	}
 };
-const exportNote = (adminOps: AdminOps): Promise<AdminOpResult> =>
-	runCliAdminOp(adminOps, { kind: "data.export", ids: [newId()], pin: native.PIN });
+// The admitted kind whose request still takes any ids, because it has no review subject yet.
+const ANY_IDS = "security.key-rotate";
+const runOp = (adminOps: AdminOps): Promise<AdminOpResult> =>
+	runCliAdminOp(adminOps, { kind: ANY_IDS, ids: [newId()], pin: native.PIN });
 /** A session with an owner and a PIN, so that its operations run. */
 const owned = async (composition: HubComposition): Promise<HubSession> => {
 	const key = f.key();
@@ -706,7 +708,7 @@ describe("closing", () => {
 			ended = deferred<void>();
 		const module = noteModule(f, {
 			compose(context) {
-				context.adminOps.registerAdminOp("data.export", async (_op, { signal }) => {
+				context.adminOps.registerAdminOp(ANY_IDS, async (_op, { signal }) => {
 					const { promise, resolve } = Promise.withResolvers<AdminOpResult>();
 					signal.addEventListener("abort", () => {
 						addNote(context, "DYTEST stopped");
@@ -723,7 +725,7 @@ describe("closing", () => {
 			},
 		});
 		const session = await owned(module.composition);
-		const result = exportNote(services(session).adminOps);
+		const result = runOp(services(session).adminOps);
 		await running.promise;
 		const { closed } = session.store.read(() => ({ closed: session.close() }));
 		await closed;
@@ -736,7 +738,7 @@ describe("closing", () => {
 		const running = deferred<void>();
 		const module = noteModule(f, {
 			compose(context) {
-				context.adminOps.registerAdminOp("data.export", async (_op, { signal }) => {
+				context.adminOps.registerAdminOp(ANY_IDS, async (_op, { signal }) => {
 					const { promise, resolve } = Promise.withResolvers<AdminOpResult>();
 					signal.addEventListener("abort", () =>
 						setImmediate(() => {
@@ -751,11 +753,11 @@ describe("closing", () => {
 		});
 		const session = await owned(module.composition);
 		const { adminOps } = services(session);
-		const result = exportNote(adminOps);
+		const result = runOp(adminOps);
 		await running.promise;
 		await session.close();
 		expect(await result).toEqual({ ok: false, code: "STOPPED", notices: [] });
-		expect(await exportNote(adminOps)).toEqual({ ok: false, code: "UNAVAILABLE", notices: [] });
+		expect(await runOp(adminOps)).toEqual({ ok: false, code: "UNAVAILABLE", notices: [] });
 		const next = await f.open({ composition: noteModule(f).composition });
 		expect(next.store.read(notes)).toEqual(["DYTEST stopped"]);
 	});
