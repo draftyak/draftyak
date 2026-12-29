@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { types } from "node:util";
+import type { AuditActor } from "@draftyak/protocol/entities/audit";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, UtcMs } from "@draftyak/protocol/scalars";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
@@ -50,6 +51,7 @@ export const PROVIDER_CONSENT_MIGRATIONS: string = fileURLToPath(
 );
 const MAX_UTC_MS = Number.MAX_SAFE_INTEGER;
 const refused = (): ProviderPolicyError => new ProviderPolicyError();
+const actorOf = ({ deviceId }: DeviceGrant): AuditActor => ({ kind: "device", id: deviceId });
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const requireDevice = Authorizer.prototype.requireDevice;
 const currentGrant = Authorizer.prototype.assertCurrentGrant;
@@ -243,7 +245,7 @@ export class NativeProviderConsent {
 	/** Appends the one audit event of a change and returns where it stands in the chain. */
 	#record(
 		sql: SqlTransaction,
-		grant: DeviceGrant,
+		actor: AuditActor,
 		at: number,
 		action: string,
 		accountId: string,
@@ -253,7 +255,7 @@ export class NativeProviderConsent {
 			id: newId(at),
 			at,
 			action,
-			actor: { kind: "device", id: grant.deviceId },
+			actor,
 			refs: { account: accountId, instance: instanceId },
 		});
 		const head = sql.get<{ seq: number; mac: string }>(
@@ -288,7 +290,7 @@ export class NativeProviderConsent {
 		const { table, key, set, end } = CHOICES[choice];
 		const head = this.#record(
 			sql,
-			grant,
+			actorOf(grant),
 			at,
 			revoked ? end : set,
 			target.accountId,
@@ -416,7 +418,7 @@ export class NativeProviderConsent {
 		if (!held) return false;
 		verifyAudit.call(this.#audit, sql);
 		currentGrant.call(this.#authorizer, sql, grant);
-		this.#record(sql, grant, at, end, accountId, held.instance);
+		this.#record(sql, actorOf(grant), at, end, accountId, held.instance);
 		// The audit event stays the newest for this choice, so the old row is worthless if it returns.
 		sql.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=?`, [
 			accountId,
@@ -444,6 +446,23 @@ export class NativeProviderConsent {
 			consentWithdrawn: false,
 			autoDraftStopped: this.#end(this.#sql(scope), peer, "auto-draft", accountId),
 		});
+	}
+	/**
+	 * Ends all that a provider may do for any account, in the transaction that deletes it. The caller
+	 * has checked that `actor` may do that.
+	 */
+	forget(sql: SqlTransaction, instanceId: string, actor: AuditActor): void {
+		this.#live();
+		assertStoreTransaction(this.#store, sql);
+		const at = this.#now();
+		for (const { table, end } of Object.values(CHOICES)) {
+			const held = sql.all<{ account: string }>(
+				`SELECT account_id AS account FROM ${table} WHERE instance_id=? ORDER BY account_id`,
+				[instanceId],
+			);
+			for (const { account } of held) this.#record(sql, actor, at, end, account, instanceId);
+			sql.run(`DELETE FROM ${table} WHERE instance_id=?`, [instanceId]);
+		}
 	}
 	#latest(
 		sql: SqlTransaction,

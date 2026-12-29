@@ -676,6 +676,10 @@ async function openContext(
 					mode,
 				});
 				const instances = nativeAiInstances(session);
+				// With a provider goes what it was chosen and allowed for.
+				instances.registerRemoval((tx, { id }, actor) =>
+					approvals.get().providers?.forget(tx, id, actor),
+				);
 				if (startup.drafting)
 					owner.drafting = openNativeDrafting(session, startup.masterKey, startup.drafting);
 				owner.api = createNativeApiRouter(

@@ -341,7 +341,7 @@ it.each([
 	[
 		"its provider is removed",
 		({ call }: Scene, id: string) => call("POST", `/api/v1/ai/instances/${id}/remove`),
-		"NOT_ALLOWED",
+		"NOT_CHOSEN",
 	],
 ] as const)(
 	"ends a draft while the provider answers once %s",

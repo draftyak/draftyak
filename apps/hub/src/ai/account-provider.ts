@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { types } from "node:util";
+import type { AuditActor } from "@draftyak/protocol/entities/audit";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
@@ -129,6 +130,7 @@ type Leads = ReadonlyMap<string, ProviderEndpointDestination>;
 
 const CHOSEN = "ai_account_provider.chosen";
 const CLEARED = "ai_account_provider.cleared";
+const HUB: AuditActor = Object.freeze({ kind: "hub", id: null });
 // An oversized or mistyped value reads as null, which its MAC then refuses.
 const text = (column: string, bytes: number): string =>
 	`CASE WHEN typeof(${column})='text' AND length(CAST(${column} AS BLOB))<=${bytes} THEN ${column} END AS ${column}`;
@@ -352,6 +354,7 @@ export class NativeAccountProviders {
 		leads: Leads,
 	): AccountProviderResult["outcome"] {
 		const { ownerUserId } = grant;
+		const actor: AuditActor = { kind: "device", id: grant.deviceId };
 		if (!accountGet.call(this.#accounts, tx, ownerUserId, accountId)) refuse("NOT_FOUND");
 		if ((this.#newest(tx, accountId)?.seq ?? 0) !== revision) return "stale";
 		// An account that isn't active can lose its provider, but not get one.
@@ -361,7 +364,7 @@ export class NativeAccountProviders {
 				[accountId],
 			);
 			if (!held) return "chosen";
-			this.#record(tx, grant, CLEARED, accountId, held.instance);
+			this.#record(tx, actor, CLEARED, accountId, held.instance);
 			tx.run("DELETE FROM main.ai_account_providers WHERE account_id=?", [accountId]);
 			return "chosen";
 		}
@@ -369,7 +372,7 @@ export class NativeAccountProviders {
 		const instance = this.#instance(tx, ownerUserId, instanceId) ?? refuse("NOT_FOUND");
 		const target = located(account, instance, leads);
 		if (target === null || !this.#allowed(tx, ownerUserId, target)) return "refused";
-		const entry = this.#record(tx, grant, CHOSEN, accountId, instanceId);
+		const entry = this.#record(tx, actor, CHOSEN, accountId, instanceId);
 		const row: Row = Object.freeze({
 			account_id: accountId,
 			owner_user_id: ownerUserId,
@@ -396,10 +399,25 @@ export class NativeAccountProviders {
 		if (this.chosen(tx, ownerUserId, accountId).refusal !== null) refuse();
 		return "chosen";
 	}
+	/**
+	 * Takes back what a provider was chosen and allowed for, for every account, in the transaction that
+	 * deletes it. The caller has checked that `actor` may do that.
+	 */
+	forget(tx: SqlTransaction, instanceId: string, actor: AuditActor = HUB): void {
+		this.#live();
+		assertStoreTransaction(this.#store, tx);
+		this.#consent.forget(tx, instanceId, actor);
+		const held = tx.all<{ account: string }>(
+			"SELECT account_id AS account FROM main.ai_account_providers WHERE instance_id=? ORDER BY account_id",
+			[instanceId],
+		);
+		for (const { account } of held) this.#record(tx, actor, CLEARED, account, instanceId);
+		tx.run("DELETE FROM main.ai_account_providers WHERE instance_id=?", [instanceId]);
+	}
 	/** Audits a change by ids only and returns its entry, which the row then names. */
 	#record(
 		tx: SqlTransaction,
-		grant: DeviceGrant,
+		actor: AuditActor,
 		action: typeof CHOSEN | typeof CLEARED,
 		account: string,
 		instance: string,
@@ -409,7 +427,7 @@ export class NativeAccountProviders {
 			id: newId(at),
 			at,
 			action,
-			actor: { kind: "device", id: grant.deviceId },
+			actor,
 			refs: { account, instance },
 		});
 		return (

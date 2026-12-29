@@ -457,6 +457,54 @@ describe("the provider an account uses", () => {
 		expect(lookup(t, other)).toMatchObject(using(local));
 	});
 
+	it("goes with its provider, and so does every permission of that one", async () => {
+		const t = await setup();
+		const [account, other] = [t.f.createAccount(), t.chatAccount()];
+		const [gone, kept] = [t.providers.put(HOSTED), t.providers.put(HOSTED)];
+		for (const id of [account, other])
+			for (const instance of [gone, kept]) await t.approve(LOOSEN, [id, instance]);
+		await t.approve(AUTO, [account, gone]);
+		await choose(t, account, gone);
+		const stays = await choose(t, other, kept);
+		const [row] = rows(t).filter(({ instance_id }) => instance_id === gone);
+		const earlier = t.events().length;
+
+		const actor = { kind: "device", id: native.idOf(t.f.device) } as const;
+		const forget = (): void => t.f.session.store.write((tx) => t.choices().forget(tx, gone, actor));
+		forget();
+		expect(await show(t, account)).toMatchObject({
+			providerId: null,
+			refusal: "not-chosen",
+			automatic: false,
+			permissions: [{ providerId: kept, lapsed: null }],
+		});
+		expect(t.draftRow()).toBeUndefined();
+		expect(await show(t, other)).toEqual({
+			...stays,
+			permissions: stays.permissions.filter(({ providerId }) => providerId === kept),
+		});
+		const ended = (action: string, id: string) => ({
+			action,
+			refs: { account: id, instance: gone },
+			actor: actor.id,
+		});
+		expect(t.events().slice(earlier)).toEqual([
+			...[account, other].sort().map((id) => ended("provider_consent.revoke", id)),
+			ended("auto_draft.disable", account),
+		]);
+		expect(events(t).at(-1)).toEqual(ended("ai_account_provider.cleared", account));
+
+		// The genuine row of before, put back, is not the hub's last word any more.
+		const columns = Object.values(row ?? {}).map((value) => `'${value}'`);
+		tamper(t.f, `INSERT INTO main.ai_account_providers VALUES(${columns.join(",")})`);
+		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
+		forget();
+		const recorded = [t.events().length, events(t).length];
+		forget();
+		expect([t.events().length, events(t).length]).toEqual(recorded);
+		expect(lookup(t, account)).toEqual({ refusal: "not-chosen" });
+	});
+
 	it("goes with the account", async () => {
 		const t = await setup();
 		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
