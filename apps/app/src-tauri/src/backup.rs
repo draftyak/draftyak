@@ -4,6 +4,8 @@
 //! stay in here.
 
 mod file;
+#[cfg(any(feature = "desktop", test))]
+pub mod native;
 pub mod record;
 
 use std::{

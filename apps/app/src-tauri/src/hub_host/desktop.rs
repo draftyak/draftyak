@@ -15,6 +15,7 @@ use crate::approval::{
     panel::Panel,
     send::hub::{SendHub, SendSource},
 };
+use crate::backup;
 use crate::bootstrap;
 use crate::clipboard;
 use crate::device_store::DeviceStore;
@@ -102,6 +103,7 @@ pub(crate) fn begin<R: Runtime>(
     }));
     let own = host.clone();
     admin::install(app, move || own.client(), shell::open_panel);
+    backup::native::install(app);
     let around = Arc::new(Around {
         app: app.clone(),
         host: host.clone(),

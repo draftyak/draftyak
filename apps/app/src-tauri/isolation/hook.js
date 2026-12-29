@@ -39,6 +39,11 @@
 			body.ids.length <= 2 &&
 			body.ids.every((id) => matches(id, ID)) &&
 			(!Object.hasOwn(body, "preset") || ["desktop", "mobile", "cli"].includes(body.preset)),
+		backup_choose: (body) => has(body),
+		backup_start: (body) => has(body),
+		backup_state: (body) => has(body),
+		backup_stop: (body) => has(body),
+		backup_watch: (body) => has(body, "channel") && matches(body.channel, CHANNEL),
 		device_removal_open: (body) => has(body, "id") && matches(body.id, ID),
 		hub_events: (body) =>
 			has(body, "after", "channel") &&

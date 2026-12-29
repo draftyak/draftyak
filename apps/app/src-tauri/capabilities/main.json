@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "admin",
+    "backup",
     "device-removal",
     "hub-access",
     "pairing",

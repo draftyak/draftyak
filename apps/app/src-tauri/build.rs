@@ -4,6 +4,11 @@ fn main() {
         let attributes = tauri_build::Attributes::new().app_manifest(
             tauri_build::AppManifest::new().commands(&[
                 "admin_open",
+                "backup_choose",
+                "backup_start",
+                "backup_state",
+                "backup_stop",
+                "backup_watch",
                 "device_removal_open",
                 "hub_events",
                 "hub_events_stop",

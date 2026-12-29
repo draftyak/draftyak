@@ -95,6 +95,7 @@ pub fn run() -> Result<(), &'static str> {
                 upgrade::desktop::watch(app);
                 Ok(())
             });
+            backup::native::on_event(app, &event);
             shutdown::native::on_event(app, &event);
             instance::desktop::on_event(app, &event);
             native_profile::desktop::on_event(app, &event);
