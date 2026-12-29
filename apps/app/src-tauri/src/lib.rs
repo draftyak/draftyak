@@ -43,6 +43,8 @@ pub mod quit;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod shell;
 pub mod shutdown;
+#[cfg(any(feature = "desktop", test))]
+pub mod shutdown_hub;
 pub mod sidecar;
 #[cfg(any(feature = "desktop", all(test, feature = "desktop-tests")))]
 mod startup;
@@ -60,6 +62,9 @@ pub fn run() -> Result<(), &'static str> {
     let arguments = std::env::args_os().skip(1);
     let (how, arguments) = autostart::launch::split(arguments).map_err(|_| REFUSED)?;
     let launch = instance::Launch::from_arguments(how, arguments).map_err(|_| REFUSED)?;
+    if matches!(launch.request, instance::LaunchRequest::Close) {
+        return shutdown_hub::run(&launch.profile);
+    }
     let quiet = launch.is_quiet();
     let choice = launch.profile;
     let mut context = tauri::generate_context!();

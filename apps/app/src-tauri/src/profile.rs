@@ -33,7 +33,7 @@ impl fmt::Display for NativeProfileError {
 impl std::error::Error for NativeProfileError {}
 
 /// A checked profile name: lower-case letters, digits and inner hyphens.
-#[derive(Clone, Eq, Hash, PartialEq)]
+#[derive(Clone, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProfileName(String);
 
 impl ProfileName {
@@ -64,7 +64,7 @@ impl fmt::Debug for ProfileName {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ProfileChoice {
     #[default]
     Default,
@@ -72,6 +72,15 @@ pub enum ProfileChoice {
 }
 
 impl ProfileChoice {
+    /// The profile whose data lies in a folder of this name.
+    pub(crate) fn of_folder(name: &str) -> Option<Self> {
+        if name == DEFAULT_DIRECTORY {
+            return Some(Self::Default);
+        }
+        let name = name.strip_prefix(DEFAULT_DIRECTORY)?.strip_prefix('-')?;
+        ProfileName::new(name).ok().map(Self::Named)
+    }
+
     fn directory_component(&self) -> String {
         match self {
             Self::Default => DEFAULT_DIRECTORY.to_owned(),
@@ -165,6 +174,15 @@ impl NativeProfileLocation {
         .map_err(|_| NativeProfileError::InvalidLocation)?;
 
         Self::from_native_parts(choice, base, &app.config().identifier)
+    }
+
+    /// The location that an app of this profile resolves when its framework names this base.
+    pub(crate) fn in_base(
+        choice: ProfileChoice,
+        native_base: PathBuf,
+    ) -> Result<Self, NativeProfileError> {
+        let identifier = choice.application_identifier();
+        Self::from_native_parts(choice, native_base, &identifier)
     }
 
     fn from_native_parts(

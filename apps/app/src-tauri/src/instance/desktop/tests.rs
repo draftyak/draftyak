@@ -1,8 +1,5 @@
 use std::fs;
-use std::sync::{
-    Arc,
-    mpsc::{self, Sender},
-};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -18,7 +15,8 @@ use crate::native_profile::{ProfileClaim, tests::Folder};
 use crate::pairing::{Connector, Now, Setup, Surroundings, intake::Intake};
 use crate::quit::{QuitScreen, flow::Page};
 use crate::shell::OpeningMain;
-use crate::shutdown::tests::Quiet;
+use crate::shutdown::tests::{Quiet, slow};
+use crate::shutdown_hub::WITHIN;
 use crate::transport_adapter::tests::{DEVICE, PROFILE, hub::HubKey, opened};
 use crate::tray::{
     resident::{Resident, System},
@@ -29,7 +27,7 @@ use crate::window_security::MAIN_LABEL;
 
 const WAIT: Duration = Duration::from_secs(10);
 
-struct Ended(Sender<bool>);
+struct Ended(Box<dyn FnMut(bool) + Send>);
 
 impl QuitScreen for Ended {
     fn show(&mut self, _page: u64, _content: &Page) -> bool {
@@ -41,7 +39,19 @@ impl QuitScreen for Ended {
     fn close(&mut self) {}
 
     fn exit(&mut self, certain: bool) {
-        let _ = self.0.send(certain);
+        (self.0)(certain);
+    }
+}
+
+fn system(exit: impl FnMut(bool) + Send + 'static) -> System {
+    System {
+        menu: None,
+        screen: Box::new(Ended(Box::new(exit))),
+        power: Box::new(Quiet),
+        autostart: blocked(),
+        log: log().0,
+        closing: Box::new(|| {}),
+        woken: Box::new(|| {}),
     }
 }
 
@@ -51,21 +61,45 @@ fn a_quiet_start_opens_nothing_and_a_shutdown_ends_the_app_with_its_hub() {
     assert!(!serve(app.handle(), LaunchRequest::Close), "not ready yet");
     let hub = FakeHub::new(&answer('a', &[item(0)], 1, 0));
     let (sender, ended) = mpsc::channel();
-    let system = System {
-        menu: None,
-        screen: Box::new(Ended(sender)),
-        power: Box::new(Quiet),
-        autostart: blocked(),
-        log: log().0,
-        closing: Box::new(|| {}),
-        woken: Box::new(|| {}),
-    };
+    let system = system(move |certain| sender.send(certain).unwrap());
     app.manage(Arc::new(Resident::start(hub.clone(), system).unwrap()));
     assert!(serve(app.handle(), LaunchRequest::Quiet));
     assert!(app.webview_windows().is_empty());
     assert!(serve(app.handle(), LaunchRequest::Close));
     assert_eq!(ended.recv_timeout(WAIT), Ok(true));
     assert_eq!(hub.calls.lock().unwrap().last().unwrap(), "stop 10");
+}
+
+#[test]
+fn a_shutdown_waits_for_the_hubs_work_but_not_for_a_hub_that_hangs() {
+    for finishes in [true, false] {
+        let folder = Folder::new("");
+        let mut owner = folder.hold();
+        let app = mock_app();
+        listen(app.handle(), &owner);
+        let (hub, stops, finish) = slow();
+        let (sender, ended) = mpsc::channel();
+        let handle = app.handle().clone();
+        // The end of the app, as the event loop goes through it.
+        let system = system(move |certain| {
+            sender.send(certain).unwrap();
+            on_event(&handle, &RunEvent::Exit);
+            owner.dispose().unwrap();
+        });
+        app.manage(Arc::new(Resident::start(hub, system).unwrap()));
+        thread::scope(|scope| {
+            let shutdown = scope.spawn(|| folder.close(WITHIN));
+            assert_eq!(stops.recv_timeout(WAIT), Ok(DRAIN));
+            thread::sleep(Duration::from_millis(500));
+            assert!(!shutdown.is_finished());
+            if finishes {
+                finish.send(Ok(())).unwrap();
+            }
+            assert_eq!(shutdown.join().unwrap(), Ok(()));
+        });
+        assert_eq!(ended.try_recv(), Ok(finishes));
+        assert!(stops.try_recv().is_err(), "the hub is asked once");
+    }
 }
 
 #[test]

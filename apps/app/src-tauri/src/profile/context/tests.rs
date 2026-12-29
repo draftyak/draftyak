@@ -130,8 +130,9 @@ fn resolved_paths_require_all_three_roots_and_both_exact_child_directories() {
 
 #[cfg(feature = "desktop-tests")]
 mod running {
-    use super::super::{configure_context, validate_app};
+    use super::super::{NativeProfileLocation, configure_context, validate_app};
     use super::{NativeProfileError, ProfileChoice, named};
+    use draftyak_native_profile_resource::profile_base;
     use tauri::{
         App, Context,
         test::{MockRuntime, mock_builder},
@@ -162,6 +163,17 @@ mod running {
                 };
                 assert_eq!(validate_app(app.handle(), choice), expected);
             }
+        }
+    }
+
+    #[test]
+    fn a_shutdown_looks_for_the_profiles_where_an_app_keeps_them() {
+        for choice in [ProfileChoice::Default, named("work-2")] {
+            let mut context = compiled_context();
+            configure_context(&mut context, &choice).expect("DYTEST compiled context refused");
+            let kept = NativeProfileLocation::from_app(start(context).handle(), choice.clone());
+            let base = profile_base().expect("DYTEST profile base unavailable");
+            assert_eq!(NativeProfileLocation::in_base(choice, base), kept);
         }
     }
 

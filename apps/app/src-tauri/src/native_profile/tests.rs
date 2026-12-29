@@ -39,7 +39,7 @@ impl Folder {
         claim(&self.0.join("draftyak"), IDENTIFIER, request, within).map_err(ProfileRefusal::code)
     }
 
-    fn close(&self, within: Duration) -> Result<(), &'static str> {
+    pub(crate) fn close(&self, within: Duration) -> Result<(), &'static str> {
         close(&self.0.join("draftyak"), IDENTIFIER, within).map_err(ProfileRefusal::code)
     }
 

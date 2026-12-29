@@ -33,7 +33,7 @@ pub(crate) fn power() -> (Arc<Power>, Receiver<PowerReport>) {
 }
 
 /// A hub that stops when the test says so.
-struct Slow {
+pub(crate) struct Slow {
     started: Mutex<Sender<Duration>>,
     finish: Mutex<Receiver<Result<(), &'static str>>>,
     stops: AtomicU32,
@@ -65,7 +65,7 @@ impl HubLink for Slow {
 
 type Finish = Sender<Result<(), &'static str>>;
 
-fn slow() -> (Arc<Slow>, Receiver<Duration>, Finish) {
+pub(crate) fn slow() -> (Arc<Slow>, Receiver<Duration>, Finish) {
     let (started, starts) = mpsc::channel();
     let (finish, finished) = mpsc::channel();
     let hub = Slow {
