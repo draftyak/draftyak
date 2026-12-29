@@ -49,6 +49,8 @@ pub struct LinkGroup {
     pub more: usize,
 }
 
+const MAIL: &str = "mailto:";
+
 struct Found<'a> {
     address: &'a str,
     label: Option<&'a str>,
@@ -65,7 +67,7 @@ fn is_web(address: &str) -> bool {
 }
 
 fn is_mail(address: &str) -> bool {
-    starts_with(address, "mailto:")
+    starts_with(address, MAIL)
 }
 
 /// The part of a raw match that is the address, without the punctuation that closes a sentence.
@@ -123,21 +125,29 @@ fn find(text: &str, chat: bool, live: bool) -> Vec<Found<'_>> {
             continue;
         }
         if starts_address(rest) && !(after_word && starts_with(rest, "www.")) {
+            let mail = is_mail(rest);
             let end = rest
                 .char_indices()
+                .skip(1)
                 .find(|&(at, ch)| {
                     ch.is_whitespace()
                         || "<>\"'".contains(ch)
                         || (ch == '|' && starts_address(&rest[at + 1..]))
+                        || (mail && (is_web(&rest[at..]) || is_mail(&rest[at..])))
                 })
                 .map_or(rest.len(), |(at, _)| at);
             let address = trimmed(&rest[..end]);
-            if !matches!(address.split_once(':'), Some((_, ""))) && address.len() > 4 {
+            // A scheme alone opens nothing, but a colon can also follow `www.example`.
+            let alone = address
+                .split_once(':')
+                .is_some_and(|(name, after)| after.is_empty() && !name.contains('.'));
+            if !alone && address.len() > 4 {
                 found.extend(readings(address).into_iter().map(|address| Found {
                     address,
                     label: None,
                 }));
-                position += end;
+                // A mail address never hides a web address: a chat app can link that by itself.
+                position += if mail { MAIL.len() } else { end };
                 after_word = false;
                 continue;
             }
@@ -151,7 +161,9 @@ fn find(text: &str, chat: bool, live: bool) -> Vec<Found<'_>> {
 fn parsed(address: &str) -> Option<Url> {
     let web = if is_mail(address) {
         let (_, domain) = address.split('?').next()?.rsplit_once('@')?;
-        Url::parse(&format!("http://{domain}"))
+        // A comma or semicolon ends a recipient.
+        let host = domain.split([',', ';']).next()?;
+        Url::parse(&format!("http://{host}"))
     } else if is_web(address) {
         Url::parse(address)
     } else {
