@@ -49,13 +49,15 @@ pub(crate) fn manage<R: Runtime>(
     let recovery = Box::new(move |hub_there: bool| code.code_for_start(hub_there));
     let (material, on_ready) = bootstrap::for_app(app, choice, recovery)?;
     let refusal = material.last_refusal();
+    let upgrade = crate::upgrade::desktop::noted(app).ok_or(UNAVAILABLE)?;
+    let material = upgrade.guard(material);
     let (own, holder) = (app.clone(), app.clone());
     let parts = Parts {
         store: Box::new(move || {
             device_store(data_directory(&holder), || DeviceStore::open(&scope))
         }),
         launch: Box::new(move || sidecar::desktop::launch(&own)),
-        refusal: Box::new(move || refusal.code()),
+        refusal: Box::new(move || upgrade.refusal().or_else(|| refusal.code())),
         policy: Policy::default(),
         ask_again: ASK_AGAIN,
     };
