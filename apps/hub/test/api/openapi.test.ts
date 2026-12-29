@@ -509,8 +509,9 @@ function accountSchemas(): Record<string, Record<string, unknown>> {
 		properties: {
 			account: { $ref: `#/$defs/${ACCOUNT_SCHEMA}` },
 			generation: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+			signInNeeded: { anyOf: [{ type: "string", enum: ["restored"] }, { type: "null" }] },
 		},
-		required: ["account", "generation"],
+		required: ["account", "generation", "signInNeeded"],
 		additionalProperties: false,
 	};
 	return {
@@ -643,8 +644,9 @@ describe("native account OpenAPI schema projection", () => {
 			properties: {
 				account: { $ref: `${RECORD_COMPONENT}/$defs/${ACCOUNT_SCHEMA}` },
 				generation: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+				signInNeeded: { anyOf: [{ type: "string", enum: ["restored"] }, { type: "null" }] },
 			},
-			required: ["account", "generation"],
+			required: ["account", "generation", "signInNeeded"],
 			additionalProperties: false,
 		});
 		const { $defs: pageDefinitions, ...page } = present(document.components.schemas[ACCOUNT_PAGE]);

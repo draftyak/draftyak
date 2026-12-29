@@ -224,12 +224,12 @@ it("serves all four metadata operations using the original Session and real TLS 
 			router.dispatch(peer, "GET", `/api/v1/accounts/${value.account.account.id}`, undefined),
 			200,
 		),
-	).toEqual(value.current());
+	).toEqual({ ...value.current(), signInNeeded: null });
 	const page = body(
 		router.dispatch(peer, "GET", "/api/v1/accounts", undefined),
 		200,
 	) as AccountPage;
-	expect(page.accounts).toEqual([value.current()]);
+	expect(page.accounts).toEqual([{ ...value.current(), signInNeeded: null }]);
 	expect(page.nextId).toBeNull();
 });
 
@@ -374,7 +374,7 @@ it("lets a genuinely confirmed CLI peer read metadata but not administer owner s
 				200,
 			) as AccountPage
 		).accounts,
-	).toEqual([value.current()]);
+	).toEqual([{ ...value.current(), signInNeeded: null }]);
 	expect(
 		body(
 			router.dispatch(

@@ -61,6 +61,7 @@ function account(value: number, alias: string) {
 			address: `mailbox${value}@example.test`,
 		},
 		generation: 1,
+		signInNeeded: null,
 	};
 }
 

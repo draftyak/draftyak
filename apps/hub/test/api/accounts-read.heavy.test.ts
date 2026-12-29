@@ -41,6 +41,7 @@ it("returns frozen metadata for the owner's accounts only", async () => {
 	expect(record).toMatchObject({
 		account: { id: first, userId: f.native.ownerUserId },
 		generation: 1,
+		signInNeeded: null,
 	});
 	expect(reads.get(peer, foreign)).toBeUndefined();
 	expect(reads.get(peer, newId())).toBeUndefined();

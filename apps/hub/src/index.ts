@@ -7,6 +7,8 @@ export {
 export {
 	AccountReadError,
 	type AccountReadErrorCode,
+	type AccountReadPage,
+	type AccountReadRecord,
 	createNativeAccountReads,
 	type NativeAccountReads,
 } from "./api/accounts.ts";

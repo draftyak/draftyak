@@ -6,6 +6,10 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it, onTestFinished } from "vitest";
+import type { AccountReadPage } from "../../src/api/accounts.ts";
+import { createNativeApiRouter } from "../../src/api/router.ts";
+import { cliConfirmPinScope } from "../../src/authz/scopes.ts";
+import { type CredentialBinding, CredentialVault } from "../../src/credentials/vault.ts";
 import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import {
 	closeNativeBackupPreparation,
@@ -17,14 +21,16 @@ import {
 } from "../../src/index.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import { nativeHubKeyRotation } from "../../src/lifecycle/session.ts";
+import { nativeHubKeyRotation, nativePairingWindows } from "../../src/lifecycle/session.ts";
 import {
 	generateRecoveryCode,
 	openRecoveryFile,
 	RECOVERY_FILE,
 } from "../../src/recovery/recovery-code.ts";
 import * as native from "../authz/native-fixture.ts";
+import { token } from "../credentials/helpers.ts";
 import type { NativeBackupFixture } from "../identity/native-backup-fixture.ts";
+import { pairingExchange } from "../identity/original-session-admin-fixture.ts";
 import {
 	closeSessionTransport,
 	expectErased,
@@ -33,6 +39,8 @@ import {
 	refusal,
 	sessionTransport,
 } from "../lifecycle/session-helpers.ts";
+import { refusalOf } from "../m4-pairing/pairing-hub.ts";
+import { connectFakeDevice } from "../support/fake-device/harness.ts";
 import {
 	AuthorityResetFixture,
 	FULL_CHAT_ACCOUNT,
@@ -59,13 +67,21 @@ let source: ReturnType<typeof selectedRestoreArtifact> | undefined;
 let facts: RestoreArtifactFacts;
 const ANSWER = newId();
 
-/** A hub that has synced mail and chat and holds a draft that answers one of the messages. */
+const signInOf = (ownerId: string): CredentialBinding => ({
+	ownerKind: "account",
+	ownerId,
+	kind: "gmail-oauth",
+});
+
+/** A hub with a signed-in mailbox that has synced mail and chat, and a draft that answers a mail. */
 function seedSyncedHub({ session, key, clock }: NativeBackupFixture): void {
 	const revisions = new NativeDraftRevisions(session.store, session.audit, key, clock);
+	const vault = new CredentialVault(session.store, session.audit, key);
 	try {
 		session.store.write((tx) => {
 			const account = tx.get<{ id: string; user_id: string }>("SELECT id,user_id FROM accounts");
 			if (!account) throw new Error("DYTEST source account missing");
+			vault.createInTransaction(tx, signInOf(account.id), token());
 			revisions.createInTransaction(tx, {
 				draftId: ANSWER,
 				accountId: account.id,
@@ -87,6 +103,7 @@ function seedSyncedHub({ session, key, clock }: NativeBackupFixture): void {
 			insertSyncedContent(tx, "DYTEST-SYNCED-CONTENT");
 		});
 	} finally {
+		vault.destroy();
 		revisions.destroy();
 	}
 }
@@ -196,6 +213,115 @@ it("opens from the recovery code alone, with the hub's identity and no device's 
 	});
 	await opened(folder, code, (session) => {
 		expect(session.devices.currentState()).toMatchObject({ epoch, bootstrapDone: true });
+	});
+});
+
+it("says that the mailbox needs a new sign-in until it has one, also after a restart", async () => {
+	const { id } = facts.sourceAccountData;
+	const folder = emptyFolder();
+	await restore(folder, { artifactFile, recoveryCode: code });
+	let desktop: native.TestDevice | undefined;
+	const inOpenHub = (
+		check: (page: () => unknown, session: HubSession, key: MasterKey) => void,
+	): Promise<void> =>
+		opened(folder, code, async (session, key) => {
+			const transport = await sessionTransport(session, key, folder);
+			try {
+				const known = desktop !== undefined;
+				const device = await native.device(transport, desktop);
+				desktop = device;
+				if (!known) await session.devices.bootstrap(native.admit(transport, device), NEW_PIN);
+				const router = createNativeApiRouter(session);
+				const read = (path: string): unknown => {
+					const { status, body } = router.dispatch(device.peer, "GET", path, undefined);
+					expect(status).toBe(200);
+					return JSON.parse(Buffer.from(body).toString("utf8"));
+				};
+				const page = (): unknown => {
+					const { accounts } = read("/api/v1/accounts") as AccountReadPage;
+					expect(accounts.map(({ account }) => read(`/api/v1/accounts/${account.id}`))).toEqual(
+						accounts,
+					);
+					return accounts.map(({ account, signInNeeded }) => ({
+						id: account.id,
+						status: account.status,
+						deletionDeadline: account.deletionDeadline,
+						signInNeeded,
+					}));
+				};
+				check(page, session, key);
+			} finally {
+				await closeSessionTransport(transport);
+			}
+		});
+	// The account stays on, and no date for the deletion of its mail begins to run.
+	const account = { id, status: "active", deletionDeadline: null };
+
+	await inOpenHub((page) => {
+		expect(page()).toEqual([{ ...account, signInNeeded: "restored" }]);
+	});
+	await inOpenHub((page, { store, audit }, key) => {
+		expect(page()).toEqual([{ ...account, signInNeeded: "restored" }]);
+		const vault = new CredentialVault(store, audit, key);
+		try {
+			store.write((tx) => {
+				const row = tx.get<{ id: string }>("SELECT id FROM main.credentials WHERE owner_id=?", [
+					id,
+				]);
+				vault.replaceInTransaction(tx, row?.id ?? "", signInOf(id), token());
+			});
+		} finally {
+			vault.destroy();
+		}
+		expect(page()).toEqual([{ ...account, signInNeeded: null }]);
+	});
+});
+
+it("gives a computer from before the restore its access back only as a new device", async () => {
+	const { sourceDevice, sourceIdentity } = facts;
+	const folder = emptyFolder();
+	await restore(folder, { artifactFile, recoveryCode: code });
+	await opened(folder, code, async (session, key) => {
+		const transport = await sessionTransport(session, key, folder);
+		try {
+			const desktop = await native.device(transport);
+			await session.devices.bootstrap(native.admit(transport, desktop), NEW_PIN);
+			const approver = await connectFakeDevice(transport, desktop);
+			const windows = await nativePairingWindows(session);
+			const router = createNativeApiRouter(session);
+			const reads = ({ peer }: native.TestDevice): number =>
+				router.dispatch(peer, "GET", "/api/v1/accounts", undefined).status;
+			const pair = async (identity?: native.TestDevice) => {
+				const { client, device } = await connectFakeDevice(transport, identity);
+				const { pairingCode } = await windows.open(approver.device.peer, {
+					role: "device",
+					pin: NEW_PIN,
+				});
+				const { claim, reveal } = pairingExchange(client, pairingCode);
+				const { deviceId } = windows.claim(device.peer, claim);
+				const refusal = await refusalOf(() => windows.reveal(device.peer, reveal));
+				return { device, deviceId, refusal };
+			};
+
+			const before = await pair(sourceDevice);
+			expect(before.refusal).toBe("PAIR_WINDOW_CLOSED");
+			expect(reads(before.device)).toBe(403);
+
+			// A computer that forgot the hub deleted its keys, so it has new ones.
+			const after = await pair();
+			expect(after.refusal).toBe("NONE");
+			expect(reads(after.device)).toBe(403);
+			const proof = await session.pins.verify(
+				sourceIdentity.owner,
+				NEW_PIN,
+				cliConfirmPinScope(after.deviceId),
+			);
+			session.store.write((tx) => session.devices.confirmFromCli(tx, after.deviceId, proof));
+			expect(reads(after.device)).toBe(200);
+			expect(reads(before.device)).toBe(403);
+		} finally {
+			await closeSessionTransport(transport);
+		}
 	});
 });
 

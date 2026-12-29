@@ -92,7 +92,11 @@ function scriptedHub() {
 				: undefined;
 		if (path === "/api/v1/accounts")
 			return {
-				accounts: hub.accounts.map((value) => ({ account: account(value), generation: 1 })),
+				accounts: hub.accounts.map((value) => ({
+					account: account(value),
+					generation: 1,
+					signInNeeded: null,
+				})),
 				nextId: hub.nextAccounts,
 			};
 		if (path === SCHEDULING) return { mode: "service", scheduler: "running", syncPaused: false };
