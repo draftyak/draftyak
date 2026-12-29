@@ -551,11 +551,16 @@ function command<T>(schema: { parse(value: unknown): T }, value: unknown): T {
 	}
 }
 
-/** The hub stores a body in NFC with LF line ends, so that is what a save has to answer. */
+/** The hub keeps text in NFC with LF line ends, and it counts it that way. */
+function stored(text: string): string {
+	return text.replace(/\r\n?/g, "\n").normalize("NFC");
+}
+
+/** A save has to answer with the body as the hub stores it. */
 function saveRequest(value: unknown): DraftSaveRequest {
 	const { expectedRev, content } = value as { expectedRev?: unknown; content?: unknown };
 	const text = (content as { body?: unknown }).body;
-	const body = typeof text === "string" ? text.replace(/\r\n?/g, "\n").normalize("NFC") : text;
+	const body = typeof text === "string" ? stored(text) : text;
 	return DraftSaveRequest.parse({ expectedRev, content: { ...(content as object), body } });
 }
 
@@ -872,7 +877,7 @@ function draftAsk(value: unknown): ApiDraftAsk {
 		!whole(expectedRev, 1) ||
 		typeof instruction !== "string" ||
 		!instruction.isWellFormed() ||
-		encoder.encode(instruction).byteLength > DRAFT_INSTRUCTION_BYTES
+		encoder.encode(stored(instruction)).byteLength > DRAFT_INSTRUCTION_BYTES
 	)
 		return fail("CLIENT_INVALID_REQUEST");
 	return { draftId: identifier(draftId, "CLIENT_INVALID_REQUEST"), expectedRev, instruction };

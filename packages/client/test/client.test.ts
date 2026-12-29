@@ -1698,6 +1698,20 @@ test("takes a reason, a place and a refusal that only a newer hub knows", async 
 	assert.deepEqual(await clientWith(() => json(refused)).client.askForDraft(ask), refused);
 });
 
+test("counts an instruction the way the hub does, and sends it as it was written", async () => {
+	const started = { outcome: "started", refusal: null, run: running };
+	for (const instruction of [
+		"x".repeat(8000),
+		"\u00e9".repeat(4000),
+		"e\u0301".repeat(4000),
+		"\r\n".repeat(8000),
+	]) {
+		const { client, requests } = clientWith(() => json(started));
+		await client.askForDraft({ ...ask, instruction });
+		assert.deepEqual(await (requests[0] as Request).json(), { ...ask, instruction });
+	}
+});
+
 test("asks the hub nothing for an ask or a run id that it would refuse", async () => {
 	const { client, requests } = clientWith(() => json(running));
 	for (const value of [
@@ -1709,6 +1723,7 @@ test("asks the hub nothing for an ask or a run id that it would refuse", async (
 		{ ...ask, instruction: null },
 		{ ...ask, instruction: "\ud800" },
 		{ ...ask, instruction: "\u00e9".repeat(4001) },
+		{ ...ask, instruction: "e\u0301".repeat(4001) },
 		{ ...ask, instruction: "\u0001".repeat(8001) },
 		{ ...ask, model: "DYTEST" },
 	])
