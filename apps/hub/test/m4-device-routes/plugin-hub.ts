@@ -12,7 +12,7 @@ import { http, reply } from "./standings.ts";
 
 requireLoopbackNetworkGuard();
 const { envelope: signed } = await import("../m4-pending-admin/fixture.ts");
-const { signedRelease } = await import("../plugins/activation/helpers.ts");
+const { madeReady, signedRelease } = await import("../plugins/activation/helpers.ts");
 const { nativePluginActivations } = await import("../../src/lifecycle/session.ts");
 const { activePluginInstance } = await import("../../src/plugins/activation/index.ts");
 
@@ -75,6 +75,8 @@ export async function request(
 	kind: Change = "plugin.install",
 ): Promise<Answer> {
 	const activations = await nativePluginActivations(hub.session);
+	// The hub unpacks the app's plugins by itself, and nothing unpacks one of them twice at once.
+	await madeReady(activations);
 	const { registryId, versionId } = await activations.stage(id, version);
 	return ask(hub, device, "new-operation", { kind, ids: [registryId, versionId] });
 }

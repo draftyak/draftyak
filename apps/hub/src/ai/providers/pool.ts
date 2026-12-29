@@ -1,5 +1,5 @@
+import { canonicalize } from "@draftyak/protocol/jcs";
 import type { Ulid } from "@draftyak/protocol/scalars";
-import type { NativeAccounts } from "../../accounts/records.ts";
 import type { CredentialKindRegistry } from "../../credentials/registry.ts";
 import type { CredentialVault } from "../../credentials/vault.ts";
 import type { WorkDatabase, WorkScope } from "../../jobs/database.ts";
@@ -20,16 +20,9 @@ import type {
 	PluginHostRequestContext,
 	SupervisedProcess,
 } from "../../plugins/supervisor/index.ts";
-import {
-	captureProviderConsentTarget,
-	type NativeProviderConsent,
-	type ProviderConsentTarget,
-} from "../../policy/consent.ts";
-import {
-	AiInstanceError,
-	type AiInstanceErrorCode,
-	aiInstanceDestination,
-} from "../instances/configuration.ts";
+import type { ProviderConsentTarget } from "../../policy/consent.ts";
+import type { AccountProviderRefusal, NativeAccountProviders } from "../account-provider.ts";
+import { AiInstanceError, type AiInstanceErrorCode } from "../instances/configuration.ts";
 import type { InstanceLifecycleRegistry } from "../instances/lifecycle.ts";
 import type { AiInstances, DraftingAiInstance } from "../instances/store.ts";
 import type { DraftProvider } from "../provider.ts";
@@ -43,7 +36,8 @@ import { readPluginSettings } from "./plugin-settings.ts";
 export type AiProviderRefusal =
 	| AiInstanceErrorCode
 	| "AI_PROVIDER_ACCOUNT_REFUSED"
-	| "AI_PROVIDER_CONSENT_MISSING"
+	| "AI_PROVIDER_NOT_ALLOWED"
+	| "AI_PROVIDER_NOT_CHOSEN"
 	| "AI_PROVIDER_PLUGIN_OFF"
 	| "AI_PROVIDER_UNSUPPORTED"
 	| "AI_PROVIDER_UNAVAILABLE";
@@ -59,16 +53,25 @@ export class AiProviderRefusedError extends Error {
 function refuse(code?: AiProviderRefusal): never {
 	throw new AiProviderRefusedError(code);
 }
+/** The code of each reason why an account has no provider. */
+export const CHOICE_REFUSALS: Readonly<Record<AccountProviderRefusal, AiProviderRefusal>> =
+	Object.freeze({
+		"not-chosen": "AI_PROVIDER_NOT_CHOSEN",
+		account: "AI_PROVIDER_ACCOUNT_REFUSED",
+		provider: "AI_INSTANCE_NOT_FOUND",
+		"not-allowed": "AI_PROVIDER_NOT_ALLOWED",
+		unavailable: "AI_PROVIDER_UNAVAILABLE",
+	});
 
 export interface AiProviderPoolOptions {
 	readonly database: WorkDatabase;
 	/** The hub's owner, whose accounts and instances these are; null before there is one. */
 	readonly owner: () => string | null;
-	readonly accounts: Pick<NativeAccounts, "getInTransaction">;
+	/** The one provider that each account may use. No other gets anything of it. */
+	readonly choices: Pick<NativeAccountProviders, "chosen">;
 	readonly instances: Pick<AiInstances, "forDrafting">;
 	/** Its removals wait until the instance has no provider left. */
 	readonly lifecycle: Pick<InstanceLifecycleRegistry<Ulid>, "registerBeforeRemove">;
-	readonly consent: Pick<NativeProviderConsent, "stands">;
 	/** The session's plugins. Their host must pass an AI plugin's host/fetch to its provider. */
 	readonly plugins: () => Promise<{
 		readonly registry: Pick<PluginRegistry, "get">;
@@ -86,8 +89,8 @@ export interface AiProviderPoolOptions {
 
 export interface AiProviderPool {
 	/**
-	 * The live provider of an instance for one account: the same one while neither changes. It refuses
-	 * with an AiProviderRefusedError and never takes another instance instead.
+	 * The live provider of the instance that is chosen for an account: the same one while neither
+	 * changes. It refuses with an AiProviderRefusedError and never takes another instance instead.
 	 */
 	provider(accountId: string, instanceId: string): Promise<DraftProvider>;
 	/** After the owner withdrew an account's consent: ends its provider and waits for that. */
@@ -113,10 +116,6 @@ interface Wanted {
 	readonly target: ProviderConsentTarget;
 }
 
-const PROVIDERS: Readonly<Record<string, ProviderConsentTarget["provider"]>> = {
-	email: "gmail",
-	chat: "slack",
-};
 const ignore = (): void => {};
 const sameAs = (
 	{ configurationRevision, credentialRef }: Omit<Served, "providers" | "pluginId">,
@@ -190,7 +189,7 @@ class Pool implements AiProviderPool {
 	}
 
 	async #open(accountId: string, instanceId: string): Promise<DraftProvider> {
-		const { instance, target } = this.#wanted(accountId, instanceId);
+		const { instance, target: seen } = this.#wanted(accountId, instanceId);
 		const { pluginId, model, credential, configurationRevision, credentialRef } = instance;
 		let served = this.#served.get(instanceId);
 		// All accounts share the instance's process, which has one configuration.
@@ -199,17 +198,17 @@ class Pool implements AiProviderPool {
 			served = undefined;
 		}
 		const open = served?.providers.get(accountId);
-		if (open && !open.over) return open;
-		// Whoever used it can have closed it, or its plugin was switched off.
+		if (open && !open.over && canonicalize(open.target) === canonicalize(seen)) return open;
+		// Whoever used it can have closed it, its plugin was switched off, or it was chosen anew since.
 		await open?.close();
 		if (instance.format !== null) return refuse("AI_PROVIDER_UNSUPPORTED");
 		if (!credential) return refuse("AI_INSTANCE_CREDENTIAL_MISSING");
 		const { registry, activations } = await this.#options.plugins();
 		const activation = await activations.start(pluginId as BundledPluginId);
 		const record = registry.get(pluginId as BundledPluginId);
-		// That took a while: the owner can have changed the instance, its consent or the plugin.
-		const now = this.#wanted(accountId, instanceId);
-		if (!sameAs(instance, now.instance)) return refuse("AI_INSTANCE_STALE");
+		// That took a while: the owner can have changed the instance, the choice or the plugin.
+		const { instance: now, target } = this.#wanted(accountId, instanceId);
+		if (!sameAs(instance, now)) return refuse("AI_INSTANCE_STALE");
 		if (!record || String(record.generation) !== activation.generation) return refuse();
 		const { database, vault } = this.#options;
 		const openCall = this.#openCall(instance);
@@ -238,30 +237,17 @@ class Pool implements AiProviderPool {
 		return instances.forDrafting(database.sql(scope), owner, instanceId);
 	}
 
-	/** The instance as it is now, for an account whose owner lets its messages go there. */
+	/** The instance as it is now, while it is the one that the account may use. */
 	#wanted(accountId: string, instanceId: string): Wanted {
 		if (this.#closing) return refuse();
-		const { accounts, consent, database, owner } = this.#options;
+		const { choices, database, owner } = this.#options;
 		const user = owner() ?? refuse();
 		return database.write((scope) => {
-			const instance = this.#instance(scope, user, instanceId);
-			const found = accounts.getInTransaction(database.sql(scope), user, accountId);
-			const provider = found && PROVIDERS[found.account.channel];
-			if (!provider || found.account.status !== "active")
-				return refuse("AI_PROVIDER_ACCOUNT_REFUSED");
-			const target = captureProviderConsentTarget({
-				accountId,
-				instanceId,
-				profileId: instance.profile,
-				provider,
-				providerName: instance.providerName,
-				endpoint: instance.endpoint,
-				training: instance.training,
-			});
-			// Only a lookup can place a name, so that one counts as the cloud here.
-			if (!consent.stands(scope, user, target, aiInstanceDestination(instance) ?? "cloud"))
-				return refuse("AI_PROVIDER_CONSENT_MISSING");
-			return { instance, target };
+			const chosen = choices.chosen(database.sql(scope), user, accountId);
+			if (chosen.refusal !== null) return refuse(CHOICE_REFUSALS[chosen.refusal]);
+			const { target } = chosen;
+			if (target.instanceId !== instanceId) return refuse("AI_PROVIDER_NOT_CHOSEN");
+			return { instance: this.#instance(scope, user, instanceId), target };
 		});
 	}
 

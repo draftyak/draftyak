@@ -508,6 +508,7 @@ function pluginRuntime(session: unknown): NativePluginRuntime {
 		owner.config.masterKey,
 		() => nativeApprovals(session).get().proposals,
 		owner.config.log,
+		{ "ai-provider": () => owner.aiProviders?.plugins },
 	);
 	return owner.pluginRuntime;
 }
@@ -705,11 +706,16 @@ export function nativeBackupFolder(session: unknown): string {
 export function nativeAiProviders(session: unknown): AiProviderPool {
 	const owner = sessionOwner(session, "open");
 	const { composed, config } = owner;
+	const { providers: choices } = nativeApprovals(session).get();
+	if (!choices) throw new HubSessionError("SESSION_UNAVAILABLE");
 	owner.aiProviders ??= createNativeAiProvidersHandle({
 		session: session as HubSession,
+		database: nativeMailServices(session).database,
 		masterKey: config.masterKey,
 		clock: config.clock,
 		instances: nativeAiInstances(session),
+		choices,
+		activations: () => nativePluginActivations(session),
 		credentialKinds: composed?.credentialKinds,
 		composed: composed?.services,
 	});

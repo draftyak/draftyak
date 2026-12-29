@@ -1,5 +1,6 @@
 import type { Ulid } from "@draftyak/protocol/scalars";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountProviderRefusal } from "../../src/ai/account-provider.ts";
 import {
 	createInstanceLifecycleRegistry,
 	type InstanceLifecycleRegistry,
@@ -19,6 +20,10 @@ import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { PluginActivationError } from "../../src/kernel/plugin-runtime-errors.ts";
 import type { PluginActivation, SupervisedProcess } from "../../src/plugins/supervisor/index.ts";
+import {
+	captureProviderConsentTarget,
+	type ProviderDestination,
+} from "../../src/policy/provider-values.ts";
 import { deferred, keyValue, provider as providerOf } from "../credentials/helpers.ts";
 import {
 	COMPOSED,
@@ -69,9 +74,9 @@ beforeEach(() => {
 const EMAIL = newId();
 const CHAT = newId();
 const channels = new Map([
-	[EMAIL, "email"],
-	[CHAT, "chat"],
-]);
+	[EMAIL, "gmail"],
+	[CHAT, "slack"],
+] as const);
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
@@ -84,8 +89,13 @@ interface Scene {
 	readonly owner: string;
 	readonly start: ReturnType<typeof vi.fn<(id: string) => Promise<PluginActivation>>>;
 	readonly lifecycle: InstanceLifecycleRegistry<Ulid>;
-	readonly allowed: { consent: boolean };
-	/** An instance with a key, ready to draft. */
+	/** The instance that each account uses, where it leads, and why it may not count now. */
+	readonly choice: {
+		readonly of: Map<string, string>;
+		refusal: AccountProviderRefusal | null;
+		destination: ProviderDestination;
+	};
+	/** An instance with a key, ready to draft and chosen for both accounts. */
 	instance(input?: NewAiInstance): string;
 	key(id: string): string;
 }
@@ -93,7 +103,11 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 	const f = await instancesFixture({ profiles: composedProfiles(COMPOSED) });
 	cleanups.push(() => f.close());
 	const owner = f.user();
-	const allowed = { consent: true };
+	const choice: Scene["choice"] = {
+		of: new Map(),
+		refusal: null,
+		destination: "cloud-no-train",
+	};
 	const start = vi.fn(
 		async (pluginId: string) => ({ pluginId, generation: "3" }) as PluginActivation,
 	);
@@ -101,15 +115,26 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 	const pool = openAiProviderPool({
 		database: new WorkDatabase(f.store),
 		owner: () => owner,
-		accounts: {
-			getInTransaction: (_sql, user, id) =>
-				user === owner && channels.has(id)
-					? ({ account: { status: "active", channel: channels.get(id) }, generation: 1 } as never)
-					: undefined,
+		choices: {
+			chosen(tx, user, accountId) {
+				const provider = user === owner && channels.get(accountId);
+				if (!provider) return { refusal: "account" };
+				const instanceId = choice.of.get(accountId);
+				if (instanceId === undefined) return { refusal: "not-chosen" };
+				if (choice.refusal) return { refusal: choice.refusal };
+				const found = f.instances.get(tx, user, instanceId);
+				if (!found) return { refusal: "provider" };
+				const { profile, providerName, endpoint, training, configurationRevision } = found;
+				const { destination } = choice;
+				const target = captureProviderConsentTarget({
+					...{ accountId, instanceId, provider, providerName, endpoint, destination, training },
+					profileId: profile,
+				});
+				return { refusal: null, target, configurationRevision };
+			},
 		},
 		instances: f.instances,
 		lifecycle,
-		consent: { stands: () => allowed.consent },
 		plugins: async () => ({
 			registry: { get: () => ({ generation: 3, installed: { manifest: {} } }) as never },
 			activations: { start },
@@ -127,11 +152,12 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 		owner,
 		start,
 		lifecycle,
-		allowed,
+		choice,
 		key,
 		instance(input = hosted({ model: "claude-opus-5-5" })) {
 			const id = f.create(owner, input);
 			key(id);
+			for (const account of channels.keys()) choice.of.set(account, id);
 			return id;
 		},
 	};
@@ -225,16 +251,13 @@ describe("the provider pool", () => {
 		expect(pool.processFor({ instanceId: id })).toBeUndefined();
 	});
 
-	it("ends one account's provider with its consent, and all of a plugin that is switched off", async () => {
-		const { pool, instance, allowed } = await scene();
+	it("ends one account's provider with its permission, and all of a plugin that is switched off", async () => {
+		const { pool, instance } = await scene();
 		const id = instance();
 		await pool.provider(EMAIL, id);
 		await pool.provider(CHAT, id);
 		await pool.withdrawn(EMAIL, id);
 		expect(opened.map(({ close }) => close.mock.calls.length)).toEqual([1, 0]);
-		allowed.consent = false;
-		expect(await code(pool.provider(EMAIL, id))).toBe("AI_PROVIDER_CONSENT_MISSING");
-		allowed.consent = true;
 		pool.switchedOff({ pluginId: "ai-responses-api" });
 		pool.switchedOff({ pluginId: "ai-messages-api" });
 		await pool.provider(CHAT, id);
@@ -242,10 +265,12 @@ describe("the provider pool", () => {
 	});
 
 	it("refuses with a fixed code and never takes another instance", async () => {
-		const { f, pool, owner, instance, start } = await scene();
+		const { f, pool, owner, instance, start, choice } = await scene();
 		const id = instance();
-		const refusals = async (wanted: string, account = EMAIL): Promise<unknown> =>
-			code(pool.provider(account, wanted));
+		const refusals = async (wanted: string, account = EMAIL): Promise<unknown> => {
+			choice.of.set(account, wanted);
+			return code(pool.provider(account, wanted));
+		};
 		expect(await refusals(newId())).toBe("AI_INSTANCE_NOT_FOUND");
 		expect(await refusals(f.create(f.user(), hosted({ model: "claude-opus-5-5" })))).toBe(
 			"AI_INSTANCE_NOT_FOUND",
@@ -265,6 +290,39 @@ describe("the provider pool", () => {
 			expect(await refusals(id)).toBe("AI_INSTANCE_DISABLED");
 		}
 		expect(opened).toHaveLength(0);
+	});
+
+	it("gives an account the one instance that was chosen for it and may have its content", async () => {
+		const { pool, instance, choice, start } = await scene();
+		const other = instance();
+		const id = instance();
+		expect(await code(pool.provider(EMAIL, other))).toBe("AI_PROVIDER_NOT_CHOSEN");
+		for (const [refusal, expected] of [
+			["not-chosen", "AI_PROVIDER_NOT_CHOSEN"],
+			["account", "AI_PROVIDER_ACCOUNT_REFUSED"],
+			["provider", "AI_INSTANCE_NOT_FOUND"],
+			["not-allowed", "AI_PROVIDER_NOT_ALLOWED"],
+			["unavailable", "AI_PROVIDER_UNAVAILABLE"],
+		] as const) {
+			choice.refusal = refusal;
+			expect(await code(pool.provider(EMAIL, id))).toBe(expected);
+		}
+		expect(start).not.toHaveBeenCalled();
+		choice.refusal = null;
+		start.mockImplementationOnce(async (pluginId) => {
+			choice.of.set(EMAIL, other);
+			return { pluginId, generation: "3" } as PluginActivation;
+		});
+		expect(await code(pool.provider(EMAIL, id))).toBe("AI_PROVIDER_NOT_CHOSEN");
+		expect(opened).toHaveLength(0);
+		choice.of.set(EMAIL, id);
+		await pool.provider(EMAIL, id);
+
+		// Chosen once more, after its address had come to lead to another place.
+		choice.destination = "cloud";
+		await pool.provider(EMAIL, id);
+		expect(opened[0]?.close).toHaveBeenCalledOnce();
+		expect(opened.map(({ target }) => target.destination)).toEqual(["cloud-no-train", "cloud"]);
 	});
 
 	it("opens nothing with settings that the instance's plugin can't take", async () => {
