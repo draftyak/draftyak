@@ -27,6 +27,12 @@ export interface JsonMemberCounters {
 	readonly valueNodes: number;
 }
 
+/** What a mail provider's answer says about its own message, next to the selected member. */
+export interface JsonMemberMessage {
+	readonly id: string;
+	readonly labelIds: readonly string[];
+}
+
 /**
  * Streams one HTTP entity: strict UTF-8, one JSON root object and the selected top-level member's
  * canonical base64url string, decoded as it arrives. Nothing is buffered beyond the current chunk
@@ -40,6 +46,11 @@ export interface JsonMemberDecoder {
 	/** The entity ended. Refuses an incomplete document; decoded bytes are complete only now. */
 	end(): void;
 	counters(): JsonMemberCounters;
+	/**
+	 * The document's own `id` and `labelIds`, once it has ended. Undefined if one of them is missing
+	 * or anything but short visible ASCII text, which never refuses the document.
+	 */
+	message(): JsonMemberMessage | undefined;
 	/** The first refusal. Every later call throws it again. */
 	readonly failure: JsonMemberRefusal | undefined;
 }
@@ -87,6 +98,17 @@ const LITERAL = 10;
 const SKIP = 0;
 const KEY = 1;
 const MEMBER = 2;
+const NOTE = 3;
+// Which top-level value is noted, by its kept name, and the most that is noted of it.
+const NOTHING = 0;
+const ID = 1;
+const LABELS = 2;
+const NOTED: ReadonlyMap<string, number> = new Map([
+	["=id", ID],
+	["=labelIds", LABELS],
+]);
+const MAX_NOTE = 256;
+const MAX_LABELS = 256;
 // Escape progress inside a string.
 const PLAIN = 0;
 const BACKSLASH = 1;
@@ -154,6 +176,11 @@ class Decoder implements JsonMemberDecoder {
 	#out: Uint8Array | undefined;
 	#outLength = 0;
 	#capacity = 0;
+	#noting = NOTHING;
+	#note = "";
+	#id: string | undefined;
+	#labels: string[] | undefined;
+	#unclear = false;
 
 	constructor(member: Uint8Array, maxCompressed: number, maxEntity: number, maxDecoded: number) {
 		this.#member = member;
@@ -217,6 +244,14 @@ class Decoder implements JsonMemberDecoder {
 			containerDepth: this.#deepest,
 			valueNodes: this.#nodes,
 		});
+	}
+
+	message(): JsonMemberMessage | undefined {
+		const id = this.#id;
+		const labelIds = this.#labels;
+		if (!this.#finished || this.#unclear || id === undefined || labelIds === undefined)
+			return undefined;
+		return Object.freeze({ id, labelIds: Object.freeze([...labelIds]) });
 	}
 
 	#usable(): void {
@@ -331,9 +366,10 @@ class Decoder implements JsonMemberDecoder {
 	#value(b: number): void {
 		const member = this.#memberNext;
 		this.#memberNext = false;
+		const noted = this.#noted(b);
 		if (b === 0x22) {
 			this.#node();
-			this.#string(member ? MEMBER : SKIP);
+			this.#string(member ? MEMBER : noted ? NOTE : SKIP);
 			return;
 		}
 		const literal = LITERALS.get(b);
@@ -350,6 +386,38 @@ class Decoder implements JsonMemberDecoder {
 			this.#mode = NUMBER;
 			this.#number = b === 0x2d ? N_SIGN : b === 0x30 ? N_ZERO : N_INT;
 		}
+	}
+
+	/** Whether this value is a text to note. One of another shape makes the notes unclear. */
+	#noted(b: number): boolean {
+		if (this.#noting === NOTHING) return false;
+		const depth = this.#frames.length;
+		if (this.#noting === LABELS && depth === 1 && b === 0x5b) {
+			this.#labels = [];
+			return false;
+		}
+		const noted = b === 0x22 && depth === (this.#noting === LABELS ? 2 : 1);
+		if (!noted) this.#leaveNotes();
+		return noted;
+	}
+
+	#leaveNotes(): void {
+		this.#unclear = true;
+		this.#noting = NOTHING;
+		if (this.#role === NOTE) this.#role = SKIP;
+	}
+
+	#noteCharacter(point: number): void {
+		if (point > 0x20 && point < 0x7f && this.#note.length < MAX_NOTE)
+			this.#note += String.fromCharCode(point);
+		else this.#leaveNotes();
+	}
+
+	#endNote(): void {
+		const text = this.#note;
+		if (text === "") this.#leaveNotes();
+		else if (this.#noting === ID) this.#id = text;
+		else if (this.#labels === undefined || this.#labels.push(text) > MAX_LABELS) this.#leaveNotes();
 	}
 
 	#node(): void {
@@ -420,7 +488,7 @@ class Decoder implements JsonMemberDecoder {
 			this.#quad = 0;
 			this.#count = 0;
 			this.#pad = 0;
-		}
+		} else if (role === NOTE) this.#note = "";
 	}
 
 	#stringByte(b: number): void {
@@ -459,6 +527,7 @@ class Decoder implements JsonMemberDecoder {
 			else if (b === 0xf4) this.#upper = 0x8f;
 		} else this.#fail("UTF8_INVALID");
 		if (this.#role === KEY) this.#nameByte(b);
+		else if (this.#role === NOTE) this.#leaveNotes();
 	}
 
 	#escapeByte(b: number): void {
@@ -493,6 +562,7 @@ class Decoder implements JsonMemberDecoder {
 
 	#codePoint(point: number): void {
 		if (this.#role === MEMBER) this.#memberCharacter(point);
+		else if (this.#role === NOTE) this.#noteCharacter(point);
 		else if (this.#role === KEY) {
 			if (point < 0x80) this.#nameByte(point);
 			else if (point < 0x800) {
@@ -519,6 +589,7 @@ class Decoder implements JsonMemberDecoder {
 			return;
 		}
 		if (role === MEMBER) this.#endMember();
+		else if (role === NOTE) this.#endNote();
 		this.#mode = NEXT;
 	}
 
@@ -545,10 +616,12 @@ class Decoder implements JsonMemberDecoder {
 		names.add(id);
 		this.#nameHash = undefined;
 		const member = this.#member;
+		const root = this.#frames.length === 1;
 		this.#memberNext =
-			this.#frames.length === 1 &&
+			root &&
 			this.#nameTotal === member.length &&
 			bytes.every((value, index) => value === member[index]);
+		if (root) this.#noting = NOTED.get(id) ?? NOTHING;
 		this.#mode = COLON;
 	}
 
