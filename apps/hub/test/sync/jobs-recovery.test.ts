@@ -4,7 +4,7 @@ import type { Harness } from "./jobs-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const [
-	{ MINUTE, NOW, SECOND, SINCE, cleanup, harness, mail, mails, page, restore },
+	{ MINUTE, SECOND, SINCE, cleanup, harness, mail, mails, page, restore },
 	{ SYNC_ATTEMPTS, SYNC_PRUNE_ROWS },
 	{ JOB_MAX_ATTEMPTS },
 	{ finishBootstrap },
@@ -39,6 +39,18 @@ async function next(h: Harness, minutes = 20): Promise<boolean> {
 	const { length } = h.calls;
 	for (let n = 0; n < minutes && h.calls.length === length; n++) await h.pass(MINUTE);
 	return h.calls.length > length;
+}
+/**
+ * The next page is asked for in the last of so many minutes. The clock jumps to that one, since every
+ * round in between would write to the disk.
+ */
+async function rests(h: Harness, minutes: number): Promise<void> {
+	const { length } = h.calls;
+	h.clock.advance((minutes - 1) * MINUTE);
+	await h.idle();
+	expect(h.calls).toHaveLength(length);
+	await h.pass(MINUTE);
+	expect(h.calls).toHaveLength(length + 1);
 }
 /** The connection is away for so many attempts. */
 async function away(h: Harness, attempts: number): Promise<void> {
@@ -208,15 +220,16 @@ describe("a listing that breaks off", () => {
 	it("rests up to an hour if a late page fails every time, unless the owner asks", async () => {
 		const h = await harness();
 		const { sync } = await h.launch();
-		const minutes: number[] = [];
-		for (let n = 0; n < 9; n++) {
-			if (n > 0) expect(await next(h, 60)).toBe(true);
+		const fails = async (): Promise<void> => {
 			expect(request(h)).toEqual({ mode: "initial", since: expect.any(Number) });
-			minutes.push((h.clock.wall - NOW) / MINUTE);
 			await h.last().answer(page("p1", [mail(1)], true));
 			await h.last().answer(PLUGIN);
+		};
+		await fails();
+		for (const minutes of [1, 2, 4, 8, 16, 32, 60, 60]) {
+			await rests(h, minutes);
+			await fails();
 		}
-		expect(minutes).toEqual([0, 1, 3, 7, 15, 31, 63, 123, 183]);
 		expect(sync.failure(id(h))).toBe("SYNC_PLUGIN");
 		sync.wake();
 		await h.idle();
@@ -369,17 +382,14 @@ describe("a mailbox whose cursors expire every time", () => {
 		const list = () => h.last().answer(page("c1", [mail(1)]));
 		await list();
 		expect(sync.failure(id(h))).toBeNull();
-		const minutes: number[] = [];
-		for (let n = 0; n < 9; n++) {
-			expect(await next(h, 60)).toBe(true);
+		for (const minutes of [1, 1, 2, 4, 8, 16, 32, 60, 60]) {
+			await rests(h, minutes);
 			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-c1" });
-			minutes.push((h.clock.wall - NOW) / MINUTE);
 			await h.last().answer(EXPIRED);
 			expect(request(h).mode).toBe("resync");
 			await list();
 			expect(sync.failure(id(h))).toBe("SYNC_CURSOR");
 		}
-		expect(minutes).toEqual([1, 2, 4, 8, 16, 32, 64, 124, 184]);
 		// The owner may ask at any time.
 		sync.wake();
 		await h.idle();
@@ -418,20 +428,17 @@ describe("a mailbox whose cursors expire every time", () => {
 		const h = await harness();
 		await h.launch();
 		await h.last().answer(page("c0"));
-		const rests: number[] = [];
-		for (let n = 1; n <= 9; n++) {
-			expect(await next(h, 60)).toBe(true);
+		let listed = 0;
+		// The first one that ended counts as a success, since its cursor is new.
+		for (const minutes of [1, 1, 2, 4, 8, 16, 32, 60, 60]) {
+			await rests(h, minutes);
 			await h.last().answer(EXPIRED);
 			await h.last().answer(page("p1", [mail(1)], true));
 			await h.last().answer(PLUGIN);
-			const at = h.clock.wall;
-			expect(await next(h, 60)).toBe(true);
-			rests.push((h.clock.wall - at) / MINUTE);
+			await rests(h, minutes);
 			expect(request(h).mode).toBe("initial");
-			await h.last().answer(page(`c${n}`));
+			await h.last().answer(page(`c${++listed}`));
 		}
-		// The first one that ended counts as a success, since its cursor is new.
-		expect(rests).toEqual([1, 1, 2, 4, 8, 16, 32, 60, 60]);
 	});
 
 	it("rests even if every listing ends at a new cursor or breaks off on its way", async () => {
