@@ -3,6 +3,7 @@
 #![deny(unsafe_code, unsafe_op_in_unsafe_fn)]
 
 pub mod browser;
+#[cfg(not(target_os = "linux"))]
 pub mod clipboard;
 #[cfg(target_os = "linux")]
 mod logind;

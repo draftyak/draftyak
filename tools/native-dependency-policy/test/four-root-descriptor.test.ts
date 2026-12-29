@@ -389,8 +389,8 @@ import {
 type Source = ReturnType<typeof createFourRootDescriptorSource>;
 type Observation = Awaited<ReturnType<Source["observe"]>>;
 const sources: Source[] = [];
-const GRAPH_DIGEST = "085ea88f1b909996c3f81273fa5d3c2059b3c49125e5e7ce57ca4129af409125";
-const LOCK_SHA = "9b2e6eae36e07b4573842fd77726b024a26f650e852dcd66f37346d02654b7e3";
+const GRAPH_DIGEST = "e35f783f40e7c42bcc3e39e7d15811f817cae88e1e266094ce72cbdde05e4d12";
+const LOCK_SHA = "cb04fda30252f5ef4de3612e4e66c5dd0c2df4332033c81fc6e3ed998147395c";
 const POLICY_SHA = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const MEMBERS = [
@@ -570,8 +570,8 @@ function metadataForRealInputs() {
 }
 
 beforeAll(() => {
-	expect(graphBytes.length).toBe(1501398);
-	expect(hash(graphBytes)).toBe("5370dafdb53f0247bde5743a4bfe069173980d4a3e79ab3b1b477854e1900baf");
+	expect(graphBytes.length).toBe(1501384);
+	expect(hash(graphBytes)).toBe("e3fde5b2025f88f71fe0634ff8efe3ad076a2473e9fc378c9bc9f76d01b365a8");
 	expect(hash(policyBytes)).toBe(POLICY_SHA);
 	expect(hash(lockBytes)).toBe(LOCK_SHA);
 	expect(hash(rootManifest)).toBe(

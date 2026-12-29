@@ -80,7 +80,12 @@ describe("what the page shows", () => {
 		(mode) => {
 			const shown = (hub: ShellHub, device: ShellDevice, code: string | null) =>
 				screenOf(read(shell(mode, hub, device, code)));
-			for (const code of ["DATA_DIR_LOCKED", "HUB_MASTER_KEY_MISSING", "RECOVERY_CODE_REFUSED"]) {
+			for (const code of [
+				"DATA_DIR_LOCKED",
+				"HUB_MASTER_KEY_MISSING",
+				"HUB_STORE_UNAVAILABLE",
+				"RECOVERY_CODE_REFUSED",
+			]) {
 				expect(shown("failed", "locked", code)).toBe("failed");
 				expect(shown("failed", "changed", code)).toBe("changed");
 			}
@@ -134,6 +139,7 @@ describe("what the page shows", () => {
 		[shell("hub", "failed", "confirmed", "HUB_IDENTITY_MISMATCH"), /start/, ["retry", "forget"]],
 		[shell("hub", "failed", "none", "RECOVERY_CODE_REFUSED"), /start/, ["openSetup", "retry"]],
 		[shell("hub", "failed", "none", "STORE_UNAVAILABLE"), /start/, ["retry", "openSetup"]],
+		[shell("hub", "failed", "none", "HUB_STORE_UNAVAILABLE"), /start/, ["retry"]],
 		[shell("hub", "failed", "none", "STORE_WRITE_FAILED"), /start/, ["retry", "openSetup"]],
 		[shell("connect", "failed", "none", "STORE_UNAVAILABLE"), /can't be reached/, ["retry"]],
 		[shell("connect", "off", "locked", "STORE_UNAVAILABLE"), /is locked/, ["retry", "forget"]],

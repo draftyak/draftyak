@@ -33,8 +33,8 @@ import {
 } from "./tool-provenance.ts";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
-const GRAPH = "085ea88f1b909996c3f81273fa5d3c2059b3c49125e5e7ce57ca4129af409125";
-const LOCK = "9b2e6eae36e07b4573842fd77726b024a26f650e852dcd66f37346d02654b7e3";
+const GRAPH = "e35f783f40e7c42bcc3e39e7d15811f817cae88e1e266094ce72cbdde05e4d12";
+const LOCK = "cb04fda30252f5ef4de3612e4e66c5dd0c2df4332033c81fc6e3ed998147395c";
 const POLICY = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],

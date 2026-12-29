@@ -64,6 +64,14 @@ function again(from: State, form: Partial<Form> = {}, clock: Partial<State["cloc
 	};
 }
 
+/** The review of a chat message with another message in it. */
+function chatWith(message: Record<string, unknown>): State {
+	const blocks = states.chat.review.form?.blocks.map((block) =>
+		block.kind === "review" ? { ...block, view: { ...block.view, message } } : block,
+	);
+	return again(states.chat, { blocks: blocks ?? [] });
+}
+
 // A desktop app that isn't there: it keeps what the page asks for and answers when a test says so.
 interface Asked {
 	command: string;
@@ -208,18 +216,15 @@ it("shows every part of a hostile message as text and runs none of it", async ()
 });
 
 it("counts a wide gap, so that what follows it stays in sight", async () => {
-	const message = { text: ["Hi", { spaces: 9000 }, "Pay now"], size: "1 line, 9009 characters" };
-	const blocks = states.chat.review.form?.blocks.map((block) =>
-		block.kind === "review" ? { ...block, view: { ...block.view, message } } : block,
+	await open(
+		chatWith({ text: ["Hi", { spaces: 9000 }, "Pay now"], size: "1 line, 9009 characters" }),
 	);
-	await open(again(states.chat, { blocks: blocks ?? [] }));
 	const body = page.locator(".message").first();
 	await browserExpect(body).toHaveText("Hi9000 spacesPay now");
 	expect((await body.boundingBox())?.height).toBeLessThan(100);
 });
 
 it("keeps the last line in sight after spacing that would fill the lines between", async () => {
-	const { review } = states.chat;
 	const body = page.locator(".message").first();
 	const height = async (filled: unknown, short: unknown) => {
 		const lines = Array.from({ length: 6 }, () => [filled, "\n"]).flat();
@@ -228,7 +233,7 @@ it("keeps the last line in sight after spacing that would fill the lines between
 			text: ["The offer is attached.\n", ...lines, short, last],
 			size: "9 lines, 29,102 characters",
 		};
-		await open({ ...states.chat, review: { ...review, view: { ...review.view, message } } });
+		await open(chatWith(message));
 		return (await body.boundingBox())?.height;
 	};
 	// As plain text, each no-break space starts a line after so many ordinary spaces.
