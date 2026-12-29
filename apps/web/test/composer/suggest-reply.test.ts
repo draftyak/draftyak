@@ -410,7 +410,8 @@ describe("when nothing is started", () => {
 			null,
 			"Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
 		],
-		["incomplete", null, "Your hub doesn't have this whole conversation"],
+		["incomplete", null, "too long for a suggestion, or your hub doesn't have all of it yet"],
+		["unreadable", null, "Your hub can't read a message of this conversation"],
 		["refused", "NOT_CHOSEN", "no AI provider was chosen for this account"],
 		["refused", "NOT_ALLOWED", "this account wasn't allowed to use its AI provider"],
 		["refused", "DISABLED", "this account's AI provider was turned off"],
@@ -419,7 +420,7 @@ describe("when nothing is started", () => {
 		["refused", "PLUGIN_OFF", "the plugin of this account's AI provider was turned off"],
 		["refused", "CONSENT_MISSING", "you hadn't agreed that this account's messages may go"],
 		["refused", "ACCOUNT_INACTIVE", "this account was paused, disconnected or signed out"],
-		["refused", "UNAVAILABLE", "Your hub couldn't start a suggestion."],
+		["refused", "UNAVAILABLE", "Your hub can't suggest replies at the moment."],
 		["refused", "DYTEST_LATER", "for a reason this page doesn't know"],
 	])("says why after %s %s and lets the owner ask again", async (outcome, refusal, text) => {
 		const h = await shown();
@@ -445,10 +446,10 @@ describe("when nothing is started", () => {
 	});
 
 	it.each([
-		["NOT_FOUND", "Your hub can't suggest replies yet.", true],
+		["NOT_FOUND", "This reply or its account is no longer there, so nothing was started.", true],
 		["FORBIDDEN", "This device isn't allowed to ask for suggestions.", false],
 		["INVALID_REQUEST", "Your hub refused this request, so nothing was started.", true],
-		["UNAVAILABLE", "Your hub couldn't start a suggestion. Ask again later.", false],
+		["UNAVAILABLE", "Your hub can't suggest replies at the moment. Ask again later.", false],
 		["CLIENT_UNAVAILABLE", "it isn't clear whether it started a suggestion", true],
 		["CLIENT_INVALID_RESPONSE", "it isn't clear whether it started a suggestion", true],
 	] as const)("names %s in one fixed sentence", async (code, text, reread) => {

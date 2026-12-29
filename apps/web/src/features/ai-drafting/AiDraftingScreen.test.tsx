@@ -97,7 +97,7 @@ describe("the words for what the hub reports", () => {
 			"INVALID_OUTPUT REFUSED TRUNCATED UNEXPECTED INTERRUPTED CANCELLED DYTEST_NEW"
 		).split(" ");
 		const refusals = (
-			"conflict locked busy incomplete NOT_CHOSEN NOT_ALLOWED DISABLED MODEL_MISSING " +
+			"conflict locked busy incomplete unreadable NOT_CHOSEN NOT_ALLOWED DISABLED MODEL_MISSING " +
 			"KEY_MISSING PLUGIN_OFF CONSENT_MISSING ACCOUNT_INACTIVE UNAVAILABLE NOT_FOUND FORBIDDEN " +
 			"INVALID_REQUEST CLIENT_INVALID_REQUEST LOST RUN_GONE DYTEST_NEW"
 		).split(" ");

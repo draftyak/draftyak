@@ -1003,11 +1003,11 @@ describe("a hub that is older than the page", () => {
 
 describe("a hub that doesn't write suggestions", () => {
 	it("says so once it is asked, and keeps the reply as it is", async () => {
-		hub.unknown = /draft-runs/;
+		hub.failing = /draft-runs/;
 		await open();
 		await openReply();
 		await press("Suggest a reply");
-		expect(alerts()).toEqual(["Your hub can't suggest replies yet."]);
+		expect(alerts()).toEqual(["Your hub can't suggest replies at the moment. Ask again later."]);
 		expect(field().value).toBe("Reply 11");
 	});
 });

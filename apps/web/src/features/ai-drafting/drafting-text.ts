@@ -45,7 +45,10 @@ const ASK_REFUSALS = {
 	locked: "An approved send holds this reply, so nothing was started.",
 	// The hub does one job at a time for an account. A run for this very reply comes with the answer.
 	busy: "Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
-	incomplete: "Your hub doesn't have this whole conversation, so it can't suggest a reply to it.",
+	incomplete:
+		"This conversation is too long for a suggestion, or your hub doesn't have all of it yet, so nothing was started.",
+	unreadable:
+		"Your hub can't read a message of this conversation, so it can't suggest a reply here. Nothing was started.",
 	// The owner can change these on another page or device, so they're told as past.
 	NOT_CHOSEN: "When you asked, no AI provider was chosen for this account.",
 	NOT_ALLOWED: "When you asked, this account wasn't allowed to use its AI provider.",
@@ -56,8 +59,8 @@ const ASK_REFUSALS = {
 	CONSENT_MISSING:
 		"When you asked, you hadn't agreed that this account's messages may go to its AI provider.",
 	ACCOUNT_INACTIVE: "When you asked, this account was paused, disconnected or signed out.",
-	UNAVAILABLE: "Your hub couldn't start a suggestion. Ask again later.",
-	NOT_FOUND: "Your hub can't suggest replies yet.",
+	UNAVAILABLE: "Your hub can't suggest replies at the moment. Ask again later.",
+	NOT_FOUND: "This reply or its account is no longer there, so nothing was started.",
 	FORBIDDEN: "This device isn't allowed to ask for suggestions.",
 	INVALID_REQUEST: "Your hub refused this request, so nothing was started.",
 	CLIENT_INVALID_REQUEST: "This request can't be made, so nothing was started.",
