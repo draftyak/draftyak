@@ -9,6 +9,7 @@ import {
 	useSyncExternalStore,
 } from "react";
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
+import { DiscardDraft } from "./DiscardDraft.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
 import { QuestionDialog } from "./QuestionDialog.tsx";
@@ -91,11 +92,12 @@ function DraftNotice({
 	readonly field: TextField;
 	readonly onOtherDraft: () => void;
 }): ReactElement {
-	const { draft, revision, locks, save, changed, superseded, refresh, otherDraft } = snapshot;
+	const { draft, revision, locks, save, discard, changed, superseded, refresh, otherDraft } =
+		snapshot;
 	const message = textMessage(snapshot);
 	const undecided = superseded && draft.state === "open" && locks.length === 0;
-	const unsure = save === "checking" || save === "unknown";
-	const saving = save === "saving" || unsure;
+	const unsure = [save, discard].some((state) => state === "checking" || state === "unknown");
+	const busy = unsure || save === "saving" || discard === "discarding";
 	const act = (action: () => void) => () => {
 		// The pressed button leaves the screen, so the cursor goes back to the text.
 		field.current?.focus();
@@ -111,7 +113,7 @@ function DraftNotice({
 					Check again
 				</button>
 			)}
-			{undecided && !saving && (
+			{undecided && !busy && (
 				<>
 					<details>
 						<summary>Show revision {revision.rev}</summary>
@@ -267,6 +269,7 @@ function composerSlot(
 							field={field}
 							onOtherDraft={onOtherDraft}
 						/>
+						<DiscardDraft controller={controller} snapshot={snapshot} field={field} />
 						{sendRequests !== undefined && (
 							<SendRequestPanel
 								requests={sendRequests}

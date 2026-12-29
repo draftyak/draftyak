@@ -2,7 +2,12 @@ import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
 import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
-import type { DraftSaveRequest, DraftSendRequest, MessageBody } from "@draftyak/protocol/inbox-api";
+import type {
+	DraftDiscardRequest,
+	DraftSaveRequest,
+	DraftSendRequest,
+	MessageBody,
+} from "@draftyak/protocol/inbox-api";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 
@@ -11,7 +16,11 @@ export interface ScriptedMail {
 	answer(request: Request): Promise<unknown>;
 	/** Someone else saves the next revision of the conversation's reply. */
 	writeDraft(conversation: number, body: string): void;
+	/** Someone else brings the send of the conversation's reply into this state. */
+	putSend(conversation: number, state: SendState): void;
 }
+
+export type SendState = "PENDING_APPROVAL" | "APPROVED" | "SENT" | "SUPERSEDED";
 
 interface Reply {
 	draft: Draft;
@@ -108,9 +117,9 @@ function reply(value: number, account: number, rev: number, body: string, owner:
 	} as Reply;
 }
 
-function waitingSend({ id: draftId, accountId, rev }: Draft): OutboxItem {
+function send(value: number, { id: draftId, accountId, rev }: Draft): OutboxItem {
 	return {
-		id: id(700),
+		id: id(value),
 		accountId,
 		draftId,
 		rev,
@@ -141,12 +150,39 @@ export function scriptedMail(): ScriptedMail {
 		]),
 	);
 
+	/** Newest first. */
 	const sends: OutboxItem[] = [];
+	const holding = (draft: Draft): OutboxItem | undefined =>
+		sends.find(
+			({ draftId, state }) =>
+				draftId === draft.id && (state === "PENDING_APPROVAL" || state === "APPROVED"),
+		);
+
+	function putSend(value: number, state: SendState): OutboxItem {
+		const found = replies.get(value);
+		if (found === undefined) throw new Error("DYTEST unknown reply");
+		const before = holding(found.draft);
+		const item = { ...(before ?? send(700 + sends.length, found.draft)), state } as OutboxItem;
+		sends.splice(0, sends.length, item, ...sends.filter((other) => other !== before));
+		if (state === "SENT") found.draft = { ...found.draft, state: "sent" };
+		return item;
+	}
+
+	function discard(found: Reply, { expectedRev }: DraftDiscardRequest): unknown {
+		const { rev, state } = found.draft;
+		if (rev !== expectedRev || state === "sent") return { outcome: "conflict", current: found };
+		const reason = holding(found.draft)?.state;
+		if (reason !== undefined) return { outcome: "locked", reason, current: found };
+		found.draft = { ...found.draft, state: "discarded" };
+		return { outcome: "discarded", current: found };
+	}
 
 	function write(value: number, body: string, owner: boolean): void {
 		const before = replies.get(value);
 		const account = accountOf.get(value);
 		if (before === undefined || account === undefined) throw new Error("DYTEST unknown reply");
+		// A new revision withdraws the request that waits for approval.
+		if (holding(before.draft)?.state === "PENDING_APPROVAL") putSend(value, "SUPERSEDED");
 		replies.set(value, reply(value, account, before.draft.rev + 1, body, owner));
 	}
 
@@ -193,10 +229,10 @@ export function scriptedMail(): ScriptedMail {
 		if (request.method === "POST" && rest === "/send-requests") {
 			const { expectedRev } = (await request.json()) as DraftSendRequest;
 			if (expectedRev !== found.draft.rev) return { kind: "conflict", current: found };
-			const item = waitingSend(found.draft);
-			sends.push(item);
-			return { kind: "waiting", item };
+			return { kind: "waiting", item: putSend(value - 400, "PENDING_APPROVAL") };
 		}
+		if (request.method === "POST" && rest === "/discard")
+			return discard(found, (await request.json()) as DraftDiscardRequest);
 		if (request.method !== "POST" || rest !== "/revisions") return undefined;
 		const { expectedRev, content } = (await request.json()) as DraftSaveRequest;
 		if (expectedRev !== found.draft.rev) return { outcome: "conflict", current: found };
@@ -204,5 +240,9 @@ export function scriptedMail(): ScriptedMail {
 		return { outcome: "saved", current: replies.get(value - 400) };
 	}
 
-	return { answer, writeDraft: (value, body) => write(value, body, false) };
+	return {
+		answer,
+		writeDraft: (value, body) => write(value, body, false),
+		putSend: (value, state) => void putSend(value, state),
+	};
 }

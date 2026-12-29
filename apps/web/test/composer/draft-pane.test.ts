@@ -1,6 +1,7 @@
 import { ApiClientError } from "@draftyak/client";
 import { Account } from "@draftyak/protocol/entities/account";
 import { Conversation } from "@draftyak/protocol/entities/conversation";
+import type { OutboxState } from "@draftyak/protocol/entities/outbox";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement, Fragment, type ReactElement, StrictMode, useState } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -558,6 +559,273 @@ describe("events and history in the pane", () => {
 		expect(field().value).toBe("Newer draft");
 		expect(document.activeElement).toBe(field());
 		expect(screen.queryByText("This conversation has another open draft.")).toBeNull();
+	});
+});
+
+describe("discarding from the pane", () => {
+	const KEPT = "A discarded draft can't be changed, sent or brought back.";
+	const WAITS =
+		"A request to send this draft waits for your approval, so it can't be discarded now. To withdraw the request, change the text and save it. Then you can discard the draft.";
+	const HOLDS = "An approved send holds this draft, so it can't be discarded now.";
+	const ended = (state: "sent" | "discarded") => current(2, undefined, undefined, { state });
+	const waits = (state: OutboxState = "PENDING_APPROVAL") => proposal(70, state, { rev: 2 });
+
+	const part = (): HTMLElement => screen.getByRole("region", { name: "Discard this draft" });
+	const told = (): string | null => within(part()).getByRole("status").textContent;
+	const alarm = (): string | null | undefined => within(part()).queryByRole("alert")?.textContent;
+	const opener = (): HTMLButtonElement => button("Discard draft");
+	const off = (): boolean => opener().getAttribute("aria-disabled") === "true";
+	const described = (element: HTMLElement | null): string | null | undefined =>
+		document.getElementById(element?.getAttribute("aria-describedby") ?? "")?.textContent;
+	const asks = (h: Harness): number => h.names().filter((name) => name === "discard").length;
+	const reply = (h: Harness, value: unknown): Promise<void> =>
+		act(() => h.waiting("discard").answer(value));
+	const confirm = async (): Promise<void> => {
+		press("Discard draft");
+		await act(async () => press("Discard the draft"));
+	};
+
+	it.each([
+		["the button that keeps it", async () => press("Keep the draft")],
+		["Escape", async () => (question() as HTMLDialogElement).close()],
+	])("asks first, and %s changes nothing", async (_name, keep) => {
+		const h = await shown();
+		press("Discard draft");
+		expect(screen.getByRole("dialog", { name: "Discard this draft?" })).toBe(question());
+		expect(described(question())).toBe(KEPT);
+		expect(document.activeElement).toBe(button("Keep the draft"));
+		await act(keep);
+		expect(question()).toBeNull();
+		expect(document.activeElement).toBe(opener());
+		expect(told()).toBe("");
+		press("Discard draft");
+		expect(question()).not.toBeNull();
+		expect(asks(h)).toBe(0);
+	});
+
+	it("says that unsaved text goes too, asks the hub once and leaves the focus there", async () => {
+		const h = await shown();
+		write("My text");
+		press("Discard draft");
+		expect(described(question())).toBe(`${KEPT} The text that you haven't saved is lost as well.`);
+		await act(async () => press("Discard the draft"));
+		expect(question()).toBeNull();
+		expect(told()).toBe("Discarding the draft.");
+		expect(document.activeElement).toBe(opener());
+		expect([off(), button("Save draft").disabled]).toEqual([true, true]);
+		press("Discard draft");
+		expect(question()).toBeNull();
+		expect(h.waiting("discard").args).toEqual([draft(2).id, { expectedRev: 2 }]);
+		await reply(h, { outcome: "discarded", current: ended("discarded") });
+		expect(told()).toBe("The draft was discarded.");
+		expect(document.activeElement).toBe(part());
+		expect(within(part()).queryByRole("button")).toBeNull();
+		expect(field()).toMatchObject({ value: "Saved text 2", readOnly: true });
+		expect(problems()).toEqual([]);
+		expect(ready(h).unsaved).toBe(false);
+		expect(asks(h)).toBe(1);
+	});
+
+	it("isn't confirmed by the second click of a double click", async () => {
+		const h = await shown();
+		press("Discard draft");
+		fireEvent.click(button("Discard the draft"), { detail: 2 });
+		expect(question()).not.toBeNull();
+		expect(asks(h)).toBe(0);
+		await act(async () => void fireEvent.click(button("Discard the draft"), { detail: 1 }));
+		expect(asks(h)).toBe(1);
+	});
+
+	it("neither opens nor answers its question by a key held down", async () => {
+		await shown();
+		const held = (name: string) => fireEvent.keyDown(button(name), { key: "Enter", repeat: true });
+		expect(held("Discard draft")).toBe(false);
+		press("Discard draft");
+		expect(held("Keep the draft")).toBe(false);
+		expect(held("Discard the draft")).toBe(false);
+		expect(fireEvent.keyDown(button("Keep the draft"), { key: "Enter" })).toBe(true);
+	});
+
+	it.each([
+		[
+			"a newer revision",
+			{ outcome: "conflict", current: current(3, "Their text", "agent") },
+			"The draft wasn't discarded, because revision 3 (Agent) came first. Look at it before you discard it.",
+			null,
+		],
+		[
+			"a request that waits",
+			{ outcome: "locked", reason: "PENDING_APPROVAL", current: current(2) },
+			WAITS,
+			"PENDING_APPROVAL",
+		],
+		[
+			"an approved send",
+			{ outcome: "locked", reason: "APPROVED", current: current(2) },
+			HOLDS,
+			"SCHEDULED",
+		],
+	] as const)(
+		"tells of %s and leaves the focus on the button",
+		async (_name, answer, words, held) => {
+			const h = await shown();
+			write("My text");
+			await confirm();
+			await reply(h, answer);
+			expect([told(), alarm()]).toEqual([words, undefined]);
+			if (held !== null) await answered(h, { current: current(2), items: [waits(held)] });
+			expect(part().textContent).toContain(words);
+			expect(described(opener())).toBe(words);
+			expect(off()).toBe(held !== null);
+			expect(document.activeElement).toBe(opener());
+			expect(field().value).toBe("My text");
+		},
+	);
+
+	it("tells that the draft was sent first, and keeps the unsaved text", async () => {
+		const h = await shown();
+		write("My text");
+		await confirm();
+		await reply(h, { outcome: "conflict", current: ended("sent") });
+		expect(told()).toBe("The draft wasn't discarded, because it was sent first.");
+		expect(document.activeElement).toBe(part());
+		expect(problems()).toEqual(["Your text wasn't saved. Copy it if you still need it."]);
+		expect(field().value).toBe("My text");
+	});
+
+	it("says when the hub refused, and can be asked again", async () => {
+		const h = await shown();
+		await confirm();
+		await act(() => h.waiting("discard").fail(new ApiClientError("FORBIDDEN")));
+		await answered(h, { current: current(2) });
+		expect(told()).toBe("");
+		expect(alarm()).toBe("The hub refused to discard the draft, so nothing was changed.");
+		expect(off()).toBe(false);
+		await confirm();
+		expect(alarm()).toBeUndefined();
+		expect(asks(h)).toBe(2);
+	});
+
+	it("finds out what became of a request without an answer", async () => {
+		const h = await shown();
+		await confirm();
+		await act(() => h.waiting("discard").fail(new ApiClientError("CLIENT_UNAVAILABLE")));
+		expect(told()).toBe("The hub didn't answer. Checking whether the draft was discarded.");
+		expect(off()).toBe(true);
+		await act(() => h.waiting("list").fail());
+		expect(told()).toBe("");
+		expect(alarm()).toBe(
+			"The hub can't be reached, so it isn't clear whether the draft was discarded.",
+		);
+		expect(problems()).toEqual([]);
+		press("Check again");
+		expect(document.activeElement).toBe(part());
+		await answered(h, { current: current(2) });
+		expect(alarm()).toBe("The draft wasn't discarded. You can try again.");
+		await confirm();
+		await act(() => h.waiting("discard").fail());
+		await answered(h, { current: ended("discarded") });
+		expect(told()).toBe("The draft was discarded.");
+		expect(alarm()).toBeUndefined();
+		expect(document.activeElement).toBe(part());
+		expect(asks(h)).toBe(2);
+	});
+
+	it("discards no revision that came while the question was open", async () => {
+		const h = await shown();
+		press("Discard draft");
+		event(h);
+		await answered(h, { current: current(3, "Their text", "agent") });
+		expect(question()).not.toBeNull();
+		await act(async () => press("Discard the draft"));
+		expect(asks(h)).toBe(0);
+		expect(told()).toMatch(
+			/^The draft wasn't discarded, because revision 3 \(Agent\) came first\./,
+		);
+		await confirm();
+		expect(h.waiting("discard").args[1]).toEqual({ expectedRev: 3 });
+	});
+
+	it("takes the question back when a send holds the draft meanwhile", async () => {
+		const h = await shown();
+		press("Discard draft");
+		event(h);
+		await answered(h, { current: current(2), items: [waits("APPROVED")] });
+		expect(question()).toBeNull();
+		expect(document.activeElement).toBe(opener());
+		expect([told(), described(opener())]).toEqual(["", HOLDS]);
+		event(h);
+		await answered(h, { current: current(2), items: [waits("CANCELLED")] });
+		expect(question()).toBeNull();
+		expect([off(), described(opener())]).toEqual([false, ""]);
+	});
+
+	it("asks anew when another draft takes the place of this one", async () => {
+		const h = await shown();
+		press("Discard draft");
+		event(h);
+		await answered(h, { current: current(2, undefined, undefined, { id: OTHER_DRAFT }) });
+		expect(question()).toBeNull();
+		await confirm();
+		expect(h.waiting("discard").args).toEqual([OTHER_DRAFT, { expectedRev: 2 }]);
+	});
+
+	it.each([
+		["during the question", () => press("Discard draft"), () => field()],
+		["with the focus on the button", () => opener().focus(), () => field()],
+		[
+			"with the focus elsewhere",
+			() => button("Next conversation").focus(),
+			() => button("Next conversation"),
+		],
+	])("hands the focus on when the draft ends %s", async (_name, before, focused) => {
+		const h = await shown();
+		before();
+		event(h);
+		await answered(h, { current: ended("sent") });
+		expect(question()).toBeNull();
+		expect(document.activeElement).toBe(focused());
+		expect(told()).toBe("");
+	});
+
+	it("gives the keyboard to a button that the mouse didn't focus", async () => {
+		await shown();
+		// Safari focuses no button for a click.
+		fireEvent.click(opener());
+		await act(async () => press("Keep the draft"));
+		expect(document.activeElement).toBe(opener());
+	});
+
+	it("isn't offered while the text is being saved or a request waits", async () => {
+		const h = await shown();
+		write("My text");
+		press("Save draft");
+		press("Discard draft");
+		expect(question()).toBeNull();
+		expect(described(opener())).toBe(
+			"Wait until it's clear whether your text was saved. Then you can discard the draft.",
+		);
+		await act(() => h.waiting("save").answer({ outcome: "saved", current: current(3, "My text") }));
+		expect(off()).toBe(false);
+		event(h);
+		const items = [proposal(70, "PENDING_APPROVAL", { rev: 3 })];
+		await answered(h, { current: current(3, "My text"), items });
+		press("Discard draft");
+		expect(question()).toBeNull();
+		expect([told(), described(opener())]).toEqual(["", WAITS]);
+	});
+
+	it("offers no choice between two texts while the draft is being discarded", async () => {
+		const h = await shown();
+		write("My text");
+		event(h);
+		await answered(h, { current: current(3, "Their text", "agent") });
+		const choice = () => screen.queryByRole("button", { name: "Drop my text and use revision 3" });
+		expect(choice()).not.toBeNull();
+		await confirm();
+		expect(choice()).toBeNull();
+		await act(() => h.waiting("discard").fail(new ApiClientError("FORBIDDEN")));
+		expect(choice()).not.toBeNull();
 	});
 });
 

@@ -2,7 +2,6 @@ import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/en
 import type { SendRefusal } from "@draftyak/protocol/inbox-api";
 import type { Schedule } from "@draftyak/protocol/snapshot";
 import {
-	type KeyboardEvent,
 	type MouseEvent,
 	type ReactElement,
 	useId,
@@ -14,6 +13,7 @@ import { useKeptFocus } from "../approvals/use-kept-focus.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { ReadyDraft } from "./draft-controller.ts";
+import { ignoreRepeatedKey } from "./ignore-repeated-key.ts";
 import {
 	isOver,
 	type SendBlock,
@@ -226,10 +226,6 @@ export function SendRequestPanel({
 	const ask = (schedule: Schedule, { detail }: MouseEvent): void => {
 		// The answer to the first click of a double click can bring a text that nobody has read yet.
 		if (detail < 2) void requests.ask(draft.id, { expectedRev: revision.rev, schedule });
-	};
-	const ignoreRepeatedKey = (event: KeyboardEvent): void => {
-		if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement)
-			event.preventDefault();
 	};
 	const act = (action: () => Promise<void>) => () => {
 		// The pressed button leaves the screen, so the focus goes to where the answer appears.

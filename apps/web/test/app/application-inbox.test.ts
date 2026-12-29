@@ -331,6 +331,47 @@ describe("the inbox of the application", () => {
 		expect(alerts()).toEqual([]);
 	});
 
+	it("discards a reply after a question, and its unsaved text with it", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		await press("Discard draft");
+		expect(question()?.textContent).toMatch(/^Discard this draft\?/);
+		expect(hub.saves).toEqual([]);
+		await press("Discard the draft");
+		expect(hub.requests.at(-1)).toBe(`POST ${DRAFTS}/${id(411)}/discard`);
+		expect(hub.saves).toEqual([{ expectedRev: 1 }]);
+		expect(screen.getByText("The draft was discarded.")).toBeTruthy();
+		expect(field()).toMatchObject({ value: "Reply 11", readOnly: true });
+		expect([question(), alerts(), holdsWindow()]).toEqual([null, [], false]);
+		await press(/^Subject 12Email/, "Conversations");
+		expect(field().value).toBe("Reply 12");
+		await press(/^Subject 11Email/, "Conversations");
+		expect(screen.getByText("No reply draft")).toBeTruthy();
+	});
+
+	it.each([
+		[true, "The draft was discarded."],
+		[false, "The draft wasn't discarded. You can try again."],
+	])("reads back whether a discard without an answer was done: %s", async (done, words) => {
+		await open();
+		await openReply();
+		const { mail } = hub;
+		hub.mail = {
+			...mail,
+			async answer(request) {
+				const lost = request.url.endsWith("/discard");
+				const value = lost && !done ? undefined : await mail.answer(request);
+				if (lost) throw new Error("DYTEST lost answer");
+				return value;
+			},
+		};
+		await press("Discard draft");
+		await press("Discard the draft");
+		expect(screen.getByText(words)).toBeTruthy();
+		expect(hub.saves).toEqual([{ expectedRev: 1 }]);
+	});
+
 	it.each([
 		["offers a chosen time in the owner's time zone", true, "Choose a time"],
 		[
@@ -1081,6 +1122,11 @@ describe("closing the application with its mail", () => {
 		await openReply();
 		await press("Ask to send now");
 	};
+	const discardReply = async () => {
+		await openReply();
+		await press("Discard draft");
+		await press("Discard the draft");
+	};
 	it.each([
 		["the conversations", /conversations\?/, () => chooseAccount(/first/), 1],
 		["the messages", /messages$/, openReply, 1],
@@ -1088,6 +1134,7 @@ describe("closing the application with its mail", () => {
 		["a save of the reply", /revisions$/, saveReply, 1],
 		["the review", /outbox|scheduling/, reviewFirst, 2],
 		["a request for a send", /send-requests$/, askForSend, 1],
+		["a request to discard the reply", /discard$/, discardReply, 1],
 	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
 		await open();
 		hub.hold = path;
