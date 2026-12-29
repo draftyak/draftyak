@@ -628,7 +628,7 @@ describe("rust step", () => {
 			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
 			`cargo test ${app} desktop-tests --lib --test bundled_hub --test shell_acl --test sidecar --test window_security`,
 			`cargo test ${app} desktop,desktop-tests --lib`,
-			`cargo test ${app} desktop --test app_start`,
+			`cargo test ${app} desktop --test app_start --test shutdown_hub`,
 			`cargo test ${app} native-engine-tests --test approval_window`,
 			`cargo build ${app} desktop --bin draftyak-desktop`,
 		];
@@ -641,7 +641,9 @@ describe("rust step", () => {
 			...["shell_acl", "window_security"].map((name) =>
 				target(`tests/${name}.rs`, { "required-features": ["desktop-tests"] }),
 			),
-			target("tests/app_start.rs", { "required-features": ["desktop"] }),
+			...["app_start", "shutdown_hub"].map((name) =>
+				target(`tests/${name}.rs`, { "required-features": ["desktop"] }),
+			),
 			target("tests/approval_window.rs", { "required-features": ["native-engine-tests"] }),
 			...["bundled_hub", "sidecar"].map((name) => target(`tests/${name}.rs`)),
 		];

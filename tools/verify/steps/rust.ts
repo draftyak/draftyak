@@ -13,7 +13,7 @@ const appTests: Readonly<Record<string, readonly string[]>> = {
 	"desktop-tests": ["--lib", "bundled_hub", "shell_acl", "sidecar", "window_security"],
 	// The library once more with its windows and its tray, whose own tests need both.
 	"desktop,desktop-tests": ["--lib"],
-	desktop: ["app_start"],
+	desktop: ["app_start", "shutdown_hub"],
 	"native-engine-tests": ["approval_window"],
 };
 
