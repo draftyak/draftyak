@@ -28,6 +28,7 @@ const windowsJobNames = [
 	"windows-tests",
 	"windows-gate-tests",
 	"windows-hub-tests",
+	"windows-hub-mail-tests",
 ] as const;
 // The test partitions, without the job that they wait for.
 const windowsTestJobNames = windowsJobNames.slice(1);
@@ -84,6 +85,7 @@ const needs = (docsOnly = false): Needs => ({
 	"windows-tests": job("win32"),
 	"windows-gate-tests": job("win32"),
 	"windows-hub-tests": job("win32"),
+	"windows-hub-mail-tests": job("win32"),
 	macos: { result: "skipped", outputs: {} },
 	reserved: job(),
 	"reserved-windows": job("win32"),
@@ -178,6 +180,7 @@ describe("CI verification receipts", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
