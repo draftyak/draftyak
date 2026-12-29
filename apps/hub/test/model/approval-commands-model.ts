@@ -353,11 +353,10 @@ class Oracle implements Calls {
 		const target = at(this.items, item),
 			refusal = this.#refusal(device),
 			[fault, ...others] = refusal ? [refusal] : this.#itemFaults(target);
-		if (others.length === 0) {
-			if (fault?.kind === "schedule too far ahead") this.#seen[fault.kind]++;
-			if (fault?.kind === "item expired" && this.#undoable(target))
-				this.#seen["asked for an expired item"]++;
-			if (fault?.kind === "item ended") this.#seen["asked for an ended item"]++;
+		if (fault && others.length === 0 && this.#alone(fault.kind, target)) {
+			if (fault.kind === "schedule too far ahead") this.#seen[fault.kind]++;
+			if (fault.kind === "item expired") this.#seen["asked for an expired item"]++;
+			if (fault.kind === "item ended") this.#seen["asked for an ended item"]++;
 		}
 		if (fault) return fault.code;
 		for (const old of this.challenges) {
@@ -501,9 +500,11 @@ class Oracle implements Calls {
 		);
 		return faults;
 	}
-	/** Whether no other rule of the hub gives the same answer. */
+	/** Whether no other rule known here gives the same answer. */
 	#alone(kind: Fault["kind"], item: Item): boolean {
 		if (kind === "item expired") return this.#undoable(item);
+		if (kind === "item ended" || kind === "item already approved")
+			return this.wall < item.expiresAt;
 		// Storing an approved item refuses that too. One that needs a second approval isn't stored yet.
 		return kind !== "before its item" || item.approvals > 1;
 	}
@@ -909,7 +910,7 @@ class World implements Calls {
 		const first = right.signature.startsWith("A") ? "B" : "A";
 		return { ...right, signature: first + right.signature.slice(1) };
 	}
-	claim(item: number): void {
+	claim(item: number): string {
 		const { f } = this,
 			{ id, draft } = at(this.#items, item),
 			{ ownerId, kind } = this.#ownerOf(draft),
@@ -919,17 +920,26 @@ class World implements Calls {
 				version: version(f, id),
 				accountGeneration: f.readAccount(ownerId)?.generation ?? 0,
 			};
-		f.target.write((tx, scope) => {
-			const facts = readSendClaim(
-				f.verifier,
-				tx,
-				scope,
-				claimApprovedSend(f.verifier, tx, scope, input),
-			);
-			// At its very last moment an item can be claimed, but no ticket can be issued any more.
-			if (token && f.time.wall < facts.deliverBy)
-				this.#sends.storage.insertInTransaction(tx, ticketFor(facts, token, kind));
-		});
+		let claimed = false;
+		try {
+			f.target.write((tx, scope) => {
+				const facts = readSendClaim(
+					f.verifier,
+					tx,
+					scope,
+					claimApprovedSend(f.verifier, tx, scope, input),
+				);
+				claimed = true;
+				// At its very last moment an item can be claimed, but no ticket can be issued any more.
+				if (token && f.time.wall < facts.deliverBy)
+					this.#sends.storage.insertInTransaction(tx, ticketFor(facts, token, kind));
+			});
+			return "done";
+		} catch (error) {
+			// The write gives a refused ticket the same answer. It must not hide a claim that went through.
+			if (claimed) return "claimed, but its ticket was refused";
+			throw error;
+		}
 	}
 	settle(item: number, end: End): void {
 		const { f, storage } = this.#sends,
