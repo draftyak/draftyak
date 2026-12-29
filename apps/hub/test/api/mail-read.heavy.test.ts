@@ -235,6 +235,37 @@ describe("what is shown", () => {
 		});
 	});
 
+	it("shows a mail as the owner's once the hub knows that it sent it, not by its labels", async () => {
+		const box = await f.mailbox();
+		const from = [{ address: box.address, name: "DYTEST Owner" }];
+		const labels = ["SENT"];
+		const header = "<dytest-own@example.org>";
+		const [asked, own, forged] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2, labels, mail: { from, messageId: header } },
+			{ thread: "a", at: 3, labels, mail: { from, messageId: "<dytest-forged@example.org>" } },
+		]) as [string, string, string];
+		const conversationId = onlyConversation(box);
+		const directions = (): [string, string][] =>
+			(messages(conversationId).messages as EmailMessage[]).map(({ id, direction }) => [
+				id,
+				direction,
+			]);
+		expect(directions()).toEqual(
+			expect.arrayContaining([asked, own, forged].map((id) => [id, "inbound"])),
+		);
+		box.sent(own, header);
+		const shown = directions();
+		expect(shown).toHaveLength(3);
+		expect(shown).toEqual(
+			expect.arrayContaining([
+				[asked, "inbound"],
+				[own, "outbound"],
+				[forged, "inbound"],
+			]),
+		);
+	});
+
 	it("keeps hostile subjects and names as data and cuts them to their limits", async () => {
 		const box = await f.mailbox();
 		const hostile = `<script>alert(1)</script>\u202E"',;=\n${"x".repeat(5000)}`;

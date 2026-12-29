@@ -14,6 +14,7 @@ import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
+import { forgetOwnMail, purgeOwnMail } from "./own-mail.ts";
 import { firstMetadataReceipt, readMetadataReceipt } from "./receipt.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
 
@@ -663,6 +664,7 @@ export class NativeMetadataStore {
 							"DELETE FROM main.content_messages WHERE id=? AND account_id=? AND generation=?",
 							[before.id, value.accountId, value.generation],
 						);
+						forgetOwnMail(sql, value.accountId, before.providerId);
 						changed.add(before.id);
 						threads.add(id(previous.conversationId));
 					}
@@ -768,7 +770,8 @@ export class NativeMetadataStore {
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
 			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
 			const runs = purgeDraftRuns(sql, ref.accountId);
-			let deleted = raw.deleted + contacts.deleted + runs.deleted;
+			const own = purgeOwnMail(sql, ref.accountId, CONTENT_PURGE_BATCH);
+			let deleted = raw.deleted + contacts.deleted + runs.deleted + own.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -849,7 +852,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || contacts.more || runs.more || metadataMore || linksMore;
+			const more = raw.more || contacts.more || runs.more || own.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);

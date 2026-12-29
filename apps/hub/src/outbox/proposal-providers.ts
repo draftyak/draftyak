@@ -1,4 +1,3 @@
-import { isMessageId } from "@draftyak/mime";
 import type { Account } from "@draftyak/protocol/entities/account";
 import { oneLine } from "@draftyak/protocol/entities/common";
 import type { ChatDraftContent } from "@draftyak/protocol/entities/draft";
@@ -24,6 +23,7 @@ import { assertStoreTransaction, type SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/account-ref.ts";
 import { NativeMetadataStore } from "../sync/apply.ts";
 import { type NativeChatConversation, NativeChatStore } from "../sync/chat-store.ts";
+import { messageIds } from "../sync/own-mail.ts";
 import { NativeParsedStore } from "../sync/parsed.ts";
 import { NativeRawStore } from "../sync/raw-store.ts";
 import type { NativeProposalFacts, NativeProposalProviders } from "./propose.ts";
@@ -53,13 +53,6 @@ const original = Object.freeze({
 	destroyReplies: NativeReplySourceStore.prototype.destroy,
 	destroyRevisions: NativeDraftRevisions.prototype.destroy,
 });
-
-/** The usable ids in a header, without the comments that may stand between them. */
-const messageIds = (header = ""): readonly string[] =>
-	header
-		.replace(/\([^()]*\)/g, " ")
-		.match(/<[^<>\s]+>/g)
-		?.filter(isMessageId) ?? [];
 
 /**
  * As RFC 5322, 3.6.4 has it. A mail without a usable id of its own is answered by its thread and

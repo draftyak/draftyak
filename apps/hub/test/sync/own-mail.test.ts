@@ -1,0 +1,121 @@
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
+import type { Mailbox, MailboxParts, ReceivedMail } from "../drafts/mailbox-fixture.ts";
+import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+
+requireLoopbackNetworkGuard();
+const [
+	{ newId },
+	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
+	{ purgeOwnMail, saveVerifiedSend },
+	{ bootstrap, closeFixture, fixture, owner },
+	{ mailbox },
+] = await Promise.all([
+	import("../../src/kernel/ids.ts"),
+	import("../../src/kernel/namespaces.ts"),
+	import("../../src/sync/own-mail.ts"),
+	import("../authz/native-fixture.ts"),
+	import("../drafts/mailbox-fixture.ts"),
+]);
+
+const hub = Object.fromEntries(
+	Object.entries(HUB_NAMESPACES).filter(([name]) => !["audit", "core", "devices"].includes(name)),
+);
+let native: Awaited<ReturnType<typeof fixture>>;
+let box: Mailbox;
+const boxes: Mailbox[] = [];
+const parts = (): MailboxParts => ({
+	store: native.store,
+	audit: native.audit,
+	devices: native.registry,
+	key: native.key,
+	ownerUserId: owner(native),
+});
+beforeAll(async () => {
+	native = await fixture({ ...hub, ...CONTENT_NAMESPACES });
+	await bootstrap(native);
+}, 60_000);
+afterEach(() => {
+	for (const open of boxes.splice(0)) open.destroy();
+});
+afterAll(async () => {
+	if (native) await closeFixture(native);
+});
+
+const OWNER = "dytest-owner@example.invalid";
+const STRANGER = "Sender <sender@example.invalid>";
+const mailId = (name: string): string => `<${name}@example.org>`;
+function open(): Mailbox {
+	box = mailbox(parts());
+	boxes.push(box);
+	return box;
+}
+/** Stores the receipt's evidence for a mail with this provider id and Message-ID. */
+const proven = (providerId: string, messageIdHeader: string): boolean =>
+	native.store.write((tx) =>
+		saveVerifiedSend(tx, {
+			accountId: box.account.id,
+			attemptId: newId(),
+			providerId,
+			messageIdHeader,
+		}),
+	);
+const receive = (name: string, at: number, mail: ReceivedMail = {}): Promise<NativeParsedRecord> =>
+	box.receive({
+		threadId: "DYTEST-thread",
+		providerId: `DYTEST-${name}`,
+		internalDate: at,
+		headers: [`Message-ID: ${mailId(name)}`],
+		...mail,
+	});
+const rows = (): unknown[] =>
+	native.store.read((sql) =>
+		sql.all("SELECT provider_id AS id,kind FROM main.content_own_mail WHERE account_id=?", [
+			box.account.id,
+		]),
+	);
+
+describe("the direction of a stored mail", () => {
+	it("is outbound with the receipt of the hub's own send, before or after the sync", async () => {
+		open();
+		expect(proven("DYTEST-early", mailId("early"))).toBe(true);
+		const early = await receive("early", 1, { from: OWNER, to: STRANGER });
+		expect(early.mail.direction).toBe("outbound");
+		const late = await receive("late", 2, { from: OWNER, to: STRANGER });
+		expect(late.mail.direction).toBe("inbound");
+		expect(proven("DYTEST-late", mailId("late"))).toBe(true);
+		expect(box.read(late)?.mail.direction).toBe("outbound");
+		expect(proven("DYTEST-late", mailId("late"))).toBe(false);
+	});
+
+	it("stays inbound without evidence, whatever the From line and the labels say", async () => {
+		open();
+		const forged = await receive("forged", 1, { from: OWNER });
+		box.relabel(forged, ["SENT"]);
+		expect((await box.reparse(forged, { from: OWNER })).mail.direction).toBe("inbound");
+	});
+
+	it("stays inbound when the bytes aren't the sent mail's", async () => {
+		open();
+		for (const name of ["other-id", "stranger", "two-ids"])
+			proven(`DYTEST-${name}`, mailId(name === "other-id" ? "another" : name));
+		const from = { from: OWNER };
+		expect((await receive("other-id", 1, from)).mail.direction).toBe("inbound");
+		expect((await receive("stranger", 2)).mail.direction).toBe("inbound");
+		const headers = [`Message-ID: ${mailId("two-ids")} ${mailId("more")}`];
+		expect((await receive("two-ids", 3, { ...from, headers })).mail.direction).toBe("inbound");
+	});
+});
+
+it("removes an account's rows in bounded steps, and adds none while the account is removed", () => {
+	open();
+	for (const name of ["a", "b", "c"]) proven(name, mailId(name));
+	const purge = () => native.store.write((tx) => purgeOwnMail(tx, box.account.id, 2));
+	expect(purge()).toEqual({ deleted: 2, more: true });
+	expect(purge()).toEqual({ deleted: 1, more: false });
+	box.database.write((scope) =>
+		box.accounts.replace(scope, { ...box.account, status: "disconnecting" }, 1),
+	);
+	expect(proven("d", mailId("d"))).toBe(false);
+	expect(rows()).toEqual([]);
+});

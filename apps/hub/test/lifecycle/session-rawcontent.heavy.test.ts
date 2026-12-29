@@ -29,6 +29,7 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 		"content_conversations",
 		"content_message_tokens",
 		"content_messages",
+		"content_own_mail",
 		"content_pages",
 		"content_parsed_fts",
 		"content_parsed_messages",
