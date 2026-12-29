@@ -7,8 +7,11 @@ import {
 	createScheduledSendsController,
 	type ScheduledActionStatus,
 	type ScheduledSendsPort,
+	SendApprovalError,
 	type SendApprovalPort,
+	type SendApprovalProblem,
 } from "../../src/desktop-scheduling/scheduled-sends-controller.ts";
+import { proposal } from "../composer/draft-fixtures.ts";
 import { NOW, page, send, ulid, ZONE } from "./sends-fixture.ts";
 
 const schedule: ScheduleAt = Object.freeze({
@@ -31,6 +34,8 @@ const unchanged = (
 	stateReason: ApiOutboxCancelResult["stateReason"] = null,
 ): ApiOutboxCancelResult => ({ outboxId: id, outcome: "unchanged", state, stateReason });
 
+/** The send that a new approval is asked for. */
+const asked = proposal(70, "PENDING_APPROVAL");
 /** Another send of the draft that belongs to send(draft). */
 const again = (sequence: number, draft: number, options?: Parameters<typeof send>[1]) => {
 	const other = send(sequence, options);
@@ -48,10 +53,15 @@ function harness(first: ApiScheduledSendPage = page([send(1), send(2, { reason: 
 			order.push("cancel");
 			return cancelled(id);
 		}),
+		getOutboxItem: vi.fn<ScheduledSendsPort["getOutboxItem"]>(async () => {
+			order.push("item");
+			return asked;
+		}),
 	};
 	const approval = {
 		requestApproval: vi.fn<SendApprovalPort["requestApproval"]>(async () => {
 			order.push("approval");
+			return asked;
 		}),
 	};
 	const controller = createScheduledSendsController(port, approval);
@@ -194,7 +204,90 @@ describe("changing a scheduled send", () => {
 		);
 		expect(Object.isFrozen(approval.requestApproval.mock.calls[0]?.[0])).toBe(true);
 		expect(statuses).toEqual(["cancelling", "requesting", "approval_requested"]);
-		expect(order).toEqual(["list", "approval", "list"]);
+		expect(order).toEqual(["list", "approval", "list", "item"]);
+		expect(port.getOutboxItem).toHaveBeenCalledExactlyOnceWith(asked.id, {
+			signal: expect.any(AbortSignal),
+		});
+		expect(controller.getSnapshot().action).toMatchObject({ item: asked, problem: null });
+	});
+
+	it("follows the new send until it is over", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.sendNow(ulid(1));
+		for (const state of ["APPROVED", "SENDING", "SENT"] as const) {
+			const item = proposal(70, state);
+			port.getOutboxItem.mockResolvedValueOnce(item);
+			await controller.refetch(new AbortController().signal);
+			expect(controller.getSnapshot().action).toMatchObject({ status: "approval_requested", item });
+		}
+		port.getOutboxItem.mockClear();
+		await controller.refetch(new AbortController().signal);
+		expect(port.getOutboxItem).not.toHaveBeenCalled();
+	});
+
+	it("leaves a new time to the list once it is approved", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.reschedule(ulid(1), schedule);
+		expect(controller.getSnapshot().action?.item).toEqual(asked);
+		port.pageScheduledSends.mockResolvedValue(page([again(4, 1)]));
+		port.getOutboxItem.mockResolvedValue(proposal(70, "SCHEDULED"));
+		await controller.refetch(new AbortController().signal);
+		expect(controller.getSnapshot().action).toMatchObject({
+			status: "scheduled_again",
+			item: null,
+		});
+	});
+
+	it("forgets the new send once the hub doesn't have it any more", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.sendNow(ulid(1));
+		port.getOutboxItem.mockRejectedValueOnce(
+			Object.assign(new Error("DYTEST"), { code: "NOT_FOUND" }),
+		);
+		await controller.refetch(new AbortController().signal);
+		expect(controller.getSnapshot()).toMatchObject({
+			reading: "current",
+			action: { status: "approval_requested", item: null },
+		});
+	});
+
+	it("shows the new list but reports a failed reading when only the new send can't be read", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.sendNow(ulid(1));
+		port.pageScheduledSends.mockResolvedValue(page([send(3)]));
+		port.getOutboxItem.mockRejectedValueOnce(new Error("DYTEST offline"));
+		await expect(controller.refetch(new AbortController().signal)).rejects.toThrow();
+		expect(controller.getSnapshot()).toMatchObject({
+			list: { sends: [{ item: { id: ulid(3) } }] },
+			reading: "failed",
+			action: { item: asked },
+		});
+	});
+
+	it("keeps the report of an action that began while an older send was read", async () => {
+		const { port, controller } = harness();
+		await controller.load();
+		await controller.sendNow(ulid(1));
+		const answer = Promise.withResolvers<typeof asked>();
+		port.getOutboxItem.mockReturnValueOnce(answer.promise);
+		const reading = controller.load();
+		await vi.waitFor(() => expect(port.getOutboxItem).toHaveBeenCalledTimes(2));
+		port.cancelOutboxItem.mockResolvedValueOnce(unchanged(ulid(2), "SENDING"));
+		const acting = controller.cancel(ulid(2));
+		await vi.waitFor(() =>
+			expect(controller.getSnapshot().action).toMatchObject({ status: "too_late" }),
+		);
+		answer.resolve(proposal(70, "SENT"));
+		await Promise.all([reading, acting]);
+		expect(controller.getSnapshot().action).toMatchObject({
+			status: "too_late",
+			send: { item: { id: ulid(2) } },
+			item: null,
+		});
 	});
 
 	it("asks again for a missed send, which the hub no longer has to cancel", async () => {
@@ -261,20 +354,28 @@ describe("changing a scheduled send", () => {
 		expect(approval.requestApproval).not.toHaveBeenCalled();
 	});
 
-	it("says so when the send is cancelled but its approval didn't open", async () => {
+	it.each<[SendApprovalProblem, Error]>([
+		["unknown", new Error("DYTEST window")],
+		["changed", new SendApprovalError("changed")],
+		["FLAGS_CHANGED", new SendApprovalError("FLAGS_CHANGED")],
+	])("says %s when the send is cancelled but no new one waits", async (problem, error) => {
 		const { port, approval, controller, statuses } = harness();
 		await controller.load();
-		approval.requestApproval.mockRejectedValueOnce(new Error("DYTEST window"));
+		approval.requestApproval.mockRejectedValueOnce(error);
 		await controller.sendNow(ulid(1));
 		expect(controller.getSnapshot().action).toMatchObject({
 			intent: "send_now",
 			status: "approval_failed",
 			state: "CANCELLED",
+			item: null,
+			problem,
 		});
+		expect(port.getOutboxItem).not.toHaveBeenCalled();
 		port.cancelOutboxItem.mockResolvedValueOnce(unchanged(ulid(1), "CANCELLED"));
 		await controller.retry();
 		expect(approval.requestApproval).toHaveBeenCalledTimes(2);
 		expect(statuses.at(-1)).toBe("approval_requested");
+		expect(controller.getSnapshot().action).toMatchObject({ item: asked, problem: null });
 	});
 
 	it("replaces its report when the draft is scheduled again later", async () => {
@@ -402,6 +503,7 @@ it("works with the hub's typed client", async () => {
 		[200, page([send(1), send(2)])],
 		[200, cancelled(ulid(1))],
 		[200, page([send(2)])],
+		[200, asked],
 		[404, { code: "NOT_FOUND" }],
 		[200, page([])],
 	] as const;
@@ -417,7 +519,7 @@ it("works with the hub's typed client", async () => {
 		},
 	};
 	const baseUrl = new URL("https://dytest-hub.example.invalid");
-	const requestApproval = vi.fn<SendApprovalPort["requestApproval"]>(async () => {});
+	const requestApproval = vi.fn<SendApprovalPort["requestApproval"]>(async () => asked);
 	const controller = createScheduledSendsController(createApiClient({ baseUrl, transport }), {
 		requestApproval,
 	});
@@ -434,6 +536,7 @@ it("works with the hub's typed client", async () => {
 	});
 	const list = "GET /api/v1/scheduling/outbox";
 	const cancel = (id: string) => `POST /api/v1/scheduling/outbox/${id}/cancel`;
-	expect(requests).toEqual([list, cancel(ulid(1)), list, cancel(ulid(2)), list]);
+	const item = `GET /api/v1/outbox/${asked.id}`;
+	expect(requests).toEqual([list, cancel(ulid(1)), list, item, cancel(ulid(2)), list]);
 	expect(requestApproval).toHaveBeenCalledOnce();
 });

@@ -1,4 +1,5 @@
 import type { ApiOutboxCancelResult, ApiScheduledSend } from "@draftyak/client";
+import type { OutboxItem, OutboxState } from "@draftyak/protocol/entities/outbox";
 import type { ScheduleAt } from "@draftyak/protocol/snapshot";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
@@ -11,8 +12,12 @@ import { createSchedulingNoticeController } from "../../src/desktop-scheduling/n
 import {
 	createScheduledSendsController,
 	type ScheduledSendsPort,
+	SendApprovalError,
 	type SendApprovalPort,
+	type SendApprovalProblem,
 } from "../../src/desktop-scheduling/scheduled-sends-controller.ts";
+import { approvalsHarness, closeApprovals } from "../approvals/approvals-fixture.ts";
+import { proposal } from "../composer/draft-fixtures.ts";
 import { NOW, page, send, ulid, ZONE } from "./sends-fixture.ts";
 
 const settings: DesktopScheduledViewProps["settings"] = {
@@ -26,6 +31,7 @@ async function mount(
 	props: Partial<DesktopScheduledViewProps> = {},
 ) {
 	let listed = sends;
+	let requested = proposal(70, "PENDING_APPROVAL");
 	const port = {
 		pageScheduledSends: vi.fn<ScheduledSendsPort["pageScheduledSends"]>(async () =>
 			page(listed, change),
@@ -34,8 +40,9 @@ async function mount(
 			listed = listed.filter(({ item }) => item.id !== outboxId);
 			return { outboxId, outcome: "cancelled", state: "CANCELLED", stateReason: null };
 		}),
+		getOutboxItem: vi.fn<ScheduledSendsPort["getOutboxItem"]>(async () => requested),
 	};
-	const requestApproval = vi.fn<SendApprovalPort["requestApproval"]>(async () => {});
+	const requestApproval = vi.fn<SendApprovalPort["requestApproval"]>(async () => requested);
 	const controller = createScheduledSendsController(port, { requestApproval });
 	const notice = createSchedulingNoticeController({
 		getSchedulingNotice: async () => ({ acknowledgedAt: 1 }),
@@ -49,7 +56,12 @@ async function mount(
 		listed = next;
 		await act(() => controller.load());
 	};
-	return { controller, port, requestApproval, show, view };
+	/** The hub's news about the send that waits for a new approval. */
+	const become = async (item: OutboxItem) => {
+		requested = item;
+		await act(() => controller.load());
+	};
+	return { controller, port, requestApproval, show, become, view };
 }
 
 const row = (sequence: number): HTMLElement => {
@@ -81,8 +93,9 @@ beforeEach(() => {
 		timeZone: "Europe/London",
 	});
 });
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+	await closeApprovals();
 	vi.restoreAllMocks();
 	vi.useRealTimers();
 });
@@ -251,8 +264,11 @@ describe("the scheduled messages", () => {
 				.mockRejectedValueOnce(new Error("DYTEST offline"))
 				.mockResolvedValue(page([])),
 			cancelOutboxItem: vi.fn<ScheduledSendsPort["cancelOutboxItem"]>(),
+			getOutboxItem: vi.fn<ScheduledSendsPort["getOutboxItem"]>(),
 		};
-		const controller = createScheduledSendsController(port, { requestApproval: async () => {} });
+		const controller = createScheduledSendsController(port, {
+			requestApproval: vi.fn<SendApprovalPort["requestApproval"]>(),
+		});
 		const notice = createSchedulingNoticeController({
 			getSchedulingNotice: async () => ({ acknowledgedAt: 1 }),
 			acknowledgeSchedulingNotice: async () => ({ acknowledgedAt: 1 }),
@@ -432,6 +448,137 @@ describe("changing a scheduled message", () => {
 		expect(buttons(report())).toEqual(["Try again", "Open the draft", "Dismiss"]);
 		await press("Open the draft", report());
 		expect(opened).toHaveBeenCalledExactlyOnceWith(ulid(5001));
+	});
+
+	it.each<[SendApprovalProblem, RegExp, boolean]>([
+		["changed", /The draft was changed after you planned this message\. Open the draft/, false],
+		["refused", /The hub refused to prepare it\. Open the draft and ask there\./, true],
+		["unknown", /it isn't clear whether it took the new request\./, true],
+		["SCHEDULE_LIMIT", /^When you asked, this account had 100 scheduled sends/, true],
+	])("says why no new send waits after %s", async (problem, text, repeatable) => {
+		const { requestApproval } = await mount([send(1)], {}, { onOpenDraft: () => {} });
+		requestApproval.mockRejectedValueOnce(new SendApprovalError(problem));
+		await press("Send now");
+		await press("Continue to approval");
+		const [first, second] = [...report().querySelectorAll("p")].map((line) => line.textContent);
+		expect(first).toContain("won't be sent until you approve it");
+		expect(second).toMatch(text);
+		expect(buttons(report())).toEqual([
+			...(repeatable ? ["Try again"] : []),
+			"Open the draft",
+			"Dismiss",
+		]);
+	});
+});
+
+describe("a message that waits for a new approval", () => {
+	const OPEN = "Open the trusted window";
+	const item = (state: OutboxState, change = {}) => proposal(70, state, change);
+
+	async function asked(way: "Send now" | "Reschedule" = "Send now") {
+		const { approvals, openReview, cancelOutboxItem } = approvalsHarness();
+		const mounted = await mount([send(1)], {}, { approvals, onOpenDraft: () => {} });
+		await press(way);
+		if (way === "Reschedule") await press("Tomorrow at 09:00");
+		await press("Continue to approval");
+		return { ...mounted, openReview, cancelOutboxItem };
+	}
+
+	it.each([
+		["Send now", "It goes out only after you approve it."],
+		["Reschedule", "Its new time counts only after you approve it."],
+	] as const)("is a draft again after %s, and leads to the window once more", async (way, text) => {
+		const { openReview } = await asked(way);
+		expect(within(report()).getAllByRole("status")[0]?.textContent).toBe(
+			`The message to dytest-1@example.invalid is a draft again. ${text}`,
+		);
+		expect(buttons(report())).toEqual([OPEN, "Open the draft", "Dismiss"]);
+		await press(OPEN);
+		expect(openReview).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "send", ids: [item("PENDING_APPROVAL").id] },
+			expect.any(AbortSignal),
+		);
+	});
+
+	it("can be taken back once it is approved, and is a draft again then", async () => {
+		const { become, cancelOutboxItem } = await asked();
+		await become(item("APPROVED", { updatedAt: NOW, notBefore: NOW + 10_000 }));
+		expect(report().textContent).toContain("The message to dytest-1@example.invalid is approved.");
+		expect(within(report()).getByRole("timer").textContent).toBe("10 more seconds");
+		expect(buttons(report())).toEqual(["Take back", "Dismiss"]);
+		await press("Take back");
+		expect(cancelOutboxItem).toHaveBeenCalledOnce();
+		await become(item("CANCELLED"));
+		expect(report().textContent).toBe(
+			"The message to dytest-1@example.invalid was taken back. It is back in your drafts.Open the draftDismiss",
+		);
+	});
+
+	it.each<[OutboxState, object, string, "status" | "alert", string[]]>([
+		["SENDING", {}, "The message to X is on its way.", "status", []],
+		["RETRY_WAIT", {}, "The message to X is on its way.", "status", []],
+		["UNKNOWN", {}, "The hub doesn't know yet whether the message to X was sent.", "status", []],
+		["SENT", {}, "The message to X was sent.", "status", []],
+		[
+			"FAILED",
+			{},
+			"Sending the message to X failed. It is back in your drafts.",
+			"alert",
+			["Open the draft"],
+		],
+		[
+			"REJECTED",
+			{},
+			"You refused the message to X, so it won't be sent. It is back in your drafts.",
+			"status",
+			["Open the draft"],
+		],
+		[
+			"SUPERSEDED",
+			{},
+			"The draft of the message to X was changed, so it won't be sent as it was.",
+			"status",
+			["Open the draft"],
+		],
+		[
+			"EXPIRED",
+			{},
+			"The message to X wasn't approved in time. It is back in your drafts.",
+			"status",
+			["Open the draft"],
+		],
+		[
+			"NEEDS_REAPPROVAL",
+			{ stateReason: "credential_lost" },
+			"The message to X wasn't sent and needs a new approval. It is back in your drafts.",
+			"alert",
+			["Open the draft"],
+		],
+		[
+			"NEEDS_REAPPROVAL",
+			{ stateReason: "not_found" },
+			"The message to X may have gone out. Check the conversation before you send it again.",
+			"alert",
+			["Open the draft"],
+		],
+	])("reports what the hub says of it: %s %j", async (state, change, text, role, offered) => {
+		const { become } = await asked();
+		await become(item(state, change));
+		expect(within(report()).getAllByRole(role)[0]?.textContent).toBe(
+			text.replace("X", "dytest-1@example.invalid"),
+		);
+		expect(buttons(report())).toEqual([...offered, "Dismiss"]);
+	});
+
+	it("keeps the focus in the view when the pressed button goes away", async () => {
+		const { become } = await asked();
+		const open = within(report()).getByRole("button", { name: OPEN });
+		open.focus();
+		await become(item("REJECTED"));
+		expect(open.isConnected).toBe(false);
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { level: 2, name: "Scheduled messages" }),
+		);
 	});
 });
 
