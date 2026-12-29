@@ -172,6 +172,7 @@ const heldRows = (sourceOf: (file: string) => string): (readonly [string, string
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
@@ -328,6 +329,7 @@ const checkoutJobs: readonly (readonly [string, string])[] = [
 		"windows-tests",
 		"windows-gate-tests",
 		"windows-hub-tests",
+		"windows-hub-mail-tests",
 		"macos",
 		"reserved",
 		"reserved-windows",
@@ -2280,13 +2282,13 @@ describe("workflow policy", () => {
 		],
 		[
 			"required without the reserved jobs",
-			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]",
-			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, macos]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos, reserved, reserved-windows, reserved-heavy]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos]",
 		],
 		[
 			"required without the reserved heavy job",
-			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]",
-			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, macos, reserved, reserved-windows]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos, reserved, reserved-windows, reserved-heavy]",
+			"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos, reserved, reserved-windows]",
 		],
 		// The gate, the pre-install check and the commands they guard.
 		[
@@ -2396,6 +2398,7 @@ describe("workflow policy", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"windows",
 			"macos",
 			"reserved",
@@ -2416,6 +2419,7 @@ describe("workflow policy", () => {
 				"windows-tests",
 				"windows-gate-tests",
 				"windows-hub-tests",
+				"windows-hub-mail-tests",
 				"macos",
 				"reserved",
 				"reserved-windows",
@@ -2663,6 +2667,7 @@ describe("workflow policy", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
@@ -4331,6 +4336,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		"windows-tests",
 		"windows-gate-tests",
 		"windows-hub-tests",
+		"windows-hub-mail-tests",
 		"macos",
 		"reserved",
 		"reserved-windows",
@@ -4359,6 +4365,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		[ciFile, "windows-tests", installStep, preinstallStep],
 		[ciFile, "windows-gate-tests", installStep, preinstallStep],
 		[ciFile, "windows-hub-tests", installStep, preinstallStep],
+		[ciFile, "windows-hub-mail-tests", installStep, preinstallStep],
 		[ciFile, "macos", installStep, preinstallStep],
 		[ciFile, "reserved", installStep, preinstallStep],
 		[ciFile, "reserved-windows", installStep, preinstallStep],
@@ -4588,6 +4595,17 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				"install",
 				warmUp,
 				"pnpm verify --profile windows-hub-tests",
+				"actions/cache/save",
+			],
+			"windows-hub-mail-tests": [
+				...head,
+				"source",
+				...rust,
+				...pnpm,
+				"actions/cache/restore",
+				"install",
+				warmUp,
+				"pnpm verify --profile windows-hub-mail-tests",
 				"actions/cache/save",
 			],
 			macos: [
@@ -7449,7 +7467,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		// Windows container service's in ci.yml's Windows jobs, spikes.yml's Linux packages, Docker
 		// engine and Node versions, and security.yml's binding tests.
 		const service = "      - name: Initialize the Windows container service\n";
-		expect(ci.split(service).length).toBe(6);
+		expect(ci.split(service).length).toBe(7);
 		expect(spikes).toContain("      - name: Linux packages\n");
 		expect(spikes).toContain("      - name: Docker engine\n");
 		expect(spikes).toContain("      - name: fetch-node\n");
@@ -7460,7 +7478,13 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		// Any other form of one is read as any other step: a word more, another job or workflow.
 		const engine = "$dockerOs = docker version --format '{{.Server.Os}}'\n";
 		const changed: (readonly [string, string, string])[] = [
-			...["windows", "windows-tests", "windows-gate-tests", "windows-hub-tests"].map(
+			...[
+				"windows",
+				"windows-tests",
+				"windows-gate-tests",
+				"windows-hub-tests",
+				"windows-hub-mail-tests",
+			].map(
 				(id) => [ciFile, inJob(ci, id, engine, `${engine}          iex $dockerOs\n`), id] as const,
 			),
 			[
@@ -7518,6 +7542,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"reserved-windows",
 		]) {
 			const named = elsewhere.replace("\n  a:\n", `\n  ${id}:\n`);
@@ -13492,7 +13517,12 @@ describe("Windows verification workload partition", () => {
 	}
 	const jobs = (text: string): Record<string, PartitionJob> =>
 		(parseYaml(text).value as unknown as { jobs: Record<string, PartitionJob> }).jobs;
-	const testJobs = ["windows-tests", "windows-gate-tests", "windows-hub-tests"] as const;
+	const testJobs = [
+		"windows-tests",
+		"windows-gate-tests",
+		"windows-hub-tests",
+		"windows-hub-mail-tests",
+	] as const;
 
 	it("requires all Windows workloads side by side after the core one, with separate profiles and unchanged native custody", () => {
 		const current = source();
@@ -13501,8 +13531,10 @@ describe("Windows verification workload partition", () => {
 			tests = ci["windows-tests"],
 			gate = ci["windows-gate-tests"],
 			hub = ci["windows-hub-tests"],
+			mail = ci["windows-hub-mail-tests"],
 			core = ci.windows;
-		if (!tests || !gate || !hub || !core) throw new Error("all Windows workloads must exist");
+		if (!tests || !gate || !hub || !mail || !core)
+			throw new Error("all Windows workloads must exist");
 		const eventPrefix =
 			"needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ";
 		const nativeTransport = "needs.changes.outputs.native-transport == 'true'";
@@ -13514,6 +13546,8 @@ describe("Windows verification workload partition", () => {
 		expect(tests.if).toBe("needs.windows.result == 'success' && " + shardSelection);
 		expect(hub.needs).toEqual(tests.needs);
 		expect(hub.if).toBe(tests.if);
+		expect(mail.needs).toEqual(tests.needs);
+		expect(mail.if).toBe(tests.if);
 		// The gate's slow tests run unless the changes job leaves them out, as in the cheap job.
 		expect(gate.needs).toEqual(tests.needs);
 		expect(gate.if).toBe(
@@ -13530,16 +13564,18 @@ describe("Windows verification workload partition", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
 			"reserved-heavy",
 		]);
-		// Each partition's profile decides which of the gate's tests it runs, so no variable does.
+		// Each partition's profile decides which tests it runs, so no variable of the job does.
 		for (const [name, profile, budget] of [
 			["windows-tests", "windows-tests", 60],
 			["windows-gate-tests", "windows-gate-tests", 60],
 			["windows-hub-tests", "windows-hub-tests", 45],
+			["windows-hub-mail-tests", "windows-hub-mail-tests", 45],
 			["windows", "windows-core", 90],
 		] as const) {
 			const selected = ci[name];
@@ -13631,6 +13667,7 @@ describe("Windows verification workload partition", () => {
 		["windows-gate-tests", 60, 61],
 		["windows-hub-tests", 45, 30],
 		["windows-hub-tests", 45, 46],
+		["windows-hub-mail-tests", 45, 46],
 	] as const)("refuses %s time budget drift from %i to %i", (name, before, after) => {
 		const current = source();
 		expect(checkWorkflow(file, current, toolchain)).toEqual([]);
@@ -13676,7 +13713,8 @@ describe("Windows verification workload partition", () => {
 		],
 		[
 			"profile",
-			(text) => text.replace(/--profile windows-(?:gate-|hub-)?tests/, "--profile default"),
+			(text) =>
+				text.replace(/--profile windows-(?:gate-|hub-|hub-mail-)?tests/, "--profile default"),
 		],
 		[
 			"serial package orchestration",

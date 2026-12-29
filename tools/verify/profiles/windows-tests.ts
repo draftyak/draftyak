@@ -10,14 +10,20 @@ import {
 
 const selections = ["--filter=@draftyak/verify", "--filter=!@draftyak/verify"] as const;
 const unsupported = "Windows test partition no longer matches the default test step";
-// What a partition takes of the first selection, as the value of DRAFTYAK_GATE_TESTS that
-// tools/verify/vitest.config.ts reads, and of the second, as one more filter; null takes nothing.
-// A positive filter beside the first selection's own would union the two, rather than intersect them.
+type Part = { readonly filter?: string; readonly env?: Readonly<Record<string, string>> } | null;
+const hubPart = (mail: "false" | "only"): Part => ({
+	filter: "--filter=@draftyak/hub",
+	env: { DRAFTYAK_HUB_MAIL_TESTS: mail },
+});
+// What a partition takes of each selection; null takes nothing. The vitest.config.ts of tools/verify
+// and of apps/hub read the variables: false leaves a package's named tests out, only runs no others. A
+// positive filter beside the first selection's own would union the two, rather than intersect them.
 const partitions = {
-	gate: ["only", null],
-	hub: [null, "--filter=@draftyak/hub"],
-	other: ["false", "--filter=!@draftyak/hub"],
-} as const;
+	gate: [{ env: { DRAFTYAK_GATE_TESTS: "only" } }, null],
+	hub: [null, hubPart("false")],
+	"hub-mail": [null, hubPart("only")],
+	other: [{ env: { DRAFTYAK_GATE_TESTS: "false" } }, { filter: "--filter=!@draftyak/hub" }],
+} as const satisfies Record<string, readonly [Part, Part]>;
 
 function hasHubTests(root: string): boolean {
 	try {
@@ -85,19 +91,14 @@ export function partitionTests(
 						) {
 							return refuse();
 						}
-						const [gateTests, filter] = partitions[partition];
-						const taken = index === 0 ? gateTests : filter;
+						const taken: Part = partitions[partition][index === 0 ? 0 : 1];
 						if (taken === null) return Promise.resolve(0);
+						const filters = taken.filter === undefined ? [] : [taken.filter];
+						const chosen = taken.env && { ...options, env: { ...options?.env, ...taken.env } };
 						active = true;
 						let running: Promise<number>;
 						try {
-							running =
-								index === 0
-									? ctx.turbo([...args, "--concurrency=1"], {
-											...options,
-											env: { ...options?.env, DRAFTYAK_GATE_TESTS: taken },
-										})
-									: ctx.turbo([...args, taken, "--concurrency=1"], options);
+							running = ctx.turbo([...args, ...filters, "--concurrency=1"], chosen ?? options);
 						} catch (error) {
 							active = false;
 							executionFailed = true;

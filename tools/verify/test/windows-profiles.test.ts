@@ -7,6 +7,7 @@ import type { Profile, Step, StepContext } from "../lib/registry.ts";
 import type { RunOptions } from "../lib/spawn.ts";
 import { profile as core } from "../profiles/windows-core.ts";
 import { profile as gate } from "../profiles/windows-gate-tests.ts";
+import { profile as hubMail } from "../profiles/windows-hub-mail-tests.ts";
 import { profile as hub } from "../profiles/windows-hub-tests.ts";
 import { profile as other } from "../profiles/windows-tests.ts";
 import { step as unitTests } from "../steps/test.ts";
@@ -61,15 +62,21 @@ function context(
 }
 
 // Every partition, by the parts of the default test step it takes.
-const partitions = [other, gate, hub];
+const partitions = [other, gate, hub, hubMail];
+
+// The packages whose unit tests two partitions share, with the variable that leaves out one half.
+const halved: ReadonlyMap<string, string> = new Map([
+	["@draftyak/verify", "DRAFTYAK_GATE_TESTS"],
+	["@draftyak/hub", "DRAFTYAK_HUB_MAIL_TESTS"],
+]);
 
 // Plain positive package filters form a union; negatives subtract from it, or from all packages
-// when no positive filter is given. Only packages declaring the requested test task run. The gate's own
-// task is its two halves, of which DRAFTYAK_GATE_TESTS leaves one out.
+// when no positive filter is given. Only packages declaring the requested test task run. A halved
+// package's task is its two halves, of which its variable leaves one out.
 function testTasks(
 	args: readonly string[],
 	packages: ReadonlyMap<string, boolean>,
-	gateTests: string | undefined,
+	env: NodeJS.ProcessEnv = {},
 ): string[] {
 	expect(args.slice(0, 2)).toEqual(["run", "test"]);
 	expect(args.filter((arg) => arg.startsWith("--concurrency="))).toEqual(["--concurrency=1"]);
@@ -84,9 +91,10 @@ function testTasks(
 				hasTests && (include.length === 0 || include.includes(name)) && !exclude.includes(name),
 		)
 		.flatMap(([name]) => {
-			if (name !== "@draftyak/verify") return [`${name}#test`];
-			const halves = [`${name}#test, quick`, `${name}#test, slow`];
-			return halves.filter((_, at) => gateTests !== ["only", "false"][at]);
+			const variable = halved.get(name);
+			if (variable === undefined) return [`${name}#test`];
+			const halves = [`${name}#test, others`, `${name}#test, chosen`];
+			return halves.filter((_, at) => env[variable] !== ["only", "false"][at]);
 		});
 }
 
@@ -160,25 +168,26 @@ describe("Windows verification profiles", () => {
 		for (const profile of partitions) {
 			const tasks: string[] = [];
 			const ctx = context(root, profile, async (args, options) => {
-				tasks.push(...testTasks(args, packages, options?.env?.DRAFTYAK_GATE_TESTS));
+				tasks.push(...testTasks(args, packages, options?.env));
 				return 0;
 			});
 			expect(await selected(profile).run(ctx)).toEqual({ status: "passed" });
 			runs.push(tasks);
 		}
 		expect(runs[0]).toEqual([
-			"@draftyak/verify#test, quick",
+			"@draftyak/verify#test, others",
 			"@draftyak/web#test",
 			"@draftyak/client#test",
 			"@draftyak/channel-future#test",
 			"@draftyak/future-tool#test",
 		]);
-		expect(runs[1]).toEqual(["@draftyak/verify#test, slow"]);
-		expect(runs[2]).toEqual(["@draftyak/hub#test"]);
+		expect(runs[1]).toEqual(["@draftyak/verify#test, chosen"]);
+		expect(runs[2]).toEqual(["@draftyak/hub#test, others"]);
+		expect(runs[3]).toEqual(["@draftyak/hub#test, chosen"]);
 		const all = runs.flat();
 		expect(new Set(all).size).toBe(all.length);
 		expect(all.toSorted()).toEqual(
-			testTasks(["run", "test", "--concurrency=1"], packages, "").toSorted(),
+			testTasks(["run", "test", "--concurrency=1"], packages).toSorted(),
 		);
 	});
 
@@ -244,7 +253,12 @@ describe("Windows verification profiles", () => {
 	});
 
 	it("keeps root, profile, environment and original Turbo options on the original callback", async () => {
-		for (const [profile, ...gateTests] of [[other, "false"], [gate, "only"], [hub]] as const) {
+		for (const [profile, ...chosen] of [
+			[other, { DRAFTYAK_GATE_TESTS: "false" }, {}],
+			[gate, { DRAFTYAK_GATE_TESTS: "only" }],
+			[hub, { DRAFTYAK_HUB_MAIL_TESTS: "false" }],
+			[hubMail, { DRAFTYAK_HUB_MAIL_TESTS: "only" }],
+		] as const) {
 			const options: RunOptions = { cwd: "kept-cwd", env: { DRAFTYAK_CASE: "kept" } };
 			const forwarded: (RunOptions | undefined)[] = [];
 			const ctx = context(workspace(), profile, async (_args, actual) => {
@@ -264,14 +278,11 @@ describe("Windows verification profiles", () => {
 			};
 			expect(await selected(profile, [original]).run(ctx)).toEqual({ status: "passed" });
 			expect(callbacks).toBe(1);
-			// The gate's own run is told which of its tests it takes; everything else stays as it is.
-			const chosen = gateTests.map((value) => ({
-				cwd: "kept-cwd",
-				env: { DRAFTYAK_CASE: "kept", DRAFTYAK_GATE_TESTS: value },
-			}));
-			expect(forwarded.splice(0, chosen.length)).toEqual(chosen);
-			expect(forwarded).toHaveLength(profile === gate ? 0 : 1);
-			for (const actual of forwarded) expect(actual).toBe(options);
+			// A halved package's run is told which half it takes; everything else stays as it is.
+			expect(forwarded).toEqual(
+				chosen.map((env) => ({ cwd: "kept-cwd", env: { DRAFTYAK_CASE: "kept", ...env } })),
+			);
+			if (profile === other) expect(forwarded[1]).toBe(options);
 		}
 	});
 
@@ -416,13 +427,13 @@ describe("Windows verification profiles", () => {
 				const running = selected(profile, [original]).run(ctx);
 				if (throws) await expect(running).rejects.toThrow("DYTEST callback failed");
 				else expect(await running).toEqual(mismatch);
-				expect(calls).toHaveLength(profile === hub ? 0 : 1);
+				expect(calls).toHaveLength(profile === hub || profile === hubMail ? 0 : 1);
 				if (saved === undefined) throw new Error("Missing retained callback context");
 				await expect(saved.turbo(["run", "test", "--filter=!@draftyak/verify"])).rejects.toThrow(
 					"Windows test partition no longer matches the default test step",
 				);
 				await expect(saved.node(["unexpected.ts"])).rejects.toThrow("default test step");
-				expect(calls).toHaveLength(profile === hub ? 0 : 1);
+				expect(calls).toHaveLength(profile === hub || profile === hubMail ? 0 : 1);
 			}
 		},
 	);
