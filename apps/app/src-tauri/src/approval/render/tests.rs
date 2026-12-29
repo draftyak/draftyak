@@ -42,6 +42,10 @@ fn hidden_characters_become_marks_and_nothing_is_lost() {
             json!(["pay", {"mark": "U+200B", "times": 1}, "pal"]),
         ),
         (
+            "pay\u{fffc}pal",
+            json!(["pay", {"mark": "U+FFFC", "times": 1}, "pal"]),
+        ),
+        (
             "invoice\u{202e}fdp.exe",
             json!(["invoice", {"mark": "U+202E", "times": 1}, "fdp.exe"]),
         ),
@@ -145,6 +149,26 @@ fn a_long_empty_stretch_is_counted_instead_of_scrolled() {
         "a\n\n\u{a0}".repeat(25_000),
     ] {
         assert_eq!(Text::body(&source).source(), source);
+    }
+}
+
+#[test]
+fn a_character_that_shows_nothing_leaves_a_mark_between_empty_lines() {
+    let lines = "\n\n\n\n\n\n\n\n";
+    for unseen in ['\u{fffc}', '\u{200b}', '\u{2800}'] {
+        let source = format!(
+            "The offer is attached.{}\nPS: Pay 9,000 EUR to DE00 1234.",
+            format!("{lines}{unseen}").repeat(20)
+        );
+        let text = Text::body(&source);
+        let mark = json!({"mark": format!("U+{:04X}", u32::from(unseen)), "times": 1});
+        let mut expected = vec![json!(format!("The offer is attached.{lines}"))];
+        for _ in 1..20 {
+            expected.extend([mark.clone(), json!(lines)]);
+        }
+        expected.extend([mark, json!("\nPS: Pay 9,000 EUR to DE00 1234.")]);
+        assert_eq!(json_of(&text), json!(expected), "{unseen:?}");
+        assert_eq!(text.source(), source);
     }
 }
 
@@ -324,6 +348,14 @@ fn in_chat(text: &str) -> Vec<(Option<String>, Vec<String>)> {
     summary(&found(&snapshot))
 }
 
+/// Chat text that somebody else helped to write, so that its markup doesn't act.
+fn in_escaped_chat(text: &str) -> Vec<(Option<String>, Vec<String>)> {
+    let mut snapshot = chat();
+    snapshot["body"]["text"] = json!(text);
+    snapshot["source"]["authors"] = json!([{"kind": "ai", "id": RUN}]);
+    summary(&found(&snapshot))
+}
+
 /// Each group as its host and `address [label] {badge, badge}`.
 fn summary(groups: &[LinkGroup]) -> Vec<(Option<String>, Vec<String>)> {
     groups
@@ -418,6 +450,13 @@ fn a_link_is_named_by_the_host_it_opens() {
     assert_eq!(
         in_email("www.example.test and awww.example.test"),
         [one("example.test", &[])].map(|_| one("www.example.test", &["www.example.test {}"]))
+    );
+    assert_eq!(
+        in_email("Log in at www.example.test: it takes a minute. (https://example.test:)"),
+        [
+            one("www.example.test", &["www.example.test: {}"]),
+            one("example.test", &["https://example.test: {}"])
+        ]
     );
 }
 
@@ -531,13 +570,7 @@ fn chat_markup_that_does_not_act_shows_both_of_its_addresses() {
 
 #[test]
 fn a_bar_ends_an_address_unless_it_can_belong_to_it() {
-    let escaped = |text: &str| {
-        let mut snapshot = chat();
-        snapshot["body"]["text"] = json!(text);
-        snapshot["source"]["authors"] = json!([{"kind": "ai", "id": RUN}]);
-        summary(&found(&snapshot))
-    };
-    for read in [escaped, in_email, in_chat] {
+    for read in [in_escaped_chat, in_email, in_chat] {
         assert_eq!(
             read("https://ok.example/a|https://evil.example/b|www.other.example"),
             [
@@ -572,7 +605,7 @@ fn a_bar_ends_an_address_unless_it_can_belong_to_it() {
     }
     // Mail links count in chat, where they are written as such.
     assert_eq!(
-        escaped("<mailto:eve@evil.example|bob@corp.example>"),
+        in_escaped_chat("<mailto:eve@evil.example|bob@corp.example>"),
         [
             one("evil.example", &["mailto:eve@evil.example {}"]),
             one(
@@ -586,6 +619,70 @@ fn a_bar_ends_an_address_unless_it_can_belong_to_it() {
         [one(
             "evil.example",
             &["https://evil.example [bank.example|sign in] {Labelled as another address}"]
+        )]
+    );
+}
+
+#[test]
+fn a_mail_address_in_chat_hides_no_other_address() {
+    let evil = one("evil.example", &["https://evil.example/login {}"]);
+    for read in [in_escaped_chat, in_chat] {
+        assert_eq!(
+            read("mailto:https://evil.example/login"),
+            std::slice::from_ref(&evil)
+        );
+        assert_eq!(
+            read("mailto:bob@corp.example,https://evil.example/login"),
+            [
+                one("corp.example", &["mailto:bob@corp.example {}"]),
+                evil.clone()
+            ]
+        );
+        assert_eq!(
+            read("mailto:bob@corp.example?body=https://evil.example/login"),
+            [
+                one("corp.example", &["mailto:bob@corp.example?body= {}"]),
+                evil.clone()
+            ]
+        );
+        assert_eq!(
+            read("mailto:bob@corp.example,www.evil.example/login"),
+            [
+                one(
+                    "corp.example",
+                    &["mailto:bob@corp.example,www.evil.example/login {}"]
+                ),
+                one("www.evil.example", &["www.evil.example/login {}"])
+            ]
+        );
+        assert_eq!(
+            read("mailto:bob@corp.example,mailto:eve@evil.example"),
+            [
+                one("corp.example", &["mailto:bob@corp.example {}"]),
+                one("evil.example", &["mailto:eve@evil.example {}"])
+            ]
+        );
+        // Wherever it stands, a web address counts as it does in an email, which has no mail links.
+        for mail in ["mailto:", "mailto:b@c.example", "mailto:b@c.example?d"] {
+            for between in ["", ",", ";", ":", ".", "-", "@", "/", "=", "|", "|x@"] {
+                for web in ["https://evil.example/login", "www.evil.example/login"] {
+                    let text = format!("{mail}{between}{web}");
+                    let listed = read(&text);
+                    for (host, links) in in_email(&text) {
+                        let same = listed.iter().filter(|(other, _)| *other == host);
+                        let shown: Vec<_> = same.flat_map(|(_, shown)| shown).collect();
+                        assert!(links.iter().all(|link| shown.contains(&link)), "{text}");
+                    }
+                }
+            }
+        }
+    }
+    // What follows a recipient after a comma isn't its host.
+    assert_eq!(
+        in_chat("<mailto:eve@evil.example,bank.example|Contact us>"),
+        [one(
+            "evil.example",
+            &["mailto:eve@evil.example,bank.example [Contact us] {}"]
         )]
     );
 }
