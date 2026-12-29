@@ -7,6 +7,7 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
 const [
+	{ NativeDraftService },
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createNativeProposalProviders },
@@ -14,6 +15,7 @@ const [
 	{ bootstrap, closeFixture, fixture, owner },
 	{ bindingOf, mailbox },
 ] = await Promise.all([
+	import("../../src/drafts/service.ts"),
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
@@ -77,6 +79,19 @@ const receive = (name: string, at: number, mail: ReceivedMail = {}): Promise<Nat
 	});
 const facts = (current: NativeRevision) =>
 	native.store.write((tx) => set.providers.facts(tx, bindingOf(current), current));
+const reply = (messageId: string, mode: "reply" | "reply-all" = "reply") => {
+	const { database, accounts, events, parsed, revisions, replies } = box;
+	const service = new NativeDraftService({
+		database,
+		devices: native.registry,
+		accounts,
+		events,
+		parsed,
+		revisions,
+		replies,
+	});
+	return database.write((scope) => service.startReply(scope, { messageId, mode }));
+};
 const rows = (): unknown[] =>
 	native.store.read((sql) =>
 		sql.all("SELECT provider_id AS id,kind FROM main.content_own_mail WHERE account_id=?", [
@@ -145,6 +160,53 @@ describe("a thread with the owner's own mail", () => {
 		expect(facts(draft)).toMatchObject({
 			inboundWatermark: null,
 			email: { inReplyTo: mailId("own"), references: [mailId("own")] },
+		});
+	});
+
+	it("answers the newest mail of somebody else when the owner's own mail is chosen", async () => {
+		open();
+		await receive("old", 1000, { from: "Old <old@example.invalid>" });
+		await receive("new", 2000);
+		proven("DYTEST-own", mailId("own"));
+		const own = await receive("own", 3000, { from: OWNER, to: "old@example.invalid" });
+		const result = reply(own.messageId);
+		expect(result).toMatchObject({
+			outcome: "created",
+			messageId: own.messageId,
+			current: { revision: { content: { to: ["sender@example.invalid"], cc: [] } } },
+		});
+		expect(reply(own.messageId)?.outcome).toBe("existing");
+	});
+
+	it("is followed up to whom the owner's mail went, as long as nobody else has written", async () => {
+		open();
+		proven("DYTEST-own", mailId("own"));
+		const own = await receive("own", 1000, {
+			from: OWNER,
+			to: `${STRANGER}, ${OWNER}`,
+			headers: [`Message-ID: ${mailId("own")}`, "Reply-To: other@example.invalid"],
+		});
+		const result = reply(own.messageId);
+		if (result?.outcome !== "created") throw new Error("DYTEST reply missing");
+		const { draft, revision } = result.current;
+		expect(revision.content).toMatchObject({ to: ["sender@example.invalid"], cc: [] });
+		const bound = { draftId: draft.id, accountId: draft.accountId } as const;
+		const { conversationId } = draft;
+		const current = native.store.write((tx) =>
+			box.revisions.currentInTransaction(tx, { ...bound, conversationId, channel: "email" }),
+		);
+		expect(facts(current)?.inboundWatermark).toBeNull();
+	});
+
+	it("can't be answered when the owner wrote only to himself", async () => {
+		open();
+		proven("DYTEST-self", mailId("self"));
+		const self = await receive("self", 1000, { from: OWNER });
+		expect(self.mail.direction).toBe("outbound");
+		expect(reply(self.messageId)).toEqual({
+			outcome: "refused",
+			messageId: self.messageId,
+			reason: "NO_RECIPIENTS",
 		});
 	});
 });
