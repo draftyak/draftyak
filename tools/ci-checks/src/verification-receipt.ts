@@ -16,6 +16,7 @@ export const jobNames = [
 	"heavy",
 	"windows",
 	"windows-tests",
+	"windows-gate-tests",
 	"windows-hub-tests",
 	"macos",
 	"reserved",
@@ -276,6 +277,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 		heavy: full && (selection?.ordinaryHeavy.length ?? 0) > 0,
 		windows,
 		"windows-tests": windows,
+		"windows-gate-tests": windows && (selection?.gateTests ?? true),
 		"windows-hub-tests": windows,
 		macos: native,
 		reserved: !docsOnly && reservedRequired,
@@ -339,6 +341,7 @@ export function buildReceipt(input: ReceiptInput): Receipt {
 					? "darwin"
 					: name === "windows" ||
 							name === "windows-tests" ||
+							name === "windows-gate-tests" ||
 							name === "windows-hub-tests" ||
 							name === "reserved-windows"
 						? "win32"

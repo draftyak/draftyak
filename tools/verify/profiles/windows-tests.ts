@@ -10,6 +10,14 @@ import {
 
 const selections = ["--filter=@draftyak/verify", "--filter=!@draftyak/verify"] as const;
 const unsupported = "Windows test partition no longer matches the default test step";
+// What a partition takes of the first selection, as the value of DRAFTYAK_GATE_TESTS that
+// tools/verify/vitest.config.ts reads, and of the second, as one more filter; null takes nothing.
+// A positive filter beside the first selection's own would union the two, rather than intersect them.
+const partitions = {
+	gate: ["only", null],
+	hub: [null, "--filter=@draftyak/hub"],
+	other: ["false", "--filter=!@draftyak/hub"],
+} as const;
 
 function hasHubTests(root: string): boolean {
 	try {
@@ -31,7 +39,7 @@ function hasHubTests(root: string): boolean {
 // checked adapter intersects each of its two selections with this profile's test partition.
 export function partitionTests(
 	steps: readonly Step[],
-	partition: "hub" | "other",
+	partition: keyof typeof partitions,
 ): readonly Step[] {
 	const tests = stepsFor("default", steps).filter((step) => step.name === "test");
 	if (tests.length !== 1) throw new Error(unsupported);
@@ -77,17 +85,19 @@ export function partitionTests(
 						) {
 							return refuse();
 						}
-						// The policy-only selection has no Hub test task. Adding a positive Hub
-						// filter would union the selections, rather than intersect them.
-						if (partition === "hub" && index === 0) return Promise.resolve(0);
-						const filters =
-							index === 0
-								? []
-								: [partition === "hub" ? "--filter=@draftyak/hub" : "--filter=!@draftyak/hub"];
+						const [gateTests, filter] = partitions[partition];
+						const taken = index === 0 ? gateTests : filter;
+						if (taken === null) return Promise.resolve(0);
 						active = true;
 						let running: Promise<number>;
 						try {
-							running = ctx.turbo([...args, ...filters, "--concurrency=1"], options);
+							running =
+								index === 0
+									? ctx.turbo([...args, "--concurrency=1"], {
+											...options,
+											env: { ...options?.env, DRAFTYAK_GATE_TESTS: taken },
+										})
+									: ctx.turbo([...args, taken, "--concurrency=1"], options);
 						} catch (error) {
 							active = false;
 							executionFailed = true;
@@ -132,6 +142,7 @@ export function partitionTests(
 
 export const profile: Profile = {
 	name: "windows-tests",
-	description: "Windows unit tests outside Hub after windows-core succeeds",
+	description:
+		"Windows unit tests outside Hub, without the gate's slow ones, after windows-core succeeds",
 	select: (steps) => partitionTests(steps, "other"),
 };
