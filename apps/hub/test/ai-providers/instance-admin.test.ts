@@ -18,6 +18,7 @@ const { hosted, MESSAGES } = await import("./instances-fixture.ts");
 const { deferred, keyValue, provider } = await import("../credentials/helpers.ts");
 const { createAiInstanceAdmin } = await import("../../src/ai/instances/admin.ts");
 const { InstanceLifecycleError } = await import("../../src/ai/instances/lifecycle.ts");
+const { CAPABILITY_BITS } = await import("../../src/authz/decide.ts");
 const { AuthzError } = await import("../../src/authz/errors.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
@@ -46,6 +47,7 @@ const HOSTED: NewProvider = {
 };
 const stale = { outcome: "stale" };
 const invalid = { outcome: "invalid" };
+const removed = (...notices: string[]) => ({ outcome: "removed", notices });
 
 interface Hub {
 	readonly f: ServiceFixture;
@@ -109,6 +111,13 @@ async function confirmed(f: ServiceFixture, preset: ConfirmationPreset): Promise
 }
 const revoke = (f: ServiceFixture, device: TestDevice) =>
 	nativeDeviceAuthority(f.session).revocation.revokeFromCli(native.idOf(device));
+const demote = (f: ServiceFixture, device: TestDevice) =>
+	f.session.store.write((tx) =>
+		tx.run("UPDATE main.devices SET capabilities=? WHERE id=?", [
+			CAPABILITY_BITS.read | CAPABILITY_BITS.draft | CAPABILITY_BITS.approve,
+			native.idOf(device),
+		]),
+	);
 const denial = (work: () => unknown): string => {
 	try {
 		work();
@@ -117,6 +126,13 @@ const denial = (work: () => unknown): string => {
 	}
 	return "none";
 };
+/** Ends the device's connection and waits until the hub has noticed. */
+async function disconnect(f: ServiceFixture, { peer, socket }: TestDevice): Promise<void> {
+	const { authorizer } = f.native;
+	const right = () => f.session.store.read((db) => authorizer.requirePeerDevice(db, peer, "read"));
+	socket.destroy();
+	await vi.waitFor(() => expect(denial(right)).toBe("PEER_REFUSED"), { timeout: 10_000 });
+}
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 describe("adding a provider", () => {
@@ -295,8 +311,6 @@ describe("changing a provider", () => {
 });
 
 describe("removing a provider", () => {
-	const removed = (...notices: string[]) => ({ outcome: "removed", notices });
-
 	it("stops it at once and deletes it with its key when every kind is done", async () => {
 		const { f, admin, add, key, left, lifecycle, changed, audited } = await hub();
 		const { id } = add();
@@ -430,7 +444,33 @@ describe("the right to all of this", () => {
 		expect(changed).not.toHaveBeenCalled();
 	});
 
-	it("is needed again after the wait of a removal", async () => {
+	it("holds for a removal that outlasts the connection of its device", async () => {
+		const { f, admin, add, key, left, lifecycle } = await hub();
+		const desktop = await confirmed(f, "desktop");
+		const { id } = add();
+		key(id);
+		const answer = deferred<string>();
+		let asked = 0;
+		lifecycle.registerBeforeRemove("example-kind", () => {
+			asked++;
+			return answer.promise;
+		});
+		const removing = admin.remove(desktop.peer, id);
+		await disconnect(f, desktop);
+		expect(left(id)).toEqual(["removing", 1]);
+		answer.resolve("revoke-unconfirmed");
+		expect(await removing).toEqual(removed("revoke-unconfirmed"));
+		expect(left(id)).toEqual([undefined, 0]);
+		// Back on a new connection, the device gets what it never saw.
+		const back = await native.device(f.native, desktop);
+		expect(await admin.remove(back.peer, id)).toEqual(removed("revoke-unconfirmed"));
+		expect(asked).toBe(1);
+	});
+
+	it.each<[string, (f: ServiceFixture, device: TestDevice) => unknown, string]>([
+		["a revoked device", revoke, "DEVICE_REVOKED"],
+		["a device that is no admin any more", demote, "CAPABILITY_MISSING"],
+	])("is needed again after the wait of a removal, so %s finishes none", async (_, lose, code) => {
 		const { f, admin, add, key, left, lifecycle } = await hub();
 		const desktop = await confirmed(f, "desktop");
 		const { id } = add();
@@ -438,11 +478,12 @@ describe("the right to all of this", () => {
 		const answer = deferred<undefined>();
 		lifecycle.registerBeforeRemove("example-kind", () => answer.promise);
 		const removing = admin.remove(desktop.peer, id);
-		await revoke(f, desktop);
+		await disconnect(f, desktop);
+		await lose(f, desktop);
 		answer.resolve(undefined);
-		await expect(removing).rejects.toBeInstanceOf(AuthzError);
+		await expect(removing).rejects.toMatchObject({ code });
 		expect(left(id)).toEqual(["removing", 1]);
-		expect(await admin.remove(f.device.peer, id)).toEqual({ outcome: "removed", notices: [] });
+		expect(await admin.remove(f.device.peer, id)).toEqual(removed());
 	});
 
 	it("doesn't turn a saved change into a failure when the approvals are already closed", async () => {

@@ -14,12 +14,13 @@ import type { FakeDeviceIdentity } from "../support/fake-device/client.ts";
 requireLoopbackNetworkGuard();
 const { openNativeDeviceApi } = await import("../../src/api/device/context.ts");
 const { request } = await import("../api/device/route-helpers.ts");
-const { provider } = await import("../credentials/helpers.ts");
+const { deferred, provider } = await import("../credentials/helpers.ts");
 const { nativeBinding } = await import("../lifecycle/session-helpers.ts");
 const { envelope } = await import("../m4-pending-admin/fixture.ts");
 const { native, serviceFixture } = await import("../m4-pending-admin/service-fixture.ts");
 const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { MESSAGES } = await import("./instances-fixture.ts");
+const { registerBeforeRemove } = await import("../../src/ai/instances/lifecycle.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
 const { nativeAiInstances } = await import("../../src/lifecycle/session.ts");
 
@@ -49,6 +50,7 @@ const OWN = {
 
 const fixtures: ServiceFixture[] = [];
 const hubs: NativeDeviceContext[] = [];
+const kinds: (() => void)[] = [];
 /** Everything that a hub sent or printed during a test. */
 let seen: string[] = [];
 beforeEach(() => {
@@ -61,6 +63,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	vi.restoreAllMocks();
+	for (const release of kinds.splice(0)) release();
 	for (const hub of hubs.splice(0)) await hub.close();
 	for (const f of fixtures.splice(0)) await f.close();
 });
@@ -259,6 +262,50 @@ it("adds a provider, takes its key with the PIN, changes it and removes it", asy
 	expect((await listed(next, device)).map(({ id }) => id)).toEqual([second.id]);
 	expect(await stored(f)).toEqual({ [second.id]: ["enabled", null] });
 	expectNoKey();
+}, 120_000);
+
+/** A credential kind of every hub that needs time before a provider may go. */
+function slowKind() {
+	const [asked, answer] = [deferred<void>(), deferred<string>()];
+	const finish = vi.fn(() => {
+		asked.resolve();
+		return answer.promise;
+	});
+	kinds.push(registerBeforeRemove("example-kind", finish));
+	return { finish, asked: asked.promise, answer: answer.resolve };
+}
+
+it("finishes a removal that takes longer than a device may wait", async () => {
+	const f = await setup();
+	const hub = await start(f);
+	const { id } = await saved(ask(hub, f.device, "POST", PATH, OWN));
+	const remove = () => ask(hub, f.device, "POST", `${PATH}/${id}/remove`);
+	const kind = slowKind();
+	expect(await remove()).toEqual([503, { code: "UNAVAILABLE" }]);
+	kind.answer("revoke-unconfirmed");
+	expect(await listed(hub, f.device)).toEqual([]);
+	expect(await remove()).toEqual([200, { outcome: "removed", notices: ["revoke-unconfirmed"] }]);
+	expect(kind.finish).toHaveBeenCalledTimes(1);
+}, 120_000);
+
+it("finishes a removal that outlasts the connection of its device", async () => {
+	const f = await setup();
+	const hub = await start(f);
+	const { id } = await saved(ask(hub, f.device, "POST", PATH, OWN));
+	const target = `${PATH}/${id}/remove`;
+	const kind = slowKind();
+	const { port, hid } = hub.endpoint;
+	const client = await openFakeDevice({ port, hid }, f.device);
+	client.socket.write(request(port, "POST", target));
+	await kind.asked;
+	await client.close();
+	// By the time the hub answers on the next connection it has seen the end of this one.
+	expect(await listed(hub, f.device)).toMatchObject([{ id, state: "removing" }]);
+	kind.answer("revoke-unconfirmed");
+	expect(await listed(hub, f.device)).toEqual([]);
+	const removed = { outcome: "removed", notices: ["revoke-unconfirmed"] };
+	expect(await ask(hub, f.device, "POST", target)).toEqual([200, removed]);
+	expect(kind.finish).toHaveBeenCalledTimes(1);
 }, 120_000);
 
 it("lets only a desktop of the owner do any of it", async () => {

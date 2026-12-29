@@ -64,7 +64,8 @@ export interface AiInstanceAdmin {
 	change(peer: NativeDevicePeer, id: string, change: ProviderChange): ProviderSaved;
 	/**
 	 * Takes the provider out of use at once, waits for its credential kinds and then deletes it with
-	 * its keys. When that fails it stays out of use, and its removal can be asked for again. The
+	 * its keys. The end of the device's connection doesn't stop that; the loss of its right does.
+	 * When it fails, the provider stays out of use, and its removal can be asked for again. The
 	 * notices of a finished removal are given again for as long as the hub runs, for a device that
 	 * never got them.
 	 */
@@ -82,7 +83,8 @@ const OUTCOMES: Partial<Readonly<Record<AiInstanceErrorCode, ProviderRefusal>>> 
 });
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write;
-const requirePeer = Authorizer.prototype.requirePeerDevice;
+const requirePeer = Authorizer.prototype.requirePeerDevice,
+	requireDevice = Authorizer.prototype.requireDevice;
 
 /** What the owner is told of a refusal; anything else is a failure and is thrown on. */
 function outcomeOf(error: unknown): ProviderRefusal {
@@ -124,6 +126,11 @@ export function createAiInstanceAdmin(
 	const admin = (db: SqlReader, peer: NativeDevicePeer): DeviceGrant => {
 		assertHubSessionAdmission(session);
 		return requirePeer.call(authorizer, db, peer, "admin");
+	};
+	/** The same right of a device whose connection may be over. */
+	const stillAdmin = (db: SqlReader, deviceId: string): DeviceGrant => {
+		assertHubSessionAdmission(session);
+		return requireDevice.call(authorizer, db, deviceId, "admin");
 	};
 	const save = (
 		peer: NativeDevicePeer,
@@ -208,15 +215,15 @@ export function createAiInstanceAdmin(
 					store,
 					(db: SqlReader) => records.get(db, owner, id)?.state === "removing",
 				) as boolean;
+			let waited = false;
+			/** Runs in the step before the wait and in the one after it. */
+			const authorize = (tx: SqlTransaction): void => {
+				const grant = waited ? stillAdmin(tx, deviceId) : admin(tx, peer);
+				waited = true;
+				if (grant.ownerUserId !== owner) refuse("AI_INSTANCE_UNAVAILABLE");
+			};
 			try {
-				const removal = instances.remove(
-					owner,
-					id,
-					(tx) => {
-						if (admin(tx, peer).ownerUserId !== owner) refuse("AI_INSTANCE_UNAVAILABLE");
-					},
-					{ kind: "device", id: deviceId },
-				);
+				const removal = instances.remove(owner, id, authorize, { kind: "device", id: deviceId });
 				void removal.catch(() => undefined);
 				// Its first step is over, so it can get no key any more. A refused removal ends nothing.
 				if (removing()) release(id);
