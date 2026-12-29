@@ -1,5 +1,6 @@
 import { type ParsedMail, parseMail } from "@draftyak/content";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { WorkScope } from "../../src/jobs/database.ts";
 import { WorkError } from "../../src/jobs/values.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { createJsonMemberDecoder, writeJsonMember } from "../../src/plugins/broker/blob/index.ts";
@@ -387,35 +388,36 @@ async function storedForPurgeGeneration(
 		const records: PurgeRecord[] = [];
 		// The genuine sealed Raw object can back several unverified records in this
 		// same generation. Neither a Source nor its consumed lease is reused.
-		for (const id of ids) {
-			records.push(
-				f.database.write((scope) => {
-					const jobId = newId();
-					f.jobs.enqueue(scope, {
-						id: jobId,
-						accountId: f.account.id,
-						ownerId: f.account.userId,
-						kind: "sync",
-						refId: id,
-					});
-					const handle = f.jobs.claim(scope, f.account.id, jobId);
-					if (!handle) throw new Error("Synthetic parse job was not claimed");
-					const source = f.model.capture(scope, handle, ref, id, blob);
-					for (let pass = 0; pass < 2; pass++) {
-						let offset = 0;
-						for (;;) {
-							const slice = f.model.readSource(scope, source, offset);
-							try {
-								if (slice.nextOffset === null) break;
-								offset = slice.nextOffset;
-							} finally {
-								slice.bytes.fill(0);
-							}
-						}
+		const store = (scope: WorkScope, id: string): PurgeRecord => {
+			const jobId = newId();
+			f.jobs.enqueue(scope, {
+				id: jobId,
+				accountId: f.account.id,
+				ownerId: f.account.userId,
+				kind: "sync",
+				refId: id,
+			});
+			const handle = f.jobs.claim(scope, f.account.id, jobId);
+			if (!handle) throw new Error("Synthetic parse job was not claimed");
+			const source = f.model.capture(scope, handle, ref, id, blob);
+			for (let pass = 0; pass < 2; pass++) {
+				let offset = 0;
+				for (;;) {
+					const slice = f.model.readSource(scope, source, offset);
+					try {
+						if (slice.nextOffset === null) break;
+						offset = slice.nextOffset;
+					} finally {
+						slice.bytes.fill(0);
 					}
-					return f.model.commit(scope, source, mail);
-				}),
-			);
+				}
+			}
+			return f.model.commit(scope, source, mail);
+		};
+		// A transaction waits for the disk when it ends, so a hundred records share one.
+		for (let offset = 0; offset < ids.length; offset += 100) {
+			const batch = ids.slice(offset, offset + 100);
+			records.push(...f.database.write((scope) => batch.map((id) => store(scope, id))));
 		}
 		return records;
 	} finally {
