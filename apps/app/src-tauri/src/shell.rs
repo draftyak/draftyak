@@ -18,12 +18,14 @@ use crate::{
     window_security::{self, IsolationOrigin, MAIN_LABEL, TRUSTED_SCHEME},
 };
 
+mod backup;
 mod pairing;
 mod panels;
 mod review;
 mod setup;
 mod small_windows;
 
+pub use backup::Backups;
 pub use pairing::PairingDoor;
 pub use panels::{open_panel, open_panel_if_free, open_trusted};
 pub use small_windows::ForgetDoor;
@@ -165,6 +167,7 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
     builder
         .manage(OpeningMain::default())
         .manage(Watch::default())
+        .manage(backup::BackupWatch::default())
         .manage(Desk::default())
         .manage(HubApi::default())
         .manage(review::Asked::default())
@@ -172,6 +175,11 @@ pub fn configure<R: Runtime>(builder: Builder<R>, isolation: IsolationOrigin) ->
             admin::door::admin_open,
             admin::door::slack_tokens_open,
             admin::removal_door::device_removal_open,
+            backup::backup_choose,
+            backup::backup_start,
+            backup::backup_state,
+            backup::backup_stop,
+            backup::backup_watch,
             hub_api::hub_events,
             hub_api::hub_events_stop,
             hub_api::hub_request,
@@ -220,6 +228,7 @@ fn confined_window<'a, R: Runtime>(
 fn main_page_ended<R: Runtime>(app: &AppHandle<R>) {
     app.state::<HubApi>().page_ended();
     app.state::<Watch>().replace(None);
+    app.state::<backup::BackupWatch>().0.replace(None);
 }
 
 pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {

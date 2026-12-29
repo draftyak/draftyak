@@ -17,6 +17,7 @@ use draftyak_desktop::{
         panel::{Block, Button, Form, Next, Panel, Press, Style, Work},
         send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
     },
+    backup::Snapshot,
     device_store::DeviceStore,
     hub_api::HubApi,
     hub_host::{HUB_ALREADY_STARTED, HubHost, Parts, Preparation},
@@ -25,7 +26,7 @@ use draftyak_desktop::{
         flow::Page,
         site::{LABEL, SCHEME, Site},
     },
-    shell::{self, Mode},
+    shell::{self, Backups, Mode},
     sidecar::{Policy, StartMaterialUnavailable},
     window_security,
 };
@@ -138,6 +139,11 @@ fn invoke(
 /// Everything the main window's page may ask.
 const COMMANDS: &[&str] = &[
     "admin_open",
+    "backup_choose",
+    "backup_start",
+    "backup_state",
+    "backup_stop",
+    "backup_watch",
     "device_removal_open",
     "hub_events",
     "hub_events_stop",
@@ -1177,6 +1183,99 @@ fn other_kinds_and_ids_never_reach_the_hub() {
         );
     }
     assert!(asked.lock().unwrap().is_empty());
+}
+
+/// Notes what the page asked of the app's backups, unless it has a refusal to give.
+struct SomeBackups {
+    now: Mutex<Snapshot>,
+    changed: watch::Sender<()>,
+    calls: Mutex<Vec<&'static str>>,
+    refusal: Mutex<Option<&'static str>>,
+}
+
+impl SomeBackups {
+    fn take(&self, call: &'static str) -> Result<(), &'static str> {
+        self.calls.lock().unwrap().push(call);
+        self.refusal.lock().unwrap().map_or(Ok(()), Err)
+    }
+}
+
+impl Backups for SomeBackups {
+    fn snapshot(&self) -> Snapshot {
+        *self.now.lock().unwrap()
+    }
+    fn changes(&self) -> watch::Receiver<()> {
+        self.changed.subscribe()
+    }
+    fn start(self: Arc<Self>) -> onboarding::Work {
+        let taken = self.take("start");
+        Box::pin(async move { taken })
+    }
+    fn choose_again(&self) -> Result<(), &'static str> {
+        self.take("choose")
+    }
+    fn stop(&self) {
+        let _ = self.take("stop");
+    }
+}
+
+#[test]
+fn the_page_asks_for_a_backup_and_learns_only_how_far_it_is() {
+    let mut context: Context<MockRuntime> = tauri::generate_context!();
+    context.config_mut().identifier = "com.draftyak.tests.backup".into();
+    let isolation = window_security::prepare_context(&mut context).unwrap();
+    let (sender, announced) = mpsc::channel();
+    let builder = mock_builder().channel_interceptor(move |_, _, _, _| sender.send(()).is_ok());
+    let app = shell::configure(builder, isolation).build(context).unwrap();
+    let mut now = Snapshot {
+        step: "idle",
+        percent: None,
+        silent: false,
+        code: None,
+        last: Some(1_766_961_234_567),
+    };
+    let backups = Arc::new(SomeBackups {
+        now: Mutex::new(now),
+        changed: watch::Sender::new(()),
+        calls: Mutex::default(),
+        refusal: Mutex::default(),
+    });
+    app.manage(backups.clone() as Arc<dyn Backups>);
+    let main = shell::open_main(app.handle()).unwrap();
+
+    let idle = json!({
+        "step": "idle", "percent": null, "silent": false, "code": null, "last": 1_766_961_234_567_i64,
+    });
+    let watch = json!({"channel": "__CHANNEL__:7"});
+    assert_eq!(ask(&main, "backup_watch", watch), Ok(idle.clone()));
+    for command in [
+        "backup_state",
+        "backup_start",
+        "backup_choose",
+        "backup_stop",
+    ] {
+        assert_eq!(
+            ask(&main, command, json!({})),
+            Ok(idle.clone()),
+            "{command}"
+        );
+    }
+    assert_eq!(*backups.calls.lock().unwrap(), ["start", "choose", "stop"]);
+    assert!(announced.try_recv().is_err(), "nothing has changed");
+
+    (now.step, now.percent, now.silent) = ("saving", Some(40), true);
+    *backups.now.lock().unwrap() = now;
+    backups.changed.send_replace(());
+    announced.recv_timeout(Duration::from_secs(20)).unwrap();
+    let saving = json!({
+        "step": "saving", "percent": 40, "silent": true, "code": null, "last": 1_766_961_234_567_i64,
+    });
+    assert_eq!(ask(&main, "backup_state", json!({})), Ok(saving));
+
+    *backups.refusal.lock().unwrap() = Some("BACKUP_BUSY");
+    for command in ["backup_start", "backup_choose"] {
+        assert_eq!(ask(&main, command, json!({})), Err(json!("BACKUP_BUSY")));
+    }
 }
 
 #[test]

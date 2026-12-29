@@ -1,0 +1,10 @@
+[[permission]]
+identifier = "backup"
+description = "Ask for a backup of the hub, hear how far it is and call it off. Native code shows the approval, asks where to save the file and writes it."
+commands.allow = [
+  "backup_choose",
+  "backup_start",
+  "backup_state",
+  "backup_stop",
+  "backup_watch",
+]
