@@ -2450,6 +2450,8 @@ export interface components {
 					| "ai-messages-api"
 					| "ai-responses-api"
 					| "ai-chat-completions";
+				/** @description A restore ended the approval that it had, and there is no new one yet. */
+				restored: boolean;
 				/** @enum {string} */
 				runtime: "node";
 				/**

@@ -326,6 +326,10 @@ async function pluginListSchema(): Promise<Readonly<Record<string, unknown>>> {
 					...oneOf("available", "staged", "enabled", "disabled", "quarantined"),
 					description: "Enabled only while the owner's approval of this version holds.",
 				},
+				restored: {
+					type: "boolean",
+					description: "A restore ended the approval that it had, and there is no new one yet.",
+				},
 				trust: oneOf("first-party"),
 				runtime: oneOf("node"),
 				isolation: oneOf("standard"),

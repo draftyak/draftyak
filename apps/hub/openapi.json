@@ -6546,6 +6546,10 @@
                   ],
                   "type": "string"
                 },
+                "restored": {
+                  "description": "A restore ended the approval that it had, and there is no new one yet.",
+                  "type": "boolean"
+                },
                 "runtime": {
                   "enum": ["node"],
                   "type": "string"
@@ -6580,6 +6584,7 @@
                 "versionId",
                 "version",
                 "state",
+                "restored",
                 "trust",
                 "runtime",
                 "isolation",

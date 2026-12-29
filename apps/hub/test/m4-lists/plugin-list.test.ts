@@ -184,6 +184,7 @@ describe("the plugin list", { concurrent: false }, () => {
 				versionId: channel.versionId,
 				version: "1.0.0",
 				state: "available",
+				restored: false,
 				trust: "first-party",
 				runtime: "node",
 				isolation: "standard",
@@ -203,6 +204,7 @@ describe("the plugin list", { concurrent: false }, () => {
 				versionId: provider.versionId,
 				version: "1.0.0",
 				state: "available",
+				restored: false,
 				trust: "first-party",
 				runtime: "node",
 				isolation: "standard",
@@ -312,6 +314,7 @@ describe("the plugin list", { concurrent: false }, () => {
 			{ version: "1.0.0", state: "staged", digests: { surface: null }, candidate: null },
 			{ version: "1.0.0", state: "enabled", digests: { surface: SURFACE }, candidate: null },
 		]);
+		expect(rows(hub).map(({ restored }) => restored)).toEqual([false, false]);
 		await reserve(registry, newer);
 		expect(brief(hub)[0]).toEqual(["channel-gmail", "1.0.0", "staged", "1.0.1"]);
 		await approve(hub, registry, newer);
@@ -333,15 +336,19 @@ describe("the plugin list", { concurrent: false }, () => {
 		);
 		const next: Hub = { ...hub, desktop: await addDevice(hub, "desktop", 31) };
 		expect(rows(next)).toMatchObject([
-			{ id, state: "staged", digests: { surface: null }, candidate: null },
-			{ id: waiting.registryId, state: "available", candidate: { versionId: waiting.versionId } },
+			{ id, state: "staged", restored: true, digests: { surface: null }, candidate: null },
+			{
+				...{ id: waiting.registryId, state: "available", restored: false },
+				candidate: { versionId: waiting.versionId },
+			},
 		]);
 		await reserve(registry, gmail);
 		expect(brief(next)[0]).toEqual(["channel-gmail", "1.0.0", "staged", "1.0.0"]);
+		expect(rows(next)[0]?.restored).toBe(true);
 		for (const item of [gmail, slack]) await approve(next, registry, item);
 		expect(rows(next)).toMatchObject([
-			{ id, state: "enabled", candidate: null },
-			{ id: waiting.registryId, state: "enabled", candidate: null },
+			{ id, state: "enabled", restored: false, candidate: null },
+			{ id: waiting.registryId, state: "enabled", restored: false, candidate: null },
 		]);
 	});
 

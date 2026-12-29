@@ -77,6 +77,7 @@ export function plugin(changes: Partial<PluginRecord> = {}): PluginRecord {
 		versionId: id(41),
 		version: "1.2.3",
 		state: "staged",
+		restored: false,
 		trust: "first-party",
 		runtime: "node",
 		isolation: "standard",

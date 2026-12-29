@@ -1,4 +1,5 @@
 import type { AiProfile, ChannelProfile, PluginManifestV1 } from "@draftyak/protocol/manifest";
+import { readAuthority } from "../identity/devices-rows.ts";
 import { type ApprovedInstance, approvedInstance } from "../plugins/activation/instances.ts";
 import { inventoryDigest } from "../plugins/activation/review.ts";
 import {
@@ -31,6 +32,8 @@ export interface ListedPlugin {
 	readonly version: string;
 	/** "enabled" only while the owner's approval of this very version holds and the release has it. */
 	readonly state: "available" | "enabled" | PluginRecordState;
+	/** A restore ended the approval that it had, and there is no new one yet. */
+	readonly restored: boolean;
 	readonly trust: "first-party";
 	readonly runtime: "node";
 	readonly isolation: "standard";
@@ -71,6 +74,7 @@ function reachOf(manifest: PluginManifestV1): Pick<ListedPlugin, "kind" | "egres
 function rowOf(
 	{ pluginId, record, held, waiting }: PluginListing,
 	approved: ApprovedInstance | undefined,
+	epoch: number,
 ): ListedPlugin {
 	// A plugin whose approval names other files is never started, so it isn't on either.
 	if (approved && approved.artifactDigest !== (record && inventoryDigest(record)))
@@ -91,6 +95,7 @@ function rowOf(
 		versionId,
 		version,
 		state: on ? "enabled" : (record?.state ?? "available"),
+		restored: record?.state === "staged" && record.epoch < epoch,
 		trust: "first-party",
 		runtime: "node",
 		isolation: "standard",
@@ -108,8 +113,9 @@ function rowOf(
 
 /** The built-in plugins the hub holds something of. One bad record refuses the whole list. */
 export function pluginList(registry: PluginRegistry, sql: SqlReader): PluginList {
+	const { epoch } = readAuthority(sql);
 	const plugins = registry
 		.list(sql)
-		.map((listing) => rowOf(listing, approvedInstance(sql, listing.pluginId)));
+		.map((listing) => rowOf(listing, approvedInstance(sql, listing.pluginId), epoch));
 	return Object.freeze({ plugins: Object.freeze(plugins) });
 }
