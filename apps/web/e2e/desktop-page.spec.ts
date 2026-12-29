@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { ShellState } from "../src/desktop/desktop-bridge.ts";
-import { expect, test } from "./app-guard.ts";
 import type { ScriptedDesktop } from "./desktop-page-fixture.tsx";
+import { fitsWindow, fixtureTest, openPage, pressTab } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
@@ -10,6 +10,24 @@ declare global {
 		readonly firstStateForTest?: Partial<ShellState>;
 	}
 }
+
+/** The policy that the desktop app sends with its page. */
+const POLICY = [
+	"default-src 'none'",
+	"script-src 'self'",
+	"style-src 'self'",
+	"img-src 'self'",
+	"connect-src ipc: https://ipc.localhost",
+	"frame-src 'none'",
+	"worker-src 'none'",
+	"object-src 'none'",
+	"base-uri 'none'",
+	"form-action 'none'",
+	"frame-ancestors 'none'",
+	"require-trusted-types-for 'script'",
+	"trusted-types 'none'",
+].join("; ");
+const test = fixtureTest("/index.html", { address: "/", policy: POLICY, views: true });
 
 const READY: Partial<ShellState> = { hub: "ready", device: "confirmed" };
 const VIEWS = ["Inbox", "Review", "Settings", "Scheduled", "This hub"];
@@ -21,22 +39,12 @@ const view = (page: Page, name: string) =>
 const operations = (page: Page) => page.evaluate(() => window.desktopForTest.operations);
 const change = (page: Page, changes: Partial<ShellState>) =>
 	page.evaluate((next) => window.desktopForTest.change(next), changes);
-const fitsWidth = (page: Page): Promise<boolean> =>
-	page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
-/** Moves to the next control. On macOS, WebKit only stops at buttons while Option is held. */
-const pressTab = (page: Page) => {
-	const webkit = page.context().browser()?.browserType().name() === "webkit";
-	return page.keyboard.press(webkit && process.platform === "darwin" ? "Alt+Tab" : "Tab");
-};
 
 async function open(page: Page, first: Partial<ShellState>): Promise<void> {
 	await page.addInitScript((state) => {
 		Object.defineProperty(window, "firstStateForTest", { value: state });
 	}, first);
-	const response = await page.goto("/");
-	expect(await response?.headerValue("content-security-policy")).toContain(
-		"connect-src ipc: https://ipc.localhost;",
-	);
+	await openPage(page, "/");
 	await expect(title(page)).toBeVisible();
 }
 
@@ -52,7 +60,7 @@ async function next(page: Page, changes: Partial<ShellState>, heading: string): 
 	await change(page, changes);
 	await expect(title(page)).toHaveText(heading);
 	await expect(title(page)).toBeFocused();
-	expect(await fitsWidth(page)).toBe(true);
+	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
 }
 
@@ -153,7 +161,7 @@ test("leads from a damaged choice to the window that clears it", async ({ page }
 	await help.press("Enter");
 	await expect(page.getByText("The window that helps is open. Go on there.")).toBeVisible();
 	await expect(help).toBeFocused();
-	expect(await fitsWidth(page)).toBe(true);
+	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
 	await page.getByRole("button", { name: "Try again" }).click();
 	await expect(title(page)).toHaveText("Starting your hub");
@@ -170,7 +178,7 @@ test("says above the application why the hub doesn't answer", async ({ page }) =
 	await expect(notice).toHaveText(
 		"Your hub didn't answer. If it runs on another computer, check that it is on and in the same network. Then try again. Code: HUB_UNREACHABLE",
 	);
-	expect(await fitsWidth(page)).toBe(true);
+	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
 	await page.evaluate(() => window.desktopForTest.setConnected(true));
 	await page.getByRole("button", { name: "Try again" }).press("Enter");
@@ -290,7 +298,7 @@ for (const width of [360, 1280])
 		for (const name of VIEWS) {
 			await view(page, name).press("Enter");
 			await expect(view(page, name)).toHaveAttribute("aria-current", "page");
-			expect(await fitsWidth(page)).toBe(true);
+			expect(await fitsWindow(page)).toBe(true);
 			// WebKit's report about its own styling of a select names the select only while it is there.
 			await page.evaluate(
 				() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))),
