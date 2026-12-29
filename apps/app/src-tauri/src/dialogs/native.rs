@@ -5,7 +5,7 @@ use std::sync::{Arc, OnceLock};
 
 use draftyak_sidecar_platform::{
     PlatformError,
-    files::{self, Choice, Dialog, Question},
+    files::{self, Choice, Dialog, NewFile, Question},
 };
 use tauri::{Runtime, WebviewWindow, async_runtime};
 use tokio::sync::oneshot;
@@ -31,6 +31,17 @@ pub async fn read_chosen<R: Runtime>(
         .await
         .unwrap_or(Err(UNREADABLE))
         .map(Some)
+}
+
+/// Where the user wants a new file, or `None` if they want none. The dialog begins with `name`,
+/// belongs to `window` and closes once nobody waits for its answer. It makes nothing.
+pub async fn choose_new<R: Runtime>(
+    window: &WebviewWindow<R>,
+    question: NewFile,
+    name: String,
+) -> Result<Option<PathBuf>, &'static str> {
+    let show = move |owner, answer: Answer| files::save(owner, question, name, answer);
+    chosen(window, show).await
 }
 
 type Answer = Box<dyn FnOnce(Choice) + Send>;

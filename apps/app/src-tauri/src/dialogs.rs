@@ -1,4 +1,5 @@
-//! One file whose content the app needs, chosen in the system's dialog. Its path stays in here.
+//! One file that the user chooses in the system's dialog: its content, or where a new one goes. No
+//! path gets out of native code.
 
 use std::fs::{self, File};
 use std::io::{ErrorKind, Read};
