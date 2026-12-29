@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { domainToASCII } from "node:url";
 import type { MessageDirection } from "@draftyak/protocol/entities/common";
-import PostalMime, { type Address, addressParser } from "postal-mime";
+import PostalMime, { type Address, addressParser, type Email } from "postal-mime";
 import { type MailHeader, verifyMailAuth } from "./auth-results.ts";
 import { cleanHtml } from "./html.ts";
 import { cleanText, type HygieneResult } from "./hygiene.ts";
@@ -128,10 +128,49 @@ function strictFrom(value: string): boolean {
 	return false;
 }
 
-/** Worker parser core. The parent applies the shared mailbox contract before exposing results. */
-export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Promise<ParsedMail> {
+function boundedMail(raw: Uint8Array): void {
 	if (!(raw instanceof Uint8Array) || !raw.length) throw new ContentError("INVALID_INPUT");
 	if (raw.byteLength > MAX_MAIL_BYTES) throw new ContentError("INPUT_LIMIT");
+}
+
+/** The one way to take a mail apart: its list of attachments and their bytes have to agree. */
+async function readMime(raw: Uint8Array): Promise<{ parser: PostalMime; parsed: Email }> {
+	const parser = new PostalMime({
+		maxNestingDepth: 12,
+		maxHeadersSize: MAX_HEADER_BYTES,
+		maxPartCount: MAX_PARTS,
+		maxForwardedAddresses: 100,
+		maxRfc822NestingDepth: 0,
+		forceRfc822Attachments: true,
+		attachmentEncoding: "arraybuffer",
+	});
+	const parsed = await parser.parse(raw);
+	if (parsed.attachments.length > MAX_PARTS) throw new ContentError("STRUCTURE_LIMIT");
+	return { parser, parsed };
+}
+
+function decoded(content: Email["attachments"][number]["content"]): Uint8Array {
+	if (typeof content === "string") throw new ContentError("INVALID_INPUT");
+	return content instanceof Uint8Array ? content : new Uint8Array(content);
+}
+
+/** The bytes of the attachment that a mail's list names by this SHA-256, exactly as listed. */
+export async function mailAttachmentCore(raw: Uint8Array, sha256: string): Promise<Uint8Array> {
+	boundedMail(raw);
+	try {
+		for (const { content } of (await readMime(raw)).parsed.attachments) {
+			const bytes = decoded(content);
+			if (digest(bytes) === sha256) return bytes;
+		}
+	} catch (error) {
+		if (error instanceof ContentError) throw error;
+	}
+	throw new ContentError("INVALID_INPUT");
+}
+
+/** Worker parser core. The parent applies the shared mailbox contract before exposing results. */
+export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Promise<ParsedMail> {
+	boundedMail(raw);
 	if (
 		!evidence ||
 		!["gmail", "generic"].includes(evidence.provider) ||
@@ -144,17 +183,7 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 		const headers = wireHeaders(raw);
 		const replyToHeaderCount = headers.filter(({ key }) => key === "reply-to").length;
 		const rawSha256 = digest(raw);
-		const parser = new PostalMime({
-			maxNestingDepth: 12,
-			maxHeadersSize: MAX_HEADER_BYTES,
-			maxPartCount: MAX_PARTS,
-			maxForwardedAddresses: 100,
-			maxRfc822NestingDepth: 0,
-			forceRfc822Attachments: true,
-			attachmentEncoding: "arraybuffer",
-		});
-		const parsed = await parser.parse(raw);
-		if (parsed.attachments.length > MAX_PARTS) throw new ContentError("STRUCTURE_LIMIT");
+		const { parser, parsed } = await readMime(raw);
 		let attachmentBytes = 0;
 		const fromHeaders = headers.filter(({ key }) => key === "from");
 		const fromInput = fromHeaders.flatMap(({ value }) => addressParser(value));
@@ -224,8 +253,7 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 			attachments: parsed.attachments.map(({ filename, mimeType, content }) => {
 				if (filename !== null) boundedText(filename, 2048);
 				boundedText(mimeType, 255);
-				if (typeof content === "string") throw new ContentError("INVALID_INPUT");
-				const bytes = content instanceof Uint8Array ? content : new Uint8Array(content);
+				const bytes = decoded(content);
 				attachmentBytes += bytes.byteLength;
 				if (attachmentBytes > MAX_MAIL_BYTES) throw new ContentError("OUTPUT_LIMIT");
 				return {
