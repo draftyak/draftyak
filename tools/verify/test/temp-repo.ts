@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
 	appendFileSync,
 	chmodSync,
@@ -757,7 +758,10 @@ export function mutatedLibrary(
 		if (parts.length !== 2) throw new Error(`${file} must hold the changed text exactly once`);
 		texts.set(file, parts.join(to));
 	}
-	const dir = mkdtempSync(path.join(base, "library-"));
+	// A default run refuses to load a module whose path holds a reserved word, which mkdtemp's random
+	// letters can spell by chance; a UUID's digits can't.
+	const dir = path.join(base, randomUUID());
+	mkdirSync(dir);
 	writeFileSync(path.join(dir, "package.json"), '{ "type": "module" }\n');
 	for (const [rel, text] of texts) {
 		const at = path.join(dir, ...rel.split("/"));

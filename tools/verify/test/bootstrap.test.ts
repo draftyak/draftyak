@@ -942,6 +942,7 @@ describe("HELPERS", () => {
 			"tools/verify/lib/rust-source.ts",
 			"tools/verify/lib/imports.ts",
 			"tools/verify/lib/allowed.ts",
+			"tools/verify/lib/pins.ts",
 			"reserved-tests.ts",
 		];
 		const spawn = ["tools/verify/lib/spawn.ts", "tools/verify/lib/tools.ts"];
@@ -953,6 +954,7 @@ describe("HELPERS", () => {
 				"tools/verify/lib/safe-fs.ts",
 				"tools/verify/lib/workspace-policy.ts",
 				"tools/verify/lib/allowed.ts",
+				"tools/verify/lib/pins.ts",
 				"reserved-tests.ts",
 			],
 			proof: [...gate, "tools/verify/lib/proof.ts", ...spawn],

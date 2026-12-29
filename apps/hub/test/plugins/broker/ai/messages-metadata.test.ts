@@ -27,6 +27,7 @@ import {
 } from "../../../../src/plugins/broker/ai/index.ts";
 import { builtinRegistrations } from "../../../../src/plugins/broker/ai/verifiers.ts";
 import { HubStore } from "../../../../src/store/store.ts";
+import { exampleKinds, exampleValue, keyValue } from "../../../credentials/helpers.ts";
 import { migrations, nativeBinding } from "../../../store/helpers.ts";
 import { MODEL_PATH_SPELLINGS, otherSpellings } from "./model-paths.ts";
 
@@ -82,7 +83,9 @@ function request(state: ReturnType<typeof call>, url = `${base}?limit=100`) {
 	if (!lifecycle) throw Error("DYTEST expected native lifecycle");
 	return { handle, lifecycle };
 }
-async function fixture() {
+/** The built-in kind, and a registered one. The vault of a fixture knows both. */
+const credentialKinds = ["provider-key", "example-kind"] as const;
+async function fixture(credentialKind: (typeof credentialKinds)[number] = "provider-key") {
 	const dir = mkdtempSync(path.join(os.tmpdir(), "draftyak-native-metadata-"));
 	const key = new MasterKey(randomBytes(32));
 	const auditKey = key.derive("audit"),
@@ -106,18 +109,17 @@ async function fixture() {
 	});
 	await store.migrate("audit");
 	await store.migrate("credentials");
-	const vault = new CredentialVault(store, audit, key);
+	const { kinds } = exampleKinds("example-kind", ["messages-api-v1"]);
+	const vault = new CredentialVault(store, audit, key, undefined, kinds);
 	const owner: CredentialBinding = {
 		ownerKind: "provider",
 		ownerId: newId(),
-		kind: "provider-key",
+		kind: credentialKind,
 	};
-	const value = () => ({
-		kind: "provider-key" as const,
-		key: `DYTEST-${randomBytes(20).toString("hex")}`,
-	});
+	const value = (binding = owner) =>
+		binding.kind === "provider-key" ? keyValue() : exampleValue();
 	const create = (binding = owner) =>
-		store.write((tx) => vault.createInTransaction(tx, binding, value()));
+		store.write((tx) => vault.createInTransaction(tx, binding, value(binding)));
 	const reference = create();
 	return { vault, owner, reference, create, store, value };
 }
@@ -327,9 +329,12 @@ describe("native Messages metadata calls", () => {
 		).toThrow(AiVerificationError);
 		expect(() => request(dns)).toThrow(AiVerificationError);
 	});
-	it("pins actual reference, owner, generation and vault across observed pages", async () => {
-		const f = await fixture();
-		for (const kind of ["reference", "owner", "vault", "generation"] as const) {
+});
+
+describe.each(credentialKinds)("native Messages metadata calls with %s", (credentialKind) => {
+	it("pins actual reference, owner, kind, generation and vault across observed pages", async () => {
+		const f = await fixture(credentialKind);
+		for (const kind of ["reference", "owner", "kind", "vault", "generation"] as const) {
 			const state = call();
 			await finish(f, state, `${base}?limit=100`, page(["first"], true));
 			const next = request(state, `${base}?limit=100&after_id=first`);
@@ -341,10 +346,18 @@ describe("native Messages metadata calls", () => {
 				owner = { ...f.owner, ownerId: newId() };
 				reference = f.create(owner);
 			}
+			if (kind === "kind") {
+				owner = {
+					ownerKind: "provider",
+					ownerId: f.owner.ownerId,
+					kind: credentialKind === "provider-key" ? "example-kind" : "provider-key",
+				};
+				reference = f.create(owner);
+			}
 			if (kind === "generation")
 				f.store.write((tx) => f.vault.replaceInTransaction(tx, f.reference, f.owner, f.value()));
 			if (kind === "vault") {
-				const other = await fixture();
+				const other = await fixture(credentialKind);
 				await other.vault.withCredential(
 					other.reference,
 					other.owner,
@@ -364,7 +377,7 @@ describe("native Messages metadata calls", () => {
 		}
 	});
 	it("requires the original per-call signal and refuses stale or invented lease fields", async () => {
-		const f = await fixture();
+		const f = await fixture(credentialKind);
 		for (const kind of ["call", "generation", "owner", "lease-signal"] as const) {
 			const state = call(),
 				current = request(state);
@@ -388,8 +401,23 @@ describe("native Messages metadata calls", () => {
 			expect(current.lifecycle.signal.aborted).toBe(true);
 		}
 	});
+	it("refuses a lease under any kind but the credential's own", async () => {
+		const f = await fixture(credentialKind);
+		for (const kind of [...credentialKinds, "slack-token", "unknown-kind", ["provider-key"]]) {
+			if (kind === credentialKind) continue;
+			const state = call(),
+				current = request(state);
+			await f.vault.withCredential(f.reference, f.owner, { requestClass: "read" }, (_key, use) => {
+				const altered = { ...use, binding: { ...use.binding, kind } } as CredentialUse;
+				expect(() =>
+					current.lifecycle.bindCredential(f.vault, altered, state.controller.signal),
+				).toThrow(AiVerificationError);
+			});
+			expect(current.lifecycle.signal.aborted).toBe(true);
+		}
+	});
 	it("rechecks the real current credential before cursor advance or final completion", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call(),
 			current = request(state);
 		await expect(
@@ -434,7 +462,7 @@ describe("native Messages metadata calls", () => {
 		).not.toThrow();
 	});
 	it("requires credential binding and exactly one completion for each reservation", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			unbound = call(),
 			first = request(unbound);
 		expect(() => first.lifecycle.complete(200, encode(page([])))).toThrow(AiVerificationError);
@@ -450,7 +478,7 @@ describe("native Messages metadata calls", () => {
 		expect(current.lifecycle.signal.aborted).toBe(true);
 	});
 	it("holds the single pending reservation through terminal delivery acknowledgement", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call(),
 			current = request(state);
 		await f.vault.withCredential(f.reference, f.owner, { requestClass: "read" }, (_key, use) => {
@@ -466,7 +494,7 @@ describe("native Messages metadata calls", () => {
 		expect(current.lifecycle.signal.aborted).toBe(true);
 	});
 	it("retains the live credential fence until acknowledgement commits the next cursor", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call(),
 			current = request(state);
 		await expect(
@@ -483,7 +511,7 @@ describe("native Messages metadata calls", () => {
 		);
 	});
 	it("reads actual stored generation at acknowledgement even without an abort notification", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call(),
 			current = request(state);
 		let acknowledgementError: unknown;
@@ -511,7 +539,7 @@ describe("native Messages metadata calls", () => {
 		);
 	});
 	it("requires primitive lifecycle strings in native list and probe metadata", async () => {
-		const f = await fixture();
+		const f = await fixture(credentialKind);
 		for (const lifecycle of [
 			["active"],
 			["deprecated"],
@@ -533,7 +561,7 @@ describe("native Messages metadata calls", () => {
 		}
 	});
 	it("caps actual page bytes at1MiB including HTTP error bodies", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			body = encode(page(["one"]));
 		const exact = new Uint8Array(1_048_576).fill(32);
 		exact.set(body);
@@ -549,7 +577,7 @@ describe("native Messages metadata calls", () => {
 		}
 	});
 	it("closes malformed, duplicate, retired or cursor-inconsistent native pages", async () => {
-		const f = await fixture();
+		const f = await fixture(credentialKind);
 		for (const value of [
 			new Uint8Array([0xff]),
 			new TextEncoder().encode('{"data":[],"data":[],"has_more":false}'),
@@ -571,7 +599,7 @@ describe("native Messages metadata calls", () => {
 		).rejects.toThrow();
 	});
 	it("permits five100-model pages and closes the500-model budget without self-cancelling final delivery", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call();
 		let url = `${base}?limit=100`,
 			last: AiRequestLifecycle | undefined;
@@ -586,7 +614,7 @@ describe("native Messages metadata calls", () => {
 		expect(() => request(state, url)).toThrow(AiVerificationError);
 	});
 	it("closes HTTP errors against further pagination while preserving current error delivery", async () => {
-		const f = await fixture(),
+		const f = await fixture(credentialKind),
 			state = call();
 		const current = await finish(
 			f,

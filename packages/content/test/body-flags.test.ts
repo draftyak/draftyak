@@ -5,12 +5,16 @@ import {
 } from "@draftyak/protocol/entities/draft";
 import { type Flag, Flags, flagSeverity } from "@draftyak/protocol/flags";
 import { describe, expect, it } from "vitest";
-import { classifyBodyLinkAndInvisibleFlags } from "../src/body-flags.ts";
+import {
+	classifyBodyLinkAndInvisibleFlags,
+	classifySubjectInvisibleFlags,
+} from "../src/body-flags.ts";
 
 type Body = Pick<DraftContent, "channel" | "body">;
 
 const invisible: Flag = { code: "INVISIBLE_CHARS", severity: "ack" };
 const link = (detail: string): Flag => ({ code: "EXTERNAL_LINK", severity: "ack", detail });
+const unreadable: Flag = { code: "EXTERNAL_LINK", severity: "ack" };
 const body = (text: string, channel: Body["channel"] = "email"): Body => ({
 	channel,
 	body: text,
@@ -126,6 +130,10 @@ describe("draft body acknowledgement flags", () => {
 		["http://[::1]", "[::1]"],
 		["https://[2001:db8::1]:8443/path).", "[2001:db8::1]"],
 		["http://[2001:DB8::1]]", "[2001:db8::1]"],
+		["http://[::1]**", "[::1]"],
+		["https://example.invalid\u2026", "example.invalid"],
+		["**https://example.invalid**", "example.invalid"],
+		["\u201chttps://example.invalid\u201d", "example.invalid"],
 	])("uses canonical hosts while trimming prose punctuation in %s", (text, host) => {
 		expectFlags(body(text), [link(host)]);
 	});
@@ -158,15 +166,81 @@ describe("draft body acknowledgement flags", () => {
 		"http:",
 		"https:",
 		"https://!",
-		"https://[invalid]",
-		"http://%zz.invalid",
-		"https://example.invalid:99999/path",
-		"ftp://example.invalid/path",
+		"https://|here",
+		"www. www... awww.example.invalid name@www.example.invalid",
+		"ftp://example.invalid/path ftp://www.example.invalid/path",
+		"example.invalid/path",
 		"mailto:owner@example.invalid",
 		"//example.invalid/path",
 		"File: notes data: see appendix javascript: notes",
-	])("does not invent a link flag for non-HTTP or malformed token %s", (text) => {
+		"file_name.txt, backup_www.tar.gz, backup__www.tar.gz, 10:30_11:45",
+		"WinHTTP:5.1, nohttp:yes, is_https:true, is__https:true",
+	])("does not invent a link flag for non-HTTP or empty token %s", (text) => {
 		expectFlags(body(text), []);
+	});
+
+	it.each([
+		"https://[invalid]",
+		"http://%zz.invalid https://%zz.invalid/two",
+		"https://example.invalid:99999/path",
+		"https://example.invalid%",
+		"https:|example.invalid",
+	])("flags an address without a readable host, but gives no detail: %s", (text) => {
+		expectFlags(body(text), [unreadable]);
+	});
+
+	it.each([
+		["<https://example.invalid|here>", ["example.invalid"]],
+		["<https://example.invalid^here>", ["example.invalid"]],
+		["<https://example.invalid:8443|here>", ["example.invalid"]],
+		["<https://example.invalid/path|Bar | and more>", ["example.invalid"]],
+		["|https://example.invalid|(https://other.invalid)|", ["example.invalid", "other.invalid"]],
+		["https://example.invalid/a|https://other.invalid/b", ["example.invalid", "other.invalid"]],
+		["https://[::1]|here", ["[::1]"]],
+		["https://shown.invalid|name@example.invalid/", ["example.invalid", "shown.invalid"]],
+		["https://example.invalid|file_www.txt", ["example.invalid"]],
+	] as const)("ends an address at a bar, unless it is part of it: %s", (text, hosts) => {
+		for (const channel of ["email", "chat"] as const)
+			expectFlags(body(text, channel), hosts.map(link));
+	});
+
+	it.each([
+		["www.example.invalid", ["www.example.invalid"]],
+		["(WWW.Example.invalid/path).", ["www.example.invalid"]],
+		["www.b\u00fccher.invalid", ["www.xn--bcher-kva.invalid"]],
+		["|www.example.invalid|www.other.invalid|", ["www.example.invalid", "www.other.invalid"]],
+		["_www.example.invalid_", ["www.example.invalid"]],
+		["__www.example.invalid__", ["www.example.invalid"]],
+		["_https://example.invalid_", ["example.invalid"]],
+		["_https:example.invalid_", ["example.invalid"]],
+		["Seehttps:\\\\example.invalid", ["example.invalid"]],
+		["Seehttps://example.invalid|http://other.invalid", ["example.invalid", "other.invalid"]],
+		["https://other.invalid|Seehttps://example.invalid", ["example.invalid", "other.invalid"]],
+		["https://example.invalid|_www.other.invalid", ["example.invalid", "www.other.invalid"]],
+	] as const)("finds an address without a scheme or a gap before it: %s", (text, hosts) => {
+		expectFlags(body(text), hosts.map(link));
+	});
+
+	it.each([
+		["nohttp:/https://example.invalid", ["example.invalid"]],
+		["nohttp:/https:\\\\example.invalid", ["example.invalid"]],
+		["nohttp:/nohttps://example.invalid/path", ["example.invalid", "no"]],
+		["Seehttps://other.invalid/http://example.invalid", ["example.invalid", "other.invalid"]],
+		["_www.https://example.invalid", ["example.invalid"]],
+		[
+			"https://other.invalid|nohttp:/https://example.invalid|",
+			["example.invalid", "other.invalid"],
+		],
+		["Seehttps://other.invalid|name@example.invalid/", ["example.invalid", "other.invalid"]],
+	] as const)("names the address that one inside a word leads to: %s", (text, hosts) => {
+		expectFlags(body(text), hosts.map(link));
+	});
+
+	it("reports a readable address and one that isn't", () => {
+		expectFlags(body("https://example.invalid|https://%zz.invalid|x"), [
+			link("example.invalid"),
+			unreadable,
+		]);
 	});
 
 	it.each(["email", "chat"] as const)(
@@ -196,6 +270,20 @@ describe("draft body acknowledgement flags", () => {
 		const result = classifyBodyLinkAndInvisibleFlags(input);
 		const elapsed = process.cpuUsage(started);
 		expect(result).toEqual({ status: "classified", flags: [link("example.invalid")] });
+		expect(elapsed.user + elapsed.system).toBeLessThan(500_000);
+	});
+
+	it.each([
+		["brackets in a user name", "https://", "@[", "]b]", [unreadable]],
+		["underscores before a word", "", "_", "www.example.invalid", [link("www.example.invalid")]],
+		["addresses inside words", "", "nohttps://", "", [link("no")]],
+	])("bounds CPU for a maximum-length text of %s", (_name, start, repeated, end, flags) => {
+		const count = Math.floor((100_000 - start.length - end.length) / repeated.length);
+		const input = body(`${start}${repeated.repeat(count)}${end}`);
+		const started = process.cpuUsage();
+		const result = classifyBodyLinkAndInvisibleFlags(input);
+		const elapsed = process.cpuUsage(started);
+		expect(result).toEqual({ status: "classified", flags });
 		expect(elapsed.user + elapsed.system).toBeLessThan(500_000);
 	});
 
@@ -388,5 +476,78 @@ describe("draft body acknowledgement flags", () => {
 		const invalid = Object.freeze(body("cafe\u0301"));
 		refused(invalid);
 		expect(invalid.body).toBe("cafe\u0301");
+	});
+});
+
+describe("invisible characters in an e-mail's subject", () => {
+	const subject = (text: string) => ({ channel: "email" as const, subject: text });
+
+	it.each([
+		["a zero width space", "\u200b"],
+		["a right-to-left override", "\u202e"],
+		["a first strong isolate", "\u2068"],
+		["a soft hyphen", "\u00ad"],
+		["a control character", "\u0007"],
+		["a tag letter", "\u{e0061}"],
+	])("warns once about %s, as in a body", (_name, character) => {
+		for (const text of [character, `Re: DYTEST${character} plan${character}`])
+			expect(classifySubjectInvisibleFlags(subject(text))).toEqual({
+				status: "classified",
+				flags: [invisible],
+			});
+	});
+
+	it.each([
+		"",
+		"Re: caf\u00e9 cafe\u0301 \u{1f642}",
+		"Tab\t and\u00a0spaces\u2028",
+		"https://example.invalid/path 123456",
+		"x".repeat(2000),
+	])("says nothing about ordinary text, links or numbers: %j", (text) => {
+		expect(classifySubjectInvisibleFlags(subject(text))).toEqual({
+			status: "classified",
+			flags: [],
+		});
+	});
+
+	it("reads nothing but the channel and the subject", () => {
+		const input = subject("\u200b");
+		for (const field of ["to", "cc", "bcc", "body", "attachments"])
+			Object.defineProperty(input, field, {
+				get() {
+					throw new Error("Only channel and subject belong to this classification");
+				},
+			});
+		expect(classifySubjectInvisibleFlags(input)).toEqual({
+			status: "classified",
+			flags: [invisible],
+		});
+	});
+
+	it.each([
+		null,
+		"subject",
+		[],
+		{},
+		{ channel: "email" },
+		{ channel: "chat", subject: "text" },
+		{ channel: "email", subject: 1 },
+		{ channel: "email", subject: Object("text") },
+		subject("two\nlines"),
+		subject("\ud800"),
+		subject("x".repeat(2001)),
+		Object.create(subject("text")),
+		new Proxy(subject("text"), {}),
+		{
+			channel: "email",
+			get subject() {
+				return "text";
+			},
+		},
+	])("refuses what isn't an e-mail's canonical subject", (input) => {
+		expect(classifySubjectInvisibleFlags(input as never)).toEqual({
+			status: "refused",
+			code: "INVALID_INPUT",
+		});
 	});
 });

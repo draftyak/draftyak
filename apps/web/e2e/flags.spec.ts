@@ -1,17 +1,9 @@
-import AxeBuilder from "@axe-core/playwright";
-import { test as base, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { expectAccessible, fixtureTest } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
 		setFlagsForTest?: (flags: unknown) => void;
-		readonly flagListPopupAttempts: readonly string[];
-		flagListCspViolations: {
-			directive: string;
-			blockedURI: string;
-			sourceFile: string;
-			lineNumber: number;
-			columnNumber: number;
-		}[];
 	}
 }
 
@@ -40,181 +32,15 @@ const SEVERITY_TEXT = {
 	advisory: "Advisory warning",
 } as const;
 
-function fixtureRequests(baseURL: string | undefined): {
-	origin: string;
-	paths: ReadonlySet<string>;
-} {
-	if (baseURL === undefined) throw new Error("Missing browser fixture URL");
-	const url = new URL(baseURL);
-	if (
-		url.protocol !== "http:" ||
-		url.hostname !== "127.0.0.1" ||
-		url.username ||
-		url.password ||
-		url.pathname !== "/" ||
-		url.search ||
-		url.hash
-	)
-		throw new Error("Invalid browser fixture URL");
-	let paths: unknown;
-	try {
-		paths = JSON.parse(process.env.DRAFTYAK_E2E_ALLOWED_PATHS ?? "null");
-	} catch {
-		throw new Error("Invalid browser fixture asset catalogue");
-	}
-	if (
-		!Array.isArray(paths) ||
-		paths.length === 0 ||
-		!paths.includes("/") ||
-		paths.some(
-			(value) =>
-				typeof value !== "string" ||
-				!value.startsWith("/") ||
-				value.startsWith("//") ||
-				!/^\/[A-Za-z0-9_./-]*$/.test(value) ||
-				value.split("/").some((part) => part === "." || part === "..") ||
-				(value !== "/" &&
-					value !== "/index.html" &&
-					!value.endsWith(".js") &&
-					!value.endsWith(".css")),
-		) ||
-		new Set(paths).size !== paths.length
-	)
-		throw new Error("Invalid browser fixture asset catalogue");
-	return { origin: url.origin, paths: new Set(paths as string[]) };
-}
+const test = fixtureTest("/index.html");
 
-const test = base.extend<{
-	browserGuard: {
-		mounted: () => void;
-		driverPages: <T>(run: () => Promise<T>) => Promise<T>;
-	};
-}>({
-	browserGuard: [
-		async ({ page, context, baseURL }, use) => {
-			const allowed = fixtureRequests(baseURL);
-			const errors: string[] = [];
-			const dialogs: string[] = [];
-			const unexpectedRequests: string[] = [];
-			const requestsAfterMount: string[] = [];
-			const openedPages: Page[] = [];
-			const driverPages = new Set<Page>();
-			let mounted = false;
-			context.on("page", (opened) => openedPages.push(opened));
-			page.on("pageerror", (error) => errors.push(error.message));
-			page.on("dialog", (dialog) => {
-				dialogs.push(dialog.type());
-				void dialog.dismiss().catch(() => errors.push("Dialog dismissal failed"));
-			});
-			await page.addInitScript(() => {
-				const attempts: string[] = [];
-				const open = window.open;
-				Object.defineProperty(window, "flagListPopupAttempts", {
-					get: () => [...attempts],
-					configurable: false,
-				});
-				window.open = function (this: Window, ...args: Parameters<Window["open"]>) {
-					attempts.push("window.open");
-					return Reflect.apply(open, this, args);
-				};
-				window.flagListCspViolations = [];
-				document.addEventListener("securitypolicyviolation", (event) => {
-					window.flagListCspViolations.push({
-						directive: event.violatedDirective,
-						blockedURI: event.blockedURI,
-						sourceFile: event.sourceFile,
-						lineNumber: event.lineNumber,
-						columnNumber: event.columnNumber,
-					});
-				});
-			});
-			await context.routeWebSocket("**/*", async (socket) => {
-				unexpectedRequests.push(socket.url());
-				await socket.close();
-			});
-			await context.route("**/*", async (route) => {
-				const request = route.request();
-				const url = new URL(request.url());
-				const type = request.resourceType();
-				const document = url.pathname === "/" || url.pathname === "/index.html";
-				const permittedType = document
-					? type === "document"
-					: url.pathname.endsWith(".js")
-						? type === "script"
-						: url.pathname.endsWith(".css") && type === "stylesheet";
-				if (mounted) requestsAfterMount.push(request.url());
-				if (
-					request.method() !== "GET" ||
-					url.origin !== allowed.origin ||
-					url.search ||
-					url.hash ||
-					!allowed.paths.has(url.pathname) ||
-					!permittedType
-				) {
-					unexpectedRequests.push(request.url());
-					await route.abort("blockedbyclient");
-					return;
-				}
-				await route.continue();
-			});
-			await use({
-				mounted: () => (mounted = true),
-				async driverPages<T>(run: () => Promise<T>): Promise<T> {
-					const descriptor = Object.getOwnPropertyDescriptor(context, "newPage");
-					const createPage = context.newPage.bind(context);
-					const owned: Page[] = [];
-					Object.defineProperty(context, "newPage", {
-						configurable: true,
-						writable: true,
-						value: async (): Promise<Page> => {
-							const created = await createPage();
-							driverPages.add(created);
-							owned.push(created);
-							return created;
-						},
-					});
-					try {
-						return await run();
-					} finally {
-						if (descriptor) Object.defineProperty(context, "newPage", descriptor);
-						else if (!Reflect.deleteProperty(context, "newPage"))
-							errors.push("Unable to restore browser page creation");
-						await Promise.all(owned.map((created) => created.close()));
-					}
-				},
-			});
-			await page.waitForLoadState("networkidle");
-			expect(errors, "uncaught browser errors").toEqual([]);
-			expect(dialogs, "unexpected browser dialogs").toEqual([]);
-			expect(
-				await page.evaluate(() => window.flagListPopupAttempts),
-				"unexpected fixture popup attempts",
-			).toEqual([]);
-			expect(
-				openedPages.filter((opened) => !driverPages.has(opened)).map((opened) => opened.url()),
-				"unexpected fixture popups",
-			).toEqual([]);
-			expect(unexpectedRequests, "requests outside the built fixture catalogue").toEqual([]);
-			expect(requestsAfterMount, "FlagList made a request after mounting").toEqual([]);
-			expect(await page.evaluate(() => window.flagListCspViolations)).toEqual([]);
-		},
-		{ auto: true },
-	],
-});
-
-test.beforeEach(async ({ page, browserGuard }) => {
-	await page.goto("/");
-	await expect(
-		page.getByRole("heading", { name: "Flag rendering fixture", exact: true }),
-	).toBeVisible();
+test.beforeEach(async ({ page }) => {
 	await expect(page.locator("html")).toHaveAttribute("data-fixture-ready", "true");
 	await expect(
 		page
 			.getByRole("region", { name: "Flag display", exact: true })
 			.getByText("No flags", { exact: true }),
 	).toBeVisible();
-	await page.waitForLoadState("networkidle");
-	browserGuard.mounted();
 });
 
 async function setFlags(page: Page, flags: unknown): Promise<void> {
@@ -359,10 +185,7 @@ test("clears invalidated flag details without moving surrounding keyboard focus"
 	await expect(display.getByText(previous.detail, { exact: true })).toHaveCount(0);
 });
 
-test("has no WCAG A or AA violations across all canonical flag states", async ({
-	page,
-	browserGuard,
-}) => {
+test("has no WCAG A or AA violations across all canonical flag states", async ({ page }) => {
 	await setFlags(
 		page,
 		CATALOGUE.map(([code, severity]) => ({ code, severity, detail: `DYTEST ${code}` })),
@@ -371,16 +194,5 @@ test("has no WCAG A or AA violations across all canonical flag states", async ({
 	await expect(display.getByRole("list", { name: "Flags", exact: true })).toBeVisible();
 	await expect(display.getByRole("listitem")).toHaveCount(16);
 	await expect(display.locator("bdi")).toHaveCount(16);
-	const results = await browserGuard.driverPages(() =>
-		new AxeBuilder({ page })
-			.include(".flag-list")
-			.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"])
-			.analyze(),
-	);
-	const violations = results.violations.map(({ id, impact, nodes }) => ({
-		id,
-		impact,
-		targets: nodes.map(({ target }) => target),
-	}));
-	expect(violations).toEqual([]);
+	await expectAccessible(page);
 });

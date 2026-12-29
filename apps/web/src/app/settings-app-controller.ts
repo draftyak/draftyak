@@ -1,5 +1,6 @@
 import {
 	createOwnerSettingsController,
+	type OwnerSettingsController,
 	type OwnerSettingsPort,
 	SettingsRefetchError,
 } from "../settings/settings-controller.ts";
@@ -12,6 +13,8 @@ export type SettingsAppSnapshot =
 	| { readonly status: "ready"; readonly view: "settings"; readonly settings: OwnerSettingsState };
 
 export interface SettingsAppController {
+	/** The settings themselves. The snapshot below has them only while their view is open. */
+	readonly ownerSettings: Pick<OwnerSettingsController, "getSnapshot" | "subscribe">;
 	getSnapshot(): SettingsAppSnapshot;
 	subscribe(notify: () => void): () => void;
 	navigate(view: SettingsAppView): void;
@@ -181,6 +184,10 @@ export function createSettingsAppController(
 	}
 
 	return Object.freeze({
+		ownerSettings: Object.freeze({
+			getSnapshot: settings.getSnapshot,
+			subscribe: settings.subscribe,
+		}),
 		getSnapshot: () => snapshot,
 		subscribe,
 		navigate,

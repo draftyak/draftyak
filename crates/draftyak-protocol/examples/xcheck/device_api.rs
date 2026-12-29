@@ -50,6 +50,10 @@ fn run(request: &Map<String, Value>) -> Result<Value, String> {
             api::check_route_length(route, get("direction").as_str().unwrap_or(""), n)
         }),
         "access" => api::route_allows(route, get("peer"), request.get("operation")),
+        "backup-file" => api::backup::check_backup_file(get("file"), get("context")),
+        "backup-part" => api::backup::check_backup_part(get("part"), get("request"), get("file")),
+        "export-status" => api::export::check_export_status(get("status"), get("context")),
+        "export-part" => api::export::check_export_part(get("part"), get("request"), get("status")),
         "error" if request.contains_key("receivedHex") => {
             let bytes = super::hex_field(request, "receivedHex")?;
             get("status")

@@ -200,6 +200,34 @@ describe("host cancellation decoding", () => {
 	});
 });
 
+describe("a request that names a listener", () => {
+	const listener = { version: 1, id: Buffer.alloc(32, 7).toString("base64url") };
+
+	it.each([
+		["host/fetch", { ...fetchParams, sendTicket: "ticket" }],
+		["host/ws.open", { url: "wss://dytest.invalid/socket" }],
+		["host/ws.send", { socketId: "socket", envelopeId: "envelope" }],
+		["host/ws.close", { socketId: "socket" }],
+		["host/changed", {}],
+	])("is refused for %s before any work starts", async (method, params) => {
+		const f = fixture();
+		f.send({ jsonrpc: "2.0", id: "named", method, params, listener });
+		await flush();
+		expect(f.calls).toEqual([]);
+		expect(f.writes.map(({ line }) => JSON.parse(line.slice(1)))).toEqual([
+			{
+				jsonrpc: "2.0",
+				id: "named",
+				error: { code: -32000, message: "Host request refused", data: { code: "DENIED" } },
+			},
+		]);
+		expect(f.violations).toEqual([]);
+		f.send({ jsonrpc: "2.0", id: "named", method, params });
+		await flush();
+		expect(f.calls).toMatchObject([{ method, params }]);
+	});
+});
+
 describe("original host work cancellation", () => {
 	it("accepts the actual SDK pending-fetch abort without dispatching or rebinding cancellation", async () => {
 		const f = fixture();

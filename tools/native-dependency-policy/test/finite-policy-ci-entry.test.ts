@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-// Fixed-entry wiring only. All three policy services return explicitly invented DATA.
-// The real bridge and its dependencies are imported unchanged and remain inert.
+// Fixed-entry wiring only. The tools, the inputs and the dependency graph are invented; the entry
+// and what it decides with them are the real ones, on the repository's own policy file.
 const entry = fileURLToPath(new URL("../src/finite-policy-ci.ts", import.meta.url));
 const preload = new URL("./fixtures/finite-policy-entry/preload.mjs", import.meta.url).href;
 const repository = path.resolve(path.dirname(entry), "../../..");
@@ -16,6 +16,7 @@ let root: string, parent: string, childrenJoined: boolean;
 beforeEach(async () => {
 	parent = await fs.realpath(os.tmpdir());
 	root = await fs.realpath(await fs.mkdtemp(path.join(parent, "draftyak-entry-test-")));
+	await fs.mkdir(path.join(root, "cargo-home"));
 	childrenJoined = true;
 });
 afterEach(async () => {
@@ -52,10 +53,9 @@ function environment(mode: string): NodeJS.ProcessEnv {
 		CARGO_TERM_COLOR: "never",
 		NO_COLOR: "1",
 		PATH: path.join(root, "search"),
-		SystemRoot: path.join(root, "system"),
+		// Windows needs its real folder for random numbers.
+		SystemRoot: process.env.SystemRoot ?? path.join(root, "system"),
 		DRAFTYAK_CARGO_DENY: path.join(root, "deny"),
-		DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT: path.join(root, "database"),
-		DRAFTYAK_NATIVE_POLICY_PHASE: "release",
 		DRAFTYAK_TEST_SELECTOR: "must-not-forward",
 		TEST_ONLY_POLICY_ENTRY_ROOT: root,
 		TEST_ONLY_POLICY_ENTRY_TRACE: path.join(root, "trace.json"),
@@ -98,7 +98,7 @@ async function run(
 		shell: false,
 		windowsHide: true,
 		encoding: "utf8",
-		timeout: 10000,
+		timeout: 25_000,
 		maxBuffer: 131072,
 	});
 	childrenJoined = !child.error && child.signal === null && Number.isInteger(child.status);
@@ -120,36 +120,20 @@ async function run(
 		trace,
 	};
 }
-function output(reason: string | null = null): Row {
+function refusal(code: string, resourcesKnown = true): Row {
 	return {
-		version: 1,
-		phase: "item",
-		verdict: reason === null ? "strict-pass" : "refuse",
-		reason,
-		authorityRevision: null,
-		authorityRecordDigest: null,
-		runId: null,
-		reportDigest: null,
-		binding: null,
-		audit: null,
-		rawExits: null,
-		accepted: [],
+		code,
+		refused: true,
+		resourcesKnown,
+		resourcesComplete: resourcesKnown,
+		processUnconfirmed: false,
+		resourceUncertain: !resourcesKnown,
 	};
 }
 function entryRefused(result: Awaited<ReturnType<typeof run>>): void {
 	expect(result.status !== null && result.status !== 0).toBe(true);
 	expect(result.stdout.length === 0).toBe(true);
-	expect(
-		JSON.stringify(parsed(result.stderr)) ===
-			JSON.stringify({
-				code: "FINITE_POLICY_CI_ENTRY_REFUSED",
-				refused: true,
-				resourcesKnown: false,
-				resourcesComplete: false,
-				processUnconfirmed: false,
-				resourceUncertain: true,
-			}),
-	).toBe(true);
+	expect(parsed(result.stderr)).toEqual(refusal("FINITE_POLICY_CI_ENTRY_REFUSED", false));
 }
 
 describe("fixed policy CI entry with TEST_ONLY service substitutions", () => {
@@ -160,78 +144,92 @@ describe("fixed policy CI entry with TEST_ONLY service substitutions", () => {
 			true,
 		);
 	});
-	it.each(["CARGO", "CARGO_HOME", "DRAFTYAK_CARGO_DENY", "DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT"])(
-		"refuses missing %s before any service constructor",
+	it.each(["CARGO", "CARGO_HOME", "DRAFTYAK_CARGO_DENY"])(
+		"refuses a missing or relative %s before any service constructor",
 		async (key) => {
-			const result = await run("success", (env) => {
-				delete env[key];
-			});
-			entryRefused(result);
-			expect(result.trace === null).toBe(true);
+			for (const value of [undefined, "relative"]) {
+				const result = await run("success", (env) => {
+					if (value === undefined) delete env[key];
+					else env[key] = value;
+				});
+				entryRefused(result);
+				expect(result.trace === null).toBe(true);
+			}
 		},
 	);
-	it("refuses a relative database root before constructors", async () => {
-		const result = await run("success", (env) => {
-			env.DRAFTYAK_NATIVE_POLICY_DATABASE_ROOT = "relative";
-		});
-		entryRefused(result);
-		expect(result.trace === null).toBe(true);
-	});
 	it("refuses an extra operand before constructors", async () => {
 		const result = await run("success", undefined, ["unexpected"]);
 		entryRefused(result);
 		expect(result.trace === null).toBe(true);
 	});
-	it("dispatches item authority and producer with exact physical options and a sealed environment", async () => {
+	it("audits the locked graph with the approved policy in a sealed environment", async () => {
 		const result = await run();
+		expect(result.stderr).toBe("");
 		expect(result.status).toBe(0);
-		expect(JSON.stringify(parsed(result.stdout)) === JSON.stringify(output())).toBe(true);
-		expect(result.stderr.length === 0).toBe(true);
-		expect(
-			JSON.stringify(result.trace) ===
-				JSON.stringify({
-					authority: 1,
-					producer: 1,
-					runner: 1,
-					constructorArgsEmpty: true,
-					physicalBindings: true,
-					optionKeysExact: true,
-					environmentKeysExact: true,
-					environmentFrozenNullPrototype: true,
-					selectorLeak: false,
-					itemPhase: true,
-					sameServices: true,
-				}),
-		).toBe(true);
+		expect(result.stdout).toBe(
+			"  |  advisories ok\nAccepted until 2027-01-31T23:59:59.000Z: RUSTSEC-2024-0370 (proc-macro-error 1.0.4), RUSTSEC-2024-0429 (glib 0.18.5)\n",
+		);
+		const { DRAFTYAK_CARGO_DENY, SystemRoot, ...forwarded } = environment("success");
+		const env = Object.fromEntries(
+			Object.entries({ ...forwarded, SYSTEMROOT: SystemRoot }).filter(
+				([name]) => !/^(?:DRAFTYAK|TEST_ONLY)_/.test(name),
+			),
+		);
+		const manifest = path.join(repository, "crates/Cargo.toml");
+		expect(result.trace?.inputs).toEqual([repository, env.CARGO_HOME]);
+		expect(result.trace?.deny).toBe(DRAFTYAK_CARGO_DENY);
+		expect(result.trace?.commands).toEqual([
+			{
+				id: "full-locked-metadata",
+				executable: env.CARGO,
+				args: expect.arrayContaining([manifest, "--locked", "--all-features"]),
+				cwd: repository,
+				env,
+			},
+			{
+				id: "finite-policy-check",
+				executable: DRAFTYAK_CARGO_DENY,
+				args: expect.arrayContaining([manifest, "--locked", "--all-features", "check"]),
+				cwd: repository,
+				env,
+			},
+		]);
+		const policy = await fs.readFile(path.join(repository, "crates/deny.toml"), "utf8");
+		expect(result.trace?.config).toBe(policy.replace('    { name = "reqwest" },\n', ""));
+	});
+	it("fails with the audit's exit code and none of its text read as a CI command", async () => {
+		const result = await run("finding");
+		expect(result.status).toBe(1);
+		expect(result.stdout).toBe(
+			"  | error[unsound]: a third advisory\n  | ::error::injected\n  |  advisories FAILED\n",
+		);
 	});
 	it.each([
-		["ordinary-failure", 1, "AUDIT_INVALID"],
-		["stale", 2, "AUTHORITY_CHANGED"],
-	] as const)(
-		"preserves the synthetic runner %s result and exact exit",
-		async (mode, code, reason) => {
-			const result = await run(mode);
-			expect(result.status).toBe(code);
-			expect(JSON.stringify(parsed(result.stdout)) === JSON.stringify(output(reason))).toBe(true);
-		},
-	);
-	it("preserves finalizer failure and nonzero exit even when raw commands exited zero", async () => {
-		const result = await run("finalizer-failure");
-		const expected = output("PRODUCER_UNAVAILABLE");
-		expected.rawExits = {
-			full: { exitCode: 0, signal: null },
-			advisory: { exitCode: 0, signal: null },
-		};
-		expected.finalizerFailure = "PRODUCER_UNAVAILABLE";
-		expect(result.status).toBe(2);
-		expect(JSON.stringify(parsed(result.stdout)) === JSON.stringify(expected)).toBe(true);
+		[
+			"another version of a crate with a known advisory",
+			"other-version",
+			"FINITE_POLICY_CI_ADVISORIES",
+			"RUSTSEC-2024-0429 is accepted only for glib 0.18.5 from crates.io; crates/Cargo.lock has 0.18.6 from registry+https://github.com/rust-lang/crates.io-index.",
+			["full-locked-metadata"],
+		],
+		[
+			"any run after the last day",
+			"expired",
+			"FINITE_POLICY_CI_EXPIRED",
+			"The known advisories were accepted until 2027-01-31T23:59:59.000Z; each one needs a new decision.",
+			undefined,
+		],
+	])("refuses %s before the audit and says why", async (_, mode, code, sentence, commands) => {
+		const result = await run(mode);
+		expect(result.status).toBe(1);
+		expect(result.stdout).toBe("");
+		const [problem, summary] = result.stderr.split("\n");
+		expect(problem).toBe(sentence);
+		expect(parsed(summary ?? "")).toEqual(refusal(code));
+		const started = result.trace?.commands as readonly Row[] | undefined;
+		expect(started?.map(({ id }) => id)).toEqual(commands);
 	});
 	it("maps an unknown service throw to a fixed nonzero refusal without exposing its payload", async () => {
-		const result = await run("throw");
-		entryRefused(result);
-		expect(result.trace?.runner).toBe(1);
-	});
-	it("refuses oversized runner output before writing a partial result", async () => {
-		entryRefused(await run("large-output"));
+		entryRefused(await run("throw"));
 	});
 });

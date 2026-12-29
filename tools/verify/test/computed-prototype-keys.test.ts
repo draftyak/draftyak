@@ -891,6 +891,16 @@ const CALLED: Samples = [
 		"Object.getOwnPropertyDescriptor",
 	],
 	[
+		"a descriptor's value called through a cast",
+		inside('(Object.getOwnPropertyDescriptor(o, k) as any).value("x");'),
+		"Object.getOwnPropertyDescriptor",
+	],
+	[
+		"a descriptor's value written through parentheses",
+		inside("(Reflect.getOwnPropertyDescriptor(o, k)!).value.x = 1;"),
+		"Reflect.getOwnPropertyDescriptor",
+	],
+	[
 		"a descriptor's getter called",
 		inside("Reflect.getOwnPropertyDescriptor(o, k)!.get!.call(o).x = 1;"),
 		"Reflect.getOwnPropertyDescriptor",
@@ -910,6 +920,10 @@ const CALLED_READS = passed([
 		inside(
 			"return [Object.getOwnPropertyDescriptor(o, k), Object.getOwnPropertyDescriptor(o, n)?.value];",
 		),
+	],
+	[
+		"a descriptor read through a cast",
+		inside("return (Object.getOwnPropertyDescriptor(o, k) as any).value === 1;"),
 	],
 ]);
 
@@ -1162,13 +1176,6 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 		["an instance's member"],
 	],
 	[
-		"a member of a type isn't written",
-		"const written = !inType(start) && memberWritten(tokens, e);",
-		"const written = memberWritten(tokens, e);",
-		OTHERS,
-		["a member of a type", "a type parameter's constraint"],
-	],
-	[
 		"an in that is no for head's",
 		'if ((isName(next, "of") || isName(next, "in")) && next?.head === true) return "looped";',
 		'if (isName(next, "of") || isName(next, "in")) return "looped";',
@@ -1318,7 +1325,7 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 	],
 	[
 		"a key of an object literal is no pattern's",
-		"if (!declared && writeAfter(tokens, argumentsOf(tokens, open).close) === null) return;",
+		"if (pattern < 0) return;",
 		"",
 		NAMED_READS,
 		["an object literal's keys"],
@@ -1357,6 +1364,16 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 		"const held = false;",
 		CALLED,
 		["a descriptor's value called", "a descriptor's getter called"],
+	],
+	[
+		"a descriptor past parentheses and casts",
+		"({ start, end: value } = unwrapped(tokens, start, close, names));",
+		'while (isPunct(tokens[value + 1], "!")) value++;',
+		CALLED,
+		[
+			"a descriptor's value called through a cast",
+			"a descriptor's value written through parentheses",
+		],
 	],
 	[
 		"a descriptor's getter",
@@ -1430,22 +1447,22 @@ const RULES: readonly (readonly [string, string, string, Samples, readonly strin
 	],
 	[
 		"a line that no value goes on with",
-		"if (openerBefore(tokens, k) === openerBefore(tokens, from)) return [from, k - 1];",
+		"if (level && breaksLine(tokens, k)) return [from, k - 1];",
 		"",
 		NAMED,
 		["a const before a line with ++", "a const before a line with a block"],
 	],
 	[
 		"a != that goes on with a value",
-		'if (isPunct(token, "!") && isPunct(tokens[k + 1], "=")) continue;',
+		'if (isPunct(token, "!") && isPunct(tokens[at + 1], "=")) return false;',
 		"",
 		LISTS,
 		["a const that goes on with a !="],
 	],
 	[
 		"a line in brackets of the value's own",
-		"if (openerBefore(tokens, k) === openerBefore(tokens, from)) return [from, k - 1];",
-		"return [from, k - 1];",
+		"if (level && breaksLine(tokens, k)) return [from, k - 1];",
+		"if (breaksLine(tokens, k)) return [from, k - 1];",
 		HELD,
 		["a literal whose method has a line with ++"],
 	],
