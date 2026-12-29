@@ -264,7 +264,10 @@ export function createNativeApprovalsHandle(
 			part.lock(),
 		);
 		const accountChanges = keep(
-			createAccountApprovals({ session, authorizer, approvals, clock, running: accepting }, ports),
+			createAccountApprovals(
+				{ session, authorizer, approvals, proposals, clock, running: accepting },
+				ports,
+			),
 			(part) => part.lock(),
 		);
 		const { plugins: activations } = ports;
