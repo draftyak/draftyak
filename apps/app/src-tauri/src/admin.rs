@@ -97,7 +97,7 @@ mod reach {
         present(reach, Box::new(panel)).await
     }
 
-    async fn present(reach: &Reach, panel: Box<dyn Panel>) -> Result<(), &'static str> {
+    pub(super) async fn present(reach: &Reach, panel: Box<dyn Panel>) -> Result<(), &'static str> {
         let reach = reach.clone();
         tokio::task::spawn_blocking(move || reach.show(panel))
             .await
