@@ -854,6 +854,7 @@ export const REVIEWED_PEERS: ReadonlySet<string> = new Set([
 	"@types/react@19.3.0",
 	"express@5.3.0",
 	"hono@4.13.13",
+	"hono@4.13.28",
 	"react-dom@19.3.1",
 	"react@19.3.1",
 	"seroval@1.8.1",
