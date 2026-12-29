@@ -7,22 +7,19 @@ use std::time::Duration;
 use draftyak_native_profile_resource::NativeProfileOwner;
 use tauri::{App, AppHandle, Manager, RunEvent, Runtime};
 
-use super::{ProfileClaim, ProfileRefusal, claim, close};
+use super::{ProfileClaim, ProfileRefusal, claim};
 use crate::instance::{self, LaunchRequest};
 use crate::profile::{NativeProfileLocation, ProfileChoice};
 
 // Longer than the running app needs to quit.
 const CLAIM_WITHIN: Duration = Duration::from_secs(20);
-// An installer that asks for this gives up after 30 seconds.
-const CLOSE_WITHIN: Duration = Duration::from_secs(25);
 
 struct HeldProfile {
     data_directory: PathBuf,
     owner: Mutex<Option<NativeProfileOwner>>,
 }
 
-/// Returns whether this process now holds the profile. If not, the running app took the request, and
-/// it is gone if that was what the request asked for.
+/// Returns whether this process now holds the profile. If not, the running app took the request.
 pub(crate) fn hold<R: Runtime>(
     app: &App<R>,
     choice: ProfileChoice,
@@ -31,10 +28,6 @@ pub(crate) fn hold<R: Runtime>(
     let location = NativeProfileLocation::from_app(app.handle(), choice)
         .map_err(|_| ProfileRefusal::Unavailable.code())?;
     let (directory, identifier) = (location.data_directory(), location.application_identifier());
-    if matches!(request, LaunchRequest::Close) {
-        let closed = close(directory, identifier, CLOSE_WITHIN);
-        return closed.map(|()| false).map_err(ProfileRefusal::code);
-    }
     let claimed = claim(directory, identifier, &request, CLAIM_WITHIN);
     match claimed.map_err(ProfileRefusal::code)? {
         ProfileClaim::Forwarded => Ok(false),

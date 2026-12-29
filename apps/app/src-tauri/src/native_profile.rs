@@ -4,9 +4,12 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use draftyak_native_profile_resource::{NativeProfileOwner, NativeProfileResourceError};
+use draftyak_native_profile_resource::{
+    NativeProfileOwner, NativeProfileResourceError, hub_is_gone,
+};
 
 use crate::instance::LaunchRequest;
+use crate::shutdown::HUB_STOP_UNCONFIRMED;
 
 #[cfg(feature = "desktop")]
 #[path = "native_profile/desktop.rs"]
@@ -30,6 +33,8 @@ pub enum ProfileRefusal {
     InUse,
     /// The running app refused the request.
     RequestRefused,
+    /// No app holds the profile, but a hub still uses its data.
+    HubRuns,
     Unavailable,
 }
 
@@ -39,19 +44,20 @@ impl ProfileRefusal {
             Self::Synced => "DESKTOP_PROFILE_SYNCED",
             Self::InUse => "DESKTOP_PROFILE_IN_USE",
             Self::RequestRefused => "DESKTOP_REQUEST_REFUSED",
+            Self::HubRuns => HUB_STOP_UNCONFIRMED,
             Self::Unavailable => "DESKTOP_PROFILE_UNAVAILABLE",
         }
     }
 }
 
-/// Asks the app that holds the profile to end, and returns once the profile is free. It is also free
-/// where no app runs. A profile that was never used isn't created for this.
+/// Asks the app that holds the profile to end, and returns once the profile is free and no hub uses
+/// its data. Both are also so where no app runs. A folder that never was a profile isn't touched.
 pub fn close(
     data_directory: &Path,
     application_identifier: &str,
     within: Duration,
 ) -> Result<(), ProfileRefusal> {
-    if matches!(data_directory.try_exists(), Ok(false)) {
+    if matches!(NativeProfileOwner::was_held(data_directory), Ok(false)) {
         return Ok(());
     }
     let deadline = Instant::now() + within;
@@ -60,12 +66,28 @@ pub fn close(
         let request = LaunchRequest::Close;
         match claim(data_directory, application_identifier, &request, left) {
             Ok(ProfileClaim::Held(mut owner)) => {
-                return owner.dispose().map_err(|_| ProfileRefusal::Unavailable);
+                let gone = wait_for_hub(data_directory, deadline);
+                return owner
+                    .dispose()
+                    .map_err(|_| ProfileRefusal::Unavailable)
+                    .and(gone);
             }
             // It is ending now.
             Ok(ProfileClaim::Forwarded) if Instant::now() < deadline => thread::sleep(RETRY),
             Ok(ProfileClaim::Forwarded) => return Err(ProfileRefusal::InUse),
             Err(refusal) => return Err(refusal),
+        }
+    }
+}
+
+/// A hub that didn't stop in time goes a moment after its app.
+fn wait_for_hub(data_directory: &Path, deadline: Instant) -> Result<(), ProfileRefusal> {
+    loop {
+        match hub_is_gone(data_directory) {
+            Ok(true) => return Ok(()),
+            _ if Instant::now() < deadline => thread::sleep(RETRY),
+            Ok(false) => return Err(ProfileRefusal::HubRuns),
+            Err(_) => return Err(ProfileRefusal::Unavailable),
         }
     }
 }

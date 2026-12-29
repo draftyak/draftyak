@@ -49,11 +49,8 @@ mod windows {
     use std::path::PathBuf;
     use std::process::{Child, Stdio};
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc;
     use std::thread;
     use std::time::{Duration, Instant};
-
-    use draftyak_native_profile_resource::NativeProfileOwner;
 
     const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -142,46 +139,6 @@ mod windows {
                 thread::sleep(Duration::from_millis(200));
             }
         }
-    }
-
-    #[test]
-    fn a_shutdown_without_a_running_app_succeeds_and_creates_no_profile() {
-        let profile = Profile::new();
-        let named = ["--profile", &profile.name];
-        for arguments in [
-            [&named[..], &["--shutdown-hub"]].concat(),
-            [&["--shutdown-hub"][..], &named, &[LINK]].concat(),
-        ] {
-            let ended = run(&arguments);
-            assert_eq!(ended.status.code(), Some(0), "{ended:?}");
-            assert!(ended.stderr.is_empty(), "{ended:?}");
-            assert!(!profile.folder.exists());
-        }
-    }
-
-    #[test]
-    fn a_shutdown_waits_until_the_running_app_has_let_go() {
-        // This process stands in for the running app.
-        let mut profile = Profile::new();
-        let identifier = format!("com.draftyak.client.{}", profile.name);
-        let mut owner =
-            NativeProfileOwner::acquire(&profile.folder, &identifier).expect("hold the profile");
-        let (asked, requests) = mpsc::channel();
-        let address = owner.instance_address().expect("address of the profile");
-        let listener = address
-            .listen(move |message| asked.send(message.to_vec()).is_ok())
-            .expect("listen for further starts");
-        let asking = app(&["--profile", &profile.name, "--shutdown-hub"])
-            .spawn()
-            .expect("start the app");
-        profile.running.push(asking);
-        assert_eq!(requests.recv_timeout(PATIENCE), Ok(vec![1, 3]));
-        thread::sleep(Duration::from_secs(1));
-        assert!(profile.runs(0));
-        drop(listener);
-        owner.dispose().expect("release the profile");
-        let ended = profile.running[0].wait().expect("ask for the exit status");
-        assert!(ended.success(), "{ended:?}");
     }
 
     #[test]

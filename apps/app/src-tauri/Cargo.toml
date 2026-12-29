@@ -21,6 +21,11 @@ path = "tests/app_start.rs"
 required-features = ["desktop"]
 
 [[test]]
+name = "shutdown_hub"
+path = "tests/shutdown_hub.rs"
+required-features = ["desktop"]
+
+[[test]]
 name = "shell_acl"
 path = "tests/shell_acl.rs"
 required-features = ["desktop-tests"]
