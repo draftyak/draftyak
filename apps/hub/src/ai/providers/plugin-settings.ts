@@ -1,8 +1,10 @@
 import {
 	type AiProviderSettings,
 	captureAiProviderSettings,
+	compatibleEndpointPath,
 	MESSAGES_FALLBACK_MODELS,
 } from "../../plugins/broker/ai/index.ts";
+import { aiInstanceDestination } from "../instances/configuration.ts";
 
 export interface PluginSettings {
 	/** What the hub holds each request of the plugin to. */
@@ -12,11 +14,40 @@ export interface PluginSettings {
 }
 
 /**
- * An instance's settings for the plugin that builds its requests. Null when the plugin would refuse
- * them, or can't be told and so would only make requests that the hub refuses.
+ * What the plugin of an owner's server starts from, or null where plain http isn't allowed. A name
+ * counts as the farthest place it may lead to. The hub looks it up again before each request.
+ */
+function serverConfig(
+	endpoint: string,
+	model: string,
+	{ format, allowPlaintextLan }: Extract<AiProviderSettings, { readonly kind: "compatible" }>,
+): PluginSettings["config"] | null {
+	const { protocol, origin, hostname } = new URL(endpoint);
+	const plain = protocol === "http:";
+	const destination =
+		aiInstanceDestination({ endpoint, format }) ?? (plain ? "local-network" : "cloud");
+	const near = destination === "local" || (destination === "local-network" && allowPlaintextLan);
+	if (
+		endpoint !== `${origin}${compatibleEndpointPath(format)}` ||
+		(protocol !== "https:" && !(plain && near))
+	)
+		return null;
+	return {
+		endpoint,
+		model,
+		format,
+		allowPlaintextLan,
+		resolution: { hostname, destination },
+	};
+}
+
+/**
+ * An instance's settings for the plugin that builds its requests to `endpoint`. Null when the plugin
+ * would refuse them, or can't be told and so would only make requests that the hub refuses.
  */
 export function readPluginSettings(
 	profile: string,
+	endpoint: string,
 	model: string,
 	raw: unknown,
 ): PluginSettings | null {
@@ -37,8 +68,11 @@ export function readPluginSettings(
 		const { effort, maxTokens } = settings;
 		return { settings, config: { model, effort, maxTokens } };
 	}
-	// A compatible server's plugin needs its address too, and doesn't draft this way.
-	if (profile === "chat-completions-v1" || settings.kind !== "responses") return null;
+	if (profile === "chat-completions-v1") {
+		const config = settings.kind === "compatible" ? serverConfig(endpoint, model, settings) : null;
+		return config && { settings, config };
+	}
+	if (settings.kind !== "responses") return null;
 	const { effort } = settings;
 	return { settings, config: effort === undefined ? {} : { effort } };
 }

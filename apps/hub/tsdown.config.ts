@@ -1,10 +1,7 @@
 import { defineConfig, type UserConfig } from "tsdown";
 
 const config: UserConfig = defineConfig({
-	entry: {
-		index: "src/index.ts",
-		"ai/compatible-child-entry": "src/ai/compatible-child-entry.ts",
-	},
+	entry: { index: "src/index.ts" },
 	format: "esm",
 	platform: "node",
 	dts: { generator: "oxc" },

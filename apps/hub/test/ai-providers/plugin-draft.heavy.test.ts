@@ -3,6 +3,11 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { setImmediate as turn } from "node:timers/promises";
 import {
+	COMPATIBLE_CHAT_PATH,
+	COMPATIBLE_HOST,
+	COMPATIBLE_OLLAMA_PATH,
+} from "@draftyak/fakes/compatible";
+import {
 	builtinRegistrations,
 	type CredentialBinding,
 	CredentialKindRegistry,
@@ -50,6 +55,7 @@ import {
 	type Api,
 	bundlePlugin,
 	claudePage,
+	compatible,
 	fallback,
 	jumpingClock,
 	messages,
@@ -57,8 +63,11 @@ import {
 	pluginManifest,
 	responses,
 	type Served,
+	type ServerFormat,
 	type Step,
 	serve,
+	serveHere,
+	serverAnswer,
 } from "./plugin-draft-fixture.ts";
 
 /** What a test puts in place of the hub's own: a profile on demand, a plan, an answer's limit. */
@@ -108,8 +117,8 @@ let spawned: { readonly node: boolean; readonly child: ChildProcess }[] = [];
 beforeAll(async () => {
 	f = await draftingFixture();
 	roots = makeRoots();
-	tls = await createTlsFixture(["api.anthropic.com", "api.openai.com"]);
-	for (const { plugin, entry } of [messages, responses])
+	tls = await createTlsFixture(["api.anthropic.com", "api.openai.com", COMPATIBLE_HOST]);
+	for (const { plugin, entry } of [messages, responses, compatible])
 		bundles.set(plugin, await bundlePlugin(roots, plugin, `plugins/${plugin}`, entry));
 	contrary = await bundlePlugin(
 		roots,
@@ -149,6 +158,7 @@ const ended = (child: ChildProcess): boolean =>
 	child.pid === undefined || child.exitCode !== null || child.signalCode !== null;
 const processes = (): number => spawned.filter(({ node }) => node).length;
 const good = JSON.stringify(REPLY);
+const { row, list } = responses.metadata as NonNullable<Api["metadata"]>;
 const by = (origin: ProviderCallOrigin): ProviderMetadataCall => ({
 	origin,
 	signal: new AbortController().signal,
@@ -282,6 +292,33 @@ const common = (
 	model: api.model,
 	settings: api.settings,
 });
+/** The provider as the draft runs have it, with the signs of work that they have seen so far. */
+function watched(
+	provider: PluginDraftProvider,
+	options: Options = {},
+): { readonly seen: DraftProvider; readonly signs: () => number } {
+	let signs = 0;
+	return {
+		signs: () => signs,
+		seen: {
+			target: provider.target,
+			model: provider.model,
+			generate: async (request, call) => {
+				const onProgress = (): void => {
+					signs++;
+					call.onProgress();
+				};
+				const outcome = await provider.generate(request, { ...call, onProgress });
+				const { between } = options;
+				options.between = undefined;
+				between?.();
+				return outcome;
+			},
+			revalidate: (scope) => provider.revalidate(scope),
+			close: () => provider.close(),
+		},
+	};
+}
 async function play(
 	api: Api,
 	steps: readonly Step[],
@@ -322,24 +359,7 @@ async function play(
 			credential: { vault: f.vault, reference, kind: "provider-key" },
 		};
 		const provider = openPluginDraftProvider(opened);
-		let signs = 0;
-		const seen: DraftProvider = {
-			target: provider.target,
-			model,
-			generate: async (request, call) => {
-				const onProgress = (): void => {
-					signs++;
-					call.onProgress();
-				};
-				const outcome = await provider.generate(request, { ...call, onProgress });
-				const { between } = options;
-				options.between = undefined;
-				between?.();
-				return outcome;
-			},
-			revalidate: (scope) => provider.revalidate(scope),
-			close: () => provider.close(),
-		};
+		const { seen, signs } = watched(provider, options);
 		const drafting = f.drafting(seen);
 		cleanups.push(() => drafting.close());
 		await work({
@@ -347,7 +367,7 @@ async function play(
 			target,
 			provider,
 			options: opened,
-			signs: () => signs,
+			signs,
 			bound,
 			reference,
 			keys,
@@ -362,7 +382,56 @@ async function play(
 	});
 }
 
-describe.each([messages, responses])("the bundled $plugin plugin", (api) => {
+interface Here extends ReturnType<typeof asks> {
+	readonly received: Awaited<ReturnType<typeof serveHere>>["received"];
+	/** The addresses that the hub connected to for a name. */
+	readonly dials: readonly string[];
+	readonly signs: () => number;
+}
+/**
+ * A server on this computer, over plain http and without a key. With `leads` the owner gave it a
+ * name, which leads where the test says at each look-up.
+ */
+async function playHere(
+	format: ServerFormat,
+	steps: readonly Step[],
+	work: (here: Here) => Promise<void>,
+	{ clock, leads }: { readonly clock?: TimerClock; readonly leads?: () => string } = {},
+): Promise<void> {
+	const server = await serveHere(steps);
+	cleanups.push(() => server.close());
+	const { origin, port } = new URL(server.origin);
+	const path = format === "ollama" ? COMPATIBLE_OLLAMA_PATH : COMPATIBLE_CHAT_PATH;
+	const target = f.target(`${leads ? `http://${COMPATIBLE_HOST}:${port}` : origin}${path}`);
+	if (leads) await f.consent(target);
+	const broker = createProductionProviderBroker({ vault: f.vault, networkPolicy: NETWORK });
+	cleanups.push(() => broker.close());
+	const dials: string[] = [];
+	const run = async (): Promise<void> => {
+		const provider = openPluginDraftProvider({
+			...common(compatible, target, broker),
+			settings: { kind: "compatible", format, allowPlaintextLan: leads !== undefined },
+			plugin: await switchedOn(bundled(compatible), pluginManifest(compatible), clock),
+		});
+		const { seen, signs } = watched(provider);
+		const drafting = f.drafting(seen);
+		cleanups.push(() => drafting.close());
+		await work({ received: server.received, dials, signs, ...asks(drafting, compatible.model) });
+	};
+	if (!leads) return run();
+	await withNetworkTestHooks(
+		{
+			resolve: async () => [{ address: leads(), family: 4 }],
+			dial: (pin, wanted) => {
+				dials.push(pin.address);
+				return { address: "127.0.0.1", family: 4, port: wanted };
+			},
+		},
+		run,
+	);
+}
+
+describe.each([messages, responses, compatible])("the bundled $plugin plugin", (api) => {
 	it("drafts with the stored key, one request a draft, from one process", () =>
 		play(api, [api.answer(good), api.answer(good)], async ({ ask, served, keys }) => {
 			expect(processes()).toBe(0);
@@ -556,7 +625,7 @@ describe.each([messages, responses])("the bundled $plugin plugin", (api) => {
 				);
 				await failed(ask(), "KEY_REFUSED");
 				await expect(provider.probe(by("owner-test"))).rejects.toMatchObject({
-					reason: "KEY_REFUSED",
+					reason: api.metadata ? "KEY_REFUSED" : "UNAVAILABLE",
 				});
 				expect(served.received()).toHaveLength(3);
 				expect(holdsAny(f.native.store, f.native.filename, keys)).toBe(false);
@@ -564,35 +633,6 @@ describe.each([messages, responses])("the bundled $plugin plugin", (api) => {
 			options,
 		);
 	});
-
-	it("is tested and lists its models with one request each", () =>
-		play(
-			api,
-			[api.row, api.list, api.failures[0]?.[0] as Step, api.failures[2]?.[0] as Step],
-			async ({ provider, served, keys }) => {
-				await expect(provider.probe(by("owner-test"))).resolves.toEqual({ status: "ok" });
-				await expect(provider.listModels(by("owner-model-picker"))).resolves.toEqual(api.listed);
-				await expect(provider.probe(by("owner-test"))).rejects.toMatchObject({
-					reason: "KEY_REFUSED",
-				});
-				await expect(provider.listModels(by("owner-model-picker"))).rejects.toMatchObject({
-					reason: "RATE_LIMITED",
-					retryAfterMs: 7_000,
-				});
-				const row = `/v1/models/${api.model}`;
-				expect(served.received().map(({ method, target }) => [method, target])).toEqual([
-					["GET", row],
-					["GET", api.models],
-					["GET", row],
-					["GET", api.models],
-				]);
-				for (const { headers, bodyLength } of served.received()) {
-					expect(headers).toEqual(api.authorization(keys[0] as string));
-					expect(bodyLength).toBe(0);
-				}
-				expect(processes()).toBe(1);
-			},
-		));
 
 	it("stops with the hub, whatever it is waiting for", () =>
 		play(api, [api.stalled], async ({ ask, served, provider }) => {
@@ -606,6 +646,160 @@ describe.each([messages, responses])("the bundled $plugin plugin", (api) => {
 			await provider.close();
 			expect(served.received()).toHaveLength(1);
 		}));
+
+	const { metadata } = api;
+	if (!metadata) return;
+	it("is tested and lists its models with one request each", () =>
+		play(
+			api,
+			[metadata.row, metadata.list, api.failures[0]?.[0] as Step, api.failures[2]?.[0] as Step],
+			async ({ provider, served, keys }) => {
+				await expect(provider.probe(by("owner-test"))).resolves.toEqual({ status: "ok" });
+				await expect(provider.listModels(by("owner-model-picker"))).resolves.toEqual(
+					metadata.listed,
+				);
+				await expect(provider.probe(by("owner-test"))).rejects.toMatchObject({
+					reason: "KEY_REFUSED",
+				});
+				await expect(provider.listModels(by("owner-model-picker"))).rejects.toMatchObject({
+					reason: "RATE_LIMITED",
+					retryAfterMs: 7_000,
+				});
+				const row = `/v1/models/${api.model}`;
+				expect(served.received().map(({ method, target }) => [method, target])).toEqual([
+					["GET", row],
+					["GET", metadata.models],
+					["GET", row],
+					["GET", metadata.models],
+				]);
+				for (const { headers, bodyLength } of served.received()) {
+					expect(headers).toEqual(api.authorization(keys[0] as string));
+					expect(bodyLength).toBe(0);
+				}
+				expect(processes()).toBe(1);
+			},
+		));
+});
+
+describe("a server on this computer", () => {
+	it.each(["json_schema", "json_object", "ollama"] as const)(
+		"drafts over %s without a key, in pieces or as one that can't send any",
+		(format) =>
+			playHere(
+				format,
+				[serverAnswer(format, good), serverAnswer(format, good, true)],
+				async ({ ask, received }) => {
+					for (const requests of [1, 2]) {
+						const run = ask();
+						await run.result;
+						expect(f.current(run.binding).revision).toMatchObject({
+							rev: 2,
+							author: { kind: "ai", id: run.runId },
+							content: { body: REPLY.body },
+						});
+						expect(f.run(run.runId)).toMatchObject({
+							state: "SUCCEEDED",
+							destination: "local",
+							attempts: 1,
+							usage: { input: 7, output: 3 },
+						});
+						expect(received()).toHaveLength(requests);
+						expect(received().at(-1)).toMatchObject({ method: "POST", headers: {} });
+					}
+					expect(processes()).toBe(1);
+				},
+			),
+	);
+
+	it("may write for minutes, but not for more than ten", () => {
+		const { clock, jump } = jumpingClock();
+		const pieces = (step: Step, chunkBytes: number): Step =>
+			({ ...step, chunkBytes, chunkDelayMs: 300 }) as Step;
+		const endless: Step = {
+			kind: "raw",
+			contentType: "text/event-stream",
+			body: ": DYTEST\n\n".repeat(1_000),
+		};
+		return playHere(
+			"json_schema",
+			[pieces(serverAnswer("json_schema", good), 100), pieces(endless, 10)],
+			async ({ ask, next, signs }) => {
+				/** Lets 25 s pass after each sign of work until the run ends, and tells how many it had. */
+				const seconds = async ({ result }: Run): Promise<number> => {
+					let passed = 0;
+					let over = false;
+					const end = (): void => {
+						over = true;
+					};
+					result.then(end, end);
+					for (let seen = signs(); ; seen = signs()) {
+						await until(() => over || signs() > seen);
+						if (over) return passed;
+						jump(25_000);
+						passed += 25;
+					}
+				};
+				const run = ask();
+				expect(await seconds(run)).toBeGreaterThan(90);
+				await run.result;
+				const other = await next();
+				expect(await seconds(other)).toBeGreaterThan(500);
+				await failed(other, "TIMED_OUT");
+			},
+			{ clock },
+		);
+	});
+
+	it("may have a name, which has to lead here at every look-up", async () => {
+		const steps = [serverAnswer("ollama", good)];
+		await playHere(
+			"ollama",
+			steps,
+			async ({ ask, dials, received }) => {
+				const run = ask();
+				await run.result;
+				expect(f.run(run.runId)).toMatchObject({ destination: "local" });
+				expect(received()).toHaveLength(1);
+				expect(dials).toEqual(["127.0.0.1"]);
+			},
+			{ leads: () => "127.0.0.1" },
+		);
+		// One that leads elsewhere from the start is asked for nothing without a key. A change ends the
+		// run. The last look-up is the broker's own, for the address it connects to.
+		for (const [at, reason, looks] of [
+			[1, "UNAVAILABLE", 2],
+			[2, "ROUTE_REFUSED", 2],
+			[3, "ROUTE_REFUSED", 3],
+			[4, "ROUTE_REFUSED", 4],
+			[5, "UNAVAILABLE", 5],
+		] as const) {
+			let looked = 0;
+			await playHere(
+				"ollama",
+				steps,
+				async ({ ask, dials, received }) => {
+					await failed(ask(), reason);
+					expect(looked).toBe(looks);
+					expect(received()).toHaveLength(0);
+					expect(dials).toHaveLength(0);
+				},
+				{ leads: () => (++looked < at ? "127.0.0.1" : "8.8.8.8") },
+			);
+		}
+	});
+
+	it("gets nothing without a key when it is another computer in the network", () =>
+		playHere(
+			"json_object",
+			[serverAnswer("json_object", good)],
+			async ({ ask, dials, received }) => {
+				await failed(ask(), "UNAVAILABLE");
+				expect(processes()).toBe(0);
+				expect(received()).toHaveLength(0);
+				expect(dials).toHaveLength(0);
+			},
+			{ leads: () => "10.0.0.5" },
+		));
 });
 
 describe("a Messages answer", () => {
@@ -655,7 +849,7 @@ describe("a Messages answer", () => {
 		}));
 
 	it("holds the whole model list in one page, or there is none", () =>
-		play(messages, [claudePage(true), messages.list], async ({ provider, served }) => {
+		play(messages, [claudePage(true), claudePage(false)], async ({ provider, served }) => {
 			await expect(provider.listModels(by("owner-model-picker"))).rejects.toMatchObject({
 				reason: "UNAVAILABLE",
 			});
@@ -743,7 +937,7 @@ describe("a profile that only the owner may call", () => {
 	it("is asked for what the owner does, repairs too, and for nothing else", () =>
 		play(
 			responses,
-			[responses.answer("no draft"), responses.answer(good), responses.row, responses.list],
+			[responses.answer("no draft"), responses.answer(good), row, list],
 			async ({ ask, provider, served }) => {
 				await failed(ask(), "UNAVAILABLE");
 				await failed(ask("owner-test"), "UNAVAILABLE");
@@ -835,7 +1029,7 @@ describe("a package that brings its own profile and credential kind", () => {
 		cleanups.push(() => broker.close());
 		const served = await serve(
 			responses,
-			[responses.answer("no draft"), responses.answer(good), responses.row],
+			[responses.answer("no draft"), responses.answer(good), row],
 			tls,
 		);
 		cleanups.push(() => served.close());
@@ -904,7 +1098,7 @@ it("is only built for a plugin, a profile and a model that go together", async (
 });
 
 it("serves the accounts of an instance from one process, which ends with the last of them", () =>
-	play(responses, [responses.row, responses.row], async ({ provider, options }) => {
+	play(responses, [row, row], async ({ provider, options }) => {
 		const target = { ...options.target, accountId: newId() };
 		const other = openPluginDraftProvider({ ...options, target });
 		await provider.probe(by("owner-test"));
@@ -918,19 +1112,15 @@ it("serves the accounts of an instance from one process, which ends with the las
 	}));
 
 it("leaves the waiting call of another account alone when it cuts its own", () =>
-	play(
-		responses,
-		[responses.stalled, responses.row],
-		async ({ ask, served, provider, options }) => {
-			const target = { ...options.target, accountId: newId() };
-			const other = openPluginDraftProvider({ ...options, target });
-			const run = ask();
-			await until(() => served.sent() > 0);
-			const waiting = other.probe(by("owner-test"));
-			run.controller.abort();
-			await failed(run, "CANCELLED");
-			await expect(waiting).resolves.toEqual({ status: "ok" });
-			await provider.close();
-			await other.close();
-		},
-	));
+	play(responses, [responses.stalled, row], async ({ ask, served, provider, options }) => {
+		const target = { ...options.target, accountId: newId() };
+		const other = openPluginDraftProvider({ ...options, target });
+		const run = ask();
+		await until(() => served.sent() > 0);
+		const waiting = other.probe(by("owner-test"));
+		run.controller.abort();
+		await failed(run, "CANCELLED");
+		await expect(waiting).resolves.toEqual({ status: "ok" });
+		await provider.close();
+		await other.close();
+	}));

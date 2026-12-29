@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { setImmediate as turn } from "node:timers/promises";
+import { createPlugin } from "@draftyak/ai-chat-completions";
 import type { DraftRequest } from "@draftyak/protocol/ai-provider-v1";
 import type { HostNotification } from "@draftyak/protocol/host-channel";
 import type { AiProfile, PluginManifestV1 } from "@draftyak/protocol/manifest";
@@ -11,6 +12,7 @@ import {
 	type PluginDraftProvider,
 	type PluginDraftProviderOptions,
 } from "../../src/ai/providers/plugin-draft.ts";
+import type { CredentialVault } from "../../src/credentials/vault.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import type { ProviderHttpBroker } from "../../src/plugins/broker/provider-http.ts";
 import type {
@@ -27,6 +29,8 @@ vi.mock("../../src/plugins/supervisor/index.ts", async (original) => ({
 }));
 
 const ENDPOINT = "https://api.openai.com/v1/responses";
+const SERVER = "http://127.0.0.1:11434/api/chat";
+const SERVER_SETTINGS = { kind: "compatible", format: "ollama", allowPlaintextLan: false } as const;
 const MODEL = "dytest-responder:1";
 const manifestOf = (plugin: string): PluginManifestV1 =>
 	JSON.parse(
@@ -67,6 +71,8 @@ interface Script {
 	readonly working?: (report: () => void) => void;
 	/** The plugin fails with this code instead. */
 	readonly failure?: string;
+	/** A server that its owner named, at each check in the next of these places. */
+	readonly server?: { readonly key: boolean; readonly places: readonly string[] };
 }
 interface Scene {
 	readonly provider: PluginDraftProvider;
@@ -75,6 +81,8 @@ interface Scene {
 	readonly draft: (request?: DraftRequest) => ReturnType<PluginDraftProvider["generate"]>;
 	readonly stop: ReturnType<typeof vi.fn<SupervisedProcess["stop"]>>;
 	readonly callTool: ReturnType<typeof vi.fn<SupervisedProcess["callTool"]>>;
+	readonly callToolWithRun: ReturnType<typeof vi.fn<SupervisedProcess["callToolWithRun"]>>;
+	readonly stream: ReturnType<typeof vi.fn<ProviderHttpBroker["stream"]>>;
 	/** The broker counts a sign of work for the provider's answer. */
 	readonly progress: ReturnType<typeof vi.fn<() => void>>;
 }
@@ -86,10 +94,13 @@ function scene({
 	early = false,
 	working,
 	failure,
+	server,
 }: Script = {}): Scene {
+	const plugin = server ? "ai-chat-completions" : "ai-responses-api";
+	const endpoint = server ? SERVER : ENDPOINT;
 	const progress = vi.fn<() => void>();
-	const broker: Partial<ProviderHttpBroker> = {
-		stream: (_profile, _candidate, _binding, _reference, _credential, signal, sink) => {
+	const stream = vi.fn<ProviderHttpBroker["stream"]>(
+		(_profile, _candidate, _binding, _reference, _credential, signal, sink) => {
 			const streamId = newId();
 			const started = Promise.withResolvers<void>();
 			const piece = (sequence: number, base64: string, done: boolean): Promise<void> =>
@@ -112,7 +123,8 @@ function scene({
 				cancel() {},
 			};
 		},
-	};
+	);
+	const broker: Partial<ProviderHttpBroker> = { stream };
 	const generate = async (invocation: unknown): Promise<unknown> => {
 		const answered = new AbortController();
 		const arrived = Promise.withResolvers<void>();
@@ -132,7 +144,7 @@ function scene({
 		};
 		const candidate = {
 			method: "POST",
-			url: ENDPOINT,
+			url: endpoint,
 			headers: [["content-type", "application/json"]],
 			body: { base64: "e30" },
 			stream: true,
@@ -153,45 +165,40 @@ function scene({
 	const callTool = vi.fn<SupervisedProcess["callTool"]>(async (_name, _args, options) =>
 		generate(options?.invocation),
 	);
-	const process: Partial<SupervisedProcess> = {
-		revoked: false,
-		callToolWithRun: async () => ({ result: {}, run: {} }) as never,
-		callTool,
-		stop,
-	};
+	const callToolWithRun = vi.fn<SupervisedProcess["callToolWithRun"]>(
+		async () => ({ result: {}, run: {} }) as never,
+	);
+	const process: Partial<SupervisedProcess> = { revoked: false, callToolWithRun, callTool, stop };
 	const options: PluginDraftProviderOptions = {
 		plugin: {
-			activation: {
-				pluginId: "ai-responses-api",
-				instance: () => process,
-			} as unknown as PluginActivation,
-			manifest: manifestOf("ai-responses-api"),
+			activation: { pluginId: plugin, instance: () => process } as unknown as PluginActivation,
+			manifest: manifestOf(plugin),
 		},
 		database: {} as PluginDraftProviderOptions["database"],
 		broker: broker as ProviderHttpBroker,
 		target: {
 			accountId: newId(),
 			instanceId: newId(),
-			profileId: "responses-api-v1",
+			profileId: server ? "chat-completions-v1" : "responses-api-v1",
 			provider: "gmail",
 			providerName: "DYTEST provider",
-			endpoint: ENDPOINT,
-			destination: "cloud-no-train",
+			endpoint,
+			destination: server ? "local" : "cloud-no-train",
 			training: "no-train",
 		},
 		model: MODEL,
-		settings: { kind: "responses" },
-		credential: {
-			vault: {} as PluginDraftProviderOptions["credential"]["vault"],
-			reference: "DYTEST",
-			kind: "provider-key",
-		},
+		settings: server ? SERVER_SETTINGS : { kind: "responses" },
+		credential:
+			server?.key === false
+				? undefined
+				: { vault: {} as CredentialVault, reference: "DYTEST", kind: "provider-key" },
 	};
 	const provider = openPluginDraftProvider(options);
+	const places = [...(server?.places ?? ["cloud"])];
 	const call = {
 		signal: new AbortController().signal,
 		onProgress: () => {},
-		authorize: async () => ({ destination: "cloud" }),
+		authorize: async () => ({ destination: places.length > 1 ? places.shift() : places[0] }),
 		assertCurrent: () => undefined,
 	} as unknown as DraftProviderCall;
 	return {
@@ -200,6 +207,8 @@ function scene({
 		draft: (request = REQUEST) => provider.generate(request, call),
 		stop,
 		callTool,
+		callToolWithRun,
+		stream,
 		progress,
 	};
 }
@@ -258,6 +267,69 @@ describe("a draft", () => {
 	});
 });
 
+describe("a server that its owner named", () => {
+	it.each([
+		[false, "local", "none"],
+		[true, "local", "provider-key"],
+		[true, "local-network", "provider-key"],
+		[true, "cloud", "provider-key"],
+	] as const)(
+		"with its key stored: %s, is asked in the place %s with %s",
+		async (key, place, authentication) => {
+			const { draft, stream, options } = scene({ server: { key, places: [place] } });
+			await expect(draft()).resolves.toEqual(DRAFT);
+			expect(stream).toHaveBeenCalledOnce();
+			const [profile, , binding, reference, credential] = stream.mock.calls[0] ?? [];
+			expect(profile).toBe("chat-completions-v1");
+			expect(binding).toEqual({
+				draft: REQUEST,
+				settings: SERVER_SETTINGS,
+				endpoint: SERVER,
+				authentication,
+				expectedDestination: place,
+			});
+			expect([reference, credential]).toEqual(
+				key
+					? [
+							"DYTEST",
+							{
+								ownerKind: "provider",
+								ownerId: options.target.instanceId,
+								kind: "provider-key",
+							},
+						]
+					: [undefined, undefined],
+			);
+		},
+	);
+
+	it.each([["local-network"], ["cloud"], ["local", "cloud"], ["local", "local", "local-network"]])(
+		"gets nothing without a key once it isn't on this computer: %s %s %s",
+		async (...places) => {
+			const { draft, stream, callToolWithRun, callTool } = scene({
+				server: { key: false, places },
+			});
+			await expect(draft()).rejects.toEqual(new DraftProviderError());
+			expect(stream).not.toHaveBeenCalled();
+			// Not even the plugin hears of the draft before two checks have passed.
+			expect(callToolWithRun).toHaveBeenCalledTimes(places.length > 1 ? 1 : 0);
+			expect(callTool).toHaveBeenCalledTimes(places.length > 2 ? 1 : 0);
+		},
+	);
+
+	it("isn't tested and lists no models yet", async () => {
+		const { provider, callTool } = scene({ server: { key: true, places: ["local"] } });
+		const { signal } = new AbortController();
+		await expect(provider.probe({ signal, origin: "owner-test" })).rejects.toEqual(
+			new DraftProviderError(),
+		);
+		await expect(provider.listModels({ signal, origin: "owner-model-picker" })).rejects.toEqual(
+			new DraftProviderError(),
+		);
+		expect(callTool).not.toHaveBeenCalled();
+	});
+});
+
 describe("a provider's settings", () => {
 	const messages = {
 		kind: "messages",
@@ -266,13 +338,23 @@ describe("a provider's settings", () => {
 		stream: "omit",
 		fallback: false,
 	} as const;
+	const PLUGINS = {
+		"messages-api-v1": "ai-messages-api",
+		"responses-api-v1": "ai-responses-api",
+		"chat-completions-v1": "ai-chat-completions",
+	} as const;
 	/** What the plugin's process starts from, or that no provider opens. */
 	function configured(
 		settings: object,
-		{ profile = "responses-api-v1", model = MODEL }: { profile?: AiProfile; model?: string } = {},
+		{
+			profile = "responses-api-v1",
+			model = MODEL,
+			endpoint = ENDPOINT,
+			key = true,
+		}: { profile?: AiProfile; model?: string; endpoint?: string; key?: boolean } = {},
 	): unknown {
 		const { options } = scene();
-		const plugin = profile === "messages-api-v1" ? "ai-messages-api" : "ai-responses-api";
+		const plugin = PLUGINS[profile as keyof typeof PLUGINS];
 		const instance = vi.fn(options.plugin.activation.instance);
 		const manifest = { ...manifestOf(plugin), egress: { profile } } as PluginManifestV1;
 		try {
@@ -282,9 +364,10 @@ describe("a provider's settings", () => {
 					activation: { ...options.plugin.activation, pluginId: plugin, instance },
 					manifest,
 				},
-				target: { ...options.target, profileId: profile },
+				target: { ...options.target, profileId: profile, endpoint },
 				model,
 				settings: settings as PluginDraftProviderOptions["settings"],
+				credential: key ? options.credential : undefined,
 			});
 		} catch (error) {
 			expect(error).toEqual(new DraftProviderError());
@@ -326,8 +409,58 @@ describe("a provider's settings", () => {
 			expect(configured(wrong, hosted)).toBe("refused");
 		expect(configured(messages, { ...hosted, model: MODEL })).toBe("refused");
 		expect(configured(messages, { ...hosted, model: "claude-opus-5-5" })).toBe("refused");
-		const compatible = { kind: "compatible", format: "json_schema", allowPlaintextLan: false };
-		expect(configured(compatible, { profile: "chat-completions-v1" })).toBe("refused");
+		// Only an owner's server may do without a key.
+		expect(configured({ kind: "responses" }, { key: false })).toBe("refused");
+	});
+
+	const server = (endpoint: string, { format = "json_schema", allowPlaintextLan = false } = {}) =>
+		configured(
+			{ kind: "compatible", format, allowPlaintextLan },
+			{ profile: "chat-completions-v1", endpoint, key: false },
+		);
+	const CHAT = "/v1/chat/completions";
+
+	it.each([
+		["http://127.0.0.1:11434/api/chat", "local", { format: "ollama" }],
+		[`http://127.0.0.1:1234${CHAT}`, "local", { format: "json_object" }],
+		[`http://[::1]:8080${CHAT}`, "local", {}],
+		[`http://localhost:8080${CHAT}`, "local", {}],
+		[`https://127.0.0.1${CHAT}`, "local", {}],
+		[`http://10.0.0.5:8080${CHAT}`, "local-network", { allowPlaintextLan: true }],
+		[`http://models.example.com${CHAT}`, "local-network", { allowPlaintextLan: true }],
+		[`https://10.0.0.5${CHAT}`, "local-network", {}],
+		[`https://models.example.com${CHAT}`, "cloud", {}],
+		[`https://8.8.8.8${CHAT}`, "cloud", {}],
+	])(
+		"tell the plugin of the server %s its address, in the place %s",
+		(endpoint, destination, settings) => {
+			const config = {
+				endpoint,
+				model: MODEL,
+				format: "json_schema",
+				allowPlaintextLan: false,
+				...settings,
+				resolution: { hostname: new URL(endpoint).hostname, destination },
+			};
+			expect(server(endpoint, settings)).toEqual({ config });
+			expect(() => createPlugin({ id: newId(), config })).not.toThrow();
+		},
+	);
+
+	it("open no provider for a server whose format or address isn't one", () => {
+		for (const [endpoint, settings] of [
+			[SERVER, { format: "DYTEST" }],
+			[SERVER, { format: "json_schema" }],
+			[`${SERVER}?DYTEST`, { format: "ollama" }],
+			[`http://127.0.0.1:11434${CHAT}`, { format: "ollama" }],
+			[`http://10.0.0.5:8080${CHAT}`, {}],
+			[`http://models.example.com${CHAT}`, {}],
+			[`http://8.8.8.8${CHAT}`, { allowPlaintextLan: true }],
+		] as const)
+			expect(server(endpoint, settings)).toBe("refused");
+		expect(
+			configured({ kind: "responses" }, { profile: "chat-completions-v1", endpoint: SERVER }),
+		).toBe("refused");
 	});
 });
 

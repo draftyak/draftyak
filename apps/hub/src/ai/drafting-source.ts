@@ -6,7 +6,7 @@ import {
 	nativeApprovals,
 } from "../lifecycle/session.ts";
 import type { ChosenDraftProvider } from "./drafting-service.ts";
-import { PROVIDER_NETWORK } from "./providers/native.ts";
+import { PROVIDER_NETWORK } from "./instances/configuration.ts";
 import { type AiProviderPool, CHOICE_REFUSALS } from "./providers/pool.ts";
 
 const UNAVAILABLE = Object.freeze({ refused: CHOICE_REFUSALS.unavailable });

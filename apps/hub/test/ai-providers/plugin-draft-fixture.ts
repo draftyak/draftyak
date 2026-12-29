@@ -4,6 +4,17 @@ import { type AddressInfo, connect, type Socket } from "node:net";
 import path from "node:path";
 import { createServer } from "node:tls";
 import { fileURLToPath } from "node:url";
+import {
+	COMPATIBLE_CHAT_PATH,
+	COMPATIBLE_HOST,
+	COMPATIBLE_MODEL,
+	type CompatibleStep,
+	chatCompletionBody,
+	chatCompletionStream,
+	createCompatibleDraftFake,
+	ollamaChatBody,
+	ollamaChatStream,
+} from "@draftyak/fakes/compatible";
 import { createMessagesApiDraftFake } from "@draftyak/fakes/messages-api";
 import { createRecorder, type RecordedRequest, type Recorder } from "@draftyak/fakes/recorder";
 import { createResponsesApiDraftFake, type ResponsesApiStep } from "@draftyak/fakes/responses-api";
@@ -22,7 +33,7 @@ export type Step = ResponsesApiStep;
 
 /** One vendor's API, as far as the tests have to know it. */
 export interface Api {
-	readonly plugin: "ai-messages-api" | "ai-responses-api";
+	readonly plugin: "ai-messages-api" | "ai-responses-api" | "ai-chat-completions";
 	readonly entry: string;
 	readonly profile: AiProfile;
 	readonly endpoint: string;
@@ -38,10 +49,13 @@ export interface Api {
 	readonly stalled: Step;
 	readonly refusal: Step;
 	readonly failures: readonly (readonly [Step, DraftProviderFailure, number | null])[];
-	readonly models: string;
-	readonly row: Step;
-	readonly list: Step;
-	readonly listed: readonly ModelInfo[];
+	/** Its answers to a test and to a request for its models. */
+	readonly metadata?: {
+		readonly models: string;
+		readonly row: Step;
+		readonly list: Step;
+		readonly listed: readonly ModelInfo[];
+	};
 }
 
 const USAGE = { input_tokens: 7, output_tokens: 3 };
@@ -112,10 +126,12 @@ export const messages: Api = {
 		[refusedMessage(500, "api_error"), "UNAVAILABLE", null],
 		[json({}, 307, { location: "https://api.anthropic.com/v1/messages" }), "UNAVAILABLE", null],
 	],
-	models: "/v1/models?limit=100",
-	row: json(claude(CLAUDE)),
-	list: claudePage(false),
-	listed: [{ id: CLAUDE, name: "DYTEST model", contextTokens: 200_000 }],
+	metadata: {
+		models: "/v1/models?limit=100",
+		row: json(claude(CLAUDE)),
+		list: claudePage(false),
+		listed: [{ id: CLAUDE, name: "DYTEST model", contextTokens: 200_000 }],
+	},
 };
 /** An answer after so many bytes that say nothing. */
 export const padded = (value: string, bytes: number): Step => ({
@@ -179,11 +195,88 @@ export const responses: Api = {
 		[refusedResponse(500, "server_error"), "UNAVAILABLE", null],
 		[json({}, 307, { location: "https://api.openai.com/v1/responses" }), "UNAVAILABLE", null],
 	],
-	models: "/v1/models",
-	row: json({ id: RESPONDER, object: "model" }),
-	list: json({ object: "list", data: [{ id: RESPONDER, object: "model" }] }),
-	listed: [{ id: RESPONDER }],
+	metadata: {
+		models: "/v1/models",
+		row: json({ id: RESPONDER, object: "model" }),
+		list: json({ object: "list", data: [{ id: RESPONDER, object: "model" }] }),
+		listed: [{ id: RESPONDER }],
+	},
 };
+
+export type ServerFormat = "json_schema" | "json_object" | "ollama";
+const COUNTED = { usage: { input: 7, output: 3 } };
+/** A server's answer in pieces, or completed as one sends it that can't stream. */
+export function serverAnswer(format: ServerFormat, content: string, whole = false): Step {
+	const reply = { ...COUNTED, content };
+	const ollama = format === "ollama";
+	if (whole) return json(ollama ? ollamaChatBody(reply) : chatCompletionBody(reply));
+	return {
+		kind: "raw",
+		contentType: ollama ? "application/x-ndjson" : "text/event-stream",
+		body: (ollama ? ollamaChatStream(reply) : chatCompletionStream(reply)).join(""),
+	};
+}
+const serverFake = (options: { recorder: Recorder; steps: readonly Step[] }) =>
+	createCompatibleDraftFake({ ...options, steps: options.steps as readonly CompatibleStep[] });
+const refusedByServer = (status: number, code: string, headers = {}): Step =>
+	json({ error: { code, message: DETAIL } }, status, headers);
+
+/** A server that its owner named and gave a key, behind TLS like the others. */
+export const compatible: Api = {
+	plugin: "ai-chat-completions",
+	entry: "src/main.ts",
+	profile: "chat-completions-v1",
+	endpoint: `https://${COMPATIBLE_HOST}${COMPATIBLE_CHAT_PATH}`,
+	model: COMPATIBLE_MODEL,
+	settings: { kind: "compatible", format: "json_schema", allowPlaintextLan: false },
+	fake: serverFake,
+	authorization: (secret) => ({ authorization: `Bearer ${secret}` }),
+	texts: (body) => {
+		const [system, user] = parsed(body).messages;
+		return [system.content, user.content];
+	},
+	answer: (value) => serverAnswer("json_schema", value),
+	stalled: {
+		kind: "raw",
+		contentType: "text/event-stream",
+		body: `: ${"DYTEST".repeat(100)}\n\n`,
+		chunkBytes: 500,
+		chunkDelayMs: Infinity,
+	},
+	refusal: {
+		kind: "raw",
+		contentType: "text/event-stream",
+		body: chatCompletionStream({ ...COUNTED, content: null, refusal: DETAIL }).join(""),
+	},
+	failures: [
+		[refusedByServer(401, "invalid_api_key"), "KEY_REFUSED", null],
+		[refusedByServer(403, "forbidden"), "KEY_REFUSED", null],
+		[refusedByServer(429, "rate_limited", { "retry-after": "7" }), "RATE_LIMITED", 7_000],
+		[refusedByServer(429, "insufficient_quota"), "QUOTA_EXCEEDED", null],
+		[refusedByServer(404, "model_not_found"), "UNAVAILABLE", null],
+		[refusedByServer(500, "server_error"), "UNAVAILABLE", null],
+		[json({}, 307, { location: "/v1/chat/completions?DYTEST" }), "UNAVAILABLE", null],
+	],
+};
+
+/** A server on this computer, over plain http. */
+export async function serveHere(steps: readonly Step[]): Promise<{
+	readonly origin: string;
+	received(): readonly RecordedRequest[];
+	close(): Promise<void>;
+}> {
+	const recorder = createRecorder({ headerValues: ["authorization"], maxBodyBytes: 1_048_576 });
+	const fake = await serverFake({ recorder, steps }).listen();
+	const received: RecordedRequest[] = [];
+	return {
+		origin: `http://127.0.0.1:${fake.port}`,
+		received: () => {
+			received.push(...recorder.takeRequests());
+			return received;
+		},
+		close: () => fake.close(),
+	};
+}
 
 export interface Served {
 	readonly port: number;
@@ -301,9 +394,12 @@ export async function bundlePlugin(
 	return writeBundle(path.join(roots.bundles, name), files, "server.mjs");
 }
 
-/** A clock that runs as usual until the test lets it jump ahead. */
+/**
+ * A clock that runs as usual until the test lets it jump ahead. A jump doesn't cut a wait of up to
+ * 10 s: the hub gives a plugin that long for an answer, such as the one to its sign of life.
+ */
 export function jumpingClock(): { readonly clock: TimerClock; jump(ms: number): void } {
-	const sleeping = new Set<() => void>();
+	const sleeping = new Map<() => void, number>();
 	let ahead = 0;
 	return {
 		clock: {
@@ -320,14 +416,14 @@ export function jumpingClock(): { readonly clock: TimerClock; jump(ms: number): 
 					const wake = end(resolve);
 					const stop = end(() => reject(signal?.reason));
 					const timer = setTimeout(wake, ms);
-					sleeping.add(wake);
+					sleeping.set(wake, ms);
 					signal?.addEventListener("abort", stop, { once: true });
 					if (signal?.aborted) stop();
 				}),
 		},
 		jump(ms) {
 			ahead += ms;
-			for (const wake of [...sleeping]) wake();
+			for (const [wake, ms] of [...sleeping]) if (ms > 10_000) wake();
 		},
 	};
 }

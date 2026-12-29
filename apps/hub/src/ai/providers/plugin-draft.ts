@@ -87,12 +87,15 @@ export interface PluginDraftProviderOptions {
 	 * and its request has to match them exactly. Settings it can't take open no provider.
 	 */
 	readonly settings: AiProviderSettings;
-	readonly credential: {
-		readonly vault: CredentialVault;
-		readonly reference: string;
-		/** "provider-key", or the registered kind that lists the profile. */
-		readonly kind: string;
-	};
+	/** Only an owner's server may do without one, and then it is asked only on this computer. */
+	readonly credential?:
+		| {
+				readonly vault: CredentialVault;
+				readonly reference: string;
+				/** "provider-key", or the registered kind that lists the profile. */
+				readonly kind: string;
+		  }
+		| undefined;
 	/** Throws once the instance isn't the one anymore that the provider was opened for. */
 	readonly assertCurrent?: (scope: WorkScope) => void;
 }
@@ -111,7 +114,10 @@ export interface PluginDraftProvider extends DraftProvider {
 	readonly process: SupervisedProcess;
 	/** Closed, or its plugin was switched off: it takes no call anymore. */
 	readonly over: boolean;
-	/** Asks the provider for the model's facts. No draft and no message goes with it. */
+	/**
+	 * Asks the provider for the model's facts. No draft and no message goes with it. An owner's
+	 * server takes neither this nor a request for its models yet.
+	 */
 	probe(call: ProviderMetadataCall): Promise<ProbeResult>;
 	/** One request, so a list that takes more than one page is refused. */
 	listModels(call: ProviderMetadataCall): Promise<readonly ModelInfo[]>;
@@ -167,7 +173,7 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 	readonly #settings: AiProviderSettings;
 	readonly #database: WorkDatabase;
 	readonly #broker: ProviderHttpBroker;
-	readonly #credential: RequestCredential;
+	readonly #credential: RequestCredential | undefined;
 	readonly #openCall: PluginDraftProviderOptions["openCall"];
 	readonly #assertCurrent: PluginDraftProviderOptions["assertCurrent"];
 	readonly process: SupervisedProcess;
@@ -191,12 +197,14 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 		this.#settings = settings;
 		this.#database = database;
 		this.#broker = broker;
-		this.#credential = new RequestCredential(
-			credential.vault,
-			credential.reference,
-			target.instanceId,
-			credential.kind,
-		);
+		this.#credential =
+			credential &&
+			new RequestCredential(
+				credential.vault,
+				credential.reference,
+				target.instanceId,
+				credential.kind,
+			);
 		this.#openCall = options.openCall;
 		this.#assertCurrent = options.assertCurrent;
 		this.process = process;
@@ -211,7 +219,7 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 		if (this.over) throw new DraftProviderError();
 		this.#assertCurrent?.(scope);
 		// A kind may renew its token for a request that is on its way. The broker checks it then.
-		if (!this.#call?.sending) this.#credential.assertCurrent(this.#database, scope);
+		if (!this.#call?.sending) this.#credential?.assertCurrent(this.#database, scope);
 	}
 
 	/** One call at a time. Every failure without a reason of its own is UNAVAILABLE. */
@@ -339,6 +347,7 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 				try {
 					call.signal.throwIfAborted();
 					({ destination } = await host.authorize());
+					if (!this.#credential && destination !== "local") throw new DraftProviderError();
 					assertCurrent();
 				} catch (error) {
 					call.stop();
@@ -352,7 +361,7 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 			};
 			call.send = (params, context) =>
 				this.#ask(call, request, { assertCurrent, checked, progress }, params, context);
-			this.#credential.renew();
+			this.#credential?.renew();
 			await checked(() => {});
 			// Starts the process if none runs. The prompt only goes to a run that has answered.
 			const { run } = await this.process.callToolWithRun(
@@ -391,8 +400,10 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 		params: unknown,
 		context: PluginHostRequestContext,
 	): Promise<HostFetchResult> {
-		const candidate = draftCandidate(params, this.target.endpoint);
-		const { reference, binding } = this.#credential;
+		const { endpoint } = this.target;
+		const candidate = draftCandidate(params, endpoint);
+		const settings = this.#settings;
+		const authentication = this.#credential ? "provider-key" : "none";
 		let refusal: HostFetchResult | undefined;
 		let ended = false;
 		// The bounded stream knows no fence and drops an answer that didn't come as a stream.
@@ -420,15 +431,21 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 		};
 		const stream = await checked((expectedDestination) => {
 			call.sending = true;
-			this.#credential.renew();
+			this.#credential?.renew();
 			return openBoundedProviderStream(
 				broker,
 				[
 					this.#profile,
 					candidate,
-					{ draft, settings: this.#settings, endpoint: this.target.endpoint, expectedDestination },
-					reference,
-					binding,
+					{
+						draft,
+						settings,
+						endpoint,
+						...(settings.kind === "compatible" && { authentication }),
+						expectedDestination,
+					},
+					this.#credential?.reference,
+					this.#credential?.binding,
 					call.signal,
 				],
 				(notification) =>
@@ -485,8 +502,10 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 	): Promise<unknown> {
 		return this.#run(operation, caller, async (call) => {
 			const profile = this.#profile;
+			const credential = this.#credential;
+			if (!credential || profile === "chat-completions-v1") throw new DraftProviderError();
 			// Without a credential the answer is that, not that the provider can't be reached.
-			this.#credential.renew();
+			credential.renew();
 			this.#database.write((scope) => this.revalidate(scope));
 			const input = operation === "ai_probe" ? { model: this.model } : {};
 			call.send = (params) => {
@@ -512,8 +531,8 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 					profile,
 					metadataCandidate(params),
 					binding,
-					this.#credential.reference,
-					this.#credential.binding,
+					credential.reference,
+					credential.binding,
 					call.signal,
 					() => {
 						if (this.over) throw new DraftProviderError();
@@ -587,8 +606,9 @@ export function openPluginDraftProvider(options: PluginDraftProviderOptions): Pl
 		)
 			throw new DraftProviderError();
 		const { profile } = checked.manifest.egress;
-		const read = readPluginSettings(profile, options.model, options.settings);
-		if (!read) throw new DraftProviderError();
+		const read = readPluginSettings(profile, target.endpoint, options.model, options.settings);
+		if (!read || (!options.credential && read.settings.kind !== "compatible"))
+			throw new DraftProviderError();
 		return new SupervisedDraftProvider(
 			options,
 			target,

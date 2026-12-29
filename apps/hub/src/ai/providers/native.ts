@@ -6,17 +6,11 @@ import type { HubSession } from "../../lifecycle/session.ts";
 import type { NativePluginPart } from "../../plugins/activation/runtime.ts";
 import type { PluginActivations } from "../../plugins/activation/service.ts";
 import { createPluginHostHandler } from "../../plugins/broker/host.ts";
-import { captureEgressPolicy, type EgressPolicy } from "../../plugins/broker/network/index.ts";
 import { PluginHostRefusal } from "../../plugins/supervisor/index.ts";
+import { PROVIDER_NETWORK } from "../instances/configuration.ts";
 import type { NativeAiInstances } from "../instances/service.ts";
 import { answerProviderFetch } from "./plugin-draft.ts";
 import { type AiProviderPool, type AiProviderPoolOptions, openAiProviderPool } from "./pool.ts";
-
-/** Where a draft may go at all. The rule that allows it looks an address up under the same one. */
-export const PROVIDER_NETWORK: EgressPolicy = captureEgressPolicy({
-	deniedAddresses: [],
-	deniedPorts: [],
-});
 
 export interface NativeAiProvidersParts {
 	readonly session: HubSession;

@@ -124,28 +124,28 @@ const sameAs = (
 	configurationRevision === now.configurationRevision && credentialRef === now.credentialRef;
 
 /**
- * A hosted instance's settings, with its plugin's own defaults for what the owner left open. Any that
- * the plugin can't take are refused here, before a draft depends on them.
+ * What an instance's requests must hold: a server's format, or a hosted provider's settings with its
+ * plugin's own defaults for what the owner left open. Any that the plugin can't take are refused
+ * here, before a draft depends on them.
  */
-function hostedSettings({ model, profile, settings }: DraftingAiInstance): AiProviderSettings {
+function requestSettings(instance: DraftingAiInstance): AiProviderSettings {
+	const { allowPlaintextLan, endpoint, format, model, profile, settings } = instance;
 	const messages = profile === "messages-api-v1";
-	const taken = messages ? ["effort", "maxTokens"] : ["effort"];
+	const taken = format !== null ? [] : messages ? ["effort", "maxTokens"] : ["effort"];
 	if (!Object.keys(settings).every((name) => taken.includes(name)))
 		return refuse("AI_INSTANCE_INVALID");
-	const read = readPluginSettings(
-		profile,
-		model,
-		messages
-			? {
-					kind: "messages",
-					effort: "medium",
-					maxTokens: 16_000,
-					...settings,
-					stream: "omit",
-					fallback: MESSAGES_FALLBACK_MODELS.has(model),
-				}
-			: { kind: "responses", ...settings },
-	);
+	const hosted = messages
+		? {
+				kind: "messages",
+				effort: "medium",
+				maxTokens: 16_000,
+				...settings,
+				stream: "omit",
+				fallback: MESSAGES_FALLBACK_MODELS.has(model),
+			}
+		: { kind: "responses", ...settings };
+	const server = { kind: "compatible", format, allowPlaintextLan };
+	const read = readPluginSettings(profile, endpoint, model, format === null ? hosted : server);
 	return read?.settings ?? refuse("AI_INSTANCE_INVALID");
 }
 
@@ -201,8 +201,9 @@ class Pool implements AiProviderPool {
 		if (open && !open.over && canonicalize(open.target) === canonicalize(seen)) return open;
 		// Whoever used it can have closed it, its plugin was switched off, or it was chosen anew since.
 		await open?.close();
-		if (instance.format !== null) return refuse("AI_PROVIDER_UNSUPPORTED");
-		if (!credential) return refuse("AI_INSTANCE_CREDENTIAL_MISSING");
+		// The broker sends a key over https only.
+		if (credential && new URL(instance.endpoint).protocol === "http:")
+			return refuse("AI_PROVIDER_UNSUPPORTED");
 		const { registry, activations } = await this.#options.plugins();
 		const activation = await activations.start(pluginId as BundledPluginId);
 		const record = registry.get(pluginId as BundledPluginId);
@@ -218,8 +219,10 @@ class Pool implements AiProviderPool {
 			broker: this.#broker,
 			target,
 			model,
-			settings: hostedSettings(instance),
-			credential: { vault, reference: credential.reference, kind: credential.binding.kind },
+			settings: requestSettings(instance),
+			credential: credential
+				? { vault, reference: credential.reference, kind: credential.binding.kind }
+				: undefined,
 			assertCurrent: (scope) => {
 				const found = this.#instance(scope, instance.ownerUserId, instanceId);
 				if (!sameAs(instance, found)) refuse("AI_INSTANCE_STALE");

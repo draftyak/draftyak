@@ -97,6 +97,8 @@ interface Scene {
 	};
 	/** An instance with a key, ready to draft and chosen for both accounts. */
 	instance(input?: NewAiInstance): string;
+	/** One without a key, chosen for both as well. */
+	keyless(input: NewAiInstance): string;
 	key(id: string): string;
 }
 async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scene> {
@@ -146,6 +148,11 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 	cleanups.push(() => pool.close());
 	const key = (id: string): string =>
 		f.store.write((tx) => f.vault.createInTransaction(tx, providerOf(id), keyValue()));
+	const keyless = (input: NewAiInstance): string => {
+		const id = f.create(owner, input);
+		for (const account of channels.keys()) choice.of.set(account, id);
+		return id;
+	};
 	return {
 		f,
 		pool,
@@ -154,10 +161,10 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 		lifecycle,
 		choice,
 		key,
+		keyless,
 		instance(input = hosted({ model: "claude-opus-5-5" })) {
-			const id = f.create(owner, input);
+			const id = keyless(input);
 			key(id);
-			for (const account of channels.keys()) choice.of.set(account, id);
 			return id;
 		},
 	};
@@ -280,7 +287,6 @@ describe("the provider pool", () => {
 			"AI_INSTANCE_CREDENTIAL_MISSING",
 		);
 		expect(await refusals(id, newId())).toBe("AI_PROVIDER_ACCOUNT_REFUSED");
-		expect(await refusals(f.create(owner, local()))).toBe("AI_PROVIDER_UNSUPPORTED");
 		start.mockRejectedValueOnce(new PluginActivationError("inactive"));
 		expect(await refusals(id)).toBe("AI_PROVIDER_PLUGIN_OFF");
 		start.mockRejectedValueOnce(new Error("DYTEST detail"));
@@ -356,6 +362,68 @@ describe("the provider pool", () => {
 			{ kind: "messages", effort: "medium", maxTokens: 16_000, stream: "omit", fallback: true },
 			{ kind: "responses" },
 			{ kind: "responses", effort: "minimal" },
+		]);
+	});
+
+	it("opens a server with its format, and without a key only where the server may lack one", async () => {
+		const { pool, instance, keyless, start } = await scene();
+		const at = (endpoint: string, changes: Partial<NewAiInstance> = {}): NewAiInstance =>
+			local({ endpoint, ...changes });
+		const lan = "https://10.0.0.5/v1/chat/completions";
+		const ollama = { format: "ollama", allowPlaintextLan: true } as const;
+		await pool.provider(EMAIL, keyless(local()));
+		await pool.provider(EMAIL, keyless(at("http://models.example.com/api/chat", ollama)));
+		await pool.provider(EMAIL, instance(at(lan, { format: "json_object" })));
+		expect(start).toHaveBeenCalledWith("ai-chat-completions");
+		expect(
+			opened.map(({ options: { settings, credential, target } }) => ({
+				...settings,
+				key: credential?.kind ?? null,
+				at: target.endpoint,
+			})),
+		).toEqual([
+			{
+				kind: "compatible",
+				format: "json_schema",
+				allowPlaintextLan: false,
+				key: null,
+				at: "http://127.0.0.1:8080/v1/chat/completions",
+			},
+			{ kind: "compatible", ...ollama, key: null, at: "http://models.example.com/api/chat" },
+			{
+				kind: "compatible",
+				format: "json_object",
+				allowPlaintextLan: false,
+				key: "provider-key",
+				at: lan,
+			},
+		]);
+		start.mockClear();
+		for (const [create, input, refusal] of [
+			[keyless, at(lan), "AI_INSTANCE_CREDENTIAL_MISSING"],
+			[instance, local({ settings: { effort: "low" } }), "AI_PROVIDER_UNSUPPORTED"],
+			[instance, at(lan, { settings: { effort: "low" } }), "AI_INSTANCE_INVALID"],
+		] as const)
+			expect(await code(pool.provider(EMAIL, create(input)))).toBe(refusal);
+		expect(opened).toHaveLength(3);
+		// The hub sends a key over https only, so it doesn't even start the plugin for the second.
+		expect(start).toHaveBeenCalledOnce();
+	});
+
+	it("ends a server's provider with its configuration and with its plugin", async () => {
+		const { f, pool, owner, keyless } = await scene();
+		const id = keyless(local());
+		await pool.provider(EMAIL, id);
+		f.store.write((tx) =>
+			f.instances.configure(tx, owner, id, 1, configuration(local({ model: "dytest-other" }))),
+		);
+		await pool.provider(EMAIL, id);
+		pool.switchedOff({ pluginId: "ai-chat-completions" });
+		await pool.provider(EMAIL, id);
+		expect(opened.map(({ model, close }) => [model, close.mock.calls.length])).toEqual([
+			["dytest-model", 1],
+			["dytest-other", 1],
+			["dytest-other", 0],
 		]);
 	});
 
