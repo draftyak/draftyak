@@ -601,11 +601,16 @@ describe("a call that no process can take", () => {
 		expect(await during.reply).toMatchObject({ kind: "result" });
 		renewal.reject(new Error("DYTEST cut off"));
 		await expect(lent).rejects.toThrow("Credential unavailable");
-		for (const code of ["PERMISSION_DENIED", "AUTH_EXPIRED", "AUTH_REVOKED"]) {
+		for (const [code, meant] of [
+			["AUTH_EXPIRED", transient(1)],
+			["AUTH_REVOKED", transient(1)],
+			// This one is about what the sign-in may do, and no renewal changes that.
+			["PERMISSION_DENIED", { kind: "error", error: { code: "PERMISSION_DENIED" }, units: 1 }],
+		] as const) {
 			const { entry, context, tool, reply } = await started(account.ref);
 			entry.admit(get(`${API}/profile`), context);
 			tool.answer(refused(code));
-			expect(await reply).toEqual(transient(1));
+			expect(await reply).toEqual(meant);
 		}
 	});
 });

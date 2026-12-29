@@ -441,28 +441,31 @@ describe("the packaged plugin in its own process", () => {
 	it("tells a sign-in that ended from one that only can't be renewed now", async () => {
 		const { f, google, signIn, sync, readBody, refresh } = await setup();
 		signIn(f.ref(), TOKEN, ["m1"], Date.now() - 1_000);
-		refresh.mockRejectedValueOnce(new CredentialRefreshError("temporary"));
-		expect(await sync(f.ref())).toEqual(transient(1));
 		refresh.mockRejectedValueOnce(new CredentialRefreshError("invalid_grant"));
 		expect(await sync(f.ref())).toEqual({
 			kind: "error",
 			error: { code: "AUTH_REVOKED" },
 			units: 1,
 		});
-		expect(google.requests).toEqual([]);
 
-		const added = f.email({
-			alias: "dytest-second-mailbox",
-			address: "dytest-second@example.invalid",
-			pluginInstanceId: f.account.pluginInstanceId,
-		});
-		f.database.write((scope) => f.accounts.create(scope, added));
-		const cutOff = f.ref({ accountId: added.id, generation: 1 });
-		signIn(cutOff, TOKEN, ["m1"], Date.now() - 1_000);
-		refresh.mockRejectedValueOnce(new Error("DYTEST cut off"));
-		for (let round = 1; round <= 2; round++) {
-			expect(await sync(cutOff)).toEqual(transient(1));
-			expect((await readBody(cutOff, "m1")).reply).toEqual(transient(20));
+		for (const [alias, cause] of [
+			["dytest-second", new CredentialRefreshError("temporary")],
+			["dytest-third", new Error("DYTEST cut off")],
+		] as const) {
+			const added = f.email({
+				alias: `${alias}-mailbox`,
+				address: `${alias}@example.invalid`,
+				pluginInstanceId: f.account.pluginInstanceId,
+			});
+			f.database.write((scope) => f.accounts.create(scope, added));
+			const waiting = f.ref({ accountId: added.id, generation: 1 });
+			signIn(waiting, TOKEN, ["m1"], Date.now() - 1_000);
+			// The hub waits before it asks for a renewal again, and a slow run may outlast that wait.
+			refresh.mockRejectedValue(cause);
+			for (let round = 1; round <= 2; round++) {
+				expect(await sync(waiting)).toEqual(transient(1));
+				expect((await readBody(waiting, "m1")).reply).toEqual(transient(20));
+			}
 		}
 		expect(google.requests).toEqual([]);
 	});

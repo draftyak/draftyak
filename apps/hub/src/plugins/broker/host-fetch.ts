@@ -20,6 +20,7 @@ import type { AuditChain } from "../../audit/chain.ts";
 import type {
 	CredentialBinding,
 	CredentialRefresh,
+	CredentialUse,
 	CredentialVault,
 } from "../../credentials/vault.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
@@ -479,7 +480,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		} catch {
 			throw refusal("TIMEOUT");
 		}
-		let lease: AbortSignal | undefined;
+		let lease: CredentialUse | undefined;
 		let reply: ProviderReply | undefined;
 		try {
 			await vault.withCredential(
@@ -493,7 +494,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 						: {}),
 				},
 				async (value, use) => {
-					lease = use.signal;
+					lease = use;
 					try {
 						if (!("accessToken" in value)) throw refusal("DENIED");
 						reply = await exchange(pin, value.accessToken, use.signal);
@@ -509,8 +510,13 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				vault.describe(reference, owner);
 				throw refusal("TIMEOUT");
 			}
-			// Revoked, replaced or disconnected during the call.
-			if (lease.aborted) throw refusal("DENIED");
+			if (lease.signal.aborted) {
+				// Revoked, replaced or disconnected during the call. If only its time ran out, another request
+				// is renewing it, and that is no refusal.
+				const { generation } = vault.describe(reference, owner);
+				const outlived = generation === lease.generation && !context.signal.aborted;
+				throw refusal(outlived ? "TIMEOUT" : "DENIED");
+			}
 			if (reply === undefined) throw failure ?? refusal("DENIED");
 			// Another request's refresh moved the credential on; this complete reply stays valid.
 		}

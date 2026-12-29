@@ -923,6 +923,24 @@ describe("host/fetch for channel plugins", () => {
 		expect(f.connections).toBe(0);
 	});
 
+	it("answers TIMEOUT when only the time of its credential ran out during the call", async () => {
+		const f = await fixture();
+		const refresh = () => Promise.reject(new CredentialRefreshError("temporary"));
+		const other = { requestClass: "read", refresh } as const;
+		f.reply = async (_request, response) => {
+			const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * HOUR);
+			const late = f.vault.withCredential(f.credential, f.owner, other, () => undefined);
+			await expect(late).rejects.toThrow("Credential unavailable");
+			now.mockRestore();
+			response.end("DYTEST late reply");
+		};
+		expect(await f.run({})).toBe("TIMEOUT");
+		expect(f.seen).toHaveLength(1);
+		f.reply = (_request, response) => response.end("DYTEST reply");
+		expect(text(await f.run({}))).toBe("DYTEST reply");
+		expect(f.denials()).toEqual([]);
+	});
+
 	it("doesn't refresh a credential that a waiting ticket still needs", async () => {
 		const f = await fixture("slack-v1", { expiresIn: 200_000 });
 		f.rebind({ refresh: async () => f.value(secret()) });
