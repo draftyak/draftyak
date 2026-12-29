@@ -23,7 +23,14 @@ const treeSha = "d".repeat(40);
 const lockfileSha256 = "e".repeat(64);
 const nodeVersion = "26.12.0";
 type JobName = (typeof jobNames)[number];
-const windowsJobNames = ["windows", "windows-tests", "windows-hub-tests"] as const;
+const windowsJobNames = [
+	"windows",
+	"windows-tests",
+	"windows-gate-tests",
+	"windows-hub-tests",
+] as const;
+// The test partitions, without the job that they wait for.
+const windowsTestJobNames = windowsJobNames.slice(1);
 const baseRequiredJobNames = [
 	"changes",
 	"cheap",
@@ -75,6 +82,7 @@ const needs = (docsOnly = false): Needs => ({
 	heavy: { result: "skipped", outputs: {} },
 	windows: job("win32"),
 	"windows-tests": job("win32"),
+	"windows-gate-tests": job("win32"),
 	"windows-hub-tests": job("win32"),
 	macos: { result: "skipped", outputs: {} },
 	reserved: job(),
@@ -168,6 +176,7 @@ describe("CI verification receipts", () => {
 			"heavy",
 			"windows",
 			"windows-tests",
+			"windows-gate-tests",
 			"windows-hub-tests",
 			"macos",
 			"reserved",
@@ -410,9 +419,7 @@ describe("CI verification receipts", () => {
 	it.each(["failure", "cancelled"])("does not forgive an optional job's %s", (result) => {
 		const jobs = needs(true);
 		jobs.full = { result, outputs: {} };
-		skip(jobs, "windows");
-		skip(jobs, "windows-tests");
-		skip(jobs, "windows-hub-tests");
+		for (const name of windowsJobNames) skip(jobs, name);
 		const receipt = buildReceipt(input({}, jobs));
 		expect(receipt.jobResults.full.required).toBe(false);
 		expect(receipt.passed).toBe(false);
@@ -540,9 +547,7 @@ describe("CI verification receipts", () => {
 	it("states scope, merge identity, skips and limits without claiming all tests passed", () => {
 		const jobs = needs(true);
 		skip(jobs, "full");
-		skip(jobs, "windows");
-		skip(jobs, "windows-tests");
-		skip(jobs, "windows-hub-tests");
+		for (const name of windowsJobNames) skip(jobs, name);
 		const summary = renderSummary(buildReceipt(input({}, jobs)));
 		expect(summary).toContain("passed (docs)");
 		expect(summary).toContain(`PR/source head: \`${headSha}\``);
@@ -939,12 +944,11 @@ describe("selected three-platform native transport receipts", () => {
 	});
 	it("keeps native-required roles restricted to the original three when tests succeeds", () => {
 		const jobs = nativeNeeds();
-		jobs["windows-tests"].outputs["native-transport"] = "passed";
-		jobs["windows-hub-tests"].outputs["native-transport"] = "passed";
+		for (const test of windowsTestJobNames) jobs[test].outputs["native-transport"] = "passed";
 		const receipt = buildReceipt(input({}, jobs));
 		expect(receipt.passed).toBe(true);
 		expect(jobNames.filter((name) => receipt.jobResults[name].nativeRequired)).toEqual(nativeNames);
-		for (const name of ["windows-tests", "windows-hub-tests"] as const) {
+		for (const name of windowsTestJobNames) {
 			expect(receipt.jobResults[name]).toMatchObject({
 				required: true,
 				result: "success",
@@ -956,15 +960,14 @@ describe("selected three-platform native transport receipts", () => {
 	it.each(nativeNames)("cannot substitute test-job output for %s native completion", (name) => {
 		const jobs = nativeNeeds();
 		delete jobs[name].outputs["native-transport"];
-		jobs["windows-tests"].outputs["native-transport"] = "passed";
-		jobs["windows-hub-tests"].outputs["native-transport"] = "passed";
+		for (const test of windowsTestJobNames) jobs[test].outputs["native-transport"] = "passed";
 		const receipt = buildReceipt(input({}, jobs));
 		expect(receipt.passed).toBe(false);
 		expect(receipt.problems).toContain(name + ": missing native transport completion");
-		expect(receipt.jobResults["windows-tests"].nativeRequired).toBe(false);
-		expect(receipt.jobResults["windows-tests"].nativeTransport).toBeNull();
-		expect(receipt.jobResults["windows-hub-tests"].nativeRequired).toBe(false);
-		expect(receipt.jobResults["windows-hub-tests"].nativeTransport).toBeNull();
+		for (const test of windowsTestJobNames) {
+			expect(receipt.jobResults[test].nativeRequired).toBe(false);
+			expect(receipt.jobResults[test].nativeTransport).toBeNull();
+		}
 	});
 	it.each(["true", "ready", "skipped", 1])("refuses an invented completion %s", (value) => {
 		const jobs = nativeNeeds();
@@ -992,8 +995,7 @@ describe("selected three-platform native transport receipts", () => {
 		const jobs = nativeNeeds();
 		jobs.changes.outputs["docs-only"] = String(docs);
 		for (const name of nativeNames) skip(jobs, name);
-		skip(jobs, "windows-tests");
-		skip(jobs, "windows-hub-tests");
+		for (const name of windowsTestJobNames) skip(jobs, name);
 		skip(jobs, "heavy");
 		const receipt = buildReceipt(input({ draft: !docs }, jobs));
 		expect(receipt.passed).toBe(true);
@@ -1724,6 +1726,22 @@ describe("Windows test-workload receipts", () => {
 		}
 	});
 
+	it("goes without the gate's slow tests only where they weren't selected, and forgives no failure of theirs", () => {
+		const jobs = needs();
+		skip(jobs, "windows-gate-tests");
+		expect(buildReceipt(input({}, jobs)).problems).toEqual(["windows-gate-tests: skipped"]);
+		jobs.changes.outputs["gate-tests"] = "false";
+		const receipt = buildReceipt(input({}, jobs));
+		expect(receipt.passed).toBe(true);
+		expect(jobNames.filter((name) => receipt.jobResults[name].required)).toEqual(
+			baseRequiredJobNames.filter((name) => name !== "windows-gate-tests"),
+		);
+		for (const result of ["failure", "cancelled"]) {
+			jobs["windows-gate-tests"] = { result, outputs: {} };
+			expect(buildReceipt(input({}, jobs)).problems).toEqual([`windows-gate-tests: ${result}`]);
+		}
+	});
+
 	it.each(windowsJobNames)("refuses missing required %s metadata", (name) => {
 		const omitted: Partial<Needs> = needs();
 		delete omitted[name];
@@ -1738,7 +1756,7 @@ describe("Windows test-workload receipts", () => {
 		["platform", "linux", "unexpected runner platform"],
 		["architecture", "arm64", "unexpected runner architecture"],
 	])("independently refuses test-workload %s forgery", (field, value, problem) => {
-		for (const name of ["windows-tests", "windows-hub-tests"] as const) {
+		for (const name of windowsTestJobNames) {
 			const jobs = needs();
 			changeSource(jobs, name, { [field]: value });
 			const receipt = buildReceipt(input({}, jobs));
