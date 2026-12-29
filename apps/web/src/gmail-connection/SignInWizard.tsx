@@ -54,7 +54,8 @@ const DISCLOSURE: Readonly<Record<Account["mode"], readonly string[]>> = {
 	full: [
 		"The hub keeps a copy of this mailbox on its own computer: the days you chose, then all new mail.",
 		"It sends only what you approve, and it can archive, label and mark messages as you ask.",
-		"A message you schedule stays on the hub's computer, with its attachments, until it is sent.",
+		"A message you schedule stays on the hub's computer, with its attachments, until it is sent, " +
+			"and the hub keeps what it sent.",
 	],
 	read_only: [
 		"The hub keeps a copy of this mailbox on its own computer: the days you chose, then all new mail.",

@@ -458,6 +458,8 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 				? { view: { ...state.view, flow }, review: null }
 				: {}),
 		});
+		// The hub named this sign-in, so the screen follows it also when the next reading fails.
+		if (flow !== null && holdsUp(flow, signIn)) changing = true;
 		begin();
 	}
 

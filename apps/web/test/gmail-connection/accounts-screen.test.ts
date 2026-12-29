@@ -286,6 +286,22 @@ describe("the choices before Google", () => {
 		await waitFor(() => expect(document.activeElement).toBe(heading("The sign-in did not finish")));
 	});
 
+	it("leaves the focus where the owner went on after the press", async () => {
+		const input = await open(({ answers }) => {
+			answers.startGmailFlow = started;
+		});
+		choose();
+		const release = input.hold("startGmailFlow");
+		click("Agree and continue to Google");
+		const elsewhere = document.body.appendChild(document.createElement("input"));
+		act(() => elsewhere.focus());
+		input.answers.getGmailFlow = started;
+		release();
+		await waitFor(() => expect(heading("Adding a mailbox")).toBeDefined());
+		expect(document.activeElement).toBe(elsewhere);
+		elsewhere.remove();
+	});
+
 	it("leaves the focus alone when the choices come back without a press", async () => {
 		const input = await open();
 		press("Sign in again to dytest-50");
@@ -304,6 +320,9 @@ describe("the choices before Google", () => {
 			answers.startGmailFlow = started;
 			answers.getGmailFlow = 404;
 		});
+		expect(focuses("Add a Gmail mailbox")).toEqual([true, false]);
+		click("Add a Gmail mailbox", 2);
+		expect(missing("Continue")).toBe(true);
 		press("Add a Gmail mailbox");
 		click("Continue", 2);
 		expect(heading("What the hub may do")).toBeDefined();

@@ -279,6 +279,32 @@ describe("starting and cancelling a sign-in", () => {
 		await settled(input);
 	});
 
+	it.each([
+		["UNAVAILABLE", 503],
+		["UNREACHABLE", undefined],
+	] as const)(
+		"follows the sign-in it started after a reading that is %s",
+		async (failure, answer) => {
+			vi.useFakeTimers();
+			const { input, shown } = await accounts(({ answers }) => {
+				answers.startGmailFlow = gmailFlow();
+			});
+			input.answers.getGmailFlow = answer;
+			shown.startSignIn(START);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(input.controller.getSnapshot()).toMatchObject({
+				failure,
+				signIn: { started: id(60) },
+			});
+			input.answers.getGmailFlow = review;
+			await vi.advanceTimersByTimeAsync(2000);
+			expect(input.controller.getSnapshot()).toMatchObject({
+				status: "ready",
+				view: { flow: review },
+			});
+		},
+	);
+
 	it("never lets an older read replace the sign-in that was just started", async () => {
 		const { input, shown } = await accounts(({ answers }) => {
 			answers.startGmailFlow = gmailFlow();

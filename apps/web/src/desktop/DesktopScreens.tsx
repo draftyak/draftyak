@@ -133,8 +133,10 @@ function useFocusFallback(target: () => HTMLElement | null): {
 	const focused = useRef<Element | null>(null);
 	useLayoutEffect(() => {
 		if (focused.current === null || focused.current.isConnected) return;
+		const { activeElement, body } = focused.current.ownerDocument;
 		focused.current = null;
-		focusInView(target());
+		// After a press that gave the button no focus, the owner may already type elsewhere.
+		if (activeElement === null || activeElement === body) focusInView(target());
 	});
 	return {
 		onFocus(event) {

@@ -1,6 +1,6 @@
 import type { Account } from "@draftyak/protocol/entities/account";
 import { type ReactElement, useRef, useState } from "react";
-import { Fact, ReviewAction } from "../desktop/DesktopParts.tsx";
+import { Fact, ignoreSecondPress, ReviewAction } from "../desktop/DesktopParts.tsx";
 import type { DesktopSnapshot } from "../desktop/desktop-controller.ts";
 import { displayTime } from "../inbox/presentation.ts";
 import { type AccountPage, type GmailFlowStatus, isRunning } from "./gmail-records.ts";
@@ -201,7 +201,13 @@ export function AccountsScreen({ snapshot, page, flow, form }: AccountsScreenPro
 			)}
 			{mayChange && !held && !wizard && (
 				<div className="gmail-connection__actions">
-					<button type="button" onClick={() => setDraft(NEW_MAILBOX)}>
+					<button
+						type="button"
+						onMouseDown={ignoreSecondPress}
+						onClick={({ detail }) => {
+							if (detail < 2) setDraft(NEW_MAILBOX);
+						}}
+					>
 						Add a Gmail mailbox
 					</button>
 				</div>
