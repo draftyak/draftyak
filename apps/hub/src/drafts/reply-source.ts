@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import type { ParsedMail } from "@draftyak/content";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -7,7 +8,11 @@ import { id, integer } from "../jobs/values.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { assertStoreTransaction, HubStore, type SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/apply.ts";
-import { type NativeParsedRecord, NativeParsedStore } from "../sync/parsed.ts";
+import {
+	MAX_PARSED_JSON_BYTES,
+	type NativeParsedRecord,
+	NativeParsedStore,
+} from "../sync/parsed.ts";
 import {
 	CREATED_LINK_SQL,
 	captureDraftBinding,
@@ -47,6 +52,18 @@ const SOURCE_FIELDS = [
 	"sourceCheckpoint",
 	"mailSha256",
 ];
+const MAIL_SQL = `SELECT CASE WHEN typeof(p.parsed_json)='text' AND length(CAST(p.parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN p.parsed_json END AS json
+ FROM main.content_parsed_messages p JOIN main.content_messages m ON m.id=p.message_id
+ WHERE p.message_id=? AND m.conversation_id=?`;
+// These row fields choose ids only; the draft and its link are then authenticated. An account change
+// or a move to another thread gives a message new ids in the hub, but never at its provider.
+const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
+  json_extract(d.payload,'$.draft.conversationId') AS conversationId
+ FROM main.native_reply_sources AS s JOIN main.native_drafts AS d ON d.id=s.draft_id
+ WHERE json_extract(s.payload,'$.source.providerId')=?
+  AND json_extract(d.payload,'$.draft.accountId')=?
+  AND json_extract(d.payload,'$.draft.state')='open'
+ ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -63,6 +80,10 @@ const original = Object.freeze({
 export interface EmailReplySourceSelection {
 	readonly account: MetadataAccountRef;
 	readonly messageId: string;
+}
+export interface AnsweredMessage {
+	readonly accountId: string;
+	readonly providerId: string;
 }
 export interface EmailReplySourceAnchor {
 	readonly account: Readonly<MetadataAccountRef>;
@@ -304,7 +325,8 @@ export class NativeReplySourceStore {
 		if (canonicalize(captured) !== row.payload || !sameBinding(captured.binding, bound)) refuse();
 		return captured;
 	}
-	#read(scope: WorkScope, tx: SqlTransaction, bound: DraftBinding): ReplySourceAssociation {
+	/** The link's MAC, the revision it was made with and that creation's audit event. */
+	#linked(tx: SqlTransaction, bound: DraftBinding): { stored: Payload; current: NativeRevision } {
 		const stored = this.#stored(tx, bound);
 		const current = original.current.call(this.#revisions, tx, bound);
 		const [initial] = original.history.call(this.#revisions, tx, bound, 0, 1);
@@ -319,6 +341,10 @@ export class NativeReplySourceStore {
 			this.#createdMac(tx, bound.draftId) !== stored.auditEventMac
 		)
 			refuse();
+		return { stored, current };
+	}
+	#read(scope: WorkScope, tx: SqlTransaction, bound: DraftBinding): ReplySourceAssociation {
+		const { stored, current } = this.#linked(tx, bound);
 		const live = this.#source(scope, {
 			account: stored.source.account,
 			messageId: stored.source.messageId,
@@ -394,12 +420,64 @@ export class NativeReplySourceStore {
 	}
 	/**
 	 * Revalidates the stored original ID/anchor; never selects a newer message or checkpoint, so a
-	 * label change, a re-parse at a newer checkpoint, an account change or a new owner epoch retires
-	 * the link. A missing link is refused like an invalid one. Every refusal aborts the caller's
-	 * whole write, even when caught, so read in a write of its own.
+	 * move to another conversation, a re-parse at a newer checkpoint, an account change or a new
+	 * owner epoch retires the link. A label change doesn't. A missing link is refused like an invalid
+	 * one. Every refusal aborts the caller's whole write, even when caught, so read in a write of its
+	 * own.
 	 */
 	read(scope: WorkScope, input: DraftBinding): ReplySourceAssociation {
 		return this.#work(scope, (tx) => this.#read(scope, tx, emailBinding(input)));
+	}
+	/**
+	 * The mail this draft answers, as its flags need it. The link authenticates the mail's digest, so
+	 * unlike read() this outlives a re-parse with the same result and an account change. Undefined
+	 * while the draft's conversation has no such mail: the message was deleted or moved, it waits to
+	 * be parsed again or got another result then.
+	 */
+	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			const { stored } = this.#linked(tx, emailBinding(input));
+			const row = tx.get<{ json: string | null }>(MAIL_SQL, [
+				stored.source.messageId,
+				stored.source.conversationId,
+			]);
+			if (row === undefined) return undefined;
+			if (typeof row.json !== "string") refuse();
+			const mail = JSON.parse(row.json) as ParsedMail;
+			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
+			return immutableDraftData(mail);
+		} catch {
+			throw new ReplySourceError();
+		}
+	}
+	/**
+	 * The newest open draft that answers this message, as long as its stored link proves it. It can
+	 * be in a conversation that the message was in before.
+	 */
+	openReplyInTransaction(
+		tx: SqlTransaction,
+		answered: AnsweredMessage,
+	): NativeRevision | undefined {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			const value = draftRecord(answered, ["accountId", "providerId"]);
+			const accountId = id(value.accountId);
+			const providerId = text(value.providerId, 256);
+			const row = tx.get<Pick<DraftBinding, "draftId" | "conversationId">>(OPEN_REPLY_SQL, [
+				providerId,
+				accountId,
+			]);
+			if (row === undefined) return undefined;
+			const bound = emailBinding({ ...row, accountId, channel: "email" });
+			const { stored, current } = this.#linked(tx, bound);
+			if (stored.source.providerId !== providerId || current.draft.state !== "open") refuse();
+			return current;
+		} catch {
+			throw new ReplySourceError();
+		}
 	}
 	/** Terminal and idempotent; destroys only this service's derived key. */
 	destroy(): void {

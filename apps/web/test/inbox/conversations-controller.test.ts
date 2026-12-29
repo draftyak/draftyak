@@ -224,11 +224,12 @@ describe("conversations of the selected account", () => {
 		expect(shown(h)).toEqual([1]);
 	});
 
-	it("shows an account the hub knows nothing about as empty", async () => {
+	it("says that the hub has no list for the account, without failing the refresh", async () => {
 		const h = harness();
+		const missing = { status: "missing", accountId: FIRST };
 		h.controller.selectAccount(FIRST);
 		await h.answer(new ApiClientError("NOT_FOUND"));
-		expect(ready(h)).toMatchObject({ conversations: [], older: "none", refresh: "idle" });
+		expect(h.controller.getSnapshot()).toEqual(missing);
 		const result = refetch(h);
 		await h.answer(page([row(1)], cursor(row(1))));
 		expect(await result).toBe("current");
@@ -237,7 +238,12 @@ describe("conversations of the selected account", () => {
 		const gone = refetch(h);
 		await h.answer(new ApiClientError("NOT_FOUND"));
 		expect(await gone).toBe("current");
-		expect(shown(h)).toEqual([]);
+		expect(h.controller.getSnapshot()).toEqual(missing);
+
+		h.controller.retry();
+		expect(h.controller.getSnapshot()).toEqual({ status: "loading", accountId: FIRST });
+		await h.answer(page([row(2)]));
+		expect(shown(h)).toEqual([2]);
 	});
 });
 

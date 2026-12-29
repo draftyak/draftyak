@@ -37,6 +37,11 @@ export {
 	type MailAttachmentsProps,
 } from "./conversation/MailAttachments.tsx";
 export { MessageBody, type MessageBodyProps } from "./conversation/MessageBody.tsx";
+export {
+	AiDestinations,
+	type AiDestinationsProps,
+	type AiProviderHosts,
+} from "./desktop/AiDestinations.tsx";
 export { DesktopScreens, type DesktopScreensProps } from "./desktop/DesktopScreens.tsx";
 export type {
 	DesktopBridge,
@@ -44,6 +49,7 @@ export type {
 	DesktopOperation,
 	DesktopReply,
 	DesktopReview,
+	KnownPage,
 } from "./desktop/desktop-bridge.ts";
 export {
 	createDesktopController,
@@ -84,6 +90,45 @@ export {
 	type SendApprovalPort,
 	type SendApprovalRequest,
 } from "./desktop-scheduling/scheduled-sends-controller.ts";
+export {
+	type AiDraftingIntents,
+	AiDraftingScreen,
+	type AiDraftingScreenProps,
+	type DraftAttempt,
+	type DraftingAccount,
+	type DraftingThread,
+	type DraftProvider,
+	type DraftRequestIntent,
+} from "./features/ai-drafting/AiDraftingScreen.tsx";
+export {
+	type BillingSlot,
+	type BillingSlotProps,
+	billingSlots,
+	type DraftFailureProps,
+} from "./features/ai-drafting/billing-slots.tsx";
+export type { AutomaticRefusal, DraftFailure } from "./features/ai-drafting/drafting-text.ts";
+export { type AiModeSlots, addAiMode } from "./features/ai-modes.ts";
+export {
+	type AiCredentialOperation,
+	type AiModuleHost,
+	type AiModuleLoader,
+	startAiModule,
+} from "./features/ai-module.ts";
+export {
+	type AiRoutingIntents,
+	AiRoutingScreen,
+	type AiRoutingScreenProps,
+	type RoutingAccount,
+	type RoutingAnswer,
+	type RoutingPermission,
+	type RoutingProvider,
+} from "./features/ai-routing/AiRoutingScreen.tsx";
+export { type AddProviderRequest, openAddProvider } from "./features/ai-routing/add-provider.ts";
+export {
+	type ProviderSlot,
+	type ProviderSlotProps,
+	providerSlots,
+} from "./features/ai-routing/provider-slots.tsx";
 export {
 	ConversationList,
 	type ConversationListData,

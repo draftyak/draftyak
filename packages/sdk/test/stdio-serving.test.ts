@@ -1,3 +1,7 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
+import { HOST_FRAME_TAG } from "@draftyak/protocol/host-channel";
 import {
 	canonicalToolsV1,
 	checkToolResult,
@@ -7,6 +11,7 @@ import {
 } from "@draftyak/protocol/tool-v1";
 import { describe, expect, it } from "vitest";
 import { stdioFixture } from "./stdio-fixture.ts";
+import { observeStdioFixture } from "./stdio-readiness.ts";
 
 describe("real stdio plugin serving", () => {
 	it("discovers, lists absent optional properties, and calls a canonical tool after a typed error", async () => {
@@ -60,4 +65,23 @@ describe("real stdio plugin serving", () => {
 			await peer.close();
 		}
 	}, 20_000);
+
+	it("ends the process when the host breaks the channel, though its input stays open", async () => {
+		const child = spawn(
+			process.execPath,
+			[fileURLToPath(new URL("./fixtures/stdio-serving.ts", import.meta.url))],
+			{ stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+		);
+		const peer = observeStdioFixture(child);
+		try {
+			await peer.ready();
+			child.stdin.write(`${HOST_FRAME_TAG}{}\n`);
+			await once(child, "exit", { signal: AbortSignal.timeout(10_000) });
+			expect(child.exitCode).toBe(0);
+			expect(peer.stderrText()).toBe("");
+		} finally {
+			child.kill();
+			await peer.stopped;
+		}
+	}, 30_000);
 });

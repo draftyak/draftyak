@@ -8,6 +8,7 @@ import {
 	MAX_MAIL_BYTES,
 	MAX_TEXT_BYTES,
 } from "./limits.ts";
+import type { MailFacts } from "./mail-facts.ts";
 import { normalizeAddress, parseMailCore } from "./mail-parser.ts";
 
 /** Hub- or broker-observed provider/send evidence; never plugin sync claims or message headers. */
@@ -27,6 +28,8 @@ export interface ParsedMail {
 	readonly rawSha256: string;
 	readonly direction: MessageDirection;
 	readonly auth: MailAuth;
+	/** Only for a message that shows Gmail's own delivery; absent means unknown. */
+	readonly facts?: MailFacts;
 	readonly from: readonly ParsedMailbox[];
 	readonly to: readonly ParsedMailbox[];
 	readonly cc: readonly ParsedMailbox[];

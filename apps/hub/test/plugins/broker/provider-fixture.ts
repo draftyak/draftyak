@@ -4,6 +4,7 @@ import { type AddressInfo, isIPv4, type Socket } from "node:net";
 import type { HostFetchResult, HostNotification } from "@draftyak/protocol/host-channel";
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import type { CredentialBinding } from "../../../src/credentials/vault.ts";
+import { beginMessagesMetadataCall } from "../../../src/plugins/broker/ai/index.ts";
 import { responsesSchema } from "../../../src/plugins/broker/ai/schemas.ts";
 import { withNetworkTestHooks } from "../../../src/plugins/broker/network/test-context.ts";
 import type {
@@ -20,6 +21,7 @@ export interface ProviderCall {
 	readonly binding: unknown;
 }
 const responses = "https://api.openai.com/v1";
+const messages = "https://api.anthropic.com";
 const draft = {
 	model: "model-2026-01",
 	system: "DYTEST-system",
@@ -68,6 +70,36 @@ export function responsesDraft(profile: AiProfile = "responses-api-v1"): Provide
 		},
 		binding: { draft, settings: { kind: "responses" }, endpoint: `${responses}/responses` },
 	};
+}
+/** One Messages call to list models or probe the draft's; it makes a request for each path. */
+export function messagesMetadata(
+	operation: "ai_models_list" | "ai_probe",
+	signal: AbortSignal,
+): (path: string) => ProviderCall {
+	const call = beginMessagesMetadataCall(
+		{
+			operation,
+			configuration: { profile: "messages-api-v1", endpoint: messages, model: draft.model },
+			input: {},
+		},
+		signal,
+	);
+	return (path) => ({
+		profile: "messages-api-v1",
+		candidate: {
+			method: "GET",
+			url: `${messages}${path}`,
+			headers: [
+				["accept", "application/json"],
+				["anthropic-version", "2023-06-01"],
+				["user-agent", "Anthropic/JS 0.135.0"],
+				["x-api-key", "brokered"],
+				["x-stainless-retry-count", "0"],
+				["x-stainless-timeout", "600"],
+			],
+		},
+		binding: { operation, call },
+	});
 }
 export function compatibleDraft(
 	origin = "https://guard.example",

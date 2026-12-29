@@ -7,14 +7,24 @@ export type DesktopOperation =
 	| "pageAudit"
 	| "getOwnerSettings"
 	| "putOwnerSettings"
+	| "pageConversations"
+	| "pageMessages"
+	| "getMessageBody"
 	| "pageAccounts"
-	| "getAccount";
+	| "getAccount"
+	| "getSchedulingNotice"
+	| "acknowledgeSchedulingNotice"
+	| "pageScheduledSends"
+	| "cancelOutboxItem"
+	| "getAiInstanceState";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
-	/** The record to read, or the last id of the page before; null when there is neither. */
+	/** The record to read, cancel or list from, or the last id of the page before; null without one. */
 	readonly id: string | null;
-	/** Owner settings as the typed client serialized them; null for every read. */
+	/** Where an older page of mail starts, as the hub named it; null for every other call. */
+	readonly before: string | null;
+	/** Owner settings as the typed client serialized them; null for every other operation. */
 	readonly body: Uint8Array | null;
 }
 
@@ -33,7 +43,14 @@ export type DesktopReview =
 	| {
 			readonly kind: "plugin.install" | "plugin.upgrade";
 			readonly ids: readonly [plugin: string, version: string];
+	  }
+	| {
+			readonly kind: "ai.credential-connect" | "ai.credential-disconnect";
+			readonly ids: readonly [instance: string];
 	  };
+
+/** A web page that the app knows by name. The native side owns its address. */
+export type KnownPage = "manage-usage";
 
 /**
  * What the native app gives this page. Each promise covers the whole call: it settles only after
@@ -49,5 +66,25 @@ export interface DesktopBridge {
 	): Promise<void>;
 	/** Creates the pending operation and opens it; "opened" or a device API error code. */
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<string>;
+	/**
+	 * Asks the owner in the trusted window, then opens the page in the system's browser; "opened",
+	 * "declined" or an error code.
+	 */
+	openPage(page: KnownPage, signal: AbortSignal): Promise<string>;
 	close(): Promise<void>;
+}
+
+/** Where the hub runs: on this computer, or on another one that this app connects to. */
+export type ShellMode = "hub" | "connect";
+
+/** The choice as the native app holds it for this session; null until the first one. */
+export interface ShellState {
+	readonly mode: ShellMode | null;
+}
+
+/** What the native app gives the first screen, before there is a hub to ask. */
+export interface DesktopShell {
+	state(): Promise<ShellState>;
+	/** Resolves only when the native app answers that it now holds this mode. */
+	selectMode(mode: ShellMode): Promise<ShellState>;
 }

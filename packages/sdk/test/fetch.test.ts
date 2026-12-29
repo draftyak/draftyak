@@ -37,6 +37,15 @@ function chunk(host: MemoryHost, streamId: string, sequence: number, text: strin
 	});
 }
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+const frames = (messages: readonly object[]) =>
+	messages
+		.map((message) => `${HOST_FRAME_TAG}${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
+		.join("");
+// Sizes of the chunks that fill an early mailbox: 1 MiB of encoded data and 512 bytes per chunk.
+const fullMailbox = {
+	chunks: Array<number>(2_048).fill(0),
+	bytes: [...Array<number>(12).fill(64_512), 7_296],
+};
 
 describe("brokered fetch", () => {
 	it.each(["inline", "stream"])(
@@ -130,11 +139,7 @@ describe("brokered fetch", () => {
 				},
 				{ id: requests[0]?.id, result: { status: 200, headers: [], streamId: "a" } },
 			];
-			input.write(
-				messages
-					.map((message) => `${HOST_FRAME_TAG}${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`)
-					.join(""),
-			);
+			input.write(frames(messages));
 			expect(await (await a).text()).toBe("a");
 			expect(await (await b).text()).toBe("b");
 		} finally {
@@ -143,6 +148,40 @@ describe("brokered fetch", () => {
 			output.destroy();
 		}
 	});
+	it.each(["after", "before"])(
+		"shared router delivers hundreds of small chunks sent %s the reply in the same stdio read",
+		async (order) => {
+			const input = new PassThrough();
+			const output = new PassThrough();
+			const host = stdioHost({ input, output });
+			const requests: { id: string }[] = [];
+			output.on("data", (data: Buffer) => requests.push(JSON.parse(data.toString().slice(1))));
+			try {
+				const pending = hostFetch(host)("https://example.invalid/a", { stream: true });
+				await nextTurn();
+				const pieces = Array.from({ length: 300 }, (_, index) => `data: ${index}\n\n`);
+				const chunks = pieces.map((piece, sequence) => ({
+					method: "host/stream.chunk",
+					params: {
+						streamId: "a",
+						sequence,
+						base64: Buffer.from(piece).toString("base64url"),
+						done: sequence === pieces.length - 1,
+					},
+				}));
+				const reply = {
+					id: requests[0]?.id,
+					result: { status: 200, headers: [], streamId: "a" },
+				};
+				input.write(frames(order === "after" ? [reply, ...chunks] : [...chunks, reply]));
+				expect(await (await pending).text()).toBe(pieces.join(""));
+			} finally {
+				host.close();
+				input.destroy();
+				output.destroy();
+			}
+		},
+	);
 	it("shared router retires a cancelled pending lease without disturbing an established stream", async () => {
 		const { host, replies, subscriptions } = pendingFetches();
 		try {
@@ -216,7 +255,7 @@ describe("brokered fetch", () => {
 			host.close();
 		}
 	});
-	it.each(["chunks", "bytes"])(
+	it.each(["chunks", "bytes"] as const)(
 		"shared router retains a bounded %s overflow refusal only for its matching early stream ID",
 		async (limit) => {
 			const { host, replies } = pendingFetches();
@@ -224,13 +263,8 @@ describe("brokered fetch", () => {
 				const a = hostFetch(host)("https://example.invalid/a");
 				const b = hostFetch(host)("https://example.invalid/b");
 				await nextTurn();
-				for (let index = 0; index < (limit === "chunks" ? 17 : 14); index++)
-					chunk(
-						host,
-						"a",
-						index,
-						limit === "chunks" ? "a" : "a".repeat(index < 12 ? 64_512 : index === 12 ? 12_288 : 1),
-					);
+				for (const [index, size] of [...fullMailbox[limit], 0].entries())
+					chunk(host, "a", index, "a".repeat(size));
 				chunk(host, "b", 0, "b", true);
 				replies.get("/a")?.({ status: 200, headers: [], streamId: "a" });
 				replies.get("/b")?.({ status: 200, headers: [], streamId: "b" });
@@ -241,15 +275,19 @@ describe("brokered fetch", () => {
 			}
 		},
 	);
-	it("shared router accepts the exact early encoded mailbox bound", async () => {
+	it.each([
+		["chunks", 0],
+		["bytes", 781_440],
+	] as const)("shared router accepts the exact early %s mailbox bound", async (limit, total) => {
 		const { host, replies } = pendingFetches();
 		try {
 			const pending = hostFetch(host)("https://example.invalid/a");
 			await nextTurn();
-			for (let index = 0; index < 13; index++)
-				chunk(host, "a", index, "a".repeat(index < 12 ? 64_512 : 12_288), index === 12);
+			const sizes = fullMailbox[limit];
+			for (const [index, size] of sizes.entries())
+				chunk(host, "a", index, "a".repeat(size), index === sizes.length - 1);
 			replies.get("/a")?.({ status: 200, headers: [], streamId: "a" });
-			expect((await (await pending).arrayBuffer()).byteLength).toBe(786_432);
+			expect((await (await pending).arrayBuffer()).byteLength).toBe(total);
 		} finally {
 			host.close();
 		}

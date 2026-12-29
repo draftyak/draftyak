@@ -48,7 +48,7 @@ describe("provider authentication", () => {
 		["mx.google.com; dmarc=pass header.from=example.com.attacker.test", "unaligned-from"],
 		[
 			"mx.google.com; dmarc=pass header.from=example.com; dmarc=fail header.from=example.com",
-			"invalid-results",
+			"dmarc-fail",
 		],
 		['mx.google.com; dmarc=pass reason="quoted header.from=example.com "', "invalid-results"],
 		["mx.google.com (unterminated; dmarc=pass header.from=example.com", "invalid-results"],
