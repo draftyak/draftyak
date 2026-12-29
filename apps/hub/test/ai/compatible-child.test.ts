@@ -201,7 +201,8 @@ it("relays the framed prompt through the actual SDK host with a fixed endpoint a
 		const envelope = JSON.parse(Buffer.from(request.body.base64, "base64url").toString("utf8"));
 		expect(envelope).toEqual({
 			model: MODEL,
-			stream: false,
+			stream: true,
+			stream_options: { include_usage: true },
 			messages: [
 				{ role: "system", content: source.request.system },
 				{ role: "user", content: source.request.prompt },

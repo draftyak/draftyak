@@ -139,7 +139,7 @@ function compatible(input: AiVerifierInput): void {
 					model: draft.model,
 					messages,
 					format: compatibleSchema(),
-					stream: false,
+					stream: true,
 				}
 			: {
 					model: draft.model,
@@ -155,7 +155,8 @@ function compatible(input: AiVerifierInput): void {
 										schema: compatibleSchema(),
 									},
 								},
-					stream: false,
+					stream: true,
+					stream_options: { include_usage: true },
 				},
 	);
 }

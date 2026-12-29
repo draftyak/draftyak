@@ -117,7 +117,8 @@ function base(profile: (typeof AI_HTTP_PROFILES)[number]): {
 				type: "json_schema",
 				json_schema: { name: "draft_output_v1", strict: true, schema: compatibleSchema() },
 			},
-			stream: false,
+			stream: true,
+			stream_options: { include_usage: true },
 		};
 		headers = [["content-type", "application/json"]];
 	}
@@ -562,6 +563,22 @@ describe("bundled request verification", () => {
 });
 
 describe("destination and captured-input boundaries", () => {
+	it("holds a compatible draft to one streamed answer with its token counts", () => {
+		const { candidate, binding, body } = base("chat-completions-v1");
+		expect(() =>
+			verifyAiRequest(registry, "chat-completions-v1", candidate, binding),
+		).not.toThrow();
+		const { stream_options: _counts, ...uncounted } = body;
+		for (const other of [
+			uncounted,
+			{ ...body, stream: false },
+			{ ...body, stream_options: { include_usage: false } },
+			{ ...body, stream_options: { include_usage: true, include_obfuscation: true } },
+		])
+			expect(() =>
+				verifyAiRequest(registry, "chat-completions-v1", changedBody(candidate, other), binding),
+			).toThrow(AiVerificationError);
+	});
 	it("requires uniform actual address facts and native policy for local compatible endpoints", () => {
 		const { candidate, binding, body } = base("chat-completions-v1");
 		const endpoint = "http://127.0.0.1:11434/v1/chat/completions";
@@ -602,7 +619,7 @@ describe("destination and captured-input boundaries", () => {
 			model: draft.model,
 			messages: body.messages,
 			format: compatibleSchema(),
-			stream: false,
+			stream: true,
 		};
 		expect(() =>
 			verifyAiRequest(

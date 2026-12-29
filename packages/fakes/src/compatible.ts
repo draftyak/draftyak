@@ -22,8 +22,10 @@ export {
 	type CompatibleToolCall,
 	type CompatibleUsage,
 	chatCompletionBody,
+	chatCompletionStream,
 	type OllamaChatReply,
 	ollamaChatBody,
+	ollamaChatStream,
 } from "./compatible/wire.ts";
 
 /** A logical host under RFC 2606's .example: fetch stays in memory and listen binds 127.0.0.1. */
@@ -146,9 +148,10 @@ export function createCompatibleFake(options: CompatibleFakeOptions = {}): Compa
 /**
  * The same fake, refusing completion requests that are not the compatible core's draft request:
  * application/json in strict UTF-8 with no byte order mark, holding exactly `model` (the
- * option's), `messages` (system text, then user text), `stream: false` and either
- * `response_format` (json_object, or strict json_schema draft_output_v1) on /v1/chat/completions
- * or an object `format`, the schema, on /api/chat. Only that structure is checked, not the schema,
+ * option's), `messages` (system text, then user text), `stream: true` and either
+ * `response_format` (json_object, or strict json_schema draft_output_v1) and
+ * `stream_options: {include_usage: true}` on /v1/chat/completions or an object `format`, the
+ * schema, on /api/chat. Only that structure is checked, not the schema,
  * the prompt texts, the format the core's configuration picks, an earlier duplicate member, the
  * media type's spelling or other headers: the hub's chat-completions-v1 verifier is the exact
  * check. The request still takes its step first, so a refused one uses it up and gets a fixed 400.

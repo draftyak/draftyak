@@ -128,3 +128,57 @@ export function ollamaChatBody(reply: OllamaChatReply = {}): Record<string, unkn
 		...(usage === null ? {} : { prompt_eval_count: usage.input, eval_count: usage.output }),
 	};
 }
+
+/** The text in whole characters, spread over at most `count` pieces. */
+function pieces(text: unknown, count: number): string[] {
+	if (typeof text !== "string") return [];
+	const characters = [...text];
+	const size = Math.max(1, Math.ceil(characters.length / count));
+	return Array.from({ length: Math.ceil(characters.length / size) }, (_, index) =>
+		characters.slice(index * size, (index + 1) * size).join(""),
+	);
+}
+
+/**
+ * The same reply as chatCompletionBody in the server-sent events of a streamed one, each with its
+ * empty line: the role, the text in at most `count` pieces, everything else of the message, the
+ * finish reason, the token counts and `[DONE]`. Join them for the body of a text/event-stream step.
+ */
+export function chatCompletionStream(
+	reply: ChatCompletionReply = {},
+	count = 3,
+): readonly string[] {
+	const { choices, usage, object: _object, ...shared } = chatCompletionBody(reply);
+	const [{ message, finish_reason }] = choices as [
+		{ message: Record<string, unknown>; finish_reason: unknown },
+	];
+	const { role, content, ...rest } = message;
+	const event = (value: unknown): string =>
+		`data: ${JSON.stringify({ ...shared, object: "chat.completion.chunk", ...(value as object) })}\n\n`;
+	const part = (delta: unknown, reason: unknown = null): string =>
+		event({ choices: [{ index: 0, delta, finish_reason: reason }] });
+	return [
+		part({ role, content: null }),
+		...pieces(content, count).map((text) => part({ content: text })),
+		...(Object.keys(rest).length === 0 ? [] : [part(rest)]),
+		part({}, finish_reason),
+		...(usage === undefined ? [] : [event({ choices: [], usage })]),
+		"data: [DONE]\n\n",
+	];
+}
+
+/**
+ * The same reply as ollamaChatBody in the lines of a streamed one: the text in at most `count`
+ * pieces, then the line that ends it. Join them for the body of an application/x-ndjson step.
+ */
+export function ollamaChatStream(reply: OllamaChatReply = {}, count = 3): readonly string[] {
+	const { model, message, ...end } = ollamaChatBody(reply);
+	const { role, content, ...rest } = message as Record<string, unknown>;
+	const line = (value: object): string => `${JSON.stringify(value)}\n`;
+	return [
+		...pieces(content, count).map((text) =>
+			line({ model, message: { role, content: text }, done: false }),
+		),
+		line({ model, message: { role, content: "", ...rest }, ...end }),
+	];
+}

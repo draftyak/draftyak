@@ -1,10 +1,11 @@
 import { Buffer } from "node:buffer";
 import {
+	answerLimit,
 	CompatibleError,
+	type CompatibleFormat,
 	type CompatibleRequest,
 	type CompatibleResponse,
 	createCompatibleCore,
-	MAX_RESPONSE_BYTES,
 } from "@draftyak/ai-chat-completions";
 import { PluginErrorCode } from "@draftyak/protocol/errors";
 import { defineAiProviderPlugin } from "@draftyak/sdk/ai-provider";
@@ -19,6 +20,7 @@ const PROGRESS_MS = 5_000;
 async function transport(
 	fetch: HostFetch,
 	request: CompatibleRequest,
+	format: CompatibleFormat,
 	signal: AbortSignal,
 ): Promise<CompatibleResponse> {
 	const response = await fetch(request.url, {
@@ -31,6 +33,8 @@ async function transport(
 	});
 	const reader = response.body?.getReader();
 	if (!reader) throw new PluginError("TRANSIENT");
+	const contentType = response.headers.get("content-type") ?? "";
+	const limit = answerLimit(format, contentType);
 	const chunks: Uint8Array[] = [];
 	let size = 0;
 	try {
@@ -40,13 +44,13 @@ async function transport(
 			signal.throwIfAborted();
 			if (next.done) break;
 			size += next.value.byteLength;
-			if (size > MAX_RESPONSE_BYTES) throw new PluginError("TRANSIENT");
+			if (size > limit) throw new PluginError("TRANSIENT");
 			chunks.push(new Uint8Array(next.value));
 		}
 		return {
 			status: response.status,
 			url: request.url,
-			contentType: response.headers.get("content-type") ?? "",
+			contentType,
 			headers: Object.fromEntries(response.headers),
 			body: Buffer.concat(chunks, size),
 		};
@@ -80,7 +84,7 @@ export function createCompatibleDraftEntry(instance: PluginInstance): PluginEntr
 				progress = setInterval(() => void context.progress(++step).catch(() => {}), PROGRESS_MS);
 				const result = await core.generate(
 					request,
-					(candidate) => transport(context.fetch, candidate, context.signal),
+					(candidate) => transport(context.fetch, candidate, core.config.format, context.signal),
 					context.signal,
 				);
 				context.signal.throwIfAborted();

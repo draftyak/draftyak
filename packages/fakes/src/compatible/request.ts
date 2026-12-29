@@ -44,12 +44,19 @@ function responseFormat(value: unknown): boolean {
 	);
 }
 
+// Only the Chat Completions dialect asks for the token counts of a streamed answer.
+function streamOptions(value: unknown): boolean {
+	return object(value) && exactly(value, ["include_usage"]) && value.include_usage === true;
+}
+
 function draftShape(body: unknown, route: Completion, model: string): boolean {
 	if (!object(body)) return false;
-	const format = route === "chat" ? "response_format" : "format";
-	if (!exactly(body, ["model", "messages", format, "stream"])) return false;
-	if (body.model !== model || body.stream !== false || !messages(body.messages)) return false;
-	return route === "chat" ? responseFormat(body.response_format) : object(body.format);
+	const own = route === "chat" ? ["response_format", "stream_options"] : ["format"];
+	if (!exactly(body, ["model", "messages", "stream", ...own])) return false;
+	if (body.model !== model || body.stream !== true || !messages(body.messages)) return false;
+	return route === "chat"
+		? responseFormat(body.response_format) && streamOptions(body.stream_options)
+		: object(body.format);
 }
 
 /**

@@ -1,7 +1,13 @@
 import { createHash } from "node:crypto";
+import { chatCompletionStream, ollamaChatStream } from "@draftyak/fakes/compatible";
 import type { DraftOutcome } from "@draftyak/protocol/ai-provider-v1";
 import { headersSha256 } from "@draftyak/protocol/hash";
-import { HOST_MAX_ACTIVE_REQUESTS, HOST_REQUEST_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+	HOST_MAX_ACTIVE_REQUESTS,
+	HOST_REQUEST_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 import { validateManifest } from "@draftyak/protocol/manifest";
 import {
 	createPluginContext,
@@ -15,7 +21,7 @@ import {
 } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manifestFile from "../draftyak.plugin.json" with { type: "json" };
-import { type CompatibleFormat, MAX_RESPONSE_BYTES } from "../src/index.ts";
+import { type CompatibleFormat, MAX_RESPONSE_BYTES, MAX_STREAM_BYTES } from "../src/index.ts";
 import {
 	COMPATIBLE_CALL_TIMEOUT_MS,
 	COMPATIBLE_MAX_ACTIVE_CALLS,
@@ -70,6 +76,46 @@ function reply(value: unknown, status = 200, headers: Record<string, string> = {
 	return new Response(JSON.stringify(value), {
 		status,
 		headers: { "content-type": "application/json", ...headers },
+	});
+}
+const streamType = (format: CompatibleFormat): string =>
+	format === "ollama" ? "application/x-ndjson" : "text/event-stream";
+/** A streamed answer in its pieces, the text in as many as asked. */
+function streamed(format: CompatibleFormat, count?: number): readonly string[] {
+	const content = JSON.stringify(OUTPUT);
+	return format === "ollama"
+		? ollamaChatStream({ content }, count)
+		: chatCompletionStream({ content }, count);
+}
+/** An answer whose pieces arrive when the test sends them. */
+function slowReply(contentType = "text/event-stream") {
+	let sink!: ReadableStreamDefaultController<Uint8Array>;
+	const cancelled = vi.fn();
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			sink = controller;
+		},
+		cancel: () => cancelled(),
+	});
+	return {
+		response: new Response(body, { headers: { "content-type": contentType } }),
+		cancelled,
+		send: (text: string) => sink.enqueue(new TextEncoder().encode(text)),
+		end: () => sink.close(),
+	};
+}
+/** How a call ended, once it has. */
+function watched(call: Promise<unknown>) {
+	const seen: { settled: boolean; value?: unknown } = { settled: false };
+	const settle = (value: unknown): void => {
+		seen.settled = true;
+		seen.value = value;
+	};
+	return Object.assign(seen, { end: call.then(settle, settle) });
+}
+function useClock(): void {
+	vi.useFakeTimers({
+		toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
 	});
 }
 function mounted(format: CompatibleFormat = "json_schema", transport?: HostFetch) {
@@ -186,7 +232,7 @@ describe("compatible provider SDK tools", () => {
 				);
 				expect(JSON.parse(String(call?.init.body))).toMatchObject({
 					model: MODEL,
-					stream: false,
+					stream: true,
 					messages: [
 						{ role: "system", content: prompt.system },
 						{ role: "user", content: prompt.prompt },
@@ -386,14 +432,17 @@ describe("compatible provider SDK tools", () => {
 		},
 	);
 
-	it("cancels an oversized actual response stream without reading another chunk", async () => {
+	it.each([
+		["application/json", MAX_RESPONSE_BYTES],
+		["text/event-stream", MAX_STREAM_BYTES],
+	])("cancels an oversized %s answer without reading another chunk", async (contentType, limit) => {
 		let cancelled = 0;
 		let readsPastLimit = 0;
 		const response = new Response(
 			new ReadableStream<Uint8Array>(
 				{
 					start(controller) {
-						controller.enqueue(new Uint8Array(MAX_RESPONSE_BYTES + 1));
+						controller.enqueue(new Uint8Array(limit + 1));
 					},
 					pull(controller) {
 						readsPastLimit++;
@@ -405,7 +454,7 @@ describe("compatible provider SDK tools", () => {
 				},
 				{ highWaterMark: 0 },
 			),
-			{ headers: { "content-type": "application/json" } },
+			{ headers: { "content-type": contentType } },
 		);
 		const h = mounted("json_schema", async () => response);
 		try {
@@ -525,174 +574,193 @@ describe("compatible provider SDK tools", () => {
 		}
 	});
 
-	it("keeps request progress alive while pending and enforces the whole-call deadline", async () => {
-		vi.useFakeTimers({
-			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
-		});
-		const started = deferred<void>();
-		const pending = deferred<Response>();
-		const cancellation = deferred<void>();
-		const response = new Response(
-			new ReadableStream<Uint8Array>({
-				cancel() {
-					cancellation.resolve();
-				},
-			}),
-		);
+	it.each(formats)("takes a %s draft whose pieces arrive over more than 90 s", async (format) => {
+		useClock();
+		const answer = slowReply(streamType(format));
+		const h = mounted(format, async () => answer.response);
 		const progress = vi.fn(async (_value: number, _total?: number) => {});
-		const h = mounted("json_schema", async () => {
-			started.resolve();
-			return pending.promise;
-		});
-		const result = h.invoke("ai_draft_generate", REQUEST, { progress });
-		let ended = false;
-		const observed = result.then(
-			(value) => {
-				ended = true;
-				return value;
-			},
-			(error: unknown) => {
-				ended = true;
-				return error;
-			},
-		);
+		const call = watched(h.invoke("ai_draft_generate", REQUEST, { progress }));
 		try {
-			await started.promise;
-			expect(COMPATIBLE_CALL_TIMEOUT_MS).toBe(HOST_REQUEST_TIMEOUT_MS);
-			await vi.advanceTimersByTimeAsync(COMPATIBLE_PROGRESS_INTERVAL_MS);
+			const pieces = streamed(format, 8);
+			expect(pieces.length).toBeGreaterThan(8);
+			for (const [index, piece] of pieces.entries()) {
+				await vi.advanceTimersByTimeAsync(12_000);
+				expect(progress).toHaveBeenCalledTimes(index);
+				answer.send(piece);
+				await vi.advanceTimersByTimeAsync(0);
+				expect(progress).toHaveBeenCalledTimes(index + 1);
+				expect(call.settled).toBe(false);
+			}
+			answer.end();
+			await call.end;
+			expect(call.value).toMatchObject({ kind: "draft", output: OUTPUT });
+			expect(progress.mock.calls).toEqual([...pieces.map(() => [0, 1]), [1, 1]]);
+			expect(answer.response.body?.locked).toBe(false);
+			expect(vi.getTimerCount()).toBe(0);
+			expect(h.calls).toHaveLength(1);
+		} finally {
+			h.close();
+			vi.useRealTimers();
+		}
+	});
+
+	it("reports what arrives within 5 s once, and nothing that doesn't arrive", async () => {
+		useClock();
+		const answer = slowReply();
+		const h = mounted("json_schema", async () => answer.response);
+		const progress = vi.fn(async (_value: number, _total?: number) => {});
+		const call = watched(h.invoke("ai_draft_generate", REQUEST, { progress }));
+		try {
+			const [first = "", second = "", ...rest] = streamed("json_schema", 3);
+			answer.send(first);
+			await vi.advanceTimersByTimeAsync(COMPATIBLE_PROGRESS_INTERVAL_MS - 1);
+			answer.send(second);
+			await vi.advanceTimersByTimeAsync(20_000);
+			expect(progress.mock.calls).toEqual([[0, 1]]);
+			answer.send(rest.join(""));
+			await vi.advanceTimersByTimeAsync(0);
 			expect(progress.mock.calls).toEqual([
 				[0, 1],
 				[0, 1],
 			]);
-			await vi.advanceTimersByTimeAsync(HOST_REQUEST_TIMEOUT_MS - COMPATIBLE_PROGRESS_INTERVAL_MS);
-			expect(ended).toBe(true);
-			expect(await observed).toMatchObject({ result: { code: "TRANSIENT" } });
-			expect(h.calls).toHaveLength(1);
-			expect(h.calls[0]?.init.signal?.aborted).toBe(true);
-			expect(progress.mock.calls.some(([value]) => value === 1)).toBe(false);
+			answer.end();
+			await call.end;
+			expect(call.value).toMatchObject({ kind: "draft" });
+			expect(progress).toHaveBeenCalledTimes(3);
 		} finally {
-			h.controller.abort();
-			pending.resolve(response);
-			try {
-				await observed;
-				await cancellation.promise;
-				await vi.waitFor(() => expect(response.body?.locked).toBe(false));
-			} finally {
-				h.close();
-				vi.useRealTimers();
-			}
+			h.close();
+			vi.useRealTimers();
 		}
 	});
 
-	it.each([
-		{ status: 200, outcome: { kind: "draft", output: OUTPUT }, final: [[1, 1]] },
-		{ status: 401, outcome: { result: { code: "AUTH_REVOKED" } }, final: [] },
-	])(
-		"repeats progress within 10 s while pending and completes it only on success (HTTP $status)",
-		async ({ status, outcome, final }) => {
-			vi.useFakeTimers({
-				toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
-			});
-			const started = deferred<void>();
-			const pending = deferred<Response>();
+	it.each(["answers", "sends a piece", "goes on"])(
+		"ends a draft 30 s after the last sign of work, when the server never %s",
+		async (what) => {
+			useClock();
+			const answer = slowReply();
+			const headers = deferred<Response>();
+			if (what !== "answers") headers.resolve(answer.response);
+			const h = mounted("json_schema", () => headers.promise);
 			const progress = vi.fn(async (_value: number, _total?: number) => {});
-			const h = mounted("json_schema", async () => {
-				started.resolve();
-				return pending.promise;
-			});
-			const observed = h
-				.invoke("ai_draft_generate", REQUEST, { progress })
-				.catch((error: unknown) => error);
+			const call = watched(h.invoke("ai_draft_generate", REQUEST, { progress }));
 			try {
-				await started.promise;
-				// ai-provider v1 requires progress at least every 10 s, whatever interval is configured.
-				for (const elapsed of [10_000, 20_000]) {
-					const reported = progress.mock.calls.length;
-					await vi.advanceTimersByTimeAsync(10_000);
-					expect(progress.mock.calls.length, `${elapsed} ms`).toBeGreaterThan(reported);
+				if (what === "goes on") {
+					await vi.advanceTimersByTimeAsync(29_000);
+					answer.send(streamed("json_schema")[0] ?? "");
+					await vi.advanceTimersByTimeAsync(0);
 				}
-				const waiting = progress.mock.calls.length;
-				expect(progress.mock.calls.every(([value]) => value === 0)).toBe(true);
-				pending.resolve(reply(envelope("json_schema"), status));
-				expect(await observed).toMatchObject(outcome);
-				expect(progress.mock.calls.slice(waiting)).toEqual(final);
-				await vi.advanceTimersByTimeAsync(10_000);
-				expect(progress.mock.calls.slice(waiting)).toEqual(final);
+				const reports = progress.mock.calls.length;
+				expect(reports).toBe(what === "goes on" ? 1 : 0);
+				await vi.advanceTimersByTimeAsync(HOST_DRAFT_IDLE_TIMEOUT_MS - 1);
+				expect(call.settled).toBe(false);
+				await vi.advanceTimersByTimeAsync(1);
+				expect(call.value).toMatchObject({ result: { code: "TRANSIENT" } });
+				expect(progress).toHaveBeenCalledTimes(reports);
+				expect(h.calls[0]?.init.signal?.aborted).toBe(true);
+				headers.resolve(answer.response);
+				await vi.waitFor(() => expect(answer.cancelled).toHaveBeenCalledTimes(1));
 				expect(vi.getTimerCount()).toBe(0);
-				expect(h.calls).toHaveLength(1);
 			} finally {
-				h.controller.abort();
-				pending.resolve(reply({}));
-				await observed;
 				h.close();
 				vi.useRealTimers();
 			}
 		},
 	);
 
-	it("aborts pending work when heartbeat progress fails and cancels the late response", async () => {
-		vi.useFakeTimers({
-			toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"],
-		});
-		const started = deferred<void>();
-		const pending = deferred<Response>();
-		const cancellation = deferred<void>();
-		const response = new Response(
-			new ReadableStream<Uint8Array>({
-				cancel() {
-					cancellation.resolve();
-				},
-			}),
-		);
-		let progressCalls = 0;
-		const progress = vi.fn(async (_value: number, _total?: number) => {
-			if (++progressCalls === 2) throw new Error("DYTEST-private-progress-detail");
-		});
-		const h = mounted("json_schema", async () => {
-			started.resolve();
-			return pending.promise;
-		});
-		const observed = h
-			.invoke("ai_draft_generate", REQUEST, { progress })
-			.catch((error: unknown) => error);
+	it("ends a draft after ten minutes, however much still arrives", async () => {
+		useClock();
+		const answer = slowReply();
+		const h = mounted("json_schema", async () => answer.response);
+		const call = watched(h.invoke("ai_draft_generate", REQUEST));
 		try {
-			await started.promise;
+			for (let elapsed = 0; elapsed < HOST_DRAFT_TOTAL_TIMEOUT_MS; elapsed += 20_000) {
+				expect(call.settled, `${elapsed} ms`).toBe(false);
+				answer.send(": thinking\n\n");
+				await vi.advanceTimersByTimeAsync(20_000);
+			}
+			expect(call.value).toMatchObject({ result: { code: "TRANSIENT" } });
+			await vi.waitFor(() => expect(answer.cancelled).toHaveBeenCalledTimes(1));
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			h.close();
+			vi.useRealTimers();
+		}
+	});
+
+	it.each(["ai_probe", "ai_models_list"])(
+		"ends %s 30 s after its start, whatever arrives",
+		async (tool) => {
+			useClock();
+			expect(COMPATIBLE_CALL_TIMEOUT_MS).toBe(HOST_REQUEST_TIMEOUT_MS);
+			const answer = slowReply();
+			const h = mounted("json_schema", async () => answer.response);
+			const call = watched(h.invoke(tool));
+			try {
+				for (let elapsed = 0; elapsed < COMPATIBLE_CALL_TIMEOUT_MS; elapsed += 10_000) {
+					expect(call.settled, `${elapsed} ms`).toBe(false);
+					answer.send(": thinking\n\n");
+					await vi.advanceTimersByTimeAsync(10_000);
+				}
+				expect(call.value).toMatchObject({ result: { code: "TRANSIENT" } });
+				await vi.waitFor(() => expect(answer.cancelled).toHaveBeenCalledTimes(1));
+				expect(vi.getTimerCount()).toBe(0);
+			} finally {
+				h.close();
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	it("ends a stopped draft at once, also in the middle of a piece", async () => {
+		useClock();
+		const answer = slowReply();
+		const h = mounted("json_schema", async () => answer.response);
+		const progress = vi.fn(async (_value: number, _total?: number) => {});
+		const call = watched(h.invoke("ai_draft_generate", REQUEST, { progress }));
+		try {
+			const [first = "", second = ""] = streamed("json_schema");
+			answer.send(first + second.slice(0, second.length / 2));
+			await vi.advanceTimersByTimeAsync(6_000);
+			expect(call.settled).toBe(false);
+			h.controller.abort();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(call.value).toMatchObject({ result: { code: "TRANSIENT" } });
 			expect(progress.mock.calls).toEqual([[0, 1]]);
-			await vi.advanceTimersByTimeAsync(COMPATIBLE_PROGRESS_INTERVAL_MS);
+			await vi.waitFor(() => expect(answer.cancelled).toHaveBeenCalledTimes(1));
 			expect(h.calls[0]?.init.signal?.aborted).toBe(true);
-			const error = await observed;
-			expect(error).toSatisfy(
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			h.close();
+			vi.useRealTimers();
+		}
+	});
+
+	it("ends a draft whose report can't be sent", async () => {
+		useClock();
+		const answer = slowReply();
+		const h = mounted("json_schema", async () => answer.response);
+		const progress = vi.fn(async (_value: number, _total?: number) => {
+			throw new Error("DYTEST-private-progress-detail");
+		});
+		const call = watched(h.invoke("ai_draft_generate", REQUEST, { progress }));
+		try {
+			answer.send(streamed("json_schema")[0] ?? "");
+			await vi.advanceTimersByTimeAsync(0);
+			expect(call.value).toSatisfy(
 				(value: unknown) =>
 					value instanceof PluginError &&
 					value.message === "TRANSIENT" &&
 					value.result.code === "TRANSIENT" &&
 					!JSON.stringify(value.result).includes("DYTEST-private"),
 			);
-			expect(progress.mock.calls).toEqual([
-				[0, 1],
-				[0, 1],
-			]);
-			pending.resolve(response);
-			await cancellation.promise;
-			await vi.waitFor(() => expect(response.body?.locked).toBe(false));
+			await vi.waitFor(() => expect(answer.cancelled).toHaveBeenCalledTimes(1));
 			await vi.advanceTimersByTimeAsync(COMPATIBLE_PROGRESS_INTERVAL_MS * 2);
-			expect(progress.mock.calls).toEqual([
-				[0, 1],
-				[0, 1],
-			]);
+			expect(progress.mock.calls).toEqual([[0, 1]]);
 			expect(vi.getTimerCount()).toBe(0);
 			expect(h.calls).toHaveLength(1);
 		} finally {
-			h.controller.abort();
-			pending.resolve(response);
-			try {
-				await observed;
-				await cancellation.promise;
-				await vi.waitFor(() => expect(response.body?.locked).toBe(false));
-			} finally {
-				h.close();
-				vi.useRealTimers();
-			}
+			h.close();
+			vi.useRealTimers();
 		}
 	});
 

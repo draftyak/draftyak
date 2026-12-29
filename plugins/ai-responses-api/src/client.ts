@@ -1,4 +1,5 @@
 import { type DraftRequest, ModelId } from "@draftyak/protocol/ai-provider-v1";
+import { HOST_DRAFT_TOTAL_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
 import OpenAI, { APIConnectionError } from "openai";
 import { buildRequest, type ResponsesRequest, type Settings } from "./request.ts";
 import {
@@ -176,13 +177,20 @@ export function createClient(fetch: ResponsesFetch): ResponsesSdkClient {
 	});
 }
 
-/** Consumes the SDK wire response for generateDraft's already-built request. */
-export function createCompletedTransport(fetch: ResponsesFetch): CompletedTransport {
+/**
+ * Consumes the SDK wire response for generateDraft's already-built request. `received` hears of each
+ * piece of it.
+ */
+export function createCompletedTransport(
+	fetch: ResponsesFetch,
+	received?: () => void,
+): CompletedTransport {
 	validateFetch(fetch);
 	return (request, { signal }) =>
 		completedResponse(
-			(consumerSignal) => sendRequest(fetch, request, consumerSignal, CONSUMER_TIMEOUT_MS),
+			(consumerSignal) => sendRequest(fetch, request, consumerSignal, HOST_DRAFT_TOTAL_TIMEOUT_MS),
 			signal,
+			received,
 		);
 }
 

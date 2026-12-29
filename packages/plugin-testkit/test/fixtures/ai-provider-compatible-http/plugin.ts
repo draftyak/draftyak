@@ -41,8 +41,9 @@ function body(format: CompatibleFixtureFormat, input: DraftRequest): string {
 						format === "json_object"
 							? { type: "json_object" }
 							: { type: "json_schema", json_schema: { name: "draft_output_v1", strict: true, schema } },
+					stream_options: { include_usage: true },
 				}),
-		stream: false,
+		stream: true,
 	});
 }
 

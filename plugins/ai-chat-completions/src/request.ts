@@ -77,7 +77,7 @@ export function buildRequest(config: CompatibleConfig, input: unknown): Compatib
 	];
 	const body =
 		config.format === "ollama"
-			? { model: config.model, messages, format: schema(), stream: false }
+			? { model: config.model, messages, format: schema(), stream: true }
 			: {
 					model: config.model,
 					messages,
@@ -88,7 +88,9 @@ export function buildRequest(config: CompatibleConfig, input: unknown): Compatib
 									type: "json_schema",
 									json_schema: { name: "draft_output_v1", strict: true, schema: schema() },
 								},
-					stream: false,
+					stream: true,
+					// Without this a streamed answer leaves out its token counts.
+					stream_options: { include_usage: true },
 				};
 	return makeRequest("POST", config.endpoint, JSON.stringify(body));
 }

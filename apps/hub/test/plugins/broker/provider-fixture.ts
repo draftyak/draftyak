@@ -119,7 +119,8 @@ export function compatibleDraft(
 					{ role: "user", content: draft.prompt },
 				],
 				response_format: { type: "json_object" },
-				stream: false,
+				stream: true,
+				stream_options: { include_usage: true },
 			}),
 		},
 		binding: {

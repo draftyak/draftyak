@@ -70,7 +70,8 @@ export function compatibleBody(format: CompatibleFixtureFormat, draft: DraftRequ
 		type: "json_schema",
 		json_schema: { name: "draft_output_v1", strict: true, schema },
 	};
-	result.stream = false;
+	if (format !== "ollama") result.stream_options = { include_usage: true };
+	result.stream = true;
 	return JSON.stringify(result);
 }
 

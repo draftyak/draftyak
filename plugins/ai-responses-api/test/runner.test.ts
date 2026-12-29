@@ -1,5 +1,9 @@
 import { performance } from "node:perf_hooks";
 import { PluginErrorCode } from "@draftyak/protocol/errors";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	API_URL,
@@ -928,7 +932,7 @@ describe("bounded pinned-SDK completed transport", () => {
 		}
 	});
 	it.each(["raw", "completed"] as const)(
-		"bounds SDK timers only for the %s client path",
+		"schedules the SDK's own timer and those of the %s client path",
 		async (mode) => {
 			vi.useFakeTimers();
 			const schedules = vi.spyOn(globalThis, "setTimeout");
@@ -959,15 +963,16 @@ describe("bounded pinned-SDK completed transport", () => {
 				expect(fetch).toHaveBeenCalledTimes(1);
 				const delays = schedules.mock.calls.map(([, milliseconds]) => milliseconds);
 				if (mode === "raw") expect(delays).toEqual([600_000]);
-				else {
-					expect(delays).not.toContain(600_000);
-					expect(delays.filter((delay) => delay === CONSUMER_TIMEOUT_MS)).toHaveLength(2);
-				}
-				const sdkIndex = delays.lastIndexOf(mode === "raw" ? 600_000 : CONSUMER_TIMEOUT_MS);
-				sdkHandle = schedules.mock.results[sdkIndex]?.value;
+				else
+					expect(delays).toEqual([
+						HOST_DRAFT_TOTAL_TIMEOUT_MS,
+						HOST_DRAFT_IDLE_TIMEOUT_MS,
+						HOST_DRAFT_TOTAL_TIMEOUT_MS,
+					]);
+				sdkHandle = schedules.mock.results.at(-1)?.value;
 				expect(sdkHandle).toBeDefined();
 				if (mode === "completed") {
-					await vi.advanceTimersByTimeAsync(CONSUMER_TIMEOUT_MS);
+					await vi.advanceTimersByTimeAsync(HOST_DRAFT_IDLE_TIMEOUT_MS);
 					expect(observed).toMatchObject(fault);
 				}
 			} finally {
@@ -1053,6 +1058,72 @@ describe("bounded pinned-SDK completed transport", () => {
 		);
 		await vi.advanceTimersByTimeAsync(0);
 		expect(cancels).toBe(1);
+	});
+	it("goes on while pieces keep arriving and ends 30 s after the last one", async () => {
+		vi.useFakeTimers();
+		for (const finish of [true, false]) {
+			let sink!: ReadableStreamDefaultController<Uint8Array>;
+			const cancel = vi.fn();
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					sink = controller;
+				},
+				cancel: () => cancel(),
+			});
+			const received = vi.fn();
+			let observed: unknown;
+			void createCompletedTransport(async () => new Response(body, { headers }), received)(
+				buildRequest(input),
+				{},
+			).then(
+				(value) => {
+					observed = value;
+				},
+				(error: unknown) => {
+					observed = error;
+				},
+			);
+			await vi.advanceTimersByTimeAsync(HOST_DRAFT_IDLE_TIMEOUT_MS - 1);
+			expect(received).not.toHaveBeenCalled();
+			for (let piece = 1; piece <= 5; piece++) {
+				sink.enqueue(encoder.encode(event({ type: "response.output_text.delta" })));
+				await vi.advanceTimersByTimeAsync(HOST_DRAFT_IDLE_TIMEOUT_MS - 1);
+				expect(received).toHaveBeenCalledTimes(piece);
+				expect(observed).toBeUndefined();
+			}
+			if (finish) {
+				sink.enqueue(encoder.encode(terminal()));
+				sink.close();
+			}
+			await vi.advanceTimersByTimeAsync(1);
+			if (finish) expect(observed).toEqual(message());
+			else expect(observed).toMatchObject(fault);
+			expect(cancel).toHaveBeenCalledTimes(finish ? 0 : 1);
+			expect(vi.getTimerCount()).toBe(0);
+		}
+	});
+	it("ends an answer that never stops after ten minutes", async () => {
+		vi.useFakeTimers();
+		let sink!: ReadableStreamDefaultController<Uint8Array>;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				sink = controller;
+			},
+		});
+		let observed: unknown;
+		void createCompletedTransport(async () => new Response(body, { headers }))(
+			buildRequest(input),
+			{},
+		).catch((error: unknown) => {
+			observed = error;
+		});
+		for (let elapsed = 0; elapsed < HOST_DRAFT_TOTAL_TIMEOUT_MS; elapsed += 20_000) {
+			expect(observed, `${elapsed} ms`).toBeUndefined();
+			sink.enqueue(encoder.encode(": still here\n\n"));
+			await vi.advanceTimersByTimeAsync(20_000);
+		}
+		expect(observed).toMatchObject(fault);
+		expect(vi.getTimerCount()).toBe(0);
 	});
 	it("times out a pending body read without awaiting its cancellation", async () => {
 		vi.useFakeTimers();

@@ -196,7 +196,8 @@ function input(origin: string) {
 			type: "json_schema",
 			json_schema: { name: "draft_output_v1", strict: true, schema: compatibleSchema() },
 		},
-		stream: false,
+		stream: true,
+		stream_options: { include_usage: true },
 	};
 	return {
 		binding: {
@@ -502,7 +503,7 @@ describe("compatible loopback provider broker", () => {
 					{ role: "user", content: data.binding.draft.prompt },
 				],
 				format: compatibleSchema(),
-				stream: false,
+				stream: true,
 			}),
 		);
 		const result = await own(

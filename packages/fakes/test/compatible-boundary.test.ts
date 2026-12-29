@@ -49,14 +49,15 @@ const SCHEMA_REQUEST = {
 	model: COMPATIBLE_MODEL,
 	messages: [SYSTEM, USER],
 	response_format: SCHEMA_FORMAT,
-	stream: false,
+	stream: true,
+	stream_options: { include_usage: true },
 };
 const OBJECT_REQUEST = { ...SCHEMA_REQUEST, response_format: { type: "json_object" } };
 const OLLAMA_REQUEST = {
 	model: COMPATIBLE_MODEL,
 	messages: [SYSTEM, USER],
 	format: SCHEMA,
-	stream: false,
+	stream: true,
 };
 const LISTED = { object: "list", data: [{ id: COMPATIBLE_MODEL, object: "model" }] };
 const TAGGED = { models: [{ name: COMPATIBLE_MODEL, model: COMPATIBLE_MODEL }] };
@@ -1351,7 +1352,8 @@ describe("draft-request fixture", () => {
 			"reordered",
 			CHAT,
 			{
-				stream: false,
+				stream_options: { include_usage: true },
+				stream: true,
 				response_format: SCHEMA_FORMAT,
 				messages: [SYSTEM, USER],
 				model: COMPATIBLE_MODEL,
@@ -1407,15 +1409,25 @@ describe("draft-request fixture", () => {
 		["another model", CHAT, { ...SCHEMA_REQUEST, model: "synthetic-model:2" }],
 		["an extra member", CHAT, { ...SCHEMA_REQUEST, temperature: 0 }],
 		["tools", CHAT, { ...SCHEMA_REQUEST, tools: [] }],
-		["stream options", CHAT, { ...SCHEMA_REQUEST, stream_options: { include_usage: true } }],
 		[
-			"no stream member",
+			"no stream options",
 			CHAT,
-			{ model: COMPATIBLE_MODEL, messages: [SYSTEM, USER], response_format: SCHEMA_FORMAT },
+			{ ...OLLAMA_REQUEST, format: undefined, response_format: SCHEMA_FORMAT },
 		],
-		["a streamed request", OLLAMA, { ...OLLAMA_REQUEST, stream: true }],
-		["stream as text", CHAT, { ...SCHEMA_REQUEST, stream: "false" }],
-		["no format", CHAT, { model: COMPATIBLE_MODEL, messages: [SYSTEM, USER], stream: false }],
+		[
+			"another stream option",
+			CHAT,
+			{ ...SCHEMA_REQUEST, stream_options: { include_usage: false } },
+		],
+		[
+			"Ollama with stream options",
+			OLLAMA,
+			{ ...OLLAMA_REQUEST, stream_options: { include_usage: true } },
+		],
+		["no stream member", CHAT, { ...SCHEMA_REQUEST, stream: undefined }],
+		["a request for a completed answer", OLLAMA, { ...OLLAMA_REQUEST, stream: false }],
+		["stream as text", CHAT, { ...SCHEMA_REQUEST, stream: "true" }],
+		["no format", CHAT, { ...SCHEMA_REQUEST, response_format: undefined }],
 		["Ollama's format on chat completions", CHAT, OLLAMA_REQUEST],
 		["chat completions' format on Ollama", OLLAMA, SCHEMA_REQUEST],
 		["a text format", CHAT, { ...SCHEMA_REQUEST, response_format: { type: "text" } }],

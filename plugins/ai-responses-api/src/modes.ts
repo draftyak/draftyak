@@ -12,6 +12,9 @@ export type ResponsesModeHandlers = Pick<
 	"describe" | "listModels" | "probe" | "generateDraft"
 >;
 
+/** While an answer comes in, one report stands for all that arrives within this time. */
+const REPORT_INTERVAL_MS = 5_000;
+
 function hostFetch(context: PluginContext): ResponsesFetch {
 	return (input, init) => context.fetch(input, { ...init, stream: true });
 }
@@ -77,30 +80,21 @@ const apiKey: ResponsesModeHandlers = Object.freeze<ResponsesModeHandlers>({
 	generateDraft: (request, context) =>
 		guarded(context, async () => {
 			const configured = readSettings(context.instance?.config ?? {});
-			let active = true;
 			let progress = 0;
-			const report = (): void => {
-				if (active && !context.signal.aborted)
-					void context.progress(progress++).catch(() => undefined);
+			let reported = Number.NEGATIVE_INFINITY;
+			// A report counts as a sign of work, so only what arrives is a reason for one.
+			const received = (): void => {
+				const now = performance.now();
+				if (now - reported < REPORT_INTERVAL_MS) return;
+				reported = now;
+				void context.progress(progress++).catch(() => undefined);
 			};
-			const timer = setInterval(report, 10_000);
-			const stop = (): void => {
-				active = false;
-				clearInterval(timer);
-			};
-			context.signal.addEventListener("abort", stop, { once: true });
-			try {
-				report();
-				return await generateDraft(
-					request,
-					configured,
-					createCompletedTransport(hostFetch(context)),
-					context.signal,
-				);
-			} finally {
-				stop();
-				context.signal.removeEventListener("abort", stop);
-			}
+			return await generateDraft(
+				request,
+				configured,
+				createCompletedTransport(hostFetch(context), received),
+				context.signal,
+			);
 		}),
 });
 

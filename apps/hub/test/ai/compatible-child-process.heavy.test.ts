@@ -319,7 +319,7 @@ it.each(["json_object", "ollama"] as const)("serves %s in a child", async (forma
 		if (!body || !("base64" in body)) throw new Error("Developer request body missing");
 		expect(JSON.parse(Buffer.from(body.base64, "base64url").toString("utf8"))).toEqual({
 			model: MODEL,
-			stream: false,
+			stream: true,
 			messages: [
 				{ role: "system", content: draft.system },
 				{ role: "user", content: draft.prompt },
@@ -337,7 +337,10 @@ it.each(["json_object", "ollama"] as const)("serves %s in a child", async (forma
 							]),
 						}),
 					}
-				: { response_format: { type: "json_object" } }),
+				: {
+						response_format: { type: "json_object" },
+						stream_options: { include_usage: true },
+					}),
 		});
 		expect(progress.length).toBeGreaterThan(1);
 	} finally {

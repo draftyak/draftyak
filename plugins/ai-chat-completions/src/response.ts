@@ -2,9 +2,13 @@ import { type DraftOutcome, type DraftRequest, ModelId } from "@draftyak/protoco
 import { parseDraftOutputText } from "@draftyak/protocol/draft-output-text";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { bytes, CompatibleError, data, fail, string } from "./boundary.ts";
-import type { CompatibleConfig } from "./config.ts";
+import type { CompatibleConfig, CompatibleFormat } from "./config.ts";
+import { streamedAnswer, streamType } from "./stream.ts";
 
+/** A completed answer, a list of models or an error. */
 export const MAX_RESPONSE_BYTES = 262_144;
+/** A streamed answer, which wraps every few characters in an envelope of their own. */
+export const MAX_STREAM_BYTES = 8_388_608;
 export const MAX_CONTENT_BYTES = 131_072;
 export interface CompatibleResponse {
 	readonly status: number;
@@ -12,6 +16,14 @@ export interface CompatibleResponse {
 	readonly contentType: string;
 	readonly headers?: Readonly<Record<string, string>>;
 	readonly body: Uint8Array;
+}
+
+const mediaType = (contentType: unknown): string | undefined =>
+	typeof contentType === "string" ? contentType.split(";")[0]?.trim().toLowerCase() : undefined;
+
+/** The most that the answer to a draft request may hold. A server that can't stream completes it. */
+export function answerLimit(format: CompatibleFormat, contentType: string): number {
+	return mediaType(contentType) === streamType(format) ? MAX_STREAM_BYTES : MAX_RESPONSE_BYTES;
 }
 
 function retryAfterMs(input: unknown): number | undefined {
@@ -62,20 +74,28 @@ function responseFailure(config: CompatibleConfig, input: unknown): CompatibleEr
 	return undefined;
 }
 
-export function responseObject(input: unknown, endpoint: string): Record<string, unknown> {
+/** Reads a completed body, and with a format also one that came in pieces. */
+export function responseObject(
+	input: unknown,
+	endpoint: string,
+	format?: CompatibleFormat,
+): Record<string, unknown> {
 	const response = data(input);
+	const type = mediaType(response.contentType);
+	const streamed = format !== undefined && type === streamType(format);
 	if (
 		response.url !== endpoint ||
 		typeof response.status !== "number" ||
 		!Number.isInteger(response.status) ||
 		response.status < 200 ||
 		response.status >= 300 ||
-		typeof response.contentType !== "string" ||
-		response.contentType.split(";")[0]?.trim().toLowerCase() !== "application/json"
+		(type !== "application/json" && !streamed)
 	)
 		fail("INVALID_RESPONSE");
 	try {
-		return data(parseStrict(bytes(response.body, MAX_RESPONSE_BYTES)));
+		return streamed
+			? streamedAnswer(format, bytes(response.body, MAX_STREAM_BYTES))
+			: data(parseStrict(bytes(response.body, MAX_RESPONSE_BYTES)));
 	} catch {
 		return fail("INVALID_RESPONSE");
 	}
@@ -102,8 +122,15 @@ export function readOutcome(
 		...base,
 		stopReason,
 	});
+	let body: Record<string, unknown>;
 	try {
-		const body = responseObject(input, config.endpoint);
+		body = responseObject(input, config.endpoint, config.format);
+	} catch {
+		return unexpected("invalid_response");
+	}
+	// After the first piece a server can only report a failure inside its answer.
+	if (body.error != null) throw new CompatibleError("TRANSIENT");
+	try {
 		if (body.model !== config.model) return unexpected("model_mismatch");
 		let reason: unknown;
 		let rawMessage: unknown;
