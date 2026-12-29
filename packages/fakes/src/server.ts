@@ -169,6 +169,13 @@ async function redirected(
 	return new Request(to, { method: toGet ? "GET" : method, headers, body, signal });
 }
 
+// A path or an http address as URL parsing resolves it; any other target stays as it is.
+function resolved(target: string): string {
+	const origin = target.startsWith("/") ? "http://x" : "";
+	const url = /^(?:\/|https?:\/\/)/.test(target) ? URL.parse(`${origin}${target}`) : null;
+	return url?.href.slice(origin.length) ?? target;
+}
+
 export function createFake(app: FetchApp, options: FakeOptions): Fake {
 	const cap = options.maxRequestBodyBytes;
 	if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < 1 || cap > 64 * 1024 * 1024))
@@ -247,11 +254,12 @@ export function createFake(app: FetchApp, options: FakeOptions): Fake {
 	};
 
 	const serve = async (names: () => readonly string[]): Promise<Server> => {
+		const sent = new WeakMap<object, string>();
 		const server = createAdaptorServer({
 			overrideGlobalObjects: false,
 			fetch: async (request: Request, env: HttpBindings | Http2Bindings) => {
 				try {
-					const input = withTarget(request, targetOf(env.incoming.url ?? "/"));
+					const input = withTarget(request, targetOf(sent.get(env.incoming) ?? "/"));
 					return await handle(input, names());
 				} catch (error) {
 					if (!(error instanceof DroppedConnectionError)) throw error;
@@ -260,6 +268,13 @@ export function createFake(app: FetchApp, options: FakeOptions): Fake {
 				}
 			},
 		}) as Server;
+		// The adaptor refuses a path with a backslash or an encoded dot segment, but a fake answers
+		// and records it: the adaptor gets the resolved target, the recorder the one that was sent.
+		server.prependListener("request", (incoming) => {
+			const target = incoming.url ?? "/";
+			sent.set(incoming, target);
+			incoming.url = resolved(target);
+		});
 		await new Promise<void>((resolve, reject) => {
 			server.once("error", reject);
 			server.listen({ host: LOOPBACK, port: 0, exclusive: true }, () => {
