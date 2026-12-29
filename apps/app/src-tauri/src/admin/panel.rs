@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use super::differing::Differing;
 use crate::approval::{
     admin_confirm::{self, Approver, Failure, Halt, explain},
     operation::{Asked, Kind, Operation},
@@ -98,10 +99,21 @@ struct Shown {
 }
 
 impl Shown {
-    async fn fetch(hub: &dyn Approver, timer: &Timer, asked: &Asked) -> Result<Self, Failure> {
+    async fn fetch(
+        hub: &dyn Approver,
+        timer: &Timer,
+        differing: &Differing,
+        asked: &Asked,
+    ) -> Result<Self, Failure> {
         // The hub's answer is older than its arrival, so the time counts from the question.
         let asked_at = timer.now();
         let operation = admin_confirm::propose(hub, asked).await?;
+        if operation
+            .comparison()
+            .is_some_and(|comparison| differing.holds(comparison))
+        {
+            return Err(Failure::refused("PAIR_DIGITS_DIFFERED"));
+        }
         Ok(Self {
             ends: asked_at + operation.remaining(),
             operation,
@@ -127,6 +139,7 @@ enum Stage {
 pub struct AdminPanel {
     hub: Arc<dyn Approver>,
     timer: Timer,
+    differing: Differing,
     asked: Asked,
     stage: Stage,
     problem: Option<String>,
@@ -137,15 +150,17 @@ impl AdminPanel {
     pub async fn open(
         hub: Arc<dyn Approver>,
         timer: Timer,
+        differing: Differing,
         asked: Asked,
     ) -> Result<Self, &'static str> {
-        let shown = Shown::fetch(&*hub, &timer, &asked)
+        let shown = Shown::fetch(&*hub, &timer, &differing, &asked)
             .await
             .map_err(|failure| failure.code)?;
         Ok(Self {
             stage: Self::first(shown),
             hub,
             timer,
+            differing,
             asked,
             problem: None,
         })
@@ -188,7 +203,12 @@ impl AdminPanel {
     fn compared(&mut self, same: bool) {
         self.stage = match std::mem::replace(&mut self.stage, Stage::Closed) {
             Stage::Compare(shown) if same => Stage::Decide(shown),
-            Stage::Compare(_) => Stage::Differ,
+            Stage::Compare(shown) => {
+                if let Some(comparison) = shown.operation.comparison() {
+                    self.differing.add(comparison);
+                }
+                Stage::Differ
+            }
             stage => stage,
         };
     }
@@ -212,7 +232,7 @@ impl AdminPanel {
         let Stage::Over { last, .. } = &self.stage else {
             return;
         };
-        match Shown::fetch(&*self.hub, &self.timer, &self.asked).await {
+        match Shown::fetch(&*self.hub, &self.timer, &self.differing, &self.asked).await {
             Ok(shown) => {
                 let changed = !last.asks_the_same_as(&shown.operation);
                 self.stage = Self::first(Shown { changed, ..shown });

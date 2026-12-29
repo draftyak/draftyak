@@ -911,6 +911,12 @@ fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_op
         assert_eq!(admin_open(&main, request.clone()).unwrap(), json!("opened"));
     }
     assert_eq!(*asked.lock().unwrap(), requests);
+    asked.lock().unwrap().clear();
+    let mut rights = json!({"kind": "security.device-capabilities", "ids": [ITEM]});
+    let named = rights.clone();
+    rights["capabilities"] = json!(["read", "approve"]);
+    assert_eq!(admin_open(&main, rights).unwrap(), json!("opened"));
+    assert_eq!(*asked.lock().unwrap(), [named], "the page can't fill it in");
 
     let (app, _) = with_door(Err("FORBIDDEN"));
     let main = shell::open_main(app.handle()).unwrap();

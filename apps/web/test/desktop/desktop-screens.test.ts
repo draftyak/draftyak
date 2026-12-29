@@ -347,6 +347,8 @@ describe("devices", () => {
 		["OPERATION_DIGEST_MISMATCH", /failed its checks.*Code: OPERATION_DIGEST_MISMATCH$/],
 		["HUB_UNREACHABLE", /could not be opened[.] Your hub didn't answer.*Code: HUB_UNREACHABLE$/],
 		["APPROVAL_WINDOW_UNAVAILABLE", /opened[.] Try again[.] Code: APPROVAL_WINDOW_UNAVAILABLE$/],
+		["OPERATION_NOT_SHOWN", /opened[.] This app can't show all of this request[.] Update/],
+		["PAIR_DIGITS_DIFFERED", /opened[.] You said that this device shows other digits[.] Pair/],
 		["DYTEST-private", /could not be opened[.] Try again[.]$/],
 	])("shows fixed text for the native answer %s", async (answer, text) => {
 		open(({ answers, bridge }) => {

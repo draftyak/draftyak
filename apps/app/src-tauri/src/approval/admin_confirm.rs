@@ -156,6 +156,9 @@ fn halt(failure: Failure) -> Halt {
 
 /// Makes the operation, and returns the hub's record of it once it is what was asked for.
 pub async fn propose(hub: &dyn Approver, asked: &Asked) -> Result<Operation, Failure> {
+    if asked.lacks_value() {
+        return Err(Refusal::Request.into());
+    }
     let status = hub.device_status().await?;
     asked.check_device(status.confirmed, &status.capabilities)?;
     let body = asked.request().to_string();
@@ -300,6 +303,10 @@ pub fn explain(code: &'static str) -> String {
         | "OPERATION_REVIEW_INVALID" => {
             "The hub answered with something else than what was asked for. Nothing was confirmed."
         }
+        "OPERATION_NOT_SHOWN" => {
+            "This app can't show all of this request, so nothing was confirmed. Update DraftYak on \
+             this computer and try again."
+        }
         "DEVICE_CAPABILITY_MISSING" | "DEVICE_NOT_CONFIRMED" | "FORBIDDEN" => {
             "This device may not do this on this hub."
         }
@@ -307,6 +314,12 @@ pub fn explain(code: &'static str) -> String {
         "SIGNATURE_INVALID" => "The hub didn't accept this device's signature.",
         "INVALID_REQUEST" => "This hub can't do this yet.",
         "WINDOW_UNAVAILABLE" => "None of the hub's addresses can be reached by another device.",
+        "PAIR_CODE_OTHER_HUB" => {
+            "The hub answered with a code for another hub, so it isn't shown here. Try again."
+        }
+        "PAIR_DIGITS_DIFFERED" => {
+            "You said that this device shows other digits. Pair it again with a new code."
+        }
         "HUB_IDENTITY_MISMATCH" => {
             "Something else answered at the hub's address. Nothing was sent to it."
         }
