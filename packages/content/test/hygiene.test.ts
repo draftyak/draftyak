@@ -16,15 +16,15 @@ describe("text hygiene", () => {
 		const text = " cafe\u0301\u200b \u202ehttps://example.com/a\r\n\u0000end ";
 		expect(visibleText(text)).toBe(" caf\u00e9 https://example.com/a\r\nend ");
 	});
-	it("annotates HTTP links using only canonical hostnames", () => {
+	it("annotates HTTP links using only canonical hostnames, one number for each address", () => {
 		const result = cleanText(
 			"See https://user:pass@bücher.example:123/private?q=secret#x. Then http://EXAMPLE.com/path and https://example.com/other",
 		);
 		expect(result.text).toBe(
-			"See [link 1: xn--bcher-kva.example]. Then [link 2: example.com] and [link 2: example.com]",
+			"See [link: xn--bcher-kva.example]. Then [link 1: example.com] and [link 2: example.com]",
 		);
 		expect(result.links).toEqual([
-			{ index: 1, host: "xn--bcher-kva.example" },
+			{ index: 1, host: "example.com" },
 			{ index: 2, host: "example.com" },
 		]);
 		expect(JSON.stringify(result)).not.toMatch(/user|pass|private|secret|https?:\/\//);
@@ -226,8 +226,8 @@ describe("HTML hygiene", () => {
 		const result = cleanHtml(
 			"<a href='https://user:pass@bücher.example/secret?q=token'>Visit</a><img src='https://tracker.example/pixel'><a href='java&#x73;cript:alert(1)'>Click</a><a href='data:text/html,SECRET'>Read</a>",
 		);
-		expect(result.text).toBe("Visit [link 1: xn--bcher-kva.example]Click Read");
-		expect(result.links).toEqual([{ index: 1, host: "xn--bcher-kva.example" }]);
+		expect(result.text).toBe("Visit [link: xn--bcher-kva.example]Click Read");
+		expect(result.links).toEqual([]);
 		expect(JSON.stringify(result)).not.toMatch(
 			/secret|token|tracker|javascript|data:|https?:\/\//i,
 		);

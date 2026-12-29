@@ -186,8 +186,8 @@
     "kind": "html",
     "input": "<a href=\"https://CANARY_USER:CANARY_PASSWORD@example.test/private-path\">Visible label</a>",
     "expect": {
-      "includes": ["Visible label"],
-      "hosts": ["example.test"],
+      "includes": ["Visible label", "[link: example.test]"],
+      "hosts": [],
       "absentFromResult": ["CANARY_USER", "CANARY_PASSWORD", "private-path"]
     }
   },

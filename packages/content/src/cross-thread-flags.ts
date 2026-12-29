@@ -153,8 +153,7 @@ function hygiene(capture: Capture, value: unknown): HygieneResult {
 			return refuse();
 	}
 	if (counts.truncated !== 0) return refuse();
-	const markers = new Map<number, string>(),
-		hosts = new Set<string>();
+	const markers = new Map<number, string>();
 	const links = capture.list(record.links, 512).map((value) => {
 		const link = capture.scalars(value, ["index", "host"]),
 			index = link.index,
@@ -168,8 +167,7 @@ function hygiene(capture: Capture, value: unknown): HygieneResult {
 			typeof host !== "string" ||
 			!host ||
 			host.length > MAX_TEXT_CHARS ||
-			!/^[\x21-\x7e]+$/.test(host) ||
-			hosts.has(host)
+			!/^[\x21-\x7e]+$/.test(host)
 		)
 			return refuse();
 		const url = new URL(`https://${host}`);
@@ -184,7 +182,6 @@ function hygiene(capture: Capture, value: unknown): HygieneResult {
 		)
 			return refuse();
 		markers.set(index, `[link ${index}: ${host}]`);
-		hosts.add(host);
 		return { index, host };
 	});
 	const used = new Set<number>();

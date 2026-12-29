@@ -1,4 +1,13 @@
 import { boundedText, ContentError, MAX_TEXT_CHARS } from "./limits.ts";
+import {
+	addressEnd,
+	INVISIBLE,
+	LinkNumbers,
+	type LinkTarget,
+	linkNote,
+	linkTarget,
+	UNNUMBERED_NOTE,
+} from "./links.ts";
 
 export interface HygieneOptions {
 	maxChars?: number;
@@ -8,14 +17,18 @@ export interface HygieneOptions {
 export interface HygieneResult {
 	text: string;
 	removals: { hidden: number; invisible: number; quoted: number; truncated: number; uris: number };
+	/** The numbered links that the text shows. Two addresses of one host have two numbers. */
 	links: readonly { index: number; host: string }[];
 	suspectedInstructions: boolean;
 }
 
-// Preserve ordinary tabs/newlines, but remove formatting, direction and invisible payloads.
-const INVISIBLE =
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: Removing controls is the security boundary.
-	/[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
+/** What one reading of a message gives. The addresses stay with the hub, and out of every view. */
+export interface ReadMessage {
+	readonly body: HygieneResult;
+	/** The address of link 1 comes first. Those of a part that was cut off are here too. */
+	readonly linkAddresses: readonly string[];
+}
+
 const INSTRUCTIONS =
 	/(?:ignore|disregard|override)\s+(?:(?:all|any|the)\s+)?(?:(?:previous|prior|above|system|developer)\s+)?instructions|system\s+prompt|(?:reveal|print|exfiltrate)\s+(?:the\s+)?(?:secret|token|password)|<\/?(?:system|developer)>/i;
 
@@ -62,45 +75,38 @@ export function hygienePrefix(
 	let length = Math.min(maximum, text.length);
 	if (length === text.length) return text;
 	if (length > 0 && /[\uD800-\uDBFF]/.test(text[length - 1] ?? "")) length--;
-	const start = text.lastIndexOf("[link ", length - 1);
-	if (start >= 0) {
-		const index = /^\[link ([1-9]\d{0,2}): /.exec(text.slice(start, start + 16))?.[1];
-		const link = links.find((item) => item.index === Number(index));
-		if (link) {
-			const marker = `[link ${link.index}: ${link.host}]`;
-			if (text.startsWith(marker, start) && start + marker.length > length) length = start;
-		}
-	}
+	const start = text.lastIndexOf("[link", length - 1);
+	if (start >= 0 && start + noteLength(text.slice(start), links) > length) length = start;
 	return text.slice(0, length);
 }
 
-export function linkMarker(value: string, links: { index: number; host: string }[]): string {
-	try {
-		const url = new URL(value.replace(INVISIBLE, "").trim());
-		if (url.protocol !== "http:" && url.protocol !== "https:") return "";
-		const host = url.hostname;
-		if (!host || !/^[\x21-\x7e]+$/.test(host)) return "";
-		const prior = links.find((link) => link.host === host);
-		const index = prior?.index ?? links.length + 1;
-		if (!prior && links.length >= 512) throw new ContentError("STRUCTURE_LIMIT");
-		if (!prior) links.push({ index, host });
-		return `\uE000${index}\uE001`;
-	} catch (error) {
-		if (error instanceof ContentError) throw error;
-		return "";
-	}
+/** The length of the link annotation that a text begins with, or 0. */
+function noteLength(text: string, links: HygieneResult["links"]): number {
+	const number = /^\[link ([1-9]\d{0,2}): /.exec(text.slice(0, 16))?.[1];
+	if (number === undefined) return UNNUMBERED_NOTE.exec(text)?.[0].length ?? 0;
+	const link = links.find(({ index }) => index === Number(number));
+	const note = link ? linkNote(link.host, link.index) : "";
+	return text.startsWith(note) ? note.length : 0;
 }
 
-/** Removal counts use UTF-16 units, as does the output bound; surrogate pairs stay intact. */
+/** Stands for a link until everything else is cleaned. The text that came in never holds one. */
+export function placeholder(position: number): string {
+	return `\uE000${position}\uE001`;
+}
+
+/**
+ * Removal counts use UTF-16 units, as does the output bound; surrogate pairs stay intact.
+ * The placeholders in the input count the targets from 1.
+ */
 export function finishHygiene(
 	input: string,
 	options: HygieneOptions,
 	initial: {
-		hidden: number;
-		suspectedInstructions: boolean;
-		links: { index: number; host: string }[];
+		readonly hidden: number;
+		readonly suspectedInstructions: boolean;
+		readonly targets: readonly LinkTarget[];
 	},
-): HygieneResult {
+): ReadMessage {
 	const { maxChars, quotedHistoryChars } = hygieneLimits(options);
 	const removals = { hidden: initial.hidden, invisible: 0, quoted: 0, truncated: 0, uris: 0 };
 	let text = input
@@ -111,31 +117,34 @@ export function finishHygiene(
 		.normalize("NFC")
 		.replace(/\r\n?|\u2028|\u2029/g, "\n");
 	const suspectedInstructions = initial.suspectedInstructions || instructionLike(text);
+	const numbers = new LinkNumbers();
+	const links: { index: number; host: string }[] = [];
+	const notes: string[] = [];
+	const annotate = (target: LinkTarget | undefined): string => {
+		if (!target) return "";
+		const { host } = target;
+		const index = numbers.of(target);
+		if (index === links.length + 1) links.push({ index, host });
+		return placeholder(notes.push(linkNote(host, index)));
+	};
 	text = text
-		.replace(/\[link (?=\d)/g, "[source link ")
+		// One pass over anchors and addresses alike, so that the numbers follow the text.
 		.replace(
-			/\b(?:https?:(?=[^\s<>"'])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi,
-			(value) => {
+			/\uE000(\d+)\uE001|\b(?:https?:(?=[^\s<>"'])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi,
+			(value: string, anchor: string | undefined) => {
+				if (anchor !== undefined) return annotate(initial.targets[Number(anchor) - 1]);
 				// Match the outer token once so nested HTTP text cannot shrink a removed URI's count.
 				if (!/^https?:/i.test(value)) {
 					removals.uris += value.length;
 					return "";
 				}
-				// Walk once instead of repeatedly searching a long near-matching suffix.
-				let tailStart = value.length;
-				while (tailStart > 0 && "),.;!?]}".includes(value.charAt(tailStart - 1))) tailStart--;
-				let tail = value.slice(tailStart);
-				// The first trailing ] may close a bare IPv6 authority, rather than prose.
-				const authority = value.slice(0, value.length - tail.length + 1);
-				if (tail.startsWith("]") && /^https?:\/\/(?:[^/?#]*@)?\[[^\]@]+\]$/i.test(authority))
-					tail = tail.slice(1);
-				return linkMarker(value.slice(0, value.length - tail.length), initial.links) + tail;
+				const end = addressEnd(value);
+				return annotate(linkTarget(value.slice(0, end))) + value.slice(end);
 			},
 		)
-		.replace(/\uE000(\d+)\uE001/g, (_token, index: string) => {
-			const link = initial.links[Number(index) - 1];
-			return link ? `[link ${link.index}: ${link.host}]` : "";
-		});
+		// Only the hub writes annotations: a sender's own text in their form gets another name.
+		.replace(/\[link(?=:[^\S\n]|[^\S\n]+\d)/g, "[source link")
+		.replace(/\uE000(\d+)\uE001/g, (_placeholder, note: string) => notes[Number(note) - 1] ?? "");
 	let remaining = quotedHistoryChars;
 	let quotedTail = false;
 	text = text
@@ -146,7 +155,7 @@ export function finishHygiene(
 				quotedTail = true;
 			if (quotedTail && !trimmed.startsWith(">")) trimmed = `> ${trimmed}`;
 			if (!/^>/.test(trimmed)) return [trimmed];
-			const kept = hygienePrefix(trimmed, remaining, initial.links);
+			const kept = hygienePrefix(trimmed, remaining, links);
 			remaining -= kept.length;
 			removals.quoted += trimmed.length - kept.length;
 			return kept ? [kept] : [];
@@ -154,7 +163,7 @@ export function finishHygiene(
 		.join("\n")
 		.replace(/\n{3,}/g, "\n\n")
 		.trim();
-	const kept = hygienePrefix(text, maxChars, initial.links);
+	const kept = hygienePrefix(text, maxChars, links);
 	removals.truncated = text.length - kept.length;
 	text = kept.trimEnd();
 	// A reference table must never reveal links from discarded history or truncated output.
@@ -162,18 +171,25 @@ export function finishHygiene(
 		Array.from(text.matchAll(/\[link (\d+): [^\]\n]+\]/g), (match) => Number(match[1])),
 	);
 	return {
-		text,
-		removals,
-		links: initial.links.filter((link) => visible.has(link.index)),
-		suspectedInstructions,
+		body: {
+			text,
+			removals,
+			links: links.filter((link) => visible.has(link.index)),
+			suspectedInstructions,
+		},
+		linkAddresses: numbers.addresses,
 	};
 }
 
-export function cleanText(input: string, options: HygieneOptions = {}): HygieneResult {
+export function readText(input: string, options: HygieneOptions = {}): ReadMessage {
 	boundedText(input);
 	return finishHygiene(sourceText(input), options, {
 		hidden: 0,
 		suspectedInstructions: false,
-		links: [],
+		targets: [],
 	});
+}
+
+export function cleanText(input: string, options: HygieneOptions = {}): HygieneResult {
+	return readText(input, options).body;
 }

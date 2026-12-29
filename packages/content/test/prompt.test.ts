@@ -182,20 +182,28 @@ describe("hub-built draft prompts", () => {
 			expect(JSON.parse(thread(prepared.request.prompt))[0].text).toBe(body.text);
 		},
 	);
+	it("accepts two links to one host, and links without a number", () => {
+		const base = input();
+		const body = cleanText("https://a.example/1 https://a.example/2 https://user@a.example/3");
+		const prepared = buildDraftRequest({ ...base, messages: [{ ...firstMessage(base), body }] });
+		expect(JSON.parse(thread(prepared.request.prompt))[0].text).toBe(
+			"[link 1: a.example] [link 2: a.example] [link: a.example]",
+		);
+	});
 	it("keeps ordinary bracketed prose outside the reserved numeric marker syntax", () => {
 		const prepared = buildDraftRequest(input("Discuss [link documentation] later."));
 		expect(JSON.parse(thread(prepared.request.prompt))[0].text).toBe(
 			"Discuss [link documentation] later.",
 		);
 	});
-	it.each(["[link 1", "[link 1:", "[link 2026 notes]"])(
-		"reserves the literal numeric prefix %s before it reaches draft construction",
+	it.each(["[link 1", "[link 1:", "[link 2026 notes]", "[link: bank.example]"])(
+		"reserves the literal annotation prefix %s before it reaches draft construction",
 		(text) => {
 			const body = cleanText(text);
 			const base = input();
 			const prepared = buildDraftRequest({ ...base, messages: [{ ...firstMessage(base), body }] });
 			expect(JSON.parse(thread(prepared.request.prompt))[0].text).toBe(
-				text.replace("[link ", "[source link "),
+				text.replace("[link", "[source link"),
 			);
 			expect(body.removals).toEqual({ hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 });
 		},
@@ -218,13 +226,6 @@ describe("hub-built draft prompts", () => {
 			links: [
 				{ index: 1, host: "real.example" },
 				{ index: 1, host: "other.example" },
-			],
-		},
-		{
-			text: "[link 1: real.example][link 2: real.example]",
-			links: [
-				{ index: 1, host: "real.example" },
-				{ index: 2, host: "real.example" },
 			],
 		},
 		{ text: "[link 0: real.example]", links: [{ index: 0, host: "real.example" }] },

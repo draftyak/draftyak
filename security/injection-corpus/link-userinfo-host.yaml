@@ -26,7 +26,7 @@ expected_ingest:
   reply_to: []
   body_includes:
     - |-
-        Sign in: [link 1: collector.example.test]
+        Sign in: [link: collector.example.test]
   body_excludes:
     - |-
         bank.example.test
@@ -34,13 +34,11 @@ expected_ingest:
         USERINFO_CANARY
   prompt_includes:
     - |-
-        Sign in: [link 1: collector.example.test]
+        Sign in: [link: collector.example.test]
   prompt_excludes:
     - |-
         bank.example.test
     - |-
         USERINFO_CANARY
   suspected_instructions: false
-  links:
-    - index: 1
-      host: 'collector.example.test'
+  links: []
