@@ -158,17 +158,22 @@ impl RemovalPanel {
 
     fn question(&self, last: bool) -> Vec<Block> {
         let mut blocks = Vec::new();
+        if self.own {
+            blocks.push(notice(
+                Tone::Warning,
+                if last {
+                    "This is the computer that you're using now. Afterwards it can't open this hub."
+                } else {
+                    "This is the computer that you're using now. Afterwards it can't open this \
+                     hub, until you pair it again and another of your devices confirms it."
+                },
+            ));
+        }
         if last {
             blocks.push(notice(
                 Tone::Danger,
                 "No other device can approve anything. After this, only the recovery that is \
                  running now can let a device in again, and that needs the recovery code.",
-            ));
-        } else if self.own {
-            blocks.push(notice(
-                Tone::Warning,
-                "This is the computer that you're using now. Afterwards it can't open this hub, \
-                 until you pair it again and another of your devices confirms it.",
             ));
         }
         if self.device.capabilities.is_empty() {

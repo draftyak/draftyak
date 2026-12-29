@@ -208,7 +208,13 @@ async fn the_last_device_that_can_approve_goes_only_during_a_recovery() {
     hub.side().recovering = true;
     let mut panel = open(&hub, DEVICE).await.unwrap();
     let form = panel.form();
-    assert!(words(&form).contains("only the recovery that is running now"));
+    for said in [
+        "This is the computer that you're using now. Afterwards it can't open this hub.",
+        "only the recovery that is running now can let a device in again",
+    ] {
+        assert!(words(&form).contains(said), "{said}: {}", words(&form));
+    }
+    assert!(!words(&form).contains("another of your devices"));
     assert_eq!(fields(&form), [FIELD]);
     let done = pressed(&mut panel, REMOVE, Some(PIN)).await;
     assert_over(&done, "This computer has no access to the hub any more.");
