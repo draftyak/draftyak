@@ -12,8 +12,8 @@ const summaries = new URL(
 	import.meta.url,
 );
 const relay = new URL("../../../spec/schemas/oauth-relay-v1.schema.json", import.meta.url);
-const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const inbox = new URL("../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url);
+const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const DEPENDENCIES = [
 	"draftyak.tool-v1.IanaZone",
 	"draftyak.entities.WorkingHours",
@@ -113,21 +113,22 @@ const OUTBOX_STATE = "draftyak.entities.OutboxState";
 const STATE_REASON = "draftyak.entities.StateReason";
 const PROPOSED_BY = "draftyak.entities.ProposedBy";
 
+const closed = (properties: Record<string, unknown>, optional: readonly string[] = []) => ({
+	type: "object",
+	properties,
+	required: Object.keys(properties).filter((name) => !optional.includes(name)),
+	additionalProperties: false,
+});
+const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
+const use = (name: string) => ({ $ref: `#/$defs/${name}` });
+const definitions = (source: Record<string, unknown>, names: readonly string[]) =>
+	Object.fromEntries(names.map((name) => [name, object(source[name])]));
+
 function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
 	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
 	const summary = object(object(parseStrict(readFileSync(summaries))).$defs);
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
-	const closed = (properties: Record<string, unknown>) => ({
-		type: "object",
-		properties,
-		required: Object.keys(properties),
-		additionalProperties: false,
-	});
-	const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
-	const use = (name: string) => ({ $ref: `#/$defs/${name}` });
-	const definitions = (source: Record<string, unknown>, names: readonly string[]) =>
-		Object.fromEntries(names.map((name) => [name, object(source[name])]));
 	return {
 		"draftyak.native.SchedulingNotice": closed({ acknowledgedAt: nullable(instant) }),
 		"draftyak.native.OutboxCancelResult": {
@@ -190,16 +191,7 @@ function gmailFlowSchemas(
 	const { clientId } = members(
 		members(contract["draftyak.oauth-relay.GmailFlowClientRequest"]).client,
 	);
-	const closed = (properties: Record<string, unknown>, optional: readonly string[] = []) => ({
-		type: "object",
-		properties,
-		required: Object.keys(properties).filter((name) => !optional.includes(name)),
-		additionalProperties: false,
-	});
-	const nullable = (schema: unknown) => ({ anyOf: [schema, { type: "null" }] });
 	const oneOf = (names: readonly string[]) => ({ type: "string", enum: [...names] });
-	const definitions = (names: readonly string[]) =>
-		Object.fromEntries(names.map((name) => [name, object(entity[name])]));
 	return {
 		"draftyak.native.GmailFlowStart": {
 			oneOf: [
@@ -212,7 +204,7 @@ function gmailFlowSchemas(
 					description: "Signs an existing account in again.",
 				},
 			],
-			$defs: definitions(["draftyak.entities.AccountMode"]),
+			$defs: definitions(entity, ["draftyak.entities.AccountMode"]),
 		},
 		"draftyak.native.GmailFlowCancel": closed({ flowId: id }),
 		"draftyak.native.GmailFlowStatus": {
@@ -237,9 +229,90 @@ function gmailFlowSchemas(
 				reconnect: { type: "boolean" },
 				remainingMs,
 			}),
-			$defs: definitions(["draftyak.entities.AccountMode", "draftyak.entities.EmailAddress"]),
+			$defs: definitions(entity, [
+				"draftyak.entities.AccountMode",
+				"draftyak.entities.EmailAddress",
+			]),
 		},
 	};
+}
+
+const DEVICE_CAPABILITY = "draftyak.entities.DeviceCapability";
+const AUDIT_EVENT = "draftyak.entities.AuditEvent";
+
+function listSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const device = object(object(entity["draftyak.entities.Device"]).properties);
+	return {
+		"draftyak.native.DevicePage": {
+			...closed({
+				epoch: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+				devices: {
+					type: "array",
+					maxItems: 50,
+					items: closed({
+						id: device.id,
+						name: device.name,
+						keyClass: nullable(device.keyClass),
+						capabilities: {
+							type: "array",
+							uniqueItems: true,
+							items: use(DEVICE_CAPABILITY),
+							description:
+								"What the device may do now: nothing if it is unconfirmed, revoked or has a test key.",
+						},
+						confirmedEpoch: device.confirmedEpoch,
+						revoked: device.revoked,
+						pairedAt: device.pairedAt,
+						spkiSha256: device.spkiSha256,
+						approvalKey: device.approvalKey,
+					}),
+				},
+				nextId: nullable(device.id),
+			}),
+			$defs: definitions(entity, [
+				DEVICE_CAPABILITY,
+				"draftyak.entities.KeyClass",
+				"draftyak.entities.PublicKeySpki",
+				"draftyak.pairing.DisplayName",
+			]),
+		},
+		"draftyak.native.AuditPage": {
+			...closed({
+				events: { type: "array", maxItems: 50, items: use(AUDIT_EVENT) },
+				nextId: nullable(device.id),
+			}),
+			$defs: definitions(entity, [AUDIT_EVENT, "draftyak.entities.AuditActor"]),
+		},
+	};
+}
+
+/** Each schema with every definition that it refers to, however deep. */
+function draftSchemas(
+	ids: readonly string[],
+): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const definitions = object(object(parseStrict(readFileSync(inbox))).$defs);
+	const collect = (value: unknown, found: Map<string, unknown>): Map<string, unknown> => {
+		if (Array.isArray(value)) for (const entry of value) collect(entry, found);
+		else if (value !== null && typeof value === "object")
+			for (const [key, entry] of Object.entries(value)) {
+				if (key !== "$ref") {
+					collect(entry, found);
+					continue;
+				}
+				const id = String(entry).slice("#/$defs/".length);
+				if (found.has(id)) continue;
+				found.set(id, object(definitions[id]));
+				collect(definitions[id], found);
+			}
+		return found;
+	};
+	return Object.fromEntries(
+		ids.map((id) => {
+			const schema = object(definitions[id]);
+			return [id, { ...schema, $defs: Object.fromEntries(collect(schema, new Map())) }];
+		}),
+	);
 }
 
 function formatDocument(document: unknown): Uint8Array {
@@ -289,16 +362,23 @@ async function documentBuilder() {
 }
 
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
-	const [{ buildNativeApiOpenApi }, { NATIVE_API_ROUTE_DESCRIPTORS }, flowValues] =
-		await Promise.all([
-			documentBuilder(),
-			import("../src/api/router.ts"),
-			import("../src/channels/gmail/connection/flow-values.ts"),
-		]);
+	const [
+		{ buildNativeApiOpenApi },
+		{ NATIVE_API_ROUTE_DESCRIPTORS },
+		flowValues,
+		{ DRAFT_API_SCHEMA_IDS },
+	] = await Promise.all([
+		documentBuilder(),
+		import("../src/api/router.ts"),
+		import("../src/channels/gmail/connection/flow-values.ts"),
+		import("../src/api/draft-openapi.ts"),
+	]);
 	const document = buildNativeApiOpenApi(NATIVE_API_ROUTE_DESCRIPTORS, ownerSettingsSchema(), {
 		...accountSchemas(),
 		...schedulingSchemas(),
 		...gmailFlowSchemas(flowValues),
+		...listSchemas(),
+		...draftSchemas(DRAFT_API_SCHEMA_IDS),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

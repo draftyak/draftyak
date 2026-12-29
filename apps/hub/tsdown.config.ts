@@ -10,6 +10,7 @@ const config: UserConfig = defineConfig({
 	dts: { generator: "oxc" },
 	copy: [
 		{ from: "src/api/migrations/*.sql", to: "dist/api/migrations" },
+		{ from: "src/contacts/migrations/*.sql", to: "dist/contacts/migrations" },
 		{ from: "src/drafts/migrations/*.sql", to: "dist/drafts/migrations" },
 		{ from: "src/drafts/reply-source-migrations/*.sql", to: "dist/drafts/reply-source-migrations" },
 		{ from: "src/identity/devices-migrations/*.sql", to: "dist/devices-migrations" },
@@ -20,6 +21,7 @@ const config: UserConfig = defineConfig({
 		{ from: "src/credentials/migrations/*.sql", to: "dist/credentials/migrations" },
 		{ from: "src/outbox/migrations/*.sql", to: "dist/outbox/migrations" },
 		{ from: "src/plugins/registry/migrations/*.sql", to: "dist/plugins/registry/migrations" },
+		{ from: "src/plugins/activation/migrations/*.sql", to: "dist/plugins/activation/migrations" },
 		{ from: "src/accounts/migrations/*.sql", to: "dist/accounts/migrations" },
 		{ from: "src/policy/consent-migrations/*.sql", to: "dist/consent-migrations" },
 		{ from: "src/sync/migrations/*.sql", to: "dist/sync/migrations" },

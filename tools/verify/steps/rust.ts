@@ -1,8 +1,10 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import type { Step, StepContext } from "../lib/registry.ts";
 
 const exe = process.platform === "win32" ? ".exe" : "";
+const appManifest = "apps/app/src-tauri/Cargo.toml";
 
 function isFile(file: string): boolean {
 	try {
@@ -61,6 +63,88 @@ const real = (file: string): string => {
 		return path.resolve(file);
 	}
 };
+
+const hasApp = (root: string): boolean => isFile(path.join(root, appManifest));
+
+export interface Check {
+	readonly where: string;
+	readonly shown: string;
+	run(): Promise<number>;
+}
+
+// Everything the dependency check reads from its caller. The rest is removed, so that nothing
+// inherited, such as NODE_OPTIONS, can change what it checks.
+const policyVariables = new Set([
+	"HOME",
+	"USERPROFILE",
+	"TEMP",
+	"TMP",
+	"TMPDIR",
+	"RUSTUP_HOME",
+	"RUSTUP_TOOLCHAIN",
+	"CARGO_NET_OFFLINE",
+]);
+
+// The desktop app's dependencies are approved as one exact list with a few dated exceptions, which
+// plain cargo-deny refuses.
+export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): Check {
+	if (!hasApp(ctx.root)) {
+		const args = ["--locked", "check"];
+		const cwd = path.join(ctx.root, "crates");
+		return {
+			where: "crates",
+			shown: `cargo-deny ${args.join(" ")}`,
+			run: () => ctx.run(deny, args, { cwd }),
+		};
+	}
+	const env = Object.fromEntries(
+		Object.entries(ctx.env).map(([name, value]) => [
+			name,
+			policyVariables.has(name) ? value : undefined,
+		]),
+	);
+	return {
+		where: "crates",
+		shown: "cargo-deny with the approved desktop dependencies",
+		run: () =>
+			ctx.node([path.join(ctx.root, "tools/native-dependency-policy/src/finite-policy-ci.ts")], {
+				env: {
+					...env,
+					PATH: ctx.env.PATH ?? ctx.env.Path,
+					SYSTEMROOT: ctx.env.SystemRoot ?? ctx.env.SYSTEMROOT,
+					CARGO: cargo,
+					CARGO_HOME: path.resolve(ctx.env.CARGO_HOME ?? path.join(homedir(), ".cargo")),
+					CARGO_TERM_COLOR: "never",
+					NO_COLOR: "1",
+					DRAFTYAK_CARGO_DENY: deny,
+				},
+			}),
+	};
+}
+
+// The shell is behind Cargo features, so the workspace commands don't compile it. It embeds the
+// built web app, and it needs nothing the dependency check hasn't already seen.
+function appChecks(ctx: StepContext, cargo: string): Check[] {
+	const app = (command: string, feature: string, ...rest: string[]): Check => {
+		const args = [
+			...[command, "--manifest-path", appManifest, "--locked", "--offline"],
+			...["--no-default-features", "--features", feature, ...rest],
+		];
+		return {
+			where: "apps/app",
+			shown: `cargo ${args.join(" ")}`,
+			run: () => ctx.run(cargo, args, { cwd: ctx.root }),
+		};
+	};
+	const web = ["run", "build", "--filter=@draftyak/web"];
+	return [
+		{ where: "apps/web", shown: `turbo ${web.join(" ")}`, run: () => ctx.turbo(web) },
+		app("clippy", "desktop-tests", "--all-targets", "--", "-D", "warnings"),
+		app("clippy", "desktop", "--all-targets", "--", "-D", "warnings"),
+		app("test", "desktop-tests", "--lib", "--test", "shell_acl", "--test", "window_security"),
+		app("build", "desktop", "--bin", "draftyak-desktop"),
+	];
+}
 
 // crates/ is one Cargo workspace. A Cargo.toml under it that is neither the root nor a member's is
 // something no command here builds or tests.
@@ -122,9 +206,17 @@ export const step: Step = {
 			const reason = "cargo-deny not found: the rust profile needs DRAFTYAK_CARGO_DENY or PATH";
 			return { status: "failed", reason };
 		}
-		const stray = await outsideWorkspace(ctx, cargo, manifests);
+		const app = hasApp(ctx.root);
+		const members = app ? [...manifests, appManifest] : manifests;
+		const stray = await outsideWorkspace(ctx, cargo, members);
 		if (stray !== undefined) return { status: "failed", reason: stray };
-		const commands = [{ label: "cargo", command: cargo, args: ["fmt", "--all", "--check"] }];
+		const cwd = path.join(ctx.root, "crates");
+		const crates = (...args: string[]): Check => ({
+			where: "crates",
+			shown: `cargo ${args.join(" ")}`,
+			run: () => ctx.run(cargo, args, { cwd }),
+		});
+		const checks = [crates("fmt", "--all", "--check")];
 		if (deny.file === undefined) {
 			console.log(
 				"rust: cargo-deny isn't on PATH or at DRAFTYAK_CARGO_DENY; CI runs cargo deny check",
@@ -133,23 +225,19 @@ export const step: Step = {
 			const { stdout } = await ctx.capture(deny.file, ["--version"]);
 			console.log(`rust: ${stdout.trim() || "cargo-deny"} at ${deny.file}`);
 			// Ahead of clippy and the tests, so no dependency's build code runs before the policy check.
-			commands.push({ label: "cargo-deny", command: deny.file, args: ["--locked", "check"] });
+			checks.push(dependencyCheck(ctx, cargo, deny.file));
 		}
-		commands.push(
-			{
-				label: "cargo",
-				command: cargo,
-				args: ["clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"],
-			},
-			{ label: "cargo", command: cargo, args: ["test", "--workspace", "--locked"] },
+		checks.push(
+			crates("clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"),
+			crates("test", "--workspace", "--locked"),
 		);
-		const cwd = path.join(ctx.root, "crates");
-		for (const { label, command, args } of commands) {
-			const shown = `${label} ${args.join(" ")}`;
-			console.log(`rust: crates: ${shown}`);
-			const code = await ctx.run(command, args, { cwd });
+		// Only CI's profile builds the shell: on Linux it needs the system's WebKitGTK libraries.
+		if (app && ctx.profile === "rust") checks.push(...appChecks(ctx, cargo));
+		for (const { where, shown, run } of checks) {
+			console.log(`rust: ${where}: ${shown}`);
+			const code = await run();
 			if (code !== 0) {
-				return { status: "failed", reason: `${shown} failed in crates (exit code ${code})` };
+				return { status: "failed", reason: `${shown} failed in ${where} (exit code ${code})` };
 			}
 		}
 		return { status: "passed" };

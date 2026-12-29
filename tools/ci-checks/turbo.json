@@ -19,7 +19,8 @@
         "$TURBO_ROOT$/apps/hub/package.json",
         "$TURBO_ROOT$/spikes/*/ci.json",
         "$TURBO_ROOT$/spikes/*/package.json",
-        "$TURBO_ROOT$/spikes/*/**/Cargo.toml"
+        "$TURBO_ROOT$/spikes/*/**/Cargo.toml",
+        "$TURBO_ROOT$/tools/native-dependency-policy/src/*.ts"
       ]
     }
   }

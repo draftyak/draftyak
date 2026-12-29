@@ -2,8 +2,10 @@
 
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
+import { basename } from "node:path";
 import { setImmediate as turn } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type Suite, suites } from "../e2e/suites.ts";
 
 const doubles = vi.hoisted(() => ({ build: vi.fn(), preview: vi.fn(), spawn: vi.fn() }));
 vi.mock("vite", () => ({ build: doubles.build, preview: doubles.preview }));
@@ -52,11 +54,7 @@ beforeEach(() => {
 	running = undefined;
 	doubles.build.mockImplementation(async ({ configFile }: { readonly configFile: string }) => ({
 		output: [
-			{
-				fileName: configFile.endsWith("vite.virtual-list-e2e.config.ts")
-					? "virtual-list.html"
-					: "index.html",
-			},
+			{ fileName: suites.find(({ vite }) => configFile.endsWith(basename(vite)))?.entry.slice(1) },
 			{ fileName: "DYTEST.js" },
 		],
 	}));
@@ -116,71 +114,99 @@ afterEach(async () => {
 	}
 });
 
-const FIXTURES = [
-	{
-		vite: "vite.e2e.config.ts",
-		playwright: "e2e/playwright.config.ts",
-		paths: ["/", "/DYTEST.js", "/index.html"],
-	},
-	{
-		vite: "vite.virtual-list-e2e.config.ts",
-		playwright: "e2e/virtual-list.playwright.config.ts",
-		paths: ["/DYTEST.js", "/virtual-list.html"],
-	},
-	{
-		vite: "vite.app-e2e.config.ts",
-		playwright: "e2e/app.playwright.config.ts",
-		paths: ["/", "/DYTEST.js", "/index.html"],
-	},
-	{
-		vite: "vite.config.ts",
-		playwright: "e2e/shipped-app.playwright.config.ts",
-		paths: ["/", "/DYTEST.js", "/index.html"],
-	},
-];
-function lastParts(path: string | undefined, count: number): string | undefined {
-	return path?.split(/[\\/]/u).slice(-count).join("/");
+function select(...args: string[]): void {
+	process.argv = [process.execPath, "DYTEST-browser-runner", ...args];
 }
-/** Ends the browser process of one fixture and waits until the runner closes its server. */
-async function passFixture(index: number): Promise<void> {
-	await vi.waitFor(() => expect(invocations).toHaveLength(index + 1));
-	invocations[index]?.child.close(0);
+/** Expects the next test process to belong to this suite, and lets it end. */
+async function finishSuite(at: number, suite: Suite, projects: string[], code = 0): Promise<void> {
+	await vi.waitFor(() => expect(invocations).toHaveLength(at + 1));
+	const { args = [], paths, child } = invocations[at] ?? {};
+	// Nothing here may let a suite without tests pass, as Playwright's own option would.
+	expect(args.slice(1).map((value) => value.replace(/^.*[\\/]/, ""))).toEqual([
+		"test",
+		"--config",
+		basename(suite.playwright),
+		...projects,
+	]);
+	expect(paths).toEqual(
+		[suite.entry, "/DYTEST.js", ...(suite.entry === "/index.html" ? ["/"] : [])].sort(),
+	);
+	child?.close(code);
 	await flush();
-	expect(servers[index]?.close).toHaveBeenCalledTimes(1);
-	expect(doubles.build).toHaveBeenCalledTimes(index + 1);
+	expect(servers[at]?.close).toHaveBeenCalledTimes(1);
+	expect(doubles.build).toHaveBeenCalledTimes(at + 1);
+	servers[at]?.finish();
 }
 
-it("runs every fixture with exact project/catalogues after child close and server join", async () => {
+it("runs every suite in its order, each after the one before has ended completely", async () => {
 	const run = start();
-	for (const [index, fixture] of FIXTURES.entries()) {
-		await passFixture(index);
-		for (const double of [doubles.build, doubles.preview])
-			expect(lastParts(double.mock.calls[index]?.[0].configFile, 1)).toBe(fixture.vite);
-		const args = invocations[index]?.args ?? [];
-		expect(lastParts(args[args.indexOf("--config") + 1], 2)).toBe(fixture.playwright);
-		expect(args.slice(-1)).toEqual(["--project=chromium"]);
-		expect(invocations[index]?.paths).toEqual(fixture.paths);
-		servers[index]?.finish();
-	}
+	for (const [at, suite] of suites.entries()) await finishSuite(at, suite, ["--project=chromium"]);
 	await run;
 	expect(process.exitCode).toBeUndefined();
-	expect(doubles.build).toHaveBeenCalledTimes(FIXTURES.length);
+	expect(doubles.build).toHaveBeenCalledTimes(suites.length);
 });
 
-it("reports cancellation during the final server cleanup", async () => {
+it.each(suites)("runs only $name when it is named", async (suite) => {
+	select(suite.name, "--project=webkit");
 	const run = start();
-	const last = FIXTURES.length - 1;
-	for (let index = 0; index < last; index++) {
-		await passFixture(index);
-		servers[index]?.finish();
-	}
-	await passFixture(last);
+	await finishSuite(0, suite, ["--project=webkit"]);
+	await run;
+	expect(process.exitCode).toBeUndefined();
+	expect(doubles.build).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+	["inbox"],
+	["--", "inbox"],
+	["inbox", "--", "--project=chromium", "--project=webkit"],
+	["--project=webkit", "inbox"],
+])("finds the name and the projects in %j", async (...args) => {
+	select(...args);
+	const inbox = suites.find(({ name }) => name === "inbox");
+	if (inbox === undefined) throw new Error("DYTEST missing suite");
+	const run = start();
+	await finishSuite(
+		0,
+		inbox,
+		args.filter((value) => value.startsWith("--project")),
+	);
+	await run;
+	expect(doubles.build).toHaveBeenCalledTimes(1);
+});
+
+it("passes a failing suite on and starts no other", async () => {
+	const run = start();
+	await finishSuite(0, suites[0] as Suite, ["--project=chromium"], 3);
+	await run;
+	expect(process.exitCode).toBe(3);
+	expect(doubles.build).toHaveBeenCalledTimes(1);
+});
+
+it.each([[["DYTEST"]], [["inbox", "flags"]], [["inbox", "inbox"]], [["Inbox"]], [[""]]])(
+	"refuses the names %j before any fixture starts",
+	async (names) => {
+		select(...names);
+		await expect(start()).rejects.toThrow(
+			`Browser tests accept one suite name: ${suites.map(({ name }) => name).join(", ")}`,
+		);
+		expect(doubles.build).not.toHaveBeenCalled();
+		expect(doubles.spawn).not.toHaveBeenCalled();
+	},
+);
+
+it("reports cancellation during the final server cleanup", async () => {
+	select("review");
+	const run = start();
+	await vi.waitFor(() => expect(invocations).toHaveLength(1));
+	invocations[0]?.child.close(0);
+	await flush();
+	expect(servers[0]?.close).toHaveBeenCalledTimes(1);
 	const stop = process
 		.listeners("SIGTERM")
 		.find((listener) => !originalSignals.get("SIGTERM")?.includes(listener));
 	if (!stop) throw new Error("DYTEST missing own stop callback");
 	Reflect.apply(stop, process, []);
-	servers[last]?.finish();
+	servers[0]?.finish();
 	await run;
 	expect(process.exitCode).toBe(1);
 });
@@ -260,7 +286,7 @@ it("joins the current child/server after interruption and starts no next fixture
 it.each([["--project=firefox"], ["--project=chromium", "--project=chromium"], ["--unknown"]])(
 	"refuses unsupported selection %j before any fixture starts",
 	async (...args) => {
-		process.argv = [process.execPath, "DYTEST-browser-runner", ...args];
+		select(...args);
 		await expect(start()).rejects.toThrow(
 			"Browser tests accept only explicit chromium/webkit project selections",
 		);

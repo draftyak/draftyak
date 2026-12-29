@@ -75,6 +75,8 @@ export function bundle(
 		readonly manifestText?: string;
 		readonly version?: string;
 		readonly entry?: string;
+		/** The entry module's own text; by default it only marks that it ran. */
+		readonly body?: string;
 		readonly metadata?: Record<string, unknown>;
 		readonly extras?: readonly TarEntry[];
 		readonly missingManifest?: boolean;
@@ -100,7 +102,7 @@ export function bundle(
 	const entry = entries.find((entry) => entry.name === "package/index.mjs");
 	if (!entry) throw new Error("DYTEST missing entry");
 	entry.name = `package/${entryName}`;
-	entry.body = entryBody;
+	entry.body = options.body ?? entryBody;
 	return {
 		id,
 		...makePinnedPackage(entries, { name, version, entry: entryName }),
@@ -179,6 +181,14 @@ function writable(name: string): void {
 	if (stat.isSymbolicLink()) return;
 	chmodSync(name, stat.isDirectory() ? 0o700 : 0o600);
 	if (stat.isDirectory()) for (const child of readdirSync(name)) writable(path.join(name, child));
+}
+
+/** Removes one unpacked package from a fixture's plugin folder. */
+export function removeUnpacked(directory: string): void {
+	if (!fixtures.some(({ fixture: f }) => path.dirname(directory) === f.root))
+		throw new Error("Unowned plugin folder");
+	writable(directory);
+	rmSync(directory, { recursive: true });
 }
 
 /** Closes each installer, then removes only the fixture folders created here and checks none is left. */

@@ -299,7 +299,7 @@ export type AccountModeView = "full" | "read_only" | "unavailable";
 export type PreclaimVerdict =
 	| { readonly kind: "claim"; readonly early: number; readonly late: number }
 	| { readonly kind: "void"; readonly reason: "missed" | "new_reply" | "channel_changed" }
-	/** Final: the caller cancels the item (CANCELLED), as a switch to read_only does. */
+	/** Final: the caller ends the item, so an approval from before never counts again. */
 	| { readonly kind: "cancel"; readonly reason: "read_only" }
 	| {
 			readonly kind: "hold";

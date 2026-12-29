@@ -1,6 +1,7 @@
 import type { OperationReview, SignedEnvelope } from "@draftyak/protocol/device-api";
 import type { ConfirmationPreset, DeviceCapability } from "@draftyak/protocol/entities/device";
 import type { NativeDeviceAuthority } from "../../src/identity/device-confirmation/session-authority.ts";
+import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import type { NativeFixture } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -14,7 +15,8 @@ const [
 	{ pairingExchange },
 	sessions,
 	{ connectFakeDevice },
-	{ nativeDeviceAuthority, nativePairingWindows },
+	{ nativeApprovals, nativeDeviceAuthority, nativePairingWindows },
+	{ createPendingAdminService },
 	{ EventLog },
 	{ WorkDatabase },
 	{ openNativeDeviceApi },
@@ -25,6 +27,7 @@ const [
 	import("../lifecycle/session-helpers.ts"),
 	import("../support/fake-device/harness.ts"),
 	import("../../src/lifecycle/session.ts"),
+	import("../../src/identity/pending-admin/service.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
 	import("../../src/api/device/context.ts"),
@@ -50,6 +53,8 @@ export interface DeviceHub {
 	readonly session: HubSession;
 	readonly transport: NativeFixture;
 	readonly authority: NativeDeviceAuthority;
+	/** What the device routes serve to an approver. */
+	readonly approvals: PendingAdminService;
 	/** The approver that bootstrap confirmed. */
 	readonly owner: PairedDevice;
 	/** Closes the hub and opens it again on the same data folder; every connection is new. */
@@ -119,18 +124,20 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 		throw error;
 	}
 	const authority = (): NativeDeviceAuthority => nativeDeviceAuthority(live());
+	const approvals = (): PendingAdminService => createPendingAdminService(nativeApprovals(live()));
 	const sign: DeviceHub["sign"] = (approver, candidate, preset = "desktop", pin = PIN) => {
 		const { peer } = approver.device;
-		const { confirmation } = authority();
-		const { id } = confirmation.open(peer, { kind: "pair-confirm", ids: [candidate.id], preset });
-		const review = confirmation.review(peer, id);
-		const challenge = confirmation.issue(peer, id);
+		const service = approvals();
+		const { id } = service.open(peer, { kind: "pair-confirm", ids: [candidate.id], preset });
+		const review = service.review(peer, id);
+		const request = { kind: "pair-confirm.v1", id } as const;
+		const challenge = service.challenge(peer, request);
 		return {
 			operation: id,
 			review,
 			envelope: approver.client.envelope({
 				challenge,
-				request: { kind: "pair-confirm.v1", id },
+				request,
 				review,
 				device: approver.id,
 				pin,
@@ -146,6 +153,9 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 		},
 		get authority() {
 			return authority();
+		},
+		get approvals() {
+			return approvals();
 		},
 		get owner() {
 			return owner;
@@ -193,7 +203,7 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 		sign,
 		async confirm(approver, candidate, preset) {
 			const { envelope } = sign(approver, candidate, preset);
-			await authority().confirmation.accept(approver.device.peer, envelope);
+			await approvals().accept(approver.device.peer, "pair-confirm.v1", envelope);
 		},
 		held(device) {
 			const { authorizer, store } = wire();

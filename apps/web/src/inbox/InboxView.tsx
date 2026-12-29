@@ -25,11 +25,18 @@ import {
 	type InboxWorkspaceComposer,
 	type InboxWorkspaceProps,
 } from "./InboxWorkspace.tsx";
+import type { ListPlace } from "./list-place.ts";
 import { displayTime } from "./presentation.ts";
 import "./inbox-view.css";
 
+export type KnownAccounts = Extract<InboxWorkspaceAccounts, { readonly status: "ready" }>;
+
 export interface InboxViewProps {
 	readonly accounts: InboxWorkspaceAccounts;
+	/** What was known before, for a view that opens while the accounts are read or can't be. */
+	readonly lastAccounts?: KnownAccounts | undefined;
+	/** With this the list of conversations comes back where it was left. */
+	readonly listPlace?: ListPlace | undefined;
 	readonly selectedAccountId: Account["id"] | null;
 	readonly onSelectAccount: (id: Account["id"]) => void;
 	/** Both controllers belong to the caller, who also closes them. */
@@ -37,6 +44,8 @@ export interface InboxViewProps {
 	readonly conversation: ConversationController;
 	/** The reply draft of the open conversation. One for another conversation counts as loading. */
 	readonly composer?: InboxWorkspaceComposer;
+	/** Asked before the owner leaves the open conversation. False keeps it open. */
+	readonly confirmLeave?: () => Promise<boolean>;
 }
 
 interface PageWords {
@@ -63,8 +72,8 @@ const MESSAGE_WORDS: PageWords = {
 };
 
 const NOTHING_OPEN: ConversationSnapshot = Object.freeze({ status: "none", conversation: null });
-const PANES =
-	".inbox-workspace__list, .inbox-workspace__detail, .inbox-workspace__composer, .inbox-view";
+const REPLY = ".inbox-workspace__composer";
+const PANES = `.inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
 
 function accountNote(account: Account, empty: boolean): string | undefined {
 	const { historyLimitDays: days } = account;
@@ -182,11 +191,14 @@ function bodyPresentation(
 /** The inbox of one account, fed by its two controllers. Everything from the hub stays text. */
 export function InboxView({
 	accounts,
+	lastAccounts,
+	listPlace,
 	selectedAccountId,
 	onSelectAccount,
 	conversations,
 	conversation,
 	composer,
+	confirmLeave,
 }: InboxViewProps): ReactElement {
 	const list = useSyncExternalStore(
 		conversations.subscribe,
@@ -199,7 +211,7 @@ export function InboxView({
 		conversation.getSnapshot,
 	);
 	const ready = accounts.status === "ready" ? accounts : undefined;
-	const [lastReady, setLastReady] = useState(ready);
+	const [lastReady, setLastReady] = useState(ready ?? lastAccounts);
 	if (ready !== undefined && ready !== lastReady) setLastReady(ready);
 	// The accounts are read again after every event. Meanwhile the last known ones stay.
 	const known = ready ?? lastReady;
@@ -214,7 +226,9 @@ export function InboxView({
 	}, [accountsKnown, accountId, conversations, conversation]);
 
 	const root = useRef<HTMLDivElement>(null);
-	const focused = useRef<{ readonly element: Element; readonly pane: Element | null } | null>(null);
+	const focused = useRef<{ readonly element: Element; readonly pane: HTMLElement | null } | null>(
+		null,
+	);
 	useLayoutEffect(() => {
 		const last = focused.current;
 		if (last === null || last.element.isConnected) return;
@@ -223,13 +237,18 @@ export function InboxView({
 		if (activeElement !== null && activeElement !== body) return;
 		// The focused control went away with its state. The keyboard goes on in the same pane.
 		const pane = last.pane?.isConnected ? last.pane : root.current;
-		const target =
-			pane?.querySelector<HTMLElement>('[aria-current="true"]') ??
-			pane?.querySelector<HTMLElement>('[tabindex="-1"], button');
+		// In a reply that is its start, since the first button can be disabled and the next is far below.
+		const target = pane?.matches(REPLY)
+			? pane
+			: (pane?.querySelector<HTMLElement>('[aria-current="true"]') ??
+				pane?.querySelector<HTMLElement>('[tabindex="-1"], button:enabled') ??
+				pane);
 		target?.focus();
 	});
 
 	const rows = list.status === "ready" && list.accountId === accountId ? list : undefined;
+	const unavailable =
+		list.accountId === accountId && (list.status === "error" || list.status === "missing");
 	const open =
 		rows !== undefined && detail.conversation?.accountId === accountId ? detail : NOTHING_OPEN;
 	const shown =
@@ -237,16 +256,22 @@ export function InboxView({
 	const conversationId = shown?.id ?? null;
 	const scope = { accountId, conversationId };
 
+	async function leave(go: () => void): Promise<void> {
+		if (confirmLeave === undefined || (await confirmLeave())) go();
+	}
+
 	function selectConversation(id: string): void {
 		const row = rows?.conversations.find((entry) => entry.id === id);
-		if (row !== undefined) conversation.open(row);
+		if (row !== undefined && id !== conversationId) void leave(() => conversation.open(row));
 	}
 
 	function back(): void {
-		const panel = root.current?.querySelector<HTMLElement>(".inbox-panel");
-		const row = panel?.querySelector<HTMLElement>('[aria-current="true"]');
-		(row ?? panel)?.focus();
-		conversation.open(null);
+		void leave(() => {
+			const panel = root.current?.querySelector<HTMLElement>(".inbox-panel");
+			const row = panel?.querySelector<HTMLElement>('[aria-current="true"]');
+			(row ?? panel)?.focus();
+			conversation.open(null);
+		});
 	}
 
 	const conversationList: InboxWorkspaceProps["conversationList"] = {
@@ -254,8 +279,9 @@ export function InboxView({
 		data:
 			rows !== undefined
 				? { status: "ready", items: rows.conversations }
-				: { status: list.status === "error" && list.accountId === accountId ? "error" : "loading" },
+				: { status: unavailable ? "error" : "loading" },
 		selectedConversationId: conversationId,
+		place: listPlace,
 		intents: { selectConversation, retry: conversations.retry },
 		footer: rows !== undefined && (
 			<PageControls
@@ -304,7 +330,7 @@ export function InboxView({
 			className="inbox-view"
 			tabIndex={-1}
 			onFocusCapture={({ target }: FocusEvent) => {
-				focused.current = { element: target, pane: target.closest(PANES) };
+				focused.current = { element: target, pane: target.closest<HTMLElement>(PANES) };
 			}}
 			onBlurCapture={() => {
 				focused.current = null;
