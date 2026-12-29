@@ -8,7 +8,7 @@ import {
 	type GmailFlowClientRequest,
 	type GmailFlowRelayRequest,
 } from "@draftyak/protocol/oauth-relay";
-import { NativeAccounts } from "../../../accounts/records.ts";
+import { type EndAccountSends, NativeAccounts } from "../../../accounts/records.ts";
 import type { AuditChain } from "../../../audit/chain.ts";
 import type { Authorizer } from "../../../authz/authorizer.ts";
 import { AuthzError } from "../../../authz/errors.ts";
@@ -20,6 +20,7 @@ import type { DeviceGrant } from "../../../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../../../jobs/database.ts";
 import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../../kernel/clock.ts";
 import { newId } from "../../../kernel/ids.ts";
+import { endNativeAccountSends } from "../../../outbox/void-triggers.ts";
 import type { EgressPolicy } from "../../../plugins/broker/network/index.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../../../store/store.ts";
 import { type GmailAccountClientOptions, GmailAccountClients } from "./account-clients.ts";
@@ -182,6 +183,8 @@ export class GmailSignIn {
 	/** Each connected mailbox's client, and the refresh built on it. */
 	readonly clients: GmailAccountClients;
 	#flow: Flow | undefined;
+	/** Set during the acceptance of a sign-in that takes the right to send from an account. */
+	#endSends: EndAccountSends | undefined;
 
 	constructor(options: GmailSignInOptions) {
 		const { store, vault, audit, egressPolicy, withOutbox, clock = systemClock } = options;
@@ -203,10 +206,12 @@ export class GmailSignIn {
 		});
 		this.#accounts = new FlowAccounts(
 			this.#database,
-			new NativeAccounts(this.#database, events, audit, now),
+			new NativeAccounts(this.#database, events, audit, now, (sql, accountId) =>
+				(this.#endSends ?? refuseFlow("UNAVAILABLE"))(sql, accountId),
+			),
 			this.clients,
 		);
-		this.write((scope, sql) => {
+		this.#write((scope, sql) => {
 			for (const left of interruptFlows(sql)) {
 				if (left.reason === "interrupted") this.#audit(sql, left, "ended.interrupted", HUB);
 				if (left.cleanup !== "none") this.#audit(sql, left, `cleanup.${left.cleanup}`, HUB);
@@ -222,7 +227,7 @@ export class GmailSignIn {
 			this.#options.store.read((sql) => this.#admit(sql, peer));
 			this.clients.credentials.endLeftSends();
 			const previous = this.#flow;
-			const flow = this.write((scope, sql): Flow => {
+			const flow = this.#write((scope, sql): Flow => {
 				const grant = this.#admit(sql, peer);
 				const { installations, approvals } = this.#options;
 				const installation = approvals && installations?.current(sql);
@@ -363,7 +368,7 @@ export class GmailSignIn {
 	review(peer: NativeDevicePeer, accountId: string): GmailConnectReview {
 		return this.#run(() => {
 			const flow = this.#flow;
-			const found = this.write((scope, sql) => {
+			const found = this.#write((scope, sql) => {
 				const grant = this.#admit(sql, peer);
 				if (flow?.row.accountId !== accountId || !sameDevice(flow.device, grant))
 					return refuseFlow("NOT_FOUND");
@@ -390,12 +395,20 @@ export class GmailSignIn {
 		});
 	}
 
-	/** The transaction an approval is accepted in, so that `complete` can share it. */
+	/**
+	 * The transaction an approval is accepted in, so that `complete` can share it. What still waits to
+	 * be sent from an account that may only read from now on ends in it.
+	 */
 	write<T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T {
-		return this.#database.write((scope) => {
-			const result = work(scope, this.#database.sql(scope));
-			this.#last.get(scope)?.();
-			return result;
+		const row = this.#flow?.row;
+		if (row === undefined || row.reconnect === 0 || row.mode === "full") return this.#write(work);
+		return this.#options.withOutbox((outbox) => {
+			this.#endSends = endNativeAccountSends(outbox);
+			try {
+				return this.#write(work);
+			} finally {
+				this.#endSends = undefined;
+			}
 		});
 	}
 
@@ -472,6 +485,13 @@ export class GmailSignIn {
 		return "[REDACTED]";
 	}
 
+	#write<T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T {
+		return this.#database.write((scope) => {
+			const result = work(scope, this.#database.sql(scope));
+			this.#last.get(scope)?.();
+			return result;
+		});
+	}
 	#run<T>(work: () => T): T {
 		try {
 			if (this.#closing.signal.aborted) return refuseFlow("UNAVAILABLE");
@@ -630,7 +650,7 @@ export class GmailSignIn {
 		to: "exchanging" | "review",
 	): GmailFlowReason | undefined {
 		try {
-			return this.write((scope, sql) => {
+			return this.#write((scope, sql) => {
 				const reason = this.#blocked(scope, sql, flow);
 				if (reason !== undefined) return reason;
 				if (!moveFlow(sql, flow.row.id, from, to)) return "store-failed";
@@ -712,7 +732,7 @@ export class GmailSignIn {
 	}
 	#save(flow: Flow): void {
 		try {
-			this.write((scope, sql) => this.#saveEnd(scope, sql, flow));
+			this.#write((scope, sql) => this.#saveEnd(scope, sql, flow));
 			flow.saved = true;
 		} catch {
 			flow.saved = false;
@@ -747,7 +767,7 @@ export class GmailSignIn {
 		else {
 			let cleanup: GmailFlowCleanup = "unconfirmed";
 			try {
-				const sharing = this.write((scope) =>
+				const sharing = this.#write((scope) =>
 					this.#accounts.sharing(scope, row, client.clientId, address),
 				);
 				if (sharing !== undefined) cleanup = sharing;
@@ -800,7 +820,7 @@ export class GmailSignIn {
 			if (this.#remainingMs(flow) === 0) return this.#end(flow, "expired");
 			let reason: GmailFlowReason | undefined;
 			try {
-				reason = this.write((scope, sql) => this.#blocked(scope, sql, flow));
+				reason = this.#write((scope, sql) => this.#blocked(scope, sql, flow));
 			} catch {
 				reason = "store-failed";
 			}
