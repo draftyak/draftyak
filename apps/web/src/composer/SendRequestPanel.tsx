@@ -78,6 +78,7 @@ const LOST =
 const BLOCKS: Readonly<Partial<Record<SendBlock, string>>> = {
 	locked: "An approved send holds this reply, so you can't ask for another one now.",
 	saving: "Wait until your text is saved. Only the saved reply can be sent.",
+	discarding: "Wait until it's clear whether the reply was discarded.",
 	undecided: "Decide first which text to keep. Only the saved reply can be sent.",
 	unsaved: "Save your text first. Only the saved reply can be sent.",
 };
