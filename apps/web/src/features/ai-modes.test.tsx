@@ -6,7 +6,8 @@ import {
 	type DraftingAccount,
 	type DraftProvider,
 } from "./ai-drafting/AiDraftingScreen.tsx";
-import type { BillingSlotProps } from "./ai-drafting/billing-slots.tsx";
+import type { BillingSlotProps, DraftFailureProps } from "./ai-drafting/billing-slots.tsx";
+import { DraftFailureHelp } from "./ai-mode-parts.tsx";
 import type { AiModePlugin } from "./ai-mode-store.ts";
 import { type AiModeSlots, addAiMode } from "./ai-modes.ts";
 import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
@@ -25,6 +26,7 @@ function slots(mode = MODE) {
 			mode,
 			label: "DYTEST billing",
 			component: vi.fn((_: BillingSlotProps) => "DYTEST billing part"),
+			failure: vi.fn((_: DraftFailureProps) => "DYTEST failure part"),
 		},
 	} satisfies AiModeSlots;
 }
@@ -82,6 +84,19 @@ describe("a billing mode that a package adds", () => {
 		expect(text()).toContain("DYTEST one, model dytest-1, billing mode DYTEST billing");
 		expect(text()).toContain("DYTEST billing part");
 		expect(added.billing.component.mock.calls[0]?.[0]).toStrictEqual({ instanceId: PLUGIN.id });
+	});
+
+	it("shows what to do about a failed draft of its own plugin, with the code, and of no other", () => {
+		const added = slots();
+		add({ ...added, plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: [] } });
+		const failed = { instanceId: PLUGIN.id, reason: "QUOTA_EXCEEDED" };
+		const view = render(<DraftFailureHelp pluginId="dytest-ai" {...failed} />);
+		expect(text()).toContain("DYTEST failure part");
+		expect(added.billing.failure.mock.calls[0]?.[0]).toStrictEqual(failed);
+		for (const other of ["ai-messages-api", "dytest-other"]) {
+			view.rerender(<DraftFailureHelp pluginId={other} {...failed} />);
+			expect(text()).toBe("");
+		}
 	});
 
 	it("is refused for a mode that has a slot, or when its entries name two modes", () => {

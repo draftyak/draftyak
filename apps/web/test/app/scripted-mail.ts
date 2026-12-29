@@ -1,4 +1,4 @@
-import type { ApiDraftAsk, ApiDraftRun } from "@draftyak/client";
+import type { ApiAiInstance, ApiDraftAsk, ApiDraftRun } from "@draftyak/client";
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
@@ -118,12 +118,25 @@ function reply(
 	} as Reply;
 }
 
+const PROVIDER: ApiAiInstance = {
+	id: id(802),
+	name: "DYTEST provider",
+	pluginId: "ai-chat-completions",
+	profile: "dytest-profile",
+	endpoint: "http://127.0.0.1:11434/v1",
+	model: "dytest-model",
+	destination: "local",
+	training: "no-train",
+	state: "enabled",
+	configurationRevision: 1,
+};
+
 function startedRun(value: number, draft: Draft): ApiDraftRun {
 	return {
 		id: id(value),
 		draftId: draft.id,
 		accountId: draft.accountId,
-		instanceId: id(802),
+		instanceId: PROVIDER.id,
 		state: "RUNNING",
 		reason: null,
 		destination: "local",
@@ -203,6 +216,7 @@ export function scriptedMail(): ScriptedMail {
 		const { pathname, searchParams } = new URL(request.url);
 		const runs = "/api/v1/draft-runs";
 		if (pathname.startsWith(runs)) return answerRun(request, pathname.slice(runs.length));
+		if (pathname === "/api/v1/ai/instances") return { instances: [PROVIDER] };
 		const [, kind, part, rest = ""] =
 			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/\w+)?$/.exec(pathname) ??
 			[];

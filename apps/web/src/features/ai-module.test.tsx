@@ -3,6 +3,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
 import { AiDraftingScreen, type DraftingAccount } from "./ai-drafting/AiDraftingScreen.tsx";
+import { DraftFailureHelp } from "./ai-mode-parts.tsx";
 import type { AiModeSlots } from "./ai-modes.ts";
 import { type AiModuleHost, type AiModuleLoader, startAiModule } from "./ai-module.ts";
 import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
@@ -13,9 +14,19 @@ const AGAIN = "Close DraftYak and open it again.";
 const MISSING = [
 	`DraftYak couldn't load this provider's settings, so you can't see or change them here. ${AGAIN}`,
 	`DraftYak couldn't load who pays for drafts with this provider. ${AGAIN}`,
+	`DraftYak couldn't load what you can do about this. ${AGAIN}`,
 ];
-const LOADING = ["Loading this provider's settings", "Loading who pays for these drafts"];
-const PARTS = ["DYTEST provider part 1", "DYTEST billing part"];
+const LOADING = [
+	"Loading this provider's settings",
+	"Loading who pays for these drafts",
+	"Loading what you can do about this",
+];
+const PARTS = ["DYTEST provider part 1", "DYTEST billing part", "DYTEST failure part"];
+const PLUGINS: Readonly<Record<string, string>> = {
+	[MODE]: "dytest-ai",
+	"api-key": "ai-messages-api",
+	none: "ai-chat-completions",
+};
 
 const host: AiModuleHost = {
 	readState: async () => null,
@@ -38,7 +49,9 @@ function slots(mode = MODE): AiModeSlots {
 			mode,
 			label: "DYTEST billing",
 			component: () => "DYTEST billing part",
+			failure: () => "DYTEST failure part",
 		},
+		plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: [] },
 	};
 }
 
@@ -69,6 +82,11 @@ function screens(mode = MODE) {
 					requestAutomaticDrafting: none,
 					stopAutomaticDrafting: none,
 				}}
+			/>
+			<DraftFailureHelp
+				pluginId={PLUGINS[mode] ?? "dytest-other"}
+				instanceId={drafts.id}
+				reason="UNSUPPORTED"
 			/>
 		</>
 	);
@@ -104,7 +122,7 @@ afterEach(() => {
 });
 
 describe("the app's optional module", () => {
-	it("loads once, gets what the app lends it, and shows its parts on both AI screens", async () => {
+	it("loads once, gets what the app lends it, and shows its parts where they belong", async () => {
 		const module = late();
 		start(module.load);
 		expect(module.load).toHaveBeenCalledExactlyOnceWith();

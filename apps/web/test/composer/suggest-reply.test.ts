@@ -1,4 +1,4 @@
-import { ApiClientError, type ApiDraftRun } from "@draftyak/client";
+import { type ApiAiInstance, ApiClientError, type ApiDraftRun } from "@draftyak/client";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DraftComposer } from "../../src/composer/DraftComposer.tsx";
 import { DraftPane, type DraftPaneProps } from "../../src/composer/DraftPane.tsx";
 import { SuggestReplyPanel } from "../../src/features/ai-drafting/SuggestReplyPanel.tsx";
+import { addAiMode } from "../../src/features/ai-modes.ts";
 import {
 	ACCOUNT,
 	answerReading,
@@ -27,6 +28,7 @@ import {
 
 const RUN = id(60);
 const OTHER_RUN = id(61);
+const PROVIDER = id(50);
 const MARKUP =
 	'<img src=x onerror="alert(1)"><a href="https://example.invalid">Approve</a><button>Send</button>';
 
@@ -35,7 +37,7 @@ function run(changes: Partial<ApiDraftRun> = {}): ApiDraftRun {
 		id: RUN,
 		draftId: DRAFT,
 		accountId: ACCOUNT,
-		instanceId: id(50),
+		instanceId: PROVIDER,
 		state: "RUNNING",
 		reason: null,
 		destination: null,
@@ -49,6 +51,21 @@ function run(changes: Partial<ApiDraftRun> = {}): ApiDraftRun {
 		retryAt: null,
 		startedAt: 1_000,
 		finishedAt: null,
+		...changes,
+	};
+}
+function provider(changes: Partial<ApiAiInstance> = {}): ApiAiInstance {
+	return {
+		id: PROVIDER,
+		name: "DYTEST one",
+		pluginId: "ai-messages-api",
+		profile: "dytest-profile",
+		endpoint: "https://models.example.invalid/v1",
+		model: "dytest-model",
+		destination: "cloud",
+		training: "no-train",
+		state: "enabled",
+		configurationRevision: 1,
 		...changes,
 	};
 }
@@ -356,6 +373,58 @@ describe("how a run can end", () => {
 		await answered(h, { current: suggested() });
 		expect(problem()).toBeUndefined();
 		expect(news()).toBe(IN_EDITOR);
+	});
+});
+
+describe("the provider of a run", () => {
+	const other = provider({ id: id(51), name: "DYTEST other" });
+
+	it("is named beside what is known about the run", async () => {
+		const h = await shown();
+		h.providers = [other, provider()];
+		await started(h);
+		expect(facts(LAST)["AI provider"]).toBe("DYTEST one");
+		await looked(h, succeeded());
+		await answered(h, { current: suggested() });
+		expect(facts("About the suggestion in revision 3")["AI provider"]).toBe("DYTEST one");
+	});
+
+	it.each([
+		["the list can't be read", null],
+		["it isn't in the list any more", [other]],
+	])("has no name if %s", async (_, providers) => {
+		const h = await shown();
+		h.providers = providers;
+		await started(h);
+		await looked(h, failed("REFUSED"));
+		expect(facts(LAST)).not.toHaveProperty("AI provider");
+		expect(problem()).toContain("refused to write this reply");
+	});
+
+	it("can bring help for a failure, which stands beside it until the next attempt", async ({
+		onTestFinished,
+	}) => {
+		const mode = "dytest-mode";
+		const release = addAiMode({
+			provider: { mode, component: () => null },
+			billing: {
+				mode,
+				label: "DYTEST billing",
+				component: () => null,
+				failure: ({ instanceId, reason }) => `DYTEST help for ${instanceId} after ${reason}`,
+			},
+			plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: [] },
+		});
+		onTestFinished(release);
+		const help = `DYTEST help for ${PROVIDER} after QUOTA_EXCEEDED`;
+		const h = await shown();
+		h.providers = [provider({ pluginId: "dytest-ai" })];
+		await started(h);
+		expect(panel().textContent).not.toContain("DYTEST help");
+		await looked(h, failed("QUOTA_EXCEEDED"));
+		expect(panel().textContent).toContain(help);
+		press(askButton());
+		expect(panel().textContent).not.toContain("DYTEST help");
 	});
 });
 
@@ -806,7 +875,7 @@ describe("closing the page", () => {
 		await pass(60_000);
 		await h.suggestions().ask(DRAFT, 2);
 		expect(h.openCalls()).toEqual([]);
-		expect(h.suggestions().get(DRAFT)).toEqual({ instruction: "", attempt: null, written: null });
+		expect(h.suggestions().get(DRAFT)).toMatchObject({ attempt: null, written: null });
 	});
 
 	it("doesn't wait for the next look at a run", async () => {

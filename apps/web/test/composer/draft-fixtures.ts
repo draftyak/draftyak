@@ -1,4 +1,5 @@
 import { setImmediate as settled } from "node:timers/promises";
+import type { ApiAiInstance } from "@draftyak/client";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/draft";
 import { OutboxItem, type OutboxState } from "@draftyak/protocol/entities/outbox";
@@ -132,6 +133,8 @@ export interface Harness {
 	readonly requests: SendRequests;
 	/** Made on the first use, because it reads the run of every suggestion that a draft shows. */
 	readonly suggestions: () => Suggestions;
+	/** The hub answers at once with these. Null: they can't be read. */
+	providers: readonly ApiAiInstance[] | null;
 	readonly calls: readonly Call[];
 	readonly names: () => readonly CallName[];
 	/** The oldest call of this name that still waits for its answer. */
@@ -179,6 +182,10 @@ export function harness(): Harness {
 		askForDraft: (value, options) => send("ask", [value], options?.signal),
 		getDraftRun: (runId, options) => send("run", [runId], options?.signal),
 		stopDraftRun: (runId, options) => send("stop", [runId], options?.signal),
+		async listAiInstances() {
+			if (value.providers === null) throw new Error("DYTEST private failure");
+			return { instances: structuredClone([...value.providers]) };
+		},
 	};
 	const controller = createDraftController(client);
 	let suggestions: Suggestions | undefined;
@@ -186,6 +193,7 @@ export function harness(): Harness {
 		controller,
 		requests: createSendRequests(client, controller),
 		suggestions: () => (suggestions ??= createSuggestions(client, controller)),
+		providers: [],
 		calls,
 		names: () => calls.map(({ name }) => name),
 		waiting(name) {

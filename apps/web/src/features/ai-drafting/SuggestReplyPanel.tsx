@@ -1,4 +1,4 @@
-import type { ApiDraftRun } from "@draftyak/client";
+import type { ApiAiInstance, ApiDraftRun } from "@draftyak/client";
 import {
 	type KeyboardEvent,
 	type MouseEvent,
@@ -11,6 +11,7 @@ import { useKeptFocus } from "../../approvals/use-kept-focus.ts";
 import type { ReadyDraft } from "../../composer/draft-controller.ts";
 import { displayTime } from "../../inbox/presentation.ts";
 import { keyedOccurrences } from "../../platform/keyed-occurrences.ts";
+import { DraftFailureHelp } from "../ai-mode-parts.tsx";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
 import {
 	askRefusalText,
@@ -99,9 +100,12 @@ function leftOutTexts({
 /** What a run used, and what the model wrote to the owner. Its words are never more than text. */
 function RunFacts({
 	run,
+	provider,
 	title,
 }: {
 	readonly run: ApiDraftRun;
+	/** Undefined while the page doesn't know it, or if the hub has it no longer. */
+	readonly provider: ApiAiInstance | undefined;
 	readonly title: ReactNode;
 }): ReactElement {
 	const { destination, model, ownerNotes, questions, retryAt, state, tokens } = run;
@@ -113,6 +117,14 @@ function RunFacts({
 		<section aria-labelledby={id}>
 			<h4 id={id}>{title}</h4>
 			<dl>
+				{provider !== undefined && (
+					<>
+						<dt>AI provider</dt>
+						<dd>
+							<bdi>{provider.name}</bdi>
+						</dd>
+					</>
+				)}
 				<dt>Model</dt>
 				<dd>
 					<bdi>{model}</bdi>
@@ -177,7 +189,7 @@ export function SuggestReplyPanel({
 	const state = useSyncExternalStore(suggestions.subscribe, read, read);
 	const id = useId();
 	const keptFocus = useKeptFocus();
-	const { attempt, instruction, written } = state;
+	const { attempt, instruction, written, providers } = state;
 	const block = askBlock(snapshot, state);
 	const suggested = suggestedRevision(snapshot);
 	const about = written !== null && written.id === suggested?.author.id ? written : null;
@@ -186,6 +198,10 @@ export function SuggestReplyPanel({
 		(attempt?.status === "ended" && attempt.run.state !== "SUCCEEDED")
 			? attempt.run
 			: null;
+	const providerOf = (run: ApiDraftRun): ApiAiInstance | undefined =>
+		providers.find((provider) => provider.id === run.instanceId);
+	const failed = tried?.state === "FAILED" ? tried : null;
+	const failedAt = failed === null ? undefined : providerOf(failed);
 	const problem = problemText(attempt);
 	const why = block === null ? undefined : BLOCKS[block];
 	const ask = ({ detail }: MouseEvent): void => {
@@ -263,13 +279,27 @@ export function SuggestReplyPanel({
 					</p>
 				)}
 			</div>
+			{failed !== null && failedAt !== undefined && (
+				<DraftFailureHelp
+					key={`${failed.id}-help`}
+					pluginId={failedAt.pluginId}
+					instanceId={failedAt.id}
+					reason={failed.reason ?? ""}
+				/>
+			)}
 			{tried !== null && tried.id !== about?.id && (
-				<RunFacts key={tried.id} run={tried} title="About the last attempt" />
+				<RunFacts
+					key={tried.id}
+					run={tried}
+					provider={providerOf(tried)}
+					title="About the last attempt"
+				/>
 			)}
 			{about !== null && (
 				<RunFacts
 					key={about.id}
 					run={about}
+					provider={providerOf(about)}
 					title={<>About the suggestion in revision {suggested?.rev}</>}
 				/>
 			)}

@@ -1,4 +1,6 @@
 import {
+	type ApiAiInstance,
+	type ApiAiInstanceList,
 	ApiClientError,
 	type ApiDraftAsk,
 	type ApiDraftAskAnswer,
@@ -22,6 +24,8 @@ export interface SuggestionsClient {
 	getDraftRun(runId: string, options?: CallOptions): Promise<ApiDraftRun>;
 	/** Answers with how the run ended. */
 	stopDraftRun(runId: string, options?: CallOptions): Promise<ApiDraftRun>;
+	/** A run names its provider by id only. */
+	listAiInstances(options?: CallOptions): Promise<ApiAiInstanceList>;
 }
 
 /** How the owner's newest request for a suggestion went. */
@@ -51,6 +55,8 @@ export interface SuggestionState {
 	readonly attempt: SuggestionAttempt | null;
 	/** The run that wrote the draft's newest suggested revision, once it is read. */
 	readonly written: ApiDraftRun | null;
+	/** The hub's providers as they were read last. Empty until a run needs the name of one. */
+	readonly providers: readonly ApiAiInstance[];
 }
 
 /** Why no suggestion can be asked for. "never": the draft isn't open any more, or isn't a mail. */
@@ -73,7 +79,12 @@ export interface Suggestions {
 	close(): Promise<void>;
 }
 
-const NOTHING: SuggestionState = Object.freeze({ instruction: "", attempt: null, written: null });
+const NOTHING: SuggestionState = frozen({
+	instruction: "",
+	attempt: null,
+	written: null,
+	providers: [],
+});
 /** The hub's limit for an instruction, in UTF-8 bytes of its normalized text. */
 const INSTRUCTION_BYTES = 8_000;
 const FIRST_LOOK_MS = 1_000;
@@ -190,6 +201,13 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		});
 	}
 
+	/** A list that can't be read, or that no longer has the provider, only leaves its name out. */
+	async function readProviders(draftId: string, instanceId: string): Promise<void> {
+		if (get(draftId).providers.some(({ id }) => id === instanceId)) return;
+		const list = await client.listAiInstances({ signal }).catch(() => undefined);
+		if (list !== undefined && states.has(draftId)) put(draftId, { providers: list.instances });
+	}
+
 	/** The hub tells by itself only that a draft changed, so a run that fails has to be looked at. */
 	async function watch(
 		draftId: string,
@@ -198,6 +216,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		own: boolean,
 	): Promise<void> {
 		put(draftId, { attempt: { status: "running", run, own, stop: "idle", unseen: false } });
+		void track(readProviders(draftId, run.instanceId));
 		settle(draftId, run);
 		let wait = FIRST_LOOK_MS;
 		while (waiting(draftId, run.id) !== undefined) {
@@ -275,11 +294,13 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		const run = await client.getDraftRun(runId, { signal }).catch(() => undefined);
 		const draft = shown(draftId);
 		if (
-			run?.draftId === draftId &&
-			draft !== undefined &&
-			suggestedRevision(draft)?.author.id === runId
+			run?.draftId !== draftId ||
+			draft === undefined ||
+			suggestedRevision(draft)?.author.id !== runId
 		)
-			put(draftId, { written: run });
+			return;
+		put(draftId, { written: run });
+		await readProviders(draftId, run.instanceId);
 	}
 
 	/** Keeps only what the owner wrote and what is still open. */
