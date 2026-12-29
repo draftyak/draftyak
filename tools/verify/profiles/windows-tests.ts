@@ -15,15 +15,16 @@ const hubPart = (mail: "false" | "only"): Part => ({
 	filter: "--filter=@draftyak/hub",
 	env: { DRAFTYAK_HUB_MAIL_TESTS: mail },
 });
+type Partition = "gate" | "hub" | "hub-mail" | "other";
 // What a partition takes of each selection; null takes nothing. The vitest.config.ts of tools/verify
 // and of apps/hub read the variables: false leaves a package's named tests out, only runs no others. A
 // positive filter beside the first selection's own would union the two, rather than intersect them.
-const partitions = {
+const partitions: Readonly<Record<Partition, readonly [Part, Part]>> = {
 	gate: [{ env: { DRAFTYAK_GATE_TESTS: "only" } }, null],
 	hub: [null, hubPart("false")],
 	"hub-mail": [null, hubPart("only")],
 	other: [{ env: { DRAFTYAK_GATE_TESTS: "false" } }, { filter: "--filter=!@draftyak/hub" }],
-} as const satisfies Record<string, readonly [Part, Part]>;
+};
 
 function hasHubTests(root: string): boolean {
 	try {
@@ -43,10 +44,7 @@ function hasHubTests(root: string): boolean {
 
 // Keep the default callback, including its policy-first ordering and failure handling. The
 // checked adapter intersects each of its two selections with this profile's test partition.
-export function partitionTests(
-	steps: readonly Step[],
-	partition: keyof typeof partitions,
-): readonly Step[] {
+export function partitionTests(steps: readonly Step[], partition: Partition): readonly Step[] {
 	const tests = stepsFor("default", steps).filter((step) => step.name === "test");
 	if (tests.length !== 1) throw new Error(unsupported);
 	const original = tests[0];
