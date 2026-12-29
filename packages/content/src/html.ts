@@ -49,10 +49,12 @@ import {
 	type HygieneResult,
 	hygieneLimits,
 	instructionLike,
-	linkMarker,
+	placeholder,
+	type ReadMessage,
 	sourceText,
 } from "./hygiene.ts";
 import { boundedText, ContentError } from "./limits.ts";
+import { type LinkTarget, linkTarget } from "./links.ts";
 
 const NONCONTENT = new Set(
 	"script style head title template iframe frame frameset object embed applet svg math noscript canvas audio video source track link meta base input select textarea button option".split(
@@ -2699,7 +2701,7 @@ function appearance(
 	};
 }
 
-export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneResult {
+export function readHtml(input: string, options: HygieneOptions = {}): ReadMessage {
 	boundedText(input);
 	hygieneLimits(options);
 	const { root, elements, inertTextUnits } = boundedDom(input);
@@ -2744,7 +2746,7 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 		return { active, layers };
 	});
 	const output: string[] = [];
-	const links: { index: number; host: string }[] = [];
+	const targets: LinkTarget[] = [];
 	let hidden = inertTextUnits;
 	let suspectedInstructions = instructionLike(input);
 	let lineStart = true;
@@ -2955,8 +2957,10 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 				: states;
 			visibleChild = render(child, childStates, quote) || visibleChild;
 		}
-		if (!isHidden && node.name === "a" && attributes.href && visibleChild)
-			emit(` ${linkMarker(attributes.href, links)}`, quote);
+		if (!isHidden && node.name === "a" && attributes.href && visibleChild) {
+			const target = linkTarget(attributes.href);
+			emit(target ? ` ${placeholder(targets.push(target))}` : " ", quote);
+		}
 		if (!isHidden && BLOCKS.has(node.name)) emit("\n", quote);
 		return visibleChild;
 	}
@@ -2976,5 +2980,9 @@ export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneR
 		},
 	]);
 	for (const child of root.children) render(child, initial, false);
-	return finishHygiene(output.join(""), options, { hidden, links, suspectedInstructions });
+	return finishHygiene(output.join(""), options, { hidden, suspectedInstructions, targets });
+}
+
+export function cleanHtml(input: string, options: HygieneOptions = {}): HygieneResult {
+	return readHtml(input, options).body;
 }

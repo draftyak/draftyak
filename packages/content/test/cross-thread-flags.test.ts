@@ -4,7 +4,7 @@ import {
 	CrossThreadFlagsError,
 	classifySuppliedCrossThreadEmailAndNumberFlags,
 } from "../src/cross-thread-flags.ts";
-import { finishHygiene, linkMarker } from "../src/hygiene.ts";
+import { cleanText } from "../src/hygiene.ts";
 import type { ThreadMessage } from "../src/prompt.ts";
 
 const WARNING = [{ code: "CROSS_THREAD_DATA", severity: "ack" }];
@@ -120,22 +120,11 @@ function aggregateFixture(extra: number) {
 }
 
 function linkedMessage(count: number): ThreadMessage {
-	const links: { index: number; host: string }[] = [];
-	const text = Array.from({ length: count }, (_, index) =>
-		linkMarker(`https://h${index + 1}.example.invalid/path`, links),
+	const text = Array.from(
+		{ length: count },
+		(_, index) => `https://h${index + 1}.example.invalid/path`,
 	).join(" ");
-	return {
-		...message(""),
-		body: finishHygiene(
-			text,
-			{ maxChars: 40_000 },
-			{
-				hidden: 0,
-				suspectedInstructions: false,
-				links,
-			},
-		),
-	};
+	return { ...message(""), body: cleanText(text) };
 }
 
 const CHANNELS = [
@@ -641,6 +630,11 @@ describe("declared resource units and content-free results", () => {
 			},
 		};
 		refuse(makeDraft(), email("unrelated"), [tooMany]);
+	});
+	it("accepts two links to one host", () => {
+		const body = cleanText("https://a.example.invalid/1 https://a.example.invalid/2 123456");
+		expect(body.links).toHaveLength(2);
+		expect(classify(email("123456"), [{ ...message(""), body }])).toStrictEqual(WARNING);
 	});
 	it("counts all snapshotted strings at the exact aggregate byte boundary", () => {
 		const exact = aggregateFixture(0);

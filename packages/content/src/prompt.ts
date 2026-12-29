@@ -117,7 +117,6 @@ function checkedBody(input: unknown): HygieneResult {
 	}
 	if (body.links.length > 512) throw new ContentError("STRUCTURE_LIMIT");
 	const links = new Map<number, string>();
-	const hosts = new Set<string>();
 	for (const link of body.links) {
 		if (
 			!link ||
@@ -128,8 +127,7 @@ function checkedBody(input: unknown): HygieneResult {
 			typeof link.host !== "string" ||
 			!link.host ||
 			link.host.length > MAX_TEXT_CHARS ||
-			!/^[\x21-\x7e]+$/.test(link.host) ||
-			hosts.has(link.host)
+			!/^[\x21-\x7e]+$/.test(link.host)
 		)
 			throw new ContentError("INVALID_INPUT");
 		try {
@@ -148,7 +146,6 @@ function checkedBody(input: unknown): HygieneResult {
 			throw new ContentError("INVALID_INPUT");
 		}
 		links.set(link.index, `[link ${link.index}: ${link.host}]`);
-		hosts.add(link.host);
 	}
 	const used = new Set<number>();
 	for (const match of body.text.matchAll(/\[link (?=\d)/g)) {

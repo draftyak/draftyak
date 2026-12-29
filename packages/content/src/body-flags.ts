@@ -3,8 +3,8 @@ import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import { ChatDraftContent } from "@draftyak/protocol/entities/draft/chat";
 import { EmailDraftContent } from "@draftyak/protocol/entities/draft/email";
 import { type Flag, Flags } from "@draftyak/protocol/flags";
-import { linkMarker } from "./hygiene.ts";
 import { ContentError } from "./limits.ts";
+import { INVISIBLE, linkTarget } from "./links.ts";
 
 export type BodyLinkAndInvisibleFlags =
 	| { status: "classified"; flags: readonly Flag[] }
@@ -13,10 +13,6 @@ export type SubjectInvisibleFlags =
 	| { status: "classified"; flags: readonly Flag[] }
 	| { status: "refused"; code: "INVALID_INPUT" };
 
-// Match incoming hygiene's invisible class without changing the stored draft body.
-const INVISIBLE =
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: Detect the controls that require a warning.
-	/[\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu;
 // Consume outer dangerous URI tokens too, so their nested HTTP text is not a separate link.
 const URI =
 	/\b(?:https?:(?=[^\s<>"'])|(?<![@./-])www\.(?=[\w\u0080-\uffff])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
@@ -65,7 +61,7 @@ export function classifyBodyLinkAndInvisibleFlags(
 		const scan = body.replace(INVISIBLE, "");
 		const flags: Flag[] = [];
 		if (scan.length !== body.length) flags.push({ code: "INVISIBLE_CHARS", severity: "ack" });
-		const links: { index: number; host: string }[] = [];
+		const hosts = new Set<string>();
 		/** False when the text has an address there, but no host can be read from it. */
 		const read = (text: string): boolean => {
 			const value = text.replace(/^www\./i, "https://www.");
@@ -78,11 +74,12 @@ export function classifyBodyLinkAndInvisibleFlags(
 			if (tail.startsWith("]") && /^https?:\/\/(?:[^/?#]*@)?\[[^\]@]+\]$/i.test(authority))
 				tail = tail.slice(1);
 			const address = value.slice(0, value.length - tail.length);
-			const known = linkMarker(address, links) !== "";
-			const last = links[links.length - 1];
+			const host = linkTarget(address)?.host;
+			if (host === undefined) return !/^https?:\/*[^/]/i.test(address);
+			hosts.add(host);
 			// Canonical hostnames are ASCII, so this is also the shared scalar-detail limit.
-			if (last && last.host.length > 1000) throw new ContentError("STRUCTURE_LIMIT");
-			return known || !/^https?:\/*[^/]/i.test(address);
+			if (host.length > 1000 || hosts.size > 512) throw new ContentError("STRUCTURE_LIMIT");
+			return true;
 		};
 		let unreadable = false;
 		for (const [run] of [...scan.matchAll(URI), ...scan.matchAll(INSIDE)]) {
@@ -93,8 +90,7 @@ export function classifyBodyLinkAndInvisibleFlags(
 			// A path or a user name can hold a bar too, so the whole run counts as well.
 			if (parts[0] !== run) read(run);
 		}
-		for (const link of links)
-			flags.push({ code: "EXTERNAL_LINK", severity: "ack", detail: link.host });
+		for (const host of hosts) flags.push({ code: "EXTERNAL_LINK", severity: "ack", detail: host });
 		if (unreadable) flags.push({ code: "EXTERNAL_LINK", severity: "ack" });
 		return { status: "classified", flags: Flags.parse(flags) };
 	} catch (error) {

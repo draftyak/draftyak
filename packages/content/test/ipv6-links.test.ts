@@ -20,7 +20,7 @@ describe("IPv6 authority punctuation", () => {
 		expect(JSON.stringify(result)).not.toMatch(/private|secret|https?:\/\//);
 	});
 	it("keeps an IPv6 host behind a user name and never takes long for open brackets", () => {
-		expect(cleanText("Before https://user@[::1]").links).toEqual([{ index: 1, host: "[::1]" }]);
+		expect(cleanText("Before https://user@[::1]").text).toBe("Before [link: [::1]]");
 		const started = process.cpuUsage();
 		cleanText(`https://${"@[".repeat(50_000)}a]b]`);
 		const { user, system } = process.cpuUsage(started);
@@ -30,7 +30,7 @@ describe("IPv6 authority punctuation", () => {
 		const started = process.cpuUsage();
 		const result = cleanText(`https://example.test/${")]".repeat(50_000)}a).`);
 		const { user, system } = process.cpuUsage(started);
-		expect(result.text).toBe("[link 1: example.test]).");
+		expect(result.text).toBe("[link: example.test]).");
 		expect(user + system).toBeLessThan(500_000);
 	});
 	it("keeps the complete IPv6 annotation, reference table and prompt consistent", () => {
