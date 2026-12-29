@@ -5,13 +5,17 @@
 #![cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 
 mod contained_child;
+mod hub_lock;
 mod instance_channel;
 mod native_profile_admission;
+mod profile_base;
 mod profile_directory;
 mod profile_synced_policy;
 
 pub use contained_child::{ContainedChild, ContainedCommand};
+pub use hub_lock::hub_is_gone;
 pub use instance_channel::{InstanceAddress, InstanceListener, MAX_INSTANCE_MESSAGE_BYTES};
 pub use native_profile_admission::{
     NativeProfileAcquireFailure, NativeProfileOwner, NativeProfileResourceError,
 };
+pub use profile_base::profile_base;

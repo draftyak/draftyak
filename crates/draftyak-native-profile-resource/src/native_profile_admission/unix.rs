@@ -15,7 +15,7 @@ use std::mem::ManuallyDrop;
 use std::os::fd::IntoRawFd;
 use std::path::{Component, Path, PathBuf};
 
-const LOCK_NAME: &str = "native-profile.lock";
+pub(super) const LOCK_NAME: &str = "native-profile.lock";
 
 #[cfg(target_os = "macos")]
 fn verify_platform_permissions(file: &File) -> Result<(), ResourceError> {

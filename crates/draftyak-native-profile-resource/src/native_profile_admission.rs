@@ -19,6 +19,8 @@ mod unix;
 #[allow(unsafe_code)]
 mod windows;
 
+#[cfg(windows)]
+pub(crate) use canonical_home::local_app_data;
 pub use owner::{NativeProfileAcquireFailure, NativeProfileOwner, NativeProfileResourceError};
 
 /// An absolute path below the root of a local disk, without dot segments and within the bounds.
