@@ -359,6 +359,7 @@ export class GmailHub {
 				store: native.store,
 				attempts,
 				outbox: target,
+				ownSends: { record: () => {} },
 				masterKey: native.key,
 			}),
 			claims = createSendClaims({

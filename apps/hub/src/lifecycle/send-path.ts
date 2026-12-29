@@ -17,7 +17,7 @@ import {
 	type NativeHttpSendTransport,
 } from "../outbox/http-send.ts";
 import { nativeTickPorts } from "../outbox/native-tick.ts";
-import { createOwnSends } from "../outbox/own-sends.ts";
+import { createOwnSends, type OwnSends } from "../outbox/own-sends.ts";
 import {
 	destroyNativeOutboxProposals,
 	NativeOutboxProposals,
@@ -72,6 +72,8 @@ export interface SendChannelParts {
 	readonly outbox: NativeOutboxProposals;
 	readonly ledger: SendTicketLedger;
 	readonly attempts: SendTicketStorage;
+	/** For the write in which a channel itself ends a send that it could prove only later. */
+	readonly ownSends: Pick<OwnSends, "record">;
 	/** Shared by all channels; the send path drains it before it closes them. */
 	readonly transport: NativeHttpSendTransport;
 	readonly networkPolicy: EgressPolicy;
@@ -267,6 +269,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				outbox: target,
 				ledger,
 				attempts,
+				ownSends,
 				transport,
 				networkPolicy: NO_EXTRA_LIMITS,
 				gate,

@@ -17,7 +17,10 @@ const { GmailSends } = await import("../../src/channels/gmail/sent-evidence.ts")
 
 let gmail: Gmail;
 let sends: InstanceType<typeof GmailSends>;
+/** The attempts that were handed on to the owner's own mail, as that write found them. */
+let recorded: { readonly id: string; readonly state: string | undefined }[];
 beforeEach(async () => {
+	recorded = [];
 	gmail = await GmailHub.open();
 	const { native, target } = gmail.hub.f,
 		{ attempts } = gmail.hub.port.options;
@@ -25,6 +28,9 @@ beforeEach(async () => {
 		store: native.store,
 		attempts,
 		outbox: target,
+		ownSends: {
+			record: (tx, id) => void recorded.push({ id, state: attempts.find(tx, "id", id)?.state }),
+		},
 		masterKey: native.key,
 	});
 });
@@ -226,6 +232,7 @@ describe("the end of an uncertain send", () => {
 		expect(gmail.hub.state(item)).toEqual({ state: "SENT", reason: null });
 		expect(gmail.draft(item)).toEqual({ state: "sent", locked: false });
 		expect(gmail.kept(item)).toMatchObject({ namedId: "sent_1", ended: "proven" });
+		expect(recorded).toEqual([{ id: attemptId(item), state: "SENT" }]);
 		expect(sends.open()).toEqual([]);
 		expect(sends.read(attemptId(item))).toBeUndefined();
 	});
@@ -250,6 +257,7 @@ describe("the end of an uncertain send", () => {
 		const item = await uncertain();
 		gmail.hub.alter("UPDATE outbox SET mac=replace(mac,substr(mac,1,1),'z')");
 		expect(() => sends.end(attemptId(item), receipt())).toThrow();
+		expect(recorded).toEqual([]);
 		expect(gmail.attempt(item)).toMatchObject({ state: "UNKNOWN", receipt: undefined });
 		expect(gmail.kept(item)).toMatchObject({ namedId: null, ended: null });
 	});

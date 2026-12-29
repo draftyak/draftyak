@@ -5,6 +5,7 @@ import { Sha256Hex } from "@draftyak/protocol/scalars";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import type { SendIssue } from "../../outbox/claim.ts";
 import type { NativeGmailSendReceiptData } from "../../outbox/gmail-receipt.ts";
+import type { OwnSends } from "../../outbox/own-sends.ts";
 import type { NativeOutboxProposals } from "../../outbox/propose.ts";
 import { settleNativeOutboxAttempt } from "../../outbox/settle.ts";
 import type { SendTicketStorage, StoredAttempt } from "../../outbox/ticket-storage.ts";
@@ -74,6 +75,7 @@ export class GmailSends {
 	readonly #store: HubStore;
 	readonly #attempts: SendTicketStorage;
 	readonly #outbox: NativeOutboxProposals;
+	readonly #ownSends: Pick<OwnSends, "record">;
 	readonly #key: Buffer;
 	#open = true;
 
@@ -81,11 +83,13 @@ export class GmailSends {
 		readonly store: HubStore;
 		readonly attempts: SendTicketStorage;
 		readonly outbox: NativeOutboxProposals;
+		readonly ownSends: Pick<OwnSends, "record">;
 		readonly masterKey: MasterKey;
 	}) {
 		this.#store = options.store;
 		this.#attempts = options.attempts;
 		this.#outbox = options.outbox;
+		this.#ownSends = options.ownSends;
 		this.#key = options.masterKey.derive("handles");
 	}
 	#mac({ mac: _, ...row }: Omit<Row, "mac"> & { readonly mac?: string }): string {
@@ -212,6 +216,7 @@ export class GmailSends {
 				this.#change(tx, row, { ended: "proven", named_id: result.message.providerId });
 			}
 			if (!settleNativeOutboxAttempt(this.#outbox, tx, attemptId).changed) throw unavailable();
+			this.#ownSends.record(tx, attemptId);
 		});
 	}
 	/** The account's claims since a time, without those that provably never became sent mail. */
