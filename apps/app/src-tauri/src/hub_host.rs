@@ -279,7 +279,7 @@ impl HubHost {
     }
 
     /// Takes the owner's choice, opens the device's keys and starts the hub if it runs here. Returns
-    /// before any of that is done.
+    /// before any of that is done. If the keys belong to a hub in the other place, that one counts.
     pub fn start(&self, mode: Mode) -> Result<(), &'static str> {
         let inner = self.0.inner();
         if inner.ended {
@@ -587,13 +587,22 @@ impl Shared {
     }
 
     fn opened(self: &Arc<Self>, keys: Result<Arc<HubClient>, StoreError>) {
-        let here = self.mode() == Some(Mode::Hub);
         let mut inner = self.inner();
         inner.opening = false;
         if inner.ended {
             return;
         }
         inner.refused = keys.as_ref().err().copied();
+        // A wrong choice would keep a paired computer from its hub, and only forgetting that hub
+        // would let the owner choose again.
+        let paired = keys
+            .as_ref()
+            .ok()
+            .and_then(|client| client.trust().is_paired_here());
+        if let Some(here) = paired {
+            self.choose(Some(if here { Mode::Hub } else { Mode::Connect }));
+        }
+        let here = self.mode() == Some(Mode::Hub);
         let phase = match keys {
             Ok(client) => {
                 if inner.client.is_none() {
@@ -689,6 +698,7 @@ impl Shared {
             }
             HubFailure::RecoveryCode => RECOVERY_CODE_REFUSED.into(),
             HubFailure::TooManyRestarts { code } => code
+                .map(hub_code)
                 .filter(|code| is_code(code))
                 .unwrap_or_else(|| HUB_ENDED_TOO_OFTEN.into()),
             HubFailure::Cleanup => HUB_STOP_UNCONFIRMED.into(),
@@ -772,6 +782,15 @@ impl Shared {
         self.show(&inner, phase);
         drop(inner);
         self.tell(None);
+    }
+}
+
+/// The hub calls its database the store. In this app that is the system's password store.
+fn hub_code(code: String) -> String {
+    if code.starts_with("STORE_") {
+        format!("HUB_{code}")
+    } else {
+        code
     }
 }
 

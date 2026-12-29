@@ -100,7 +100,7 @@ impl Choice {
     }
 
     fn keep_draft(&self, mode: Mode) -> Result<(), ChoiceRefusal> {
-        if let Err(error) = fs::rename(self.folder.join(DRAFT), self.folder.join(FILE)) {
+        if let Err(error) = super::rename(&self.folder.join(DRAFT), &self.folder.join(FILE)) {
             self.drop_draft();
             return Err(error.into());
         }
@@ -187,7 +187,9 @@ fn flush_folder(folder: &Path) -> io::Result<()> {
 /// Saves what the owner chose and starts it. A first choice is kept before anything starts, and it
 /// stays when the start fails, so that the next start of the app tries again. Only the host knows
 /// whether a hub runs or knows this computer. So another choice takes the place of the first one
-/// once the host has taken it, and a choice that the host can't change to isn't kept.
+/// once the host has taken it, and a choice that the host can't change to isn't kept. If the file
+/// can't be replaced then, the new choice counts until the app ends, and after that only if it led to
+/// a pairing: the host goes by that one.
 pub fn select(
     choice: &Choice,
     mode: Mode,

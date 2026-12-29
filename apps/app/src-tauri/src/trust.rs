@@ -265,6 +265,13 @@ impl HubTrust {
         }
     }
 
+    /// Whether the paired hub runs on this computer, or `None` while none is paired. The pairing with
+    /// any other hub keeps the addresses of that one.
+    pub fn is_paired_here(&self) -> Option<bool> {
+        let hub = self.0.hub().ok()?;
+        Some(hub.pairing().addresses().is_empty())
+    }
+
     /// What the paired hub last said about this device, or `None` while it hasn't been asked.
     pub fn device(&self) -> Option<DeviceReport> {
         *self.0.report()

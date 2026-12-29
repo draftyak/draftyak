@@ -200,6 +200,42 @@ fn a_new_hub_starts_beside_the_files_of_the_old_one() {
     assert!(scene.folder.join("mk.recovery").exists());
 }
 
+#[test]
+fn a_move_that_was_cut_off_is_undone_or_complete_at_the_next_start() {
+    let scene = Scene::new();
+    let at = |name: &str| scene.folder.join(name);
+    let moving = at("replaced-hub-unfinished");
+    let start = |hub_there| {
+        let code = scene.keeper().code_for_start(hub_there).unwrap().unwrap();
+        assert_eq!(*code, vector_code().0);
+        assert!(!moving.exists());
+    };
+    // The file for the code was still to come.
+    fs::create_dir(&moving).unwrap();
+    fs::write(moving.join("draftyak.db"), "old").unwrap();
+    start(true);
+    assert_eq!(fs::read(at("draftyak.db")).unwrap(), b"old");
+    assert!(at("mk.recovery").exists());
+
+    fs::create_dir(&moving).unwrap();
+    for name in ["draftyak.db", "mk.recovery"] {
+        fs::rename(at(name), moving.join(name)).unwrap();
+    }
+    start(false);
+    for name in ["draftyak.db", "mk.recovery"] {
+        assert!(!at(name).exists() && at("replaced-hub-1").join(name).exists());
+    }
+
+    // Somebody else put another database in the place of the old one.
+    fs::create_dir(&moving).unwrap();
+    fs::write(moving.join("draftyak.db"), "old").unwrap();
+    fs::write(at("draftyak.db"), "new").unwrap();
+    start(true);
+    assert_eq!(fs::read(at("draftyak.db")).unwrap(), b"new");
+    let old = at("replaced-hub-2").join("draftyak.db");
+    assert_eq!(fs::read(old).unwrap(), b"old");
+}
+
 // Only Windows keeps a file in its place while another program has it open.
 #[cfg(windows)]
 #[test]
@@ -212,14 +248,17 @@ fn a_hub_whose_files_can_not_all_be_moved_keeps_every_one() {
     fs::create_dir(scene.folder.join(names[2])).unwrap();
     let place = scene.folder.join("replaced-hub-1");
     let (keeper, kept) = (scene.keeper(), scene.kept());
-    for name in &names[..2] {
-        let mut alone = fs::OpenOptions::new();
-        let open = alone.read(true).share_mode(0).open(scene.folder.join(name));
+    // The last one lets its file move, but not the folder that the file is in.
+    for (name, shared) in [(names[0], 0), (names[1], 0), (names[0], 5)] {
+        let mut options = fs::OpenOptions::new();
+        let options = options.read(true).share_mode(shared);
+        let open = options.open(scene.folder.join(name));
         keeper.begin_anew();
         let refused = keeper.code_for_start(true).map(|_| ());
         assert_eq!(refused, Err("HUB_FOLDER_NOT_CLEARED"));
         assert!(names.iter().all(|name| scene.folder.join(name).exists()));
         assert!(!place.exists());
+        assert!(!scene.folder.join("replaced-hub-unfinished").exists());
         assert_eq!(scene.kept(), kept);
         drop(open.unwrap());
     }
