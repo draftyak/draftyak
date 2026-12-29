@@ -1,9 +1,13 @@
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
-import type { AccountPage, AccountRecord } from "../accounts/records.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import type { HubSession } from "../lifecycle/session.ts";
-import { AccountReadError, createNativeAccountReads } from "./accounts.ts";
+import {
+	AccountReadError,
+	type AccountReadPage,
+	type AccountReadRecord,
+	createNativeAccountReads,
+} from "./accounts.ts";
 import type { NativeApiErrorCode, NativeApiResponse } from "./router.ts";
 
 /** Local UTF-8 response-body bound for these account routes. */
@@ -83,7 +87,7 @@ function errorResponse(code: NativeApiErrorCode): NativeApiResponse {
 	return Object.freeze({ status: statuses[code], body: encoder.encode(`{"code":"${code}"}`) });
 }
 
-function response(value: AccountRecord | AccountPage): NativeApiResponse {
+function response(value: AccountReadRecord | AccountReadPage): NativeApiResponse {
 	const body = encoder.encode(canonicalize(value));
 	return body.byteLength > ACCOUNT_API_MAX_RESPONSE_BYTES
 		? errorResponse("UNAVAILABLE")

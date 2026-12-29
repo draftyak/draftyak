@@ -77,8 +77,15 @@ function accountSchemas(): Readonly<Record<string, Readonly<Record<string, unkno
 		properties: {
 			account: { $ref: "#/$defs/draftyak.entities.Account" },
 			generation: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+			signInNeeded: nullable({
+				type: "string",
+				enum: ["restored"],
+				description:
+					"Why the account needs a new sign-in although its status doesn't say so. " +
+					"restored: this hub was restored from a backup, which ended the sign-in.",
+			}),
 		},
-		required: ["account", "generation"],
+		required: ["account", "generation", "signInNeeded"],
 		additionalProperties: false,
 	};
 	const page = {

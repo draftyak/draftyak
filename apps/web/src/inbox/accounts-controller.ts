@@ -183,6 +183,7 @@ export function createAccountsController(
 					Object.freeze({
 						account: Object.freeze({ ...record.account }),
 						generation: record.generation,
+						signInNeeded: record.signInNeeded,
 					}),
 				),
 			);

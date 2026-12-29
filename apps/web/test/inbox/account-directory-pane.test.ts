@@ -98,6 +98,7 @@ function record(
 	return {
 		account: { ...account, status: account.status, deletionDeadline: account.deletionDeadline },
 		generation,
+		signInNeeded: null,
 	};
 }
 

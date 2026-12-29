@@ -305,18 +305,23 @@ function messageBody(value: unknown, messageId: string): ApiMessageBody {
 
 function accountRecord(value: unknown, requestedId?: string): ApiAccountRecord {
 	try {
-		const row = fields(value, ["account", "generation"]);
+		const row = fields(value, ["account", "generation", "signInNeeded"]);
 		if (
 			typeof row.generation !== "number" ||
 			!Number.isSafeInteger(row.generation) ||
-			row.generation < 1
+			row.generation < 1 ||
+			(row.signInNeeded !== null && row.signInNeeded !== "restored")
 		)
 			return fail("CLIENT_INVALID_RESPONSE");
 		const account = Account.parse(row.account);
 		if (requestedId !== undefined && account.id !== requestedId)
 			return fail("CLIENT_INVALID_RESPONSE");
 		// Canonical Account validation includes the status/deletion-deadline correlation.
-		return { account, generation: row.generation } as ApiAccountRecord;
+		return {
+			account,
+			generation: row.generation,
+			signInNeeded: row.signInNeeded,
+		} as ApiAccountRecord;
 	} catch {
 		return fail("CLIENT_INVALID_RESPONSE");
 	}

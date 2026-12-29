@@ -1,4 +1,5 @@
 import { type AccountPage, type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { type SignInNeeded, signInNeeded } from "../accounts/sign-in.ts";
 import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { deviceApiError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
@@ -24,9 +25,16 @@ export class AccountReadError extends Error {
 	}
 }
 
+export interface AccountReadRecord extends AccountRecord {
+	readonly signInNeeded: SignInNeeded | null;
+}
+export interface AccountReadPage {
+	readonly accounts: readonly AccountReadRecord[];
+	readonly nextId: string | null;
+}
 export interface NativeAccountReads {
-	get(peer: NativeDevicePeer, accountId: string): AccountRecord | undefined;
-	page(peer: NativeDevicePeer, afterId: string | null): AccountPage;
+	get(peer: NativeDevicePeer, accountId: string): AccountReadRecord | undefined;
+	page(peer: NativeDevicePeer, afterId: string | null): AccountReadPage;
 }
 
 const apply = Reflect.apply;
@@ -48,6 +56,9 @@ function requestId(value: unknown): string {
 		throw new AccountReadError("INVALID_REQUEST");
 	}
 }
+
+const withSignIn = (sql: SqlReader, record: AccountRecord): AccountReadRecord =>
+	Object.freeze({ ...record, signInNeeded: signInNeeded(sql, record.account) });
 
 function refused(error: unknown): AccountReadError {
 	const own = typeof error === "object" && error !== null ? refusalCodes.get(error) : undefined;
@@ -101,38 +112,41 @@ export function createNativeAccountReads(session: HubSession): NativeAccountRead
 		}
 
 		const handle: NativeAccountReads = {
-			get(peer, accountId): AccountRecord | undefined {
+			get(peer, accountId): AccountReadRecord | undefined {
 				const selected = requestId(accountId);
 				try {
 					admitted();
 					// The existing record getter requires a genuine write facade, but runs only reads.
 					const snapshot = apply(writeStore, store, [
-						(sql: SqlTransaction): { ownerUserId: string; value: AccountRecord | undefined } => {
+						(
+							sql: SqlTransaction,
+						): { ownerUserId: string; value: AccountReadRecord | undefined } => {
 							const grant = currentRead(sql, peer);
-							const value = apply(getAccount, accounts, [sql, grant.ownerUserId, selected]) as
+							const found = apply(getAccount, accounts, [sql, grant.ownerUserId, selected]) as
 								| AccountRecord
 								| undefined;
-							if (value !== undefined && value.account.userId !== grant.ownerUserId)
+							if (found !== undefined && found.account.userId !== grant.ownerUserId)
 								throw new AccountReadError("UNAVAILABLE");
+							const value = found && withSignIn(sql, found);
 							apply(assertGrant, authorizer, [sql, grant]);
 							admitted();
 							return { ownerUserId: grant.ownerUserId, value };
 						},
-					]) as { ownerUserId: string; value: AccountRecord | undefined };
+					]) as { ownerUserId: string; value: AccountReadRecord | undefined };
 					return publish(peer, snapshot.ownerUserId, snapshot.value);
 				} catch (error) {
 					throw refused(error);
 				}
 			},
-			page(peer, afterId): AccountPage {
+			page(peer, afterId): AccountReadPage {
 				const after = afterId === null ? null : requestId(afterId);
 				try {
 					admitted();
 					const snapshot = apply(writeWork, database, [
-						(scope: WorkScope): { ownerUserId: string; value: AccountPage } => {
+						(scope: WorkScope): { ownerUserId: string; value: AccountReadPage } => {
 							const sql = apply(workSql, database, [scope]) as SqlTransaction;
 							const first = currentRead(sql, peer);
-							const value = apply(pageAccounts, accounts, [
+							const page = apply(pageAccounts, accounts, [
 								scope,
 								first.ownerUserId,
 								after,
@@ -142,14 +156,20 @@ export function createNativeAccountReads(session: HubSession): NativeAccountRead
 							const final = currentRead(finalSql, peer);
 							if (
 								final.ownerUserId !== first.ownerUserId ||
-								value.accounts.some((record) => record.account.userId !== final.ownerUserId)
+								page.accounts.some((record) => record.account.userId !== final.ownerUserId)
 							)
 								throw new AccountReadError("UNAVAILABLE");
+							const value = Object.freeze({
+								accounts: Object.freeze(
+									page.accounts.map((record) => withSignIn(finalSql, record)),
+								),
+								nextId: page.nextId,
+							});
 							apply(assertGrant, authorizer, [finalSql, final]);
 							admitted();
 							return { ownerUserId: final.ownerUserId, value };
 						},
-					]) as { ownerUserId: string; value: AccountPage };
+					]) as { ownerUserId: string; value: AccountReadPage };
 					// WorkDatabase's last guard runs after its callback; authorize again after it.
 					return publish(peer, snapshot.ownerUserId, snapshot.value);
 				} catch (error) {

@@ -55,7 +55,10 @@ function changingHub() {
 				await settled;
 				if (pathname === SETTINGS) return Response.json(hub.settings);
 				if (pathname === "/api/v1/accounts")
-					return Response.json({ accounts: [{ account, generation: 1 }], nextId: null });
+					return Response.json({
+						accounts: [{ account, generation: 1, signInNeeded: null }],
+						nextId: null,
+					});
 				const value = await mail.answer(request);
 				if (value === undefined) return Response.json({ code: "NOT_FOUND" }, { status: 404 });
 				if (pathname !== "/api/v1/conversations") return Response.json(value);

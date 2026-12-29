@@ -51,6 +51,7 @@ function record(sequence = 100) {
 			address: "dytest-owner@example.invalid",
 		}),
 		generation: 1,
+		signInNeeded: null as "restored" | null,
 	};
 }
 
@@ -304,13 +305,15 @@ test("validates direct settings, point-account identity and exact envelope keys"
 		[(client) => client.getAccount(accountId), { ...record(), DYTEST_extra: true }],
 		[
 			(client) => client.getAccount(accountId),
-			{ account: { ...record().account, DYTEST_extra: true }, generation: 1 },
+			{ ...record(), account: { ...record().account, DYTEST_extra: true } },
 		],
+		[(client) => client.getAccount(accountId), { account: record().account, generation: 1 }],
+		[(client) => client.getAccount(accountId), { ...record(), signInNeeded: "DYTEST_other" }],
 		[
 			(client) => client.getAccount(accountId),
 			{
+				...record(),
 				account: { ...record().account, status: "credential_lost", deletionDeadline: null },
-				generation: 1,
 			},
 		],
 		[(client) => client.pageAccounts(), { accounts: [record()], nextId: null, DYTEST_extra: true }],
@@ -328,7 +331,10 @@ test("validates direct settings, point-account identity and exact envelope keys"
 });
 
 test("preserves documented page data without inventing ordering, cursor-last or owner authority rules", async () => {
-	const page = { accounts: [record(102), record(101)], nextId: id(999) };
+	const page = {
+		accounts: [record(102), { ...record(101), signInNeeded: "restored" }],
+		nextId: id(999),
+	};
 	const fixture = clientWith(() => json(page));
 	assert.deepEqual(await fixture.client.pageAccounts(null), page);
 	assert.equal(new URL(fixture.requests[0]?.url as string).search, "");

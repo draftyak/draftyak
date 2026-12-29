@@ -5639,9 +5639,21 @@
                 "maximum": 9007199254740991,
                 "minimum": 1,
                 "type": "integer"
+              },
+              "signInNeeded": {
+                "anyOf": [
+                  {
+                    "description": "Why the account needs a new sign-in although its status doesn't say so. restored: this hub was restored from a backup, which ended the sign-in.",
+                    "enum": ["restored"],
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
-            "required": ["account", "generation"],
+            "required": ["account", "generation", "signInNeeded"],
             "type": "object"
           },
           "draftyak.normalized-change.ProviderId": {
@@ -5983,9 +5995,21 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "type": "integer"
+          },
+          "signInNeeded": {
+            "anyOf": [
+              {
+                "description": "Why the account needs a new sign-in although its status doesn't say so. restored: this hub was restored from a backup, which ended the sign-in.",
+                "enum": ["restored"],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
-        "required": ["account", "generation"],
+        "required": ["account", "generation", "signInNeeded"],
         "type": "object"
       },
       "draftyak.native.AuditPage": {

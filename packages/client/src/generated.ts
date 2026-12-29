@@ -1783,6 +1783,7 @@ export interface components {
 		__draftyak_defs_000126: {
 			account: components["schemas"]["__draftyak_defs_000120"];
 			generation: number;
+			signInNeeded: "restored" | null;
 		};
 		/** @description A provider's own id, opaque to the hub: visible ASCII, no spaces. */
 		__draftyak_defs_000127: string;
@@ -2363,6 +2364,7 @@ export interface components {
 		"draftyak.native.AccountRecord": {
 			account: components["schemas"]["__draftyak_defs_000128"];
 			generation: number;
+			signInNeeded: "restored" | null;
 		};
 		"draftyak.native.AuditPage": {
 			events: components["schemas"]["__draftyak_defs_000136"][];

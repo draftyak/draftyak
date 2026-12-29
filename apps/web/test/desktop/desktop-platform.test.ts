@@ -47,7 +47,7 @@ const SCHEDULED = `${DESKTOP_API_ORIGIN}/api/v1/scheduling/outbox`;
 const signal = (): AbortSignal => new AbortController().signal;
 const api = (platform: DesktopPlatform) =>
 	createApiClient({ transport: platform, baseUrl: new URL(DESKTOP_API_ORIGIN) });
-const account = { account: mailbox, generation: 1 };
+const account = { account: mailbox, generation: 1, signInNeeded: null };
 const conversationPage: ConversationPage = {
 	accountId: mailbox.id,
 	conversations: [conversation(20)],

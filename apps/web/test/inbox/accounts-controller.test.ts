@@ -37,6 +37,7 @@ function record(value: number, generation = 1): RecordRow {
 	return {
 		account: { ...account, status: account.status, deletionDeadline: account.deletionDeadline },
 		generation,
+		signInNeeded: null,
 	};
 }
 function page(accounts: RecordRow[] = [], nextId: string | null = null): Page {

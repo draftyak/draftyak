@@ -82,8 +82,8 @@ function recordingHub(): Hub {
 		if (target !== ACCOUNTS) return json({ code: "NOT_FOUND" }, 404);
 		return json({
 			accounts: [
-				{ account: account(1, hub.alias), generation: 1 },
-				{ account: account(2, "second"), generation: 1 },
+				{ account: account(1, hub.alias), generation: 1, signInNeeded: null },
+				{ account: account(2, "second"), generation: 1, signInNeeded: null },
 			],
 			nextId: null,
 		});
