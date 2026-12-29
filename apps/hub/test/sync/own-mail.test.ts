@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import type { NativeRevision } from "../../src/drafts/revisions.ts";
+import type { NativeProposalProviderSet } from "../../src/outbox/proposal-providers.ts";
 import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox, MailboxParts, ReceivedMail } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -7,12 +9,14 @@ requireLoopbackNetworkGuard();
 const [
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
+	{ createNativeProposalProviders },
 	{ purgeOwnMail, saveVerifiedSend },
 	{ bootstrap, closeFixture, fixture, owner },
-	{ mailbox },
+	{ bindingOf, mailbox },
 ] = await Promise.all([
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
+	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/sync/own-mail.ts"),
 	import("../authz/native-fixture.ts"),
 	import("../drafts/mailbox-fixture.ts"),
@@ -22,6 +26,7 @@ const hub = Object.fromEntries(
 	Object.entries(HUB_NAMESPACES).filter(([name]) => !["audit", "core", "devices"].includes(name)),
 );
 let native: Awaited<ReturnType<typeof fixture>>;
+let set: NativeProposalProviderSet;
 let box: Mailbox;
 const boxes: Mailbox[] = [];
 const parts = (): MailboxParts => ({
@@ -34,11 +39,13 @@ const parts = (): MailboxParts => ({
 beforeAll(async () => {
 	native = await fixture({ ...hub, ...CONTENT_NAMESPACES });
 	await bootstrap(native);
+	set = createNativeProposalProviders(parts(), native.key, { footer: "DYTEST footer" });
 }, 60_000);
 afterEach(() => {
 	for (const open of boxes.splice(0)) open.destroy();
 });
 afterAll(async () => {
+	set?.close();
 	if (native) await closeFixture(native);
 });
 
@@ -68,6 +75,8 @@ const receive = (name: string, at: number, mail: ReceivedMail = {}): Promise<Nat
 		headers: [`Message-ID: ${mailId(name)}`],
 		...mail,
 	});
+const facts = (current: NativeRevision) =>
+	native.store.write((tx) => set.providers.facts(tx, bindingOf(current), current));
 const rows = (): unknown[] =>
 	native.store.read((sql) =>
 		sql.all("SELECT provider_id AS id,kind FROM main.content_own_mail WHERE account_id=?", [
@@ -104,6 +113,39 @@ describe("the direction of a stored mail", () => {
 		expect((await receive("stranger", 2)).mail.direction).toBe("inbound");
 		const headers = [`Message-ID: ${mailId("two-ids")} ${mailId("more")}`];
 		expect((await receive("two-ids", 3, { ...from, headers })).mail.direction).toBe("inbound");
+	});
+});
+
+describe("a thread with the owner's own mail", () => {
+	it("isn't answered anew by the hub's own copy, but by the next real reply", async () => {
+		open();
+		const draft = box.answer(await receive("first", 1000));
+		expect(facts(draft)).toMatchObject({
+			inboundWatermark: 1_000_000,
+			email: { inReplyTo: mailId("first"), references: [mailId("first")] },
+		});
+		proven("DYTEST-own", mailId("own"));
+		await receive("own", 2000, { from: OWNER, to: STRANGER });
+		expect(facts(draft)).toMatchObject({
+			inboundWatermark: 1_000_000,
+			email: {
+				inReplyTo: mailId("first"),
+				references: ["first", "own"].map(mailId),
+			},
+		});
+		await receive("second", 3000);
+		expect(facts(draft)?.inboundWatermark).toBe(3_000_000);
+	});
+
+	it("keeps a reply that was started before the hub knew that the mail was the owner's", async () => {
+		open();
+		const draft = box.answer(await receive("own", 1000, { from: OWNER, to: STRANGER }));
+		expect(facts(draft)?.inboundWatermark).toBe(1_000_000);
+		proven("DYTEST-own", mailId("own"));
+		expect(facts(draft)).toMatchObject({
+			inboundWatermark: null,
+			email: { inReplyTo: mailId("own"), references: [mailId("own")] },
+		});
 	});
 });
 

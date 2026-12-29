@@ -8,6 +8,7 @@ import { id, integer } from "../jobs/values.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { assertStoreTransaction, HubStore, type SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/apply.ts";
+import { RECEIVED } from "../sync/own-mail.ts";
 import {
 	MAX_PARSED_JSON_BYTES,
 	type NativeParsedRecord,
@@ -67,8 +68,17 @@ const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
 // copy of its own.
 const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_checkpoints g
  CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
- CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
+ CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND ${RECEIVED}
  WHERE g.account_id=? AND c.provider_id=?`;
+/** As many as a mail can refer to. */
+const MAX_LATER = 100;
+const LATER_OWN_SQL = `SELECT o.message_id AS id FROM main.content_checkpoints g
+ CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
+ CROSS JOIN main.content_messages m ON m.conversation_id=c.id
+ CROSS JOIN main.content_own_mail o ON o.account_id=m.account_id AND o.provider_id=m.provider_id
+ WHERE g.account_id=? AND c.provider_id=? AND o.message_id IS NOT NULL
+ AND m.internal_date>(SELECT internal_date FROM main.content_messages WHERE id=?)
+ GROUP BY o.message_id ORDER BY max(m.internal_date) DESC,o.message_id LIMIT ${MAX_LATER}`;
 // A mail gets no text any more once its last job failed for good, or once its account changed: then
 // it is stored again under a new id.
 const WAITING_SQL = `SELECT 1 FROM main.content_messages m
@@ -130,7 +140,9 @@ export interface AnsweredMail {
 	readonly threadId: string;
 	readonly mail: ParsedMail;
 	/** The provider's time, in milliseconds, of the newest mail that others sent to the thread. */
-	readonly newestInbound: number;
+	readonly newestInbound: number | null;
+	/** The Message-IDs of the mail that the owner sent to the thread after this one, oldest first. */
+	readonly laterOwn: readonly string[];
 }
 interface Payload {
 	readonly version: 1;
@@ -305,12 +317,7 @@ export class NativeReplySourceStore {
 			chosen.account,
 			chosen.messageId,
 		);
-		if (
-			record?.association !== "unverified" ||
-			record.messageId !== chosen.messageId ||
-			record.mail.direction !== "inbound"
-		)
-			refuse();
+		if (record?.association !== "unverified" || record.messageId !== chosen.messageId) refuse();
 		return anchor({
 			account: chosen.account,
 			messageId: record.messageId,
@@ -321,7 +328,8 @@ export class NativeReplySourceStore {
 			rawSha256: record.rawSha256,
 			rawBytes: record.rawBytes,
 			sourceCheckpoint: record.sourceCheckpoint,
-			mailSha256: jcsSha256(record.mail),
+			// As it is stored. Evidence that the owner sent the mail can come later.
+			mailSha256: jcsSha256({ ...record.mail, direction: "inbound" }),
 		});
 	}
 	/** MAC of the draft's committed creation event; a rolled-back one for the same ID differs. */
@@ -492,10 +500,17 @@ export class NativeReplySourceStore {
 	answeredInTransaction(tx: SqlTransaction, input: DraftBinding): AnsweredMail {
 		const { source, mail } = this.#answered(tx, input) ?? refuse();
 		try {
-			const { threadId } = source;
-			if (tx.get(GONE_SQL, [source.messageId, threadId, threadId])) refuse();
-			const row = tx.get<{ newest: number }>(NEWEST_SQL, [source.account.accountId, threadId]);
-			return immutableDraftData({ threadId, mail, newestInbound: integer(row?.newest) });
+			const { threadId, messageId } = source;
+			if (tx.get(GONE_SQL, [messageId, threadId, threadId])) refuse();
+			const thread = [source.account.accountId, threadId];
+			const newest = tx.get<{ newest: number | null }>(NEWEST_SQL, thread)?.newest;
+			const later = tx.all<{ id: string }>(LATER_OWN_SQL, [...thread, messageId]);
+			return immutableDraftData({
+				threadId,
+				mail,
+				newestInbound: newest === null ? null : integer(newest),
+				laterOwn: later.map(({ id }) => id).reverse(),
+			});
 		} catch {
 			throw new ReplySourceError();
 		}
