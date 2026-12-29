@@ -70,6 +70,7 @@ export function chatRoom({
 	audit,
 	devices,
 	ownerUserId,
+	pluginInstanceId = newId(),
 }: Omit<MailboxParts, "key">): ChatRoom {
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, systemClock.wallMs);
@@ -87,7 +88,7 @@ export function chatRoom({
 		historyLimitDays: 30,
 		disclosureVersion: 1,
 		createdAt: 1000,
-		pluginInstanceId: newId(),
+		pluginInstanceId,
 		teamId: "T-DYTEST",
 		selfUserId: "U-DYTEST-owner",
 	};
