@@ -78,12 +78,12 @@ const REASONS: Reasons = [
 		`The part of DraftYak that runs the hub has stopped. Quit DraftYak and open it again. ${UNTOUCHED}`,
 	],
 	[
-		["OPEN_INCOMPLETE", "OPEN_REFUSED"],
+		["HUB_STORE_UNAVAILABLE", "OPEN_INCOMPLETE", "OPEN_REFUSED"],
 		"The hub's database couldn't be opened, or something in it can't be read. Check that the disk isn't full, then try again. If it keeps happening, restart this computer.",
 	],
 	[
 		["HUB_KEY_UNAVAILABLE", "STORE_UNAVAILABLE"],
-		"The hub's database, or the key for it, couldn't be opened. Check that the disk isn't full and that this computer's password store is unlocked, then try again.",
+		"The key for the hub's database couldn't be read. Check that this computer's password store is unlocked, then try again.",
 	],
 	[
 		[

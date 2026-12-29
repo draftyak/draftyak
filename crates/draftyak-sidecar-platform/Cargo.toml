@@ -43,4 +43,3 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "=0.9.12"
-gtk = "=0.18.2"

@@ -1,6 +1,8 @@
 //! The clipboard, for pairing codes. Native code looks at it once, when the owner asks for that in
 //! the approval window, so that no web page ever sees a code that was copied elsewhere.
 
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+mod linux;
 #[cfg(feature = "desktop")]
 pub mod native;
 

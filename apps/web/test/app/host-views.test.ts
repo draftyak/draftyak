@@ -91,7 +91,7 @@ it("neither offers nor opens another host's view by itself", async () => {
 	window.location.hash = "#/hub";
 	await mount();
 	expect(labels()).toEqual(["Inbox", "Review", "Settings"]);
-	expect(screen.getByText("The inbox isn't available yet.")).toBeTruthy();
+	expect(screen.getByText("No accounts")).toBeTruthy();
 	expect(window.location.hash).toBe("#/inbox");
 });
 

@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use draftyak_sidecar_platform::clipboard;
 use tauri::{AppHandle, Runtime};
 use zeroize::Zeroizing;
 
@@ -14,7 +13,7 @@ pub use system::of;
 mod system {
     use std::time::Duration;
 
-    use draftyak_sidecar_platform::PlatformError;
+    use draftyak_sidecar_platform::{PlatformError, clipboard};
     use tauri::async_runtime::spawn_blocking;
     use tokio::time::timeout;
 
@@ -56,6 +55,7 @@ mod system {
     use tokio::sync::oneshot;
 
     use super::*;
+    use crate::clipboard::linux;
 
     /// The clipboard belongs to the thread that runs the windows.
     struct System<R: Runtime>(AppHandle<R>);
@@ -71,7 +71,7 @@ mod system {
                 // Whatever goes wrong there drops the sender, and that is an answer too.
                 let ask = move || {
                     let hint = "Paste the pairing code here.";
-                    let _ = clipboard::text_or_ask("Pairing code", hint, longest, move |text| {
+                    let _ = linux::text_or_ask("Pairing code", hint, longest, move |text| {
                         let _ = answer.send(text.map(Zeroizing::new));
                     });
                 };
@@ -84,7 +84,7 @@ mod system {
             Box::pin(async move {
                 let (answer, copied) = oneshot::channel();
                 let copy = move || {
-                    let _ = answer.send(clipboard::copy(std::mem::take(&mut *text)));
+                    let _ = answer.send(linux::copy(std::mem::take(&mut *text)));
                 };
                 self.0.run_on_main_thread(copy).map_err(|_| Unavailable)?;
                 copied.await.ok().and_then(Result::ok).ok_or(Unavailable)

@@ -12,6 +12,7 @@ it.each([
 	["HUB_FOLDER_NOT_CLEARED", /no new hub was started.*restart this computer/],
 	["HUB_UNAVAILABLE", /part of DraftYak that runs the hub has stopped/],
 	["OPEN_REFUSED", /database couldn't be opened/],
+	["HUB_STORE_UNAVAILABLE", /database couldn't be opened/],
 	["NATIVE_BINDING_MISSING", /Install DraftYak again/],
 	["SIDECAR_START_FAILED", /security program/],
 	["LAUNCH_FLAGS", /environment variable/],
@@ -53,6 +54,12 @@ it("offers to forget the hub only where another start can't help", () => {
 it("leads to the setup window only for what that window can help with", () => {
 	for (const code of ["RECOVERY_CODE_REFUSED", "STORE_UNAVAILABLE", "STORE_WRITE_FAILED"])
 		expect(setupHelps(code)).toBe(true);
-	for (const code of [null, "HUB_IDENTITY_MISMATCH", "STORE_CORRUPT", "SOMETHING_NEW"])
+	for (const code of [
+		null,
+		"HUB_IDENTITY_MISMATCH",
+		"HUB_STORE_UNAVAILABLE",
+		"STORE_CORRUPT",
+		"SOMETHING_NEW",
+	])
 		expect(setupHelps(code)).toBe(false);
 });

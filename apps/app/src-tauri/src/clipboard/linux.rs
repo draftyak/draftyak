@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use gtk::{gdk, prelude::*};
 
-use crate::PlatformError;
+use super::Unavailable;
 
 const PLAIN: u32 = 0;
 const MARK: u32 = 1;
@@ -22,8 +22,8 @@ pub fn text_or_ask(
     hint: &'static str,
     longest: usize,
     answer: impl FnOnce(Option<String>) + 'static,
-) -> Result<(), PlatformError> {
-    let board = board().ok_or(PlatformError::Unavailable)?;
+) -> Result<(), Unavailable> {
+    let board = board().ok_or(Unavailable)?;
     board.request_text(move |_, text| match text {
         Some(text) => answer((text.len() <= longest).then(|| text.to_owned())),
         None => ask(title, hint, longest, answer),
@@ -66,8 +66,8 @@ fn ask(title: &str, hint: &str, longest: usize, answer: impl FnOnce(Option<Strin
 
 /// Replaces what the clipboard holds. KDE's history leaves out what has this mark. Other desktops
 /// know none.
-pub fn copy(text: String) -> Result<(), PlatformError> {
-    let board = board().ok_or(PlatformError::Unavailable)?;
+pub fn copy(text: String) -> Result<(), Unavailable> {
+    let board = board().ok_or(Unavailable)?;
     let targets = [
         ("UTF8_STRING", PLAIN),
         ("text/plain;charset=utf-8", PLAIN),
@@ -81,5 +81,5 @@ pub fn copy(text: String) -> Result<(), PlatformError> {
             wanted.set_text(&text);
         }
     });
-    copied.then_some(()).ok_or(PlatformError::Unavailable)
+    copied.then_some(()).ok_or(Unavailable)
 }

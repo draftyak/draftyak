@@ -29,6 +29,8 @@ const HUB: Partial<Record<DesktopOperation, unknown>> = {
 	getOwnerSettings: settings,
 	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
 };
+/** The inbox's button for that account. Without the styles nothing parts the two words. */
+const ACCOUNT = "dytestEmail";
 let answers: Partial<Record<DesktopOperation, unknown>>;
 let shell: FakeShell;
 let bridge: FakeBridge;
@@ -314,13 +316,13 @@ describe("the application", () => {
 		await open(READY);
 		expect(views()).toEqual(["Inbox", "Review", "Settings", "Scheduled", "This hub"]);
 		expect(document.activeElement).toBe(document.body);
-		expect(screen.getByRole("button", { name: "dytest Email" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: ACCOUNT })).toBeTruthy();
 		for (const [label, shown] of [
 			["Settings", /Owner time zone/],
 			["This hub", /dytest-desktop-1/],
 			["Scheduled", /Scheduled messages/],
-			["Review", /Reviewing replies isn't available yet/],
-			["Inbox", /The inbox isn't available yet/],
+			["Review", /Choose an account to review proposals/],
+			["Inbox", /^Choose an account$/],
 		] as const) {
 			await press(label);
 			expect(screen.getAllByText(shown).length).toBeGreaterThan(0);
@@ -334,10 +336,10 @@ describe("the application", () => {
 		expect(inApplication()).toBe(false);
 		await change({ device: "confirmed" });
 		expect(inApplication()).toBe(true);
-		expect(screen.getByRole("button", { name: "dytest Email" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: ACCOUNT })).toBeTruthy();
 		await change({ device: "changed" });
 		expect(inApplication()).toBe(false);
-		expect(document.body.textContent).not.toContain("dytest Email");
+		expect(document.body.textContent).not.toContain(ACCOUNT);
 	});
 
 	it("gets the focus when it takes the place of another screen", async () => {
@@ -401,7 +403,7 @@ describe("the application", () => {
 		expect(inApplication()).toBe(false);
 		expect(title()).toBe("Your hub starts again shortly");
 		expect(document.activeElement?.textContent).toBe("Your hub starts again shortly");
-		expect(document.body.textContent).not.toMatch(/dytest-desktop|dytest Email/);
+		expect(document.body.textContent).not.toMatch(/dytest-desktop|dytestEmail/);
 		expect(old.at(-1)?.signal.aborted).toBe(true);
 		expect(bridge.streams.every(({ signal }) => signal.aborted)).toBe(true);
 		held.reject(new Error("DYTEST late native failure"));
@@ -422,8 +424,8 @@ describe("the application", () => {
 		};
 		await change({ mode: "connect" });
 		expect(stream?.signal.aborted).toBe(true);
-		expect(screen.queryByRole("button", { name: "dytest Email" })).toBeNull();
-		expect(screen.getByRole("button", { name: "other-hub Email" })).toBeTruthy();
+		expect(screen.queryByRole("button", { name: ACCOUNT })).toBeNull();
+		expect(screen.getByRole("button", { name: "other-hubEmail" })).toBeTruthy();
 		await change({ mode: null, hub: "off", device: "none" });
 		expect(document.body.textContent).not.toContain("other-hub");
 		expect(screen.getAllByRole<HTMLInputElement>("radio").some(({ checked }) => checked)).toBe(

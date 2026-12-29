@@ -44,6 +44,7 @@ desktop = [
   "dep:draftyak-sidecar-platform",
   "dep:draftyak-transport",
   "draftyak-transport/native-store",
+  "dep:gtk",
   "dep:tauri",
   "dep:tauri-build",
   "dep:tokio",
@@ -74,6 +75,9 @@ zeroize = { version = "=1.9.1", default-features = false, features = ["alloc"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "=0.25.1", optional = true, default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "=0.18.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "=0.56.0"

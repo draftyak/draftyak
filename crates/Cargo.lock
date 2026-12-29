@@ -976,6 +976,7 @@ dependencies = [
  "draftyak-protocol",
  "draftyak-sidecar-platform",
  "draftyak-transport",
+ "gtk",
  "idna",
  "jiff",
  "rcgen",
@@ -1028,7 +1029,6 @@ version = "0.0.0"
 dependencies = [
  "block2",
  "dbus",
- "gtk",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
