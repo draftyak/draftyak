@@ -2504,9 +2504,8 @@ const linuxPackages: YamlMap = {
 		'if [ "$TAURI" = true ]; then',
 		'  PACKAGES="libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb xauth $PACKAGES"',
 		"fi",
-		"sudo apt-get update",
 		"# shellcheck disable=SC2086",
-		"sudo apt-get install --yes --no-install-recommends $PACKAGES",
+		"node tools/ci-checks/src/system-packages.ts $PACKAGES",
 		"",
 	].join("\n"),
 };
@@ -2564,7 +2563,7 @@ const expandingSteps: readonly {
 		jobs: ["run"],
 		step: linuxPackages,
 		reason:
-			"$TAURI is only compared, and $PACKAGES reaches only apt-get install, as package names that the plan job's spikes-run.ts --plan checks against a Debian package name's characters, so apt-get gets no option, path or shell text",
+			"$TAURI is only compared, and $PACKAGES reaches only system-packages.ts, as package names that it and the plan job's spikes-run.ts --plan check against a Debian package name's characters, so apt-get gets no option, path or shell text",
 	},
 	{
 		file: ".github/workflows/spikes.yml",

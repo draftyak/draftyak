@@ -7494,12 +7494,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 			],
 			[
 				spikesFile,
-				inJob(
-					spikes,
-					"run",
-					"--no-install-recommends $PACKAGES\n",
-					"--no-install-recommends $PACKAGES $X\n",
-				),
+				inJob(spikes, "run", "system-packages.ts $PACKAGES\n", "system-packages.ts $PACKAGES $X\n"),
 				"run",
 			],
 			[

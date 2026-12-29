@@ -849,7 +849,7 @@ describe("spikes.yml", () => {
 	it("installs xauth with xvfb, since xvfb-run needs it and recommends are off", () => {
 		const step = String(steps.find((candidate) => candidate.name === "Linux packages")?.run);
 		expect(step).toMatch(/\bxvfb xauth\b/);
-		expect(step).toContain("--no-install-recommends");
+		expect(step).toContain("node tools/ci-checks/src/system-packages.ts $PACKAGES");
 	});
 });
 
