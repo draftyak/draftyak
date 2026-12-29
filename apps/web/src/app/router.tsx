@@ -43,9 +43,9 @@ function validView(value: unknown): value is AppView {
 	return value === "inbox" || value === "review" || value === "settings";
 }
 
-/** The view that a page address names, if it names exactly one and nothing else. */
-export function addressedView({ location }: Pick<RouterHistory, "location">): AppView | undefined {
-	return (["inbox", "review", "settings"] as const).find((view) => paths[view] === location.href);
+/** The view that an address names, if it names exactly one and nothing else. */
+export function addressedView(href: string): AppView | undefined {
+	return (["inbox", "review", "settings"] as const).find((view) => paths[view] === href);
 }
 
 function UnavailableView(): ReactElement {

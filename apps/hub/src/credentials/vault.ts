@@ -127,6 +127,9 @@ const SEALED_VERSION = 1;
 const SEALED_HEADER_BYTES = 29;
 const MAX_SEALED_BYTES = SEALED_HEADER_BYTES + MAX_VALUE_BYTES;
 const HUB_ACTOR: CredentialActor = Object.freeze({ kind: "hub", id: null });
+/** Runs in the write in which an account loses the credential that its sends use. */
+export type SendCredentialLost = (tx: SqlTransaction, accountId: string) => void;
+const usable = (status: string): boolean => status === "active" || status === "refreshing";
 interface SavedCredential {
 	valid: number;
 	owner_kind: string;
@@ -423,19 +426,30 @@ export class CredentialVault {
 	readonly #watchers = new Set<AbortController>();
 	readonly #jobs = new Set<Promise<void>>();
 	readonly #kinds: CredentialKindRegistry | undefined;
+	readonly #sendsLost: SendCredentialLost;
 	#masterKey: MasterKey | undefined;
 	#draining: Promise<void> | undefined;
-	/** Without credentialKinds, only the built-in kinds are accepted. */
+	/**
+	 * Without credentialKinds, only the built-in kinds are accepted. Whoever can refresh, revoke or
+	 * remove an account's credential has to pass sendsLost, or the account's messages could still go
+	 * out after a new sign-in. If it throws, the change is undone.
+	 */
 	constructor(
 		store: HubStore,
 		audit: AuditChain,
 		masterKey: MasterKey,
 		clock: TimerClock = systemClock,
 		credentialKinds?: CredentialKindRegistry,
+		sendsLost: SendCredentialLost = () => {},
 	) {
 		let captured: VaultClock;
 		try {
-			if ([store, audit, masterKey, clock, credentialKinds].some((item) => types.isProxy(item)))
+			if (
+				[store, audit, masterKey, clock, credentialKinds, sendsLost].some((item) =>
+					types.isProxy(item),
+				) ||
+				typeof sendsLost !== "function"
+			)
 				throw unavailable();
 			if (credentialKinds !== undefined && !isCredentialKindRegistry(credentialKinds))
 				throw unavailable();
@@ -454,6 +468,7 @@ export class CredentialVault {
 		this.#masterKey = masterKey;
 		this.#clock = captured;
 		this.#kinds = credentialKinds;
+		this.#sendsLost = sendsLost;
 		const shared = coordinators.get(store);
 		this.#coordination = shared ?? { locks: new Map(), pending: new Map(), using: new WeakSet() };
 		if (!shared) coordinators.set(store, this.#coordination);
@@ -689,10 +704,15 @@ export class CredentialVault {
 					throw unavailable();
 				this.#abort(reference);
 				this.#auditChange(tx, reference, bound, "credential.revoked", HUB_ACTOR);
+				this.#lost(tx, bound);
 			});
 		} catch {
 			// A failed recovery commit stays unavailable, including after a later store open.
 		}
+	}
+	/** An app token only keeps a connection open, and no account sends with a provider's key. */
+	#lost(tx: SqlTransaction, { ownerId, kind }: CredentialBinding): void {
+		if (kind === "gmail-oauth" || kind === "slack-token") this.#sendsLost(tx, ownerId);
 	}
 	createInTransaction(
 		tx: SqlTransaction,
@@ -773,18 +793,20 @@ export class CredentialVault {
 							? "deleted"
 							: undefined;
 			if (!status) throw unavailable();
-			this.#invalidate(tx, reference, openBinding(owner), status, auditActor(actor));
+			const bound = openBinding(owner);
+			if (this.#invalidate(tx, reference, bound, status, auditActor(actor))) this.#lost(tx, bound);
 		} catch {
 			throw unavailable();
 		}
 	}
+	/** Returns whether the credential could still be used. */
 	#invalidate(
 		tx: SqlTransaction,
 		reference: string,
 		bound: CredentialBinding,
 		status: "revoked" | "disconnected" | "deleted",
 		by: CredentialActor,
-	): void {
+	): boolean {
 		const row = saved(tx, reference, bound);
 		if (row.status === "deleted") throw unavailable();
 		const generation = nextGeneration(row.generation);
@@ -797,6 +819,7 @@ export class CredentialVault {
 		)
 			throw unavailable();
 		this.#auditChange(tx, reference, bound, `credential.${status}`, by);
+		return usable(row.status);
 	}
 	/**
 	 * Offline restore only: removes every credential of a kind that isn't built in, revokes the others
@@ -814,8 +837,7 @@ export class CredentialVault {
 			for (const { id, status, ownerKind, ownerId, kind } of rows) {
 				const bound = openBinding({ ownerKind, ownerId, kind } as CredentialBinding);
 				if (!isBuiltinCredentialKind(kind)) this.#purge(tx, id, bound, HUB_ACTOR);
-				else if (status === "active" || status === "refreshing")
-					this.#invalidate(tx, id, bound, "revoked", HUB_ACTOR);
+				else if (usable(status)) this.#invalidate(tx, id, bound, "revoked", HUB_ACTOR);
 				else continue;
 				changed++;
 			}
@@ -834,17 +856,19 @@ export class CredentialVault {
 		try {
 			this.#unlocked();
 			assertStoreTransaction(this.#store, tx);
-			this.#purge(tx, reference, openBinding(owner), auditActor(actor));
+			const bound = openBinding(owner);
+			if (this.#purge(tx, reference, bound, auditActor(actor))) this.#lost(tx, bound);
 		} catch {
 			throw unavailable();
 		}
 	}
+	/** Returns whether the credential could still be used. */
 	#purge(
 		tx: SqlTransaction,
 		reference: string,
 		bound: CredentialBinding,
 		by: CredentialActor,
-	): void {
+	): boolean {
 		const row = saved(tx, reference, bound);
 		this.#abort(reference);
 		if (
@@ -855,6 +879,7 @@ export class CredentialVault {
 		)
 			throw unavailable();
 		this.#auditChange(tx, reference, bound, "credential.purged", by);
+		return usable(row.status);
 	}
 	/** Removes every credential row of one owner, in any state, and returns how many it removed. */
 	purgeOwnerInTransaction(
@@ -867,17 +892,20 @@ export class CredentialVault {
 			assertStoreTransaction(this.#store, tx);
 			const bound = credentialOwner(owner),
 				by = auditActor(actor);
-			const rows = tx.all<{ id: unknown }>(
-				"SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id FROM main.credentials WHERE owner_kind=? AND owner_id=? ORDER BY id",
+			const rows = tx.all<{ id: unknown; sends: number }>(
+				"SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id ELSE NULL END AS id,kind IN ('gmail-oauth','slack-token') AND status IN ('active','refreshing') AS sends FROM main.credentials WHERE owner_kind=? AND owner_id=? ORDER BY id",
 				[bound.ownerKind, bound.ownerId],
 			);
-			for (const { id } of rows) {
+			let lost = false;
+			for (const { id, sends } of rows) {
 				if (typeof id !== "string" || !Ulid.safeParse(id).success) throw unavailable();
+				lost ||= sends === 1;
 				this.#abort(id);
 				if (tx.run("DELETE FROM main.credentials WHERE id=?", [id]).changes !== 1)
 					throw unavailable();
 				this.#auditChange(tx, id, bound, "credential.purged", by);
 			}
+			if (lost) this.#sendsLost(tx, bound.ownerId);
 			return rows.length;
 		} catch {
 			throw unavailable();

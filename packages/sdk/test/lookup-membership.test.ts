@@ -7,7 +7,7 @@ import { connection, entry, permitA, permitB, turn } from "./lookup-fixtures.ts"
 
 const successful = { status: 200, headers: [], body: { base64: "b2s" } };
 describe("lookup membership capture", () => {
-	it.each(["calendar.freebusy", "contact.notes", "kb.lookup"])(
+	it.each(["calendar.freebusy", "contact.notes", "kb.lookup", "tool_probe"])(
 		"captures the canonical %s call and echoes only the host fetch control member",
 		async (name) => {
 			const requests: { method: string; params: unknown }[] = [];
@@ -75,20 +75,23 @@ describe("lookup membership capture", () => {
 				requests.push(params);
 				return successful;
 			});
+			const names = ["kb.lookup", "tool_probe"];
 			const io = await connection(
 				entry(() => {
 					calls++;
 					return { ok: true };
-				}),
+				}, names),
 				host,
 			);
 			try {
-				const reply = await io.begin("kb.lookup", { [LOOKUP_PERMIT_META_KEY]: permit }).response;
-				expect(reply.result).toMatchObject({
-					isError: true,
-					_meta: { [TOOL_ERROR_META_KEY]: { code: "INVALID_INPUT" } },
-				});
-				expect(reply.result).not.toHaveProperty("structuredContent");
+				for (const name of names) {
+					const reply = await io.begin(name, { [LOOKUP_PERMIT_META_KEY]: permit }).response;
+					expect(reply.result, name).toMatchObject({
+						isError: true,
+						_meta: { [TOOL_ERROR_META_KEY]: { code: "INVALID_INPUT" } },
+					});
+					expect(reply.result, name).not.toHaveProperty("structuredContent");
+				}
 				expect(calls).toBe(0);
 				expect(requests).toEqual([]);
 			} finally {
@@ -102,6 +105,7 @@ describe("lookup membership capture", () => {
 			requests.push(params);
 			return successful;
 		});
+		const names = ["kb.lookup", "tool_probe"];
 		const io = await connection(
 			entry(async (_args, context) => {
 				const code = await context.fetch("https://example.invalid/read").then(
@@ -109,14 +113,15 @@ describe("lookup membership capture", () => {
 					(error: { code: string }) => error.code,
 				);
 				return { code, computed: 2 + 3 };
-			}),
+			}, names),
 			host,
 		);
 		try {
-			expect((await io.begin().response).result?.structuredContent).toEqual({
-				code: "DENIED",
-				computed: 5,
-			});
+			for (const name of names)
+				expect((await io.begin(name).response).result?.structuredContent, name).toEqual({
+					code: "DENIED",
+					computed: 5,
+				});
 			expect(requests).toEqual([]);
 		} finally {
 			await io.close();
@@ -125,7 +130,7 @@ describe("lookup membership capture", () => {
 	it.each([
 		["io.github.draftyak/channel", "kb.lookup"],
 		["io.github.draftyak/ai-provider", "calendar.freebusy"],
-		["io.github.draftyak/tool", "tool_probe"],
+		["io.github.draftyak/channel", "tool_probe"],
 		["io.github.draftyak/tool", "tool_describe"],
 		["io.github.draftyak/tool", "setup"],
 		["io.github.draftyak/tool", "kb.lookup.extra"],

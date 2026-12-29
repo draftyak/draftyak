@@ -12,6 +12,9 @@ type Schema = Record<string, unknown>;
 const PATH = "/api/v1/ai/instances/{instanceId}/state";
 const STATE = "draftyak.native.AiInstanceState";
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
+const MAIL_READS = ["ConversationPage", "MessagePage", "MessageBody"].map(
+	(name) => `draftyak.inbox-api.${name}`,
+);
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
@@ -23,7 +26,7 @@ const document = JSON.parse(
 function build(route: unknown, without?: string): NativeApiOpenApiDocument {
 	const { [OWNER_SETTINGS]: settings = {}, ...schemas } = Object.fromEntries(
 		Object.entries(document.components.schemas)
-			.filter(([id]) => id !== without && !id.startsWith("draftyak.inbox-api."))
+			.filter(([id]) => id !== without && !MAIL_READS.includes(id))
 			.map(([id, schema]) => [
 				id,
 				JSON.parse(

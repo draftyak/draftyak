@@ -88,6 +88,7 @@ const publicModules = [
 	"scheduled-summary",
 	"send-ticket",
 	"sign",
+	"slack-connect",
 	"snapshot",
 	"statements",
 	"statements/admin",

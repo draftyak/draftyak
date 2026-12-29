@@ -101,7 +101,7 @@ describe("the application's optional module", () => {
 		const load = vi.fn(() => loaded.promise);
 		const adapter = vi.fn((_: AiModuleHost) => slots);
 		await open({ load });
-		screen.getByText("The inbox isn't available yet.");
+		screen.getByRole("region", { name: "Inbox workspace" });
 		expect(aiModes.getSnapshot()).toEqual({ added: [], module: "loading" });
 		await act(async () => loaded.resolve({ default: adapter }));
 		expect(aiModes.getSnapshot()).toEqual({ added: [slots], module: "loaded" });
@@ -126,6 +126,7 @@ describe("the application's optional module", () => {
 		expect(bridge.calls.map(({ call }) => call)).toContainEqual({
 			operation: "getAiInstanceState",
 			id: INSTANCE,
+			before: null,
 			body: null,
 		});
 		const reviews = AI_CREDENTIAL_OPERATIONS.map((kind) => ({ kind, ids: [INSTANCE] }));
@@ -159,11 +160,11 @@ describe("the application's optional module", () => {
 
 	it("isn't needed: without it, or if it can't be loaded, the application works", async () => {
 		await open({});
-		screen.getByText("The inbox isn't available yet.");
+		screen.getByRole("region", { name: "Inbox workspace" });
 		expect(aiModes.getSnapshot().module).toBe("none");
 		await close();
 		await open({ load: () => Promise.reject(new Error("DYTEST-CANARY")) });
-		screen.getByText("The inbox isn't available yet.");
+		screen.getByRole("region", { name: "Inbox workspace" });
 		expect(aiModes.getSnapshot()).toEqual({ added: [], module: "failed" });
 		expect(document.body.textContent).not.toContain("CANARY");
 	});

@@ -19,7 +19,12 @@ export interface AdminSubjects {
 }
 
 // The hub reviews and applies these itself.
-const HUB_KINDS: ReadonlySet<string> = new Set(["account.mode-full", "data.backup"]);
+const HUB_KINDS: ReadonlySet<string> = new Set([
+	"account.connect",
+	"account.disconnect",
+	"account.mode-full",
+	"data.backup",
+]);
 const KINDS: ReadonlySet<string> = new Set<string>(ADMIN_KINDS);
 const REFUSALS = ["NOT_FOUND", "FORBIDDEN", "UNAVAILABLE"] as const satisfies ChallengeErrorCode[];
 
