@@ -31,6 +31,7 @@ const ENTRIES: readonly (readonly [string, number])[] = [
 	["tools/ci-checks/src/pr-size.ts", 1],
 	["tools/ci-checks/src/reserved-inventory.ts", 1],
 	["tools/ci-checks/src/spikes-run.ts", 1],
+	["tools/ci-checks/src/system-packages.ts", 1],
 	["tools/ci-checks/src/verification-receipt.ts", 1],
 	["tools/fetch-node/fetch-node.mjs", 1],
 	["tools/vendor-guard/src/cli.ts", 1],

@@ -94,6 +94,7 @@ const fixtureClassify = (files: readonly string[]) =>
 const sharedSpikeSteps = [
 	"tools/ci-checks/src/heavy-shards.ts",
 	"tools/ci-checks/src/browser-setup.ts",
+	"tools/ci-checks/src/system-packages.ts",
 	"tools/ci-checks/src/lib.ts",
 	"tools/ci-checks/src/app-heavy.ts",
 	"tools/fetch-node/fetch-node.mjs",
@@ -1191,6 +1192,7 @@ describe("reserved suites required", () => {
 			".github/workflows/ci.yml",
 			"tools/ci-checks/src/heavy-shards.ts",
 			"tools/ci-checks/src/browser-setup.ts",
+			"tools/ci-checks/src/system-packages.ts",
 			"tools/ci-checks/src/lib.ts",
 			"tools/ci-checks/src/app-heavy.ts",
 			"tools/verify/steps/reserved.ts",

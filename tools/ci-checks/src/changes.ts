@@ -92,6 +92,7 @@ const sharedSpikeFiles = new Set([
 	// this file import.
 	"tools/ci-checks/src/heavy-shards.ts",
 	"tools/ci-checks/src/browser-setup.ts",
+	"tools/ci-checks/src/system-packages.ts",
 	"tools/ci-checks/src/lib.ts",
 	"tools/ci-checks/src/app-heavy.ts",
 ]);

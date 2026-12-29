@@ -8544,6 +8544,22 @@ function unplacedReasons(
 			),
 		"tools/ci-checks/src/browser-setup.ts": (text) =>
 			once(text, 'cli: require.resolve("@playwright/test/cli"),'),
+		"tools/ci-checks/src/system-packages.ts": (text) =>
+			once(
+				text,
+				'const repair: readonly Invocation[] = [\n\t{ command: "sudo", args: ["dpkg", "--configure", "-a"] },\n\t{\n\t\tcommand: "sudo",\n\t\targs: ["apt-get", "install", "--fix-broken", "--yes", "--no-install-recommends"],\n\t},\n];',
+				"return inTries([{ command, args }], env, options);",
+				'const install = ["apt-get", "install", "--yes", "--no-install-recommends", ...names];\n\treturn inTries(\n\t\t[\n\t\t\t{ command: "sudo", args: ["apt-get", "update"] },\n\t\t\t{ command: "sudo", args: install },\n\t\t],',
+				'start({ command: "taskkill", args: ["/PID", String(root), "/T", "/F"] });',
+				'const args = ["-A", "-o", "pid=", "-o", "ppid="];\n\t\tconst { code, stdout } = await start({ command: "ps", args });',
+				'const args = ["-n", "kill", `-${name}`, ...others.map(String)];\n\t\treturn (await start({ command: "sudo", args })).code === 0;',
+			) && text.split(/\b(?:start|inTries)\(/).length === 7,
+		"tools/ci-checks/test/system-packages.test.ts": (text) =>
+			once(
+				text,
+				"runWithin: async ({ command, args }, limit) => {",
+				"const start = async ({ command, args }: Invocation): Promise<Captured> => {",
+			),
 		"tools/ci-checks/src/lib.ts": (text) =>
 			once(text, "// Native executables only (git.exe, gh.exe), never through a shell."),
 		"tools/ci-checks/src/native-store.ts": (text) =>
