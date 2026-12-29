@@ -10,6 +10,7 @@ import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
+import type { JsonMemberMessage } from "../plugins/broker/blob/decoder.ts";
 import type { JsonMemberWriter } from "../plugins/broker/blob/projection.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "./account-ref.ts";
@@ -128,6 +129,13 @@ function copyBytes(value: Uint8Array): Uint8Array {
 	const result = new Uint8Array(length);
 	Uint8Array.prototype.set.call(result, view);
 	return result;
+}
+/** The id of a mail that has gone out, so of no draft and of none that waits for its time. */
+function sentId(message: JsonMemberMessage | undefined): string | null {
+	const labels = message?.labelIds ?? [];
+	const sent =
+		labels.includes("SENT") && !labels.includes("DRAFT") && !labels.includes("SCHEDULED");
+	return message !== undefined && sent ? message.id : null;
 }
 interface ObjectRow {
 	valid: number;
@@ -465,7 +473,7 @@ export class NativeRawStore {
 					state.busy = false;
 				}
 			},
-			commit: async (abortSignal: AbortSignal): Promise<BlobRef> => {
+			commit: async (abortSignal: AbortSignal, message?: JsonMemberMessage): Promise<BlobRef> => {
 				try {
 					if (state.busy || state.phase !== "open") refuse();
 					signal(abortSignal);
@@ -490,8 +498,8 @@ export class NativeRawStore {
 								refuse();
 							if (
 								sql.run(
-									"UPDATE main.rawcontent_objects SET state='committed',sha256=? WHERE id=? AND state='staged'",
-									[sha256, state.blobId],
+									"UPDATE main.rawcontent_objects SET state='committed',sha256=?,sent_id=? WHERE id=? AND state='staged'",
+									[sha256, sentId(message), state.blobId],
 								).changes !== 1
 							)
 								refuse();

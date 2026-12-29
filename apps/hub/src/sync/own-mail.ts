@@ -1,6 +1,7 @@
 import type { ParsedMail } from "@draftyak/content";
 import { normalizeAddress } from "@draftyak/content/mail-parser";
 import { isMessageId } from "@draftyak/mime";
+import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import type { SqlReader, SqlTransaction } from "../store/store.ts";
 
 /**
@@ -19,6 +20,15 @@ const SAVE_SEND = `INSERT INTO main.content_own_mail(account_id,provider_id,kind
  ON CONFLICT(account_id,provider_id) DO UPDATE
  SET kind=excluded.kind,proof=excluded.proof,message_id=excluded.message_id
  WHERE content_own_mail.kind='provider-sent'`;
+// The provider files this very mail as sent, and these are the bytes that it gave for it. What the
+// hub knows from its own send stays, as only that says which send it was.
+const SAVE_SENT = `INSERT INTO main.content_own_mail(account_id,provider_id,kind,proof,message_id)
+ SELECT account_id,sent_id,'provider-sent',sha256,? FROM main.rawcontent_objects
+ WHERE id=? AND account_id=? AND sent_id=? AND state='committed' AND sha256=?
+ ON CONFLICT(account_id,provider_id) DO UPDATE SET proof=excluded.proof,message_id=excluded.message_id
+ WHERE content_own_mail.kind='provider-sent' AND content_own_mail.proof<>excluded.proof`;
+const PROVIDER_SENT = `SELECT 1 FROM main.content_own_mail
+ WHERE account_id=? AND provider_id=? AND kind='provider-sent'`;
 // Another generation of the account can still have the mail.
 const FORGET = `DELETE FROM main.content_own_mail
  WHERE account_id=? AND provider_id=? AND kind='provider-sent' AND NOT EXISTS
@@ -38,6 +48,12 @@ export interface VerifiedSend {
 	readonly providerId: string;
 	/** Its Message-ID header as the provider kept it. */
 	readonly messageIdHeader: string;
+}
+export interface StoredMail {
+	readonly providerId: string;
+	/** The stored bytes that it was parsed from. */
+	readonly raw: BlobRef;
+	readonly mail: ParsedMail;
 }
 export interface OwnMailbox {
 	readonly accountId: string;
@@ -93,6 +109,32 @@ export function saveVerifiedSend(tx: SqlTransaction, send: VerifiedSend): boolea
 		tx.run(SAVE_SEND, [providerId, attemptId, onlyMessageId(messageIdHeader), accountId])
 			.changes === 1
 	);
+}
+
+/**
+ * Belongs in the write that stores the parsed mail, also one that was sent from another client.
+ * Returns whether the hub learned it now. A mail sent under another address counts as received.
+ */
+export function saveProviderSent(
+	tx: SqlTransaction,
+	{ accountId, address }: OwnMailbox,
+	{ providerId, raw, mail }: StoredMail,
+): boolean {
+	return (
+		isFrom(mail, address) &&
+		tx.run(SAVE_SENT, [
+			onlyMessageId(mail.messageId),
+			raw.ref,
+			accountId,
+			providerId,
+			mail.rawSha256,
+		]).changes === 1
+	);
+}
+
+/** Whether it's the provider that says so, and not the receipt of the hub's own send. */
+export function isProviderSent(sql: SqlReader, accountId: string, providerId: string): boolean {
+	return sql.get(PROVIDER_SENT, [accountId, providerId]) !== undefined;
 }
 
 /** Once the provider has deleted the mail. What the hub sent itself stays, as its receipt does. */

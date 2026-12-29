@@ -127,6 +127,7 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0013_own_mail.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
+	["rawcontent", "0003_sent_id.sql"],
 	["chatcontent", "0001_chat.sql"],
 	["chatcontent", "0002_message_tokens.sql"],
 ] as const);

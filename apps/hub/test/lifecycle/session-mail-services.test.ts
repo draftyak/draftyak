@@ -295,6 +295,24 @@ describe("the raw writers of a session", () => {
 		expect(rawRows(hub.session)[0]).toBe(2);
 	});
 
+	it("keep what the provider says about the mail that they store", async () => {
+		const ref = hub.mailbox();
+		const sent = (blob: { ref: string }) =>
+			hub.session.store.read((sql) =>
+				sql.get("SELECT sent_id AS id FROM main.rawcontent_objects WHERE id=?", [blob.ref]),
+			);
+		for (const [labelIds, id] of [
+			[["SENT", "INBOX"], "DYTEST-mail"],
+			[["INBOX"], null],
+			[["SENT", "DRAFT"], null],
+		] as const) {
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(Buffer.from("DYTEST mail"), live());
+			expect(sent(await writer.commit(live(), { id: "DYTEST-mail", labelIds }))).toEqual({ id });
+		}
+		expect(sent(await store(mail, ref, Buffer.from("DYTEST other")))).toEqual({ id: null });
+	});
+
 	it("keep a stored object when the finished writer is used or the hub is closed", async () => {
 		const ref = hub.mailbox();
 		const writer = await mail.openRawWriter(ref);

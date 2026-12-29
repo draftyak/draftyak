@@ -31,6 +31,8 @@ vi.mock("@draftyak/content", async (original) => {
 });
 
 const { NativeMailIngestError } = await import("../../src/content/ingest.ts");
+const { newId } = await import("../../src/kernel/ids.ts");
+const { saveVerifiedSend } = await import("../../src/sync/own-mail.ts");
 
 function deferred() {
 	let resolve!: () => void;
@@ -112,6 +114,40 @@ function mail(body = "DYTEST visible body"): Uint8Array {
 	);
 }
 
+const contacts = ({ native }: Fixture): unknown[] =>
+	native.store.read((sql) =>
+		sql.all(
+			"SELECT address_norm AS address,first_kind AS kind,first_ref AS ref FROM known_contacts",
+		),
+	);
+
+describe("mail that the provider files as sent", () => {
+	it("is the owner's, and its recipient is known from then on", async () => {
+		const f = current();
+		const bytes = mail();
+		const record = await start(f, f.lease(f.message.id), await f.project(bytes, ["SENT"]));
+		expect(record.mail.direction).toBe("outbound");
+		expect(contacts(f)).toEqual([
+			{ address: "dytest-recipient@example.invalid", kind: "provider-sent", ref: digest(bytes) },
+		]);
+	});
+
+	it("teaches nobody twice when the hub sent it itself", async () => {
+		const f = current();
+		f.native.store.write((tx) =>
+			saveVerifiedSend(tx, {
+				accountId: f.account.id,
+				attemptId: newId(),
+				providerId: f.message.providerId,
+				messageIdHeader: "<dytest-message@example.invalid>",
+			}),
+		);
+		const record = await start(f, f.lease(f.message.id), await f.project(mail(), ["SENT"]));
+		expect(record.mail.direction).toBe("outbound");
+		expect(contacts(f)).toEqual([]);
+	});
+});
+
 describe("native account-fenced mail ingestion", () => {
 	it("parses real raw bytes and keeps unverified association, inbound direction and unknown auth", async () => {
 		const f = current();
@@ -130,6 +166,7 @@ describe("native account-fenced mail ingestion", () => {
 			body: { text: "DYTEST visible body" },
 		});
 		expect(record.mail.auth.verifiedSender).toBeUndefined();
+		expect(contacts(f)).toEqual([]);
 		expect(parser.calls).toBe(1);
 		expect(parser.rawInputs[0]?.every((byte) => byte === 0)).toBe(true);
 		const retainedRaw = f.database.write((scope) => f.raw.read(scope, f.ref, blob));
