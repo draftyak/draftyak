@@ -1,4 +1,7 @@
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use draftyak_protocol::sign::base64url_encode;
 use serde_json::{Value, json};
@@ -361,6 +364,40 @@ async fn an_uncertain_end_offers_no_second_try() {
         again(&mut panel, action, Some(PIN)).await;
     }
     assert_eq!(hub.state().effects.len(), 1);
+}
+
+#[tokio::test]
+async fn what_follows_an_operation_begins_once_and_only_when_the_hub_may_have_it() {
+    for (lost, follows) in [
+        (None, 1),
+        (Some(("admin", true)), 1),
+        (Some(("admin", false)), 0),
+    ] {
+        let (hub, panel) = opened(Kind::DataBackup).await;
+        let told = Arc::new(Mutex::new(Vec::new()));
+        let own = told.clone();
+        let mut panel = panel.followed_by(move |id| own.lock().unwrap().push(id));
+        again(&mut panel, CONFIRM, Some("000000")).await;
+        assert!(told.lock().unwrap().is_empty(), "the hub refused the PIN");
+        hub.state().lost = lost;
+        again(&mut panel, CONFIRM, Some(PIN)).await;
+        assert_eq!(told.lock().unwrap().len(), follows, "{lost:?}");
+        // One that still stands is confirmed now. Of any other nothing is left to confirm.
+        again(&mut panel, CONFIRM, Some(PIN)).await;
+        let operation = hub.state().effects[0]["op"].clone();
+        assert_eq!(*told.lock().unwrap(), [operation.as_str().unwrap()]);
+    }
+}
+
+#[tokio::test]
+async fn a_closed_window_lets_go_of_what_would_follow() {
+    let (_hub, panel) = opened(Kind::DataBackup).await;
+    let told = Arc::new(());
+    let own = told.clone();
+    let mut panel = panel.followed_by(move |_| drop(own));
+    assert_eq!(Arc::strong_count(&told), 2);
+    panel.closed();
+    assert_eq!(Arc::strong_count(&told), 1);
 }
 
 #[tokio::test]
