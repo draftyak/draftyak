@@ -196,7 +196,7 @@ export function SuggestReplyPanel({
 		if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement)
 			event.preventDefault();
 	};
-	if (block === "ended" && about === null) return null;
+	if (block === "never" && about === null) return null;
 	return (
 		<section
 			className="suggest-reply"
@@ -206,7 +206,7 @@ export function SuggestReplyPanel({
 		>
 			<h3 id={`${id}-title`}>Suggest a reply</h3>
 			<ReliabilityNotice />
-			{block !== "ended" && (
+			{block !== "never" && (
 				<>
 					<p>
 						A suggestion becomes the next revision of this reply and takes the place of its text.

@@ -53,9 +53,9 @@ export interface SuggestionState {
 	readonly written: ApiDraftRun | null;
 }
 
-/** Why no suggestion can be asked for at the moment. */
+/** Why no suggestion can be asked for. "never": the draft isn't open any more, or isn't a mail. */
 export type AskBlock =
-	| "ended"
+	| "never"
 	| "asking"
 	| "running"
 	| "locked"
@@ -96,10 +96,10 @@ function tooLong(instruction: string): boolean {
 }
 
 export function askBlock(
-	{ draft, locks, save, superseded }: ReadyDraft,
+	{ draft, revision, locks, save, superseded }: ReadyDraft,
 	{ attempt, instruction }: SuggestionState,
 ): AskBlock | null {
-	if (draft.state !== "open") return "ended";
+	if (draft.state !== "open" || revision.content.channel !== "email") return "never";
 	if (attempt?.status === "asking" || attempt?.status === "running") return attempt.status;
 	if (locks.length > 0 || save === "locked") return "locked";
 	if (save === "saving" || save === "checking" || save === "unknown") return "saving";

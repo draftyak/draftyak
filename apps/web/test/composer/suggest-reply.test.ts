@@ -688,6 +688,21 @@ describe("when no suggestion can be asked for", () => {
 		expect(h.suggestions().get(OTHER_DRAFT).instruction).toBe("");
 	});
 
+	it("isn't offered for a chat", async () => {
+		const { draft, revision } = current(2);
+		const content = {
+			channel: "chat",
+			body: "Chat text",
+			threadTs: null,
+			broadcast: false,
+		} as const;
+		const h = await shown({ current: { draft, revision: { ...revision, content } } });
+		expect(body().value).toBe("Chat text");
+		expect(screen.queryByRole("region", { name: "Suggest a reply" })).toBeNull();
+		await h.suggestions().ask(DRAFT, 2);
+		expect(h.openCalls()).toEqual([]);
+	});
+
 	it("isn't offered any more once the reply was sent", async () => {
 		const h = await shown();
 		event(h);
