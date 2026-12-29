@@ -1,6 +1,6 @@
 import type { WorkerOptions as NativeWorkerOptions } from "node:worker_threads";
 import { afterEach, beforeEach, expect, it, type Mock, vi } from "vitest";
-import { cleanInWorker, parseMailInWorker } from "../src/worker.ts";
+import { attachmentInWorker, cleanInWorker, parseMailInWorker } from "../src/worker.ts";
 
 interface ControlledWorker {
 	readonly url: URL;
@@ -281,4 +281,45 @@ it("bounds the larger mail decode heap and starts its ten-second budget only whe
 	const next = cleanInWorker("text", "synthetic");
 	complete(worker());
 	await expect(next).resolves.toEqual(result);
+});
+
+it("keeps a place of its own for a file, so that neither it nor new mail waits for the other", async () => {
+	const raw = Buffer.from("synthetic");
+	const file = attachmentInWorker(raw, "a".repeat(64));
+	const saving = worker();
+	expect(saving.options.resourceLimits).toEqual({
+		maxOldGenerationSizeMb: 256,
+		maxYoungGenerationSizeMb: 16,
+		stackSizeMb: 2,
+	});
+	await expect(attachmentInWorker(raw, "b".repeat(64))).rejects.toMatchObject({ code: "BUSY" });
+	const first = cleanInWorker("text", "synthetic");
+	const a = worker();
+	const second = cleanInWorker("text", "synthetic");
+	const b = worker();
+	await expect(cleanInWorker("text", "third")).rejects.toMatchObject({ code: "BUSY" });
+	expect(state.workers).toEqual([saving, a, b]);
+	saving.emit("message", { ready: true });
+	expect(saving.postMessage.mock.calls).toEqual([
+		[{ kind: "attachment", raw: new Uint8Array(raw), sha256: "a".repeat(64) }],
+	]);
+	saving.emit("message", { ok: true, value: new Uint8Array([1, 2]) });
+	await expect(file).resolves.toEqual(new Uint8Array([1, 2]));
+	complete(a);
+	complete(b);
+	await expect(Promise.all([first, second])).resolves.toEqual([result, result]);
+	const next = attachmentInWorker(raw, "b".repeat(64));
+	worker().emit("message", { ready: true });
+	worker().emit("message", { ok: true, value: "not bytes" });
+	await expect(next).rejects.toMatchObject({ code: "WORKER_FAILED" });
+});
+
+it("starts no worker for something other than a mail and a hash", async () => {
+	const raw = Buffer.from("synthetic");
+	for (const sha256 of ["", "a".repeat(63), "A".repeat(64), `${"a".repeat(64)}\n`, 7 as never])
+		await expect(attachmentInWorker(raw, sha256)).rejects.toMatchObject({ code: "INVALID_INPUT" });
+	await expect(attachmentInWorker("synthetic" as never, "a".repeat(64))).rejects.toMatchObject({
+		code: "INVALID_INPUT",
+	});
+	expect(state.workers).toEqual([]);
 });

@@ -11,6 +11,7 @@ import {
 
 export type ContentJob =
 	| { readonly kind: "mail"; readonly raw: Uint8Array; readonly evidence: MailEvidence }
+	| { readonly kind: "attachment"; readonly raw: Uint8Array; readonly sha256: string }
 	| { readonly kind: "text" | "html"; readonly source: string; readonly options?: HygieneOptions };
 
 export interface WorkerOptions {
@@ -19,8 +20,15 @@ export interface WorkerOptions {
 }
 
 export const MAX_CONTENT_WORKERS = 2;
+/** A place of its own: saving a file never keeps new mail waiting, nor new mail a file. */
+export const MAX_ATTACHMENT_WORKERS = 1;
 export const CONTENT_STARTUP_TIMEOUT_MS = 10_000;
-let active = 0;
+interface Places {
+	readonly most: number;
+	active: number;
+}
+const READING: Places = { most: MAX_CONTENT_WORKERS, active: 0 };
+const SAVING: Places = { most: MAX_ATTACHMENT_WORKERS, active: 0 };
 
 const MailBytes = Uint8Array;
 const typedArray = Object.getPrototypeOf(MailBytes.prototype);
@@ -89,6 +97,12 @@ function copyJob(job: ContentJob): ContentJob {
 		// Copy the exact view, never its possibly much larger backing buffer or shared memory.
 		return { kind: "mail", raw: copiedMailBytes(job.raw), evidence: copiedEvidence(job.evidence) };
 	}
+	if (job.kind === "attachment") {
+		const { sha256 } = job;
+		if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256))
+			throw new ContentError("INVALID_INPUT");
+		return { kind: "attachment", raw: copiedMailBytes(job.raw), sha256 };
+	}
 	boundedText(job.source);
 	return {
 		kind: job.kind,
@@ -102,21 +116,24 @@ function copyJob(job: ContentJob): ContentJob {
 	};
 }
 
+const readsMail = ({ kind }: ContentJob): boolean => kind === "mail" || kind === "attachment";
+
 async function runJob(job: ContentJob, options: WorkerOptions): Promise<unknown> {
 	// Large attachment-bearing raw mail has a larger, still bounded decode budget.
-	const maximumTimeoutMs = job.kind === "mail" ? 10_000 : 2_000;
+	const maximumTimeoutMs = readsMail(job) ? 10_000 : 2_000;
 	const timeoutMs = options.timeoutMs ?? maximumTimeoutMs;
 	if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > maximumTimeoutMs) {
 		throw new ContentError("INVALID_INPUT");
 	}
 	if (options.signal?.aborted) throw new ContentError("ABORTED");
-	if (active >= MAX_CONTENT_WORKERS) throw new ContentError("BUSY");
+	const places = job.kind === "attachment" ? SAVING : READING;
+	if (places.active >= places.most) throw new ContentError("BUSY");
 	// Input preparation may call getters, so reserve capacity before it begins.
-	active++;
+	places.active++;
 	try {
 		return await runWorker(copyJob(job), options, timeoutMs);
 	} finally {
-		active--;
+		places.active--;
 	}
 }
 
@@ -134,10 +151,9 @@ async function runWorker(
 			env: {},
 			stdout: true,
 			stderr: true,
-			resourceLimits:
-				job.kind === "mail"
-					? { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 }
-					: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 2 },
+			resourceLimits: readsMail(job)
+				? { maxOldGenerationSizeMb: 256, maxYoungGenerationSizeMb: 16, stackSizeMb: 2 }
+				: { maxOldGenerationSizeMb: 32, maxYoungGenerationSizeMb: 8, stackSizeMb: 2 },
 		});
 		worker.stdout?.resume();
 		worker.stderr?.resume();
@@ -185,6 +201,8 @@ async function runWorker(
 			options.signal?.addEventListener("abort", aborted, { once: true });
 			if (options.signal?.aborted) aborted();
 		});
+		if (job.kind === "attachment" && !types.isUint8Array(result))
+			throw new ContentError("WORKER_FAILED");
 		return job.kind === "mail" ? checkedParsedMail(result as ParsedMail) : result;
 	} catch (error) {
 		throw error instanceof ContentError ? error : new ContentError("WORKER_FAILED");
@@ -199,6 +217,15 @@ export async function parseMailInWorker(
 	options: WorkerOptions = {},
 ): Promise<ParsedMail> {
 	return (await runJob({ kind: "mail", raw, evidence }, options)) as ParsedMail;
+}
+
+/** The bytes of one attachment, by the SHA-256 that `parseMailInWorker` lists for it. */
+export async function attachmentInWorker(
+	raw: Uint8Array,
+	sha256: string,
+	options: WorkerOptions = {},
+): Promise<Uint8Array> {
+	return (await runJob({ kind: "attachment", raw, sha256 }, options)) as Uint8Array;
 }
 
 export async function cleanInWorker(

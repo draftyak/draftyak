@@ -2,11 +2,17 @@ import { parentPort } from "node:worker_threads";
 import { cleanHtml } from "./html.ts";
 import { cleanText } from "./hygiene.ts";
 import { ContentError } from "./limits.ts";
-import { parseMailCore } from "./mail-parser.ts";
+import { mailAttachmentCore, parseMailCore } from "./mail-parser.ts";
 import type { ContentJob } from "./worker.ts";
 
 parentPort?.once("message", async (job: ContentJob) => {
 	try {
+		if (job.kind === "attachment") {
+			// A copy of just these bytes: a view would take its whole buffer along.
+			const value = new Uint8Array(await mailAttachmentCore(job.raw, job.sha256));
+			parentPort?.postMessage({ ok: true, value }, [value.buffer]);
+			return;
+		}
 		const value =
 			job.kind === "mail"
 				? await parseMailCore(job.raw, job.evidence)
