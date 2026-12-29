@@ -13,6 +13,10 @@ const REASONS: Reasons = [
 		`A part of DraftYak is missing or doesn't fit this computer. Install DraftYak again. ${UNTOUCHED}`,
 	],
 	[
+		["APP_FILES_CHANGED"],
+		`DraftYak's own files are being replaced, or some of them are missing. Once they are complete, DraftYak closes and opens again by itself. If this stays, install DraftYak again. ${UNTOUCHED}`,
+	],
+	[
 		["SIDECAR_START_FAILED"],
 		`The hub's own program couldn't be started. A security program may have stopped it: allow DraftYak there, or install it again. ${UNTOUCHED}`,
 	],
