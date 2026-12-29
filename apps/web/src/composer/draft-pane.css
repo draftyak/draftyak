@@ -26,7 +26,7 @@
 .draft-notice button,
 .send-request button,
 .draft-older button,
-.leave-question button {
+.question-dialog button {
 	min-block-size: 2.75rem;
 	padding: 0.5rem 0.75rem;
 	font: inherit;
@@ -34,7 +34,7 @@
 	overflow-wrap: anywhere;
 }
 
-.leave-question {
+.question-dialog {
 	box-sizing: border-box;
 	max-inline-size: min(28rem, calc(100% - 2rem));
 	padding: 1rem;
@@ -43,7 +43,7 @@
 	overflow-wrap: anywhere;
 }
 
-.leave-question__choices {
+.question-dialog__choices {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 0.5rem;
@@ -51,7 +51,7 @@
 
 .draft-older:focus,
 .send-request:focus,
-.leave-question button:focus-visible {
+.question-dialog button:focus-visible {
 	outline: 0.2rem solid currentColor;
 	outline-offset: 0.2rem;
 }
