@@ -39,6 +39,8 @@ pub enum Event {
     /// The computer shuts down or an installer needs the app closed, so there is nobody to ask. The
     /// hub gets this long to finish.
     Ends(Duration),
+    /// The app's files were replaced, so the new app takes over from this one.
+    Replaced,
     /// The hub is stopped, and whether that is certain.
     Stopped(bool),
 }
@@ -55,6 +57,8 @@ pub enum Effect {
     /// Stop the hub, and report [`Event::Stopped`] when that is over.
     Stop(Duration),
     Exit(bool),
+    /// End the app and start it again.
+    Restart,
 }
 
 #[derive(Debug, Default)]
@@ -73,7 +77,9 @@ enum State {
         read: u64,
         list: List,
     },
-    Stopping,
+    Stopping {
+        restart: bool,
+    },
     Done,
 }
 
@@ -110,14 +116,30 @@ impl Flow {
     fn next(&mut self, state: State, event: Event) -> (State, Vec<Effect>) {
         match (state, event) {
             (State::Done, _) => (State::Done, Vec::new()),
-            (State::Stopping, Event::Stopped(certain)) => {
+            // A hub that is still there ends with this app's process.
+            (State::Stopping { restart: true }, Event::Stopped(_)) => {
+                (State::Done, vec![Effect::Restart])
+            }
+            (State::Stopping { restart: false }, Event::Stopped(certain)) => {
                 (State::Done, vec![Effect::Exit(certain)])
             }
+            // Whoever closes the computer or installs doesn't want the app back.
+            (State::Stopping { .. }, Event::Ends(_)) => {
+                (State::Stopping { restart: false }, Vec::new())
+            }
             // Sends are already stopped, so there is nothing left to keep.
-            (State::Stopping, _) => (State::Stopping, Vec::new()),
-            (_, Event::Ends(drain)) => (State::Stopping, vec![Effect::Stop(drain)]),
-            (State::Idle, Event::Asked { hub_here: false }) => {
-                (State::Stopping, vec![Effect::Stop(DRAIN)])
+            (state @ State::Stopping { .. }, _) => (state, Vec::new()),
+            (_, Event::Ends(drain)) => (
+                State::Stopping { restart: false },
+                vec![Effect::Stop(drain)],
+            ),
+            (State::Idle, Event::Asked { hub_here: false }) => (
+                State::Stopping { restart: false },
+                vec![Effect::Stop(DRAIN)],
+            ),
+            // While the Quit window is open, its answer comes first.
+            (State::Idle, Event::Replaced) => {
+                (State::Stopping { restart: true }, vec![Effect::Stop(DRAIN)])
             }
             (State::Idle, Event::Asked { hub_here: true }) => {
                 let read = self.number();
@@ -153,7 +175,10 @@ impl Flow {
                     page: self.number(),
                     content: Page::Stopping,
                 };
-                (State::Stopping, vec![show, Effect::Stop(DRAIN)])
+                (
+                    State::Stopping { restart: false },
+                    vec![show, Effect::Stop(DRAIN)],
+                )
             }
             (State::Asking { .. } | State::Checking { .. }, Event::Kept) => {
                 (State::Idle, vec![Effect::Close])

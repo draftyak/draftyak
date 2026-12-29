@@ -1,4 +1,4 @@
-use super::{Restart, start, when_ready};
+use super::{InTheTray, Restart, start, when_ready};
 use crate::{
     profile::{ProfileChoice, ProfileName, context::configure_context},
     shell::{self, OpeningMain},
@@ -195,17 +195,36 @@ fn a_part_that_needs_the_event_loop_starts_once_it_is_ready() {
     assert_eq!(begun.get(), 1);
 }
 
-#[test]
-fn only_an_end_that_asked_for_a_restart_starts_the_app_again_and_with_its_window() {
+/// An app that began in the tray.
+fn quiet_app() -> App<MockRuntime> {
     let mut env = Env::default();
     env.args_os = ["DYTEST", "--profile", "work", "--minimized"]
         .map(Into::into)
         .into();
-    let app = mock_builder()
+    mock_builder()
         // Tauri keeps this one instead of its own.
         .manage(env)
         .build(compiled_context(&named("dytest-startup-again")))
-        .expect("DYTEST mock application refused");
+        .expect("DYTEST mock application refused")
+}
+
+#[test]
+fn an_app_that_starts_again_from_the_tray_stays_there() {
+    let app = quiet_app();
+    app.manage(InTheTray);
+    let started = Cell::new(false);
+    let mut restart = Restart { asked: true };
+    restart.on_event(app.handle(), &RunEvent::Exit, |env| {
+        let arguments = ["DYTEST", "--profile", "work", "--minimized"];
+        assert_eq!(env.args_os, arguments);
+        started.set(true);
+    });
+    assert!(started.get());
+}
+
+#[test]
+fn only_an_end_that_asked_for_a_restart_starts_the_app_again_and_with_its_window() {
+    let app = quiet_app();
     let started = Cell::new(0);
     let start = |env: &Env| {
         assert_eq!(env.args_os, ["DYTEST", "--profile", "work"]);

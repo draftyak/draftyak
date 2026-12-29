@@ -46,6 +46,10 @@ pub(crate) fn when_ready<R: Runtime, T>(
     }
 }
 
+/// Managed by an app that starts again on its own while its window is closed or minimized: it comes
+/// back without one.
+pub(crate) struct InTheTray;
+
 /// Starts the app again after an end that Tauri's `request_restart` asked for. Tauri itself would do
 /// that a moment later, but with the arguments of this start: an app that began in the tray would
 /// come back without a window, although its owner has just pressed a button.
@@ -69,7 +73,8 @@ impl Restart {
             } => self.asked = true,
             RunEvent::Exit if self.asked => {
                 let mut env = app.env();
-                env.args_os = instance::again(env.args_os);
+                let quiet = app.try_state::<InTheTray>().is_some();
+                env.args_os = instance::again(env.args_os, quiet);
                 app.cleanup_before_exit();
                 start(&env);
             }

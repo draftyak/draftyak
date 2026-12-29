@@ -33,6 +33,7 @@ fn brief(effects: Vec<Effect>) -> Vec<String> {
             Effect::Close => "close".into(),
             Effect::Stop(drain) => format!("stop {}", drain.as_secs()),
             Effect::Exit(certain) => format!("exit {certain}"),
+            Effect::Restart => "restart".into(),
         })
         .collect()
 }
@@ -162,6 +163,40 @@ fn without_a_hub_here_or_with_nobody_to_ask_the_app_just_ends() {
         assert_eq!(brief(flow.on(Event::Ends(SESSION_DRAIN))), ["stop 4"]);
         assert_eq!(brief(flow.on(Event::Stopped(false))), ["exit false"]);
     }
+}
+
+#[test]
+fn replaced_files_stop_the_hub_and_start_the_app_again_once() {
+    for certain in [true, false] {
+        let mut flow = Flow::default();
+        assert_eq!(brief(flow.on(Event::Replaced)), ["stop 10"]);
+        for late in [
+            Event::Replaced,
+            Event::Asked { hub_here: true },
+            Event::Kept,
+        ] {
+            assert!(flow.on(late).is_empty());
+        }
+        assert_eq!(brief(flow.on(Event::Stopped(certain))), ["restart"]);
+        assert!(flow.on(Event::Replaced).is_empty());
+    }
+}
+
+#[test]
+fn an_answer_about_quit_and_an_end_from_outside_come_before_a_restart() {
+    let list = answer('a', &[item(0)], 1, 0);
+    let mut flow = Flow::default();
+    assert_eq!(brief(flow.on(Event::Asked { hub_here: true })), ["read 1"]);
+    assert!(flow.on(Event::Replaced).is_empty());
+    assert_eq!(brief(flow.on(read(1, Some(&list)))), ["ask 2"]);
+    assert!(flow.on(Event::Replaced).is_empty());
+    assert_eq!(brief(flow.on(Event::Confirmed { page: 2 })), ["read 3"]);
+    assert!(flow.on(Event::Replaced).is_empty());
+    assert_eq!(brief(flow.on(Event::Kept)), ["close"]);
+    assert_eq!(brief(flow.on(Event::Replaced)), ["stop 10"]);
+    assert!(flow.on(Event::Ends(SESSION_DRAIN)).is_empty());
+    assert!(flow.on(Event::Replaced).is_empty());
+    assert_eq!(brief(flow.on(Event::Stopped(true))), ["exit true"]);
 }
 
 fn ask_page(answer: Option<&Value>, changed: bool) -> String {
@@ -353,6 +388,7 @@ enum Did {
     Focus,
     Close,
     Exit(bool),
+    Restart,
 }
 
 struct Screen {
@@ -380,6 +416,10 @@ impl QuitScreen for Screen {
 
     fn exit(&mut self, certain: bool) {
         let _ = self.did.send(Did::Exit(certain));
+    }
+
+    fn restart(&mut self) {
+        let _ = self.did.send(Did::Restart);
     }
 }
 
@@ -441,6 +481,18 @@ fn a_broken_answer_is_shown_as_unknown_and_the_end_of_the_session_does_not_wait(
     quit.end(SESSION_DRAIN);
     assert_eq!(screen.recv_timeout(WAIT), Ok(Did::Exit(true)));
     assert_eq!(hub.calls.lock().unwrap().last().unwrap(), "stop 4");
+}
+
+#[test]
+fn an_app_that_starts_again_lets_its_hub_finish_once_and_asks_nobody() {
+    let hub = FakeHub::new(&answer('a', &[item(0)], 1, 0));
+    let (quit, screen, _) = started(hub.clone());
+    quit.restart();
+    quit.restart();
+    assert_eq!(screen.recv_timeout(WAIT), Ok(Did::Restart));
+    quit.restart();
+    assert!(screen.recv_timeout(QUIET).is_err());
+    assert_eq!(*hub.calls.lock().unwrap(), ["stop 10"]);
 }
 
 #[test]

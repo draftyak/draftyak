@@ -25,6 +25,8 @@ impl QuitScreen for NoScreen {
     fn close(&mut self) {}
 
     fn exit(&mut self, _certain: bool) {}
+
+    fn restart(&mut self) {}
 }
 
 /// Says `held` and `let go`, and hands over what the system calls after a wake.

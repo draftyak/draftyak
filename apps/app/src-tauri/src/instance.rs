@@ -148,10 +148,11 @@ impl Launch {
     }
 }
 
-/// The arguments for a start that takes the place of this one because its owner asked for that: the
-/// same profile, with the window and without the link that this start came with.
-pub(crate) fn again(mut arguments: Vec<OsString>) -> Vec<OsString> {
+/// The arguments for a start that takes the place of this one: the same profile, without the link
+/// that this start came with, and with the window unless it is `quiet`.
+pub(crate) fn again(mut arguments: Vec<OsString>, quiet: bool) -> Vec<OsString> {
     arguments.retain(|argument| argument != MINIMIZED && !is_link(argument));
+    arguments.extend(quiet.then(|| MINIMIZED.into()));
     arguments
 }
 
