@@ -212,8 +212,11 @@ test("says above the application why the hub doesn't answer", async ({ page }) =
 	);
 	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
-	await setConnected(page, true);
-	await page.getByRole("button", { name: "Try again" }).press("Enter");
+	// In one step, because the page also comes back by itself.
+	await page.getByRole("button", { name: "Try again" }).evaluate((again: HTMLElement) => {
+		window.desktopForTest.setConnected(true);
+		again.click();
+	});
 	await expect(page.getByRole("heading", { name: "dytest-desktop-1" })).toBeVisible();
 	await expect(notice).toHaveText("");
 });
