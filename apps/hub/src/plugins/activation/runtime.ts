@@ -12,7 +12,7 @@ import {
 import { nativePluginRuntimeLifetime } from "../../lifecycle/session.ts";
 import { SendTicketLedger } from "../../outbox/tickets.ts";
 import { stopNativePluginOutbox } from "../../outbox/void-plugin.ts";
-import { endNativePluginSends } from "../../outbox/void-triggers.ts";
+import { endNativeAccountSends, endNativePluginSends } from "../../outbox/void-triggers.ts";
 import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
 import type { EgressPolicy } from "../broker/network/index.ts";
@@ -105,7 +105,8 @@ export function createNativePluginRuntime(
 		lifetime: PluginActivationLifetime,
 		processes: ChannelProcesses,
 	): Services => {
-		const vault = new CredentialVault(store, audit, masterKey, clock);
+		const endSends = endNativeAccountSends(proposals());
+		const vault = new CredentialVault(store, audit, masterKey, clock, undefined, endSends);
 		let tickets: SendTicketLedger;
 		try {
 			tickets = new SendTicketLedger(store, audit, vault, masterKey, clock);
