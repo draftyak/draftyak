@@ -169,8 +169,9 @@ function statusText(
 	block: SendBlock | null,
 	refused: boolean,
 ): string {
-	if (draft.state !== "open") return ENDED[draft.state];
 	const earlier = sends.some(mayBeOut);
+	if (draft.state === "discarded" && earlier) return `${ENDED.discarded} ${EARLIER}`;
+	if (draft.state !== "open") return ENDED[draft.state];
 	if (waiting !== null && block === "waiting")
 		return waitingText(
 			waiting.rev,
