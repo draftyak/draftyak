@@ -48,6 +48,8 @@ pub struct RemovalPanel {
     /// Says in which zone this computer's times are.
     clock: Clock,
     device: Device,
+    /// What it may do now, in words.
+    rights: String,
     /// It is about this very computer.
     own: bool,
     stage: Stage,
@@ -79,6 +81,7 @@ impl RemovalPanel {
             .map_err(|failure| failure.code)?;
         Ok(Self {
             own: device.id == status.device_id,
+            rights: rights_now(&device).ok_or(Refusal::Layout.code())?,
             hub,
             clock,
             device,
@@ -139,13 +142,11 @@ impl RemovalPanel {
 
     fn facts(&self) -> Block {
         let device = &self.device;
-        let held = json!(device.capabilities);
-        let held = rights(held.as_array().into_iter().flatten()).unwrap_or_default();
         let approval = base64url_decode(&device.approval_key).unwrap_or_default();
         Block::Facts {
             facts: vec![
                 self.name(),
-                fact("Rights now", if held.is_empty() { "None" } else { &held }),
+                fact("Rights now", &self.rights),
                 hash("Fingerprint of its connection key", &device.spki_sha256),
                 hash("Fingerprint of its approval key", &sha256_hex(&approval)),
                 moment("Paired since", &json!(device.paired_at), &self.clock),
@@ -281,6 +282,11 @@ async fn find(hub: &dyn DeviceHub, epoch: u64, id: &str) -> Result<(Device, Stag
         Stage::Decide { last }
     };
     Ok((device, stage))
+}
+
+fn rights_now(device: &Device) -> Option<String> {
+    let held = rights(json!(device.capabilities).as_array()?)?;
+    Some(if held.is_empty() { "None".into() } else { held })
 }
 
 async fn recovering(hub: &dyn DeviceHub) -> Result<bool, Failure> {
