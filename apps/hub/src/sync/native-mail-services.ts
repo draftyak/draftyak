@@ -1,6 +1,7 @@
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import { NativeAccounts } from "../accounts/records.ts";
 import type { AuditChain } from "../audit/chain.ts";
+import { NativeContacts } from "../contacts/service.ts";
 import { NativeMailIngestor } from "../content/ingest.ts";
 import { EventLog } from "../events/log.ts";
 import type { DeviceRegistry } from "../identity/devices.ts";
@@ -9,6 +10,7 @@ import { JobQueue } from "../jobs/queue.ts";
 import { fields } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { assertHubSessionAdmission } from "../lifecycle/session.ts";
+import type { JsonMemberMessage } from "../plugins/broker/blob/decoder.ts";
 import type { JsonMemberWriter } from "../plugins/broker/blob/projection.ts";
 import type { HubStore } from "../store/store.ts";
 import type { MetadataAccountRef } from "./account-ref.ts";
@@ -103,6 +105,7 @@ export function createNativeMailServicesHandle(
 	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
 	const cursors = new NativeSyncCursors(database, metadata, devices, jobs, accounts, clock);
 	const chat = new NativeChatStore(database, accounts, devices, jobs, events, clock);
+	const contacts = new NativeContacts(database, accounts, devices, clock);
 
 	let phase: "open" | "closing" | "closed" = "open";
 	let used = false;
@@ -185,9 +188,9 @@ export function createNativeMailServicesHandle(
 		return Object.freeze({
 			write: (bytes: Uint8Array, signal: AbortSignal) =>
 				step(() => entry.writer.write(bytes, signal)),
-			commit: (signal: AbortSignal) =>
+			commit: (signal: AbortSignal, message?: JsonMemberMessage) =>
 				step(async () => {
-					const blob = await entry.writer.commit(signal);
+					const blob = await entry.writer.commit(signal, message);
 					// An abort that overtook this step has already removed the object.
 					if (entry.stopped) refuse();
 					writers.delete(entry);
@@ -208,7 +211,7 @@ export function createNativeMailServicesHandle(
 		cursors,
 		pages: new NativeSyncPages(database, metadata, cursors, jobs),
 		engine: new NativeSyncEngine(database, accounts, jobs, cursors, clock, metadata),
-		ingestor: new NativeMailIngestor(database, parsed),
+		ingestor: new NativeMailIngestor(database, parsed, contacts),
 		chat,
 		openRawWriter: (account: MetadataAccountRef, limits: RawWriteLimits = {}) =>
 			call(async () => {

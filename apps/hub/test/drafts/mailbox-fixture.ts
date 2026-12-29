@@ -65,6 +65,8 @@ export interface ReceivedMail {
 	/** An earlier message's, to receive that message once more, or again after a resume. */
 	readonly providerId?: string;
 	readonly internalDate?: number;
+	/** The labels in the provider's own answer with the bytes, when the hub asked for this mail. */
+	readonly filedAs?: readonly string[];
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -183,17 +185,27 @@ export function mailbox(
 			}),
 		);
 	};
-	const parse = async (messageId: string, bytes: Uint8Array): Promise<NativeParsedRecord> => {
+	const parse = async (
+		messageId: string,
+		providerId: string,
+		mail: ReceivedMail,
+	): Promise<NativeParsedRecord> => {
+		const bytes = mailBytes(mail),
+			{ filedAs: labelIds } = mail;
 		const writer = database.write((scope) => raw.begin(scope, ref));
 		const decoder = createJsonMemberDecoder("raw");
 		const document = new TextEncoder().encode(
-			JSON.stringify({ raw: Buffer.from(bytes).toString("base64url") }),
+			JSON.stringify({
+				...(labelIds && { id: providerId, labelIds }),
+				raw: Buffer.from(bytes).toString("base64url"),
+			}),
 		);
 		async function* entity(): AsyncGenerator<Uint8Array> {
 			decoder.countCompressed(document.byteLength);
 			yield document;
 		}
-		const blob = await writeJsonMember(decoder, entity(), writer, new AbortController().signal);
+		const { signal } = new AbortController();
+		const blob = await writeJsonMember(decoder, entity(), writer, signal, providerId);
 		const handle = lease(messageId);
 		const source = database.write((scope) => parsed.capture(scope, handle, ref, messageId, blob));
 		for (let pass = 0; pass < 2; pass++)
@@ -201,8 +213,8 @@ export function mailbox(
 				const at: number = offset;
 				offset = database.write((scope) => parsed.readSource(scope, source, at)).nextOffset;
 			}
-		const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
-		return database.write((scope) => parsed.commit(scope, source, mail));
+		const result = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
+		return database.write((scope) => parsed.commit(scope, source, result));
 	};
 	const mailBytes = ({ from, to, subject, headers = [], body }: ReceivedMail) =>
 		new TextEncoder().encode(
@@ -243,7 +255,7 @@ export function mailbox(
 			),
 		);
 		if (!row) throw new Error("DYTEST mailbox message missing");
-		return parse(row.id, mailBytes(mail));
+		return parse(row.id, providerId, mail);
 	};
 	const create = (
 		content: DraftContent,
@@ -278,7 +290,7 @@ export function mailbox(
 				tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [record.messageId]),
 			);
 		},
-		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		reparse: (record, mail = {}) => parse(record.messageId, record.providerId, mail),
 		read: (record) => database.write((scope) => parsed.read(scope, ref, record.messageId)),
 		changeMode(next): void {
 			const { generation } = database.write((scope) =>

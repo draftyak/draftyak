@@ -121,6 +121,8 @@ interface HeldReply {
 
 /** The channel rules' ceiling for one provider reply. */
 const MAX_ENTITY_BYTES = 35 * 1024 * 1024;
+/** Only the mailbox's own address: the credential belongs to that one. */
+const GMAIL_MESSAGE = /^\/gmail\/v1\/users\/me\/messages\/([\w-]{1,256})$/;
 /** No longer than one request, as every refresh voids the ticket that waits for this credential. */
 const REFRESH_AHEAD_MS = HOST_REQUEST_TIMEOUT_MS;
 const REPLY_HEADERS = ["content-type", "etag", "last-modified", "content-length", "retry-after"];
@@ -186,6 +188,10 @@ function credentialFor(
 	if (binding.appCredential === undefined) throw refusal("DENIED");
 	return { reference: binding.appCredential, owner: { ...account, kind: "slack-app-token" } };
 }
+
+/** The mail that a read asks Gmail for, so that only the answer to it says how Gmail files it. */
+const askedMail = (method: string, { pathname }: URL): string | undefined =>
+	method === "GET" ? GMAIL_MESSAGE.exec(pathname)?.[1] : undefined;
 
 /** The provider's reply once it begins; `ready` runs on the verified connection, before any byte. */
 function begin(
@@ -400,6 +406,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 								entity(response, token, MAX_ENTITY_BYTES),
 								writer,
 								signal,
+								askedMail(method, url),
 							);
 				return { status, headers: kept, body: saved };
 			}

@@ -117,6 +117,7 @@ const contentAssets = [
 	"sync/migrations/0013_own_mail.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
+	"sync/raw-migrations/0003_sent_id.sql",
 	"sync/chat-migrations/0001_chat.sql",
 	"sync/chat-migrations/0002_message_tokens.sql",
 ].map((file) => path.join(source, file));
@@ -217,7 +218,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(45);
+	expect(allAssets).toHaveLength(46);
 });
 
 it("requires every schema file in the delivered folders", () => {

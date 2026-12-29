@@ -98,6 +98,16 @@ const rows = (): unknown[] =>
 			box.account.id,
 		]),
 	);
+/** How often the devices were told that this message has changed. */
+const changes = ({ messageId }: NativeParsedRecord): number =>
+	native.store.read(
+		(sql) =>
+			sql.all("SELECT seq FROM main.events WHERE kind='messages.changed' AND ids=?", [
+				JSON.stringify([messageId]),
+			]).length,
+	);
+/** The mail as another client of the owner sent it, and as the provider files it. */
+const SENT: ReceivedMail = { from: OWNER, to: STRANGER, filedAs: ["SENT"] };
 
 describe("the direction of a stored mail", () => {
 	it("is outbound with the receipt of the hub's own send, before or after the sync", async () => {
@@ -110,6 +120,48 @@ describe("the direction of a stored mail", () => {
 		expect(proven("DYTEST-late", mailId("late"))).toBe(true);
 		expect(box.read(late)?.mail.direction).toBe("outbound");
 		expect(proven("DYTEST-late", mailId("late"))).toBe(false);
+	});
+
+	it("is outbound for mail from another client that the provider files as sent", async () => {
+		open();
+		const phone = await receive("phone", 1, SENT);
+		expect(phone.mail.direction).toBe("outbound");
+		expect(box.read(phone)?.mail.direction).toBe("outbound");
+		expect(rows()).toEqual([{ id: "DYTEST-phone", kind: "provider-sent" }]);
+		const again = await box.reparse(phone, { from: OWNER, to: STRANGER, body: "DYTEST other" });
+		expect(again.mail.direction).toBe("inbound");
+	});
+
+	it.each([
+		["a received mail", { filedAs: ["INBOX"] }],
+		["a draft", { filedAs: ["SENT", "DRAFT"] }],
+		["a mail that waits for its time", { filedAs: ["SENT", "SCHEDULED"] }],
+		["a mail from another address", { from: STRANGER }],
+		["a mail with two senders", { from: `${OWNER}, ${STRANGER}` }],
+	])("stays inbound for %s", async (_name, change: ReceivedMail) => {
+		open();
+		expect((await receive("other", 1, { ...SENT, ...change })).mail.direction).toBe("inbound");
+		expect(rows()).toEqual([]);
+	});
+
+	it("changes when the bytes of an older mail are fetched again, and the devices hear of it", async () => {
+		open();
+		const old = await receive("old", 1, { from: OWNER, to: STRANGER });
+		expect(old.mail.direction).toBe("inbound");
+		const before = changes(old);
+		expect((await box.reparse(old, SENT)).mail.direction).toBe("outbound");
+		expect(changes(old)).toBe(before + 1);
+		await box.reparse(old, SENT);
+		expect(changes(old)).toBe(before + 1);
+	});
+
+	it("keeps the receipt of the hub's own send over what the provider says", async () => {
+		open();
+		await receive("own", 1, SENT);
+		expect(proven("DYTEST-own", mailId("own"))).toBe(true);
+		const { mail } = await receive("own", 1, SENT);
+		expect(mail.direction).toBe("outbound");
+		expect(rows()).toEqual([{ id: "DYTEST-own", kind: "verified-send" }]);
 	});
 
 	it("stays inbound without evidence, whatever the From line and the labels say", async () => {
@@ -141,11 +193,12 @@ describe("a thread with the owner's own mail", () => {
 		});
 		proven("DYTEST-own", mailId("own"));
 		await receive("own", 2000, { from: OWNER, to: STRANGER });
+		await receive("phone", 2500, SENT);
 		expect(facts(draft)).toMatchObject({
 			inboundWatermark: 1_000_000,
 			email: {
 				inReplyTo: mailId("first"),
-				references: ["first", "own"].map(mailId),
+				references: ["first", "own", "phone"].map(mailId),
 			},
 		});
 		await receive("second", 3000);
@@ -209,6 +262,15 @@ describe("a thread with the owner's own mail", () => {
 			reason: "NO_RECIPIENTS",
 		});
 	});
+});
+
+it("forgets a mail that the provider has deleted, but not that the hub sent it", async () => {
+	open();
+	const phone = await receive("phone", 1, SENT);
+	proven("DYTEST-own", mailId("own"));
+	const own = await receive("own", 2, { from: OWNER, to: STRANGER });
+	for (const deleted of [phone, own]) box.remove(deleted);
+	expect(rows()).toEqual([{ id: "DYTEST-own", kind: "verified-send" }]);
 });
 
 it("removes an account's rows in bounded steps, and adds none while the account is removed", () => {

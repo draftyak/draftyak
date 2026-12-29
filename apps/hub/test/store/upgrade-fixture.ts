@@ -266,6 +266,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 				byte_count: canaries.raw.length,
 				chunk_count: 1,
 				sha256: sha(canaries.raw),
+				sent_id: "DYTEST-message-20",
 			},
 		],
 		rawcontent_chunks: [

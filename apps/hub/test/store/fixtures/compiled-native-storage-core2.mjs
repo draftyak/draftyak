@@ -33,7 +33,7 @@ const migrations = {
 	contacts: ["0001_known_contacts"],
 	draftruns: ["0001_native_draft_runs"],
 	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail"],
-	rawcontent: ["0001_raw", "0002_account_purge"],
+	rawcontent: ["0001_raw", "0002_account_purge", "0003_sent_id"],
 	chatcontent: ["0001_chat", "0002_message_tokens"],
 };
 const namespaces = Object.keys(migrations);
