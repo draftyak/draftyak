@@ -626,7 +626,7 @@ describe("rust step", () => {
 			"turbo run build --filter=@draftyak/web",
 			`cargo clippy ${app} desktop-tests --all-targets -- -D warnings`,
 			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
-			`cargo test ${app} desktop-tests --lib --test backup --test bundled_hub --test shell_acl --test sidecar --test window_security`,
+			`cargo test ${app} desktop-tests --lib --test backup --test bundled_hub --test restore --test shell_acl --test sidecar --test window_security`,
 			`cargo test ${app} desktop,desktop-tests --lib`,
 			`cargo test ${app} desktop --test app_start --test shutdown_hub`,
 			`cargo test ${app} native-engine-tests --test approval_window`,
@@ -645,7 +645,7 @@ describe("rust step", () => {
 				target(`tests/${name}.rs`, { "required-features": ["desktop"] }),
 			),
 			target("tests/approval_window.rs", { "required-features": ["native-engine-tests"] }),
-			...["backup", "bundled_hub", "sidecar"].map((name) => target(`tests/${name}.rs`)),
+			...["backup", "bundled_hub", "restore", "sidecar"].map((name) => target(`tests/${name}.rs`)),
 		];
 		let fixtures = 0;
 		// Runs the step and lists its commands; the one named by `failing` exits with 9.
