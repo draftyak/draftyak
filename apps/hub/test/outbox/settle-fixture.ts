@@ -111,7 +111,7 @@ export const gmailReceipt = (): NativeGmailSendReceiptData => ({
 		labelIds: ["SENT"],
 		sizeBytes: 321,
 	},
-	messageIdHeader: "DYTEST Message-ID value",
+	messageIdHeader: "<dytest-sent@example.org>",
 	bytesRead: 512,
 });
 const ways: Readonly<Record<SendAttemptState, readonly SendAttemptState[]>> = {

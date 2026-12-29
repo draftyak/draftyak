@@ -1,6 +1,7 @@
 import { NativeAccounts } from "../accounts/records.ts";
 import type { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
+import { NativeContacts } from "../contacts/service.ts";
 import { type CredentialRefresh, CredentialVault } from "../credentials/vault.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
@@ -16,6 +17,7 @@ import {
 	type NativeHttpSendTransport,
 } from "../outbox/http-send.ts";
 import { nativeTickPorts } from "../outbox/native-tick.ts";
+import { createOwnSends } from "../outbox/own-sends.ts";
 import {
 	destroyNativeOutboxProposals,
 	NativeOutboxProposals,
@@ -135,6 +137,8 @@ export interface SendPath {
 }
 
 const SETTLE_RETRY_MS = 60_000;
+/** Between two steps through the receipts of earlier sends. */
+const OWN_SENDS_MS = 1_000;
 /** Short, so that a stop ends within HUB_DRAIN_MS even after the 8 seconds a running send gets. */
 const CHANNEL_END_MS = 1_000;
 export const LOG_END = "SELECT last_seq AS seq FROM main.event_meta WHERE singleton=1";
@@ -202,6 +206,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 		const { ownerUserId } = devices.currentState();
 		if (ownerUserId === null) throw new SendPathError("SEND_PATH_NO_OWNER");
 		const database = new WorkDatabase(store),
+			events = new EventLog(database, now),
 			authorizer = new Authorizer(devices),
 			revisions = keep(new NativeDraftRevisions(store, audit, masterKey, clock), (part) =>
 				part.destroy(),
@@ -232,8 +237,10 @@ export function createSendPath(options: SendPathOptions): SendPath {
 			ledger = keep(new SendTicketLedger(store, audit, vault, masterKey, clock), (part) =>
 				part.destroy(),
 			),
-			accounts = new NativeAccounts(database, new EventLog(database, now), audit, now, endSends);
+			accounts = new NativeAccounts(database, events, audit, now, endSends);
 		settleNativeOutboxSends(target, unsettled);
+		const contacts = new NativeContacts(database, accounts, devices, clock),
+			ownSends = createOwnSends({ store, attempts, database, events, contacts, clock });
 		const verifier = keep(
 				new SendApprovalVerifier(store, audit, devices, authorizer, {
 					identity,
@@ -309,7 +316,10 @@ export function createSendPath(options: SendPathOptions): SendPath {
 					clock,
 				}),
 				settlement: {
-					settle: (attemptId, tx) => void settleNativeOutboxAttempt(target, tx, attemptId),
+					settle(attemptId, tx) {
+						settleNativeOutboxAttempt(target, tx, attemptId);
+						ownSends.record(tx, attemptId);
+					},
 				},
 				senders,
 				clock,
@@ -364,13 +374,15 @@ export function createSendPath(options: SendPathOptions): SendPath {
 			let wait = MAX_WAIT_MS;
 			named = false;
 			settleAgain();
+			// Before the claims, so that none takes the hub's own mail for a new reply.
+			const more = ownSends.catchUp();
 			try {
 				wait = await body.tick(context);
 			} finally {
 				// Also after a tick that failed, so that no frame outlives its window.
 				wait = Math.min(wait, awake?.update() ?? MAX_WAIT_MS);
 			}
-			return wait;
+			return more ? Math.min(wait, OWN_SENDS_MS) : wait;
 		};
 
 		const drain = (): Promise<void> => {

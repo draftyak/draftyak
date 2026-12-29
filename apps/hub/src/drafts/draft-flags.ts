@@ -102,7 +102,7 @@ function classify(tx: SqlTransaction, revision: Classifiable): readonly Flag[] {
 		// The body's warning covers the subject too: a flag without a detail can be there only once.
 		if (!flags.some(({ code }) => code === "INVISIBLE_CHARS"))
 			flags.push(...taken(classifySubjectInvisibleFlags(content), "CONTENT_REFUSED"));
-		// The hub stores no contacts yet, so it knows none and every recipient counts as new.
+		// Nothing reads the stored contacts here yet, so every recipient counts as new.
 		flags.push(
 			...taken(classifyEmailNewRecipientFlags(draft.accountId, content, []), "CONTENT_REFUSED"),
 			...answered(content),

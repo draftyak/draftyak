@@ -12,6 +12,8 @@ import type { ChannelServiceParts } from "../../src/lifecycle/channel-services.t
 import type { SendPath } from "../../src/lifecycle/send-path.ts";
 import type { HubLifecycle } from "../../src/lifecycle/state.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { HubStore } from "../../src/store/store.ts";
+import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeChannel as Channel } from "./send-path-fixture.ts";
@@ -63,6 +65,15 @@ const MINUTE = 60 * SECOND;
 const POLICY = Object.freeze({ footer: "DYTEST footer" });
 const NOW: Schedule = { kind: "now" };
 const MAIL = { threadId: "DYTEST-thread", headers: ["Message-ID: <one@example.org>"] };
+const OWNER = "dytest-owner@example.invalid";
+const RECIPIENT = "sender@example.invalid";
+/** The copy of what the fake channel sends, as the sync finds it in the mailbox. */
+const COPY = {
+	providerId: "DYTEST-provider-message",
+	from: OWNER,
+	to: RECIPIENT,
+	headers: ["Message-ID: <dytest-sent@example.org>"],
+};
 
 let fixture: SessionFixture;
 let running: HubLifecycle | undefined;
@@ -185,6 +196,7 @@ async function stop(): Promise<void> {
 interface Sending {
 	readonly path: SendPath;
 	readonly channel: Channel;
+	readonly store: HubStore;
 	state(): { readonly state: unknown; readonly reason: unknown };
 	/** Lets time pass in short steps, so that every wait on the way ends at its own moment. */
 	pass(ms: number): Promise<void>;
@@ -197,6 +209,7 @@ async function startSending(
 	const { context, lifecycle } = await open(footerPolicy);
 	const clock = new FakeClock((notBefore ?? Number.NaN) + SECOND);
 	let channel: Channel | undefined;
+	let store: HubStore | undefined;
 	let state: Sending["state"] | undefined;
 	const path = context.startSending({
 		lifecycle,
@@ -204,6 +217,7 @@ async function startSending(
 		channels: {
 			email(parts) {
 				channel = new FakeChannel(parts);
+				({ store } = parts);
 				state = () => {
 					const record = parts.outbox.write((tx) => parts.outbox.get(tx, id));
 					return { state: record?.state, reason: record?.stateReason };
@@ -212,10 +226,11 @@ async function startSending(
 			},
 		},
 	});
-	if (!channel || !state) throw new Error("DYTEST channel missing");
+	if (!channel || !store || !state) throw new Error("DYTEST channel missing");
 	return {
 		path,
 		channel,
+		store,
 		state,
 		async pass(ms) {
 			for (let left = ms; left > 0; left -= SECOND) {
@@ -225,6 +240,16 @@ async function startSending(
 		},
 	};
 }
+/** What the hub has learned from its own sends. */
+const learned = (store: HubStore): { mail: unknown[]; contacts: unknown[] } =>
+	store.read((sql) => ({
+		mail: sql.all("SELECT kind,provider_id AS id,message_id AS messageId FROM content_own_mail"),
+		contacts: sql.all("SELECT address_norm AS address,first_kind AS kind FROM known_contacts"),
+	}));
+const FROM_THE_SEND = {
+	mail: [{ kind: "verified-send", id: COPY.providerId, messageId: "<dytest-sent@example.org>" }],
+	contacts: [{ address: RECIPIENT, kind: "verified-send" }],
+};
 /** Whether each key is erased that was derived for drafts since the last clear. */
 const erased = (): boolean[] =>
 	derive.mock.results
@@ -264,6 +289,49 @@ describe("an approved reply", () => {
 		expect(path.holds()).toMatchObject([{ outboxId: item.id, kind: "data" }]);
 		expect(channel.requests).toEqual([]);
 		expect(state()).toEqual({ state: "APPROVED", reason: null });
+	});
+
+	it("makes its copy the owner's mail and its recipient known, with the outcome", async () => {
+		let copy: NativeParsedRecord | undefined;
+		const item = await approvedReply(NOW, async (box) => {
+			copy = await box.receive(COPY);
+		});
+		expect(copy?.mail.direction).toBe("inbound");
+		const { store, state, pass } = await startSending(item, POLICY);
+		expect(learned(store)).toEqual({ mail: [], contacts: [] });
+		const events = (): unknown[] =>
+			store.read((sql) =>
+				sql.all("SELECT kind FROM events WHERE ids IN (?,?) ORDER BY seq", [
+					JSON.stringify([copy?.messageId]),
+					JSON.stringify([copy?.conversationId]),
+				]),
+			);
+		const before = events();
+		await pass(MINUTE);
+		expect(state()).toEqual({ state: "SENT", reason: null });
+		expect(learned(store)).toEqual(FROM_THE_SEND);
+		expect(events()).toEqual([
+			...before,
+			{ kind: "messages.changed" },
+			{ kind: "threads.changed" },
+		]);
+	});
+
+	it("is learned from later, when an earlier version of the hub sent it", async () => {
+		const item = await approvedReply(NOW);
+		const first = await startSending(item, POLICY);
+		await first.pass(MINUTE);
+		first.store.write((tx) => {
+			for (const table of ["content_own_mail", "known_contacts"]) tx.run(`DELETE FROM ${table}`);
+		});
+		await first.pass(MINUTE);
+		expect(learned(first.store)).toEqual({ mail: [], contacts: [] });
+		await stop();
+
+		const next = await startSending(item, POLICY);
+		await next.pass(MINUTE);
+		expect(learned(next.store)).toEqual(FROM_THE_SEND);
+		expect(next.channel.requests).toEqual([]);
 	});
 
 	it("needs a new approval once its thread has a newer mail", async () => {
