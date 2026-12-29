@@ -603,6 +603,31 @@ describe("standard output and errors", () => {
 		await ended(hub, 1, "UNEXPECTED_ERROR");
 	});
 
+	it("keeps the reason of a stop as the last line, whatever a service reports after it", async () => {
+		const reports: (() => void)[] = [];
+		const closing = Promise.withResolvers<void>();
+		const close = vi.fn(() => closing.promise);
+		const context = devices(
+			close,
+			(options) => {
+				reports.push(() => options.onError?.("SEND_NOT_SETTLED"));
+				return startSending(options);
+			},
+			(options) => {
+				reports.push(() => options.onError?.("SYNC_STORE"));
+				return startServices(options);
+			},
+		);
+		const hub = launch({ open: async () => context });
+		hub.stdin.push(initial());
+		await until(() => expect(reports).toHaveLength(2));
+		hub.events.emit("uncaughtException", new Error(CANARY));
+		await until(() => expect(close).toHaveBeenCalledTimes(1));
+		for (const report of reports) report();
+		closing.resolve();
+		await ended(hub, 1, "UNEXPECTED_ERROR");
+	});
+
 	it("stays clean when the app closes stdout after it asked for a stop", async () => {
 		const { hub, finish } = await closingHub();
 		hub.stdout.stream.destroy();

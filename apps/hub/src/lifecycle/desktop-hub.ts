@@ -232,7 +232,14 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	async function startWork(context: NativeDeviceApiContext): Promise<void> {
 		const { keepAwake } = output;
 		const { terminal } = input;
-		const shared = { lifecycle, clock, onError: say };
+		const shared = {
+			lifecycle,
+			clock,
+			// The app takes the last code as the reason of a stop, so nothing may follow that one.
+			onError: (code: string) => {
+				if (!failed) say(code);
+			},
+		};
 		let sending: SendPath | undefined;
 		let services: ChannelServices | undefined;
 		void started(() => context.startSending({ ...shared, keepAwake }))
