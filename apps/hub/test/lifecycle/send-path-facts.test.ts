@@ -30,10 +30,12 @@ const [
 	{ CredentialRefreshError, CredentialVault },
 	{ ChallengeService },
 	{ systemClock },
+	{ newId },
 	{ createHubLifecycle },
 	{ createNativeProposalProviders },
 	{ destroyNativeOutboxProposals, NativeOutboxProposals },
 	{ SendApprovalVerifier },
+	{ saveVerifiedSend },
 	{ bootstrap, owner, PIN },
 	{ emailContent, mailbox },
 	{ FakeClock, settle },
@@ -47,10 +49,12 @@ const [
 	import("../../src/credentials/vault.ts"),
 	import("../../src/identity/challenges.ts"),
 	import("../../src/kernel/clock.ts"),
+	import("../../src/kernel/ids.ts"),
 	import("../../src/lifecycle/state.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/propose.ts"),
 	import("../../src/outbox/verifier.ts"),
+	import("../../src/sync/own-mail.ts"),
 	import("../authz/native-fixture.ts"),
 	import("../drafts/mailbox-fixture.ts"),
 	import("../kernel/fake-clock.ts"),
@@ -64,6 +68,19 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const POLICY = Object.freeze({ footer: "DYTEST footer" });
 const NOW: Schedule = { kind: "now" };
+/** In some minutes, unless somebody else writes to the thread before. */
+function later(): Schedule {
+	const zone = "America/Chicago",
+		notBefore = Math.ceil(Date.now() / MINUTE + 5) * MINUTE;
+	return {
+		kind: "at",
+		notBefore,
+		zone,
+		localWallTime: renderLocalWallTime(notBefore, zone),
+		latenessSec: 900,
+		holdIfNewInbound: true,
+	};
+}
 const MAIL = { threadId: "DYTEST-thread", headers: ["Message-ID: <one@example.org>"] };
 const OWNER = "dytest-owner@example.invalid";
 const RECIPIENT = "sender@example.invalid";
@@ -89,7 +106,7 @@ afterEach(async () => {
 /** Asks for the send of a reply and approves it, both as the owner's device does, in one session. */
 async function approvedReply(
 	schedule: Schedule,
-	after: (box: Mailbox) => unknown = () => {},
+	after: (box: Mailbox, store: HubStore) => unknown = () => {},
 ): Promise<NativeProposalRecord> {
 	const key = fixture.key();
 	const session = await fixture.open({ masterKey: key });
@@ -158,7 +175,7 @@ async function approvedReply(
 		if (!parsed) throw new Error("DYTEST statement missing");
 		const signature = signStatement(kind, parsed, privateKey);
 		await challenges.accept(peer, kind, { statement, signature, pin: PIN });
-		await after(box);
+		await after(box, store);
 		return stored(id);
 	} finally {
 		challenges.lock();
@@ -291,6 +308,29 @@ describe("an approved reply", () => {
 		expect(state()).toEqual({ state: "APPROVED", reason: null });
 	});
 
+	it.each([
+		["at once", () => NOW],
+		["at its time", later],
+	])("is sent %s although the owner has written to its thread again", async (_name, schedule) => {
+		const messageIdHeader = "<two@example.org>";
+		const item = await approvedReply(schedule(), async (box, store) => {
+			const { providerId } = await box.receive({
+				threadId: MAIL.threadId,
+				from: OWNER,
+				to: RECIPIENT,
+				headers: [`Message-ID: ${messageIdHeader}`],
+				internalDate: 991_000,
+			});
+			const send = { accountId: box.account.id, attemptId: newId(), providerId, messageIdHeader };
+			expect(store.write((tx) => saveVerifiedSend(tx, send))).toBe(true);
+		});
+		const { path, channel, state, pass } = await startSending(item, POLICY);
+		await pass(MINUTE);
+		expect(path.holds()).toEqual([]);
+		expect(channel.requests).toEqual([item.id]);
+		expect(state()).toEqual({ state: "SENT", reason: null });
+	});
+
 	it("makes its copy the owner's mail and its recipient known, with the outcome", async () => {
 		let copy: NativeParsedRecord | undefined;
 		const item = await approvedReply(NOW, async (box) => {
@@ -335,17 +375,7 @@ describe("an approved reply", () => {
 	});
 
 	it("needs a new approval once its thread has a newer mail", async () => {
-		const zone = "America/Chicago";
-		const notBefore = Math.ceil(Date.now() / MINUTE + 5) * MINUTE;
-		const schedule: Schedule = {
-			kind: "at",
-			notBefore,
-			zone,
-			localWallTime: renderLocalWallTime(notBefore, zone),
-			latenessSec: 900,
-			holdIfNewInbound: true,
-		};
-		const item = await approvedReply(schedule, (box) =>
+		const item = await approvedReply(later(), (box) =>
 			box.receive({ ...MAIL, internalDate: 991_000 }),
 		);
 		const { channel, state, pass } = await startSending(item, POLICY);

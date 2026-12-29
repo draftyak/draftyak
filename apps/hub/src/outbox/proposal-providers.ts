@@ -56,9 +56,10 @@ const original = Object.freeze({
 
 /**
  * As RFC 5322, 3.6.4 has it. A mail without a usable id of its own is answered by its thread and
- * its references alone. A long thread keeps its first message and its latest ones.
+ * its references alone. A long thread keeps its first message and its latest ones. What the owner
+ * has sent to the thread since follows the answered mail, as far as there is room.
  */
-function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> {
+function threading({ threadId, mail, laterOwn }: AnsweredMail): Omit<EmailFacts, "from"> {
 	const own = messageIds(mail.messageId);
 	const answered = messageIds(mail.inReplyTo);
 	const earlier = new Set(messageIds(mail.references));
@@ -70,10 +71,14 @@ function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> {
 		earlier.add(inReplyTo);
 	}
 	const [first, ...rest] = earlier;
+	const chain = first === undefined ? [] : [first, ...rest.slice(1 - MAX_REFERENCES)];
+	if (inReplyTo === undefined) return { threadId, references: chain };
+	const later = laterOwn.filter((one) => !earlier.has(one));
+	const room = Math.min(later.length, MAX_REFERENCES - chain.length);
 	return {
 		threadId,
-		...(inReplyTo === undefined ? {} : { inReplyTo }),
-		references: first === undefined ? [] : [first, ...rest.slice(1 - MAX_REFERENCES)],
+		inReplyTo,
+		references: [...chain, ...later.slice(later.length - room)],
 	};
 }
 
@@ -196,8 +201,8 @@ export function createNativeProposalProviders(
 			if (from.account.channel !== "email") return undefined;
 			const answered = conversationId === null ? null : original.answered.call(replies, tx, bound);
 			const thread = answered === null ? { references: [] } : threading(answered);
-			const inboundWatermark =
-				answered === null ? null : watermarkMicros("email", String(answered.newestInbound));
+			const newest = answered?.newestInbound ?? null;
+			const inboundWatermark = newest === null ? null : watermarkMicros("email", String(newest));
 			if (inboundWatermark === undefined) return undefined;
 			return {
 				...common,
