@@ -3,7 +3,6 @@ import {
 	type ReactNode,
 	type RefObject,
 	useEffect,
-	useId,
 	useLayoutEffect,
 	useMemo,
 	useRef,
@@ -12,6 +11,7 @@ import {
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
+import { QuestionDialog } from "./QuestionDialog.tsx";
 import { SendRequestPanel } from "./SendRequestPanel.tsx";
 import type { SendRequests } from "./send-request.ts";
 import "./draft-pane.css";
@@ -201,54 +201,27 @@ function LeaveQuestion({
 	readonly onStay: () => void;
 	readonly onLeave: () => void;
 }): ReactElement {
-	const { asking } = snapshot;
-	const dialog = useRef<HTMLDialogElement>(null);
-	const heading = useId();
-	const reason = useId();
-	useLayoutEffect(() => {
-		const element = dialog.current;
-		if (element === null) return;
-		if (asking && !element.open) element.showModal();
-		else if (!asking && element.open) {
-			element.close();
-			// The button that led here can be gone already. The focus must not stay in a closed dialog.
-			const { activeElement } = element.ownerDocument;
-			if (activeElement instanceof HTMLElement && element.contains(activeElement))
-				activeElement.blur();
-		}
-	}, [asking]);
 	const save = snapshot.status === "ready" ? snapshot.save : undefined;
 	return (
-		<dialog
-			ref={dialog}
-			className="leave-question"
-			aria-labelledby={heading}
-			aria-describedby={reason}
-			// Escape means to stay. The browser tells of the closed dialog only a moment later, and a
-			// press in between has to find the question answered.
-			onCancel={onStay}
-			onClose={() => {
-				// A browser can also close the dialog without asking first.
-				if (dialog.current?.open !== true) onStay();
-			}}
-		>
-			<h2 id={heading}>Leave this reply?</h2>
-			<p id={reason}>
-				{save === "saving" || save === "checking"
+		<QuestionDialog
+			open={snapshot.asking}
+			title="Leave this reply?"
+			reason={
+				save === "saving" || save === "checking"
 					? "Your text is still being saved. This question goes away once it's saved. If you leave now, it may be lost."
 					: save === "unknown"
 						? "It isn't clear whether your text was saved. If you leave now, it may be lost."
-						: "Your text isn't saved. If you leave now, it's lost."}
-			</p>
-			<div className="leave-question__choices">
-				<button type="button" onClick={onStay}>
-					Stay and keep my text
-				</button>
-				<button type="button" onClick={onLeave}>
-					Leave and drop my text
-				</button>
-			</div>
-		</dialog>
+						: "Your text isn't saved. If you leave now, it's lost."
+			}
+			onKeep={onStay}
+		>
+			<button type="button" onClick={onStay}>
+				Stay and keep my text
+			</button>
+			<button type="button" onClick={onLeave}>
+				Leave and drop my text
+			</button>
+		</QuestionDialog>
 	);
 }
 
