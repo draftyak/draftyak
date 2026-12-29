@@ -260,7 +260,25 @@ async fn a_right_lost_in_the_meantime_ends_the_form() {
     let (hub, mut panel) = opened(LAPTOP).await;
     hub.side().devices.remove(1);
     let form = pressed(&mut panel, REMOVE, Some(PIN)).await;
-    assert_over(&form, "The hub doesn't know this device any more.");
+    assert_over(&form, "The hub didn't remove this device.");
+}
+
+#[tokio::test]
+async fn a_hub_that_can_not_remove_devices_yet_is_not_said_to_have_lost_one() {
+    let (hub, mut panel) = opened(LAPTOP).await;
+    hub.hub.state().refused = Some(("device-revocation", "NOT_FOUND"));
+    let form = pressed(&mut panel, REMOVE, Some(PIN)).await;
+    assert_over(
+        &form,
+        "The hub didn't remove this device. It may not be able to do that yet.",
+    );
+    assert_eq!(hub.side().devices[1]["revoked"], false);
+
+    let hub = Listed::new().await;
+    hub.revoke(LAPTOP).unwrap();
+    hub.hub.state().refused = Some(("recovery-status", "NOT_FOUND"));
+    let panel = open(&hub, DEVICE).await.unwrap();
+    assert_over(&panel.form(), "This is the only device that can approve");
 }
 
 #[tokio::test]
