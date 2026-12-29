@@ -5,6 +5,8 @@ import {
 	createGoogleOAuthFake,
 	type GmailFake,
 	GOOGLE_OAUTH_CLIENT_ID,
+	type GoogleOAuthFake,
+	type GoogleOAuthOptions,
 } from "@draftyak/fakes";
 import { createTlsFixture } from "../plugins/broker/tls-fixture.ts";
 
@@ -19,22 +21,29 @@ export const MAILBOX = "owner@draftyak.example";
 export interface Google {
 	/** Which port of 127.0.0.1 stands in for each host, and who signed its certificate. */
 	readonly routes: { readonly ports: Readonly<Record<string, number>>; readonly ca: string };
+	readonly oauth: GoogleOAuthFake;
 	readonly mailbox: GmailFake;
 	/** Every request that arrived and how it was answered, in their order. */
 	readonly requests: readonly string[];
+	/** Google does the next request for this path but never answers it. Settles once it is done. */
+	keepBack(path: string): Promise<void>;
 	/** The owner says yes in the browser. */
 	consent(authorizationUrl: string): Promise<{ readonly state: string; readonly code: string }>;
 	close(): Promise<void>;
 }
 
-export async function openGoogle(): Promise<Google> {
-	const oauth = createGoogleOAuthFake({ clients: [{ ...CLIENT, redirectUris: [REDIRECT] }] });
+export type GoogleOptions = Pick<GoogleOAuthOptions, "accessTtlSeconds">;
+
+export async function openGoogle(options: GoogleOptions = {}): Promise<Google> {
+	const clients = [{ ...CLIENT, redirectUris: [REDIRECT] }];
+	const oauth = createGoogleOAuthFake({ ...options, clients });
 	const mailbox = createGmailFake({ accessGrant: (token) => oauth.accessGrant(token) });
 	const hosts = new Map<string, Pick<GmailFake, "fetch">>([
 		["oauth2.googleapis.com", oauth],
 		["gmail.googleapis.com", mailbox],
 	]);
 	const requests: string[] = [];
+	let kept: { readonly path: string; readonly done: () => void } | undefined;
 	const { ca, cert, key } = await createTlsFixture([...hosts.keys()]);
 	const server = createServer({ cert, key }, async (request, response) => {
 		try {
@@ -51,6 +60,11 @@ export async function openGoogle(): Promise<Google> {
 			});
 			const status = answer?.status ?? 421;
 			requests.push(`${request.method} ${host}${request.url} ${status}`);
+			if (kept && kept.path === request.url?.split("?")[0]) {
+				kept.done();
+				kept = undefined;
+				return;
+			}
 			response.writeHead(status, Object.fromEntries(answer?.headers ?? []));
 			response.end(answer && Buffer.from(await answer.arrayBuffer()));
 		} catch {
@@ -61,8 +75,14 @@ export async function openGoogle(): Promise<Google> {
 	const { port } = server.address() as AddressInfo;
 	return {
 		routes: { ports: Object.fromEntries([...hosts.keys()].map((host) => [host, port])), ca },
+		oauth,
 		mailbox,
 		requests,
+		keepBack(path) {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			kept = { path, done: resolve };
+			return promise;
+		},
 		async consent(authorizationUrl) {
 			const { pathname, search } = new URL(authorizationUrl);
 			const { headers } = await oauth.fetch(`${pathname}${search}`, { redirect: "manual" });

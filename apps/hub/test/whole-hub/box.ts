@@ -13,7 +13,7 @@ import { canonicalize } from "@draftyak/protocol/jcs";
 import type { GmailFlowStatus } from "../../src/channels/gmail/connection/flow-values.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
-import type { Google } from "./google.ts";
+import type { Google, GoogleOptions } from "./google.ts";
 import type { Stage } from "./stage.ts";
 
 requireLoopbackNetworkGuard();
@@ -158,6 +158,8 @@ export interface Box {
 	start(offer?: string): Promise<void>;
 	/** Asks the hub to stop as the desktop app does, and returns what it said since it was ready. */
 	stop(): Promise<Stopped>;
+	/** Ends the hub as a crash does. */
+	kill(): Promise<void>;
 	/** The first start: the app proves the secret it gave the hub, and the owner chooses a PIN. */
 	pair(): Promise<DeviceStatus>;
 	/** The ids of the plugin that waits for the owner's approval. */
@@ -175,9 +177,9 @@ export interface Box {
 	close(): Promise<void>;
 }
 
-export async function openBox(stage: Stage): Promise<Box> {
+export async function openBox(stage: Stage, options?: GoogleOptions): Promise<Box> {
 	const files = sessionFixture("draftyak-whole-hub-data-");
-	const google = await openGoogle();
+	const google = await openGoogle(options);
 	const masterKey = randomBytes(32).toString("hex");
 	const secret = randomBytes(16);
 	let hub: ReturnType<typeof runHub> | undefined;
@@ -240,6 +242,13 @@ export async function openBox(stage: Stage): Promise<Box> {
 			hub = undefined;
 			ready = undefined;
 			return { how, errors: stopping.errors(), output: stopping.more() };
+		},
+		async kill() {
+			const killed = running();
+			killed.kill();
+			await killed.exited;
+			hub = undefined;
+			ready = undefined;
 		},
 		async pair() {
 			await connected(async (app, port) => {
@@ -307,8 +316,7 @@ export async function openBox(stage: Stage): Promise<Box> {
 			}
 		},
 		async close() {
-			hub?.kill();
-			await hub?.exited;
+			if (hub) await box.kill();
 			await google.close();
 			// A killed hub's plugins end by themselves a moment later, and hold their folder until then.
 			for (let tries = 30; ; tries--)
