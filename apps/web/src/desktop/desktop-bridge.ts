@@ -16,6 +16,7 @@ export type DesktopOperation =
 	| "acknowledgeSchedulingNotice"
 	| "pageScheduledSends"
 	| "cancelOutboxItem"
+	| "listAiInstances"
 	| "getAiInstanceState";
 
 export interface DesktopCall {
