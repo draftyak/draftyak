@@ -1,9 +1,17 @@
-import { createApiClient } from "@draftyak/client";
+import { type ApiDraftSendResult, createApiClient } from "@draftyak/client";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
-import { type ReactElement, type ReactNode, useEffect, useId, useSyncExternalStore } from "react";
+import {
+	type ReactElement,
+	type ReactNode,
+	useEffect,
+	useId,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import type { ApplicationController } from "../app/application-controller.ts";
-import type { ApplicationExtension } from "../app/mount-application.tsx";
+import type { ApplicationExtension, ExtendedApplication } from "../app/mount-application.tsx";
 import type { OpenReview } from "../approvals/send-approvals.ts";
+import { changedNothing } from "../composer/draft-controller.ts";
 import { DesktopScheduledView } from "../desktop-scheduling/DesktopScheduledView.tsx";
 import {
 	createSchedulingNoticeController,
@@ -12,6 +20,7 @@ import {
 import {
 	createScheduledSendsController,
 	type ScheduledSendsController,
+	SendApprovalError,
 	type SendApprovalPort,
 } from "../desktop-scheduling/scheduled-sends-controller.ts";
 import { createSnapshotStore, type SnapshotStore } from "../platform/snapshot-store.ts";
@@ -28,7 +37,7 @@ import {
 
 type OwnerSettingsSource = ApplicationController["ownerSettings"];
 
-interface ScheduledParts {
+interface ScheduledParts extends Pick<ExtendedApplication, "approvals" | "showDraft"> {
 	readonly sends: ScheduledSendsController;
 	readonly notice: SchedulingNoticeController;
 	readonly ownerSettings: OwnerSettingsSource;
@@ -39,12 +48,6 @@ interface ScheduledParts {
 }
 
 const SCHEDULED_SENDS = "/api/v1/scheduling/outbox";
-// Nothing here can freeze a draft and open its approval, so the view offers neither action.
-const NO_APPROVAL: SendApprovalPort = Object.freeze({
-	async requestApproval(): Promise<void> {
-		throw new Error("SEND_APPROVAL_UNAVAILABLE");
-	},
-});
 /** The hub's own word about one screen, which that screen shows. The refresh itself went well. */
 const HUB_ANSWERS: readonly (DesktopFailure | null)[] = [
 	"NOT_CONFIRMED",
@@ -63,7 +66,8 @@ function ScheduledMessage({ children }: { readonly children: ReactNode }): React
 }
 
 function ScheduledView({ parts }: { readonly parts: ScheduledParts }): ReactElement {
-	const { sends, notice, ownerSettings, served, open } = parts;
+	const { sends, notice, ownerSettings, served, open, approvals, showDraft } = parts;
+	const [draft, setDraft] = useState<"opening" | "missing">();
 	const isServed = useSyncExternalStore(served.subscribe, served.getSnapshot);
 	const settings = useSyncExternalStore(ownerSettings.subscribe, ownerSettings.getSnapshot);
 	useEffect(() => open(), [open]);
@@ -83,12 +87,24 @@ function ScheduledView({ parts }: { readonly parts: ScheduledParts }): ReactElem
 		"editor" in settings ? OwnerSettings.safeParse(settings.editor.value).data : undefined;
 	if (value !== undefined)
 		return (
-			<DesktopScheduledView
-				controller={sends}
-				notice={notice}
-				settings={value}
-				canRequestApproval={false}
-			/>
+			<>
+				<p role="status">{draft === "opening" && "Opening the draft."}</p>
+				{draft === "missing" && (
+					<p role="alert">
+						The draft couldn't be opened from here. Look for its conversation in the inbox.
+					</p>
+				)}
+				<DesktopScheduledView
+					controller={sends}
+					notice={notice}
+					settings={value}
+					approvals={approvals}
+					onOpenDraft={(draftId) => {
+						setDraft("opening");
+						void showDraft(draftId).then((shown) => setDraft(shown ? undefined : "missing"));
+					}}
+				/>
+			</>
 		);
 	if (settings.status === "error")
 		return (
@@ -111,7 +127,7 @@ function ScheduledView({ parts }: { readonly parts: ScheduledParts }): ReactElem
 /** The two views that only the desktop app has, and its window that approves a send. */
 export function createDesktopViews(
 	platform: DesktopPlatform,
-	{ ownerSettings }: Pick<ApplicationController, "ownerSettings">,
+	{ ownerSettings, approvals, showDraft }: ExtendedApplication,
 	backups: BackupPort | null = null,
 ): ApplicationExtension {
 	const served = createSnapshotStore(true);
@@ -148,6 +164,22 @@ export function createDesktopViews(
 			},
 		},
 	});
+	const approval: SendApprovalPort = Object.freeze({
+		async requestApproval({ draftId, rev, schedule }, { signal }) {
+			const request = { expectedRev: rev, schedule };
+			let answer: ApiDraftSendResult;
+			try {
+				answer = await client.requestDraftSend(draftId, request, { signal });
+			} catch (error) {
+				throw new SendApprovalError(changedNothing(error) ? "refused" : "unknown");
+			}
+			if (answer.kind === "conflict") throw new SendApprovalError("changed");
+			if (answer.kind === "refused") throw new SendApprovalError(answer.reason);
+			approvals.hear([answer.item]);
+			await approvals.open(answer.item.id);
+			return answer.item;
+		},
+	} satisfies SendApprovalPort);
 	const openReview: OpenReview = async (review, signal) => {
 		const { status, code } = await platform.openReview(review, signal);
 		// The window is open then, and it shows the refusal itself.
@@ -155,7 +187,7 @@ export function createDesktopViews(
 			return { status: "explained", code: null };
 		return { status, code, help: knownCallFailure(code) };
 	};
-	const sends = createScheduledSendsController(client, NO_APPROVAL);
+	const sends = createScheduledSendsController(client, approval);
 	const notice = createSchedulingNoticeController(client);
 	const backup = backups && createBackupController(backups);
 	let shown = 0;
@@ -164,6 +196,8 @@ export function createDesktopViews(
 		notice,
 		ownerSettings,
 		served,
+		approvals,
+		showDraft,
 		open(): () => void {
 			shown += 1;
 			const { reading } = sends.getSnapshot();

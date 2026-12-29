@@ -173,6 +173,30 @@ it("takes the host's view away while the hub can't be reached", async () => {
 	expect(screen.getByText("DYTEST hub view")).toBeTruthy();
 });
 
+it("opens the reply that a host's view asks for, also of another account", async () => {
+	const host = await mountWithMail();
+	for (const conversation of [21, 11]) {
+		fireEvent.click(screen.getByRole("button", { name: "DYTEST hub" }));
+		await settle();
+		expect(screen.queryByLabelText("Draft body")).toBeNull();
+		expect(await act(() => host.showDraft(id(400 + conversation)))).toBe(true);
+		// The conversation, its reply and the sends of that come after each other.
+		for (let answer = 0; answer < 3; answer++) await settle();
+		expect(screen.getByLabelText<HTMLTextAreaElement>("Draft body").value).toBe(
+			`Reply ${conversation}`,
+		);
+		expect(document.activeElement).toBe(element.querySelector("main"));
+	}
+});
+
+it("stays with the host's view when its draft can't be shown", async () => {
+	const host = await mountWithMail();
+	fireEvent.click(screen.getByRole("button", { name: "DYTEST hub" }));
+	await settle();
+	expect(await act(() => host.showDraft(id(499)))).toBe(false);
+	expect(screen.getByText("DYTEST hub view")).toBeTruthy();
+});
+
 it("opens the host's window for an approval, and has none without it", async () => {
 	expect((await mountWithMail()).approvals.canOpen()).toBe(false);
 	await act(async () => application?.close());

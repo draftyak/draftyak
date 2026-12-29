@@ -43,7 +43,7 @@ const LATENESS: readonly (readonly [Lateness, string])[] = [
 	[86400, "1 day"],
 ];
 
-const REFUSALS: Readonly<Record<SendRefusal, string>> = {
+export const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 	DRAFT_LOCKED:
 		"This reply already has a send that waits with another time, is approved or is on its way. To withdraw one that still waits, change the reply and save it.",
 	FLAGS_CHANGED:

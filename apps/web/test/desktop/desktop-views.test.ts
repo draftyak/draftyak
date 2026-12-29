@@ -1,7 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ApplicationExtension } from "../../src/app/mount-application.tsx";
+import type {
+	ApplicationExtension,
+	ExtendedApplication,
+} from "../../src/app/mount-application.tsx";
+import { createSendApprovals, type SendApprovals } from "../../src/approvals/send-approvals.ts";
 import {
 	createDesktopPlatform,
 	type DesktopPlatform,
@@ -9,6 +13,7 @@ import {
 } from "../../src/desktop/desktop-platform.ts";
 import { createDesktopViews } from "../../src/desktop/desktop-views.tsx";
 import type { OwnerSettingsState } from "../../src/settings/settings-state.ts";
+import { current, proposal } from "../composer/draft-fixtures.ts";
 import { page, send, ulid } from "../desktop-scheduling/sends-fixture.ts";
 import {
 	device,
@@ -36,11 +41,13 @@ const ready: OwnerSettingsState = {
 let bridge: FakeBridge;
 let platform: DesktopPlatform;
 let views: ApplicationExtension;
+let approvals: SendApprovals;
 let lists: string[];
 let list: (request: Request) => Promise<Response>;
 let ownerSettings: OwnerSettingsState;
 let notify: () => void;
 const reread = vi.fn<(signal: AbortSignal) => Promise<void>>();
+const showDraft = vi.fn<ExtendedApplication["showDraft"]>();
 
 const json = (value: unknown, code = 200): Response =>
 	new Response(JSON.stringify(value), {
@@ -90,7 +97,15 @@ beforeEach(() => {
 	ownerSettings = ready;
 	notify = () => {};
 	reread.mockReset().mockResolvedValue();
+	showDraft.mockReset().mockResolvedValue(true);
+	approvals = createSendApprovals({
+		client: { cancelOutboxItem: () => Promise.reject(new Error("DYTEST unused")) },
+		openReview: () => views.openReview,
+		onNews: () => {},
+	});
 	views = createDesktopViews(platform, {
+		approvals,
+		showDraft,
 		ownerSettings: {
 			getSnapshot: () => ownerSettings,
 			subscribe(listener) {
@@ -103,27 +118,24 @@ beforeEach(() => {
 });
 afterEach(async () => {
 	cleanup();
-	await views.close();
+	await Promise.all([views.close(), approvals.close()]);
 	await platform.close();
 	vi.unstubAllGlobals();
 });
 
 describe("the scheduled messages", () => {
-	it("lists them, and offers only what this app can finish", async () => {
+	it("lists them with everything that the owner can do", async () => {
 		await show("scheduled");
 		expect(lists).toEqual([`GET ${LIST}`]);
 		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
-		expect(screen.getByRole("button", { name: "Cancel and return to draft" })).toBeTruthy();
-		for (const name of ["Reschedule", "Send now"])
-			expect(screen.queryByRole("button", { name })).toBeNull();
-		expect(screen.getByText(/you can only cancel one here/)).toBeTruthy();
+		for (const name of ["Cancel and return to draft", "Reschedule", "Send now"])
+			expect(screen.getByRole("button", { name })).toBeTruthy();
 	});
 
 	it("calls the list empty only when the hub said so", async () => {
 		list = async () => json(page([]));
 		await show("scheduled");
 		expect(screen.getByText("No scheduled messages.")).toBeTruthy();
-		expect(screen.queryByText(/you can only cancel one here/)).toBeNull();
 	});
 
 	it.each([
@@ -182,6 +194,105 @@ describe("the scheduled messages", () => {
 		act(() => notify());
 		await settle();
 		expect(screen.getByRole("heading", { name: "dytest-1@example.invalid" })).toBeTruthy();
+	});
+});
+
+describe("a new approval", () => {
+	const DRAFT = ulid(5001);
+	const asked = proposal(70, "PENDING_APPROVAL", {
+		accountId: ulid(9001),
+		draftId: DRAFT,
+		rev: 4,
+	});
+	const press = async (name: string): Promise<void> => {
+		fireEvent.click(screen.getByRole("button", { name }));
+		// One press can bring four answers after each other.
+		for (let answer = 0; answer < 4; answer++) await settle();
+	};
+	const report = () => document.querySelector("[data-action-status]")?.textContent;
+
+	/** Asks to send the listed message now. The hub has cancelled its schedule by then. */
+	async function sendNow(answer: unknown, code = 200): Promise<void> {
+		list = async ({ method, url }) =>
+			method === "GET"
+				? json(page([send(1)]))
+				: json({
+						outboxId: new URL(url).pathname.split("/").at(-2),
+						outcome: "cancelled",
+						state: "CANCELLED",
+						stateReason: null,
+					});
+		bridge.answer = ({ operation }) =>
+			operation === "requestDraftSend"
+				? reply(answer, code)
+				: reply(operation === "getOutboxItem" ? asked : status);
+		await show("scheduled");
+		await press("Send now");
+		await press("Continue to approval");
+	}
+
+	it("is asked for after the schedule is cancelled, and opens the window for that send", async () => {
+		await sendNow({ kind: "waiting", item: asked });
+		expect(lists).toEqual([`GET ${LIST}`, `POST ${LIST}/${ulid(1)}/cancel`, `GET ${LIST}`]);
+		const [request] = bridge.calls.filter(({ call }) => call.operation === "requestDraftSend");
+		expect(request?.call.id).toBe(DRAFT);
+		expect(JSON.parse(new TextDecoder().decode(request?.call.body ?? undefined))).toEqual({
+			expectedRev: 4,
+			schedule: { kind: "now" },
+		});
+		expect(bridge.reviews).toEqual([{ kind: "send", ids: [asked.id] }]);
+		expect(report()).toContain("is a draft again. It goes out only after you approve it.");
+		expect(report()).toContain("The trusted window opened.");
+	});
+
+	it("still waits when the window didn't open, and the window can be opened again", async () => {
+		bridge.review = () => "PANEL_BUSY";
+		await sendNow({ kind: "waiting", item: asked });
+		expect(report()).toContain("is a draft again. It goes out only after you approve it.");
+		expect(report()).toContain("The trusted window is busy with something else.");
+		bridge.review = () => "opened";
+		await press("Open the trusted window");
+		expect(bridge.reviews).toHaveLength(2);
+		expect(report()).toContain("The trusted window opened.");
+	});
+
+	it.each([
+		[
+			"a newer draft",
+			{
+				kind: "conflict",
+				current: current(5, "Newer", "owner", { id: DRAFT, accountId: ulid(9001) }),
+			},
+			200,
+			/The draft was changed after you planned this message/,
+		],
+		[
+			"a refusal",
+			{ kind: "refused", reason: "ACCOUNT_READ_ONLY" },
+			200,
+			/this account was only allowed to read/,
+		],
+		["an error that changed nothing", { code: "FORBIDDEN" }, 403, /The hub refused to prepare it/],
+		[
+			"an error that leaves it open",
+			{ code: "INTERNAL_ERROR" },
+			500,
+			/it isn't clear whether it took the new request/,
+		],
+	])("opens no window after %s, and leads to the draft", async (_name, answer, code, words) => {
+		await sendNow(answer, code);
+		expect(bridge.reviews).toEqual([]);
+		expect(report()).toMatch(words);
+		await press("Open the draft");
+		expect(showDraft).toHaveBeenCalledExactlyOnceWith(DRAFT);
+		expect(screen.queryByText(/The draft couldn't be opened from here/)).toBeNull();
+		showDraft.mockResolvedValue(false);
+		await press("Open the draft");
+		expect(
+			screen.getByText(
+				"The draft couldn't be opened from here. Look for its conversation in the inbox.",
+			),
+		).toBeTruthy();
 	});
 });
 

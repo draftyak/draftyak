@@ -1,9 +1,14 @@
 import type { ApiClient, ApiScheduledSend, ApiScheduledSendPage } from "@draftyak/client";
-import type { OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
+import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
+import type { SendRefusal } from "@draftyak/protocol/inbox-api";
 import type { Schedule, ScheduleAt } from "@draftyak/protocol/snapshot";
+import { proposalGroup } from "../approvals/proposals.ts";
 import { createPresentationStore } from "./presentation-store.ts";
 
-export type ScheduledSendsPort = Pick<ApiClient, "pageScheduledSends" | "cancelOutboxItem">;
+export type ScheduledSendsPort = Pick<
+	ApiClient,
+	"pageScheduledSends" | "cancelOutboxItem" | "getOutboxItem"
+>;
 
 export interface SendApprovalRequest {
 	readonly draftId: string;
@@ -13,15 +18,29 @@ export interface SendApprovalRequest {
 	readonly schedule: Schedule;
 }
 
+/** Why no new send waits for an approval. changed: the draft has a newer revision. */
+export type SendApprovalProblem = SendRefusal | "changed" | "refused" | "unknown";
+
+export class SendApprovalError extends Error {
+	readonly problem: SendApprovalProblem;
+
+	constructor(problem: SendApprovalProblem) {
+		super("Send approval unavailable");
+		this.name = "SendApprovalError";
+		this.problem = problem;
+	}
+}
+
 /**
- * The host freezes the open draft as a new proposal, opens its approval and resolves once that is
- * open. It never approves, and it refuses a time that is no longer allowed.
+ * The host freezes the open draft as a new proposal and opens its approval. It resolves with that
+ * proposal also when only the window didn't open. It never approves, and it refuses a time that is
+ * no longer allowed.
  */
 export interface SendApprovalPort {
 	requestApproval(
 		request: SendApprovalRequest,
 		options: { readonly signal: AbortSignal },
-	): Promise<void>;
+	): Promise<OutboxItem>;
 }
 
 export interface ScheduledSends {
@@ -46,7 +65,7 @@ export type ScheduledActionStatus =
 	| "missing"
 	/** Nobody knows yet whether the send was cancelled, so it may still go out. */
 	| "unconfirmed"
-	/** The earlier send can't go out any more, but no new approval was opened. */
+	/** The earlier send can't go out any more, but no new one waits for an approval. */
 	| "approval_failed";
 
 export interface ScheduledAction {
@@ -55,6 +74,10 @@ export interface ScheduledAction {
 	readonly schedule: Schedule | null;
 	readonly status: ScheduledActionStatus;
 	readonly state: OutboxState | null;
+	/** The send that waits for the new approval, or what the hub says became of it. */
+	readonly item: OutboxItem | null;
+	/** Set only after "approval_failed". */
+	readonly problem: SendApprovalProblem | null;
 }
 
 export interface ScheduledSendsSnapshot {
@@ -172,6 +195,21 @@ export function createScheduledSendsController(
 		store.publish(Object.freeze({ ...store.getSnapshot(), ...change }));
 	}
 
+	/** What became of the send that an action asked for, null once the hub doesn't have it any more. */
+	async function readRequested(
+		signal: AbortSignal,
+	): Promise<{ readonly id: string; readonly item: OutboxItem | null } | undefined> {
+		const before = store.getSnapshot().action?.item;
+		if (before == null || proposalGroup(before) === "ended") return undefined;
+		const { id } = before;
+		try {
+			return { id, item: await client.getOutboxItem(id, { signal }) };
+		} catch (error) {
+			if (isMissing(error)) return { id, item: null };
+			throw error;
+		}
+	}
+
 	function load(): Promise<void> {
 		if (reading !== undefined) {
 			readAgain = true;
@@ -179,19 +217,27 @@ export function createScheduledSendsController(
 		}
 		reading = store.track(async (signal) => {
 			let result: { -readonly [Key in keyof ScheduledSendsSnapshot]?: ScheduledSendsSnapshot[Key] };
+			let requested: Awaited<ReturnType<typeof readRequested>>;
 			do {
 				readAgain = false;
+				result = { reading: "failed" };
 				try {
-					result = { list: await readSends(client, signal), reading: "current" };
+					result.list = await readSends(client, signal);
+					requested = await readRequested(signal);
+					result.reading = "current";
 				} catch {
-					result = { reading: "failed" };
+					// What was read until then is still newer than what is shown.
 				}
 			} while (readAgain && !signal.aborted);
 			reading = undefined;
 			const { action } = store.getSnapshot();
-			// A report about an earlier send must not contradict the list below it.
-			if (!acting && action !== null && result.list && isScheduledAgain(result.list, action.send))
-				result.action = Object.freeze({ ...action, status: "scheduled_again" });
+			if (!acting && action !== null) {
+				// A report about an earlier send must not contradict the list below it.
+				if (result.list && isScheduledAgain(result.list, action.send))
+					result.action = Object.freeze({ ...action, status: "scheduled_again", item: null });
+				else if (requested !== undefined && requested.id === action.item?.id)
+					result.action = Object.freeze({ ...action, item: requested.item });
+			}
 			update(result);
 		});
 		update({ reading: "running" });
@@ -221,8 +267,12 @@ export function createScheduledSendsController(
 	): Promise<void> {
 		if (acting || send === undefined || store.isClosed()) return Promise.resolve();
 		acting = true;
-		const report = (status: ScheduledActionStatus, state: OutboxState | null = null): void =>
-			update({ action: Object.freeze({ intent, send, schedule, status, state }) });
+		const report = (
+			status: ScheduledActionStatus,
+			state: OutboxState | null = null,
+			{ item = null, problem = null }: Partial<Pick<ScheduledAction, "item" | "problem">> = {},
+		): void =>
+			update({ action: Object.freeze({ intent, send, schedule, status, state, item, problem }) });
 		report("cancelling");
 		return store.track(async (signal) => {
 			const { draftId, accountId, rev, id } = send.item;
@@ -236,18 +286,20 @@ export function createScheduledSendsController(
 				if (latest !== "current") status = "unconfirmed";
 				else if (isScheduledAgain(list, send)) status = "scheduled_again";
 			}
+			let asked: Parameters<typeof report>[2];
 			if (status === "cancelled" && schedule !== null && !signal.aborted) {
 				report("requesting");
 				try {
 					const request = Object.freeze({ draftId, accountId, rev, schedule });
-					await approval.requestApproval(request, { signal });
+					asked = { item: await approval.requestApproval(request, { signal }) };
 					status = "approval_requested";
-				} catch {
+				} catch (error) {
+					asked = { problem: error instanceof SendApprovalError ? error.problem : "unknown" };
 					status = "approval_failed";
 				}
 			}
 			acting = false;
-			report(status, withdrawn.state);
+			report(status, withdrawn.state, asked);
 			await load();
 		});
 	}

@@ -30,11 +30,14 @@ import {
 	createApplicationController,
 } from "./application-controller.ts";
 import { createChosenAccount } from "./chosen-account.ts";
+import { findConversation } from "./find-conversation.ts";
 import { type AppView, addressedView, BROWSER_VIEWS, createAppRouter } from "./router.tsx";
 
 /** What the application offers to the host's own views. */
 export interface ExtendedApplication extends Pick<ApplicationController, "ownerSettings"> {
 	readonly approvals: SendApprovals;
+	/** Opens the inbox with the reply that this draft is. False when that can't be shown. */
+	readonly showDraft: (draftId: string) => Promise<boolean>;
 }
 
 /** Views that only this host has. They live, refresh and end with the application. */
@@ -109,7 +112,7 @@ export function mountApplication(
 		client,
 		addressedView(history.location.href) ?? "inbox",
 	);
-	const extension = extend?.({ ownerSettings: controller.ownerSettings, approvals });
+	const extension = extend?.({ ownerSettings: controller.ownerSettings, approvals, showDraft });
 	const extraViews = extension?.views ?? [];
 	const chosen = createChosenAccount(controller.accountDirectory);
 	const updateObservers = new Set<{ readonly notify: () => void }>();
@@ -138,6 +141,7 @@ export function mountApplication(
 	drafts.subscribe(hearSends);
 	mail.review.subscribe(hearSends);
 	const root = createRoot(element);
+	const finding = new AbortController();
 	let closing: Promise<void> | undefined;
 
 	/** A hidden view can't follow the choice, and it shouldn't go on reading another account. */
@@ -181,6 +185,19 @@ export function mountApplication(
 		if (accountId !== shown && ((await askToLeave()) ?? true)) chosen.choose(accountId);
 	}
 
+	async function showDraft(draftId: string): Promise<boolean> {
+		const conversation = await findConversation(client, draftId, finding.signal).catch(() => null);
+		if (conversation === null || closing !== undefined) return false;
+		await chooseAccount(conversation.accountId);
+		// The directory can have the account on another page, or not any more.
+		if (chosen.getSnapshot()?.account.id !== conversation.accountId) return false;
+		mail.conversation.open(conversation);
+		await navigate("inbox");
+		// The button that led here is gone.
+		element.querySelector("main")?.focus();
+		return true;
+	}
+
 	async function refetch(signal: AbortSignal): Promise<void> {
 		// The controllers hold only one more request in reserve, so the page's own load ends first.
 		await ownLoad;
@@ -218,6 +235,7 @@ export function mountApplication(
 		const closed = Promise.withResolvers<void>();
 		closing = closed.promise;
 		stopFollowing();
+		finding.abort();
 		guard?.close();
 		chosen.close();
 		router.close();
