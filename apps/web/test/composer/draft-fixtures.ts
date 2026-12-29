@@ -116,7 +116,8 @@ export type CallName =
 	| "send"
 	| "ask"
 	| "run"
-	| "stop";
+	| "stop"
+	| "route";
 
 export interface Call {
 	readonly name: CallName;
@@ -144,8 +145,11 @@ export interface Harness {
 
 const harnesses: Harness[] = [];
 
-/** A client that answers nothing by itself; the controller under test is the real one. */
-export function harness(): Harness {
+/**
+ * A client that answers nothing by itself; the controller under test is the real one. With `route` it
+ * can also be asked which provider an account uses.
+ */
+export function harness({ route = false }: { readonly route?: boolean } = {}): Harness {
 	const calls: Call[] = [];
 	function send<T>(name: CallName, args: readonly unknown[], signal: AbortSignal | undefined) {
 		if (signal === undefined) throw new Error("Every call needs its signal");
@@ -186,6 +190,9 @@ export function harness(): Harness {
 			if (value.providers === null) throw new Error("DYTEST private failure");
 			return { instances: structuredClone([...value.providers]) };
 		},
+		...(route && {
+			getAccountRouting: (accountId, options) => send("route", [accountId], options?.signal),
+		}),
 	};
 	const controller = createDraftController(client);
 	let suggestions: Suggestions | undefined;

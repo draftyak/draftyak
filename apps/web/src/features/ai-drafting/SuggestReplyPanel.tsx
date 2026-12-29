@@ -17,12 +17,14 @@ import {
 	askRefusalText,
 	automaticRefusalText,
 	draftFailureText,
+	noProviderText,
 	placeText,
 } from "./drafting-text.ts";
 import {
 	type AskBlock,
 	askBlock,
 	type SuggestionAttempt,
+	type SuggestionState,
 	type Suggestions,
 	suggestedRevision,
 } from "./suggestions.ts";
@@ -82,6 +84,23 @@ function tokensText(tokens: ApiDraftRun["tokens"]): string {
 	// A provider that counts nothing leaves an empty count behind.
 	if (tokens === null || (tokens.input === null && tokens.output === 0)) return "not known";
 	return `${tokens.input ?? "an unknown number"} read, ${tokens.output} written`;
+}
+
+/** Who gets what if the owner asks. */
+function WhoGetsWhat({
+	providers,
+	route,
+}: Pick<SuggestionState, "providers" | "route">): ReactElement {
+	const missing = noProviderText(route?.refusal ?? null);
+	if (missing !== null) return <p>{missing}</p>;
+	const provider = providers.find(({ id }) => id === route?.providerId);
+	return (
+		<p>
+			{provider === undefined ? "The AI provider of this account" : <bdi>{provider.name}</bdi>}
+			{provider?.destination && `, which runs ${placeText(provider.destination)},`} gets the
+			messages of this conversation and what you write here, but not the text of your reply.
+		</p>
+	);
 }
 
 /** What of a long conversation didn't fit into the request. */
@@ -226,12 +245,9 @@ export function SuggestReplyPanel({
 				<>
 					<p>
 						A suggestion becomes the next revision of this reply and takes the place of its text.
-						The text before it stays in the revision history. Nothing is sent.
+						The text before it stays in the revision history. No mail is sent.
 					</p>
-					<p>
-						The AI provider of this account gets the messages of this conversation and what you
-						write here, but not the text of your reply.
-					</p>
+					<WhoGetsWhat providers={providers} route={state.route} />
 					{automaticRefusal !== null && (
 						<p>Not suggested automatically. {automaticRefusalText(automaticRefusal)}</p>
 					)}

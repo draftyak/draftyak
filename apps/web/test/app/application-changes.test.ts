@@ -190,7 +190,7 @@ it("reads the page a bounded number of times while 500 mails are parsed", async 
 	const pages = Array.from({ length: 25 }, (_, page) => frames.slice(page * 100, page * 100 + 100));
 	for (const page of pages) await send(page);
 	expect(rounds()).toBe(2 * pages.length);
-	expect(hub.requests).toHaveLength(7 * rounds());
+	expect(hub.requests).toHaveLength(8 * rounds());
 
 	// While the hub is slow, everything that arrives waits for one more round.
 	hub.requests.length = 0;
@@ -201,6 +201,6 @@ it("reads the page a bounded number of times while 500 mails are parsed", async 
 	await settle();
 	await settle();
 	expect(rounds()).toBe(2);
-	expect(hub.requests).toHaveLength(14);
+	expect(hub.requests).toHaveLength(16);
 	expect(screen.getByText("Live updates current.")).toBeTruthy();
 });

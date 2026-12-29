@@ -126,8 +126,11 @@ const event = (h: Harness): void =>
 		void h.controller.refetch(new AbortController().signal).catch(() => {});
 	});
 
-async function shown(state: HubState = { current: current(2) }) {
-	const h = harness();
+async function shown(
+	state: HubState = { current: current(2) },
+	options?: Parameters<typeof harness>[0],
+) {
+	const h = harness(options);
 	const view = render(pane(h));
 	await answered(h, state);
 	return Object.assign(h, { view });
@@ -276,13 +279,93 @@ describe("asking for a suggestion", () => {
 		expect(text).toContain(
 			"becomes the next revision of this reply and takes the place of its text",
 		);
-		expect(text).toContain("stays in the revision history. Nothing is sent.");
+		expect(text).toContain("stays in the revision history. No mail is sent.");
 		expect(text).toContain("but not the text of your reply");
 		const notice = within(panel()).getByRole("note", { name: "AI reliability" });
 		const controls = [...panel().querySelectorAll<HTMLElement>("a, button, input, textarea")];
 		expect(controls.map((element) => element.textContent)).toEqual(["", "Suggest a reply"]);
 		for (const control of controls)
 			expect(notice.compareDocumentPosition(control)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+	});
+});
+
+describe("the provider of the account", () => {
+	const gets =
+		" gets the messages of this conversation and what you write here, but not the text of your reply.";
+	const unnamed = `The AI provider of this account${gets}`;
+	const text = () => panel().textContent;
+	async function asked(providers = [provider()]) {
+		const h = await shown(undefined, { route: true });
+		h.providers = providers;
+		expect(text()).toContain(unnamed);
+		expect(calls(h, "route").map(({ args }) => args)).toEqual([[ACCOUNT]]);
+		return h;
+	}
+
+	it("is named with its place before anything is asked for", async () => {
+		const h = await asked();
+		await reply(h, "route", { providerId: PROVIDER, refusal: null });
+		expect(text()).toContain(`DYTEST one, which runs on the internet,${gets}`);
+		expect(calls(h, "ask")).toEqual([]);
+	});
+
+	it("is named without a place while the hub doesn't know that", async () => {
+		const h = await asked([provider({ destination: null })]);
+		await reply(h, "route", { providerId: PROVIDER, refusal: null });
+		expect(text()).toContain(`DYTEST one${gets}`);
+	});
+
+	it.each([
+		["not-chosen", "No AI provider is chosen for this account"],
+		["provider", "The AI provider that you chose for this account was changed or removed"],
+		["not-allowed", "This account's messages may not go to its AI provider"],
+		["account", "This account is paused, disconnected or signed out"],
+	])(
+		"is missing after %s, but only the hub's answer to a request decides",
+		async (refusal, words) => {
+			const h = await asked();
+			await reply(h, "route", { providerId: null, refusal });
+			expect(text()).toContain(`${words}, so your hub can't suggest a reply now.`);
+			expect(text()).not.toContain(gets);
+			await started(h);
+			expect(news()).toBe(WRITING);
+		},
+	);
+
+	it("isn't named if the hub can't tell, doesn't answer or names an unknown one", async () => {
+		const h = await asked();
+		await reply(h, "route", { providerId: null, refusal: "unavailable" });
+		expect(text()).toContain(unnamed);
+		event(h);
+		await answered(h, { current: current(2) });
+		await reply(h, "route", { providerId: id(51), refusal: null });
+		expect(text()).toContain(unnamed);
+		event(h);
+		await answered(h, { current: current(2) });
+		await fail(h, "route");
+		expect(text()).toContain(unnamed);
+	});
+
+	it("is read again with the reply, and only the newest answer counts", async () => {
+		const h = await asked([provider(), provider({ id: id(51), name: "DYTEST other" })]);
+		const older = h.waiting("route");
+		event(h);
+		await answered(h, { current: current(2) });
+		const [, newer] = calls(h, "route");
+		await act(() => newer?.answer({ providerId: id(51), refusal: null }));
+		await act(() => older.answer({ providerId: PROVIDER, refusal: null }));
+		expect(text()).toContain(`DYTEST other, which runs on the internet,${gets}`);
+		event(h);
+		await answered(h, { current: current(2) });
+		await fail(h, "route");
+		expect(text()).toContain(unnamed);
+	});
+
+	it("isn't asked for again once the reply was sent", async () => {
+		const h = await shown(undefined, { route: true });
+		event(h);
+		await answered(h, { current: current(2, undefined, undefined, { state: "sent" }) });
+		expect(calls(h, "route")).toHaveLength(1);
 	});
 });
 

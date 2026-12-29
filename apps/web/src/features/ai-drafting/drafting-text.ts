@@ -71,6 +71,13 @@ const ASK_REFUSALS = {
 /** Why no suggestion was started, or why this page can't follow one. */
 export type AskRefusal = keyof typeof ASK_REFUSALS;
 
+const NO_PROVIDER = {
+	"not-chosen": "No AI provider is chosen for this account",
+	provider: "The AI provider that you chose for this account was changed or removed",
+	"not-allowed": "This account's messages may not go to its AI provider",
+	account: "This account is paused, disconnected or signed out",
+} as const;
+
 const PLACES: Readonly<Record<string, string>> = {
 	local: "on the computer that your hub runs on",
 	"local-network": "on your local network",
@@ -95,6 +102,12 @@ export function draftFailureText(reason: string): string {
 
 export function askRefusalText(reason: string): string {
 	return known(ASK_REFUSALS, reason) ?? "Nothing was started, for a reason this page doesn't know.";
+}
+
+/** Null if the hub gives no reason, or one that this page doesn't know. */
+export function noProviderText(refusal: string | null): string | null {
+	const why = refusal === null ? undefined : known(NO_PROVIDER, refusal);
+	return why === undefined ? null : `${why}, so your hub can't suggest a reply now.`;
 }
 
 /** Null is a run that ended before anything was sent. */

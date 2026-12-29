@@ -18,6 +18,14 @@ interface CallOptions {
 	readonly signal?: AbortSignal;
 }
 
+/** The provider that the hub would take for an account. */
+export interface AccountRoute {
+	/** Null if none may write for the account now. */
+	readonly providerId: string | null;
+	/** Why there is none, in a word of the hub's. */
+	readonly refusal: string | null;
+}
+
 /** The calls of the typed client that suggestions need. */
 export interface SuggestionsClient {
 	askForDraft(value: ApiDraftAsk, options?: CallOptions): Promise<ApiDraftAskAnswer>;
@@ -26,6 +34,8 @@ export interface SuggestionsClient {
 	stopDraftRun(runId: string, options?: CallOptions): Promise<ApiDraftRun>;
 	/** A run names its provider by id only. */
 	listAiInstances(options?: CallOptions): Promise<ApiAiInstanceList>;
+	/** A client without this call can't tell which provider an account uses before it's asked. */
+	getAccountRouting?(accountId: string, options?: CallOptions): Promise<AccountRoute>;
 }
 
 /** How the owner's newest request for a suggestion went. */
@@ -55,8 +65,10 @@ export interface SuggestionState {
 	readonly attempt: SuggestionAttempt | null;
 	/** The run that wrote the draft's newest suggested revision, once it is read. */
 	readonly written: ApiDraftRun | null;
-	/** The hub's providers as they were read last. Empty until a run needs the name of one. */
+	/** The hub's providers as they were read last. Empty until the name of one is needed. */
 	readonly providers: readonly ApiAiInstance[];
+	/** What the hub said last about the account's provider, null while this page can't tell. */
+	readonly route: AccountRoute | null;
 }
 
 /** Why no suggestion can be asked for. "never": the draft isn't open any more, or isn't a mail. */
@@ -84,6 +96,7 @@ const NOTHING: SuggestionState = frozen({
 	attempt: null,
 	written: null,
 	providers: [],
+	route: null,
 });
 /** The hub's limit for an instruction, in UTF-8 bytes of its normalized text. */
 const INSTRUCTION_BYTES = 8_000;
@@ -135,6 +148,8 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	const abort = new AbortController();
 	const { signal } = abort;
 	let seen: string | undefined;
+	/** The reading of the draft with which the account's provider was asked for. */
+	let routed: ReadyDraft["sends"] | undefined;
 	let closing: Promise<void> | undefined;
 
 	const get = (draftId: string): SuggestionState => states.get(draftId) ?? NOTHING;
@@ -206,6 +221,22 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (get(draftId).providers.some(({ id }) => id === instanceId)) return;
 		const list = await client.listAiInstances({ signal }).catch(() => undefined);
 		if (list !== undefined && states.has(draftId)) put(draftId, { providers: list.instances });
+	}
+
+	/**
+	 * Asked for with every reading, because the owner can choose another provider somewhere else. Only
+	 * the hub decides who gets the messages; this says it beforehand.
+	 */
+	async function readRoute({ draft, sends }: ReadyDraft): Promise<void> {
+		routed = sends;
+		const route = await client
+			.getAccountRouting?.(draft.accountId, { signal })
+			.catch(() => undefined);
+		const list = route?.providerId
+			? await client.listAiInstances({ signal }).catch(() => undefined)
+			: undefined;
+		if (routed !== sends) return;
+		put(draft.id, { route: route ?? null, ...(list && { providers: list.instances }) });
 	}
 
 	/** The hub tells by itself only that a draft changed, so a run that fails has to be looked at. */
@@ -306,9 +337,11 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	/** Keeps only what the owner wrote and what is still open. */
 	function leave(draftId: string): void {
 		asked.clear();
+		routed = undefined;
 		const { attempt, instruction } = get(draftId);
 		const busy = attempt?.status === "asking" || attempt?.status === "running";
-		if (busy || instruction !== "") put(draftId, { attempt: busy ? attempt : null, written: null });
+		if (busy || instruction !== "")
+			put(draftId, { attempt: busy ? attempt : null, written: null, route: null });
 		else states.delete(draftId);
 	}
 
@@ -319,6 +352,12 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (seen !== undefined && seen !== draftId) leave(seen);
 		seen = draftId;
 		if (snapshot.status !== "ready" || draftId === undefined) return;
+		if (
+			client.getAccountRouting !== undefined &&
+			routed !== snapshot.sends &&
+			askBlock(snapshot, get(draftId)) !== "never"
+		)
+			void track(readRoute(snapshot));
 		const suggested = suggestedRevision(snapshot);
 		if (suggested === undefined) return;
 		const { attempt, written } = get(draftId);
