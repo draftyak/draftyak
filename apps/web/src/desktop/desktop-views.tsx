@@ -14,6 +14,8 @@ import {
 	type SendApprovalPort,
 } from "../desktop-scheduling/scheduled-sends-controller.ts";
 import { createSnapshotStore, type SnapshotStore } from "../platform/snapshot-store.ts";
+import { createBackupController } from "../recovery/backup-controller.ts";
+import type { BackupPort } from "../recovery/backup-port.ts";
 import { DesktopScreens } from "./DesktopScreens.tsx";
 import { createDesktopController, type DesktopFailure } from "./desktop-controller.ts";
 import {
@@ -108,6 +110,7 @@ function ScheduledView({ parts }: { readonly parts: ScheduledParts }): ReactElem
 export function createDesktopViews(
 	platform: DesktopPlatform,
 	{ ownerSettings }: Pick<ApplicationController, "ownerSettings">,
+	backups: BackupPort | null = null,
 ): ApplicationExtension {
 	const served = createSnapshotStore(true);
 	/** The typed client only says that a call failed, so this notes a list that nobody offers. */
@@ -145,6 +148,7 @@ export function createDesktopViews(
 	});
 	const sends = createScheduledSendsController(client, NO_APPROVAL);
 	const notice = createSchedulingNoticeController(client);
+	const backup = backups && createBackupController(backups);
 	let shown = 0;
 	const scheduled: ScheduledParts = Object.freeze({
 		sends,
@@ -186,7 +190,11 @@ export function createDesktopViews(
 				label: "Scheduled",
 				component: () => <ScheduledView parts={scheduled} />,
 			},
-			{ view: "hub", label: "This hub", component: () => <DesktopScreens controller={hub} /> },
+			{
+				view: "hub",
+				label: "This hub",
+				component: () => <DesktopScreens controller={hub} backup={backup} />,
+			},
 		] as const),
 		async refetch(signal: AbortSignal): Promise<void> {
 			const outcomes = await Promise.allSettled([refetchHub(signal), refetchSends(signal)]);
@@ -194,6 +202,7 @@ export function createDesktopViews(
 				throw new Error("Desktop refresh unavailable");
 		},
 		async close(): Promise<void> {
+			backup?.close();
 			await Promise.all([hub.close(), sends.close(), notice.close()]);
 		},
 	});

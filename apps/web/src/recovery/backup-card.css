@@ -1,0 +1,35 @@
+.backup-card {
+	display: grid;
+	gap: 0.75rem;
+	min-inline-size: 0;
+}
+
+.backup-card p {
+	margin: 0;
+}
+
+.backup-card__reminder {
+	padding: 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	background: #fff8e1;
+	color: #102a43;
+}
+
+.backup-card__progress {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.backup-card__progress progress {
+	flex: 1 1 auto;
+	max-inline-size: 24rem;
+	min-inline-size: 0;
+}
+
+.backup-card__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}

@@ -229,6 +229,33 @@ test("reaches every view and every screen of the hub by keyboard", async ({ page
 	await expect(page).toHaveURL(/^http:\/\/127\.0\.0\.1:[0-9]+\/$/u);
 });
 
+test("backs up from the Security screen by keyboard and says how far it is", async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await open(page, READY);
+	await view(page, "This hub").press("Enter");
+	await page.getByRole("button", { name: "Security", exact: true }).press("Enter");
+	await expect(
+		page.getByText(/^This computer hasn't saved a backup of your hub yet/),
+	).toBeVisible();
+	expect(await fitsWidth(page)).toBe(true);
+	await accessible(page);
+	const start = page.getByRole("button", { name: "Back up now" });
+	await start.press("Enter");
+	for (const [changes, text] of [
+		[{ step: "approving" }, /^Confirm the backup with your PIN/],
+		[{ step: "making" }, /^Your hub makes the backup/],
+		[{ step: "waiting", code: "BACKUP_NAME_TAKEN" }, /Choose another name[.]/],
+		[{ step: "saving", code: null, percent: 40, silent: true }, /DraftYak keeps asking[.]$/],
+		[{ step: "idle", percent: null, silent: false, code: "BACKUP_SAVED" }, /^The backup is saved/],
+	] as const) {
+		await page.evaluate((next) => window.desktopForTest.changeBackup(next), changes);
+		await expect(page.getByText(text)).toBeVisible();
+		await expect(start).toBeFocused();
+		expect(await fitsWidth(page)).toBe(true);
+		await accessible(page);
+	}
+});
+
 test("names what the hub doesn't offer instead of an empty list", async ({ page }) => {
 	await open(page, READY);
 	await view(page, "Scheduled").press("Enter");
