@@ -11,7 +11,7 @@ import { DEVICE_MIGRATIONS, DeviceRegistry } from "../../src/identity/devices.ts
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
 import { JOB_MIGRATIONS } from "../../src/jobs/queue.ts";
-import { systemClock } from "../../src/kernel/clock.ts";
+import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import {
@@ -20,6 +20,7 @@ import {
 	OUTBOX_MIGRATIONS,
 } from "../../src/outbox/propose.ts";
 import { settleNativeOutboxSends } from "../../src/outbox/settle.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import { type SendTicketInsert, SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
 import { SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { APPROVAL_MIGRATIONS, SendApprovalVerifier } from "../../src/outbox/verifier.ts";
@@ -56,15 +57,19 @@ export interface HubInput {
 	readonly filename: string;
 	readonly seed: Uint8Array;
 	readonly wall: number;
-	/** What the test's provider says about the item's conversation. */
-	readonly facts: NativeProposalFacts;
+	/** What the test's provider says about the conversation, one for each account. */
+	readonly facts: NativeProposalFacts | readonly NativeProposalFacts[];
 }
 export interface ChildInput extends HubInput {
 	readonly stage: (typeof STAGES)[number];
 	readonly claim: SendClaimInput;
 	readonly credentialReference: string;
+	/** Ends this uncertain attempt instead of sending: with a receipt, or as one that wasn't found. */
+	readonly later?: { readonly attemptId: string; readonly receipt?: NativeSlackSendReceiptData };
 }
 
+/** Where every request goes. Slack's answer has to name it again. */
+export const SLACK_CHANNEL = "C0DYTEST01";
 /** The ticket for a claimed item, with a body that stands for the rendered message. */
 export function ticketFor(
 	{ item, notBefore, deliverBy }: SendClaimFacts,
@@ -72,7 +77,7 @@ export function ticketFor(
 	credentialKind: SendTicketInsert["credentialKind"],
 ): SendTicketInsert {
 	const headers = [["content-type", "application/json"]] as const,
-		body = Buffer.from(JSON.stringify({ text: "DYTEST rendered body" }));
+		body = Buffer.from(JSON.stringify({ channel: SLACK_CHANNEL, text: "DYTEST rendered body" }));
 	return {
 		accountId: item.accountId,
 		credentialReference,
@@ -96,6 +101,10 @@ export function ticketFor(
 }
 
 export interface OpenHub {
+	readonly store: HubStore;
+	readonly audit: AuditChain;
+	readonly registry: DeviceRegistry;
+	readonly vault: CredentialVault;
 	readonly target: NativeOutboxProposals;
 	readonly verifier: SendApprovalVerifier;
 	readonly revisions: NativeDraftRevisions;
@@ -106,7 +115,10 @@ export interface OpenHub {
 	close(): void;
 }
 /** Starts a hub over an existing file: the ledger ends what it finds under way, then the items follow. */
-export async function openHub({ filename, seed, wall, facts }: HubInput): Promise<OpenHub> {
+export async function openHub(
+	{ filename, seed, wall, facts }: HubInput,
+	clock: TimerClock = { ...systemClock, wallMs: () => wall },
+): Promise<OpenHub> {
 	const key = new MasterKey(seed),
 		auditKey = key.derive("audit"),
 		audit = new AuditChain(auditKey);
@@ -117,7 +129,6 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 			masterKey: key,
 			migrations: hubMigrations,
 		}),
-		clock = { ...systemClock, wallMs: () => wall },
 		identity = await HubIdentity.loadOrCreate(store, key),
 		pins = new PinService(store, audit),
 		registry = new DeviceRegistry(store, audit, pins, { identity }),
@@ -133,7 +144,11 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 			identity,
 			clock,
 			{},
-			{ facts: () => facts, flags: (_tx, _binding, current) => current.revision.flags },
+			{
+				facts: (_tx, { accountId }) =>
+					[facts].flat().find((known) => known.accountId === accountId),
+				flags: (_tx, _binding, current) => current.revision.flags,
+			},
 		),
 		verifier = new SendApprovalVerifier(store, audit, registry, authorizer, {
 			identity,
@@ -145,6 +160,10 @@ export async function openHub({ filename, seed, wall, facts }: HubInput): Promis
 		ledger = new SendTicketLedger(store, audit, vault, key, clock),
 		storage = new SendTicketStorage(store, audit, vault, key, clock);
 	return {
+		store,
+		audit,
+		registry,
+		vault,
 		target,
 		verifier,
 		revisions,

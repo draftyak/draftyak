@@ -84,8 +84,10 @@ const compiledSessionModes = [
 	"missing-devices",
 	"invalid-devices",
 	"missing-gmail-receipts",
+	"missing-slack-receipts",
 	"missing-accounts",
 	"missing-pluginregistry",
+	"missing-pluginactivation",
 	"missing-outbox",
 	"missing-challenges",
 	"missing-verifier",
@@ -97,13 +99,14 @@ const compiledSessionModes = [
 	"missing-backupchallenges",
 	"missing-ownersettings",
 	"missing-replysources",
+	"missing-contacts",
 	"missing-content",
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-six staged schemas (%s)",
+	"opens and reopens a compiled session using all twenty-nine staged schemas (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -167,6 +170,7 @@ it.each(compiledSessionModes)(
 				],
 				["outbox/migrations/0001_send_attempts.sql", "outbox/migrations/0001_send_attempts.sql"],
 				["outbox/migrations/0002_gmail_receipts.sql", "outbox/migrations/0002_gmail_receipts.sql"],
+				["outbox/migrations/0003_slack_receipts.sql", "outbox/migrations/0003_slack_receipts.sql"],
 				["accounts/migrations/0001_accounts.sql", "accounts/migrations/0001_accounts.sql"],
 				[
 					"plugins/registry/migrations/0001_registry.sql",
@@ -175,6 +179,10 @@ it.each(compiledSessionModes)(
 				[
 					"plugins/registry/migrations/0002_candidates.sql",
 					"plugins/registry/migrations/0002_candidates.sql",
+				],
+				[
+					"plugins/activation/migrations/0001_instances.sql",
+					"plugins/activation/migrations/0001_instances.sql",
 				],
 				[
 					"outbox/propose-migrations/0001_proposals.sql",
@@ -217,12 +225,17 @@ it.each(compiledSessionModes)(
 					"drafts/reply-source-migrations/0001_reply_source.sql",
 					"drafts/reply-source-migrations/0001_reply_source.sql",
 				],
+				[
+					"contacts/migrations/0001_known_contacts.sql",
+					"contacts/migrations/0001_known_contacts.sql",
+				],
 				["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 				["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 				["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
 				["sync/migrations/0004_sync_anchors.sql", "sync/migrations/0004_sync_anchors.sql"],
 				["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
 				["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
+				["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
 				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 				[
 					"sync/raw-migrations/0002_account_purge.sql",
@@ -237,6 +250,10 @@ it.each(compiledSessionModes)(
 				[
 					"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
 					"poll-journal-migrations/0001_poll_journal.sql",
+				],
+				[
+					"channels/gmail/connection/connection-migrations/0001_connections.sql",
+					"connection-migrations/0001_connections.sql",
 				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
@@ -272,9 +289,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 26,
-				businessTables: 61,
-				bookkeepingTables: 52,
+				schemas: 29,
+				businessTables: 66,
+				bookkeepingTables: 58,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

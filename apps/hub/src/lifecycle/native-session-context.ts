@@ -4,7 +4,7 @@ import type { DeviceRegistry } from "../identity/devices.ts";
 import { closeNativeSlackConnectProbeForSession } from "../identity/native-slack-connect-probe.ts";
 import { closeNativeAppAdmission } from "../installer/native-app-admission.ts";
 import type { WorkDatabase } from "../jobs/database.ts";
-import type { Clock } from "../kernel/clock.ts";
+import type { TimerClock } from "../kernel/clock.ts";
 import {
 	type BundledPlugin,
 	type BundledPluginPin,
@@ -16,6 +16,7 @@ import { nativePluginSession } from "./session.ts";
 
 /** Captures from the original constructing factory, never a caller-issued ownership proof. */
 export interface NativePluginSessionParts {
+	readonly hub: string;
 	readonly store: HubStore;
 	readonly database: WorkDatabase;
 	readonly devices: DeviceRegistry;
@@ -26,7 +27,7 @@ export interface NativePluginSessionParts {
 	/** Every plugin this session admits: the hub's own, then the ones that its module brings. */
 	readonly plugins: readonly BundledPlugin[];
 	readonly bundles: readonly BundledPluginPin[];
-	readonly clock: Clock;
+	readonly clock: TimerClock;
 }
 
 /** The original session module alone can issue an entry in its private owner map. */

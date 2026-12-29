@@ -44,7 +44,7 @@ import {
 const HOUR = 3_600_000;
 const CLOSE_MS = 15_000;
 const POLICY_BYTES = 65_536;
-const POLICY_SHA = "3dfd2b249ce43734a7ec281e10d1353a3bb9ce68a7684fa36639ea98f64791d0";
+const POLICY_SHA = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const DATABASE_URL = "https://github.com/RustSec/advisory-db";
 const CACHE_CHILD = "advisory-db-3157b0e258782691";
 const noFollow = constants.O_NOFOLLOW ?? 0;
@@ -389,7 +389,9 @@ function strictPolicy(bytes: Buffer, cacheParent: string, graph: CargoGraphProje
 	const start = text.indexOf(marker),
 		next = text.indexOf("\n[", start + marker.length);
 	if (start < 0 || next < 0 || text.indexOf(marker, start + 1) >= 0) return refuse();
-	const section = text.slice(start + marker.length, next),
+	const section = text
+			.slice(start + marker.length, next)
+			.replaceAll("ignore = []\n", "ignore = [\n]\n"),
 		begin = section.indexOf("ignore = [\n"),
 		end = section.indexOf("\n]\n", begin);
 	if (

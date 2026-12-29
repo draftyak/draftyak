@@ -7,6 +7,7 @@ import {
 	type PlaywrightWorkerOptions,
 	type TestType,
 } from "@playwright/test";
+import { settled } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
@@ -74,6 +75,7 @@ export const test: TestType<
 				});
 			});
 			await use(undefined);
+			await settled(page);
 			const violations = await page.evaluate(() => window.policyViolationsForTest);
 			expect(violations.filter((directive) => !ownReport("violation", directive))).toEqual([]);
 			expect(problems).toEqual([]);
