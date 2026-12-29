@@ -33,8 +33,19 @@ import {
 import { Ulid } from "@draftyak/protocol/scalars";
 import { ScheduledSummary } from "@draftyak/protocol/scheduled-summary";
 import { deviceApiError } from "../../authz/errors.ts";
+import {
+	type GmailRelayRequest,
+	type GmailRelayResult,
+	gmailRelayAnswer,
+	gmailRelayBytes,
+	gmailRelayRoute,
+	isGmailRelayRoute,
+	readGmailRelay,
+} from "../../channels/gmail/connection/flow-routes.ts";
+import { GmailFlowError } from "../../channels/gmail/connection/flow-values.ts";
 import { ChallengeError } from "../../identity/challenges-support.ts";
 import { DevicePairingRefusal } from "../../identity/devices-pairing.ts";
+import type { ModuleAnswer } from "../../identity/pending-admin/registered.ts";
 import {
 	isNativeHttpPath,
 	type NativeHttpDispatch,
@@ -52,6 +63,12 @@ import {
 	matchAdminDeviceRoute,
 	readAdminDeviceRequest,
 } from "./admin-routes.ts";
+import {
+	encodeOperationAuthorization,
+	OPERATION_AUTHORIZATION_ROUTE,
+	type OperationAuthorizationRequest,
+	operationAuthorizationId,
+} from "./authorization-route.ts";
 
 export type NativeDeviceRequest =
 	| { readonly route: "status" }
@@ -64,7 +81,9 @@ export type NativeDeviceRequest =
 	// The listener owns these bytes and clears them once dispatch settles.
 	| { readonly route: "pairing-claim"; readonly body: Uint8Array }
 	| { readonly route: "pairing-reveal"; readonly body: Uint8Array }
-	| AdminDeviceRequest;
+	| OperationAuthorizationRequest
+	| AdminDeviceRequest
+	| GmailRelayRequest;
 export type NativeDeviceRouteResult =
 	| DeviceStatus
 	| SendReview
@@ -73,7 +92,9 @@ export type NativeDeviceRouteResult =
 	| SyncPause
 	| PairingWindow
 	| PairingResult
+	| ModuleAnswer
 	| AdminDeviceResult
+	| GmailRelayResult
 	| undefined;
 
 type Route = NativeDeviceRequest["route"];
@@ -209,10 +230,21 @@ function match(request: IncomingMessage): Route {
 		if (request.method !== "POST") return refuse("INVALID_REQUEST");
 		return "pairing-reveal";
 	}
+	const authorized = operationAuthorizationId(target);
+	if (authorized !== undefined) {
+		if (request.method !== OPERATION_AUTHORIZATION_ROUTE.method || authorized === null)
+			return refuse("INVALID_REQUEST");
+		return OPERATION_AUTHORIZATION_ROUTE.id;
+	}
 	const admin = matchAdminDeviceRoute(target);
 	if (admin !== undefined) {
 		if (request.method !== adminDeviceRouteMethod(admin)) return refuse("INVALID_REQUEST");
 		return admin;
+	}
+	const relay = gmailRelayRoute(target);
+	if (relay !== undefined) {
+		if (request.method !== "POST") return refuse("INVALID_REQUEST");
+		return relay;
 	}
 	return refuse("NOT_FOUND");
 }
@@ -322,7 +354,12 @@ function errorBody(code: string): { readonly status: number; readonly body: Buff
 function failureCode(error: unknown): string {
 	try {
 		if (types.isProxy(error)) return "UNAVAILABLE";
-		if (error instanceof RouteRefusal || error instanceof NativeHttpRequestError) return error.code;
+		if (
+			error instanceof RouteRefusal ||
+			error instanceof NativeHttpRequestError ||
+			error instanceof GmailFlowError
+		)
+			return error.code;
 		if (error instanceof DevicePairingRefusal) {
 			const code: unknown = Object.getOwnPropertyDescriptor(error, "code")?.value;
 			const parsed = PairingRefusal.safeParse({ code });
@@ -598,6 +635,16 @@ export function attachNativeDeviceHttp(
 				if (closed || ending || socket.destroyed) return;
 				return send(response, 200, encodeAdminDeviceResult(asked, result) ?? refuse("UNAVAILABLE"));
 			}
+			if (route === "operation-authorization") {
+				if (captured.has("content-length")) return refuse("INVALID_REQUEST");
+				await receive(request, 0, 0, "TOO_LARGE");
+				const id = operationAuthorizationId(target ?? "") ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const answer = (await dispatch(Object.freeze({ route, id }))) as ModuleAnswer;
+				if (closed || ending || socket.destroyed) return;
+				const body = encodeOperationAuthorization(answer) ?? refuse("UNAVAILABLE");
+				return send(response, answer.status, body);
+			}
 			let parsed: NativeDeviceRequest;
 			if (
 				route === "status" ||
@@ -622,7 +669,9 @@ export function attachNativeDeviceHttp(
 						? MAX_CLAIM_BYTES
 						: route === "pairing-reveal"
 							? MAX_REVEAL_BYTES
-							: REQUEST_BYTES;
+							: isGmailRelayRoute(route)
+								? gmailRelayBytes(route)
+								: REQUEST_BYTES;
 				const bytes = await receive(
 					request,
 					contentLength(captured, limit, route),
@@ -642,6 +691,8 @@ export function attachNativeDeviceHttp(
 					const body = PairingWindowRequest.safeParse(parseBody(route, bytes));
 					if (!body.success) return refuse("INVALID_REQUEST");
 					parsed = Object.freeze({ route, body: Object.freeze(body.data) });
+				} else if (isGmailRelayRoute(route)) {
+					parsed = readGmailRelay(route, bytes);
 				} else {
 					// The window reads these bytes itself, so that it can count a malformed claim.
 					parsed = Object.freeze({ route, body: bytes });
@@ -655,6 +706,7 @@ export function attachNativeDeviceHttp(
 				if (result !== undefined) return refuse("UNAVAILABLE");
 				return send(response, 204, undefined);
 			}
+			if (isGmailRelayRoute(route)) return send(response, 200, gmailRelayAnswer(route, result));
 			if (route === "send-review" && result === undefined) return refuse("NOT_FOUND");
 			const checked =
 				route === "status"

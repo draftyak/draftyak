@@ -193,15 +193,23 @@ test("uses the four actual methods, paths, query and canonical JSON through the 
 	assert.deepEqual(Object.keys(fixture.client).sort(), [
 		"acknowledgeSchedulingNotice",
 		"cancelOutboxItem",
+		"discardDraft",
 		"getAccount",
+		"getCurrentDraft",
 		"getMessageBody",
+		"getOutboxItem",
 		"getOwnerSettings",
 		"getSchedulingNotice",
+		"listConversationDrafts",
 		"pageAccounts",
 		"pageConversations",
+		"pageDraftRevisions",
 		"pageMessages",
+		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
+		"saveDraftRevision",
+		"startReplyDraft",
 	]);
 });
 
@@ -747,4 +755,379 @@ test("refuses a cancellation or notice answer that contradicts itself or the req
 		clientWith(() => json({ acknowledgedAt: null })).client.acknowledgeSchedulingNotice(),
 		fixed("CLIENT_INVALID_RESPONSE"),
 	);
+});
+
+const draftId = id(400);
+const conversationId = id(500);
+const proposalId = id(600);
+const email = (body = "DYTEST body") => ({
+	channel: "email",
+	to: ["dytest-one@example.invalid"],
+	cc: [],
+	bcc: [],
+	subject: "DYTEST subject",
+	body,
+	attachments: [],
+});
+const revision = (rev = 2, body?: string, draft = draftId) => ({
+	draftId: draft,
+	rev,
+	author: { kind: "owner", id: id(200) },
+	content: email(body),
+	contentSha256: "0".repeat(64),
+	flags: [],
+	createdAt: 2,
+});
+const header = (rev = 2, draft = draftId, conversation = conversationId) => ({
+	id: draft,
+	accountId,
+	conversationId: conversation,
+	rev,
+	state: "open",
+	createdAt: 1,
+	updatedAt: 2,
+});
+const current = (rev = 2, body?: string, draft = draftId) => ({
+	draft: header(rev, draft),
+	revision: revision(rev, body, draft),
+});
+const item = (sequence = 600, account = accountId) => ({
+	id: id(sequence),
+	accountId: account,
+	draftId,
+	rev: 2,
+	proposedBy: { kind: "owner", id: id(200) },
+	contentHash: "0".repeat(64),
+	flagsHash: "0".repeat(64),
+	notBefore: null,
+	deliverBy: null,
+	requiredApprovals: 1,
+	createdAt: 1,
+	updatedAt: 1,
+	state: "PENDING_APPROVAL",
+	stateReason: null,
+});
+const save = { expectedRev: 1, content: email() };
+const messageId = id(700);
+const reply = { mode: "reply-all" };
+const discard = { expectedRev: 2 };
+const inState = (state: string, rev = 2) => ({
+	...current(rev),
+	draft: { ...header(rev), state },
+});
+const started = (value: unknown, outcome = "created", message = messageId) => ({
+	outcome,
+	messageId: message,
+	current: value,
+});
+/** A new, empty reply, except for what is given. */
+const newReply = (part: { draft?: object; revision?: object; content?: object } = {}) => {
+	const { draft, revision } = current(1, "");
+	const content = { ...revision.content, ...part.content };
+	return {
+		draft: { ...draft, ...part.draft },
+		revision: { ...revision, content, ...part.revision },
+	};
+};
+
+test("asks for drafts and proposals with the documented methods, paths and queries", async () => {
+	const list = { conversationId, drafts: [header()] };
+	const first = { draftId, revisions: [revision(1), revision(2)], nextAfterRev: 2 };
+	const next = { draftId, revisions: [revision(3)], nextAfterRev: null };
+	const page = { accountId, items: [item(601), item(600)], nextBefore: proposalId };
+	const older = { accountId, items: [item(599)], nextBefore: null };
+	const stored = { outcome: "saved", current: current() };
+	const calls: readonly [Operation, unknown, string, string][] = [
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			list,
+			"GET",
+			`drafts?conversationId=${conversationId}`,
+		],
+		[(client) => client.getCurrentDraft(draftId), current(), "GET", `drafts/${draftId}`],
+		[(client) => client.pageDraftRevisions(draftId), first, "GET", `drafts/${draftId}/revisions`],
+		[
+			(client) => client.pageDraftRevisions(draftId, 2),
+			next,
+			"GET",
+			`drafts/${draftId}/revisions?afterRev=2`,
+		],
+		[
+			(client) => client.saveDraftRevision(draftId, save),
+			stored,
+			"POST",
+			`drafts/${draftId}/revisions`,
+		],
+		[(client) => client.pageOutboxItems(accountId), page, "GET", `outbox?accountId=${accountId}`],
+		[
+			(client) => client.pageOutboxItems(accountId, proposalId),
+			older,
+			"GET",
+			`outbox?accountId=${accountId}&before=${proposalId}`,
+		],
+		[(client) => client.getOutboxItem(proposalId), item(), "GET", `outbox/${proposalId}`],
+	];
+	for (const [operation, value, method, target] of calls) {
+		const fixture = clientWith(() => json(value));
+		assert.deepEqual(await operation(fixture.client), value);
+		const [request] = fixture.requests;
+		assert.equal(fixture.requests.length, 1);
+		assert.equal(request?.method, method);
+		assert.equal(request?.url, `${origin}/api/v1/${target}`);
+		assert.equal(
+			request?.headers.get("content-type"),
+			method === "POST" ? "application/json" : null,
+		);
+		if (method === "POST") assert.deepEqual(await request?.json(), save);
+	}
+});
+
+test("starts a reply and discards a draft, and reports each outcome", async () => {
+	const start: Operation = (client) => client.startReplyDraft(messageId, reply);
+	const end: Operation = (client) => client.discardDraft(draftId, discard);
+	const replies = `messages/${messageId}/drafts`;
+	const copied = newReply({ content: { to: [], cc: ["dytest-two@example.invalid"] } });
+	const answers: readonly [Operation, unknown, unknown, string][] = [
+		[start, started(newReply()), reply, replies],
+		[start, started(copied), reply, replies],
+		[start, started(current(4), "existing"), reply, replies],
+		[start, { outcome: "refused", messageId, reason: "NO_RECIPIENTS" }, reply, replies],
+		[
+			end,
+			{ outcome: "discarded", current: inState("discarded") },
+			discard,
+			`drafts/${draftId}/discard`,
+		],
+		[end, { outcome: "conflict", current: current(3) }, discard, `drafts/${draftId}/discard`],
+		[end, { outcome: "conflict", current: inState("sent") }, discard, `drafts/${draftId}/discard`],
+		[
+			end,
+			{ outcome: "locked", reason: "PENDING_APPROVAL", current: current() },
+			discard,
+			`drafts/${draftId}/discard`,
+		],
+	];
+	for (const [operation, value, sent, target] of answers) {
+		const fixture = clientWith(() => json(value));
+		assert.deepEqual(await operation(fixture.client), value);
+		const [request] = fixture.requests;
+		assert.equal(fixture.requests.length, 1);
+		assert.equal(request?.method, "POST");
+		assert.equal(request?.url, `${origin}/api/v1/${target}`);
+		assert.equal(request?.headers.get("content-type"), "application/json");
+		assert.deepEqual(await request?.json(), sent);
+	}
+});
+
+test("takes an answer only if it belongs to what was asked", async () => {
+	const saved = (value: unknown, outcome = "saved") => ({ outcome, current: value });
+	const cases: readonly [Operation, unknown][] = [
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			{ conversationId: id(501), drafts: [] },
+		],
+		[
+			(client) => client.listConversationDrafts(conversationId),
+			{ conversationId, drafts: [header(2, draftId, id(501))] },
+		],
+		[(client) => client.getCurrentDraft(draftId), current(2, undefined, id(401))],
+		[(client) => client.getCurrentDraft(draftId), { draft: header(3), revision: revision(2) }],
+		[
+			(client) => client.pageDraftRevisions(draftId),
+			{ draftId: id(401), revisions: [], nextAfterRev: null },
+		],
+		[
+			(client) => client.pageDraftRevisions(draftId, 2),
+			{ draftId, revisions: [revision(2)], nextAfterRev: null },
+		],
+		[
+			(client) => client.pageDraftRevisions(draftId),
+			{ draftId, revisions: [revision(2)], nextAfterRev: null },
+		],
+		[
+			(client) => client.saveDraftRevision(draftId, save),
+			saved(current(2, undefined, id(401)), "conflict"),
+		],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(2, "DYTEST other"))],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(3))],
+		[(client) => client.saveDraftRevision(draftId, save), saved(current(), "sent")],
+		[
+			(client) => client.startReplyDraft(messageId, reply),
+			started(inState("discarded"), "existing"),
+		],
+		[
+			(client) => client.startReplyDraft(messageId, reply),
+			{ outcome: "refused", messageId, reason: "DYTEST" },
+		],
+		[
+			(client) => client.discardDraft(draftId, discard),
+			saved(current(3, undefined, id(401)), "conflict"),
+		],
+		[
+			(client) => client.discardDraft(draftId, discard),
+			saved(inState("discarded", 3), "discarded"),
+		],
+		[(client) => client.discardDraft(draftId, discard), saved(current(), "discarded")],
+		[(client) => client.discardDraft(draftId, discard), saved(current(), "locked")],
+		[
+			(client) => client.pageOutboxItems(accountId),
+			{ accountId: id(101), items: [], nextBefore: null },
+		],
+		[
+			(client) => client.pageOutboxItems(accountId),
+			{ accountId, items: [item(600, id(101))], nextBefore: null },
+		],
+		[
+			(client) => client.pageOutboxItems(accountId, proposalId),
+			{ accountId, items: [item(600)], nextBefore: null },
+		],
+		[(client) => client.getOutboxItem(proposalId), item(601)],
+		[(client) => client.getOutboxItem(proposalId), { ...item(), stateReason: "missed" }],
+	];
+	for (const [index, [operation, value]] of cases.entries())
+		await assert.rejects(
+			operation(clientWith(() => json(value)).client),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			String(index),
+		);
+});
+
+test("takes the answer to a start only for the message that was asked for", async () => {
+	const other = id(701);
+	for (const [name, value] of Object.entries({
+		"a new reply to another message": started(newReply(), "created", other),
+		"an open reply to another message": started(current(4), "existing", other),
+		"a refusal for another message": {
+			outcome: "refused",
+			messageId: other,
+			reason: "NO_RECIPIENTS",
+		},
+		"no message": { outcome: "created", current: newReply() },
+	}))
+		await assert.rejects(
+			clientWith(() => json(value)).client.startReplyDraft(messageId, reply),
+			fixed("CLIENT_INVALID_RESPONSE"),
+			name,
+		);
+});
+
+test("takes only an empty email of the owner for a new reply", async () => {
+	const answer = (value: unknown, outcome: string) =>
+		clientWith(() => json(started(value, outcome))).client.startReplyDraft(messageId, reply);
+	const chat = { channel: "chat", threadTs: null, broadcast: false, body: "" };
+	for (const [name, value] of Object.entries({
+		"no conversation": newReply({ draft: { conversationId: null } }),
+		"a chat message": newReply({ revision: { content: chat } }),
+	}))
+		for (const outcome of ["created", "existing"])
+			await assert.rejects(
+				answer(value, outcome),
+				fixed("CLIENT_INVALID_RESPONSE"),
+				`${name}, ${outcome}`,
+			);
+	const file = {
+		blobId: id(800),
+		filename: "DYTEST-plan.txt",
+		contentType: "text/plain",
+		size: 12,
+		sha256: "0".repeat(64),
+	};
+	for (const [name, value] of Object.entries({
+		"a later revision": current(2, ""),
+		"a text": current(1),
+		"a file": newReply({ content: { attachments: [file] } }),
+		"no recipient": newReply({ content: { to: [] } }),
+		"another author": newReply({ revision: { author: { kind: "ai", id: id(300) } } }),
+	})) {
+		await assert.rejects(answer(value, "created"), fixed("CLIENT_INVALID_RESPONSE"), name);
+		// An open one can be all of this, because somebody may have worked on it.
+		assert.equal((await answer(value, "existing")).outcome, "existing", name);
+	}
+});
+
+test("reports each outcome of a save with the draft that the hub holds", async () => {
+	for (const value of [
+		{ outcome: "saved", current: current(1) },
+		{ outcome: "saved", current: current(2) },
+		{ outcome: "conflict", current: current(7, "DYTEST from another window") },
+		{ outcome: "locked", current: current(1, "DYTEST approved") },
+	])
+		assert.deepEqual(
+			await clientWith(() => json(value)).client.saveDraftRevision(draftId, save),
+			value,
+		);
+	// The hub stores a body in NFC with LF line ends, so that is what the client sends and expects.
+	const stored = "Caf\u00e9\nnext\nlast";
+	const fixture = clientWith(() => json({ outcome: "saved", current: current(2, stored) }));
+	const written = { expectedRev: 1, content: email("Cafe\u0301\r\nnext\rlast") };
+	await fixture.client.saveDraftRevision(draftId, written);
+	const sent = (await fixture.requests[0]?.json()) as typeof written;
+	assert.equal(sent.content.body, stored);
+	assert.equal(written.content.body, "Cafe\u0301\r\nnext\rlast");
+});
+
+test("refuses a draft or proposal request that the hub would refuse, before sending it", async () => {
+	const fixture = clientWith(() => {
+		throw new Error("DYTEST should not fetch");
+	});
+	const { client } = fixture;
+	const operations: Operation[] = [];
+	for (const invalid of ["../DYTEST", `${draftId}\n`, "", "01arz3ndektsv4rrffq69g5fav"])
+		operations.push(
+			() => client.listConversationDrafts(invalid),
+			() => client.getCurrentDraft(invalid),
+			() => client.pageDraftRevisions(invalid),
+			() => client.saveDraftRevision(invalid, save),
+			() => client.startReplyDraft(invalid, reply),
+			() => client.discardDraft(invalid, discard),
+			() => client.pageOutboxItems(invalid),
+			() => client.pageOutboxItems(accountId, invalid),
+			() => client.getOutboxItem(invalid),
+		);
+	for (const afterRev of [-1, 1.5, Number.NaN, "1"])
+		operations.push(() => client.pageDraftRevisions(draftId, afterRev as number));
+	const { attachments: _, ...incomplete } = email();
+	for (const value of [
+		undefined,
+		{ content: email() },
+		{ ...save, expectedRev: 0 },
+		{ ...save, content: null },
+		{ ...save, content: incomplete },
+		{ ...save, content: { ...email(), flags: [] } },
+		{ ...save, content: email("DYTEST \ud800") },
+		{ ...save, content: email("x".repeat(100_001)) },
+	])
+		operations.push(() => client.saveDraftRevision(draftId, value));
+	for (const value of [undefined, null, "reply", {}, { mode: "forward" }, { ...reply, to: [] }])
+		operations.push(() => client.startReplyDraft(messageId, value));
+	for (const value of [undefined, {}, { expectedRev: 0 }, { expectedRev: "2" }, save])
+		operations.push(() => client.discardDraft(draftId, value));
+	for (const [index, operation] of operations.entries())
+		await assert.rejects(operation(client), fixed("CLIENT_INVALID_REQUEST"), String(index));
+	assert.equal(fixture.requests.length, 0);
+});
+
+test("accepts the documented errors of the draft and outbox operations only", async () => {
+	const operations: readonly [Operation, boolean][] = [
+		[(client) => client.listConversationDrafts(conversationId), false],
+		[(client) => client.getCurrentDraft(draftId), true],
+		[(client) => client.pageDraftRevisions(draftId), true],
+		[(client) => client.saveDraftRevision(draftId, save), true],
+		[(client) => client.startReplyDraft(messageId, reply), true],
+		[(client) => client.discardDraft(draftId, discard), true],
+		[(client) => client.pageOutboxItems(accountId), true],
+		[(client) => client.getOutboxItem(proposalId), true],
+	];
+	for (const [operation, permitsNotFound] of operations) {
+		for (const [status, code] of [
+			[400, "INVALID_REQUEST"],
+			[403, "FORBIDDEN"],
+			[503, "UNAVAILABLE"],
+		] as const)
+			await assert.rejects(operation(clientWith(() => json({ code }, status)).client), fixed(code));
+		await assert.rejects(
+			operation(clientWith(() => json({ code: "NOT_FOUND" }, 404)).client),
+			fixed(permitsNotFound ? "NOT_FOUND" : "CLIENT_INVALID_RESPONSE"),
+		);
+	}
 });

@@ -8,13 +8,16 @@ import {
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
+import type { HubComposition, HubCompositionLoader } from "../kernel/composition.ts";
 import {
 	receiveSidecarInput,
 	type SidecarInput,
 	SidecarInputError,
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
+import { loadHubComposition } from "./composition-load.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
+import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
 import { HubSessionError } from "./session.ts";
 import { bindSidecarShutdown } from "./sidecar-stop.ts";
 import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./state.ts";
@@ -30,6 +33,7 @@ const CODED_ERRORS = [
 	HubLifecycleError,
 	HubSessionError,
 	NativeDeviceContextError,
+	RestoreStartError,
 ] as const;
 const ignore = (): void => {};
 
@@ -46,6 +50,13 @@ export interface DesktopHubOptions extends LaunchInput {
 	readonly clock?: TimerClock;
 	readonly lifecycle?: HubLifecycle;
 	readonly open?: typeof openNativeDeviceApi;
+	/**
+	 * The optional module. It is loaded at every start, since a store that holds its tables opens only
+	 * with it and nothing tells before.
+	 */
+	readonly load?: HubCompositionLoader;
+	/** Runs before the hub opens, and only when the first frame names a backup file. */
+	readonly restore?: typeof restoreFromBackup;
 }
 
 /** Only our own errors carry a fixed code; any other could hold a path or private text. */
@@ -81,10 +92,10 @@ function nativeBinding(entryFolder: string): string {
 }
 
 /**
- * The hub as the desktop app runs it. The first frame on stdin unlocks it and one ready frame on
- * stdout announces it. A shutdown frame, a closed stdin, a signal and every failure end it the same
- * way: through its input and the one binding that stops the lifecycle and exits. A failure leaves
- * one fixed code on stderr. Settles once the exit was requested.
+ * The hub as the desktop app runs it. The first frame on stdin unlocks it, or first makes it from a
+ * backup file, and one ready frame on stdout announces it. A shutdown frame, a closed stdin, a signal
+ * and every failure end it the same way: through its input and the one binding that stops the
+ * lifecycle and exits. A failure leaves one fixed code on stderr. Settles once the exit was requested.
  */
 export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	const {
@@ -94,6 +105,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		events,
 		clock = systemClock,
 		open = openNativeDeviceApi,
+		restore: restoreBackup = restoreFromBackup,
 	} = options;
 	const exited = Promise.withResolvers<void>();
 	const cancel = new AbortController();
@@ -150,12 +162,28 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	void bindSidecarShutdown({ input, lifecycle, clock, exit: (code) => void exit(code) });
 
 	let refusal: unknown;
-	async function openDevices(folder: string, binding: string): Promise<NativeDeviceContext> {
-		// Taken only here: until now the receiver held both, and it erases them at any stop.
-		const { masterKey, bootstrapSecret } = input.takeInitial();
+	async function openDevices(
+		folder: string,
+		binding: string,
+		composition: HubComposition | undefined,
+	): Promise<NativeDeviceContext> {
+		// Taken only here: until now the receiver held them all, and it erases them at any stop.
+		const { masterKey, bootstrapSecret, restore } = input.takeInitial();
 		try {
+			if (restore) {
+				await restoreBackup({
+					folder,
+					nativeBinding: binding,
+					masterKey,
+					restore,
+					stopping,
+					compositionEntry: composition?.entry,
+				});
+				// A stop that has begun takes no further stop step, so nothing may open after it.
+				if (stopping()) throw new HubLifecycleError("HUB_STOPPING");
+			}
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock },
+				{ folder, nativeBinding: binding, masterKey, clock, lifecycle, composition },
 				DEVICE_API,
 				bootstrapSecret,
 			);
@@ -179,7 +207,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		await input.initialReady;
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
-		const context = await lifecycle.unlock(() => openDevices(folder, binding));
+		// The receiver still holds the key: any stop erases it at once and waits for no import.
+		const composition = options.load && (await loadHubComposition(options.load));
+		const context = await lifecycle.unlock(() => openDevices(folder, binding, composition));
 		await output.ready(context.endpoint);
 	} catch (error) {
 		// After a stop the start can't finish; a stop by a fault has already named its code.

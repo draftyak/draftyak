@@ -76,7 +76,7 @@ jobs:
     outputs:
       source: ${{ steps.source.outputs.source }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,8 +184,18 @@ jobs:
           echo "$DENY_SHA256  $dir/$name.tar.gz" | sha256sum --check --strict
           tar -xzf "$dir/$name.tar.gz" -C "$dir" --strip-components=1 "$name/cargo-deny"
           "$dir/cargo-deny" --version
-      - name: Rust checks for crates/ (fmt, cargo-deny, clippy, tests)
+      # The Rust checks build offline, on what the next two steps prepare. Only cargo-deny goes online
+      # in them, for the public RustSec advisory list.
+      - name: Download the locked Rust dependencies
         if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
+        run: cargo fetch --locked --manifest-path crates/Cargo.toml
+      - name: Install the libraries the desktop app builds against
+        if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev
+      - name: Rust checks for crates/ and the desktop app (fmt, dependencies, clippy, tests, build)
+        if: contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')
+        env:
+          CARGO_NET_OFFLINE: 'true'
         run: DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust
       - name: Run native transport checks
         id: native
@@ -476,13 +486,14 @@ jobs:
           key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-tests:
-    # Typecheck must succeed for this checkout before either test partition starts.
+    # Typecheck must succeed for this checkout before a test partition starts; the partitions then run
+    # side by side, each on a runner of its own.
     needs: [changes, windows]
     outputs:
       source: ${{ steps.source.outputs.source }}
     if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -530,7 +541,72 @@ jobs:
           Write-Output "Docker engine platform: $dockerOs"
       - run: pnpm verify --profile windows-tests
         env:
-          DRAFTYAK_GATE_TESTS: ${{ needs.changes.outputs.gate-tests }}
+          # Package suites each start their own test workers on this runner.
+          TURBO_CONCURRENCY: '1'
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
+
+  windows-gate-tests:
+    # The slow tests of tools/verify, the longest part of the tests outside the Hub. A pull request that
+    # changes nothing they read goes without them, as in the cheap job.
+    needs: [changes, windows]
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.windows.result == 'success' && needs.changes.outputs.gate-tests != 'false' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        if: hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: needs.changes.outputs.native-transport == 'true'
+        with:
+          workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      # Warm the hosted runner's engine before parallel test capability probes.
+      - name: Initialize the Windows container service
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          (Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+          $dockerOs = docker version --format '{{.Server.Os}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
+          Write-Output "Docker engine platform: $dockerOs"
+      - run: pnpm verify --profile windows-gate-tests
+        env:
           # Package suites each start their own test workers on this runner.
           TURBO_CONCURRENCY: '1'
       - name: Save the turbo cache
@@ -542,12 +618,11 @@ jobs:
           key: ${{ steps.turbo.outputs.cache-primary-key }}
 
   windows-hub-tests:
-    # The other partition finishes repository policy tests before Hub tests begin.
-    # Drain Hub after an ordinary test failure while required retains that failure.
-    needs: [changes, windows, windows-tests]
+    # The Hub's tests except those of the next job, which take nearly half of their time.
+    needs: [changes, windows]
     outputs:
       source: ${{ steps.source.outputs.source }}
-    if: always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -596,6 +671,71 @@ jobs:
           if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
           Write-Output "Docker engine platform: $dockerOs"
       - run: pnpm verify --profile windows-hub-tests
+        env:
+          # Package suites each start their own test workers on this runner.
+          TURBO_CONCURRENCY: '1'
+      - name: Save the turbo cache
+        id: turbo-save
+        if: github.ref == 'refs/heads/main' && steps.turbo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: ${{ steps.turbo.outputs.cache-primary-key }}
+
+  windows-hub-mail-tests:
+    # The Hub's tests of the outbox and the sync.
+    needs: [changes, windows]
+    outputs:
+      source: ${{ steps.source.outputs.source }}
+    if: needs.windows.result == 'success' && needs.changes.outputs.docs-only != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && needs.changes.outputs.native-transport == 'true'))
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+      - name: Reserved paths and execution inputs
+        run: node tools/verify/gate.ts
+      - id: source
+        run: node tools/ci-checks/src/verification-receipt.ts capture
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master on 2026-10-16
+        if: hashFiles('crates/Cargo.toml') != '' || needs.changes.outputs.native-transport == 'true'
+        with:
+          toolchain: 1.95.0
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        if: needs.changes.outputs.native-transport == 'true'
+        with:
+          workspaces: crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Pre-install script check
+        run: node tools/verify/preinstall.ts
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        with:
+          cache: ${{ github.ref == 'refs/heads/main' }}
+      - id: turbo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          key: turbo-${{ runner.os }}-${{ github.job }}-${{ hashFiles('pnpm-lock.yaml', '.github/workflows/**', '**/*.ts', '**/*.json', '!**/node_modules/**') }}
+          restore-keys: turbo-${{ runner.os }}-${{ github.job }}-
+      - run: pnpm install --frozen-lockfile
+      # Warm the hosted runner's engine before parallel test capability probes.
+      - name: Initialize the Windows container service
+        shell: pwsh
+        timeout-minutes: 2
+        run: |
+          Start-Service -Name docker -ErrorAction Stop
+          (Get-Service -Name docker).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
+          $dockerOs = docker version --format '{{.Server.Os}}'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($dockerOs -notin @('windows', 'linux')) { throw 'Docker engine did not report its platform' }
+          Write-Output "Docker engine platform: $dockerOs"
+      - run: pnpm verify --profile windows-hub-mail-tests
         env:
           # Package suites each start their own test workers on this runner.
           TURBO_CONCURRENCY: '1'
@@ -922,7 +1062,7 @@ jobs:
   required:
     # The merge rule requires `required`, so a draft run's cheap-only result reports under another name.
     name: ${{ github.event.pull_request.draft && 'required (draft)' || 'required' }}
-    needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]
+    needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos, reserved, reserved-windows, reserved-heavy]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

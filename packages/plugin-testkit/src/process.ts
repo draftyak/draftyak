@@ -39,7 +39,7 @@ import {
 	type PluginStdio,
 	type PluginStdioResult,
 } from "@draftyak/protocol/plugin-stdio";
-import { HostError } from "@draftyak/sdk";
+import { encodePluginBootstrap, HostError } from "@draftyak/sdk";
 import { Client } from "@modelcontextprotocol/client";
 import {
 	isSpecType,
@@ -65,6 +65,8 @@ export interface ProcessPluginFiles {
 	readonly files: readonly string[];
 	readonly data?: string;
 	readonly args?: readonly string[];
+	/** The instance's settings, sent as the first frame; without them the process gets none. */
+	readonly config?: Readonly<Record<string, unknown>>;
 }
 interface Binding {
 	readonly directory: string;
@@ -72,6 +74,7 @@ interface Binding {
 	readonly hashes: ReadonlyMap<string, string>;
 	readonly data?: string;
 	readonly args: readonly string[];
+	readonly config?: unknown;
 }
 const bindings = new WeakMap<MockPlugin, Binding>();
 const START_MS = 10_000;
@@ -217,6 +220,7 @@ export function bindProcessPlugin(plugin: MockPlugin, source: ProcessPluginFiles
 			files: inputFiles,
 			data: inputData,
 			args: inputArgs,
+			config: inputConfig,
 		} = source;
 		const directory = physical(inputDirectory);
 		const entry = fileName(inputEntry);
@@ -256,6 +260,7 @@ export function bindProcessPlugin(plugin: MockPlugin, source: ProcessPluginFiles
 			hashes: new Map([...contents].map(([name, bytes]) => [name, sha256Hex(bytes)])),
 			...(data ? { data } : {}),
 			args: Object.freeze(args),
+			...(inputConfig === undefined ? {} : { config: jsonCopy(inputConfig) }),
 		});
 		return bound;
 	} catch (error) {
@@ -290,6 +295,10 @@ export function createProcess(
 	const source = binding;
 	if (source.data !== undefined && checked.manifest.permissions.dataDir !== true)
 		fail("PROCESS_DATA_UNDECLARED");
+	const bootstrap =
+		source.config === undefined
+			? undefined
+			: encodePluginBootstrap({ id: identity.instance, config: source.config });
 	let child: ChildProcess | undefined,
 		io: PluginProcessIo | undefined,
 		stdio: PluginStdio | undefined;
@@ -555,12 +564,7 @@ export function createProcess(
 			return;
 		failed("PROCESS_CLOSED");
 	};
-	const write = async (value: unknown, tagged: boolean): Promise<void> => {
-		if (inputEnding) fail("PROCESS_INPUT_ENDED");
-		if (closed || !io || writes >= HOST_MAX_ACTIVE_REQUESTS * 2) fail("PROCESS_CLOSED");
-		const line = `${tagged ? HOST_FRAME_TAG : ""}${canonicalize(parseStrict(JSON.stringify(value)))}\n`;
-		if (Buffer.byteLength(line) > HOST_MAX_FRAME_BYTES + (tagged ? 2 : 1))
-			fail("PROCESS_FRAME_TOO_LARGE");
+	const writeLine = async (line: string): Promise<void> => {
 		writes++;
 		try {
 			await new Promise<void>((resolve, reject) =>
@@ -571,6 +575,14 @@ export function createProcess(
 		} finally {
 			writes--;
 		}
+	};
+	const write = async (value: unknown, tagged: boolean): Promise<void> => {
+		if (inputEnding) fail("PROCESS_INPUT_ENDED");
+		if (closed || !io || writes >= HOST_MAX_ACTIVE_REQUESTS * 2) fail("PROCESS_CLOSED");
+		const line = `${tagged ? HOST_FRAME_TAG : ""}${canonicalize(parseStrict(JSON.stringify(value)))}\n`;
+		if (Buffer.byteLength(line) > HOST_MAX_FRAME_BYTES + (tagged ? 2 : 1))
+			fail("PROCESS_FRAME_TOO_LARGE");
+		await writeLine(line);
 	};
 	const hostRequest = (value: unknown): void => {
 		if (inputEnding) return;
@@ -972,6 +984,8 @@ export function createProcess(
 					{ name: "plugin-testkit", version: "0.0.0" },
 					{ versionNegotiation: { mode: "auto" }, supportedProtocolVersions: [MCP_VERSION] },
 				);
+				if (bootstrap !== undefined)
+					await bounded(writeLine(bootstrap), START_MS, "PROCESS_START_TIMEOUT");
 				await bounded(client.connect(transport), START_MS, "PROCESS_START_TIMEOUT");
 				if (client.getNegotiatedProtocolVersion() !== MCP_VERSION || !discovery)
 					fail("PROCESS_REQUEST_REFUSED");

@@ -505,7 +505,10 @@ describe("Messages provider SDK component", () => {
 		await vi.advanceTimersByTimeAsync(10_000);
 		expect(progress.mock.calls).toEqual([[0], [0]]);
 	});
-	it("does not report draft success after a progress failure", async () => {
+	it.each([
+		{ name: "an Error", reason: new Error(canary) },
+		{ name: "no reason", reason: undefined },
+	])("does not report draft success after a progress failure ($name)", async ({ reason }) => {
 		vi.useFakeTimers();
 		const waiting = Promise.withResolvers<HostFetchResult>();
 		const f = fixture(() => waiting.promise);
@@ -514,17 +517,28 @@ describe("Messages provider SDK component", () => {
 			invoke("ai_draft_generate", { ...input, model: pin.model }, f.context, progress),
 		).rejects.toMatchObject({ result: { code: "TRANSIENT" } });
 		expect(f.requests).toEqual([]);
-		progress.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error(canary));
-		const pending = invoke(
+		progress.mockClear();
+		progress.mockResolvedValueOnce(undefined).mockRejectedValueOnce(reason);
+		const outcome = invoke(
 			"ai_draft_generate",
 			{ ...input, model: pin.model },
 			f.context,
 			progress,
+		).then(
+			(value) => ({ value }),
+			(error: unknown) => ({ error }),
 		);
-		const checked = expect(pending).rejects.toMatchObject({ result: { code: "TRANSIENT" } });
-		await vi.advanceTimersByTimeAsync(5_000);
-		waiting.resolve(reply(message()));
-		await checked;
+		try {
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(progress.mock.calls).toEqual([[0], [0]]);
+			await vi.advanceTimersByTimeAsync(5_000);
+			expect(progress.mock.calls).toEqual([[0], [0]]);
+			expect(f.requests).toHaveLength(1);
+		} finally {
+			waiting.resolve(reply(message()));
+			await outcome;
+		}
+		expect(await outcome).toMatchObject({ error: { result: { code: "TRANSIENT" } } });
 	});
 	it.each(["initial", "periodic"] as const)(
 		"cancels while %s progress is pending without leaving callbacks or timers active",

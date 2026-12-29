@@ -11,7 +11,10 @@ import { type CredentialBinding, CredentialVault } from "../credentials/vault.ts
 import { type Clock, systemClock } from "../kernel/clock.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../store/store.ts";
+import type { SlackSendResult } from "./classifiers/slack.ts";
 import type { NativeGmailSendReceiptData } from "./gmail-receipt.ts";
+import type { NativeSlackSendReceiptData } from "./slack-receipt.ts";
+import { decodeSlackSendAnswer, type NativeSlackSendAnswer } from "./slack-send-data.ts";
 import {
 	attemptView,
 	copyBody,
@@ -61,6 +64,7 @@ interface Lease {
 		readonly generation: number;
 		readonly binding: CredentialBinding;
 	};
+	readonly within: ((tx: SqlTransaction) => void) | undefined;
 }
 interface Coordinator {
 	readonly redemptions: WeakMap<SendRedemption, Lease>;
@@ -77,6 +81,10 @@ const receiptStorage = Object.freeze({
 	payload: SendTicketStorage.prototype.payload,
 	receipt: SendTicketStorage.prototype.gmailReceipt,
 	complete: SendTicketStorage.prototype.completeGmailSendInTransaction,
+	slackReceipt: SendTicketStorage.prototype.slackReceipt,
+	completeSlack: SendTicketStorage.prototype.completeSlackSendInTransaction,
+	transition: SendTicketStorage.prototype.transition,
+	now: SendTicketStorage.prototype.now,
 });
 export interface NativeGmailSendCompletion {
 	readonly attempt: SendAttempt;
@@ -84,6 +92,18 @@ export interface NativeGmailSendCompletion {
 }
 export interface CompletedNativeGmailSend extends NativeGmailSendCompletion {
 	readonly receipt: NativeGmailSendReceiptData;
+}
+/**
+ * The ended attempt and what Slack's answer proved. An attempt that a rate limit stopped is FAILED,
+ * since nothing was sent; when to try again is only reported.
+ */
+export interface NativeSlackSendCompletion {
+	readonly attempt: SendAttempt;
+	readonly result: SlackSendResult;
+}
+export interface StoredNativeSlackSend {
+	readonly attempt: SendAttempt;
+	readonly receipt?: NativeSlackSendReceiptData;
 }
 function presented(input: unknown): { id?: string; ticket?: unknown; request?: TicketedRequest } {
 	// Obtain only a plain own data id before inspecting hostile fields, so a found ticket is
@@ -224,7 +244,7 @@ export class SendTicketLedger {
 			throw unavailable();
 		}
 	}
-	#lease(row: StoredAttempt): Lease {
+	#lease(row: StoredAttempt, within: Lease["within"]): Lease {
 		const payload = this.#storage.payload(row),
 			now = this.#storage.now();
 		if (now < payload.issuedAt || now > payload.ticket.exp) throw unavailable();
@@ -239,6 +259,7 @@ export class SendTicketLedger {
 				generation: payload.credentialGeneration,
 				binding: credentialOwner(payload),
 			},
+			within,
 		};
 	}
 	#current(tx: SqlTransaction, row: StoredAttempt, lease?: Lease): void {
@@ -257,7 +278,8 @@ export class SendTicketLedger {
 			throw unavailable();
 		this.#storage.assertCredential(tx, payload);
 	}
-	redeem(input: TicketedRequest): SendRedemption {
+	/** `within` joins the write that stores what the request did. No refusal reaches it. */
+	redeem(input: TicketedRequest, within?: (tx: SqlTransaction) => void): SendRedemption {
 		const captured = presented(input);
 		let reason: TicketMismatch | "SEND_STATE_CHANGED" | undefined,
 			accepted: StoredAttempt | undefined;
@@ -290,7 +312,7 @@ export class SendTicketLedger {
 			});
 			if (reason) throw new SendTicketRefusal(reason);
 			if (!accepted) throw unavailable();
-			const lease = this.#lease(accepted),
+			const lease = this.#lease(accepted, within),
 				handle = Object.freeze(Object.create(null)) as SendRedemption;
 			this.#coordinator.redemptions.set(handle, lease);
 			return handle;
@@ -397,18 +419,35 @@ export class SendTicketLedger {
 			throw unavailable();
 		}
 	}
-	/** Called only by the native executor holding the IO handle, after its real observation. */
-	recordOutcome(dispatch: SendDispatch, outcome: "SENT" | "FAILED" | "UNKNOWN"): SendAttempt {
+	/** What a request did stays recorded even if the step that joins its write refuses. */
+	#store<T>(lease: Lease, work: (tx: SqlTransaction) => T): T {
+		const { within } = lease;
+		if (within) {
+			let stored: T | undefined;
+			try {
+				receiptApply(receiptStorage.write, this.#storage, [
+					(tx: SqlTransaction) => {
+						stored = work(tx);
+						return within(tx);
+					},
+				]);
+				return stored as T;
+			} catch {
+				/* That write rolled back as a whole; the outcome is stored on its own. */
+			}
+		}
+		return receiptApply(receiptStorage.write, this.#storage, [work]);
+	}
+	/**
+	 * Called only by the native executor holding the IO handle, after its real observation. A sent
+	 * message needs its receipt, so SENT comes only from the provider's own completion.
+	 */
+	recordOutcome(dispatch: SendDispatch, outcome: "FAILED" | "EXPIRED" | "UNKNOWN"): SendAttempt {
 		const lease = this.#coordinator.dispatches.get(dispatch);
 		this.#coordinator.dispatches.delete(dispatch);
-		if (
-			!lease ||
-			!["SENT", "FAILED", "UNKNOWN"].includes(outcome) ||
-			(outcome === "SENT" && lease.credential.binding.kind === "gmail-oauth")
-		)
-			throw unavailable();
+		if (!lease || !["FAILED", "EXPIRED", "UNKNOWN"].includes(outcome)) throw unavailable();
 		try {
-			return this.#storage.write((tx) => {
+			return this.#store(lease, (tx) => {
 				const row = this.#storage.find(tx, "id", lease.id);
 				if (row?.state !== "SENDING") throw unavailable();
 				// Outcome recording remains possible after expiry/revocation: losing authority cannot
@@ -418,6 +457,20 @@ export class SendTicketLedger {
 		} catch {
 			throw unavailable();
 		}
+	}
+	/** The attempt that a lease is sending, still bound to the lease's own account and credential. */
+	#sending(tx: SqlTransaction, lease: Lease) {
+		const row = receiptApply(receiptStorage.find, this.#storage, [tx, "id", lease.id]);
+		if (row?.state !== "SENDING") throw unavailable();
+		const payload = receiptApply(receiptStorage.payload, this.#storage, [row]);
+		if (
+			payload.accountId !== lease.credential.binding.ownerId ||
+			payload.credentialKind !== lease.credential.binding.kind ||
+			payload.credentialReference !== lease.credential.reference ||
+			payload.credentialGeneration !== lease.credential.generation
+		)
+			throw unavailable();
+		return { row, payload };
 	}
 	/** Internal native completion; the genuine IO lease selects the account and durable attempt. */
 	completeGmailSend(
@@ -433,24 +486,45 @@ export class SendTicketLedger {
 		)
 			throw unavailable();
 		try {
-			return receiptApply(receiptStorage.write, this.#storage, [
-				(tx: SqlTransaction) => {
-					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "id", lease.id]);
-					if (row?.state !== "SENDING") throw unavailable();
-					const payload = receiptApply(receiptStorage.payload, this.#storage, [row]);
-					if (
-						payload.accountId !== lease.credential.binding.ownerId ||
-						payload.credentialKind !== "gmail-oauth" ||
-						payload.credentialReference !== lease.credential.reference ||
-						payload.credentialGeneration !== lease.credential.generation
-					)
-						throw unavailable();
-					const actual = receiptApply(receiptStorage.complete, this.#storage, [tx, row, receipt]);
-					const saved = receiptApply(receiptStorage.receipt, this.#storage, [tx, actual]);
-					if (!saved) throw unavailable();
-					return Object.freeze({ attempt: attemptView(actual), receipt: saved });
-				},
-			]);
+			return this.#store(lease, (tx) => {
+				const { row } = this.#sending(tx, lease);
+				const actual = receiptApply(receiptStorage.complete, this.#storage, [tx, row, receipt]);
+				const saved = receiptApply(receiptStorage.receipt, this.#storage, [tx, actual]);
+				if (!saved) throw unavailable();
+				return Object.freeze({ attempt: attemptView(actual), receipt: saved });
+			});
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Internal native completion; the stored request and window, not the caller, judge the answer. */
+	completeSlackSend(
+		dispatch: SendDispatch,
+		answer: NativeSlackSendAnswer,
+	): NativeSlackSendCompletion {
+		const lease = this.#coordinator.dispatches.get(dispatch);
+		this.#coordinator.dispatches.delete(dispatch);
+		if (lease?.credential.binding.kind !== "slack-token" || !this.#coordinator.writes.has(dispatch))
+			throw unavailable();
+		try {
+			return this.#store(lease, (tx) => {
+				const { row, payload } = this.#sending(tx, lease),
+					now = receiptApply(receiptStorage.now, this.#storage, []),
+					result = decodeSlackSendAnswer(row.body, answer, now, payload.deliverBy);
+				const actual =
+					result.state === "SENT"
+						? receiptApply(receiptStorage.completeSlack, this.#storage, [
+								tx,
+								row,
+								{ channelId: result.channelId, ts: result.ts },
+							])
+						: receiptApply(receiptStorage.transition, this.#storage, [
+								tx,
+								row,
+								result.state === "UNKNOWN" ? "UNKNOWN" : "FAILED",
+							]);
+				return Object.freeze({ attempt: attemptView(actual), result });
+			});
 		} catch {
 			throw unavailable();
 		}
@@ -473,6 +547,21 @@ export class SendTicketLedger {
 					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "outbox_id", outboxId]);
 					if (!row) return undefined;
 					const receipt = receiptApply(receiptStorage.receipt, this.#storage, [tx, row]);
+					return Object.freeze({ attempt: attemptView(row), ...(receipt ? { receipt } : {}) });
+				},
+			]);
+		} catch {
+			throw unavailable();
+		}
+	}
+	/** Stored outcome after the original completion is gone; a missing receipt never means unsent. */
+	getSlackSend(outboxId: string): StoredNativeSlackSend | undefined {
+		try {
+			return receiptApply(receiptStorage.read, this.#storage, [
+				(tx: SqlReader) => {
+					const row = receiptApply(receiptStorage.find, this.#storage, [tx, "outbox_id", outboxId]);
+					if (!row) return undefined;
+					const receipt = receiptApply(receiptStorage.slackReceipt, this.#storage, [tx, row]);
 					return Object.freeze({ attempt: attemptView(row), ...(receipt ? { receipt } : {}) });
 				},
 			]);

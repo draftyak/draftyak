@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { type ConnectionOptions, connect } from "node:tls";
+import type { ConfirmationPreset } from "@draftyak/protocol/entities/device";
 import type { NativeFixture, TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
@@ -47,7 +48,7 @@ export interface PreparedStandings {
 	readonly ids: Readonly<Record<Exclude<Standing, "unknown">, string>>;
 }
 
-async function pair(
+export async function pair(
 	session: Awaited<ReturnType<SessionFixture["open"]>>,
 	native: NativeFixture,
 	opener: TestDevice,
@@ -66,11 +67,11 @@ async function pair(
 	}
 }
 
-async function confirm(
+export async function confirm(
 	native: NativeFixture,
 	approver: TestDevice,
 	candidate: TestDevice,
-	preset: "mobile" | "cli",
+	preset: ConfirmationPreset,
 ): Promise<void> {
 	const nonce = randomBytes(16).toString("base64url");
 	const at = Date.now();
