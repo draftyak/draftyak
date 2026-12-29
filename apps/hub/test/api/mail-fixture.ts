@@ -16,6 +16,7 @@ import {
 	type MetadataAccountRef,
 	NativeMetadataStore,
 } from "../../src/sync/apply.ts";
+import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { type NativeParsedSearchPage, NativeParsedStore } from "../../src/sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { type NativeThreadProjection, NativeThreadReader } from "../../src/sync/thread.ts";
@@ -41,6 +42,7 @@ export interface MailSeed {
 }
 export interface Mailbox {
 	readonly id: string;
+	readonly address: string;
 	/** The plugin instance that delivers its mail. */
 	readonly plugin: string;
 	readonly rawRef: string;
@@ -48,6 +50,8 @@ export interface Mailbox {
 	seed(messages: readonly MailSeed[]): string[];
 	/** Stores a message's new labels the way a sync does. */
 	relabel(messageId: string, labels: readonly string[]): void;
+	/** Records the receipt of the hub's own send with this Message-ID. */
+	sent(messageId: string, header: string): void;
 	search(query: string, before?: string | null, limit?: number): NativeParsedSearchPage;
 	/** A provider thread as a prompt gets it. */
 	thread(threadId: string, answeredId?: string): NativeThreadProjection;
@@ -146,7 +150,8 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 			return create({ channel: "chat", teamId: "DYTEST-team", selfUserId: "DYTEST-user" }).id;
 		},
 		async mailbox(): Promise<Mailbox> {
-			const account = create({ channel: "email", address: `dytest-${count}@example.invalid` });
+			const address = `dytest-${count}@example.invalid`;
+			const account = create({ channel: "email", address });
 			let ref: MetadataAccountRef = {
 				accountId: account.id,
 				generation: 1,
@@ -209,6 +214,7 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 			};
 			return {
 				id: account.id,
+				address,
 				plugin: account.pluginInstanceId,
 				rawRef: blob.ref,
 				give(userId) {
@@ -244,6 +250,17 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 					);
 					if (!row) throw new Error("Synthetic mail is missing");
 					sync([{ kind: "email.labels", ...row, labelIds: [...labels] }]);
+				},
+				sent(messageId, messageIdHeader) {
+					const saved = store.write((tx) => {
+						const row = tx.get<{ providerId: string }>(
+							"SELECT provider_id AS providerId FROM main.content_messages WHERE id=?",
+							[messageId],
+						);
+						const send = { accountId: account.id, attemptId: newId(), messageIdHeader };
+						return row !== undefined && saveVerifiedSend(tx, { ...send, ...row });
+					});
+					if (!saved) throw new Error("Synthetic receipt was not recorded");
 				},
 				search: (query, before = null, limit = 100) =>
 					database.write((scope) => parsed.search(scope, ref, query, before, limit)),

@@ -32,6 +32,7 @@ import {
 	type NativeMessageMetadata,
 	NativeMetadataStore,
 } from "../../src/sync/apply.ts";
+import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { type NativeParsedRecord, NativeParsedStore } from "../../src/sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { NativeThreadReader } from "../../src/sync/thread.ts";
@@ -128,6 +129,8 @@ export class ScriptedProvider implements DraftProvider {
 }
 
 export interface MailInput {
+	readonly from?: string;
+	readonly messageId?: string;
 	readonly text?: string;
 	readonly subject?: string;
 	/** The provider's date of the message. */
@@ -143,6 +146,8 @@ export interface DraftingFixture {
 	readonly replies: NativeReplySourceStore;
 	readonly vault: CredentialVault;
 	readonly ownerId: string;
+	/** The mailbox's own address. */
+	readonly address: string;
 	readonly conversationId: string;
 	/** One page of a sync. */
 	sync(...changes: readonly NormalizedChange[]): void;
@@ -170,6 +175,8 @@ export interface DraftingFixture {
 		input?: Partial<Omit<DraftPromptSelection, "binding">>,
 	): DraftPromptSelection;
 	drafting(provider: DraftProvider): NativeDrafting;
+	/** Records the receipt of the hub's own send with this Message-ID. */
+	sent(record: NativeParsedRecord | undefined, messageId: string): void;
 	run(runId: string): DraftRunRecord;
 	/** How many runs were ever started. */
 	started(): number;
@@ -201,7 +208,9 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 	};
 	try {
 		const { database, accounts, registry, queue, events, nativeClock, ref, revisions } = native;
-		const ownerId = native.account.account.userId;
+		const channel = native.account.account;
+		if (channel.channel !== "email") throw new Error("DYTEST not a mailbox");
+		const ownerId = channel.userId;
 		vault = new CredentialVault(native.store, native.audit, native.key);
 		const metadata = new NativeMetadataStore(
 			database,
@@ -239,12 +248,12 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				if (!claimed) throw new Error("DYTEST sync job was not claimed");
 				return claimed;
 			});
-		const parse = async (
-			messageId: string,
-			{ text = "Is Tuesday fine?", subject = "Room" }: MailInput = {},
-		): Promise<NativeParsedRecord> => {
+		const parse = async (messageId: string, input: MailInput = {}): Promise<NativeParsedRecord> => {
+			const { text = "Is Tuesday fine?", subject = "Room" } = input;
+			const head = input.messageId === undefined ? "" : `Message-ID: ${input.messageId}\r\n`;
+			const from = input.from ?? "Sender <sender@example.invalid>";
 			const bytes = Buffer.from(
-				`From: Sender <sender@example.invalid>\r\nTo: dytest-owner@example.invalid\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`,
+				`${head}From: ${from}\r\nTo: dytest-owner@example.invalid\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`,
 			);
 			const writer = database.write((scope) => raw.begin(scope, ref));
 			const decoder = createJsonMemberDecoder("raw");
@@ -337,6 +346,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			replies: sources,
 			vault,
 			ownerId,
+			address: channel.address,
 			conversationId: first.conversationId,
 			sync,
 			arrive,
@@ -466,6 +476,17 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 				);
 				draftings.push(drafting);
 				return drafting;
+			},
+			sent: (record, messageIdHeader) => {
+				const saved = native.store.write((tx) =>
+					saveVerifiedSend(tx, {
+						accountId: ref.accountId,
+						attemptId: newId(),
+						providerId: record?.providerId ?? "",
+						messageIdHeader,
+					}),
+				);
+				if (!saved) throw new Error("DYTEST receipt was not recorded");
 			},
 			run: (runId) => {
 				const record = database.write((scope) => runs.read(scope, ownerId, runId));

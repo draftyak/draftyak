@@ -22,6 +22,7 @@ import type { SqlTransaction } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
 import { cursorOf, NEWEST, OUTSIDE_TRASH_AND_SPAM, type Position, positionOf } from "./listing.ts";
 import { storeMessageTokens, tokenRows } from "./message-tokens.ts";
+import { type OwnMailbox, withDirection } from "./own-mail.ts";
 import { untrustedText } from "./projection.ts";
 import {
 	NativeRawStore,
@@ -363,6 +364,10 @@ interface Context {
 	ownerAddress: string;
 	accountDigest: string;
 }
+const mailboxOf = (
+	{ accountId }: MetadataAccountRef,
+	{ ownerAddress: address }: Context,
+): OwnMailbox => ({ accountId, address });
 function parsedScope(input: MetadataAccountRef, context: Context): string {
 	const hex = (value: string): string => Buffer.from(value, "utf8").toString("hex");
 	return [
@@ -789,7 +794,12 @@ export class NativeParsedStore {
 					rawSha256: state.rawSha256,
 					rawBytes: state.rawBytes,
 					sourceCheckpoint: { ...state.context.checkpoint },
-					mail,
+					mail: withDirection(
+						sql,
+						mailboxOf(state.ref, state.context),
+						state.message.providerId,
+						mail,
+					),
 					association: "unverified" as const,
 				});
 			});
@@ -857,7 +867,7 @@ export class NativeParsedStore {
 			rawSha256: sha(row.rawSha256),
 			rawBytes: integer(row.rawBytes, 1, RAW_CONTENT_MAX_BYTES),
 			sourceCheckpoint: { cursor: visible(row.cursor, 4096), revision: integer(row.revision, 1) },
-			mail,
+			mail: withDirection(sql, mailboxOf(input, context), message.providerId, mail),
 			association: "unverified" as const,
 		});
 	}

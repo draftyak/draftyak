@@ -27,6 +27,7 @@ import {
 	type Position,
 	positionOf,
 } from "../sync/listing.ts";
+import { type OwnMailbox, withDirection } from "../sync/own-mail.ts";
 import { projectParsedEmailDisplay, untrustedText } from "../sync/projection.ts";
 import {
 	type MetadataDigestRow,
@@ -74,8 +75,7 @@ interface Thread extends Position {
 	readonly threadId: string;
 }
 /** The account's current record; a stored row that differs in any of it is never shown. */
-interface Mailbox {
-	readonly accountId: string;
+interface Mailbox extends OwnMailbox {
 	readonly generation: number;
 	readonly userId: string;
 	readonly pluginInstanceId: string;
@@ -194,6 +194,7 @@ function mailbox({ account, generation }: AccountRecord): Mailbox | undefined {
 		userId: account.userId,
 		pluginInstanceId: account.pluginInstanceId,
 		mode: account.mode,
+		address: account.address,
 	};
 }
 
@@ -220,7 +221,11 @@ function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage 
 		return unavailable();
 	const mail = JSON.parse(json) as ParsedMail;
 	if (mail.rawSha256 !== rawSha256) return unavailable();
-	return { metadata, mail, bytes: Buffer.byteLength(json, "utf8") };
+	return {
+		metadata,
+		mail: withDirection(sql, box, metadata.providerId, mail),
+		bytes: Buffer.byteLength(json, "utf8"),
+	};
 }
 
 /** Rows until the page, the answer or the work is full; one row always fits. */

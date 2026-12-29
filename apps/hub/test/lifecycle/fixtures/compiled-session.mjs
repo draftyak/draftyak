@@ -36,7 +36,7 @@ const migrations = [
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
-	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts"]],
+	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail"]],
 	["rawcontent", ["0001_raw", "0002_account_purge"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
 ];
@@ -50,7 +50,7 @@ const businessTables = [
 	"native_backup_operations", "native_backup_challenges",
 	"native_runtime_settings", "owner_settings", "native_reply_sources", "known_contacts", "draft_runs", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
 	"native_provider_consents", "native_auto_drafts",
-	"content_checkpoints", "content_conversations", "content_messages", "content_message_tokens", "content_pages", "content_parsed_messages", "content_parsed_removed",
+	"content_checkpoints", "content_conversations", "content_messages", "content_message_tokens", "content_own_mail", "content_pages", "content_parsed_messages", "content_parsed_removed",
 	"content_parsed_fts", "content_parsed_fts_config", "content_parsed_fts_data", "content_parsed_fts_docsize",
 	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
 	"rawcontent_objects", "rawcontent_chunks",

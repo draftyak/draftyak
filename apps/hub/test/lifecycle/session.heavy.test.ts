@@ -255,6 +255,7 @@ it.each(compiledSessionModes)(
 				["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
 				["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
 				["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
+				["sync/migrations/0013_own_mail.sql", "sync/migrations/0013_own_mail.sql"],
 				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 				[
 					"sync/raw-migrations/0002_account_purge.sql",
@@ -323,7 +324,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 75,
+				businessTables: 76,
 				bookkeepingTables: 4 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

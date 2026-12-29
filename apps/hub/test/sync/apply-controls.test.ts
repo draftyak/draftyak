@@ -6,6 +6,7 @@ import { JOB_LEASE_MS, type JobLease, JobQueue } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { NativeSyncError } from "../../src/sync/apply.ts";
+import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { nativeBinding } from "../store/helpers.ts";
 import { emailMessage, fixture } from "./apply-fixture.ts";
 
@@ -436,6 +437,30 @@ describe("native metadata purge controls", () => {
 			expect(
 				f.store.read((sql) => sql.all(`SELECT account_id AS accountId FROM main.${table}`)),
 			).toEqual([{ accountId: other }]);
+	});
+
+	it("deletes what it knows of the account's own mail in bounded steps, and no other's", () => {
+		const other = f.email();
+		f.database.write((scope) => f.accounts.create(scope, other));
+		f.store.write((sql) => {
+			for (const accountId of [other.id, ...Array<string>(501).fill(f.account.id)])
+				saveVerifiedSend(sql, {
+					accountId,
+					attemptId: newId(),
+					providerId: `DYTEST-${newId()}`,
+					messageIdHeader: "<dytest-own@example.invalid>",
+				});
+		});
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const purge = (lease: JobLease) =>
+			f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation })));
+		const first = purge(f.lease("retention"));
+		expect(first).toMatchObject({ deleted: 500, more: true });
+		if (!first.lease) throw new Error("Native purge continuation lease unavailable");
+		expect(purge(first.lease)).toEqual({ deleted: 1, more: false, lease: null });
+		expect(
+			f.store.read((sql) => sql.all("SELECT account_id AS accountId FROM main.content_own_mail")),
+		).toEqual([{ accountId: other.id }]);
 	});
 
 	it("works in a hub without drafting", () => {

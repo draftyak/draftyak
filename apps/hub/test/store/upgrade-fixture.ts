@@ -195,6 +195,15 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 		content_conversations: [{ ...scope, id: id(10), user_id: userId, provider_id: thread }],
 		content_messages: [message(20), message(21), message(22)],
 		content_message_tokens: [{ message_id: id(20), token: "dytest@example.invalid" }],
+		content_own_mail: [
+			{
+				account_id: accountId,
+				provider_id: "DYTEST-message-21",
+				kind: "verified-send",
+				proof: id(70),
+				message_id: "<dytest@example.invalid>",
+			},
+		],
 		content_pages: [{ ...scope, ...cursor, job_id: id(30), payload_digest: sha("page") }],
 		// Stored newest first: 0005 numbers the rows by message id, not by the order they came in. The
 		// long body makes its UTF-8 walk cross several 1,024-digit chunks inside multi-byte text.
@@ -202,6 +211,17 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 			parsed(21, ""),
 			parsed(20, `${"DYTEST Grüße 😀 ".repeat(200)}${canaries.body}`),
 		]).toReversed(),
+		// A deleted text that the search index still has.
+		content_parsed_removed: [
+			{
+				seq: 9,
+				account_id: accountId,
+				scope_token: "DYTEST-scope",
+				subject: "DYTEST removed subject",
+				addresses: "DYTEST removed addresses",
+				cleaned_body: "DYTEST removed body",
+			},
+		],
 		sync_scans: [
 			{
 				...owner,
@@ -354,6 +374,8 @@ function plant(db: SqliteDatabase, rows: Rows): void {
 				`INSERT INTO "${table}"(${names}) VALUES(${names.map(() => "?")}) ${conflict}`,
 			).run(...names.map((name) => row[name]));
 		}
+		if (table === "content_parsed_removed")
+			db.exec("INSERT INTO content_parsed_fts(content_parsed_fts) VALUES('rebuild')");
 	}
 }
 
