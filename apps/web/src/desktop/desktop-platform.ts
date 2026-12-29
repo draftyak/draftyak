@@ -84,6 +84,7 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	acknowledgeSchedulingNotice: 4096,
 	pageScheduledSends: 262_144,
 	cancelOutboxItem: 4096,
+	listAiInstances: 131_072,
 	getAiInstanceState: 4096,
 });
 const SETTINGS_BYTES = 4096;
@@ -95,6 +96,7 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
 	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
 	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
+	["GET /api/v1/ai/instances", "listAiInstances"],
 ]);
 const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/conversations\?accountId=([^&]+)(?:&before=(.+))?$/, "pageConversations"],
