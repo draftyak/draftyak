@@ -66,6 +66,7 @@ describe("required native transport workflow controls", () => {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
@@ -108,8 +109,8 @@ describe("required native transport workflow controls", () => {
 		expect(
 			check(
 				source.replace(
-					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, macos, reserved, reserved-windows, reserved-heavy]",
-					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, reserved, reserved-windows, reserved-heavy]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, macos, reserved, reserved-windows, reserved-heavy]",
+					"needs: [changes, cheap, full, spikes, heavy, windows, windows-tests, windows-gate-tests, windows-hub-tests, windows-hub-mail-tests, reserved, reserved-windows, reserved-heavy]",
 				),
 			).join("\n"),
 		).toContain("required job execution controls");

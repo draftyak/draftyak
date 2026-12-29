@@ -321,6 +321,7 @@ const windowsTestJobs: ReadonlyMap<string, number> = new Map([
 	["windows-tests", 60],
 	["windows-gate-tests", 60],
 	["windows-hub-tests", 45],
+	["windows-hub-mail-tests", 45],
 ]);
 const hubCrashSelected =
 	"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
@@ -413,6 +414,10 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 		needs: ["changes", "windows"],
 		if: windowsTestsIf(),
 	},
+	"windows-hub-mail-tests": {
+		needs: ["changes", "windows"],
+		if: windowsTestsIf(),
+	},
 	// The reserved suites' opted-in proofs, each in a log of its own and on its hosted runner;
 	// reserved-windows wherever windows runs.
 	reserved: { needs: "changes", if: nonDocs, "runs-on": "ubuntu-24.04" },
@@ -442,6 +447,7 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
@@ -2210,6 +2216,7 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 	"windows-tests": windowsTestCommands("windows-tests"),
 	"windows-gate-tests": windowsTestCommands("windows-gate-tests"),
 	"windows-hub-tests": windowsTestCommands("windows-hub-tests"),
+	"windows-hub-mail-tests": windowsTestCommands("windows-hub-mail-tests"),
 	windows: [
 		{ run: preinstall },
 		{ run: install },
@@ -2512,6 +2519,7 @@ const expandingSteps: readonly {
 			"windows-tests",
 			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"reserved-windows",
 		],
 		step: dockerWarmUp,
@@ -2753,6 +2761,7 @@ const heldSteps = (
 			"windows-tests": windowsTests("windows-tests"),
 			"windows-gate-tests": windowsTests("windows-gate-tests"),
 			"windows-hub-tests": windowsTests("windows-hub-tests"),
+			"windows-hub-mail-tests": windowsTests("windows-hub-mail-tests"),
 			macos: [
 				sourceCapture,
 				...listed("macos", 0, 2),
@@ -2930,6 +2939,7 @@ const ciRunners: Readonly<Record<string, string>> = {
 	"windows-tests": "windows-2025",
 	"windows-gate-tests": "windows-2025",
 	"windows-hub-tests": "windows-2025",
+	"windows-hub-mail-tests": "windows-2025",
 	"reserved-windows": "windows-2025",
 	macos: "macos-15",
 };
