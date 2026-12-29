@@ -543,6 +543,7 @@ describe("opening a review in the trusted window", () => {
 		["OPERATION_MISMATCH", "INVALID"],
 		["OPERATION_REVIEW_INVALID", "INVALID"],
 		["PANEL_BUSY", "BUSY"],
+		["APPROVAL_WINDOW_BUSY", "BUSY"],
 		["APPROVAL_WINDOW_UNAVAILABLE", "UNAVAILABLE"],
 		["HUB_NOT_READY", "UNAVAILABLE"],
 	])("turns a native %s into %s and keeps the code", async (code, status) => {

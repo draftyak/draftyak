@@ -167,6 +167,7 @@ const NATIVE_FAILURES: ReadonlyMap<string | null, DesktopErrorCode> = new Map([
 const REVIEW_RESULTS: ReadonlyMap<string, DesktopReviewResult["status"]> = new Map([
 	["OPERATION_BUSY", "BUSY"],
 	["PANEL_BUSY", "BUSY"],
+	["APPROVAL_WINDOW_BUSY", "BUSY"],
 	["DEVICE_NOT_CONFIRMED", "UNCONFIRMED"],
 	["DEVICE_CAPABILITY_MISSING", "FORBIDDEN"],
 	["FORBIDDEN", "FORBIDDEN"],
