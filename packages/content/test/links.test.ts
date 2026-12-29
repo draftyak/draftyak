@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { readHtml } from "../src/html.ts";
 import { readText } from "../src/hygiene.ts";
 import { linkTarget, MAX_LINK_ADDRESS, MAX_LINKS } from "../src/links.ts";
+import { parseMail } from "../src/mail.ts";
 
 const LONG = "a".repeat(64);
 
@@ -164,5 +165,28 @@ describe("the numbers of a message's links", () => {
 		expect(readText(text, { maxChars: 15 }).body.text).toBe("See");
 		expect(readText(`> ${text}`, { quotedHistoryChars: 15 }).body.text).toBe("> See");
 		expect(readText(text, { maxChars: 23 }).body.text).toBe("See [link: example.com]");
+	});
+});
+
+describe("a parsed mail", () => {
+	const parse = (html: string) =>
+		parseMail(
+			new TextEncoder().encode(
+				`From: sender@example.com\r\nContent-Type: text/html\r\n\r\n${html}`,
+			),
+			{ provider: "generic", ownerAddresses: ["owner@example.com"] },
+		);
+	it("has its addresses apart from what is shown", async () => {
+		const address = "https://example.com/?token=DYTEST-secret";
+		const mail = await parse(`<a href="${address}">Go</a>`);
+		expect(mail.linkAddresses).toEqual([address]);
+		expect(mail.body.text).toBe("Go [link 1: example.com]");
+		expect(JSON.stringify(mail.body)).not.toContain("DYTEST-secret");
+	});
+	it("has none without a link, or when its body is refused", async () => {
+		expect(await parse("Hello")).not.toHaveProperty("linkAddresses");
+		const refused = await parse(`<a href="https://example.com/">Go</a>${"<div>".repeat(130)}`);
+		expect(refused.bodyRefusal).toBe("STRUCTURE_LIMIT");
+		expect(refused).not.toHaveProperty("linkAddresses");
 	});
 });

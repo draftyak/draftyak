@@ -516,7 +516,8 @@ export class NativeReplySourceStore {
 			]);
 			if (row === undefined) return undefined;
 			if (typeof row.json !== "string") refuse();
-			const mail = JSON.parse(row.json) as ParsedMail;
+			// The addresses of its links are no part of the mail that a draft is bound to.
+			const { linkAddresses: _, ...mail } = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
 			return immutableDraftData({ source: stored.source, mail });
 		} catch {

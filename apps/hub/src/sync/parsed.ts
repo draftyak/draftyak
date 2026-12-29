@@ -2,6 +2,7 @@ import { Buffer } from "node:buffer";
 import { createHash, type Hash } from "node:crypto";
 import { types } from "node:util";
 import { checkedParsedMail, contentErrorCode, type ParsedMail } from "@draftyak/content";
+import { linkTarget, MAX_LINK_ADDRESS, MAX_LINKS } from "@draftyak/content/links";
 import {
 	EmailAddress,
 	MAX_EMAIL_LIST_ITEMS,
@@ -160,12 +161,12 @@ function blob(value: BlobRef): BlobRef {
 }
 
 /** Materialize bounded inert JSON before shared checks or serialization can observe it. */
-function snapshot(value: unknown): unknown {
+function snapshot(value: unknown, maximum: number): unknown {
 	let nodes = 0,
 		budget = 0;
 	const charge = (amount: number): void => {
 		budget += amount;
-		if (budget > MAX_PARSED_JSON_BYTES) refuse();
+		if (budget > maximum) refuse();
 	};
 	const string = (s: string): void => {
 		charge(2);
@@ -253,9 +254,14 @@ function freeze<T>(value: T): T {
 	}
 	return value;
 }
-function parsed(value: unknown): ParsedMail {
-	const m = fields(
-		snapshot(value),
+/** A mail and, apart from it, where its links lead: no reader of the mail gets the addresses. */
+interface ParsedContent {
+	readonly mail: ParsedMail;
+	readonly linkAddresses: readonly string[];
+}
+function parsed(value: unknown, maximum: number = MAX_PARSED_JSON_BYTES): ParsedContent {
+	const { linkAddresses = [], ...m } = fields(
+		snapshot(value, maximum),
 		[
 			"rawSha256",
 			"direction",
@@ -277,6 +283,7 @@ function parsed(value: unknown): ParsedMail {
 			"bodyRefusal",
 			"replyToHeaderCount",
 			"untrustedHtml",
+			"linkAddresses",
 		],
 	);
 	sha(m.rawSha256);
@@ -316,7 +323,10 @@ function parsed(value: unknown): ParsedMail {
 		sha(a.sha256);
 		if (a.filename !== undefined) text(a.filename, 2048);
 	}
-	return freeze(checkedParsedMail(m as unknown as ParsedMail));
+	const addresses = array(linkAddresses, MAX_LINKS).map((address) =>
+		text(address, MAX_LINK_ADDRESS, 1),
+	);
+	return freeze({ mail: checkedParsedMail(m as unknown as ParsedMail), linkAddresses: addresses });
 }
 
 interface Message {
@@ -645,29 +655,29 @@ export class NativeParsedStore {
 		const state = this.#sourceFor(scope, source);
 		try {
 			return this.#work(scope, (sql) => {
-				const mail = parsed(value);
+				const { mail, linkAddresses } = parsed(value, 2 * MAX_PARSED_JSON_BYTES);
 				// SQLite counts a text only up to a NUL, so the column's limit wouldn't hold behind one.
 				if (mail.body.text.includes("\0")) refuse();
+				if (linkAddresses.some((address) => linkTarget(address)?.address !== address)) refuse();
 				this.#check(scope, sql, state);
 				if (state.passes < 2 || state.offset !== null || mail.rawSha256 !== state.rawSha256)
 					refuse();
-				const json = JSON.stringify(mail);
-				if (Buffer.byteLength(json) > MAX_PARSED_JSON_BYTES) refuse();
+				const plain = JSON.stringify(mail),
+					full = linkAddresses.length ? JSON.stringify({ ...mail, linkAddresses }) : plain;
 				const old = sql.get<{ bytes: number; same: number }>(
-					"SELECT length(CAST(parsed_json AS BLOB)) AS bytes,parsed_json=? AS same FROM main.content_parsed_messages WHERE message_id=?",
-					[json, state.message.messageId],
+					"SELECT length(CAST(parsed_json AS BLOB)) AS bytes,parsed_json IN (?,?) AS same FROM main.content_parsed_messages WHERE message_id=?",
+					[plain, full, state.message.messageId],
 				);
 				const total = sql.get<{ count: number; bytes: number | null }>(
 					"SELECT count(*) AS count,sum(length(CAST(parsed_json AS BLOB))) AS bytes FROM main.content_parsed_messages WHERE account_id=? AND generation=?",
 					[state.ref.accountId, state.ref.generation],
 				);
-				if (
-					!total ||
-					total.count + (old ? 0 : 1) > MAX_PARSED_ACCOUNT_RECORDS ||
-					(total.bytes ?? 0) - (old?.bytes ?? 0) + Buffer.byteLength(json) >
-						MAX_PARSED_ACCOUNT_BYTES
-				)
-					refuse();
+				if (!total || total.count + (old ? 0 : 1) > MAX_PARSED_ACCOUNT_RECORDS) refuse();
+				const others = (total.bytes ?? 0) - (old?.bytes ?? 0),
+					room = Math.min(MAX_PARSED_JSON_BYTES, MAX_PARSED_ACCOUNT_BYTES - others);
+				if (Buffer.byteLength(plain) > room) refuse();
+				// Without room for its addresses a mail is still readable, but its links can't be opened.
+				const json = Buffer.byteLength(full) > room ? plain : full;
 				original.complete.call(this.#jobs, scope, state.lease);
 				const header = searchedHeader(mail);
 				const params = [
@@ -777,7 +787,7 @@ export class NativeParsedStore {
 			refuse();
 		const raw = blob({ ref: row.rawRef }),
 			current = this.#rawMeta(scope, input, raw),
-			mail = parsed(JSON.parse(row.json));
+			{ mail } = parsed(JSON.parse(row.json));
 		if (row.scopeToken !== parsedScope(input, context) || row.cleanedBody !== mail.body.text)
 			refuse();
 		if (

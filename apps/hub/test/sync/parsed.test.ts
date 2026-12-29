@@ -740,6 +740,56 @@ describe("parsed untrusted HTML storage DATA", () => {
 		}
 	});
 
+	it("stores the addresses of a mail's links apart from what a record shows", async () => {
+		const address = "https://a.example.invalid/?token=DYTEST-link";
+		const { f, blob, mail, messageId } = await preparedInput(
+			`<a href="${address}">DYTEST</a>`,
+			"text/html",
+		);
+		expect(mail.linkAddresses).toEqual([address]);
+		const commit = (value: ParsedMail) => {
+			const source = f.capture(messageId, blob);
+			passes(f, source);
+			return f.database.write((scope) => f.model.commit(scope, source, value));
+		};
+		const { linkAddresses, ...shown } = mail;
+		const stored = (): unknown =>
+			JSON.parse(String(savedCacheRow(f, messageId).parsed_json)).linkAddresses;
+		const committed = commit(mail);
+		expect(committed.mail).toEqual(shown);
+		expect(stored()).toEqual([address]);
+		expect(f.database.write((scope) => f.model.read(scope, f.ref(), messageId))).toEqual(committed);
+		const most = Array.from({ length: 512 }, (_, index) =>
+			`https://a.example.invalid/${index}?`.padEnd(4096, "a"),
+		);
+		expect(commit({ ...mail, linkAddresses: most }).mail).toEqual(shown);
+		expect(stored()).toEqual(most);
+		// Without room for them the mail is stored alone.
+		const largest = byteBoundaryData(shown, MAX_PARSED_JSON_BYTES);
+		expect(commit({ ...largest, linkAddresses }).mail).toEqual(largest);
+		expect(stored()).toBeUndefined();
+	});
+	it.each([
+		[
+			"one too many",
+			Array.from({ length: 513 }, (_, index) => `https://a.example.invalid/${index}`),
+		],
+		["one too long", [`https://a.example.invalid/${"a".repeat(4096)}`]],
+		["another spelling", ["https://A.example.invalid/"]],
+		["a user name", ["https://user@a.example.invalid/"]],
+		["another scheme", ["javascript:alert(1)"]],
+		["no text", [1]],
+		["no list", "https://a.example.invalid/"],
+	])("refuses a list of link addresses with %s", async (_what, linkAddresses) => {
+		const { f, mail, source } = await prepared();
+		passes(f, source);
+		const input = { ...mail, linkAddresses } as ParsedMail;
+		expect(() => f.database.write((scope) => f.model.commit(scope, source, input))).toThrow(
+			NativeParsedError,
+		);
+		expect(rowCount(f)).toBe(0);
+	});
+
 	it("persists a real refused HTML body's metadata without restoring raw HTML", async () => {
 		const { f, bytes, blob, mail, messageId } = await preparedInput(
 			"x".repeat(1_048_577),

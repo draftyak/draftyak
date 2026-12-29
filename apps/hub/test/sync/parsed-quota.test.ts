@@ -268,7 +268,9 @@ describe("native parsed account quota storage boundaries", () => {
 		expect(totals(f).bytes + jsonBytes).toBe(MAX_PARSED_ACCOUNT_BYTES);
 		const admitted = capture(f, candidateId, blob);
 		expect(admitted.jobId).not.toBe(refused.jobId);
-		const record = f.database.write((scope) => f.model.commit(scope, admitted.source, mail));
+		// The addresses of its links have no room any more, but the mail itself still fits.
+		const linked = { ...mail, linkAddresses: ["https://a.example.invalid/"] };
+		const record = f.database.write((scope) => f.model.commit(scope, admitted.source, linked));
 		expect(totals(f)).toEqual({ count: 18, bytes: MAX_PARSED_ACCOUNT_BYTES });
 		expect(f.database.write((scope) => f.model.read(scope, f.ref(), candidateId))).toEqual(record);
 		expect(f.database.write((scope) => f.jobs.get(scope, admitted.jobId))).toMatchObject({

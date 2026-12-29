@@ -3,8 +3,8 @@ import { domainToASCII } from "node:url";
 import type { MessageDirection } from "@draftyak/protocol/entities/common";
 import PostalMime, { type Address, addressParser } from "postal-mime";
 import { type MailHeader, verifyMailAuth } from "./auth-results.ts";
-import { cleanHtml } from "./html.ts";
-import { cleanText, type HygieneResult } from "./hygiene.ts";
+import { readHtml } from "./html.ts";
+import { type ReadMessage, readText } from "./hygiene.ts";
 import {
 	boundedText,
 	ContentError,
@@ -178,7 +178,7 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 			sent.messageSha256 === rawSha256;
 		// Without hub evidence of an actual send, retain the message as inbound.
 		const direction: MessageDirection = owner && validSent ? "outbound" : "inbound";
-		let body: HygieneResult;
+		let read: ReadMessage;
 		let bodyRefusal: ContentErrorCode | undefined;
 		let untrustedHtml: string | undefined;
 		try {
@@ -189,13 +189,14 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 			const hasHtml = textTypes.has("html");
 			const text = hasHtml ? (parsed.html ?? "") : (parsed.text ?? "");
 			boundedText(text, MAX_TEXT_BYTES);
-			body = hasHtml ? cleanHtml(text) : cleanText(text);
+			read = hasHtml ? readHtml(text) : readText(text);
 			if (hasHtml) untrustedHtml = text;
 		} catch (error) {
 			// An unmodelled HTML body must never expose its text/plain alternative.
 			bodyRefusal = error instanceof ContentError ? error.code : "INVALID_INPUT";
-			body = cleanText("");
+			read = readText("");
 		}
+		const { body, linkAddresses } = read;
 		boundedText(parsed.subject ?? "", 8192);
 		const metadata: { messageId?: string; inReplyTo?: string; references?: string; date?: string } =
 			{};
@@ -219,6 +220,7 @@ export async function parseMailCore(raw: Uint8Array, evidence: MailEvidence): Pr
 			subject: parsed.subject ?? "",
 			...metadata,
 			body,
+			...(linkAddresses.length ? { linkAddresses } : {}),
 			...(untrustedHtml !== undefined ? { untrustedHtml } : {}),
 			...(bodyRefusal ? { bodyRefusal } : {}),
 			attachments: parsed.attachments.map(({ filename, mimeType, content }) => {
