@@ -7,7 +7,14 @@ import { accountFields } from "../entities/fields.ts";
 import { DisplayName } from "../pairing.ts";
 import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
+import type { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import type {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
+import type { AdminSecretSetSubject } from "./secret.ts";
 
 // The admin kinds that have a review subject, in ADMIN_KINDS order. Every other admin kind fails
 // closed at review and challenge until its contract adds a subject here.
@@ -17,7 +24,14 @@ const reviewKinds = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"policy.routing-loosen",
+	"policy.auto-draft-enable",
+	"tool.secret-set",
+	"access.bind-address-add",
+	"access.advertised-addresses-set",
 	"security.device-capabilities",
+	"security.pin-change",
+	"data.export",
 	"data.backup",
 	"ai.credential-connect",
 	"ai.credential-disconnect",
@@ -170,6 +184,30 @@ export const AdminDeviceCapabilitiesSubject: z.ZodType<AdminDeviceCapabilitiesSu
 			"can't state these rules.",
 	});
 
+// The request carries the whole wanted set, which the hub can't know; the hub adds the held one
+// from its own record.
+export interface AdminDeviceCapabilitiesRequest {
+	readonly kind: "security.device-capabilities";
+	readonly ids: readonly [string];
+	readonly capabilities: readonly DeviceCapability[];
+}
+export const AdminDeviceCapabilitiesRequest: z.ZodObject<
+	{
+		kind: z.ZodLiteral<"security.device-capabilities">;
+		ids: z.ZodTuple<[typeof Ulid], null>;
+		capabilities: typeof DeviceCapabilities;
+	},
+	z.core.$strict
+> = z
+	.strictObject({
+		kind: z.literal("security.device-capabilities"),
+		ids: z.tuple([Ulid]),
+		capabilities: DeviceCapabilities,
+	})
+	.refine(({ capabilities }) => canonical(capabilities), {
+		message: "the wanted set in canonical order",
+	});
+
 // The signer holds admin and every capability the target will hold, so no grant exceeds it.
 export function canGrant(
 	held: readonly DeviceCapability[],
@@ -188,6 +226,56 @@ export function canGrant(
 		return false;
 	}
 }
+
+// The key's written form only: the hub checks its Bech32 checksum.
+export const AgeRecipient: z.ZodString = z
+	.string()
+	.length(62)
+	.regex(/^age1[ac-hj-np-z02-9]{58}$/)
+	.meta({ description: "An age X25519 public key: age1 and 58 lower-case Bech32 characters." });
+export interface AdminDataExportSubject {
+	readonly scope: "export";
+	readonly channel: "email";
+	readonly account: string;
+	readonly alias: string;
+	readonly address: string;
+	readonly recipient: string;
+}
+export const AdminDataExportSubject: z.ZodType<AdminDataExportSubject> = z
+	.strictObject({
+		scope: z.literal("export"),
+		channel: z.literal("email"),
+		account: accountFields.id,
+		alias: accountFields.alias,
+		address: EmailAccount.shape.address,
+		recipient: AgeRecipient,
+	})
+	.meta({
+		id: "draftyak.device-api.AdminDataExportSubject",
+		description:
+			"A data.export operation: the mailbox it copies and the age public key its files are " +
+			"encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the " +
+			"key is part of the record. The folder is chosen natively and isn't.",
+	});
+
+// The owner's key, which the hub can't know; it takes the account's identity from its own record.
+export interface AdminDataExportRequest {
+	readonly kind: "data.export";
+	readonly ids: readonly [string];
+	readonly recipient: string;
+}
+export const AdminDataExportRequest: z.ZodObject<
+	{
+		kind: z.ZodLiteral<"data.export">;
+		ids: z.ZodTuple<[typeof Ulid], null>;
+		recipient: typeof AgeRecipient;
+	},
+	z.core.$strict
+> = z.strictObject({
+	kind: z.literal("data.export"),
+	ids: z.tuple([Ulid]),
+	recipient: AgeRecipient,
+});
 
 export interface AdminDataBackupSubject {
 	readonly scope: "backup";
@@ -353,7 +441,14 @@ export type AdminOperationReview =
 	| AdminReview<"account.connect", AdminAccountConnectSubject>
 	| AdminReview<"account.disconnect", AdminAccountSubject>
 	| AdminReview<"account.mode-full", AdminAccountSubject>
+	| AdminReview<"policy.routing-loosen", AdminRoutingLoosenSubject>
+	| AdminReview<"policy.auto-draft-enable", AdminAutoDraftEnableSubject>
+	| AdminReview<"tool.secret-set", AdminSecretSetSubject>
+	| AdminReview<"access.bind-address-add", AdminBindAddressSubject>
+	| AdminReview<"access.advertised-addresses-set", AdminAdvertisedAddressesSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
+	| AdminReview<"security.pin-change", AdminPinChangeSubject>
+	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>
 	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>
 	| AdminReview<"ai.credential-disconnect", AdminAiDisconnectSubject>;

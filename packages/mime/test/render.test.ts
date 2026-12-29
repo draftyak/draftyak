@@ -58,6 +58,24 @@ describe("shared native MIME bytes", () => {
 		expect(one.raw.toString()).toContain(`--_NmP-${stamp.mimeBoundary}-Part_1`);
 		expect(one.raw.toString("latin1").replace(/\r\n/g, "")).not.toMatch(/[^\x20-\x7e]/);
 	});
+	it.each([
+		["=?utf-8?q?Lunch=3F?=", "=?UTF-8?Q?=3D=3Futf-8=3Fq=3FLunch=3D3F=3F=3D?="],
+		["Lunch  on Thursday", "=?UTF-8?Q?Lunch__on_Thursday?="],
+		[" Lunch", "=?UTF-8?Q?_Lunch?="],
+		["Lunch ", "=?UTF-8?Q?Lunch=20?="],
+	])("encodes the subject %j, so that it is shown as it was written", async (subject, wire) => {
+		const { raw } = await renderMime({ ...input, subject }, stamp);
+		expect(raw.toString()).toContain(`\r\nSubject: ${wire}\r\n`);
+	});
+	it("sends a carriage return on its own as a line break", async () => {
+		const { raw } = await renderMime({ ...input, text: "a\rb\r\r\nc" }, stamp);
+		expect(raw.toString()).toMatch(/\r\n\r\na\r\nb\r\n\r\nc\r\n$/);
+	});
+	it("keeps a quoted phrase in a list header as it is", async () => {
+		const id = '"Lunch, weekly" <lunch.example.org>';
+		const { raw } = await renderMime({ ...input, list: { id } }, stamp);
+		expect(raw.toString()).toContain(`List-ID: ${id}\r\n`);
+	});
 	it("copies attachment and mailbox inputs before the asynchronous composer completes", async () => {
 		const content = Buffer.from("ATTACHMENT_ORIGINAL"),
 			to = [{ address: "before@example.test" }];
@@ -81,6 +99,7 @@ describe("shared native MIME bytes", () => {
 		{ ...stamp, uploadBoundary: "short" },
 		{ ...stamp, dateMs: stamp.dateMs + 1 },
 		{ ...stamp, mimeBoundary: "PRIVATE_BOUNDARY_CANARY\n" },
+		{ ...stamp, mimeBoundary: "f".repeat(57) },
 	])("retains the complete four-field compatibility stamp guard", async (value) => {
 		await expect(renderMime(input, value)).rejects.toEqual(new MimeError("BAD_STAMP"));
 	});

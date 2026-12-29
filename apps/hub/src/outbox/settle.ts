@@ -23,7 +23,8 @@ export interface SendEnding {
 		| "outbox.failed"
 		| "outbox.refused"
 		| "outbox.missed"
-		| "outbox.unknown";
+		| "outbox.unknown"
+		| "outbox.not_found";
 	/** What becomes of the draft. Without it the draft stays locked. */
 	readonly draft?: "sent" | "returned";
 }
@@ -47,14 +48,23 @@ const endings: Partial<Record<SendAttemptState, SendEnding>> = {
 	// It may have gone out, so nobody may send this draft again.
 	UNKNOWN: Object.freeze({ action: "outbox.unknown" }),
 };
+/** The same for an item that was UNKNOWN, whose attempt has ended for the second time. */
+const compared: Partial<Record<SendAttemptState, SendEnding>> = {
+	SENT: endings.SENT,
+	NEEDS_REAPPROVAL: Object.freeze({ action: "outbox.not_found", draft: "returned" }),
+	UNKNOWN: endings.UNKNOWN,
+};
 
 /** How an attempt ends its item, or undefined while it is under way. */
 export function sendEnding(
 	attempt: SendAttempt | undefined,
+	item: { readonly state: OutboxState; readonly stateReason: StateReason | null },
 	afterRestart: boolean,
 ): SendEnding | undefined {
 	// Nothing can go out without a ticket. After a restart nobody can still be about to issue one.
 	if (!attempt) return afterRestart ? endings.NEEDS_REAPPROVAL : refuseProposal();
+	if (item.state === "UNKNOWN" || item.stateReason === "not_found")
+		return compared[attempt.state] ?? refuseProposal();
 	// An attempt that is still under way after a restart means that the ledger hasn't ended it yet.
 	return endings[attempt.state] ?? (afterRestart ? refuseProposal() : undefined);
 }

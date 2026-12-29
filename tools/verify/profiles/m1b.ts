@@ -3,7 +3,7 @@ import path from "node:path";
 import { withoutReservedTests } from "../../../reserved-tests.ts";
 import { type Profile, type Step, type StepContext, stepsFor } from "../lib/registry.ts";
 import type { RunOptions } from "../lib/spawn.ts";
-import { findCargoDeny, findOnPath } from "../steps/rust.ts";
+import { dependencyCheck, findCargoDeny, findOnPath } from "../steps/rust.ts";
 import { type BenchWait, benchLockWait } from "./m1.ts";
 
 const requiredSteps = [
@@ -180,8 +180,10 @@ export function m1bProfile(wait: BenchWait = {}): Profile {
 				async run(ctx) {
 					if (!tools)
 						return { status: "failed", reason: "native transport tools were not admitted" };
+					const denied = await dependencyCheck(ctx, tools.cargo, tools.deny).run();
+					if (denied !== 0)
+						return { status: "failed", reason: `transport check failed (exit ${denied})` };
 					const commands = [
-						{ file: tools.deny, args: ["--locked", "check"] },
 						{
 							file: tools.cargo,
 							args: ["fmt", "--all", "--manifest-path", "Cargo.toml", "--check"],

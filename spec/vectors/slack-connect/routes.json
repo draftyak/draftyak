@@ -1,0 +1,485 @@
+{
+  "format": "draftyak.vectors.slack-connect.v1",
+  "description": "The Slack connection's one device route and its admission cases. A case's peer is the device API's peer form; valid says whether the route admits it.",
+  "routes": [
+    {
+      "id": "tokens",
+      "method": "POST",
+      "path": "/device/v1/accounts/slack/flow/tokens",
+      "role": "device",
+      "confirmation": "confirmed",
+      "capability": "admin",
+      "request": "SlackFlowTokensRequest",
+      "requestBytes": 8192,
+      "responseBytes": 8192,
+      "response": "SlackFlowView"
+    }
+  ],
+  "cases": [
+    {
+      "id": "access-tokens-confirmed-admin",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-tokens-admin-only",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-tokens-missing-admin",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-no-capabilities",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-pending",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-pending-holding-admin",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": null,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-earlier-epoch",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-revoked",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-unknown-device",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-tokens-host-role",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-unknown-route",
+      "action": "access",
+      "route": "start",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-unknown-member",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false,
+        "extra": true
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-missing-member",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-repeated-capability",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "admin",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-unknown-capability",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "admin",
+          "unknown"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-tagged-capability",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "admin",
+          {
+            "read": null
+          }
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-tagged-admin",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          {
+            "admin": null
+          }
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-known-number",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": 1,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-revoked-zero",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": 0,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-null-epochs",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": null,
+        "confirmedEpoch": null,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-sidecar-claim-string",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": "false",
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-bootstrap-done-null",
+      "action": "access",
+      "route": "tokens",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 2,
+        "confirmedEpoch": 2,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": null
+      },
+      "valid": false
+    },
+    {
+      "id": "access-peer-null",
+      "action": "access",
+      "route": "tokens",
+      "peer": null,
+      "valid": false
+    }
+  ]
+}

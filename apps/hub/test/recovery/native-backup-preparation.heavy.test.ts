@@ -530,7 +530,8 @@ async function run(input) {
 		service = true;
 		try { token = await receiver.prepareNativeBackup({ artifactFile: input.artifactFile, destination: input.destination, recoveryCode: bytes, nativeBinding: input.nativeBinding }); }
 		catch (error) {
-			fixedRefusal = error instanceof receiver.NativeBackupRestoreError && error.name === "NativeBackupRestoreError" && error.code === "BACKUP_RESTORE_UNAVAILABLE" && error.message === "Backup restore unavailable" && !Object.hasOwn(error, "cause");
+			const [code, message] = fault === "namespace" ? ["BACKUP_RESTORE_UNKNOWN_DATA", "Backup holds data this hub does not know"] : ["BACKUP_RESTORE_UNAVAILABLE", "Backup restore unavailable"];
+			fixedRefusal = error instanceof receiver.NativeBackupRestoreError && error.name === "NativeBackupRestoreError" && error.code === code && error.message === message && !Object.hasOwn(error, "cause");
 		}
 		const tokenReturned = token !== undefined;
 		if (token) {

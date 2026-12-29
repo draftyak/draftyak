@@ -1,9 +1,7 @@
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { Flag } from "@draftyak/protocol/flags";
-import type {
-	PendingAdminPorts,
-	PendingAdminService,
-} from "../../src/identity/pending-admin/service.ts";
+import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
+import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
 import type { HubComposition } from "../../src/kernel/composition.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
@@ -28,10 +26,13 @@ const { pairingExchange } = await import("../identity/original-session-admin-fix
 const { NativeAccounts } = await import("../../src/accounts/records.ts");
 const { NativeDraftRevisions } = await import("../../src/drafts/revisions.ts");
 const { EventLog } = await import("../../src/events/log.ts");
+const { createNativeApprovalsHandle } = await import(
+	"../../src/identity/native-account-approvals.ts"
+);
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { nativePairingWindows } = await import("../../src/lifecycle/session.ts");
+const { nativeApprovals, nativePairingWindows } = await import("../../src/lifecycle/session.ts");
 const { NativeOutboxProposals } = await import("../../src/outbox/propose.ts");
 // A session's first pairing window loads the whole hub, which mustn't count against one test's time.
 await import("../../src/index.ts");
@@ -49,7 +50,8 @@ export interface ServiceFixture {
 	readonly clock: TimerClock;
 	/** Labelled synthetic facts, standing in for the providers a later composition binds. */
 	readonly providers: NativeProposalProviders;
-	create(ports?: PendingAdminPorts): PendingAdminService;
+	/** The session's own service, or one over other parts when a test brings the facts. */
+	create(ports?: NativeApprovalPorts): PendingAdminService;
 	createAccount(mode?: Account["mode"]): string;
 	account(id: string): Account;
 	rename(id: string, alias: string): void;
@@ -84,15 +86,6 @@ export async function serviceFixture(
 		configure(files);
 		const composition = composed?.(files);
 		const key = files.key();
-		const session = await files.open({
-			masterKey: key,
-			...(composition === undefined ? {} : { composition }),
-		});
-		releases.push(() => session.close());
-		const transport = await sessionTransport(session, key, files.folder);
-		releases.push(() => closeSessionTransport(transport));
-		const device = await native.bootstrap(transport);
-		const owner = native.owner(transport);
 		const time = { wall: Date.now(), mono: 1_000 };
 		const clock: TimerClock = {
 			wallMs: () => time.wall,
@@ -110,6 +103,16 @@ export async function serviceFixture(
 					);
 				}),
 		};
+		const session = await files.open({
+			masterKey: key,
+			clock,
+			...(composition === undefined ? {} : { composition }),
+		});
+		releases.push(() => session.close());
+		const transport = await sessionTransport(session, key, files.folder);
+		releases.push(() => closeSessionTransport(transport));
+		const device = await native.bootstrap(transport);
+		const owner = native.owner(transport);
 		const wall = (): number => time.wall;
 		const database = new WorkDatabase(session.store);
 		const accounts = new NativeAccounts(
@@ -169,8 +172,12 @@ export async function serviceFixture(
 			time,
 			clock,
 			providers,
-			create(ports = {}) {
-				const service = createPendingAdminService(session, key, ports, clock);
+			create(ports) {
+				const service = createPendingAdminService(
+					ports
+						? createNativeApprovalsHandle(session, key, clock, ports)
+						: nativeApprovals(session),
+				);
 				services.push(service);
 				return service;
 			},

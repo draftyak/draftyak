@@ -6,10 +6,19 @@ import {
 	migrationTables,
 	NAMESPACE,
 } from "./migrator.ts";
-import type { SqliteDatabase } from "./open.ts";
+import { isDamagedDatabase, type SqliteDatabase } from "./open.ts";
 
 /** Fixed and content-free: no SQL, path or row is carried. */
 export const SCHEMA_REFUSED = "Database schema is not recognized";
+
+/** Refused for what the file holds. A check that couldn't finish reads the same, as a plain error. */
+export class RefusedSchemaError extends Error {
+	constructor() {
+		super(SCHEMA_REFUSED);
+	}
+}
+/** Reads as every other refused schema; only its class says that a later version migrated the file. */
+export class LaterSchemaError extends RefusedSchemaError {}
 
 // From source this module is src/store/schema.ts; built, it is part of dist/index.mjs.
 const fromSource = import.meta.url.endsWith(".ts");
@@ -33,6 +42,7 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 	["providerconsents", delivered("policy/consent-migrations", "consent-migrations")],
 	["content", delivered("sync/migrations", "sync/migrations")],
 	["pluginregistry", delivered("plugins/registry/migrations", "plugins/registry/migrations")],
+	["pluginactivation", delivered("plugins/activation/migrations", "plugins/activation/migrations")],
 	["outbox", delivered("outbox/propose-migrations", "outbox/propose-migrations")],
 	["challenges", delivered("identity/challenges-migrations", "identity/challenges-migrations")],
 	["verifier", delivered("outbox/verifier-migrations", "outbox/verifier-migrations")],
@@ -60,6 +70,11 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		delivered("channels/gmail/connection/credential-migrations", "credential-migrations"),
 	],
 	["gmailpoll", delivered("channels/gmail/poll-journal-migrations", "poll-journal-migrations")],
+	[
+		"gmailconnections",
+		delivered("channels/gmail/connection/connection-migrations", "connection-migrations"),
+	],
+	["contacts", delivered("contacts/migrations", "contacts/migrations")],
 ]);
 
 /** A namespace a composed module may bring: well formed and none of the hub's own. */
@@ -88,18 +103,8 @@ interface Observed {
 	readonly ledgers: ReadonlyMap<string, Ledger>;
 }
 
-/** What a file holds is refused. HubStore's constructor throws this only once the file is closed. */
-export class StoredSchemaError extends Error {
-	constructor() {
-		super(SCHEMA_REFUSED);
-	}
-}
-/** The file holds a namespace that is neither delivered nor registered here. */
-export class UnknownNamespaceError extends StoredSchemaError {}
-/** The file applied every migration that a namespace has here, and later ones. */
-export class LaterVersionError extends StoredSchemaError {}
 function refuse(): never {
-	throw new Error(SCHEMA_REFUSED);
+	throw new RefusedSchemaError();
 }
 const entry = ({ type, name, tbl_name, sql }: CatalogRow): string =>
 	JSON.stringify([type, name, tbl_name, sql]);
@@ -232,8 +237,16 @@ export class StoreSchema {
 			const plans = new Map<string, MigrationPlan>();
 			for (const [namespace, { applied }] of observed.ledgers) {
 				const dir = registered.get(namespace) ?? DELIVERED.get(namespace);
-				if (dir === undefined) throw new UnknownNamespaceError();
-				if (applied.length > 0) plans.set(namespace, captureMigrationPlan(dir));
+				if (dir === undefined) throw new LaterSchemaError();
+				if (applied.length === 0) continue;
+				const plan = captureMigrationPlan(dir);
+				if (
+					plan.length > 0 &&
+					applied.length > plan.length &&
+					plan.every(({ name }, index) => name === applied[index])
+				)
+					throw new LaterSchemaError();
+				plans.set(namespace, plan);
 			}
 			const schema = new StoreSchema(binding, registered, observed, plans);
 			if (!same(observed.objects, schema.#expected(observed.ledgers, plans))) refuse();
@@ -241,7 +254,8 @@ export class StoreSchema {
 			if (!same(integrity, ["ok"])) refuse();
 			return schema;
 		} catch (error) {
-			throw error instanceof StoredSchemaError ? error : new StoredSchemaError();
+			if (error instanceof RefusedSchemaError) throw error;
+			throw isDamagedDatabase(error) ? new RefusedSchemaError() : new Error(SCHEMA_REFUSED);
 		}
 	}
 
@@ -315,10 +329,10 @@ export class StoreSchema {
 			const plan = plans.get(namespace);
 			if (
 				plan === undefined ||
-				applied.slice(0, plan.length).some((name, index) => name !== plan[index]?.name)
+				applied.length > plan.length ||
+				applied.some((name, index) => name !== plan[index]?.name)
 			)
 				refuse();
-			if (applied.length > plan.length) throw new LaterVersionError();
 			for (const file of plan.slice(0, applied.length)) steps.push(file.sql);
 		}
 		return steps.length === 0 ? [] : replay(this.#binding, steps);

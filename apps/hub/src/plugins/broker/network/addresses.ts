@@ -18,6 +18,7 @@ import {
 	networkTestHooks,
 	rememberNetworkAttempt,
 } from "./test-context.ts";
+import { liveTestRoutes, TEST_ROUTE_PIN, type TestRoutes, testRoute } from "./test-routes.ts";
 
 export interface PinnedAddress {
 	readonly address: string;
@@ -28,13 +29,18 @@ export interface EgressPolicy {
 	readonly deniedAddresses: readonly string[];
 	readonly deniedPorts: readonly number[];
 	readonly allowLocal?: boolean;
+	/** A hub under test reaches the hosts listed here and no other. */
+	readonly testRoutes?: TestRoutes;
 }
 const policies = new WeakSet<object>();
 /** Snapshot selected native facts before an await; this is policy data, never a permission. */
 export function captureEgressPolicy(raw: EgressPolicy): EgressPolicy {
 	try {
 		if (raw === null || typeof raw !== "object" || isProxy(raw)) throw networkRefused();
-		if (policies.has(raw)) return raw;
+		if (policies.has(raw)) {
+			if (raw.testRoutes) liveTestRoutes(raw.testRoutes);
+			return raw;
+		}
 		const proto: unknown = Object.getPrototypeOf(raw);
 		if (proto !== Object.prototype && proto !== null) throw networkRefused();
 		const field = (name: string): unknown => {
@@ -75,6 +81,10 @@ export function captureEgressPolicy(raw: EgressPolicy): EgressPolicy {
 			deniedAddresses: Object.freeze(deniedAddresses),
 			deniedPorts: Object.freeze([...new Set([...HUB_DENIED_PORTS, ...deniedPorts])]),
 			allowLocal: allowLocal === true,
+			// Present but undefined means that the routes got lost. That must not open the real network.
+			...(Object.hasOwn(raw, "testRoutes")
+				? { testRoutes: liveTestRoutes(field("testRoutes")) }
+				: {}),
 		});
 		policies.add(checked);
 		return checked;
@@ -160,6 +170,7 @@ export function checkedEgressAnswers(
 		.flatMap((rows) => rows?.map((row) => row.address) ?? [])
 		.filter((address) => addressFacts(address).locality !== "loopback");
 	const own = new Set([...policy.deniedAddresses, ...interfaces].map(canonicalAddress));
+	const routed = policy.testRoutes !== undefined;
 	const classes = new Set<string>();
 	for (const answer of answers) {
 		const address = canonicalAddress(answer.address),
@@ -168,6 +179,7 @@ export function checkedEgressAnswers(
 		if (
 			isIP(answer.address) !== answer.family ||
 			family !== answer.family ||
+			(address === TEST_ROUTE_PIN.address) !== routed ||
 			own.has(address) ||
 			(locality !== "public" &&
 				!(
@@ -218,12 +230,14 @@ export async function resolveEgressAnswers(
 		policy = captureEgressPolicy(policy);
 		egressHost(host, policy.allowLocal);
 		egressPort(port, policy);
+		if (policy.testRoutes) testRoute(policy.testRoutes, host);
 		policyAccepted = true;
 		effectiveSignal.throwIfAborted();
 		attempt?.policyAllowed();
 		const hook = networkTestHooks()?.resolve;
 		let values: readonly PinnedAddress[];
-		if (hook) values = await hook(host, effectiveSignal);
+		if (policy.testRoutes) values = [TEST_ROUTE_PIN];
+		else if (hook) values = await hook(host, effectiveSignal);
 		else if (isIP(host)) values = [{ address: host, family: isIP(host) as 4 | 6 }];
 		else {
 			resolver = new Resolver({ tries: 1, timeout: 2000 });
