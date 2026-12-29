@@ -13,7 +13,12 @@ afterEach(async () => {
 
 const WORKED = { worked: true, waitMs: 0 };
 const idle = (waitMs: number) => ({ worked: false, waitMs });
-const starred = (provider: number) => mail(provider, { labelIds: ["INBOX", "STARRED"] });
+/** The labels alone don't take a message's text away, but another date does. */
+const starred = (provider: number) =>
+	mail(provider, {
+		labelIds: ["INBOX", "STARRED"],
+		internalDate: NOW - provider * 60_000 + 1,
+	});
 const text = (provider: number) => rawMail(`m${provider}`, `DYTEST text ${provider}`);
 
 /** A mailbox whose messages were all opened once; message 1 is the newest. */

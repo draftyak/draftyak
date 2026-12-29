@@ -92,11 +92,12 @@ describe("a complete pass", () => {
 		await sync();
 		expect(journal()).toMatchObject({ completedAt: null, removed: 0, kept: 0 });
 		expect(ids()).toHaveLength(4);
-		box.bodyAnswers.push(GONE, body({ ...mail(4), labelIds: ["TRASH"] }));
-		expect(await check()).toEqual(DONE);
+		const trashed = body({ ...mail(4), labelIds: ["TRASH"] });
+		const answer = (call: GmailBodyCall) =>
+			call.message.providerId === "DYTEST-m2" ? GONE : trashed(call);
+		box.bodyAnswers.push(answer, answer);
+		for (let step = 0; step < 3; step++) expect(await check()).toEqual(DONE);
 		expect(ids().toSorted()).toEqual(["DYTEST-m1", "DYTEST-m3", "DYTEST-m4"]);
-		expect(await check()).toEqual(DONE);
-		expect(await check()).toEqual(DONE);
 		expect(journal()).toMatchObject({ completedAt: NOW, removed: 1, kept: 1 });
 		expect(box.bodyCalls.map(({ message }) => message.providerId).toSorted()).toEqual([
 			"DYTEST-m2",

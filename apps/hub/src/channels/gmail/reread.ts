@@ -36,10 +36,9 @@ const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
 
 /**
- * Reads stored messages again that have lost their text, one at a time and the newest first. Any
- * change to a message, such as a new label, drops the text that was read from it, and without one
- * it is neither in the inbox nor in the search. Gmail isn't asked, so this goes on while syncing
- * is paused.
+ * Reads stored messages again that have lost their text, one at a time and the newest first. A new
+ * conversation, date or size of a message drops the text that was read from it, and without one no
+ * search finds it. Gmail isn't asked, so this goes on while syncing is paused.
  */
 export class GmailBodyReread implements GmailAccountTask {
 	readonly requested = true;

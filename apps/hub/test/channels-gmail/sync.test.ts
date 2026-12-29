@@ -131,7 +131,7 @@ describe("a pass over the mailbox", () => {
 		expect(await step()).toEqual(DONE(4));
 		expect(box.messages()).toEqual([
 			expect.objectContaining({
-				id: before[0]?.id,
+				id: before.find(({ providerId }) => providerId === "DYTEST-m1")?.id,
 				providerId: "DYTEST-m1",
 				labelIds: ["STARRED"],
 			}),
@@ -271,28 +271,25 @@ describe("an expired position", () => {
 			refusal("CURSOR_EXPIRED"),
 			reply(page("gi1.c.one", [mail(1)], true)),
 			refusal("CURSOR_EXPIRED"),
-			refusal("CURSOR_EXPIRED"),
 			reply(page("gh1.p.300", [mail(1)])),
 		);
 		expect(await step()).toEqual({ kind: "rescan" });
 		expect(await step()).toEqual(MORE(1));
 		expect(await step()).toEqual(FAILED);
-		expect(await step()).toEqual({ kind: "rescan" });
 		expect(await step()).toEqual(DONE(1));
 		const since = NOW + 3 * DAY_MS - 10 * DAY_MS;
 		expect(box.calls.map(({ request }) => request)).toEqual([
 			{ mode: "delta", cursor: "gh1.p.100" },
 			{ mode: "resync", since },
 			{ mode: "resync", since, cursor: "gi1.c.one" },
-			{ mode: "delta", cursor: "gi1.c.one" },
-			{ mode: "resync", since },
+			{ mode: "initial", since },
 		]);
 		expect(scans().map(({ status }) => status)).toEqual(["waiting", "cancelled", "waiting"]);
 		expect(box.state().historyId).toBe("300");
 		expect(box.messages()).toHaveLength(1);
 	});
 
-	it("starts over with a rescan once a page has failed as often as its job may", async () => {
+	it("lists the mailbox anew once a page has failed as often as its job may", async () => {
 		const { box, step, scans } = await setup();
 		box.answers.push(reply(page("gi1.c.one", [mail(1)], true)));
 		expect(await step()).toEqual(MORE(1));
@@ -303,10 +300,10 @@ describe("an expired position", () => {
 		}
 		expect(scans()).toEqual([{ status: "failed" }]);
 		box.calls.length = 0;
-		box.answers.push(refusal("CURSOR_EXPIRED"), reply(page("gh1.p.100", [mail(1), mail(2)])));
-		expect(await step()).toEqual({ kind: "rescan" });
+		box.answers.push(reply(page("gh1.p.100", [mail(1), mail(2)])));
 		expect(await step()).toEqual(DONE(2));
-		expect(box.calls.map(({ request }) => request.mode)).toEqual(["delta", "resync"]);
+		const since = NOW + 20 * 60_000 - 30 * DAY_MS;
+		expect(box.calls.map(({ request }) => request)).toEqual([{ mode: "initial", since }]);
 		expect(box.messages()).toHaveLength(2);
 		expect(box.state().historyId).toBe("100");
 	});
@@ -442,7 +439,6 @@ describe("fences around a running page", () => {
 		expect((await running).kind).toBe("failed");
 		expect(box.messages()).toEqual([]);
 		expect(box.state().historyId).toBe("100");
-		expect(await step()).toEqual({ kind: "wait", waitMs: 1_000 });
 		expect(await step()).toEqual(DONE(1));
 		expect(scans().map(({ status }) => status)).toEqual(["waiting", "cancelled", "waiting"]);
 		expect(box.messages().map(({ providerId }) => providerId)).toEqual(["DYTEST-m2"]);
