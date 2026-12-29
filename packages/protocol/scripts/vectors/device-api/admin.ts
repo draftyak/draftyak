@@ -6,7 +6,14 @@ import type { VectorFile } from "../../vectors.ts";
 import { SNAPSHOT_IAT, SNAPSHOT_IDS } from "../snapshot.ts";
 import { statementBase } from "../statements/shared.ts";
 import { type AiSubjectName, aiSubject, aiSubjectFor } from "./ai-credential.ts";
-import { type ApiCase, agentSessionFixture, encoded, pairFixture, publicKey } from "./cases.ts";
+import {
+	type ApiCase,
+	agentSessionFixture,
+	ageRecipient,
+	encoded,
+	pairFixture,
+	publicKey,
+} from "./cases.ts";
 import { adminKinds, presets } from "./catalogue.ts";
 
 type ObjectValue = Record<string, unknown>;
@@ -20,7 +27,14 @@ export const reviewKinds: readonly string[] = [
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"policy.routing-loosen",
+	"policy.auto-draft-enable",
+	"tool.secret-set",
+	"access.bind-address-add",
+	"access.advertised-addresses-set",
 	"security.device-capabilities",
+	"security.pin-change",
+	"data.export",
 	"data.backup",
 	"ai.credential-connect",
 	"ai.credential-disconnect",
@@ -79,7 +93,14 @@ export type SubjectName =
 	| "connect-chat"
 	| "email"
 	| "chat"
+	| "secret-set"
+	| "routing-loosen"
+	| "auto-draft"
+	| "bind-address"
+	| "advertised-addresses"
 	| "device"
+	| "pin-change"
+	| "export"
 	| "backup"
 	| "plugin-install"
 	| "plugin-upgrade"
@@ -127,6 +148,40 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				selfUserId: "U0123ABCD",
 				createdAt,
 			};
+		case "secret-set":
+			return {
+				v: 1,
+				intent: "set",
+				instanceId: id.candidate,
+				configurationRevision: 1,
+				pluginId: "ai-chat-completions",
+				providerName: "DYTEST provider",
+				endpoint: "https://api.example.test/v1/chat/completions",
+				profile: "chat-completions-v1",
+			};
+		case "routing-loosen":
+			return {
+				...adminSubject("email"),
+				instance: id.candidate,
+				providerName: "Drafting assistant",
+				profile: "messages-api-v1",
+				endpoint: "https://api.example.test/v1/messages",
+				destination: "cloud-no-train",
+				training: "no-train",
+				disclosureVersion: 1,
+				acknowledgements: [],
+			};
+		case "auto-draft": {
+			const { training: _, acknowledgements: __, ...subject } = adminSubject("routing-loosen");
+			return subject;
+		}
+		case "bind-address":
+			return { current: ["192.168.1.20:8443"], address: "[fd7a:115c:a1e0::1]:8443" };
+		case "advertised-addresses":
+			return {
+				current: ["192.168.1.20:8443"],
+				addresses: ["hub.home.arpa:8443", "192.168.1.20:8443"],
+			};
 		case "device":
 			return {
 				device: id.candidate,
@@ -137,6 +192,8 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				current: ["read", "draft"],
 				capabilities: ["read", "draft", "organize"],
 			};
+		case "pin-change":
+			return { scope: "pin", ownerUserId: id.author, pinVersion: 1 };
 		case "plugin-install":
 			return {
 				v: 1,
@@ -167,22 +224,37 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				to: { ...(install.to as ObjectValue), version: "2.0.0", registryGeneration: 2 },
 			};
 		}
+		case "export":
+			return {
+				scope: "export",
+				channel: "email",
+				account: id.account,
+				alias: "gmail-1",
+				address: "owner@example.test",
+				recipient: ageRecipient,
+			};
 		case "backup":
 			return { scope: "backup" };
 	}
 }
+// The first subject that fits each review kind.
+const subjectNames: Readonly<Record<string, SubjectName>> = {
+	"plugin.install": "plugin-install",
+	"plugin.upgrade": "plugin-upgrade",
+	"account.connect": "connect-email",
+	"account.disconnect": "email",
+	"account.mode-full": "email",
+	"tool.secret-set": "secret-set",
+	"policy.routing-loosen": "routing-loosen",
+	"policy.auto-draft-enable": "auto-draft",
+	"access.bind-address-add": "bind-address",
+	"access.advertised-addresses-set": "advertised-addresses",
+	"security.device-capabilities": "device",
+	"security.pin-change": "pin-change",
+	"data.export": "export",
+};
 export const subjectFor = (kind: string): SubjectName =>
-	kind === "plugin.install"
-		? "plugin-install"
-		: kind === "plugin.upgrade"
-			? "plugin-upgrade"
-			: kind === "account.connect"
-				? "connect-email"
-				: kind.startsWith("account.")
-					? "email"
-					: kind === "security.device-capabilities"
-						? "device"
-						: (aiSubjectFor(kind) ?? "backup");
+	subjectNames[kind] ?? aiSubjectFor(kind) ?? "backup";
 const decode = (text: unknown): ObjectValue =>
 	JSON.parse(Buffer.from(text as string, "base64url").toString("utf8"));
 
@@ -234,10 +306,10 @@ function patched(fixture: ObjectValue, name: string, change: ObjectValue): Objec
 	return copy;
 }
 // The review shows another record, with its own digest, while the statement keeps the old one.
-function stale(fixture: ObjectValue, subject: ObjectValue): ObjectValue {
+export function stale(fixture: ObjectValue, subject: ObjectValue): ObjectValue {
 	return patched(fixture, "review", { subject, digest: jcsSha256(subject) });
 }
-const without = (value: ObjectValue, name: string): ObjectValue => {
+export const without = (value: ObjectValue, name: string): ObjectValue => {
 	const copy = clone(value);
 	delete copy[name];
 	return copy;
@@ -426,13 +498,21 @@ export function adminCases(): ApiCase[] {
 	const email = adminSubject("email"),
 		chat = adminSubject("chat"),
 		device = adminSubject("device"),
+		exported = adminSubject("export"),
 		backup = adminSubject("backup");
 	const subjects: readonly [SubjectName, ObjectValue][] = [
 		["connect-email", adminSubject("connect-email")],
 		["connect-chat", adminSubject("connect-chat")],
 		["email", email],
 		["chat", chat],
+		["secret-set", adminSubject("secret-set")],
+		["routing-loosen", adminSubject("routing-loosen")],
+		["auto-draft", adminSubject("auto-draft")],
+		["bind-address", adminSubject("bind-address")],
+		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
+		["pin-change", adminSubject("pin-change")],
+		["export", exported],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
 		["plugin-upgrade", adminSubject("plugin-upgrade")],
@@ -444,7 +524,14 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "AdminAccountConnectSubject",
 		email: "AdminAccountSubject",
 		chat: "AdminAccountSubject",
+		"secret-set": "AdminSecretSetSubject",
+		"routing-loosen": "AdminRoutingLoosenSubject",
+		"auto-draft": "AdminAutoDraftEnableSubject",
+		"bind-address": "AdminBindAddressSubject",
+		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
+		"pin-change": "AdminPinChangeSubject",
+		export: "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
 		"plugin-upgrade": "AdminPluginUpgradeSubject",
@@ -456,7 +543,14 @@ export function adminCases(): ApiCase[] {
 		"connect-chat": "account.connect",
 		email: "account.disconnect",
 		chat: "account.disconnect",
+		"secret-set": "tool.secret-set",
+		"routing-loosen": "policy.routing-loosen",
+		"auto-draft": "policy.auto-draft-enable",
+		"bind-address": "access.bind-address-add",
+		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",
+		"pin-change": "security.pin-change",
+		export: "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
 		"plugin-upgrade": "plugin.upgrade",
@@ -784,6 +878,36 @@ export function adminCases(): ApiCase[] {
 	] as const)
 		refuse(`account-${label}`, "email", subject);
 
+	// The wanted set in its request: every set in canonical order, and nothing the hub reads itself.
+	const wanted = {
+		kind: "security.device-capabilities",
+		ids: [id.candidate],
+		capabilities: ["read", "draft", "organize"],
+	};
+	for (const [label, change, valid] of [
+		["one", { capabilities: ["read"] }, true],
+		["every", { capabilities: capabilityOrder }, true],
+		["admin-only", { capabilities: ["admin"] }, true],
+		["empty", { capabilities: [] }, false],
+		["null", { capabilities: null }, false],
+		["string", { capabilities: "read" }, false],
+		["unordered", { capabilities: ["draft", "read"] }, false],
+		["duplicate", { capabilities: ["read", "read"] }, false],
+		["unknown", { capabilities: ["read", "owner"] }, false],
+		["host", { capabilities: ["host:sms"] }, false],
+		["upper-case", { capabilities: ["READ"] }, false],
+		["map-element", { capabilities: [{ read: null }, "draft"] }, false],
+		["bad-id", { ids: [id.candidate.toLowerCase()] }, false],
+		["current", { current: ["read"] }, false],
+		["name", { name: "Work laptop" }, false],
+	] as const)
+		schema(
+			`request-security.device-capabilities-${label}`,
+			"OperationRequest",
+			{ ...wanted, ...change },
+			valid,
+		);
+
 	// Device subjects: the grant rules, then each member.
 	for (const grant of grantSets) {
 		const subject = { ...device, current: grant.current, capabilities: grant.capabilities };
@@ -811,6 +935,63 @@ export function adminCases(): ApiCase[] {
 		refuse(`device-${label}`, "device", subject);
 	accept("device-name-64", "device", { ...device, name: "x".repeat(64) });
 	accept("device-other-key", "device", { ...device, signingKey: otherKey });
+
+	// One mailbox to one age public key, never to a secret one, in the request and in the record.
+	const badRecipients = [
+		["null", null],
+		["empty", ""],
+		["list", [ageRecipient]],
+		["upper-case", ageRecipient.toUpperCase()],
+		["mixed-case", ageRecipient.replace("sy", "SY")],
+		["61", ageRecipient.slice(0, -1)],
+		["63", `${ageRecipient}q`],
+		["line-feed", `${ageRecipient}\n`],
+		["leading-space", ` ${ageRecipient}`],
+		["other-prefix", ageRecipient.replace("age1", "agf1")],
+		...["1", "b", "i", "o"].map(
+			(letter) => [`letter-${letter}`, ageRecipient.replace("0", letter)] as const,
+		),
+		// The secret form cut to a public key's length, so that only its text refuses it.
+		["secret-key", `AGE-SECRET-KEY-1${"Q".repeat(46)}`],
+		["secret-key-lower-case", `age-secret-key-1${"q".repeat(46)}`],
+	] as const;
+	for (const key of Object.keys(exported))
+		refuse(`export-missing-${key}`, "export", without(exported, key));
+	for (const [label, change] of [
+		["path", { path: "mail-export" }],
+		["created", { createdAt }],
+		["scope-upper-case", { scope: "EXPORT" }],
+		["scope-backup", { scope: "backup" }],
+		["channel-chat", { channel: "chat" }],
+		["account-lower-case", { account: id.account.toLowerCase() }],
+		["alias-upper-case", { alias: "Gmail-1" }],
+		["address-upper-case-domain", { address: "owner@Example.test" }],
+	] as const)
+		refuse(`export-${label}`, "export", { ...exported, ...change });
+	for (const [label, recipient] of badRecipients)
+		refuse(`export-recipient-${label}`, "export", { ...exported, recipient });
+	refuse("export-chat-account", "export", {
+		...without(exported, "address"),
+		channel: "chat",
+		teamId: "T0123ABCD",
+		selfUserId: "U0123ABCD",
+	});
+	for (const [label, change, valid] of [
+		["recipient", {}, true],
+		...badRecipients.map(
+			([label, recipient]) => [`recipient-${label}`, { recipient }, false] as const,
+		),
+		["bad-id", { ids: [id.account.toLowerCase()] }, false],
+		["scope", { scope: "export" }, false],
+		["address", { address: "owner@example.test" }, false],
+		["path", { path: "mail-export" }, false],
+	] as const)
+		schema(
+			`request-data.export-${label}`,
+			"OperationRequest",
+			{ kind: "data.export", ids: [id.account], recipient: ageRecipient, ...change },
+			valid,
+		);
 
 	// Back up now only.
 	for (const [label, subject] of [
@@ -933,6 +1114,10 @@ export function adminCases(): ApiCase[] {
 		["key", "device", device, "signingKey", otherKey],
 		["paired", "device", device, "pairedAt", pairedAt + 1],
 		["current", "device", device, "current", ["read"]],
+		["account", "export", exported, "account", id.author],
+		["alias", "export", exported, "alias", "gmail-2"],
+		["address", "export", exported, "address", "other@example.test"],
+		["recipient", "export", exported, "recipient", `age1${"q".repeat(58)}`],
 		[
 			"capabilities",
 			"device",
@@ -1017,7 +1202,7 @@ export function adminCases(): ApiCase[] {
 		);
 	add("response-operation-review-refused-kind", "response", {
 		route: "operation-review",
-		value: part(adminFixture("security.pin-change", device), "review"),
+		value: part(adminFixture("security.key-rotate", device), "review"),
 	});
 	add("response-operation-review-refused-export", "response", {
 		route: "operation-review",

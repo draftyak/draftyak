@@ -21,6 +21,7 @@ const binding: Binding = {
 	security: "f".repeat(64),
 	policy: "1".repeat(64),
 };
+const FINITE_END = Date.parse("2027-01-31T23:59:59Z");
 const exceptions = BOUNDED_TUPLES.map(([name, version, advisory], index) => ({
 	name,
 	version,
@@ -472,6 +473,7 @@ describe("explicit release-or-validated-fix policy version", () => {
 
 describe("explicit schema2 release authority", () => {
 	it.each([-1, 0, 1])("checks the finite graph term at final completion offset %s", (offset) => {
+		expect(CURRENT_FINITE_GRAPH_TERM.expiresAt).toBe(FINITE_END);
 		const { record, input } = renewedFixture();
 		const scopedBinding = { ...binding, graph: CURRENT_FINITE_GRAPH_TERM.digest };
 		const now = CURRENT_FINITE_GRAPH_TERM.expiresAt + offset;
@@ -479,7 +481,7 @@ describe("explicit schema2 release authority", () => {
 			...record,
 			releaseBasisSchemaVersion: 2,
 			binding: scopedBinding,
-			review: { at: "2026-11-18T13:15:04Z", due: "2026-11-25T13:15:04Z" },
+			review: { at: "2027-01-30T13:15:04Z", due: "2027-02-06T13:15:04Z" },
 			exceptions: [],
 		};
 		const result = evaluate({

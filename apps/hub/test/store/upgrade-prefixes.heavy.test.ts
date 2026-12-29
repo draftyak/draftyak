@@ -101,13 +101,21 @@ function upgraded(old: Rows): Rows {
 			old.plugin_registry_identities ??
 			rows("plugin_generations").map(({ version_id, generation, state, ...identity }) => identity),
 		// content 0006: when an old message arrived, and through what, stays unknown.
+		// content 0007: a message with a text names the stored bytes that the text was read from.
 		content_messages: rows("content_messages").map((row) => ({
 			received_at: null,
 			ingress_source_id: null,
+			raw_ref:
+				rows("content_parsed_messages").find((text) => text.message_id === row.id)?.raw_ref ?? null,
 			...row,
 		})),
 		// content 0005: every stored body is numbered and indexed.
-		content_parsed_messages: searchable(rows("content_parsed_messages")),
+		// content 0007: the old digest covers the labels of that time, so they stay with the text.
+		content_parsed_messages: searchable(rows("content_parsed_messages")).map((row) => ({
+			digest_labels: rows("content_messages").find((message) => message.id === row.message_id)
+				?.label_json as string,
+			...row,
+		})),
 	};
 }
 
@@ -185,6 +193,7 @@ async function expectUpgrade(applied: Readonly<Record<string, number>>): Promise
 
 	inspect(old.filename, hub.key, (db) => {
 		expect(db.pragma("foreign_key_check")).toEqual([]);
+		db.exec("INSERT INTO content_parsed_fts(content_parsed_fts,rank) VALUES('integrity-check',1)");
 		expectRows(allRows(db), upgraded(old.rows));
 		const after = ledgers(db);
 		for (const [namespace, rows] of Object.entries(old.ledgers)) {

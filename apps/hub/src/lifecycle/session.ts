@@ -10,12 +10,23 @@ import {
 import path from "node:path";
 import { inspect, types } from "node:util";
 import type { IdentityProvider } from "@draftyak/extensions";
+import type { HubMode } from "@draftyak/protocol/hub-runtime";
+import { type InstanceLookup, noInstances } from "../ai/instances/lookup.ts";
 import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
 	type NativeDraftReads,
 } from "../api/device/draft-context.ts";
+import {
+	createNativeOutboxReadContext,
+	type NativeOutboxReadContext,
+} from "../api/device/outbox-context.ts";
 import { AuditChain } from "../audit/chain.ts";
+import {
+	createNativeGmailSignInHandle,
+	type NativeGmailSignInHandle,
+} from "../channels/gmail/connection/native-sign-in.ts";
+import type { GmailSignIn } from "../channels/gmail/connection/sign-in.ts";
 import { EventLog } from "../events/log.ts";
 import { singleOwnerIdentity } from "../extensions/free/identity.ts";
 import {
@@ -32,9 +43,9 @@ import {
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import {
-	createNativeAccountApprovalsHandle,
+	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
-	type NativeAccountApprovalsHandle,
+	type NativeApprovalsHandle,
 } from "../identity/native-account-approvals.ts";
 import {
 	createNativePairingWindowsHandle,
@@ -45,11 +56,18 @@ import {
 import { PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
+import {
+	captureHubComposition,
+	entryMigrations,
+	type HubComposition,
+} from "../kernel/composition.ts";
 import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
+import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
+import { BUNDLED_PLUGINS, type BundledPlugin } from "../plugins/installer/policy.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
 import { pins as snapshotPins } from "../plugins/registry/values.ts";
@@ -69,8 +87,20 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
+import {
+	createNativeMailServicesHandle,
+	type NativeMailServices,
+	type NativeMailServicesHandle,
+} from "../sync/native-mail-services.ts";
+import { startMaintenance } from "./maintenance.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
+import {
+	type ComposedModule,
+	composeModule,
+	type HubSessionComposition,
+} from "./session-composition.ts";
+import type { HubLifecycle } from "./state.ts";
 
 export type HubSessionErrorCode =
 	| "SESSION_OPTIONS"
@@ -85,6 +115,7 @@ export type HubSessionErrorCode =
 	| "IDENTITY_PROVIDER_UNAVAILABLE"
 	| "EXTENSIONS_UNAVAILABLE"
 	| "PLUGINS_UNAVAILABLE"
+	| "COMPOSITION_UNAVAILABLE"
 	| "CLOSE_INCOMPLETE";
 
 /** Fixed and content-free: no path, key material or cause is carried. */
@@ -109,6 +140,12 @@ export interface HubSessionOptions {
 	readonly log?: (entry: ExtensionLogEntry) => void;
 	/** Immutable native startup pins; no request or archive supplies this catalog. */
 	readonly bundles?: readonly BundledPluginPin[];
+	/** One optional module, made for this session alone. */
+	readonly composition?: HubComposition;
+	/** Where the module finds AI instances; without it there are none. */
+	readonly instanceLookup?: InstanceLookup;
+	/** The running hub's. With it the session does its daily maintenance while the hub is ready. */
+	readonly lifecycle?: Pick<HubLifecycle, "state">;
 }
 
 /** The unlocked hub's services. JSON and inspection show none of them. */
@@ -125,6 +162,8 @@ export interface HubSession {
 	/** The captured configured provider, or the native single-owner default; never grants rights. */
 	readonly identityProvider: IdentityProvider;
 	readonly extensions: ExtensionHost;
+	/** Only on a session opened with a composition. */
+	readonly composition?: HubSessionComposition;
 	/** The configured native registry, after genuine bootstrap. Accepts no configuration arguments. */
 	plugins(): Promise<PluginRegistry>;
 	/** Account approvals bound to this original session. Accepts no configuration arguments. */
@@ -134,6 +173,7 @@ export interface HubSession {
 	/**
 	 * Closes the extensions, locks device authority, the PIN service and identity, destroys the audit key, closes
 	 * the store and erases the master key. Idempotent; a store close that fails is retried next call.
+	 * A composed module closes before the audit key is destroyed, whether or not its close succeeds.
 	 */
 	close(): Promise<void>;
 }
@@ -144,7 +184,11 @@ interface Settings {
 	readonly masterKey: MasterKey;
 	readonly clock: TimerClock;
 	readonly log: HubSessionOptions["log"];
+	readonly plugins: readonly BundledPlugin[];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
+	readonly composition: HubComposition | undefined;
+	readonly instanceLookup: InstanceLookup;
+	readonly lifecycle: HubSessionOptions["lifecycle"];
 }
 interface Parts {
 	readonly store: HubStore;
@@ -164,7 +208,7 @@ const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
 const IDENTITY_TABLE =
@@ -200,21 +244,30 @@ interface NativeOwner {
 	rootStat?: BigIntStats;
 	runtimeLifetime?: PluginActivationLifetime;
 	pluginsPromise?: Promise<PluginRegistry>;
-	accountApprovals?: NativeAccountApprovalsHandle;
-	accountApprovalsClosed: boolean;
+	approvals?: NativeApprovalsHandle;
+	approvalsClosed: boolean;
 	deviceAuthority?: NativeDeviceAuthorityHandle;
 	deviceAuthorityClosed: boolean;
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
+	outbox?: NativeOutboxReadContext;
+	outboxClosed: boolean;
 	pairingWindows?: NativePairingWindowsHandle;
 	pairingWindowsClosed: boolean;
+	gmailSignIn?: NativeGmailSignInHandle;
+	gmailSignInClosed: boolean;
 	recovery?: NativeBackupRecoveryHandle;
 	recoveryClosed: boolean;
 	artifacts?: NativeBackupArtifactsHandle;
 	artifactsClosed: boolean;
 	images?: NativeBackupImagesHandle;
 	imagesClosed: boolean;
+	readonly composed: ComposedModule | undefined;
+	composedClosed: boolean;
+	mailServices?: NativeMailServicesHandle;
+	mailServicesClosed: boolean;
+	maintenance?: SchedulerLoop;
 	closePromise?: Promise<void>;
 	stopped: boolean;
 	drained: boolean;
@@ -313,6 +366,13 @@ export function nativeBackupRecovery(session: unknown): NativeBackupRecovery {
 	return facade;
 }
 
+/** Deep consuming seam for the draft and outbox routes; the original Session closes the context. */
+export function nativeOutboxContext(session: unknown): NativeOutboxReadContext {
+	const owner = sessionOwner(session, "open");
+	owner.outbox ??= createNativeOutboxReadContext(session as HubSession, owner.config.masterKey);
+	return owner.outbox;
+}
+
 /** Deep consuming seam; the original Session retains and drains the private handle. */
 export async function nativePairingWindows(
 	...arguments_: unknown[]
@@ -339,6 +399,21 @@ export async function nativePairingWindows(
 	}
 }
 
+/**
+ * Deep consuming seam; the original Session owns and drains its one set of approval services. The
+ * first caller says how the hub runs, or a composed module's operations are refused.
+ */
+export function nativeApprovals(session: unknown, mode?: HubMode): NativeApprovalsHandle {
+	const owner = sessionOwner(session, "open");
+	owner.approvals ??= createNativeApprovalsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+		owner.config.clock,
+		{ pairConfirmSas: nativePairingSas(session as HubSession), ...(mode && { mode }) },
+	);
+	return owner.approvals;
+}
+
 /** Deep consuming seam; decisions about devices stay outside the public Session shape. */
 export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	const owner = sessionOwner(session, "open");
@@ -349,11 +424,6 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 		},
 		masterKey: owner.config.masterKey,
 		clock: owner.config.clock,
-		approvals: () => {
-			(session as HubSession).accountApprovals();
-			if (!owner.accountApprovals) throw new HubSessionError("SESSION_UNAVAILABLE");
-			return owner.accountApprovals;
-		},
 		codeOf: nativePairingSas(session as HubSession),
 		capsule: () => nativeBackupRecovery(session).readCapsule(),
 	});
@@ -361,6 +431,17 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
 		throw new HubSessionError("SESSION_UNAVAILABLE");
 	return facade;
+}
+
+/** Deep consuming seam; the original Session keeps the one Gmail sign-in and closes it. */
+export function nativeGmailSignIn(session: unknown): GmailSignIn {
+	const owner = sessionOwner(session, "open");
+	owner.gmailSignIn ??= createNativeGmailSignInHandle(
+		owner.parts,
+		owner.config.masterKey,
+		owner.config.clock,
+	);
+	return owner.gmailSignIn.get();
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -406,10 +487,30 @@ export function nativeBackupImages(session: unknown): NativeBackupImages {
 		owner.parts.audit,
 		owner.config.folder,
 		owner.config.nativeBinding,
+		owner.config.composition?.entry,
 	);
 	const facade = owner.images.get();
 	assertNativeBackupImagesOwner(session, owner.images);
 	return facade;
+}
+/** Deep consuming seam only; no package-root export or public Session field. */
+export function nativeMailServices(session: unknown): NativeMailServices {
+	try {
+		const owner = sessionOwner(session, "open");
+		const { store, devices, audit } = owner.parts;
+		owner.mailServices ??= createNativeMailServicesHandle(
+			session,
+			store,
+			devices,
+			audit,
+			owner.config.clock,
+		);
+		const services = owner.mailServices.get();
+		sessionOwner(session, "open");
+		return services;
+	} catch {
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	}
 }
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
@@ -433,6 +534,7 @@ export function nativePluginSession(
 			owner.rootStat = rootDirectory(directory);
 			const database = new WorkDatabase(owner.parts.store);
 			owner.native = Object.freeze({
+				hub: owner.parts.identity.hid,
 				store: owner.parts.store,
 				database,
 				devices: owner.parts.devices,
@@ -440,6 +542,7 @@ export function nativePluginSession(
 				events: new EventLog(database, () => owner.config.clock.wallMs()),
 				directory,
 				nativeBinding: owner.config.nativeBinding,
+				plugins: owner.config.plugins,
 				bundles: owner.config.bundles,
 				clock: owner.config.clock,
 			});
@@ -468,6 +571,19 @@ function tryClose(store: HubStore): boolean {
 	}
 }
 
+/** A refused module can leave its migration running: tries the close for five more seconds. */
+async function closeLater(store: HubStore, clock: TimerClock): Promise<boolean> {
+	try {
+		for (let wait = 0; wait < 50; wait++) {
+			await clock.after(100);
+			if (tryClose(store)) return true;
+		}
+	} catch {
+		/* Without a timer the next open retries. */
+	}
+	return false;
+}
+
 /** The PIN service calls wallMs; the extension deadlines call monotonicMs and after. */
 const usableClock = (clock: object): boolean =>
 	["wallMs", "monotonicMs", "after"].every((name) =>
@@ -488,10 +604,13 @@ function settings(options: unknown): Settings {
 		clock = systemClock,
 		log,
 		bundles,
+		composition,
+		instanceLookup = noInstances,
+		lifecycle,
 	} = inertRecord(
 		options,
 		["folder", "nativeBinding", "masterKey"],
-		["clock", "log", "bundles"],
+		["clock", "log", "bundles", "composition", "instanceLookup", "lifecycle"],
 		"config",
 	);
 	if (
@@ -509,16 +628,25 @@ function settings(options: unknown): Settings {
 		clock === null ||
 		types.isProxy(clock) ||
 		!usableClock(clock) ||
-		(log !== undefined && (typeof log !== "function" || types.isProxy(log)))
+		(log !== undefined && (typeof log !== "function" || types.isProxy(log))) ||
+		!isPlainFunction(instanceLookup) ||
+		(lifecycle !== undefined &&
+			(typeof lifecycle !== "object" || lifecycle === null || types.isProxy(lifecycle)))
 	)
 		throw new HubSessionError("SESSION_OPTIONS");
+	const captured = composition === undefined ? undefined : captureHubComposition(composition);
+	const plugins = Object.freeze([...BUNDLED_PLUGINS, ...(captured?.plugins ?? [])]);
 	return {
 		folder,
 		nativeBinding,
 		masterKey,
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
-		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
+		plugins,
+		bundles: bundles === undefined ? undefined : snapshotPins(bundles, plugins),
+		composition: captured,
+		instanceLookup: instanceLookup as InstanceLookup,
+		lifecycle: lifecycle as Settings["lifecycle"],
 	};
 }
 
@@ -585,6 +713,7 @@ function session(
 	admission: DataFolder,
 	folderStat: BigIntStats,
 	parts: Parts,
+	composed: ComposedModule | undefined,
 ): HubSession {
 	const { folder, masterKey } = config;
 	const owner: NativeOwner = {
@@ -595,13 +724,18 @@ function session(
 		phase: "open",
 		stopped: false,
 		drained: false,
-		accountApprovalsClosed: false,
+		approvalsClosed: false,
 		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
+		outboxClosed: false,
 		pairingWindowsClosed: false,
+		gmailSignInClosed: false,
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
+		composed,
+		composedClosed: false,
+		mailServicesClosed: false,
 		storeClosed: false,
 	};
 	const close = (): Promise<void> => {
@@ -614,6 +748,7 @@ function session(
 		const { promise: closing, resolve, reject } = Promise.withResolvers<void>();
 		owner.closePromise = closing;
 		const draining: Promise<void>[] = [];
+		if (owner.maintenance) draining.push(owner.maintenance.stop());
 		if (owner.runtimeLifetime) {
 			try {
 				draining.push(closeRuntimeLifetime.call(owner.runtimeLifetime));
@@ -621,18 +756,28 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		const approvals = owner.accountApprovals;
+		const approvals = owner.approvals;
 		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
+		const outbox = owner.outbox;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
+		const gmailSignIn = owner.gmailSignIn;
 		const images = owner.images;
 		const artifacts = owner.artifacts;
+		const mail = owner.mailServices;
 		if (drafts && !owner.draftReadsClosed) {
 			try {
 				drafts.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (outbox && !owner.outboxClosed) {
+			try {
+				outbox.close();
+			} catch {
+				// Refused from here on; the drain below repeats the cleanup.
 			}
 		}
 		if (artifacts && !owner.artifactsClosed) {
@@ -656,9 +801,23 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				mail.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
 		if (pairingWindows && !owner.pairingWindowsClosed) {
 			try {
 				pairingWindows.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (gmailSignIn && !owner.gmailSignInClosed) {
+			try {
+				gmailSignIn.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -670,7 +829,7 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		if (approvals && !owner.accountApprovalsClosed) {
+		if (approvals && !owner.approvalsClosed) {
 			try {
 				approvals.beginClose();
 			} catch {
@@ -699,11 +858,20 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
-		if (approvals && !owner.accountApprovalsClosed) {
+		if (outbox && !owner.outboxClosed) {
+			// A request that is still running has unwound before this microtask.
+			draining.push(
+				Promise.resolve().then(() => {
+					outbox.close();
+					owner.outboxClosed = true;
+				}),
+			);
+		}
+		if (approvals && !owner.approvalsClosed) {
 			try {
 				draining.push(
 					approvals.close().then(() => {
-						owner.accountApprovalsClosed = true;
+						owner.approvalsClosed = true;
 					}),
 				);
 			} catch {
@@ -743,6 +911,17 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
+		if (gmailSignIn && !owner.gmailSignInClosed) {
+			try {
+				draining.push(
+					gmailSignIn.close().then(() => {
+						owner.gmailSignInClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
 		if (artifacts && !owner.artifactsClosed) {
 			try {
 				draining.push(
@@ -765,14 +944,34 @@ function session(
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
 		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				draining.push(
+					mail.close().then(() => {
+						owner.mailServicesClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
 		let clean = true;
 		if (!owner.stopped) {
 			owner.stopped = true;
 			try {
-				clean = stop(parts);
+				// A composed module still writes audited changes while it closes.
+				clean = stop(composed ? { ...parts, audit: undefined } : parts);
 			} catch {
 				clean = false;
 			}
+		}
+		if (composed && !owner.composedClosed) {
+			draining.push(
+				composed.close().then(() => {
+					destroyAudit.call(parts.audit);
+					owner.composedClosed = true;
+				}),
+			);
 		}
 		const finish = (): void => {
 			if (!owner.storeClosed) {
@@ -839,16 +1038,7 @@ function session(
 	const accountApprovals = (...arguments_: unknown[]): NativeAccountApprovals => {
 		try {
 			if (arguments_.length !== 0) throw new HubSessionError("SESSION_UNAVAILABLE");
-			sessionOwner(result, "open");
-			owner.accountApprovals ??= createNativeAccountApprovalsHandle(
-				result,
-				masterKey,
-				config.clock,
-				nativePairingSas(result),
-			);
-			const approvals = owner.accountApprovals.get();
-			sessionOwner(result, "open");
-			return approvals;
+			return nativeApprovals(result).get().accounts;
 		} catch {
 			throw new HubSessionError("SESSION_UNAVAILABLE");
 		}
@@ -887,6 +1077,7 @@ function session(
 		hubId: identity.hubId,
 		hid: identity.hid,
 		...parts,
+		...(composed ? { composition: composed.services } : {}),
 		plugins,
 		accountApprovals,
 		draftReads,
@@ -895,6 +1086,9 @@ function session(
 	nativeOwners.set(result, owner);
 	Object.defineProperty(result, "toJSON", { value: redacted });
 	Object.defineProperty(result, inspect.custom, { value: redacted });
+	const { clock, log, lifecycle } = config,
+		{ store, audit } = parts;
+	if (lifecycle) owner.maintenance = startMaintenance({ lifecycle, clock, store, audit, log });
 	return Object.freeze(result);
 }
 
@@ -903,8 +1097,10 @@ function session(
  * created only in a folder without other hub state, and an existing one is never created again. A
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
- * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade, also one
+ * of a composition's own schema, then copies the existing database there once, before its first
+ * change; a failed copy refuses. A composition is composed last, under the folder's lock; if it
+ * fails or takes longer than ten seconds, so does the open.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -915,7 +1111,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		erase(offered);
 		throw new HubSessionError("SESSION_OPTIONS");
 	}
-	const { folder, nativeBinding, masterKey, clock, log } = config;
+	const { folder, nativeBinding, masterKey, clock, log, composition } = config;
 	for (const pending of unclosed)
 		if (!pending.store || tryClose(pending.store)) {
 			try {
@@ -937,6 +1133,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		pins: PinService | undefined,
 		devices: DeviceRegistry | undefined,
 		extensions: ExtensionHost | undefined,
+		composed: ComposedModule | undefined,
 		admission: DataFolder | undefined;
 	try {
 		// Authenticate the offered native key before admission creates any filesystem state.
@@ -956,7 +1153,10 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const filename = path.join(folder, DATABASE);
 		const existing = existingDatabase(folder, filename);
 		try {
-			store = openHubStore({ filename, nativeBinding, masterKey, create: !existing });
+			store = openHubStore(
+				{ filename, nativeBinding, masterKey, create: !existing },
+				entryMigrations(composition?.entry),
+			);
 		} catch (error) {
 			throw new HubSessionError(notADatabase(error) ? "UNLOCK_REFUSED" : "STORE_UNAVAILABLE");
 		}
@@ -971,13 +1171,20 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
-		await store.upgrade(migrateHubStore);
+		await store.upgrade(async (upgrading) => {
+			await migrateHubStore(upgrading);
+			if (!composition) return;
+			// Here and not in compose(), so that one copy covers the module's own files too.
+			code = "COMPOSITION_UNAVAILABLE";
+			await upgrading.migrate(composition.entry.namespace);
+			code = "STORE_UNAVAILABLE";
+		});
 		assertFolder(admission, folder, folderStat);
 		// Every session can then remove its copies, and keeps one before any later migration.
 		if (!established) store.enableSnapshots(snapshots);
 		const auditKey = deriveKey.call(masterKey, "audit");
 		try {
-			audit = new AuditChain(auditKey);
+			audit = new AuditChain(auditKey, clock);
 		} finally {
 			auditKey.fill(0);
 		}
@@ -996,19 +1203,36 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		});
 		code = "IDENTITY_PROVIDER_UNAVAILABLE";
 		const identityProvider = extensions.providers("identity")[0] ?? singleOwnerIdentity(devices);
+		if (composition) {
+			code = "COMPOSITION_UNAVAILABLE";
+			// The extensions can have taken a while to start.
+			assertFolder(admission, folder, folderStat);
+			composed = await composeModule(composition, {
+				store,
+				audit,
+				devices,
+				pins,
+				masterKey,
+				clock,
+				lookup: config.instanceLookup,
+			});
+		}
 		assertFolder(admission, folder, folderStat);
-		return session(config, admission, folderStat, {
-			store,
-			audit,
-			identity,
-			pins,
-			devices,
-			identityProvider,
-			extensions,
-		});
+		return session(
+			config,
+			admission,
+			folderStat,
+			{ store, audit, identity, pins, devices, identityProvider, extensions },
+			composed,
+		);
 	} catch (error) {
-		stop({ extensions, devices, pins, identity, audit });
-		if (store && !tryClose(store) && admission) unclosed.add({ store, admission });
+		stop({ extensions, devices, pins, identity });
+		if (composed) await composed.close();
+		stop({ audit });
+		let closed = !store || tryClose(store);
+		erase(masterKey);
+		if (store && !closed && composition) closed = await closeLater(store, clock);
+		if (!closed && admission) unclosed.add({ store, admission });
 		else if (admission) {
 			try {
 				admission.release();
@@ -1016,7 +1240,6 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 				unclosed.add({ store, admission });
 			}
 		}
-		erase(masterKey);
 		live.delete(folder);
 		throw error instanceof HubSessionError ? error : new HubSessionError(code);
 	}

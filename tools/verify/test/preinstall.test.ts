@@ -11,6 +11,7 @@ import {
 	listingLines,
 	packageDirs,
 } from "../lib/listing.ts";
+import { judgePins } from "../lib/pins.ts";
 import { Checkout } from "../lib/safe-fs.ts";
 import { capture } from "../lib/spawn.ts";
 import { type PreinstallDeps, preinstallMain } from "../preinstall.ts";
@@ -106,6 +107,7 @@ function deps(
 			calls.push(`checkout ${root === repo.dir ? "<repo>" : root}`);
 			return new Checkout(root, undefined, { allowedRoots: [`${HELD}/`] });
 		},
+		judgePins,
 	};
 	return { value, lines, calls };
 }
@@ -450,6 +452,7 @@ describe("the pre-install check with its real listing and package folders", () =
 			listCheckout: (root) => listCheckout(root, { env: gitEnvOf(repo) }),
 			packageDirs,
 			checkout: (root) => new Checkout(root),
+			judgePins,
 		};
 	};
 

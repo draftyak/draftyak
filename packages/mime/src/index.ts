@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { domainToASCII } from "node:url";
 import { EmailAddress } from "@draftyak/protocol/entities/common";
 import MailComposer, { type MailComposerOptions } from "nodemailer/lib/mail-composer";
+import { encodeWord } from "nodemailer/lib/mime-funcs";
 import { copyAddresses, copyClaimStamp, copyMimeInput } from "./data.ts";
 import {
 	type ClaimStamp,
@@ -75,6 +76,12 @@ export function textSha256(text: string): string {
 		.digest("hex");
 }
 
+// Sent as it is, such a subject would be shown decoded, or folding it would leave a line of nothing
+// but white space, which some readers take for the end of the headers.
+function subjectText(subject: string): string {
+	return /=\?|^[ \t]|[ \t]{2}|[ \t]$/.test(subject) ? encodeWord(subject, "Q", 52) : subject;
+}
+
 export function normalizeSubject(subject: string): string {
 	if (typeof subject !== "string") throw new MimeError("BAD_INPUT");
 	if (
@@ -97,7 +104,8 @@ function stampOptions(stamp: ClaimStamp): void {
 		!Number.isSafeInteger(stamp.dateMs) ||
 		stamp.dateMs % 1000 !== 0 ||
 		!Number.isFinite(new Date(stamp.dateMs).getTime()) ||
-		!/^[0-9a-f]{16,64}$/.test(stamp.mimeBoundary) ||
+		// The composer adds 14 characters, and RFC 2046 5.1.1 allows a boundary of 70.
+		!/^[0-9a-f]{16,56}$/.test(stamp.mimeBoundary) ||
 		!/^[A-Za-z0-9_-]{16,64}$/.test(stamp.uploadBoundary)
 	)
 		throw new MimeError("BAD_STAMP");
@@ -131,17 +139,20 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 	if ((input.references?.length ?? 0) > MAX_REFERENCES) throw new MimeError("TOO_MANY_REFERENCES");
 	if (input.inReplyTo !== undefined) messageId(input.inReplyTo);
 	for (const id of input.references ?? []) messageId(id);
-	const list: Record<string, string> = {};
+	// Prepared, because the composer would turn a value with a quoted phrase into encoded words.
+	const list: Record<string, { prepared: true; foldLines: true; value: string }> = {};
 
 	for (const [name, value] of Object.entries(input.list ?? {})) {
 		header(value);
-		if (!/^[\x20-\x7e]{1,998}$/.test(value)) throw new MimeError("BAD_LIST_HEADER");
+		// A blank header would be left out without a word.
+		if (!/^[\x20-\x7e]{1,998}$/.test(value) || value.trim() === "")
+			throw new MimeError("BAD_LIST_HEADER");
 		list[
 			`List-${name
 				.split("-")
 				.map((part) => part[0]?.toUpperCase() + part.slice(1))
 				.join("-")}`
-		] = value;
+		] = { prepared: true, foldLines: true, value: value.trim() };
 	}
 	let bytes = Buffer.byteLength(input.text) + Buffer.byteLength(input.subject);
 	for (const item of input.attachments ?? []) {
@@ -164,8 +175,8 @@ function options(input: MimeInput, stamp: ClaimStamp): MailComposerOptions {
 		to: input.to.map(mailbox),
 		cc: (input.cc ?? []).map(mailbox),
 		bcc: (input.bcc ?? []).map(mailbox),
-		subject: input.subject,
-		text: input.text,
+		subject: subjectText(input.subject),
+		text: input.text.replace(/\r\n?/g, "\n"),
 		...(input.inReplyTo === undefined ? {} : { inReplyTo: input.inReplyTo }),
 		...(input.references === undefined ? {} : { references: [...input.references] }),
 		messageId: stamp.messageId,

@@ -2,16 +2,20 @@ import { createHash, generateKeyPairSync, type KeyObject, sign } from "node:cryp
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { describe, expect, it } from "vitest";
 import { verifyNativeAppRelease } from "../../src/installer/native-app-release.ts";
-import { BUNDLED_PLUGIN_IDS } from "../../src/plugins/installer/policy.ts";
+import {
+	BUNDLED_PLUGIN_IDS,
+	BUNDLED_PLUGINS,
+	type BundledPlugin,
+} from "../../src/plugins/installer/policy.ts";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const domain = Buffer.from("DraftYak native application release v1\0");
 const refusal = "Native application release refused.";
 const MiB = 1024 * 1024;
 
-function fixture() {
-	const bundles = BUNDLED_PLUGIN_IDS.map((id, index) => ({
-		id: id as string,
+function fixture(ids: readonly string[] = BUNDLED_PLUGIN_IDS) {
+	const bundles = ids.map((id, index) => ({
+		id,
 		package: {
 			name: `@draftyak/${id}`,
 			version: `${index + 1}.2.3`,
@@ -55,9 +59,9 @@ function signature(bytes: Uint8Array, prefix = domain): Buffer {
 	return sign(null, Buffer.concat([prefix, bytes]), privateKey);
 }
 
-function verify(value: unknown) {
+function verify(value: unknown, plugins?: readonly BundledPlugin[]) {
 	const bytes = encode(value);
-	return verifyNativeAppRelease(bytes, signature(bytes), publicKey);
+	return verifyNativeAppRelease(bytes, signature(bytes), publicKey, plugins);
 }
 
 function refused(bytes: Uint8Array, signed: Uint8Array = signature(bytes), key = publicKey): void {
@@ -116,6 +120,23 @@ describe("native application release data", () => {
 		manifest.platform = platform;
 		manifest.arch = arch;
 		expect(verify(manifest).platform).toBe(platform);
+	});
+
+	it("holds each plugin of the list it is given exactly once", () => {
+		const plan: BundledPlugin = {
+			id: "ai-plan",
+			kind: "ai-provider",
+			profiles: ["responses-plan-v1"],
+		};
+		const plugins = [...BUNDLED_PLUGINS, plan];
+		const manifest = fixture(plugins.map(({ id }) => id));
+		expect(verify(manifest, plugins)).toEqual(manifest);
+		expect(() => verify(manifest)).toThrow(refusal);
+		expect(() => verify(fixture(), plugins)).toThrow(refusal);
+		const last = row(manifest.bundles, 5);
+		last.id = "channel-gmail";
+		last.package.name = "@draftyak/channel-gmail";
+		expect(() => verify(manifest, plugins)).toThrow(refusal);
 	});
 
 	it("requires the exact key, signature, domain and signed version, pin and file bytes", () => {
