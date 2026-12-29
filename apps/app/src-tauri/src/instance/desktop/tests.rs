@@ -7,12 +7,13 @@ use std::thread;
 use std::time::Duration;
 
 use draftyak_protocol::sign::base64url_encode;
-use draftyak_transport::key_store::testing::TestStore;
+use draftyak_transport::key_store::{StoreError, testing::TestStore};
 use serde_json::json;
 use tauri::{WebviewUrl, WebviewWindowBuilder, async_runtime, test::mock_app};
 
 use super::*;
 use crate::autostart;
+use crate::clipboard::tests::Board;
 use crate::native_profile::{ProfileClaim, tests::Folder};
 use crate::pairing::{Connector, Now, Setup, Surroundings, intake::Intake};
 use crate::quit::{QuitScreen, flow::Page};
@@ -114,6 +115,10 @@ impl Surroundings for Elsewhere {
 
     fn open(&self) {}
 
+    fn refusal(&self) -> Option<StoreError> {
+        None
+    }
+
     fn changed(&self) {}
 }
 
@@ -138,6 +143,7 @@ fn a_further_start_asks_at_once_whether_the_hub_has_confirmed_this_computer() {
         fs::write(folder.join("pairing.json"), kept.to_string()).unwrap();
         let connector = Connector::open(Setup {
             surroundings: Arc::new(Elsewhere(trust)),
+            clipboard: Arc::new(Board::default()),
             folder: folder.join(""),
             device_name: "DYTEST".into(),
             now: Now::new(|| NOW),
