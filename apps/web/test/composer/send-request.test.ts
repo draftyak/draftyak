@@ -972,6 +972,15 @@ describe("a send that is over", () => {
 		expect(inPanel()).toEqual([]);
 	});
 
+	it("isn't hidden by the end of the reply when it may have gone out", async () => {
+		const earlier = proposal(60, "NEEDS_REAPPROVAL", { rev: 2, stateReason: "not_found" });
+		const h = await shown({ current: current(2), items: [earlier] });
+		act(() => void h.controller.discard(DRAFT, 2));
+		const ended = current(2, undefined, undefined, { state: "discarded" });
+		await act(() => h.waiting("discard").answer({ outcome: "discarded", current: ended }));
+		expect(news()).toBe(`This reply was discarded, so it can't be sent. ${EARLIER}`);
+	});
+
 	it("allows no other request before the open one is answered", async () => {
 		const h = await shown();
 		press(now());
