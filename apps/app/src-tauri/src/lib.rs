@@ -53,6 +53,7 @@ pub mod transport_adapter;
 pub mod tray;
 #[cfg(any(feature = "desktop", feature = "desktop-tests", test))]
 pub mod trust;
+pub mod upgrade;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod window_security;
 
@@ -75,6 +76,7 @@ pub fn run() -> Result<(), &'static str> {
     let builder = quit::native::serve(tauri::Builder::default(), &isolation, site.clone());
     let builder = shell::configure(builder, isolation);
     let app = startup::start(builder, context, &choice, quiet, |app| {
+        upgrade::desktop::note(app.handle());
         let held = native_profile::desktop::hold(app, choice.clone(), launch.request)?;
         if held {
             hub_host::desktop::manage(app.handle(), &choice)?;
@@ -87,6 +89,7 @@ pub fn run() -> Result<(), &'static str> {
             startup::when_ready(app, &event, || {
                 hub_host::desktop::begin(app, &choice, site.clone())?;
                 native_profile::desktop::listen(app);
+                upgrade::desktop::watch(app);
                 Ok(())
             });
             shutdown::native::on_event(app, &event);

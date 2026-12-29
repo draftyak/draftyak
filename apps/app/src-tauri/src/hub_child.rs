@@ -34,7 +34,7 @@ const DATA_DIRECTORY: &str = "DRAFTYAK_DATA_DIR";
 /// The hub's store in the data directory, and what SQLite has yet to write into it.
 const STORE_FILES: [&str; 2] = ["draftyak.db", "draftyak.db-wal"];
 /// The installers put the hub into a folder of this name.
-const RUNTIME_FOLDER: &str = "hub-runtime";
+pub(crate) const RUNTIME_FOLDER: &str = "hub-runtime";
 // Everything else stays out, above all PATH and the NODE_* variables.
 const KEPT_VARIABLES: [&str; 15] = [
     "SystemRoot",
