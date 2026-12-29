@@ -1,6 +1,7 @@
 import type { EventFrame as Frame } from "@draftyak/protocol/device-api";
 import { vi } from "vitest";
 import WebSocket from "ws";
+import type { OpenNativeDraftingSources } from "../../src/api/device/drafting-context.ts";
 import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
 import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -37,6 +38,8 @@ export interface RunningHub {
 export interface RunningHubOptions extends Partial<HubSessionOptions> {
 	/** Without one the hub refuses every request to send. */
 	readonly footerPolicy?: NativeOutboxFooterPolicy;
+	/** Without it every request for a draft is refused. */
+	readonly drafting?: OpenNativeDraftingSources;
 }
 /**
  * The product listener over a prepared folder, with the session it opened for itself. With a version
@@ -44,7 +47,7 @@ export interface RunningHubOptions extends Partial<HubSessionOptions> {
  */
 export async function openRunningHub(
 	fixture: Pick<SessionFixture, "folder" | "key">,
-	{ footerPolicy, ...parts }: RunningHubOptions = {},
+	{ footerPolicy, drafting, ...parts }: RunningHubOptions = {},
 	version?: string,
 ): Promise<RunningHub & { close(): Promise<void> }> {
 	const actual = HubSessions.openHubSession;
@@ -62,6 +65,9 @@ export async function openRunningHub(
 				...(footerPolicy && { footerPolicy }),
 				...(version === undefined ? {} : { version }),
 			}),
+			undefined,
+			undefined,
+			drafting,
 		);
 		if (!session) throw new Error("The context opened no session");
 		return { port: context.endpoint.port, session, close: () => context.close() };

@@ -344,7 +344,8 @@ export class NativeDrafting {
 		active.classification = classification;
 		this.#write(active, (scope) => {
 			this.#current(scope, active);
-			routeRun.call(this.#runs, scope, active.run, classification.resolution.destination);
+			// A route is only given when it leads where the target says.
+			routeRun.call(this.#runs, scope, active.run, this.#target.destination);
 		});
 		return classification.resolution;
 	}

@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { openNativeDraftingSources } from "../ai/drafting-source.ts";
 import {
 	closeFailedNativeDeviceContext,
 	type NativeDeviceApiContext,
@@ -210,6 +211,7 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 				Object.freeze({ ...DEVICE_API, version }),
 				bootstrapSecret,
 				recoveryCode,
+				openNativeDraftingSources,
 			);
 			// An open that failed and couldn't close everything gets one more try.
 			lifecycle.addStopStep(() =>
