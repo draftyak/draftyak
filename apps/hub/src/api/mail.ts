@@ -11,15 +11,18 @@ import {
 	MessageBody,
 	MessagePage,
 } from "@draftyak/protocol/inbox-api";
+import type { BlobRef } from "@draftyak/protocol/normalized-change";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
 import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { deviceApiError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { EventLog } from "../events/log.ts";
+import { DeviceRegistry } from "../identity/devices.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { id } from "../jobs/values.ts";
 import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
+import type { MetadataAccountRef } from "../sync/account-ref.ts";
 import {
 	cursorOf,
 	NEWEST,
@@ -55,6 +58,17 @@ export class MailReadError extends Error {
 	}
 }
 
+/** A listed attachment and the stored mail that it is taken from. For the hub itself, never for a page. */
+export interface MailAttachmentSource {
+	readonly messageId: string;
+	readonly sha256: string;
+	readonly size: number;
+	readonly account: MetadataAccountRef;
+	readonly raw: BlobRef;
+	readonly rawSha256: string;
+	readonly rawBytes: number;
+}
+
 /** Undefined never says why: unknown, foreign, outdated and unparsed ids look the same. */
 export interface NativeMailReads {
 	pageConversations(
@@ -68,6 +82,14 @@ export interface NativeMailReads {
 		before: string | null,
 	): MessagePage | undefined;
 	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | undefined;
+	/** Only for a hash that `getMessageBody` lists with the message. */
+	getAttachmentSource(
+		peer: NativeDevicePeer,
+		messageId: string,
+		sha256: string,
+	): MailAttachmentSource | undefined;
+	/** Whether the hub still has this very mail of this very account. It asks for nobody's right. */
+	holdsSource(source: MailAttachmentSource): boolean;
 }
 
 interface Thread extends Position {
@@ -86,13 +108,16 @@ interface MessageRow extends MetadataDigestRow {
 	readonly parsedThreadId: string;
 	readonly metadataDigest: string;
 	readonly digestLabels: string | null;
+	readonly rawRef: string;
 	readonly rawSha256: string;
+	readonly rawBytes: number;
 	readonly parsedDigest: string;
 	readonly json: string;
 }
 interface StoredMessage {
 	readonly metadata: MetadataDigestRow;
 	readonly mail: ParsedMail;
+	readonly raw: Pick<MailAttachmentSource, "raw" | "rawSha256" | "rawBytes">;
 	readonly bytes: number;
 }
 interface Read<T> {
@@ -106,6 +131,7 @@ const readStore = HubStore.prototype.read;
 const getAccount = NativeAccounts.prototype.getInTransaction;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const assertGrant = Authorizer.prototype.assertCurrentGrant;
+const registryState = DeviceRegistry.prototype.state;
 const nativeNow = Date.now;
 
 const MAX_LABELS = 256;
@@ -132,16 +158,23 @@ const OLDEST = `SELECT m.id AS id FROM ${PARSED} WHERE ${IN_THREAD}
 const LABELS = `SELECT l.value AS label FROM ${PARSED} JOIN json_each(m.label_json) l
  WHERE ${IN_THREAD} GROUP BY l.value
  ORDER BY l.value IN ('INBOX','UNREAD') DESC,l.value LIMIT ${MAX_LABELS + 2}`;
+const OWN_MESSAGE =
+	"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?";
 // The first nine columns have the names and the order that the metadata digest was made with.
 const MESSAGE = `SELECT m.id AS messageId,m.provider_id AS providerId,c.provider_id AS threadId,
  m.conversation_id AS conversationId,m.internal_date AS internalDate,m.label_json AS labelJson,
  m.size_bytes AS sizeBytes,m.ingress_source_id AS ingressSourceId,m.received_at AS receivedAt,
  p.provider_id AS parsedProviderId,p.thread_id AS parsedThreadId,p.metadata_digest AS metadataDigest,
- p.digest_labels AS digestLabels,p.raw_sha256 AS rawSha256,p.parsed_digest AS parsedDigest,
- p.parsed_json AS json
+ p.digest_labels AS digestLabels,p.raw_ref AS rawRef,p.raw_sha256 AS rawSha256,p.raw_bytes AS rawBytes,
+ p.parsed_digest AS parsedDigest,p.parsed_json AS json
  FROM ${PARSED} JOIN main.content_conversations c
  ON c.id=m.conversation_id AND c.account_id=m.account_id AND c.generation=m.generation AND c.user_id=m.user_id
  WHERE ${SHOWN} AND p.message_id=?`;
+
+// Every change of an account's record starts its next generation, also the one that removes it.
+const HELD = `SELECT 1 FROM main.content_messages m JOIN main.accounts a
+ ON a.id=m.account_id AND a.generation=m.generation AND a.user_id=m.user_id
+ WHERE m.id=? AND m.raw_ref=? AND m.account_id=? AND m.generation=? AND a.account_json IS NOT NULL`;
 
 function unavailable(): never {
 	throw new MailReadError("UNAVAILABLE");
@@ -206,7 +239,9 @@ function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage 
 		parsedThreadId,
 		metadataDigest,
 		digestLabels,
+		rawRef,
 		rawSha256,
+		rawBytes,
 		parsedDigest,
 		json,
 		...metadata
@@ -220,7 +255,12 @@ function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage 
 		return unavailable();
 	const mail = JSON.parse(json) as ParsedMail;
 	if (mail.rawSha256 !== rawSha256) return unavailable();
-	return { metadata, mail, bytes: Buffer.byteLength(json, "utf8") };
+	return {
+		metadata,
+		mail,
+		raw: { raw: { ref: rawRef }, rawSha256, rawBytes },
+		bytes: Buffer.byteLength(json, "utf8"),
+	};
 }
 
 /** Rows until the page, the answer or the work is full; one row always fits. */
@@ -470,15 +510,40 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 			getMessageBody(peer, messageId): MessageBody | undefined {
 				const selected = requestId(messageId);
 				return answer(peer, (sql, owner) => {
-					const found = located(
-						sql,
-						owner,
-						"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?",
-						selected,
-					);
+					const found = located(sql, owner, OWN_MESSAGE, selected);
 					const mail = found && stored(sql, found.box, selected);
 					return mail && Object.freeze(MessageBody.parse(body(found.box, mail)));
 				});
+			},
+			getAttachmentSource(peer, messageId, sha256): MailAttachmentSource | undefined {
+				const selected = requestId(messageId);
+				return answer(peer, (sql, owner) => {
+					const found = located(sql, owner, OWN_MESSAGE, selected);
+					const message = found && stored(sql, found.box, selected);
+					const file = message?.mail.attachments.find((listed) => listed.sha256 === sha256);
+					if (found === undefined || message === undefined || file === undefined) return undefined;
+					const { accountId, generation, pluginInstanceId, mode } = found.box;
+					const ownerEpoch = apply(registryState, devices, [sql]).epoch;
+					return Object.freeze({
+						messageId: selected,
+						sha256,
+						size: file.size,
+						account: { accountId, generation, pluginInstanceId, ownerEpoch, mode },
+						...message.raw,
+					});
+				});
+			},
+			holdsSource({ messageId, raw, account }): boolean {
+				try {
+					admitted();
+					return apply(readStore, store, [
+						(sql: SqlReader): boolean =>
+							sql.get(HELD, [messageId, raw.ref, account.accountId, account.generation]) !==
+							undefined,
+					]) as boolean;
+				} catch {
+					return false;
+				}
 			},
 		};
 		admitted();

@@ -65,6 +65,8 @@ export interface ReceivedMail {
 	/** An earlier message's, to receive that message once more, or again after a resume. */
 	readonly providerId?: string;
 	readonly internalDate?: number;
+	/** The whole mail, in place of the one that the fields above make. */
+	readonly raw?: Uint8Array;
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -202,7 +204,8 @@ export function mailbox(
 		const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
 		return database.write((scope) => parsed.commit(scope, source, mail));
 	};
-	const mailBytes = ({ from, to, subject, headers = [], body }: ReceivedMail) =>
+	const mailBytes = ({ from, to, subject, headers = [], body, raw }: ReceivedMail): Uint8Array =>
+		raw ??
 		new TextEncoder().encode(
 			[
 				`From: ${from ?? "Sender <sender@example.invalid>"}`,

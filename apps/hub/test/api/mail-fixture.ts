@@ -85,6 +85,32 @@ export function parsedMail(changes: Partial<ParsedMail> = {}): ParsedMail {
 	};
 }
 
+/** Hands an account and its stored mail to another user. */
+export function giveAccount(store: HubStore, accountId: string, userId: string): void {
+	store.write((tx) => {
+		const rows = tx.all<Record<string, string | number>>(
+			"SELECT * FROM main.content_parsed_messages WHERE account_id=?",
+			[accountId],
+		);
+		tx.run(
+			"UPDATE main.accounts SET user_id=?,account_json=json_set(account_json,'$.userId',?) WHERE id=?",
+			[userId, userId, accountId],
+		);
+		for (const table of ["content_conversations", "content_messages"])
+			tx.run(`UPDATE main.${table} SET user_id=? WHERE account_id=?`, [userId, accountId]);
+		// The update of a message removes its parsed copy.
+		const hex = (value: unknown): string => Buffer.from(String(value)).toString("hex");
+		for (const { seq: _, ...row } of rows) {
+			const scope_token = String(row.scope_token).replace(hex(row.user_id), hex(userId));
+			const values = Object.values({ ...row, user_id: userId, scope_token });
+			tx.run(
+				`INSERT INTO main.content_parsed_messages(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
+				values,
+			);
+		}
+	});
+}
+
 /** The hub file as a first sync leaves it: the session's own schemas and the stored mail. */
 async function createMailSchemas(storage: SessionFixture): Promise<void> {
 	const migrations = {
@@ -211,30 +237,7 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 				id: account.id,
 				plugin: account.pluginInstanceId,
 				rawRef: blob.ref,
-				give(userId) {
-					store.write((tx) => {
-						const rows = tx.all<Record<string, string | number>>(
-							"SELECT * FROM main.content_parsed_messages WHERE account_id=?",
-							[account.id],
-						);
-						tx.run(
-							"UPDATE main.accounts SET user_id=?,account_json=json_set(account_json,'$.userId',?) WHERE id=?",
-							[userId, userId, account.id],
-						);
-						for (const table of ["content_conversations", "content_messages"])
-							tx.run(`UPDATE main.${table} SET user_id=? WHERE account_id=?`, [userId, account.id]);
-						// The update of a message removes its parsed copy.
-						const hex = (value: string): string => Buffer.from(value).toString("hex");
-						for (const { seq: _, ...row } of rows) {
-							const scope_token = String(row.scope_token).replace(hex(account.userId), hex(userId));
-							const values = Object.values({ ...row, user_id: userId, scope_token });
-							tx.run(
-								`INSERT INTO main.content_parsed_messages(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
-								values,
-							);
-						}
-					});
-				},
+				give: (userId) => giveAccount(store, account.id, userId),
 				relabel(messageId, labels) {
 					const row = store.read((sql) =>
 						sql.get<{ providerId: string; threadId: string }>(
