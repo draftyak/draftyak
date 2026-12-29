@@ -14,6 +14,7 @@ it.each([
 	["OPEN_REFUSED", /database couldn't be opened/],
 	["HUB_STORE_UNAVAILABLE", /database couldn't be opened/],
 	["NATIVE_BINDING_MISSING", /Install DraftYak again/],
+	["APP_FILES_CHANGED", /being replaced.*opens again by itself.*install DraftYak again/],
 	["SIDECAR_START_FAILED", /security program/],
 	["LAUNCH_FLAGS", /environment variable/],
 	["HUB_FOLDER_UNREADABLE", /disk isn't full/],
