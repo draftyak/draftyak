@@ -180,7 +180,10 @@ impl Kind {
             Self::AdvertisedAddressesSet => "New pairing codes follow this setting now.",
             Self::DeviceCapabilities => "The device has the rights that were shown.",
             Self::DataExport => "The hub accepted this and prepares the two files.",
-            Self::DataBackup => "The hub accepted this and makes the backup.",
+            Self::DataBackup => {
+                "The hub accepted this and makes the backup. DraftYak asks where to save it once it \
+                 is ready."
+            }
             Self::PluginInstall | Self::PluginUpgrade => "The hub accepted this.",
             Self::ToolSecretSet => "The hub stored the key, encrypted.",
             Self::PinChange => "The new PIN counts from now on. The old one doesn't any more.",
@@ -497,7 +500,10 @@ impl Operation {
             Kind::DeviceCapabilities => more_rights(subject, clock)?,
             Kind::DataExport => export::mailbox(subject)?,
             Kind::DataBackup if subject["scope"] == "backup" => vec![Block::Text {
-                text: "The hub makes one encrypted backup of its data for this computer.".into(),
+                text: "The hub makes one encrypted backup of all that it keeps itself, such as \
+                       accounts, devices, drafts and settings. Your mail and chats aren't in it: a \
+                       restored hub fetches them again. Only your recovery code opens the backup."
+                    .into(),
             }],
             Kind::DataBackup => return None,
             Kind::PluginInstall | Kind::PluginUpgrade => plugin(subject)?,
