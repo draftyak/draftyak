@@ -122,10 +122,10 @@ function recorder(
 			signals.push(signal);
 			return overrides.write ? overrides.write(bytes, signal) : Promise.resolve();
 		},
-		commit: (signal) => {
+		commit: (signal, ...heard) => {
 			log.push("commit");
 			signals.push(signal);
-			return overrides.commit ? overrides.commit(signal) : Promise.resolve({ ref });
+			return overrides.commit ? overrides.commit(signal, ...heard) : Promise.resolve({ ref });
 		},
 		abort: () => {
 			log.push("abort");
@@ -186,6 +186,32 @@ function redefine(part: string, define: (value: unknown) => PropertyDescriptor):
 function observed(value: unknown, ran: () => void): object {
 	return new Proxy(Object(value) as object, new Proxy({}, { get: () => ran() }));
 }
+
+describe("what the writer hears about the message", () => {
+	const entity = '{"id":"m-1","labelIds":["SENT"],"raw":"Zg"}';
+	async function heard(asked?: string, json = entity): Promise<unknown[]> {
+		const commit = vi.fn(async (..._heard: unknown[]) => ({ ref: newId() }));
+		await writeJsonMember(
+			createJsonMemberDecoder("raw"),
+			source([text(json)]),
+			recorder({ commit }).writer,
+			live(),
+			asked,
+		);
+		const [, ...others] = commit.mock.calls[0] ?? [];
+		return others;
+	}
+
+	it("is what the answer says about the very message that was asked for", async () => {
+		expect(await heard("m-1")).toEqual([{ id: "m-1", labelIds: ["SENT"] }]);
+	});
+
+	it("is nothing when another message answers, or when the request named none", async () => {
+		expect(await heard("m-2")).toEqual([]);
+		expect(await heard()).toEqual([]);
+		expect(await heard("m-1", '{"id":"m-1","raw":"Zg"}')).toEqual([]);
+	});
+});
 
 describe("admitting a decoded-member fetch", () => {
 	it.each(vectors.requests)("$id: admits only a valid decoded-member GET", ({ params, valid }) => {
