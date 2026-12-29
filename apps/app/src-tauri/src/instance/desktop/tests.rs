@@ -41,6 +41,10 @@ impl QuitScreen for Ended {
     fn exit(&mut self, certain: bool) {
         (self.0)(certain);
     }
+
+    fn restart(&mut self) {
+        panic!("a shutdown is an end")
+    }
 }
 
 fn system(exit: impl FnMut(bool) + Send + 'static) -> System {

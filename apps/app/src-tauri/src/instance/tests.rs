@@ -74,15 +74,16 @@ fn a_quiet_start_and_a_shutdown_go_with_a_profile_and_a_link() {
 }
 
 #[test]
-fn a_start_in_place_of_this_one_keeps_only_the_profile() {
+fn a_start_in_place_of_this_one_keeps_only_the_profile_and_whether_it_is_quiet() {
     let link = format!("draftyak://pair#{CODE}");
     let link = link.as_str();
     for profile in [&[][..], &["--profile", "work"]] {
         let kept = [&["DYTEST"][..], profile].concat();
         for more in [&[][..], &["--minimized"], &[link], &["--minimized", link]] {
             let started = [&kept[..], more].concat();
-            let arguments = again(started.iter().map(OsString::from).collect());
-            assert_eq!(arguments, kept);
+            let again = |quiet| again(started.iter().map(OsString::from).collect(), quiet);
+            assert_eq!(again(false), kept);
+            assert_eq!(again(true), [&kept[..], &["--minimized"]].concat());
         }
     }
 }

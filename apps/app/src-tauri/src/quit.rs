@@ -30,6 +30,8 @@ pub trait QuitScreen: Send {
     /// Closes every window, waits until they are gone and ends the app. `certain` tells whether the
     /// hub is known to have stopped.
     fn exit(&mut self, certain: bool);
+    /// Closes every window as [`Self::exit`] does, and starts the app again in place of this one.
+    fn restart(&mut self);
 }
 
 /// A handle to Quit's thread. Every call returns at once.
@@ -63,6 +65,7 @@ impl Quit {
                         Effect::Close => screen.close(),
                         Effect::Stop(drain) => own.stop(ending.clone(), drain),
                         Effect::Exit(certain) => return screen.exit(certain),
+                        Effect::Restart => return screen.restart(),
                     }
                 }
             }
@@ -91,6 +94,12 @@ impl Quit {
     /// Closes the app without asking, for a closing session or an installer.
     pub fn end(&self, drain: Duration) {
         self.send(Event::Ends(drain));
+    }
+
+    /// Lets the hub finish and starts the app again from its new files. Nothing happens while the
+    /// owner is asked about Quit, so whoever calls this has to call it again later.
+    pub fn restart(&self) {
+        self.send(Event::Replaced);
     }
 
     fn send(&self, event: Event) {

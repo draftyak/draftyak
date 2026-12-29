@@ -13,6 +13,7 @@ use tauri::{
 use super::QuitScreen;
 use super::flow::Page;
 use super::site::{Choice, Go, LABEL, SCHEME, Site};
+use crate::startup::InTheTray;
 use crate::tray::native::{keep_reachable, log, resident};
 use crate::window_security::{IsolationOrigin, private_directory};
 
@@ -98,6 +99,17 @@ impl<R: Runtime> Screen<R> {
             thread::sleep(LOOK_AGAIN);
         }
     }
+
+    /// WebView2 keeps a window's data folder open until its webview is destroyed.
+    fn close_all(&self) {
+        self.wait_until(|app| {
+            let windows = app.webview_windows();
+            for window in windows.values() {
+                let _ = window.destroy();
+            }
+            windows.is_empty()
+        });
+    }
 }
 
 fn choose<R: Runtime>(app: &AppHandle<R>, choice: Choice) {
@@ -136,15 +148,18 @@ impl<R: Runtime> QuitScreen for Screen<R> {
         }
     }
 
-    /// WebView2 keeps a window's data folder open until its webview is destroyed.
     fn exit(&mut self, certain: bool) {
-        self.wait_until(|app| {
-            let windows = app.webview_windows();
-            for window in windows.values() {
-                let _ = window.destroy();
-            }
-            windows.is_empty()
-        });
+        self.close_all();
         self.app.exit(i32::from(!certain));
+    }
+
+    fn restart(&mut self) {
+        let main = crate::window_security::MAIN_LABEL;
+        let window = self.app.get_webview_window(main);
+        if window.is_none_or(|window| window.is_minimized().unwrap_or(false)) {
+            self.app.manage(InTheTray);
+        }
+        self.close_all();
+        self.app.request_restart();
     }
 }
