@@ -52,10 +52,11 @@ mod system {
 
 #[cfg(target_os = "linux")]
 mod system {
+    use tauri::Manager;
     use tokio::sync::oneshot;
 
     use super::*;
-    use crate::clipboard::linux;
+    use crate::{clipboard::linux, window_security::TRUSTED_LABEL};
 
     /// The clipboard belongs to the thread that runs the windows.
     struct System<R: Runtime>(AppHandle<R>);
@@ -67,13 +68,15 @@ mod system {
     impl<R: Runtime> Clipboard for System<R> {
         fn text(&self, longest: usize) -> Answer<'_, Option<Zeroizing<String>>> {
             Box::pin(async move {
-                let (answer, text) = oneshot::channel();
+                let (asker, text) = oneshot::channel();
+                let app = self.0.clone();
                 // Whatever goes wrong there drops the sender, and that is an answer too.
                 let ask = move || {
+                    let parent = app
+                        .get_webview_window(TRUSTED_LABEL)
+                        .and_then(|window| window.gtk_window().ok());
                     let hint = "Paste the pairing code here.";
-                    let _ = linux::text_or_ask("Pairing code", hint, longest, move |text| {
-                        let _ = answer.send(text.map(Zeroizing::new));
-                    });
+                    let _ = linux::text_or_ask(parent, "Pairing code", hint, longest, asker);
                 };
                 self.0.run_on_main_thread(ask).map_err(|_| Unavailable)?;
                 text.await.map_err(|_| Unavailable)

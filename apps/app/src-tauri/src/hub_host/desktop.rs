@@ -20,6 +20,7 @@ use crate::clipboard;
 use crate::device_store::DeviceStore;
 use crate::forget_window::{self, OwnHub};
 use crate::hub_api::HubApi;
+use crate::link_registration;
 use crate::native_profile::desktop::data_directory;
 use crate::onboarding::{
     self, FirstRun, choice::Choice, recovery::RecoveryKeeper, steps::HubStage,
@@ -116,7 +117,8 @@ pub(crate) fn begin<R: Runtime>(
         Place::Take => shell::open_panel(&own, panel),
         Place::IfFree => shell::open_panel_if_free(&own, panel),
     });
-    pairing::native::start(app, choice, around, show);
+    let register = link_registration::native::register;
+    pairing::native::start(app, choice, around, show, register);
     Ok(())
 }
 

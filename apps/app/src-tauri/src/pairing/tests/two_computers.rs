@@ -46,7 +46,8 @@ async fn a_second_computer_has_no_rights_until_both_screens_were_compared() {
     );
     let clipboard = Arc::new(second.board.clone());
     let mut shows_code = PairingPanel::new(reach, clipboard, Timer::system());
-    at_the_hub(&mut shows_code, "open", Some(PIN)).await;
+    let code = at_the_hub(&mut shows_code, "open", Some(PIN)).await;
+    assert!(shown(&code).contains(&hub_id(&hub.hid)));
     at_the_hub(&mut shows_code, "copy", None).await;
 
     let app = second.start().await;

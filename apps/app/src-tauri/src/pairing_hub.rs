@@ -111,6 +111,7 @@ fn news(shared: &Mutex<News>) -> MutexGuard<'_, News> {
 /// The hub's code on this screen. Dropping it ends the window at the hub.
 struct Shown {
     code: Zeroizing<String>,
+    hub_id: String,
     addresses: Vec<String>,
     ends: Duration,
     news: Arc<Mutex<News>>,
@@ -176,7 +177,7 @@ impl PairingPanel {
         let asked_at = self.timer.now();
         let body = Zeroizing::new([r#"{"pin":""#, pin, r#"","role":"device"}"#].concat());
         let window = hub.open_window(body.as_bytes()).await?;
-        let (code, addresses) = read_code(window.body(), &hub.names()?.hub)?;
+        let (code, hub_id, addresses) = read_code(window.body(), &hub.names()?.hub)?;
         let news = Arc::new(Mutex::new(News::default()));
         let (named, names) = mpsc::unbounded_channel();
         let first = Waiting {
@@ -187,6 +188,7 @@ impl PairingPanel {
         };
         Ok(Shown {
             code,
+            hub_id,
             addresses,
             ends: asked_at + WINDOW,
             window: tokio::spawn(hold(window, self.timer.clone(), news.clone())),
@@ -199,8 +201,8 @@ impl PairingPanel {
     }
 }
 
-/// The code and the addresses in it, for the paired hub only.
-fn read_code(body: &[u8], hub: &str) -> Result<(Zeroizing<String>, Vec<String>), Failure> {
+/// The code, its hub's `DYK-` ID and the addresses in it, for the paired hub only.
+fn read_code(body: &[u8], hub: &str) -> Result<(Zeroizing<String>, String, Vec<String>), Failure> {
     const INVALID: Failure = Failure::refused("HUB_ANSWER_INVALID");
     let answer = jcs::parse_strict(body).map_err(|_| INVALID)?;
     let code = Zeroizing::new(answer["pairingCode"].as_str().ok_or(INVALID)?.to_owned());
@@ -214,7 +216,8 @@ fn read_code(body: &[u8], hub: &str) -> Result<(Zeroizing<String>, Vec<String>),
     if pin != hub {
         return Err(Failure::refused("PAIR_CODE_OTHER_HUB"));
     }
-    Ok((code, payload.native_addresses().to_vec()))
+    let hub_id = payload.preview().hub_id;
+    Ok((code, hub_id, payload.native_addresses().to_vec()))
 }
 
 /// Keeps the window open until the hub ends it.
@@ -334,7 +337,13 @@ impl Shown {
                 "The code was used or has ended. Looking for the device.",
             )];
         }
-        let mut facts = vec![line("Pairing code", &self.code)];
+        let mut facts = vec![
+            line("Pairing code", &self.code),
+            Fact {
+                note: Some("The other device has to show the same ID.".to_owned()),
+                ..line("Hub ID", &self.hub_id)
+            },
+        ];
         facts.extend(self.addresses.iter().map(|address| Fact {
             note: local_only(address).then(|| "This computer only".to_owned()),
             ..line("Address in the code", address)
