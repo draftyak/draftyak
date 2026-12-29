@@ -482,6 +482,7 @@ fn every_failure_has_a_fixed_code() {
     for code in ["DYTEST_CODE_2", &longest] {
         assert_eq!(ended(Some(code)), code);
     }
+    assert_eq!(ended(Some("STORE_UNAVAILABLE")), "HUB_STORE_UNAVAILABLE");
     for code in [
         "",
         "_DYTEST",
@@ -489,6 +490,7 @@ fn every_failure_has_a_fixed_code() {
         "DYTEST CODE",
         "dytest",
         &format!("{longest}A"),
+        &format!("STORE_{}", &longest[6..]),
     ] {
         assert_eq!(ended(Some(code)), HUB_ENDED_TOO_OFTEN);
     }
@@ -516,6 +518,32 @@ fn two_profiles_run_their_hubs_side_by_side() {
     assert_eq!(scenes[1].count("shutdown"), 0);
     assert_eq!(ready(&hosts[1]), second);
     assert_eq!(hosts[1].stop(PATIENCE), Ok(()));
+}
+
+#[test]
+fn a_paired_computer_finds_its_hub_whatever_was_chosen() {
+    let answers = || json!(vec![status(DEVICE, 3); 8]);
+    let scene = Scene::new(&[]);
+    let _own = scene.own_hub(answers());
+    let host = scene.host(accept());
+    host.start(Mode::Connect).unwrap();
+    ready(&host);
+    assert_eq!(host.state().mode, Some(Mode::Hub));
+    assert_eq!(host.start(Mode::Connect), Err(HUB_MODE_FIXED));
+
+    let scene = Scene::new(&["serve"]);
+    let key = HubKey::new();
+    let pairs = paired(&scene.records, PROFILE, &key, answers());
+    let _elsewhere = async_runtime::block_on(pairs);
+    let host = scene.host(accept());
+    host.start(Mode::Hub).unwrap();
+    shown(&host, Device::Confirmed);
+    let state = host.state();
+    assert_eq!(
+        (state.mode, state.hub),
+        (Some(Mode::Connect), HubPhase::Off)
+    );
+    assert_eq!(scene.count("started"), 0);
 }
 
 #[test]

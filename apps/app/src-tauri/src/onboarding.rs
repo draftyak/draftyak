@@ -24,7 +24,7 @@ pub mod setup;
 #[cfg(any(feature = "desktop", test))]
 pub mod steps;
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::{fs, future::Future, io, path::Path, pin::Pin, sync::Arc, thread, time::Duration};
 
 use crate::shell::Mode;
 
@@ -36,6 +36,18 @@ pub trait FirstRun: Send + Sync {
     fn select(self: Arc<Self>, mode: Mode) -> Work;
     /// Opens the next unfinished step in the approval window, if there is one.
     fn open_setup(self: Arc<Self>) -> Work;
+}
+
+/// Renames a file or a folder. Windows refuses that while another program has it open, such as a
+/// virus scanner, so this waits up to a second for the end of that.
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    for _ in 0..20 {
+        if fs::rename(from, to).is_ok() {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    fs::rename(from, to)
 }
 
 /// Work that can wait for the disk or for the owner to unlock a keychain, away from the async

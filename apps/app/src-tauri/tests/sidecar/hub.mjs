@@ -125,6 +125,7 @@ if (run === "refuse-key") await fail("DYTEST_KEY_REFUSED");
 if (run === "refuse-code") await fail("RECOVERY_CODE_REFUSED");
 if (run === "opens-slowly" || extras.includes("slow")) block(plan.opensFor);
 if (run === "opens-forever") block();
+if (run === "refuse-store") await fail("STORE_UNAVAILABLE");
 if (run === "partial-frame") {
 	await send('{"ready":tr', 60);
 	process.exit(0);

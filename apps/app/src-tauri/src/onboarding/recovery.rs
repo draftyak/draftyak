@@ -3,7 +3,7 @@
 //! request, and it is deleted here as soon as its owner has typed two of its groups back.
 
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     hash::{BuildHasher, RandomState},
     io,
@@ -16,7 +16,7 @@ use draftyak_transport::key_store::{
 };
 use zeroize::Zeroizing;
 
-use super::{blocking, done::Done, lost_code::LostCodePanel};
+use super::{blocking, done::Done, lost_code::LostCodePanel, rename};
 use crate::approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work};
 use crate::master_key::is_hub_file;
 
@@ -26,8 +26,11 @@ const HUB_FILE_BYTES: u64 = 94;
 /// The hub's name for the unused database of a first start that was cut off
 /// (`apps/hub/src/lifecycle/first-run.ts`).
 const UNFINISHED: &str = "draftyak.db.unfinished";
+/// The folder that takes the files of an old hub, until all of them are in it.
+const MOVING: &str = "replaced-hub-unfinished";
 const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
 const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
+const NOT_CLEARED: &str = "HUB_FOLDER_NOT_CLEARED";
 const GONE: &str = "This computer doesn't have the recovery code of your hub, so it can't show it. Without that code, nobody can open a backup of this hub.";
 
 /// Whether the hub that runs now may get an owner.
@@ -95,6 +98,9 @@ impl RecoveryKeeper {
     ) -> Result<Option<Zeroizing<[u8; 20]>>, &'static str> {
         let plan = std::mem::replace(&mut *self.plan(), Plan::Usual);
         let store = self.store()?;
+        if let Some(folder) = (self.folder)() {
+            end_move(&folder).map_err(|_| NOT_CLEARED)?;
+        }
         if plan == Plan::NewHub {
             self.put_aside(|name| is_hub_file(name) || is_unfinished(name))?;
             store.forget().map_err(StoreError::code)?;
@@ -195,7 +201,7 @@ impl RecoveryKeeper {
 
     fn put_aside(&self, goes: impl Fn(&OsStr) -> bool) -> Result<(), &'static str> {
         let folder = (self.folder)().ok_or(PROFILE_LOST)?;
-        move_aside(&folder, goes).map_err(|_| "HUB_FOLDER_NOT_CLEARED")
+        move_aside(&folder, goes).map_err(|_| NOT_CLEARED)
     }
 
     fn hub_has_code(&self) -> Result<bool, &'static str> {
@@ -208,39 +214,68 @@ impl RecoveryKeeper {
     }
 }
 
-/// Moves what `goes` names into a new folder beside it and deletes nothing. If one file can't move,
-/// all stay: a hub that lost only some of them no longer says what is wrong with it.
-fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
+fn names(folder: &Path, wanted: impl Fn(&OsStr) -> bool) -> io::Result<Vec<OsString>> {
     let mut names = Vec::new();
     for entry in fs::read_dir(folder)? {
         let name = entry?.file_name();
-        if goes(&name) {
+        if wanted(&name) {
             names.push(name);
         }
     }
+    Ok(names)
+}
+
+/// Ends a move that was cut off, so that no hub starts with only some of its files. What is left of
+/// the old one gets the others back and says again what is wrong with it. If nothing is left, or
+/// something took their place, the move is complete.
+fn end_move(folder: &Path) -> io::Result<()> {
+    let moved = match names(&folder.join(MOVING), |_| true) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        moved => moved?,
+    };
+    let taken = moved.iter().any(|name| folder.join(name).exists());
+    if taken || names(folder, is_hub_file)?.is_empty() {
+        number(folder)
+    } else {
+        move_back(folder)
+    }
+}
+
+fn move_back(folder: &Path) -> io::Result<()> {
+    let place = folder.join(MOVING);
+    for name in names(&place, |_| true)? {
+        rename(&place.join(&name), &folder.join(name))?;
+    }
+    fs::remove_dir(place)
+}
+
+/// Gives the folder of a complete move its own name, under which it stays.
+fn number(folder: &Path) -> io::Result<()> {
+    let mut places = (1..=100).map(|number| folder.join(format!("replaced-hub-{number}")));
+    let free = places.find(|place| !place.exists());
+    rename(
+        &folder.join(MOVING),
+        &free.ok_or(io::ErrorKind::AlreadyExists)?,
+    )
+}
+
+/// Moves what `goes` names into a new folder beside it and deletes nothing. If one file can't move,
+/// all stay: a hub that lost only some of them no longer says what is wrong with it.
+fn move_aside(folder: &Path, goes: impl Fn(&OsStr) -> bool) -> io::Result<()> {
+    let names = names(folder, goes)?;
     if names.is_empty() {
         return Ok(());
     }
-    let mut number = 1;
-    let place = loop {
-        let place = folder.join(format!("replaced-hub-{number}"));
-        match fs::create_dir(&place) {
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && number < 100 => {
-                number += 1;
-            }
-            made => break made.map(|()| place)?,
-        }
-    };
-    for (at, name) in names.iter().enumerate() {
-        if let Err(error) = fs::rename(folder.join(name), place.join(name)) {
-            for name in &names[..at] {
-                let _ = fs::rename(place.join(name), folder.join(name));
-            }
-            let _ = fs::remove_dir(&place);
-            return Err(error);
-        }
+    let place = folder.join(MOVING);
+    fs::create_dir(&place)?;
+    let moved = names
+        .iter()
+        .try_for_each(|name| rename(&folder.join(name), &place.join(name)))
+        .and_then(|()| number(folder));
+    if moved.is_err() {
+        let _ = move_back(folder);
     }
-    Ok(())
+    moved
 }
 
 /// With the side files of a database, because the hub opens it once more before it replaces it.

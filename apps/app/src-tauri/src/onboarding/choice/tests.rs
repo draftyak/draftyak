@@ -139,6 +139,42 @@ fn a_choice_that_led_to_nothing_can_be_taken_back_both_ways() {
     assert_eq!(host.state().mode, Some(Mode::Connect));
 }
 
+// Only Windows keeps a file in its place while another program has it open.
+#[cfg(windows)]
+#[test]
+fn a_file_that_another_program_has_open_takes_another_choice_once_it_is_closed() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let folder = Folder::new();
+    let file = choice(&folder);
+    keep(&file, Mode::Connect);
+    let open = || {
+        let mut shared = fs::OpenOptions::new();
+        shared
+            .read(true)
+            .share_mode(1)
+            .open(folder.join(FILE))
+            .unwrap()
+    };
+    let held = open();
+    let closing = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
+    keep(&file, Mode::Hub);
+    closing.join().unwrap();
+    assert_eq!(content(&folder).as_deref(), Some(HUB));
+
+    let held = open();
+    let refused = select(&file, Mode::Connect, |_| Ok(()));
+    assert_eq!(refused, Err("HUB_MODE_UNAVAILABLE"));
+    assert_eq!(content(&folder).as_deref(), Some(HUB));
+    assert!(!folder.join(DRAFT).exists());
+    drop(held);
+    keep(&file, Mode::Connect);
+    assert_eq!(content(&folder).as_deref(), Some(CONNECT));
+}
+
 #[test]
 fn a_damaged_or_newer_file_starts_nothing_and_is_never_overwritten() {
     let long = format!("{HUB}{}", " ".repeat(300));

@@ -327,11 +327,49 @@ fn a_failure_tells_by_its_code_what_the_owner_can_do() {
         ("STORE_UNAVAILABLE", HubStage::StoreFailed),
         ("STORE_WRITE_FAILED", HubStage::StoreFailed),
         ("STORE_CORRUPT", HubStage::Failed),
+        ("HUB_STORE_UNAVAILABLE", HubStage::Failed),
         ("OPEN_REFUSED", HubStage::Failed),
         ("HUB_ENDED_TOO_OFTEN", HubStage::Failed),
     ] {
         assert_eq!(HubStage::failed(code), stage, "{code}");
     }
+}
+
+// The app's own host needs the feature.
+#[cfg(feature = "desktop")]
+#[test]
+fn a_hub_that_can_not_open_its_database_brings_no_help_for_the_password_store() {
+    use std::time::Duration;
+
+    use tauri::async_runtime::block_on;
+    use tokio::time::timeout;
+
+    use crate::hub_host::{HubPhase, tests as hubs};
+
+    let (scene, hub) = (Scene::new(), hubs::Scene::new(&["refuse-store"]));
+    let host = Arc::new(hub.host(hubs::accept()));
+    let panels = Arc::<Mutex<Vec<Value>>>::default();
+    let desk = panels.clone();
+    let steps = Arc::new(Steps::new(
+        Choice::in_folder(&scene.folder.join("")),
+        host.clone(),
+        scene.keeper(),
+        || None,
+        Box::new(move |panel| {
+            desk.lock().unwrap().push(shown(&*panel)["title"].clone());
+            Ok(())
+        }),
+    ));
+    block_on(steps.clone().select(Mode::Hub)).unwrap();
+    let mut states = host.watch();
+    let ended = states.wait_for(|state| matches!(state.hub, HubPhase::Failed(_)));
+    let ended = block_on(async { timeout(Duration::from_secs(60), ended).await.is_ok() });
+    assert!(ended, "{:?}", host.state());
+    assert_eq!(block_on(steps.changed()), Ok(()));
+    assert_eq!(*panels.lock().unwrap(), Vec::<Value>::new());
+    assert_eq!(block_on(steps.open_setup()), Err("SETUP_HUB_NOT_READY"));
+    let phase = HubPhase::Failed("HUB_STORE_UNAVAILABLE".into());
+    assert_eq!(host.state().hub, phase);
 }
 
 #[tokio::test]
