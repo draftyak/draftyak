@@ -4035,7 +4035,7 @@ describe("one-task CI heavy shards", () => {
 		).toContain("must preserve");
 	});
 	it.each([
-		["cheap", 60],
+		["cheap", 90],
 		["full", 30],
 		["windows", 90],
 		["macos", 30],
