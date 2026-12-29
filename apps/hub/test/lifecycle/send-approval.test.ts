@@ -56,6 +56,7 @@ const [
 	{ envelope },
 	{ channelChange, chatRoom, messageChange },
 	{ credential },
+	{ approvedPlugins },
 	{ FakeChannel },
 	{ closeSessionTransport, nativeBinding, sessionFixture, sessionTransport },
 ] = await Promise.all([
@@ -77,6 +78,7 @@ const [
 	import("../m4-pending-admin/fixture.ts"),
 	import("../outbox/chat-room-fixture.ts"),
 	import("../outbox/claim-port-fixture.ts"),
+	import("../plugins/activation/approved-plugins.ts"),
 	import("./send-path-fixture.ts"),
 	import("./session-helpers.ts"),
 ]);
@@ -85,7 +87,8 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const POLICY = Object.freeze({ footer: "DYTEST footer" });
 const ROOT = "1700000000.000100";
-const CHANNEL = { channelId: "CDYTEST0001" };
+/** The one that the stand-in for Slack answers for. */
+const CHANNEL = { channelId: "C0DYTEST01" };
 const REFUSED = "SESSION_UNAVAILABLE";
 const WAIT = { timeout: 15 * SECOND };
 
@@ -111,7 +114,7 @@ interface Reply {
 interface Waiting extends Reply {
 	readonly id: string;
 }
-/** Leaves a folder with the owner's device and one saved reply. */
+/** Leaves a folder with the owner's device, the channel's plugin switched on and one saved reply. */
 async function saved(kind: Kind = "email"): Promise<Reply> {
 	const key = fixture.key();
 	const session = await fixture.open({ masterKey: key });
@@ -120,15 +123,18 @@ async function saved(kind: Kind = "email"): Promise<Reply> {
 		await store.migrate(namespace);
 	const native = await sessionTransport(session, key, fixture.folder);
 	const device = await bootstrap(native);
+	const plugins = await approvedPlugins({ store, audit, devices });
+	const pluginInstanceId = await plugins.switchOn(kind);
+	await plugins.close();
 	const parts = { store, audit, devices, key, ownerUserId: owner(native) };
-	const box = mailbox(parts);
+	const box = mailbox({ ...parts, ...(kind === "email" && { pluginInstanceId }) });
 	const vault = new CredentialVault(store, audit, key);
 	try {
 		let account: Account = box.account;
 		let content: DraftContent = emailContent({ body: "DYTEST answer" });
 		let draft = kind === "email" ? box.answer(await box.receive()) : undefined;
 		if (!draft) {
-			const room = chatRoom(parts);
+			const room = chatRoom({ ...parts, pluginInstanceId });
 			room.apply(channelChange(CHANNEL), messageChange(ROOT, CHANNEL));
 			account = room.account;
 			content = { channel: "chat", threadTs: ROOT, broadcast: false, body: "DYTEST answer" };
@@ -284,7 +290,7 @@ function change({ session }: Hub, { account }: Waiting, changes: Partial<Account
 /** A change of the account, and the state it leaves a send in that was approved before. */
 const CHANGES = [
 	["paused", { status: "paused" }, "APPROVED"],
-	["read-only", { mode: "read_only" }, "NEEDS_REAPPROVAL"],
+	["read-only", { mode: "read_only" }, "CANCELLED"],
 ] as const;
 
 describe("a reply that the owner asked to send", () => {
