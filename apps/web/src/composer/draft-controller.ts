@@ -5,6 +5,8 @@ import type { OutboxItem } from "@draftyak/protocol/entities/outbox";
 import {
 	ConversationDrafts,
 	DRAFT_HISTORY_ITEMS,
+	type DraftDiscardRequest,
+	DraftDiscardResult,
 	DraftRevisionPage,
 	type DraftSaveRequest,
 	DraftSaveResult,
@@ -35,6 +37,11 @@ export interface DraftsClient {
 		value: DraftSaveRequest,
 		options?: CallOptions,
 	): Promise<DraftSaveResult>;
+	discardDraft(
+		draftId: string,
+		value: DraftDiscardRequest,
+		options?: CallOptions,
+	): Promise<DraftDiscardResult>;
 	pageOutboxItems(
 		accountId: string,
 		before?: string | null,
@@ -47,7 +54,7 @@ export interface DraftText {
 	readonly body: string;
 	/** The revision the text was written on. */
 	readonly baseRev: number;
-	/** A save is under way or its outcome isn't known yet, so no other save may start. */
+	/** A save or a discard is under way or its outcome isn't known yet, so no save may start. */
 	readonly saving: boolean;
 }
 
@@ -61,6 +68,15 @@ export interface DraftEditor {
 }
 
 type SaveOutcome = "idle" | "saved" | "conflict" | "locked" | "refused" | "failed";
+/** waiting and locked: a send holds the draft, one that waits for approval or an approved one. */
+type DiscardOutcome =
+	| "idle"
+	| "discarded"
+	| "conflict"
+	| "waiting"
+	| "locked"
+	| "refused"
+	| "failed";
 
 export interface ReadyDraft {
 	readonly status: "ready";
@@ -79,6 +95,8 @@ export interface ReadyDraft {
 	readonly refresh: "idle" | "pending" | "failed" | "retrying";
 	/** checking: no answer came and the draft is read back. unknown: that failed as well. */
 	readonly save: SaveOutcome | "saving" | "checking" | "unknown";
+	/** What became of the owner's wish to discard the draft, in the same way. */
+	readonly discard: DiscardOutcome | "discarding" | "checking" | "unknown";
 	/** The editor holds text of the owner that isn't saved. */
 	readonly changed: boolean;
 	/** That text was written on an older revision than the current one. */
@@ -130,6 +148,8 @@ export interface DraftController {
 	keepMine(): Promise<void>;
 	/** Drops the owner's text and shows the newer revision. */
 	takeNewer(): void;
+	/** Discards the draft with its unsaved text, unless it has a newer revision than this one. */
+	discard(draftId: string, expectedRev: number): Promise<void>;
 	/** False when the owner wants to stay with the text on the screen. Ask before every way out. */
 	confirmLeave(): Promise<boolean>;
 	stay(): void;
@@ -140,6 +160,24 @@ export interface DraftController {
 }
 
 export type SendAnswer = Exclude<DraftSendResult, { readonly kind: "refused" }>;
+
+/** Why the draft can't be discarded at the moment. */
+export type DiscardBlock = "ended" | "discarding" | "saving" | "locked" | "waiting";
+
+export function discardBlock({
+	draft,
+	save,
+	discard,
+	locks,
+	waiting,
+}: ReadyDraft): DiscardBlock | null {
+	if (draft.state !== "open") return "ended";
+	if (discard === "discarding" || discard === "checking" || discard === "unknown")
+		return "discarding";
+	if (save === "saving" || save === "checking" || save === "unknown") return "saving";
+	if (locks.length > 0 || save === "locked" || discard === "locked") return "locked";
+	return waiting !== null || discard === "waiting" ? "waiting" : null;
+}
 
 export class DraftRefreshError extends Error {
 	readonly code = "DRAFT_REFRESH_FAILED";
@@ -172,6 +210,13 @@ interface Shown extends Found {
 interface Attempt {
 	readonly request: DraftSaveRequest;
 	/** The request ended without telling whether the hub saved the text. */
+	lost: boolean;
+}
+
+interface Discard {
+	readonly expectedRev: number;
+	/** The unsaved text that the owner gave up. What is typed after that isn't given up. */
+	readonly body: string | undefined;
 	lost: boolean;
 }
 
@@ -218,6 +263,25 @@ function cameFrom(request: DraftSaveRequest, { rev, author, content }: DraftRevi
 	);
 }
 
+function sameDraft(left: Draft, right: Draft): boolean {
+	return (
+		left.id === right.id &&
+		left.accountId === right.accountId &&
+		left.conversationId === right.conversationId
+	);
+}
+
+/** What the hub holds now, after a discard that didn't go through or that nobody knows about. */
+function afterDiscard(
+	{ current: { draft, revision }, locks, pending }: Found,
+	expectedRev: number,
+): DiscardOutcome {
+	if (draft.state === "discarded") return "discarded";
+	if (locks.length > 0) return "locked";
+	if (pending.length > 0) return "waiting";
+	return draft.state === "sent" || revision.rev !== expectedRev ? "conflict" : "failed";
+}
+
 function oldestRev({ current, history }: Shown): number {
 	return history.at(-1)?.rev ?? current.revision.rev;
 }
@@ -228,11 +292,13 @@ export function createDraftController(client: DraftsClient): DraftController {
 	const requests = new Set<Promise<void>>();
 	const texts = new Map<string, UnsavedText>();
 	const attempts = new Map<string, Attempt>();
+	const discards = new Map<string, Discard>();
 	const saves = new AbortController();
 	let left: readonly UnsavedText[] = Object.freeze([]);
 	let scope: Scope | undefined;
 	let shown: Shown | undefined;
 	let outcome: SaveOutcome = "idle";
+	let discardOutcome: DiscardOutcome = "idle";
 	let lastRead: "done" | "failed" | "missing" = "done";
 	let reading: Reading | undefined;
 	let paging: AbortController | undefined;
@@ -260,7 +326,6 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const { current, history, locks, pending, sends, otherDraft, editor } = shown;
 		const { draft, revision } = current;
 		const typed = texts.get(draft.id);
-		const attempt = attempts.get(draft.id);
 		return {
 			...common,
 			status: "ready",
@@ -279,19 +344,24 @@ export function createDraftController(client: DraftsClient): DraftController {
 			waiting: pending.find(({ rev }) => rev === revision.rev) ?? null,
 			sends,
 			refresh: refreshState(),
-			save:
-				attempt === undefined
-					? outcome
-					: !attempt.lost
-						? "saving"
-						: reading === undefined
-							? "unknown"
-							: "checking",
+			save: progress(attempts.get(draft.id), "saving", outcome),
+			discard: progress(discards.get(draft.id), "discarding", discardOutcome),
 			changed: typed !== undefined,
 			superseded: typed !== undefined && typed.baseRev !== revision.rev,
 			otherDraft,
 			editor,
 		};
+	}
+
+	/** A request that got no answer is read back, and then the hub's draft tells what became of it. */
+	function progress<Running extends string, Over extends string>(
+		request: { readonly lost: boolean } | undefined,
+		running: Running,
+		over: Over,
+	): Running | Over | "checking" | "unknown" {
+		if (request === undefined) return over;
+		if (!request.lost) return running;
+		return reading === undefined ? "unknown" : "checking";
 	}
 
 	/** The same list as long as nothing in it changes, so that the snapshot can stay the same too. */
@@ -322,7 +392,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			const next = {
 				body: typed?.body ?? revision.content.body,
 				baseRev: typed?.baseRev ?? revision.rev,
-				saving: attempts.has(draft.id),
+				saving: attempts.has(draft.id) || discards.has(draft.id),
 			};
 			if (!same(shown.text.value, next)) shown.text.value = Object.freeze(next);
 		}
@@ -402,6 +472,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 	function hide(): void {
 		shown = undefined;
 		outcome = "idle";
+		discardOutcome = "idle";
 		paging?.abort();
 		paging = undefined;
 		pagingFailed = false;
@@ -420,6 +491,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 				const arrived = revision.author.kind === "owner" && typed?.body === revision.content.body;
 				// An outcome is only true for the revision it was about.
 				outcome = arrived ? "saved" : "idle";
+				discardOutcome = "idle";
 				// Several new revisions at once would leave a gap, so older ones are asked for again.
 				if (revision.rev === rev + 1) history = [before.current.revision, ...before.history];
 			}
@@ -450,7 +522,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		else texts.set(draftId, Object.freeze({ ...typed, baseRev: revision.rev }));
 	}
 
-	function settle(current: CurrentDraft, locks: readonly OutboxItem[]): void {
+	function settle({ current, locks }: Found): void {
 		const { draft, revision } = current;
 		const attempt = attempts.get(draft.id);
 		const unsaved = (): SaveOutcome => (texts.has(draft.id) ? "failed" : "idle");
@@ -463,6 +535,22 @@ export function createDraftController(client: DraftsClient): DraftController {
 			dropSame(current);
 			outcome = unsaved();
 		} else if (outcome === "locked" && locks.length === 0) outcome = unsaved();
+	}
+
+	/** The text goes with its draft, but not what the owner typed after giving it up. */
+	function giveUp(draftId: string, { body }: Discard): void {
+		if (texts.get(draftId)?.body === body) texts.delete(draftId);
+	}
+
+	function settleDiscard(found: Found): void {
+		const { draft, revision } = found.current;
+		const attempt = discards.get(draft.id);
+		if (attempt !== undefined && (attempt.lost || draft.state === "discarded")) {
+			discards.delete(draft.id);
+			if (draft.state === "discarded") giveUp(draft.id, attempt);
+			discardOutcome = afterDiscard(found, attempt.expectedRev);
+		} else if (discardOutcome === "locked" || discardOutcome === "waiting")
+			discardOutcome = afterDiscard(found, revision.rev);
 	}
 
 	/**
@@ -557,7 +645,8 @@ export function createDraftController(client: DraftsClient): DraftController {
 		if (found === null) hide();
 		else if (found !== undefined) {
 			show(found);
-			settle(found.current, found.locks);
+			settle(found);
+			settleDiscard(found);
 		}
 		publish();
 		return found !== undefined;
@@ -686,6 +775,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const parsed = DraftContent.safeParse(content);
 		if (
 			attempts.has(draft.id) ||
+			discards.has(draft.id) ||
 			!parsed.success ||
 			parsed.data.channel !== revision.content.channel ||
 			sameContent(parsed.data, revision.content) !== again
@@ -703,13 +793,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 			const value = DraftSaveResult.parse(
 				await call(saves.signal, (options) => client.saveDraftRevision(draft.id, request, options)),
 			);
-			const { id, accountId, conversationId } = value.current.draft;
-			if (
-				id === draft.id &&
-				accountId === draft.accountId &&
-				conversationId === draft.conversationId
-			)
-				result = frozen(value);
+			if (sameDraft(value.current.draft, draft)) result = frozen(value);
 		} catch (error) {
 			refused = changedNothing(error);
 		}
@@ -746,6 +830,51 @@ export function createDraftController(client: DraftsClient): DraftController {
 		const { draft, revision } = shown.current;
 		const typed = texts.get(draft.id);
 		if (typed !== undefined) await submit({ ...revision.content, body: typed.body });
+	}
+
+	async function discard(draftId: string, expectedRev: number): Promise<void> {
+		if (snapshot.status !== "ready" || snapshot.draft.id !== draftId) return;
+		if (discardBlock(snapshot) !== null) return;
+		const { draft, revision } = snapshot;
+		if (revision.rev !== expectedRev) {
+			discardOutcome = "conflict";
+			return publish();
+		}
+		const attempt: Discard = { expectedRev, body: texts.get(draftId)?.body, lost: false };
+		discards.set(draftId, attempt);
+		discardOutcome = "idle";
+		publish();
+		let result: DraftDiscardResult | undefined;
+		let refused = false;
+		try {
+			const value = DraftDiscardResult.parse(
+				await call(saves.signal, (options) =>
+					client.discardDraft(draftId, { expectedRev }, options),
+				),
+			);
+			if (sameDraft(value.current.draft, draft)) result = frozen(value);
+		} catch (error) {
+			refused = changedNothing(error);
+		}
+		if (closing !== undefined) return;
+		// A reading that began before this moment may not know how the discard ended.
+		changes += 1;
+		if (discards.get(draftId) !== attempt) return;
+		if (result === undefined && !refused) attempt.lost = true;
+		else discards.delete(draftId);
+		// Somebody else can have discarded a newer revision first, and then it's over as well.
+		const over = result?.current.draft.state === "discarded";
+		if (over) giveUp(draftId, attempt);
+		if (shown?.current.draft.id !== draftId) return publish();
+		if (result !== undefined) {
+			take(result.current);
+			if (over) discardOutcome = "discarded";
+			else if (result.outcome !== "locked") discardOutcome = "conflict";
+			else discardOutcome = result.reason === "PENDING_APPROVAL" ? "waiting" : "locked";
+		} else if (refused) discardOutcome = "refused";
+		publish();
+		// Reading back is the only way to learn about a lost discard, a send or a refusal.
+		if (result === undefined || result.outcome === "locked") await refresh();
 	}
 
 	function forget(draftId: string): void {
@@ -807,6 +936,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		restart();
 		texts.clear();
 		attempts.clear();
+		discards.clear();
 		publish();
 		subscriptions.clear();
 		return joined;
@@ -827,6 +957,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 		takeSend,
 		keepMine,
 		takeNewer,
+		discard,
 		confirmLeave,
 		stay,
 		leave,

@@ -263,6 +263,18 @@ describe("only the saved reply", () => {
 		expect(sends(h)).toEqual([]);
 	});
 
+	it("can't be sent during a discard or before its outcome is known", async () => {
+		const h = await shown();
+		act(() => void h.controller.discard(DRAFT, 2));
+		press(now());
+		expect(why(now())).toContain("Wait until it's clear whether the reply was discarded.");
+		await act(() => h.waiting("discard").fail());
+		await act(() => h.waiting("list").fail());
+		press(now());
+		expect(why(now())).toContain("Wait until it's clear whether the reply was discarded.");
+		expect(sends(h)).toEqual([]);
+	});
+
 	it("can't be sent while two texts are open, and then goes out as the one that was saved", async () => {
 		const h = await shown();
 		write("My text");
