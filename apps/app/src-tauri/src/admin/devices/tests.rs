@@ -8,6 +8,7 @@ use draftyak_protocol::{
 };
 use draftyak_transport::{
     device_request::DeviceStatus,
+    key_store::testing::TestStore,
     statements::{PreparedStatement, SignedStatement},
 };
 use serde_json::{Value, json};
@@ -25,7 +26,10 @@ use crate::{
             tests::{CANDIDATE, subject},
         },
     },
-    transport_adapter::tests::DEVICE,
+    transport_adapter::{
+        HubClient,
+        tests::{DEVICE, PROFILE, hub::HubKey, opened, paired},
+    },
 };
 
 pub(crate) const EVERY_RIGHT: &[&str] = &["read", "draft", "organize", "approve", "admin"];
@@ -269,6 +273,39 @@ async fn every_page_is_read_once_and_in_order() {
 
     hub.side().devices.clear();
     assert!(read(&hub, 3).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_list_comes_page_by_page_over_the_pinned_connection() {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let all = [numbered(0), numbered(1)];
+    let page = |device: &Value, next: Option<&Value>| {
+        let page = json!({"epoch": 3, "devices": [device], "nextId": next});
+        json!({ "text": page.to_string() })
+    };
+    let script = json!([
+        page(&all[0], Some(&all[0]["id"])),
+        page(&all[1], None),
+        {"status": 404, "text": r#"{"code":"NOT_FOUND"}"#},
+    ]);
+    let (peer, _) = paired(&records, PROFILE, &key, script).await;
+    let client = HubClient::new(opened(&records, PROFILE).await);
+    let devices = read(&client, 3).await.unwrap();
+    let wanted = all.each_ref().map(|device| device["id"].as_str().unwrap());
+    assert_eq!(ids(&devices), wanted);
+    let refused = read(&client, 3).await.map(|_| ()).unwrap_err();
+    assert_eq!(refused, Failure::refused("NOT_FOUND"));
+
+    let further = format!("/api/v1/devices?afterId={}", wanted[0]);
+    for path in ["/api/v1/devices", &further, "/api/v1/devices"] {
+        let request = peer.event("request");
+        assert_eq!(
+            (&request["method"], &request["path"]),
+            (&json!("GET"), &json!(path))
+        );
+    }
+    let seen = peer.stop();
+    assert_eq!((seen.requests, seen.unexpected), (3, 0));
 }
 
 #[tokio::test]
