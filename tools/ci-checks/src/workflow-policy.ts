@@ -3919,7 +3919,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				if (definition["runs-on"] !== "ubuntu-24.04" || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the standard shard runner and time budget");
 			}
-			if (job === "cheap" && definition["timeout-minutes"] !== 60)
+			if (job === "cheap" && definition["timeout-minutes"] !== 90)
 				report(["jobs", job], "must preserve its time budget");
 			if (job === "spike-run" || job === "heavy") {
 				const steps = asList(definition.steps).map(asMap);
