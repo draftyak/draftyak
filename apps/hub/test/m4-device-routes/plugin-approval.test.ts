@@ -45,6 +45,7 @@ vi.mock("../../src/artifacts/index.ts", async (original) => {
 		},
 	};
 });
+const { gmail: signInOf, token } = await import("../credentials/helpers.ts");
 const { closeSessionTransport, sessionTransport } = await import("../lifecycle/session-helpers.ts");
 const { envelope } = await import("../m4-pending-admin/fixture.ts");
 const { native, openMailbox, serviceFixture } = await import(
@@ -52,6 +53,7 @@ const { native, openMailbox, serviceFixture } = await import(
 );
 const { plugin, settled, signedRelease } = await import("../plugins/activation/helpers.ts");
 const { isAlive, ulid, until } = await import("../plugins/supervisor-helpers.ts");
+const { CredentialError, CredentialRefreshError } = await import("../../src/credentials/vault.ts");
 const { systemClock } = await import("../../src/kernel/clock.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createChannelServices } = await import("../../src/lifecycle/channel-services.ts");
@@ -289,6 +291,33 @@ it("stops a plugin's messages when a version with another surface is approved", 
 		stateReason: "plugin_quarantined",
 	});
 	expect(mailbox.outbox(other).state).toBe("PENDING_APPROVAL");
+});
+
+it("stops a mailbox's messages when a read of its plugin finds the sign-in refused", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	const { f, hub } = await start({ bundles });
+	await switchOn(hub, f.device);
+	const mailbox = await mailboxOf(f, hub);
+	const { pluginInstanceId } = instanceOf(hub);
+	const { vault } = nativeChannelHost(hub.session);
+	const items: string[] = [];
+	for (const failure of ["temporary", "invalid_grant"] as const) {
+		const owner = signInOf(mailbox.createAccount("full", pluginInstanceId));
+		items.push(mailbox.propose([], owner.ownerId));
+		const reference = hub.session.store.write((tx) =>
+			vault.createInTransaction(tx, owner, token()),
+		);
+		const refresh = async () => {
+			throw new CredentialRefreshError(failure);
+		};
+		await expect(
+			vault.withCredential(reference, owner, { requestClass: "read", refresh }, () => undefined),
+		).rejects.toThrow(CredentialError);
+	}
+	expect(items.map(mailbox.outbox).map(({ state, stateReason }) => [state, stateReason])).toEqual([
+		["PENDING_APPROVAL", null],
+		["NEEDS_REAPPROVAL", "credential_lost"],
+	]);
 });
 
 it("keeps a plugin off that misused its access while that couldn't be saved", async () => {
