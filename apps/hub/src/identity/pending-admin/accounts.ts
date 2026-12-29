@@ -17,6 +17,10 @@ import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import { MAX_WAIT_MS, type TimerClock, withDeadline } from "../../kernel/clock.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
+import {
+	endNativeOutboxForDisconnectInTransaction,
+	type NativeOutboxProposals,
+} from "../../outbox/propose.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/account-ref.ts";
 import type { AdminAcceptContext, AdminAcceptedFacts } from "../challenges-admin.ts";
@@ -53,8 +57,8 @@ export interface AccountDisconnectPort {
 	/** The transaction for `beginInTransaction`. */
 	readonly write: Transact;
 	/**
-	 * Marks the account as disconnecting and withdraws every message still waiting to be sent, if
-	 * the account is still what `preview` named. All of it before it returns.
+	 * Marks the account as disconnecting before it returns, if it is still what `preview` named. Every
+	 * message that still waits to be sent after that is ended by the approval, in the same write.
 	 */
 	beginInTransaction(scope: WorkScope, account: MetadataAccountRef): void;
 	/**
@@ -87,6 +91,8 @@ export interface AccountApprovalParts {
 	readonly session: Pick<HubSession, "store" | "audit">;
 	readonly authorizer: Authorizer;
 	readonly approvals: AdminApprovals;
+	/** The messages that wait to be sent, of every account. */
+	readonly proposals: NativeOutboxProposals;
 	readonly clock: TimerClock;
 	/** Closing waits for what is in here. */
 	readonly running: Set<Promise<unknown>>;
@@ -158,7 +164,7 @@ export function createAccountApprovals(
 	parts: AccountApprovalParts,
 	ports: AccountPorts,
 ): AccountApprovals {
-	const { session, authorizer, approvals, clock, running } = parts;
+	const { session, authorizer, approvals, proposals, clock, running } = parts;
 	const { store, audit } = session;
 	const wall = (): number => sample(clock).wall;
 	const database = new WorkDatabase(store);
@@ -280,7 +286,9 @@ export function createAccountApprovals(
 				apply(scope, sql, { owner }) {
 					askAtOnce(() => port.beginInTransaction(scope, ref));
 					const left = accounts.getInTransaction(sql, owner, accountId)?.account.status;
-					if (left !== "disconnecting" || sql.get(WAITING_SEND, [accountId])) refuse("UNAVAILABLE");
+					if (left !== "disconnecting") refuse("UNAVAILABLE");
+					ask(() => endNativeOutboxForDisconnectInTransaction(proposals, sql, accountId));
+					if (sql.get(WAITING_SEND, [accountId])) refuse("UNAVAILABLE");
 				},
 				committed: () => purge(accountId),
 			};
