@@ -12,6 +12,7 @@ use draftyak_transport::{
     device_events::DeviceEvent,
     device_request::DeviceStatus,
     key_store::testing::TestStore,
+    payload::Payload,
     statements::{PreparedStatement, SignedStatement},
 };
 use serde_json::{Value, json};
@@ -322,6 +323,8 @@ async fn the_pin_comes_first_and_the_code_ends_with_the_form() {
 
     let form = pressed(&mut panel, OPEN, Some(PIN)).await;
     let expected = code(&hub.names().unwrap().hub, 1, &["127.0.0.1:7443".into()]);
+    let hub_id = Payload::decode(&expected, 0).unwrap().preview().hub_id;
+    assert!(words(&form).contains(&format!(r#""Hub ID","value":["{hub_id}"]"#)));
     assert!(words(&form).contains(&expected));
     assert!(words(&form).contains("The code ends at 13:05:00, or after three wrong tries."));
     assert_eq!(actions(&form), [COPY, AGAIN, CLOSE]);

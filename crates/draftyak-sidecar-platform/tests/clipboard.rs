@@ -5,10 +5,12 @@
 use std::{ffi::c_void, ptr};
 
 use draftyak_sidecar_platform::clipboard::{copy, text};
+use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, IsClipboardFormatAvailable, OpenClipboard,
     RegisterClipboardFormatW,
 };
+use windows_sys::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows_sys::core::w;
 
 #[link(name = "user32")]
@@ -33,6 +35,18 @@ unsafe extern "system" {
 
 const EVERYTHING_THERE: u32 = 0x37f;
 const EVERYTHING_ON_IT: u32 = 0x1ff;
+const A_MINUTE: u32 = 60_000;
+
+/// The station that this test moves to is the same one in every run of this logon, so a second run at
+/// the same time would change the texts of this one. The turn ends with this thread.
+fn wait_for_a_turn() {
+    // SAFETY: the name ends with a zero, and the handle stays open as long as this process.
+    let ended = unsafe {
+        let turn = CreateMutexW(ptr::null(), 0, w!("DraftYak clipboard test"));
+        WaitForSingleObject(turn, A_MINUTE)
+    };
+    assert!([WAIT_OBJECT_0, WAIT_ABANDONED].contains(&ended), "no turn");
+}
 
 /// The station and its desktop last as long as this process.
 fn move_to_an_own_station() {
@@ -66,6 +80,7 @@ fn holds(format: u32) -> bool {
 
 #[test]
 fn a_text_is_read_within_its_limit_and_copied_without_a_history() {
+    wait_for_a_turn();
     move_to_an_own_station();
     empty();
     assert_eq!(text(64), Ok(None), "there is nothing yet");

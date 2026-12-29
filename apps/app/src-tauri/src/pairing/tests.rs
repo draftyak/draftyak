@@ -707,17 +707,20 @@ impl Window {
     fn intake(&self, app: &App) -> Intake {
         let window = self.clone();
         let show = move |mut panel: Box<dyn Panel>, place| {
-            window.asked.lock().unwrap().push(place);
             panel.form();
             let taken = place == Place::IfFree && window.taken.load(SeqCst);
-            if taken || window.pressed.load(SeqCst) {
+            let shown = if taken || window.pressed.load(SeqCst) {
                 panel.closed();
-                return Err(PANEL_BUSY);
-            }
-            if let Some(mut old) = window.open.lock().unwrap().replace(panel) {
-                old.closed();
-            }
-            Ok(())
+                Err(PANEL_BUSY)
+            } else {
+                if let Some(mut old) = window.open.lock().unwrap().replace(panel) {
+                    old.closed();
+                }
+                Ok(())
+            };
+            // Last, because a test on another thread looks at the panel as soon as this is there.
+            window.asked.lock().unwrap().push(place);
+            shown
         };
         Intake::new(app.connector.clone(), Box::new(show))
     }
@@ -891,6 +894,22 @@ async fn a_further_start_has_the_hub_asked_at_once_and_brings_its_link() {
     let form = window.form();
     assert_eq!(form.title, WAITING);
     assert_eq!(form.problem.as_deref(), Some(Problem::Busy.text()));
+}
+
+#[cfg(all(feature = "desktop", feature = "desktop-tests"))]
+#[test]
+fn every_start_asks_once_for_the_links_of_its_profile() {
+    use super::native::start;
+    use crate::profile::{ProfileChoice, ProfileName};
+
+    let work = ProfileChoice::Named(ProfileName::new("work").unwrap());
+    for choice in [ProfileChoice::Default, work] {
+        let (app, mut asked) = (tauri::test::mock_app(), Vec::new());
+        let show = Box::new(|_: Box<dyn Panel>, _| unreachable!("no link came"));
+        let register = |choice: &ProfileChoice| asked.push(choice.clone());
+        start(app.handle(), &choice, Host::new(None, None), show, register);
+        assert_eq!(asked, [choice]);
+    }
 }
 
 #[tokio::test]

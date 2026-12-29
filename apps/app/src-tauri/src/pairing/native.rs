@@ -10,9 +10,8 @@ use super::{
     intake::{Intake, Show},
 };
 use crate::{
-    clipboard::Clipboard, instance::PendingLink, link_registration,
-    native_profile::desktop::data_directory, profile::ProfileChoice, shell::PairingDoor,
-    tray::native::log,
+    clipboard::Clipboard, instance::PendingLink, native_profile::desktop::data_directory,
+    profile::ProfileChoice, shell::PairingDoor, tray::native::log,
 };
 
 const PACE: Duration = Duration::from_secs(2);
@@ -20,14 +19,15 @@ const PACE: Duration = Duration::from_secs(2);
 const LONGEST_COMPUTER_NAME: usize = 28;
 
 /// Makes pairing available to the main window and to links. Runs once, when the event loop is
-/// ready, and does its work beside the caller.
+/// ready, and does its work beside the caller. `register` asks the system to hand links to this app.
 pub fn start<R: Runtime>(
     app: &AppHandle<R>,
     choice: &ProfileChoice,
     surroundings: Arc<dyn Surroundings>,
     show: Show,
+    register: impl FnOnce(&ProfileChoice),
 ) {
-    link_registration::native::register(choice);
+    register(choice);
     let (app, choice) = (app.clone(), choice.clone());
     async_runtime::spawn(async move {
         let reading = app.clone();
