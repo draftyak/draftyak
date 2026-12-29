@@ -478,6 +478,28 @@ describe("plugins", () => {
 		expect(input.bridge.reviews[0]?.ids).toEqual([id(40), versionId]);
 	});
 
+	it.each([
+		["the version from the backup", id(41), "1.2.3", "Review the installation of Gmail"],
+		["a newer version", id(42), "1.3.0", "Review the update of Gmail to 1.3.0"],
+	])("asks for a new approval after a restore, for %s", async (_, versionId, version, label) => {
+		await plugins(({ answers }) => {
+			answers.listPlugins = pluginList(
+				plugin({ restored: true, candidate: { versionId, version } }),
+			);
+		});
+		const shown = row("Gmail").textContent;
+		expect(shown).toContain("Approve it again: this hub was restored from a backup.");
+		expect(shown).not.toContain("Installed, not turned on.");
+		expect(button(label)).toBeDefined();
+	});
+
+	it("asks for no approval after a restore while there is nothing to approve", async () => {
+		await plugins(({ answers }) => {
+			answers.listPlugins = pluginList(plugin({ restored: true }));
+		});
+		expect(row("Gmail").textContent).toContain("Installed, not turned on.");
+	});
+
 	it("shows a provider without fixed hosts and a device without the admin right", async () => {
 		await plugins(({ answers }) => {
 			answers.status = without("admin");

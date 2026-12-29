@@ -23,6 +23,7 @@ const STATES: Readonly<Record<PluginState, string>> = {
 	disabled: "Turned off.",
 	quarantined: "Blocked by the hub.",
 };
+const APPROVE_AGAIN = "Approve it again: this hub was restored from a backup.";
 const TRUST: Readonly<Record<PluginRecord["trust"], string>> = {
 	"first-party": "First-party, shipped with this app",
 };
@@ -81,11 +82,11 @@ function PluginRow({
 			</li>
 		);
 	}
-	const { dataClasses, digests, egress, version } = plugin;
+	const { candidate, dataClasses, digests, egress, restored, state, version } = plugin;
 	return (
 		<li>
 			<h3>{label}</h3>
-			<p>{STATES[plugin.state]}</p>
+			<p>{restored && candidate !== null ? APPROVE_AGAIN : STATES[state]}</p>
 			<dl>
 				<Fact term="Version">{version}</Fact>
 				<Fact term="Trust">{TRUST[plugin.trust]}</Fact>

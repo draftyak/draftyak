@@ -178,6 +178,8 @@ export interface PluginRecord {
 	readonly versionId: string;
 	readonly version: string;
 	readonly state: PluginState;
+	/** A restore ended the approval that it had, and there is no new one yet. */
+	readonly restored: boolean;
 	readonly trust: "first-party";
 	readonly runtime: "node";
 	readonly isolation: "standard";
@@ -216,6 +218,7 @@ const plugin: z.ZodType<PluginRecord> = z
 		versionId: Ulid,
 		version,
 		state: z.enum(["available", "staged", "enabled", "disabled", "quarantined"]),
+		restored: z.boolean(),
 		trust: z.literal("first-party"),
 		runtime: z.literal("node"),
 		isolation: z.literal("standard"),
@@ -249,12 +252,13 @@ const plugin: z.ZodType<PluginRecord> = z
 		}),
 		candidate: z.strictObject({ versionId: Ulid, version }).nullable(),
 	})
-	.refine(({ pluginId, kind, versionId, version, state, egress, candidate }) => {
+	.refine(({ pluginId, kind, versionId, version, state, restored, egress, candidate }) => {
 		const known = BUILT_IN_PLUGINS[pluginId];
 		return (
 			kind === known.kind &&
 			known.profiles.includes(egress.profile) &&
 			(state !== "available" || candidate?.versionId === versionId) &&
+			(!restored || state === "staged") &&
 			(candidate === null ||
 				(candidate.versionId === versionId) === (candidate.version === version))
 		);
