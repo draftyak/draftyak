@@ -1,7 +1,11 @@
 import { createApiClient } from "@draftyak/client";
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
+import type { Account } from "@draftyak/protocol/entities/account";
 import type { AuditEvent } from "@draftyak/protocol/entities/audit";
+import type { Conversation } from "@draftyak/protocol/entities/conversation";
+import type { Message } from "@draftyak/protocol/entities/message";
 import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
+import type { MessageBody } from "@draftyak/protocol/inbox-api";
 import type {
 	DesktopBridge,
 	DesktopCall,
@@ -106,6 +110,76 @@ export function auditEvent(value: number, changes: Partial<AuditEvent> = {}): Au
 }
 export function auditPage(events: readonly AuditEvent[], nextId: string | null = null): AuditPage {
 	return { events, nextId };
+}
+
+export const mailbox: Account = {
+	id: id(7),
+	userId: id(8),
+	alias: "dytest",
+	channel: "email",
+	mode: "full",
+	status: "active",
+	deletionDeadline: null,
+	historyLimitDays: 30,
+	disclosureVersion: 1,
+	createdAt: 1,
+	pluginInstanceId: id(9),
+	address: "dytest-owner@example.invalid",
+};
+const untrusted = (text: string) => ({ untrusted: true, text }) as const;
+/** Conversations and messages carry their number as their time, so this is the page after one. */
+export const cursor = (value: number): string => `${value}.${id(value)}`;
+export function conversation(value: number): Conversation {
+	return {
+		channel: "email",
+		id: id(value),
+		accountId: mailbox.id,
+		workspaceId: null,
+		assigneeUserId: null,
+		archived: false,
+		read: false,
+		lastMessageAt: value,
+		threadId: `dytest-thread-${value}`,
+		subject: untrusted(`DYTEST subject ${value}`),
+		labelIds: [],
+	};
+}
+export function message(value: number, conversationNumber: number): Message {
+	return {
+		channel: "email",
+		id: id(value),
+		accountId: mailbox.id,
+		conversationId: id(conversationNumber),
+		direction: "inbound",
+		sentAt: value,
+		provenance: { via: "plugin", sourceId: mailbox.pluginInstanceId, receivedAt: value },
+		providerRef: { messageId: `dytest-message-${value}`, threadId: "dytest-thread" },
+		from: [{ address: untrusted(`dytest-sender-${value}@example.invalid`), name: null }],
+		replyTo: [],
+		to: [],
+		cc: [],
+		bcc: [],
+		subject: untrusted("DYTEST subject"),
+		snippet: untrusted("DYTEST snippet"),
+		labelIds: [],
+		dmarc: "none",
+		attachments: [],
+	};
+}
+export function messageBody(value: number, conversationNumber: number): MessageBody {
+	return {
+		messageId: id(value),
+		conversationId: id(conversationNumber),
+		accountId: mailbox.id,
+		body: {
+			text: `DYTEST body ${value}`,
+			removals: { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 },
+			links: [],
+			suspectedInstructions: false,
+		},
+		bodyRefusal: null,
+		attachments: [],
+	};
 }
 
 export function reply(value: unknown, code = 200): DesktopReply {

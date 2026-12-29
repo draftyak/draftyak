@@ -50,7 +50,7 @@ interface Operation {
 }
 
 // These bounded fields are routing hints only. The original domain reader authenticates them.
-function binding(tx: SqlTransaction, id: string): DraftBinding | undefined {
+export function draftBinding(tx: SqlTransaction, id: string): DraftBinding | undefined {
 	const row = tx.get<{ payload: string | null }>(
 		`SELECT CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND 8192 THEN payload ELSE NULL END AS payload FROM main.native_drafts WHERE id=?`,
 		[id],
@@ -127,7 +127,7 @@ export function createNativeDraftReadContext(
 			result = write.call(session.store, (tx: SqlTransaction) => {
 				admitted();
 				const grant = requireRead.call(authorizer, tx, peer, "read");
-				const bound = binding(tx, id);
+				const bound = draftBinding(tx, id);
 				let result: T | undefined;
 				if (bound !== undefined) {
 					result = readSaved(revisions, tx, bound);

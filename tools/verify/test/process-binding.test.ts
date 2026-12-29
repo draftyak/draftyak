@@ -124,8 +124,8 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 	],
 	[
 		"the global object's process written",
-		"if ((rebinds(tokens, k) && !owned) || keyed(tokens, k) || imported(tokens, k)) continue;",
-		"if (rebinds(tokens, k) || keyed(tokens, k) || imported(tokens, k)) continue;",
+		"if (own || (!dotted && inert)) return;",
+		"if (own || (!dotted && inert) || (dotted && rebinds(tokens, k))) return;",
 		Object.fromEntries(
 			[
 				"globalThis.process",
@@ -135,7 +135,7 @@ const RULES: readonly (readonly [string, string, string, Readonly<Record<string,
 				"(globalThis as any).process",
 			].map((target, k) => [
 				`p/test/g${k}.test.ts`,
-				`${CHILD_IMPORT}${target} = { env: ${GIT_CONFIG} };\n${SPREAD}`,
+				`${target} = { env: ${GIT_CONFIG} };\nexport {};\n`,
 			]),
 		),
 	],

@@ -338,7 +338,13 @@ const nativeSelected = "needs.changes.outputs.native-transport == 'true'";
 // The Windows job's package tests build the crates too, once crates/ is there.
 const windowsRust = `hashFiles('crates/Cargo.toml') != '' || ${nativeSelected}`;
 const readyRun = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
-const windowsTestJobs = new Set(["windows-tests", "windows-hub-tests"]);
+// The Windows test partitions, with each one's time budget in minutes.
+const windowsTestJobs: ReadonlyMap<string, number> = new Map([
+	["windows-tests", 60],
+	["windows-gate-tests", 60],
+	["windows-hub-tests", 45],
+	["windows-hub-mail-tests", 45],
+]);
 const hubCrashSelected =
 	"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
 const windowsIf = `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${nativeSelected} || ${hubCrashSelected})))`;
@@ -377,6 +383,10 @@ const hubCrashRequired: YamlMap = {
 	},
 	run: `node --input-type=module -e 'if (process.env.WINDOWS_RESULT !== "success" || process.env.MACOS_RESULT !== "success") process.exit(1)'`,
 };
+// The Windows test partitions wait for the windows job alone, so that none waits for another. The
+// one of the gate's slow tests also runs only when the changes job selects them.
+const windowsTestsIf = (selected = ""): string =>
+	`needs.windows.result == 'success' && ${selected}${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`;
 const ciControls: Readonly<Record<string, YamlMap>> = {
 	changes: {},
 	cheap: { needs: "changes" },
@@ -416,11 +426,19 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 	},
 	"windows-tests": {
 		needs: ["changes", "windows"],
-		if: `needs.windows.result == 'success' && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+		if: windowsTestsIf(),
+	},
+	"windows-gate-tests": {
+		needs: ["changes", "windows"],
+		if: windowsTestsIf("needs.changes.outputs.gate-tests != 'false' && "),
 	},
 	"windows-hub-tests": {
-		needs: ["changes", "windows", "windows-tests"],
-		if: `always() && needs.windows.result == 'success' && (needs.windows-tests.result == 'success' || needs.windows-tests.result == 'failure') && ${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && ${nativeSelected}))`,
+		needs: ["changes", "windows"],
+		if: windowsTestsIf(),
+	},
+	"windows-hub-mail-tests": {
+		needs: ["changes", "windows"],
+		if: windowsTestsIf(),
 	},
 	// The reserved suites' opted-in proofs, each in a log of its own and on its hosted runner;
 	// reserved-windows wherever windows runs.
@@ -449,7 +467,9 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 			"heavy",
 			"windows",
 			"windows-tests",
+			"windows-gate-tests",
 			"windows-hub-tests",
+			"windows-hub-mail-tests",
 			"macos",
 			"reserved",
 			"reserved-windows",
@@ -2028,6 +2048,12 @@ const namesFlag = (value: Yaml | undefined): boolean =>
 			? value.some(namesFlag)
 			: isMap(value) &&
 				Object.entries(value).some(([key, inner]) => flagName.test(key) || namesFlag(inner));
+// A Windows test partition's commands: its profile decides what it runs, so none takes gateTests.
+const windowsTestCommands = (profile: string): readonly YamlMap[] => [
+	{ run: preinstall },
+	{ run: install },
+	{ run: `pnpm verify --profile ${profile}`, env: { TURBO_CONCURRENCY: "1" } },
+];
 // Each ci.yml job's own commands, after the gate and, in every job but required, the source
 // capture, which the check puts first; the shard, collector and ordinary-heavy jobs list their
 // own checkout and setup-node, and the gate right after them.
@@ -2209,17 +2235,10 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			].join("\n"),
 		},
 	],
-	// The first partition runs tools/verify's tests, so it alone takes gateTests.
-	"windows-tests": [
-		{ run: preinstall },
-		{ run: install },
-		{ run: "pnpm verify --profile windows-tests", env: { ...gateTests, TURBO_CONCURRENCY: "1" } },
-	],
-	"windows-hub-tests": [
-		{ run: preinstall },
-		{ run: install },
-		{ run: "pnpm verify --profile windows-hub-tests", env: { TURBO_CONCURRENCY: "1" } },
-	],
+	"windows-tests": windowsTestCommands("windows-tests"),
+	"windows-gate-tests": windowsTestCommands("windows-gate-tests"),
+	"windows-hub-tests": windowsTestCommands("windows-hub-tests"),
+	"windows-hub-mail-tests": windowsTestCommands("windows-hub-mail-tests"),
 	windows: [
 		{ run: preinstall },
 		{ run: install },
@@ -2528,7 +2547,14 @@ const expandingSteps: readonly {
 }[] = [
 	{
 		file: ".github/workflows/ci.yml",
-		jobs: ["windows", "windows-tests", "windows-hub-tests", "reserved-windows"],
+		jobs: [
+			"windows",
+			"windows-tests",
+			"windows-gate-tests",
+			"windows-hub-tests",
+			"windows-hub-mail-tests",
+			"reserved-windows",
+		],
 		step: dockerWarmUp,
 		reason:
 			"$dockerOs holds docker's own report of its engine's platform and $LASTEXITCODE docker's exit code, and the step only compares, prints and exits with them",
@@ -2630,11 +2656,19 @@ const cargoDenyDownload: YamlMap = {
 		"",
 	].join("\n"),
 };
-const rustChecks: YamlMap = {
-	if: cratesSelected,
-	run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
-};
-ciCommands.full = [...(ciCommands.full ?? []), cargoDenyDownload, rustChecks];
+const rustChecks: readonly YamlMap[] = [
+	{ if: cratesSelected, run: "cargo fetch --locked --manifest-path crates/Cargo.toml" },
+	{
+		if: cratesSelected,
+		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev",
+	},
+	{
+		if: cratesSelected,
+		env: { CARGO_NET_OFFLINE: "true" },
+		run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
+	},
+];
+ciCommands.full = [...(ciCommands.full ?? []), cargoDenyDownload, ...rustChecks];
 
 const nativePlatforms = {
 	full: { platform: "linux", architecture: "x64", runner: "ubuntu-24.04", minutes: 30 },
@@ -2766,7 +2800,9 @@ const heldSteps = (
 				turboSave,
 			],
 			"windows-tests": windowsTests("windows-tests"),
+			"windows-gate-tests": windowsTests("windows-gate-tests"),
 			"windows-hub-tests": windowsTests("windows-hub-tests"),
+			"windows-hub-mail-tests": windowsTests("windows-hub-mail-tests"),
 			macos: [
 				sourceCapture,
 				...listed("macos", 0, 2),
@@ -2979,7 +3015,9 @@ const ciOutputs = (job: string): YamlMap | undefined =>
 const ciRunners: Readonly<Record<string, string>> = {
 	windows: "windows-2025",
 	"windows-tests": "windows-2025",
+	"windows-gate-tests": "windows-2025",
 	"windows-hub-tests": "windows-2025",
+	"windows-hub-mail-tests": "windows-2025",
 	"reserved-windows": "windows-2025",
 	macos: "macos-15",
 };
@@ -3889,7 +3927,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				if (definition["runs-on"] !== "ubuntu-24.04" || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the standard shard runner and time budget");
 			}
-			if (job === "cheap" && definition["timeout-minutes"] !== 60)
+			if (job === "cheap" && definition["timeout-minutes"] !== 90)
 				report(["jobs", job], "must preserve its time budget");
 			if (job === "spike-run" || job === "heavy") {
 				const steps = asList(definition.steps).map(asMap);
@@ -3925,8 +3963,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				const platform = windowsTestJobs.has(job)
 					? nativePlatforms.windows
 					: nativePlatforms[job as keyof typeof nativePlatforms];
-				// The gate's slow tests run in windows-tests, so it takes the windows job's budget.
-				const budget = job === "windows-hub-tests" ? 45 : platform.minutes;
+				const budget = windowsTestJobs.get(job) ?? platform.minutes;
 				if (definition["runs-on"] !== platform.runner || definition["timeout-minutes"] !== budget)
 					report(["jobs", job], "must preserve the native runner and time budget");
 				const rustSteps = asList(definition.steps)

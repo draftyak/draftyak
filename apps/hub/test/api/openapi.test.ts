@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+	DRAFT_API_SCHEMA_IDS,
+	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+} from "../../src/api/draft-openapi.ts";
+import {
 	buildNativeApiOpenApi,
 	type NativeApiOpenApiDescriptor,
 	type NativeApiOpenApiDocument,
@@ -868,5 +872,279 @@ describe("invalid account API schema refusal", () => {
 		});
 		expect(() => accountDocument(ACCOUNT_DESCRIPTORS, accessor)).toThrow(INVALID);
 		expect(reads).toBe(0);
+	});
+});
+
+const FLOW_PATH = "/api/v1/accounts/gmail/flow";
+const FLOW_START = "draftyak.native.GmailFlowStart";
+const FLOW_CANCEL = "draftyak.native.GmailFlowCancel";
+const FLOW_STATUS = "draftyak.native.GmailFlowStatus";
+function flowRow(
+	operationId: string,
+	method: "GET" | "POST",
+	step: string,
+	schemaRef: string | null,
+): NativeApiOpenApiDescriptor {
+	return {
+		operationId,
+		method,
+		path: `${FLOW_PATH}/${step}`,
+		request: { schemaRef, maxBytes: schemaRef === null ? 0 : 1024 },
+		response: { schemaRef: FLOW_STATUS, maxBytes: 4096 },
+		errors: ACCOUNT_DESCRIPTORS[1].errors,
+		security: { nativeOnly: true, capability: "admin" },
+	};
+}
+const FLOW_DESCRIPTORS = [
+	flowRow("startGmailFlow", "POST", "start", FLOW_START),
+	flowRow("getGmailFlow", "GET", "current", null),
+	flowRow("cancelGmailFlow", "POST", "cancel", FLOW_CANCEL),
+];
+function flowSchemas(): Record<string, Record<string, unknown>> {
+	const mode = { $ref: "#/$defs/DYTEST.Mode" };
+	const form = { type: "object", properties: { mode }, required: ["mode"] };
+	const $defs = { "DYTEST.Mode": { type: "string", enum: ["full"] } };
+	return {
+		[FLOW_START]: { oneOf: [form, { type: "object" }], $defs },
+		[FLOW_CANCEL]: { type: "object" },
+		[FLOW_STATUS]: { ...form, $defs },
+	};
+}
+const flowDocument = (
+	rows: readonly NativeApiOpenApiDescriptor[] = [...FOUR_ROUTE_DATA, ...FLOW_DESCRIPTORS],
+	schemas: Readonly<Record<string, Readonly<Record<string, unknown>>>> = flowSchemas(),
+): NativeApiOpenApiDocument => accountDocument(rows, { ...accountSchemas(), ...schemas });
+
+describe("native Gmail sign-in OpenAPI projection", () => {
+	it("adds the flow's routes and schemas and leaves the others as they are", () => {
+		const document = flowDocument();
+		const { schemas } = document.components;
+		for (const { operationId, method, path, request } of FLOW_DESCRIPTORS) {
+			const emitted = present(document.paths[path]?.[method.toLowerCase()]);
+			expect(emitted).toMatchObject({ operationId, "x-draftyak-capability": "admin" });
+			expect(emitted).not.toHaveProperty("parameters");
+			expect(emitted.requestBody?.content["application/json"]).toEqual(
+				request.schemaRef === null
+					? undefined
+					: {
+							schema: { $ref: `#/components/schemas/${request.schemaRef}` },
+							"x-draftyak-max-bytes": 1024,
+						},
+			);
+			expect(emitted.responses["200"]).toEqual({
+				description: "Gmail sign-in flow",
+				content: {
+					"application/json": {
+						schema: { $ref: `#/components/schemas/${FLOW_STATUS}` },
+						"x-draftyak-max-bytes": 4096,
+					},
+				},
+			});
+			expect(Object.keys(emitted.responses)).toEqual(["200", "400", "403", "404", "503"]);
+		}
+		for (const reference of collectReferences(document))
+			expect(resolve(document, reference)).toBeDefined();
+		expect(collectReferences(schemas[FLOW_START])).toEqual([
+			`#/components/schemas/${FLOW_START}/$defs/DYTEST.Mode`,
+		]);
+		const before = accountDocument();
+		for (const [path, item] of Object.entries(before.paths))
+			expect(document.paths[path]).toEqual(item);
+		expect(schemas).toMatchObject(before.components.schemas);
+	});
+
+	const malformed: readonly [string, (row: Record<string, unknown>) => void][] = [
+		["a weaker right", (row) => Object.assign(object(row.security), { capability: "read" })],
+		[
+			"a route for the network",
+			(row) => Object.assign(object(row.security), { nativeOnly: false }),
+		],
+		["another method", (row) => Object.assign(row, { method: "PUT" })],
+		["another name", (row) => Object.assign(row, { operationId: "startFlow" })],
+		["another step", (row) => Object.assign(row, { path: `${FLOW_PATH}/authorize` })],
+		["another request", (row) => Object.assign(object(row.request), { schemaRef: FLOW_CANCEL })],
+		["a larger request", (row) => Object.assign(object(row.request), { maxBytes: 1025 })],
+		["another answer", (row) => Object.assign(object(row.response), { schemaRef: ACCOUNT_RECORD })],
+		["a larger answer", (row) => Object.assign(object(row.response), { maxBytes: 4097 })],
+		["a refusal it leaves out", (row) => (row.errors as unknown[]).pop()],
+	];
+	it.each(malformed)("refuses %s", (_name, change) => {
+		const rows = structuredClone(FLOW_DESCRIPTORS) as unknown as Record<string, unknown>[];
+		change(present(rows[0]));
+		expect(() => flowDocument(rows as unknown as NativeApiOpenApiDescriptor[])).toThrow(INVALID);
+	});
+
+	it("needs all of the flow's schemas, each of a form it can describe", () => {
+		expect(() => accountDocument(FLOW_DESCRIPTORS)).toThrow(INVALID);
+		for (const id of [FLOW_START, FLOW_CANCEL, FLOW_STATUS]) {
+			const { [id]: _, ...others } = flowSchemas();
+			expect(() => flowDocument(FLOW_DESCRIPTORS, others)).toThrow(INVALID);
+			expect(() =>
+				flowDocument(FLOW_DESCRIPTORS, { ...flowSchemas(), [id]: { type: "string" } }),
+			).toThrow(INVALID);
+		}
+	});
+});
+
+describe("draft and outbox OpenAPI projection", () => {
+	const inbox = object(
+		JSON.parse(
+			readFileSync(
+				new URL("../../../../spec/schemas/inbox-api-v1.schema.json", import.meta.url),
+				"utf8",
+			),
+		).$defs,
+	);
+	function draftSchemas(): Record<string, Record<string, unknown>> {
+		return Object.fromEntries(
+			DRAFT_API_SCHEMA_IDS.map((id) => {
+				const names = new Set<string>();
+				const pending = collectReferences(inbox[id]);
+				for (let reference = pending.pop(); reference !== undefined; reference = pending.pop()) {
+					const name = reference.slice("#/$defs/".length);
+					if (names.has(name)) continue;
+					names.add(name);
+					pending.push(...collectReferences(inbox[name]));
+				}
+				const $defs = Object.fromEntries([...names].map((name) => [name, inbox[name]]));
+				return [id, structuredClone({ ...object(inbox[id]), $defs })];
+			}),
+		);
+	}
+	const rows = (): Record<string, unknown>[] =>
+		structuredClone([...FOUR_ROUTE_DATA, ...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS]) as never;
+	const document = (routes: unknown = rows(), schemas: unknown = draftSchemas()) =>
+		accountDocument(routes as never, { ...accountSchemas(), ...(schemas as object) });
+
+	it("describes the eight operations with their parameters, limits, rights and errors", () => {
+		const built = document();
+		const body = (value: Readonly<Record<string, { schema: unknown }>> | undefined): unknown => {
+			const media = value?.["application/json"];
+			return (
+				media && [
+					String(object(media.schema).$ref).split("/").at(-1),
+					object(media)["x-draftyak-max-bytes"],
+				]
+			);
+		};
+		const described = Object.entries(built.paths)
+			.filter(([path]) => /drafts|outbox/.test(path))
+			.flatMap(([path, methods]) =>
+				Object.entries(methods).map(([method, value]) => [
+					`${method} ${path}`,
+					value.operationId,
+					value["x-draftyak-capability"],
+					value.parameters?.map(({ name, required }) => `${name}${required ? "" : "?"}`),
+					body(value.requestBody?.content),
+					body(value.responses["200"]?.content),
+					Object.keys(value.responses).join(" "),
+				]),
+			);
+		const inboxApi = (name: string): string => `draftyak.inbox-api.${name}`;
+		const [read, all] = ["read", "200 400 403 404 503"];
+		const revisions = "/api/v1/drafts/{draftId}/revisions";
+		expect(described).toEqual([
+			[
+				"get /api/v1/drafts",
+				"listConversationDrafts",
+				read,
+				["conversationId"],
+				undefined,
+				[inboxApi("ConversationDrafts"), 2_162_688],
+				"200 400 403 503",
+			],
+			[
+				"get /api/v1/drafts/{draftId}",
+				"getCurrentDraft",
+				read,
+				["draftId"],
+				undefined,
+				["draftyak.draft-read.CurrentDraft", 2_162_688],
+				all,
+			],
+			[
+				"post /api/v1/drafts/{draftId}/discard",
+				"discardDraft",
+				"draft",
+				["draftId"],
+				[inboxApi("DraftDiscardRequest"), 4096],
+				[inboxApi("DraftDiscardResult"), 2_162_688],
+				all,
+			],
+			[
+				`get ${revisions}`,
+				"pageDraftRevisions",
+				read,
+				["draftId", "afterRev?"],
+				undefined,
+				[inboxApi("DraftRevisionPage"), 2_162_688],
+				all,
+			],
+			[
+				`post ${revisions}`,
+				"saveDraftRevision",
+				"draft",
+				["draftId"],
+				[inboxApi("DraftSaveRequest"), 1_048_576],
+				[inboxApi("DraftSaveResult"), 2_162_688],
+				all,
+			],
+			[
+				"post /api/v1/messages/{messageId}/drafts",
+				"startReplyDraft",
+				"draft",
+				["messageId"],
+				[inboxApi("ReplyDraftRequest"), 4096],
+				[inboxApi("ReplyDraftResult"), 2_162_688],
+				all,
+			],
+			[
+				"get /api/v1/outbox",
+				"pageOutboxItems",
+				read,
+				["accountId", "before?"],
+				undefined,
+				[inboxApi("OutboxPage"), 1_048_576],
+				all,
+			],
+			[
+				"get /api/v1/outbox/{outboxId}",
+				"getOutboxItem",
+				read,
+				["outboxId"],
+				undefined,
+				["draftyak.entities.OutboxItem", 1_048_576],
+				all,
+			],
+		]);
+		for (const reference of collectReferences(built)) resolve(built, reference);
+	});
+	it("refuses an operation that differs from its entry", () => {
+		for (const change of [
+			{ method: "PUT" },
+			{ path: "/api/v1/drafts/{draftId}/send" },
+			{ request: { schemaRef: "draftyak.inbox-api.DraftSaveRequest", maxBytes: 2_000_000 } },
+			{ errors: [{ status: 400, code: "INVALID_REQUEST" }] },
+			{ security: { nativeOnly: true, capability: "read" } },
+		]) {
+			const routes = rows().map((row) =>
+				row.operationId === "saveDraftRevision" ? { ...row, ...change } : row,
+			);
+			expect(() => document(routes)).toThrow(INVALID);
+		}
+	});
+	it("needs all of their schemas, and the account schemas for their ids", () => {
+		for (const id of DRAFT_API_SCHEMA_IDS) {
+			const { [id]: _, ...rest } = draftSchemas();
+			expect(() => document(rows(), rest)).toThrow(INVALID);
+		}
+		expect(() => document(rows(), {})).toThrow(INVALID);
+		expect(() =>
+			buildNativeApiOpenApi(
+				NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+				ownerSettingsSchema(),
+				draftSchemas(),
+			),
+		).toThrow(INVALID);
 	});
 });

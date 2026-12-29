@@ -14,10 +14,19 @@ import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { contentHash, SendSnapshotV1 } from "../snapshot.ts";
 import { AdminKind, AgentSessionReviewSubject, SigningKey } from "../statements.ts";
 import {
+	AdminAdvertisedAddressesRequest,
+	AdminAdvertisedAddressesSubject,
+	AdminBindAddressRequest,
+	AdminBindAddressSubject,
+} from "./addresses.ts";
+import {
 	ADMIN_REVIEW_KINDS,
 	AdminAccountConnectSubject,
 	AdminAccountSubject,
 	AdminDataBackupSubject,
+	AdminDataExportRequest,
+	AdminDataExportSubject,
+	AdminDeviceCapabilitiesRequest,
 	AdminDeviceCapabilitiesSubject,
 	type AdminOperationReview,
 	AdminPluginInstallSubject,
@@ -26,10 +35,25 @@ import {
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
+import {
+	AdminAutoDraftEnableSubject,
+	AdminPinChangeSubject,
+	AdminRoutingLoosenSubject,
+} from "./policy.ts";
+import { AdminSecretSetSubject } from "./secret.ts";
 
+type WantedRequest =
+	| AdminBindAddressRequest
+	| AdminAdvertisedAddressesRequest
+	| AdminDeviceCapabilitiesRequest
+	| AdminDataExportRequest;
 export type OperationRequest =
-	| { readonly kind: Exclude<AdminKind, "account.connect">; readonly ids: readonly string[] }
+	| {
+			readonly kind: Exclude<AdminKind, "account.connect" | WantedRequest["kind"]>;
+			readonly ids: readonly string[];
+	  }
 	| { readonly kind: "account.connect"; readonly ids: readonly [string] }
+	| WantedRequest
 	| {
 			readonly kind: "pair-confirm";
 			readonly ids: readonly [string];
@@ -41,25 +65,38 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 			kind: AdminKind.exclude(ADMIN_REVIEW_KINDS),
 			ids: uniqueItems(z.array(Ulid).max(100)),
 		}),
-		// Plugin requests name the stable registry and exact candidate version, in that order.
+		// Plugin requests name the stable registry and exact candidate version, and policy requests
+		// the account and the AI provider instance, in that order.
 		z.strictObject({
-			kind: AdminKind.extract(["plugin.install", "plugin.upgrade"]),
+			kind: AdminKind.extract([
+				"plugin.install",
+				"plugin.upgrade",
+				"policy.routing-loosen",
+				"policy.auto-draft-enable",
+			]),
 			ids: uniqueItems(z.array(Ulid).length(2)),
 		}),
 		// A reviewed kind names the account, device or AI instance its subject describes, or nothing
-		// to back up.
+		// where that is the hub. A wanted value that the hub can't know travels beside the ids.
 		z.strictObject({
 			kind: AdminKind.extract([
 				"account.connect",
 				"account.disconnect",
 				"account.mode-full",
-				"security.device-capabilities",
+				"tool.secret-set",
 				"ai.credential-connect",
 				"ai.credential-disconnect",
 			]),
 			ids: z.tuple([Ulid]),
 		}),
-		z.strictObject({ kind: z.literal("data.backup"), ids: z.array(Ulid).max(0) }),
+		AdminBindAddressRequest,
+		AdminAdvertisedAddressesRequest,
+		AdminDeviceCapabilitiesRequest,
+		AdminDataExportRequest,
+		z.strictObject({
+			kind: AdminKind.extract(["security.pin-change", "data.backup"]),
+			ids: z.array(Ulid).max(0),
+		}),
 		z.strictObject({
 			kind: z.literal("pair-confirm"),
 			ids: z.tuple([Ulid]),
@@ -183,7 +220,14 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("account.connect", AdminAccountConnectSubject),
 		adminReview("account.disconnect", AdminAccountSubject),
 		adminReview("account.mode-full", AdminAccountSubject),
+		adminReview("policy.routing-loosen", AdminRoutingLoosenSubject),
+		adminReview("policy.auto-draft-enable", AdminAutoDraftEnableSubject),
+		adminReview("tool.secret-set", AdminSecretSetSubject),
+		adminReview("access.bind-address-add", AdminBindAddressSubject),
+		adminReview("access.advertised-addresses-set", AdminAdvertisedAddressesSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),
+		adminReview("security.pin-change", AdminPinChangeSubject),
+		adminReview("data.export", AdminDataExportSubject),
 		adminReview("data.backup", AdminDataBackupSubject),
 		adminReview("ai.credential-connect", AdminAiConnectSubject),
 		adminReview("ai.credential-disconnect", AdminAiDisconnectSubject),

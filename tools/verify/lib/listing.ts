@@ -4,6 +4,7 @@ import path from "node:path";
 import { workspaceGlobsOf } from "../../../reserved-tests.ts";
 import type { IndexEntry } from "../reserved-tripwire.ts";
 import { absolutePathOnly, gitChildEnv, searchPathOnly } from "./bootstrap.ts";
+import type { PinnedLink } from "./pins.ts";
 import { anyCase, type Checkout, fold, type Kind } from "./safe-fs.ts";
 
 // One git listing of a checkout: the index and the untracked files git doesn't ignore, from git run
@@ -870,7 +871,8 @@ const withoutPeers = (text: string): string =>
 // each dependency a specifier (inert: pnpm checks it against the manifests) and a version that is a
 // registry version, peer suffixes and all, both of them the pin for a TOOL_PINS name in the root's
 // importer, or link:<path>, which must resolve from its importer to
-// the workspace package folder whose name is the dependency's own, exactly: a frozen install links
+// the workspace package folder whose name is the dependency's own, exactly, or be one of `links`, a
+// pinned file's (lib/pins.ts), as workspace:* under dependencies: a frozen install links
 // node_modules/<name> to it; packages keyed <name>@<version>, holding only an integrity resolution
 // and the fields pnpm writes for a registry package, hasBin only for one REVIEWED_BINS holds; and
 // snapshots keyed <name>@<version>, peer suffixes and all, holding registry versions, the names of
@@ -878,7 +880,11 @@ const withoutPeers = (text: string): string =>
 // doesn't mark optional is one REVIEWED_BINS or REVIEWED_PEERS holds. Every other line, a key or
 // section this check doesn't know among them, is refused, and so is a settings section that lacks a
 // setting.
-export function lockfileProblems(text: string, packages: readonly LockPackage[]): number[] {
+export function lockfileProblems(
+	text: string,
+	packages: readonly LockPackage[],
+	links: readonly PinnedLink[] = [],
+): number[] {
 	const refused: number[] = [];
 	const top = new Set<string>();
 	const settings = new Set<string>();
@@ -890,11 +896,16 @@ export function lockfileProblems(text: string, packages: readonly LockPackage[])
 	let pkg: string | null = null;
 	let field: string | null = null;
 	let entry: string | null = null;
+	let specifier = "";
 	// Each package entry's peers, with the ones it marks optional, and each snapshot's dependencies,
 	// by name, version and line.
 	const peers: { key: string; names: Set<string>; optional: Set<string> }[] = [];
 	const installs: { key: string; dependencies: [string, string, number][] }[] = [];
 	const folders = new Map(packages.map((item) => [fold(item.dir), item]));
+	const pinned = (name: string, link: string): boolean =>
+		field === "dependencies" &&
+		specifier === "workspace:*" &&
+		links.some((item) => item.importer === importer && item.name === name && item.link === link);
 	const lines = text.split("\n");
 	for (const [index, raw] of lines.entries()) {
 		const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
@@ -944,8 +955,10 @@ export function lockfileProblems(text: string, packages: readonly LockPackage[])
 				if (field === null) refuse();
 			} else if (indent === 6) {
 				entry = field !== null && value === undefined ? key : null;
+				specifier = "";
 				if (entry === null) refuse();
 			} else if (indent === 8 && entry !== null && key === "specifier" && value !== undefined) {
+				specifier = value;
 				// Inert but for a pinned tool's: pnpm compares it with the manifest, which refs-config reads.
 				const pin = importer === "" ? toolPin(entry) : undefined;
 				if (pin !== undefined && value !== pin) refuse();
@@ -954,7 +967,12 @@ export function lockfileProblems(text: string, packages: readonly LockPackage[])
 				if (pin !== undefined && value !== pin) refuse();
 				else if (!value.startsWith("link:")) {
 					if (!registryVersion(value, true)) refuse();
-				} else if (!linksOwnPackage(importer, value.slice(5), entry, folders)) refuse();
+				} else if (
+					!linksOwnPackage(importer, value.slice(5), entry, folders) &&
+					!pinned(entry, value.slice(5))
+				) {
+					refuse();
+				}
 			} else refuse();
 		} else if (section === "packages") {
 			if (indent === 2) {

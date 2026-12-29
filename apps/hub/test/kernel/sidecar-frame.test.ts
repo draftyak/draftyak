@@ -369,3 +369,148 @@ describe("sidecar frame grammar", () => {
 		expect(window.equals(all.subarray(240))).toBe(true);
 	});
 });
+
+type StartField = "masterKey" | "bootstrapSecret" | "recoveryCode" | "pin" | "backupFile";
+/** Every field of the second form as its own JSON text, so a test can spoil just one. */
+type StartFields = Record<StartField, string>;
+
+const START_FIELDS: readonly StartField[] = [
+	"masterKey",
+	"bootstrapSecret",
+	"recoveryCode",
+	"pin",
+	"backupFile",
+];
+const hex = (value: string | Uint8Array): string => `"${Buffer.from(value).toString("hex")}"`;
+
+function startFields(changes: Partial<StartFields> = {}): StartFields {
+	return {
+		masterKey: hex(randomBytes(32)),
+		bootstrapSecret: hex(randomBytes(16)),
+		recoveryCode: hex(randomBytes(20)),
+		pin: '"27182818"',
+		backupFile: hex("/home/DYTEST/Sicherung äöü.dyk"),
+		...changes,
+	};
+}
+const members = (fields: Readonly<Partial<Record<string, string>>>): string[] =>
+	Object.entries(fields).map(([name, value]) => `"${name}":${value}`);
+const object = (fields: Readonly<Partial<Record<string, string>>>): string =>
+	`{${members(fields).join(",")}}`;
+
+describe("the initial frame that starts from a backup file", () => {
+	/** The digits each offset and length point at, quoted again. */
+	function read(payload: string): Partial<StartFields> {
+		const frame = scan(payload);
+		if (frame?.kind !== "initial" || !frame.restore) return expect.unreachable("no such frame");
+		expect(Object.isFrozen(frame) && Object.isFrozen(frame.restore)).toBe(true);
+		const { recoveryCodeAt, pinAt, pinLength, backupFileAt, backupFileLength } = frame.restore;
+		const text = (at: number, digits: number): string => `"${payload.slice(at, at + digits)}"`;
+		return {
+			masterKey: text(frame.masterKeyAt, 64),
+			bootstrapSecret: text(frame.bootstrapSecretAt, 32),
+			recoveryCode: text(recoveryCodeAt, 40),
+			pin: text(pinAt, pinLength),
+			backupFile: text(backupFileAt, 2 * backupFileLength),
+		};
+	}
+
+	it("finds every field in any order, with ordinary whitespace", () => {
+		const fields = startFields();
+		for (const order of [START_FIELDS, START_FIELDS.toReversed()]) {
+			const sorted = Object.fromEntries(order.map((name) => [name, fields[name]]));
+			expect(read(object(sorted))).toEqual(fields);
+			expect(
+				read(` {\n${members(sorted).join(" ,\r\n\t").replaceAll('":"', '" : "')} }\n`),
+			).toEqual(fields);
+		}
+	});
+
+	it.each<[string, Partial<StartFields>]>([
+		["the shortest PIN and path", { pin: '"012345"', backupFile: '"2f"' }],
+		["the longest PIN", { pin: `"${"9".repeat(64)}"` }],
+		["the longest path", { backupFile: `"${"0f".repeat(4_096)}"` }],
+	])("takes %s", (_, changes) => {
+		const fields = startFields(changes);
+		expect(read(object(fields))).toEqual(fields);
+	});
+
+	it("takes exactly the fields of one form or of the other", () => {
+		const fields = startFields();
+		const accepted: string[] = [];
+		for (let chosen = 0; chosen < 2 ** START_FIELDS.length; chosen++) {
+			const names = START_FIELDS.filter((_, index) => (chosen & (1 << index)) !== 0);
+			const some = Object.fromEntries(names.map((name) => [name, fields[name]]));
+			if (scan(object(some))) accepted.push(names.join());
+		}
+		expect(accepted).toEqual(["masterKey,bootstrapSecret", START_FIELDS.join()]);
+		expect(scan(object(fields))).toHaveProperty("restore");
+		const { masterKey, bootstrapSecret } = fields;
+		expect(scan(object({ masterKey, bootstrapSecret }))).not.toHaveProperty("restore");
+	});
+
+	it("refuses any field twice and any other field beside them", () => {
+		const fields = startFields();
+		const [first, ...rest] = members(fields);
+		for (const extra of [
+			...members(startFields()),
+			'"power":"resumed"',
+			'"shutdown":true',
+			'"restore":true',
+			'"recoverycode":"x"',
+			'"PIN":"27182818"',
+		])
+			expect(scan(`{${[first, extra, ...rest].join(",")}}`), extra.slice(0, 14)).toBeUndefined();
+	});
+
+	const wrongText: readonly (readonly [string, string])[] = [
+		["a number", "1"],
+		["null", "null"],
+		["true", "true"],
+		["an object", "{}"],
+		["empty text", '""'],
+	];
+	const digits = (count: number, digit = "a"): string => `"${digit.repeat(count)}"`;
+	it.each<[StartField, string, string]>([
+		...START_FIELDS.flatMap((name) =>
+			wrongText.map(([label, value]): [StartField, string, string] => [name, label, value]),
+		),
+		["masterKey", "63 digits", digits(63)],
+		["masterKey", "65 digits", digits(65)],
+		["bootstrapSecret", "31 digits", digits(31)],
+		["bootstrapSecret", "33 digits", digits(33)],
+		["recoveryCode", "39 digits", digits(39)],
+		["recoveryCode", "41 digits", digits(41)],
+		["recoveryCode", "upper-case digits", digits(40, "A")],
+		["recoveryCode", "another digit", digits(40, "g")],
+		["recoveryCode", "the printed code", '"ABCD-EFGH-JKMN-PQRS-TVWX-YZ01-2345-6789"'],
+		["recoveryCode", "a list", `[${digits(40)}]`],
+		["pin", "5 digits", digits(5, "1")],
+		["pin", "65 digits", digits(65, "1")],
+		["pin", "a letter", '"1234567a"'],
+		["pin", "a space", '"123 456"'],
+		["pin", "a sign", '"+123456"'],
+		["pin", "8 digits without quotes", "27182818"],
+		["pin", "a list", '["27182818"]'],
+		["backupFile", "an odd count of digits", digits(3)],
+		["backupFile", "one digit", digits(1)],
+		["backupFile", "8,194 digits", digits(8_194)],
+		["backupFile", "upper-case digits", digits(4, "A")],
+		["backupFile", "the plain path", '"/home/DYTEST/backup.dyk"'],
+		["backupFile", "a list", `[${hex("/a")}]`],
+	])("refuses for %s: %s", (name, _, value) => {
+		expect(scan(object(startFields()))).toBeDefined();
+		expect(scan(object(startFields({ [name]: value })))).toBeUndefined();
+	});
+
+	it("refuses the frame cut at any byte, and any byte after it", () => {
+		const payload = object(startFields());
+		const data = bytes(payload);
+		const accepted = [];
+		for (let length = 0; length < data.length; length++)
+			if (scanSidecarFrame(data, length)) accepted.push(length);
+		expect(accepted).toEqual([]);
+		for (const after of ["x", "}", ",", "\0", "{}", payload])
+			expect(scan(payload + after), after.slice(0, 2)).toBeUndefined();
+	});
+});
