@@ -14,10 +14,18 @@ function knownAccounts(
 	{ accounts }: ReadyAccountsSnapshot,
 	chosen: AccountsRecord | null,
 ): KnownAccounts {
-	const items = accounts.map(({ account }) => account);
-	if (chosen !== null && !items.some(({ id }) => id === chosen.account.id))
-		items.unshift(chosen.account);
-	return { status: "ready", items };
+	const records = [...accounts];
+	if (chosen !== null && !records.some(({ account }) => account.id === chosen.account.id))
+		records.unshift(chosen);
+	return {
+		status: "ready",
+		items: records.map(({ account }) => account),
+		signIns: new Map(
+			records.flatMap(({ account, signInNeeded }) =>
+				signInNeeded === null ? [] : [[account.id, signInNeeded] as const],
+			),
+		),
+	};
 }
 
 function inboxAccounts(

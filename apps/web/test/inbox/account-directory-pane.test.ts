@@ -74,6 +74,7 @@ function record(
 	sequence: number,
 	alias = `dytest-${sequence}`,
 	generation = 1,
+	signInNeeded: Page["accounts"][number]["signInNeeded"] = null,
 ): Page["accounts"][number] {
 	const account = Account.parse({
 		id: id(sequence),
@@ -98,7 +99,7 @@ function record(
 	return {
 		account: { ...account, status: account.status, deletionDeadline: account.deletionDeadline },
 		generation,
-		signInNeeded: null,
+		signInNeeded,
 	};
 }
 
@@ -135,6 +136,24 @@ afterEach(async () => {
 });
 
 describe("AccountDirectoryPane with the real directory controller", () => {
+	it("asks for a new sign-in at each account that a restore signed out", async () => {
+		const input = fixture();
+		render(createElement(AccountDirectoryPane, { controller: input.controller }));
+		act(() => input.controller.getSnapshot().loadFirst());
+		await receive(input, 0, {
+			accounts: [record(1, "dytest-signed-out", 2, "restored"), record(2, "dytest-signed-in")],
+			nextId: null,
+		});
+		expect(
+			list()
+				.getAllByRole("listitem")
+				.map((item) => item.querySelector("p")?.textContent),
+		).toEqual([
+			"Sign in again: this hub was restored from a backup. If the plugin of this account still waits for approval, approve it first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
+			undefined,
+		]);
+	});
+
 	it("loads explicitly, preserves duplicate rows and counts only the actual current page", async () => {
 		const input = fixture();
 		const view = Object.freeze({

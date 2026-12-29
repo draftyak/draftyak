@@ -8,6 +8,8 @@ export interface ScriptedHub {
 	readonly streams: number;
 	readonly closed: boolean;
 	setReachable(reachable: boolean): void;
+	/** A restore signed every account out; `false` once each has a new sign-in. */
+	setRestored(restored: boolean): void;
 	/** The hub forgets this account and says that something changed. */
 	loseAccount(value: number): void;
 	sendEvent(): void;
@@ -24,6 +26,7 @@ declare global {
 const mail = scriptedMail();
 let reachable = window.hubOffForTest !== true;
 let closed = false;
+let restored = false;
 let streams = 0;
 let cursor = 0;
 let receiveFrame: ((frame: EventFrame) => void) | undefined;
@@ -61,7 +64,7 @@ function account(value: number, alias: string) {
 			address: `mailbox${value}@example.test`,
 		},
 		generation: 1,
-		signInNeeded: null,
+		signInNeeded: restored ? "restored" : null,
 	};
 }
 
@@ -114,6 +117,10 @@ const scripted: ScriptedHub = {
 	},
 	setReachable(next) {
 		reachable = next;
+	},
+	setRestored(next) {
+		restored = next;
+		scripted.sendEvent();
 	},
 	loseAccount(value) {
 		accounts.delete(value);
