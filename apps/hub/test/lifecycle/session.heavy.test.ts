@@ -261,6 +261,7 @@ it.each(compiledSessionModes)(
 					"sync/raw-migrations/0002_account_purge.sql",
 					"sync/raw-migrations/0002_account_purge.sql",
 				],
+				["sync/raw-migrations/0003_sent_id.sql", "sync/raw-migrations/0003_sent_id.sql"],
 				["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 				["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],

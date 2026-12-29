@@ -22,7 +22,7 @@ import type { SqlTransaction } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
 import { cursorOf, NEWEST, OUTSIDE_TRASH_AND_SPAM, type Position, positionOf } from "./listing.ts";
 import { storeMessageTokens, tokenRows } from "./message-tokens.ts";
-import { type OwnMailbox, withDirection } from "./own-mail.ts";
+import { type OwnMailbox, saveProviderSent, withDirection } from "./own-mail.ts";
 import { untrustedText } from "./projection.ts";
 import {
 	NativeRawStore,
@@ -773,8 +773,11 @@ export class NativeParsedStore {
 				)
 					refuse();
 				storeMessageTokens(sql, "mail", state.message.messageId, tokenRows(mail.body.text));
+				const mailbox = mailboxOf(state.ref, state.context),
+					{ providerId } = state.message,
+					learned = saveProviderSent(sql, mailbox, { providerId, raw: state.raw, mail });
 				state.active = false;
-				if (old?.same !== 1)
+				if (old?.same !== 1 || learned)
 					original.announce.call(
 						this.#metadata,
 						scope,
@@ -785,7 +788,7 @@ export class NativeParsedStore {
 				state.finished = true;
 				return freeze({
 					messageId: state.message.messageId,
-					providerId: state.message.providerId,
+					providerId,
 					threadId: state.message.threadId,
 					conversationId: state.message.conversationId,
 					internalDate: state.message.internalDate,
@@ -794,12 +797,7 @@ export class NativeParsedStore {
 					rawSha256: state.rawSha256,
 					rawBytes: state.rawBytes,
 					sourceCheckpoint: { ...state.context.checkpoint },
-					mail: withDirection(
-						sql,
-						mailboxOf(state.ref, state.context),
-						state.message.providerId,
-						mail,
-					),
+					mail: withDirection(sql, mailbox, providerId, mail),
 					association: "unverified" as const,
 				});
 			});

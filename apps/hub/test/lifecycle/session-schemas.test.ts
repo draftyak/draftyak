@@ -85,7 +85,7 @@ const EXPECTED = [
 			"0013_own_mail",
 		],
 	],
-	["rawcontent", ["0001_raw", "0002_account_purge"]],
+	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
 ] as const;
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };

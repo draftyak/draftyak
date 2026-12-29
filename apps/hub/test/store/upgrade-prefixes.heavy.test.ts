@@ -118,6 +118,8 @@ function upgraded(old: Rows): Rows {
 				?.label_json as string,
 			...row,
 		})),
+		// rawcontent 0003: whether the provider files old bytes as a sent mail stays unknown.
+		rawcontent_objects: rows("rawcontent_objects").map((row) => ({ sent_id: null, ...row })),
 		// content 0008 and chatcontent 0002: what an old message holds is unknown.
 		content_message_tokens: old.content_message_tokens ?? rows("content_messages").map(unknown),
 		chatcontent_message_tokens:

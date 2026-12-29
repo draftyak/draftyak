@@ -175,6 +175,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		byte_count: marker.length,
 		chunk_count: 1,
 		sha256: DIGEST,
+		sent_id: marker,
 	});
 	put("rawcontent_chunks", { object_id: raw, seq: 0, bytes: Buffer.from(marker), sha256: DIGEST });
 

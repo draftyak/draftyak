@@ -299,19 +299,22 @@ async function fixture(
 /** An in-memory stand-in for the account's encrypted blob store. */
 function blobStore(committed = (): void => undefined) {
 	const events: string[] = [];
+	/** What the store heard with each commit about the mail that it holds. */
+	const heard: unknown[] = [];
 	const blobWriter = () => {
 		const parts: Buffer[] = [];
 		return {
 			write: async (bytes: Uint8Array) => void parts.push(Buffer.from(bytes)),
-			commit: async () => {
+			commit: async (_signal: AbortSignal, message?: unknown) => {
 				events.push(`saved ${Buffer.concat(parts).toString()}`);
+				heard.push(message);
 				committed();
 				return { ref: REF };
 			},
 			abort: async () => void events.push("discarded"),
 		};
 	};
-	return { events, blobWriter };
+	return { events, heard, blobWriter };
 }
 
 const breakOff = (sent: string) => (request: IncomingMessage, response: ServerResponse) => {
@@ -743,6 +746,24 @@ describe("host/fetch for channel plugins", () => {
 		expect(missing).toMatchObject({ status: 404 });
 		expect(text(missing)).toBe('{"error":"DYTEST"}');
 		expect(events).toEqual(["saved DYTEST mail", "saved DYTEST whole reply"]);
+	});
+
+	it("tells the store how Gmail files the very mail that was asked for, and nothing else", async () => {
+		const { heard, blobWriter } = blobStore();
+		const f = await fixture("gmail-v1", { blobWriter });
+		const message = { id: "m1", labelIds: ["SENT", "INBOX"] };
+		f.reply = (_request, response) =>
+			response.end(JSON.stringify({ ...message, raw: base64("DYTEST mail") }));
+		const asked = async (url: string, saveAs: HostFetchParams["saveAs"] = RAW) => {
+			expect(await f.run({ url, saveAs })).toMatchObject({ status: 200, body: { ref: REF } });
+			return heard.pop();
+		};
+		expect(await asked(`${MESSAGES}/m1?format=raw`)).toEqual(message);
+		expect(await asked(`${MESSAGES}/m2?format=raw`)).toBeUndefined();
+		expect(await asked(MESSAGES)).toBeUndefined();
+		expect(await asked(`${MESSAGES}/m1/attachments/m1`)).toBeUndefined();
+		expect(await asked(`${MESSAGES.replace("/me/", "/m1/")}/m1`)).toBeUndefined();
+		expect(await asked(`${MESSAGES}/m1`, "blob")).toBeUndefined();
 	});
 
 	it("discards what it saved of a reply that breaks off or isn't the promised document", async () => {
