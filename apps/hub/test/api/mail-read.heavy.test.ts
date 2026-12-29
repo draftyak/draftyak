@@ -505,6 +505,22 @@ describe("mail whose text was removed again", () => {
 		expect(messages(id).messages.map((row) => row.id)).toEqual([second, first]);
 	});
 
+	it("is still the owner's own when the hub had sent it", async () => {
+		const box = await f.mailbox();
+		const header = "<dytest-own@example.org>";
+		const mail = { from: [{ address: box.address }], messageId: header };
+		const [asked, own] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2, labels: ["SENT"], mail },
+		]) as [string, string];
+		box.sent(own, header);
+		remove(asked, own);
+		expect(messages(onlyConversation(box)).messages).toMatchObject([
+			{ id: own, direction: "outbound" },
+			{ id: asked, direction: "inbound" },
+		]);
+	});
+
 	it("follows its labels, and leaves the lists in the trash", async () => {
 		const box = await f.mailbox();
 		const [id] = box.seed([{ thread: "a", at: 1, labels: ["INBOX", "UNREAD"] }]) as [string];

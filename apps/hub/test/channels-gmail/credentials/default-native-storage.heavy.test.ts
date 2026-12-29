@@ -96,8 +96,8 @@ const schemaFiles: Readonly<Record<string, number>> = {
 	pendingadmin: 2,
 	ownersettings: 2,
 	providerconsents: 2,
-	content: 10,
-	rawcontent: 2,
+	content: 12,
+	rawcontent: 3,
 	chatcontent: 2,
 	gmailsync: 4,
 };
@@ -155,8 +155,11 @@ const sqlAssets = [
 	"sync/migrations/0008_message_tokens.sql",
 	"sync/migrations/0009_search_headers.sql",
 	"sync/migrations/0010_removed_texts.sql",
+	"sync/migrations/0013_own_mail.sql",
+	"sync/migrations/0014_message_heads.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
+	"sync/raw-migrations/0003_sent_id.sql",
 	"chat-migrations/0001_chat.sql",
 	"chat-migrations/0002_message_tokens.sql",
 	"gmail-sync-migrations/0001_sync_state.sql",
@@ -315,7 +318,7 @@ function inspect(f: Fixture, store: Store) {
 			return [namespace, count] as const;
 		});
 		expect(migrations).toHaveLength(35);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(61);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(64);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

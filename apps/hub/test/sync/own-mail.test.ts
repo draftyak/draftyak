@@ -11,6 +11,7 @@ const [
 	{ newId },
 	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ createNativeProposalProviders },
+	{ keepMessageHead },
 	{ purgeOwnMail, saveVerifiedSend },
 	{ bootstrap, closeFixture, fixture, owner },
 	{ bindingOf, mailbox },
@@ -19,6 +20,7 @@ const [
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
+	import("../../src/sync/message-head.ts"),
 	import("../../src/sync/own-mail.ts"),
 	import("../authz/native-fixture.ts"),
 	import("../drafts/mailbox-fixture.ts"),
@@ -169,6 +171,25 @@ describe("the direction of a stored mail", () => {
 		const forged = await receive("forged", 1, { from: OWNER });
 		box.relabel(forged, ["SENT"]);
 		expect((await box.reparse(forged, { from: OWNER })).mail.direction).toBe("inbound");
+	});
+
+	it("is kept for the lists when the mail's text is removed", async () => {
+		open();
+		const kept = async (name: string, mail: ReceivedMail = {}): Promise<unknown> => {
+			const { messageId } = await receive(name, 1, mail);
+			return native.store.write((tx) => {
+				keepMessageHead(tx, messageId);
+				return tx.get<{ head: string }>(
+					"SELECT head_json AS head FROM main.content_messages WHERE id=?",
+					[messageId],
+				);
+			});
+		};
+		const direction = (value: string) => ({
+			head: expect.stringContaining(`"direction":"${value}"`),
+		});
+		expect(await kept("phone", SENT)).toEqual(direction("outbound"));
+		expect(await kept("received")).toEqual(direction("inbound"));
 	});
 
 	it("stays inbound when the bytes aren't the sent mail's", async () => {
