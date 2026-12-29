@@ -113,7 +113,16 @@ impl RemovalPanel {
         match answer {
             Ok(stage) => self.stage = stage,
             Err(failure) if failure.may_have_applied => self.stage = self.read_back().await,
-            Err(failure) if passing(failure.code) => self.problem = Some(explain(failure.code)),
+            Err(failure) if passing(failure.code) => {
+                let mut problem = explain(failure.code);
+                // The hub counts for the owner, whichever device the tries come from.
+                if failure.code == "PIN_LOCKED" {
+                    problem.push_str(
+                        " Wrong tries on every device count, also on the one that you remove here.",
+                    );
+                }
+                self.problem = Some(problem);
+            }
             Err(failure) => self.stage = Stage::Refused(failure.code),
         }
     }

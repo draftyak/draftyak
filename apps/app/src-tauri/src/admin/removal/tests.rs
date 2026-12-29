@@ -144,7 +144,9 @@ async fn a_wrong_pin_removes_nothing_and_too_many_lock_it() {
     }
     for pin in [WRONG, PIN] {
         let form = pressed(&mut panel, REMOVE, Some(pin)).await;
-        assert!(form.problem.unwrap().contains("locked"));
+        let problem = form.problem.unwrap();
+        assert!(problem.contains("locked"), "{problem}");
+        assert!(problem.contains("on every device count"), "{problem}");
     }
     let devices = hub.side().devices.clone();
     assert!(devices.iter().all(|device| device["revoked"] == false));
