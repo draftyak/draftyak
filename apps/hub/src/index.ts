@@ -5,6 +5,17 @@ export {
 	NativeAccounts,
 } from "./accounts/records.ts";
 export {
+	type BeforeRemoveHandler,
+	createInstanceLifecycleRegistry,
+	type InstanceDestinationData,
+	type InstanceHostsProvider,
+	InstanceLifecycleError,
+	type InstanceLifecycleRegistrar,
+	type InstanceLifecycleRegistry,
+	type LifecycleFailure,
+} from "./ai/instances/lifecycle.ts";
+export type { InstanceLookup } from "./ai/instances/lookup.ts";
+export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
 	type ProviderStreamArguments,
@@ -63,6 +74,7 @@ export {
 } from "./audit/chain.ts";
 export {
 	type AdminOp,
+	type AdminOpApproval,
 	type AdminOpHandler,
 	type AdminOpRegistry,
 	type AdminOpResult,
@@ -92,6 +104,7 @@ export {
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
 export * from "./channels/slack/index.ts";
+export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {
 	type CredentialKindRegistration,
@@ -235,6 +248,23 @@ export {
 	timeoutSignal,
 	withDeadline,
 } from "./kernel/clock.ts";
+export type {
+	HubApprovalWindow,
+	HubCallHandle,
+	HubCallOperation,
+	HubComposed,
+	HubComposition,
+	HubCompositionAdapter,
+	HubCompositionContext,
+	HubCompositionEntry,
+	HubCompositionPlugin,
+	HubCompositionRuntime,
+	HubReviewPorts,
+	HubReviewSubject,
+	HubStateAsk,
+	HubStateCaller,
+} from "./kernel/composition.ts";
+export { HUB_COMPOSITION_RUNTIME } from "./kernel/composition-runtime.ts";
 export {
 	admitDataFolder,
 	type DataFolder,
@@ -279,6 +309,7 @@ export {
 	type HubSessionOptions,
 	openHubSession,
 } from "./lifecycle/session.ts";
+export type { HubSessionComposition } from "./lifecycle/session-composition.ts";
 export {
 	bindSidecarResumes,
 	type SidecarResumeCode,
@@ -353,6 +384,15 @@ export type {
 	SendApprovalPolicyInput,
 	SendApprovalPolicyResult,
 } from "./outbox/verifier-types.ts";
+export {
+	type ActivePluginInstance,
+	activePluginInstance,
+	PluginActivationError,
+	type PluginActivationErrorCode,
+	type PluginActivations,
+	type PluginApprovals,
+	type PluginReview,
+} from "./plugins/activation/index.ts";
 export {
 	type AiCandidateRequest,
 	type AiMetadataVerifierInput,
@@ -430,6 +470,7 @@ export {
 	PluginRegistryError,
 	type PluginRegistryErrorCode,
 	type PluginRegistryOptions,
+	type PluginSelection,
 } from "./plugins/registry/index.ts";
 export {
 	captureProviderConsentTarget,
@@ -448,6 +489,7 @@ export {
 	type NativeBackupPreparation,
 	type NativeBackupPreparationInput,
 	NativeBackupRestoreError,
+	type NativeBackupRestoreErrorCode,
 	prepareNativeBackup,
 	resetNativeBackupAuthority,
 } from "./recovery/backup-restore.ts";
@@ -456,6 +498,7 @@ export * from "./sync/apply.ts";
 export * from "./sync/chat-store.ts";
 export * from "./sync/cursors.ts";
 export * from "./sync/engine.ts";
+export * from "./sync/jobs.ts";
 export * from "./sync/pages.ts";
 export * from "./sync/parsed.ts";
 export * from "./sync/raw-store.ts";

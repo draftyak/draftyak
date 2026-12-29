@@ -1,12 +1,24 @@
+import { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Account } from "@draftyak/protocol/entities/account";
 import { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import {
+	ConversationDrafts,
 	ConversationPage,
+	DRAFT_REQUEST_BYTES,
+	DRAFT_RESPONSE_BYTES,
+	DraftDiscardRequest,
+	DraftDiscardResult,
+	DraftRevisionPage,
+	DraftSaveRequest,
+	DraftSaveResult,
 	INBOX_RESPONSE_BYTES,
 	MessageBody,
 	MessagePage,
+	OutboxPage,
 	PageCursor,
+	ReplyDraftRequest,
+	ReplyDraftResult,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Alias, Ulid, UtcMs } from "@draftyak/protocol/scalars";
@@ -31,6 +43,15 @@ export type ApiSchedulingNotice = components["schemas"]["draftyak.native.Schedul
 export type ApiScheduledSendPage = components["schemas"]["draftyak.native.ScheduledSendPage"];
 export type ApiScheduledSend = ApiScheduledSendPage["sends"][number];
 export type ApiOutboxCancelResult = components["schemas"]["draftyak.native.OutboxCancelResult"];
+export type ApiConversationDrafts = components["schemas"]["draftyak.inbox-api.ConversationDrafts"];
+export type ApiCurrentDraft = components["schemas"]["draftyak.draft-read.CurrentDraft"];
+export type ApiDraftRevisionPage = components["schemas"]["draftyak.inbox-api.DraftRevisionPage"];
+export type ApiDraftSaveResult = components["schemas"]["draftyak.inbox-api.DraftSaveResult"];
+type ApiDraftSaveRequest = components["schemas"]["draftyak.inbox-api.DraftSaveRequest"];
+export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.ReplyDraftResult"];
+export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
+export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
+export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 
 export type ApiClientErrorCode =
 	| "INVALID_REQUEST"
@@ -87,6 +108,42 @@ export interface ApiClient {
 	): Promise<ApiScheduledSendPage>;
 	/** "unchanged" means that the item can no longer be cancelled; its state says why. */
 	cancelOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxCancelResult>;
+	listConversationDrafts(
+		conversationId: string,
+		options?: ApiCallOptions,
+	): Promise<ApiConversationDrafts>;
+	getCurrentDraft(draftId: string, options?: ApiCallOptions): Promise<ApiCurrentDraft>;
+	/** The revisions after afterRev, or the first ones. */
+	pageDraftRevisions(
+		draftId: string,
+		afterRev?: number | null,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftRevisionPage>;
+	/** Only "saved" changed anything; the answer always holds what the hub holds now. */
+	saveDraftRevision(
+		draftId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftSaveResult>;
+	/** Starts a reply to a message, or answers with the open one that the message has already. */
+	startReplyDraft(
+		messageId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiReplyDraftResult>;
+	/** Only "discarded" changed anything; the answer always holds what the hub holds now. */
+	discardDraft(
+		draftId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftDiscardResult>;
+	/** The newest send proposals of an account, or the ones before an id. */
+	pageOutboxItems(
+		accountId: string,
+		before?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiOutboxPage>;
+	getOutboxItem(outboxId: string, options?: ApiCallOptions): Promise<ApiOutboxItem>;
 }
 
 const SETTINGS_BYTES = 4096;
@@ -388,6 +445,64 @@ function cancelResult(value: unknown, requestedId: string): ApiOutboxCancelResul
 		state,
 		stateReason,
 	};
+}
+
+/** Accepts what the schema describes, if it also belongs to what was asked for. */
+function matching<T, R>(
+	schema: { parse(value: unknown): T },
+	belongs: (value: T) => boolean,
+): (value: unknown) => R {
+	return (value) => {
+		const parsed = schema.parse(value);
+		// The generated type and the runtime schema describe the same contract.
+		return belongs(parsed) ? (parsed as unknown as R) : fail("CLIENT_INVALID_RESPONSE");
+	};
+}
+
+function command<T>(schema: { parse(value: unknown): T }, value: unknown): T {
+	try {
+		return schema.parse(value);
+	} catch {
+		return fail("CLIENT_INVALID_REQUEST");
+	}
+}
+
+/** The hub stores a body in NFC with LF line ends, so that is what a save has to answer. */
+function saveRequest(value: unknown): DraftSaveRequest {
+	const { expectedRev, content } = value as { expectedRev?: unknown; content?: unknown };
+	const text = (content as { body?: unknown }).body;
+	const body = typeof text === "string" ? text.replace(/\r\n?/g, "\n").normalize("NFC") : text;
+	return DraftSaveRequest.parse({ expectedRev, content: { ...(content as object), body } });
+}
+
+function savedAs(
+	draftId: string,
+	request: DraftSaveRequest,
+	{ outcome, current: { draft, revision } }: DraftSaveResult,
+): boolean {
+	return (
+		draft.id === draftId &&
+		(outcome !== "saved" ||
+			((revision.rev === request.expectedRev || revision.rev === request.expectedRev + 1) &&
+				canonicalize(revision.content) === canonicalize(request.content)))
+	);
+}
+
+/** What answers a message is an email in a conversation. A new one is the owner's, and empty. */
+function startedFor(messageId: string, result: ReplyDraftResult): boolean {
+	if (result.messageId !== messageId) return false;
+	if (result.outcome === "refused") return true;
+	const { draft, revision } = result.current;
+	const { author, content } = revision;
+	if (content.channel !== "email" || draft.conversationId === null) return false;
+	return (
+		result.outcome === "existing" ||
+		(draft.rev === 1 &&
+			author.kind === "owner" &&
+			content.body === "" &&
+			content.attachments.length === 0 &&
+			content.to.length + content.cc.length > 0)
+	);
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -723,6 +838,181 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 				callOptions,
 				(client, signal) =>
 					client.POST("/api/v1/scheduling/outbox/{outboxId}/cancel", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { outboxId: id } },
+					}),
+			);
+		},
+		async listConversationDrafts(
+			conversationId: string,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiConversationDrafts> {
+			const id = identifier(conversationId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(ConversationDrafts, (list) => list.conversationId === id),
+				false,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts", {
+						...(signal === undefined ? {} : { signal }),
+						params: { query: { conversationId: id } },
+					}),
+			);
+		},
+		async getCurrentDraft(draftId: string, callOptions?: ApiCallOptions): Promise<ApiCurrentDraft> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(CurrentDraft, (current) => current.draft.id === id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts/{draftId}", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+					}),
+			);
+		},
+		async pageDraftRevisions(
+			draftId: string,
+			afterRev: number | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftRevisionPage> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			if (afterRev !== null && (!Number.isSafeInteger(afterRev) || afterRev < 0))
+				return fail("CLIENT_INVALID_REQUEST");
+			const first = (afterRev ?? 0) + 1;
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(
+					DraftRevisionPage,
+					(page) => page.draftId === id && (page.revisions[0]?.rev ?? first) === first,
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/drafts/{draftId}/revisions", {
+						...(signal === undefined ? {} : { signal }),
+						params: {
+							path: { draftId: id },
+							...(afterRev === null ? {} : { query: { afterRev } }),
+						},
+					}),
+			);
+		},
+		async saveDraftRevision(
+			draftId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftSaveResult> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			let prepared: DraftSaveRequest;
+			let body: string;
+			try {
+				prepared = saveRequest(value);
+				body = canonicalize(prepared);
+				if (encoder.encode(body).byteLength > DRAFT_REQUEST_BYTES)
+					return fail("CLIENT_INVALID_REQUEST");
+			} catch {
+				return fail("CLIENT_INVALID_REQUEST");
+			}
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(DraftSaveResult, (result) => savedAs(id, prepared, result)),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/drafts/{draftId}/revisions", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+						// The runtime schema has checked what only the generated type can say about chat.
+						body: prepared as ApiDraftSaveRequest,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async startReplyDraft(
+			messageId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiReplyDraftResult> {
+			const id = identifier(messageId, "CLIENT_INVALID_REQUEST");
+			const body = command(ReplyDraftRequest, value);
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(ReplyDraftResult, (result) => startedFor(id, result)),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/messages/{messageId}/drafts", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { messageId: id } },
+						body,
+						bodySerializer: () => canonicalize(body),
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async discardDraft(
+			draftId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftDiscardResult> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			const body = command(DraftDiscardRequest, value);
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching(
+					DraftDiscardResult,
+					({ outcome, current: { draft } }) =>
+						draft.id === id && (outcome === "conflict" || draft.rev === body.expectedRev),
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/drafts/{draftId}/discard", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+						body,
+						bodySerializer: () => canonicalize(body),
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async pageOutboxItems(
+			accountId: string,
+			before: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiOutboxPage> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			const last = before === null ? null : identifier(before, "CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				matching(
+					OutboxPage,
+					(page) =>
+						page.accountId === id && (last === null || page.items.every((item) => item.id < last)),
+				),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/outbox", {
+						...(signal === undefined ? {} : { signal }),
+						params: { query: { accountId: id, ...(last === null ? {} : { before: last }) } },
+					}),
+			);
+		},
+		async getOutboxItem(outboxId: string, callOptions?: ApiCallOptions): Promise<ApiOutboxItem> {
+			const id = identifier(outboxId, "CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				matching(OutboxItem, (item) => item.id === id),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.GET("/api/v1/outbox/{outboxId}", {
 						...(signal === undefined ? {} : { signal }),
 						params: { path: { outboxId: id } },
 					}),

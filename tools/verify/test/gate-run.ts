@@ -16,8 +16,8 @@ import {
 	tempRepo,
 } from "./temp-repo.ts";
 
-// The root scripts a workflow starts, and the file each one runs, among them.
-const TREE: Readonly<Record<string, string>> = {
+// A workspace the gate passes, with the root scripts a workflow starts, and the file each one runs.
+export const GATE_TREE: Readonly<Record<string, string>> = {
 	...Object.fromEntries(
 		Object.values(ROOT_SCRIPTS).map((script) => [script.split(" ")[1] ?? "", "export {};\n"]),
 	),
@@ -46,7 +46,7 @@ export async function gateRefusals(
 ): Promise<string[]> {
 	const repo = tempRepo();
 	repos.push(repo);
-	for (const [file, text] of Object.entries({ ...TREE, ...files })) repo.write(file, text);
+	for (const [file, text] of Object.entries({ ...GATE_TREE, ...files })) repo.write(file, text);
 	repo.commit();
 	repo.ignore(...Object.keys(ignored));
 	for (const [file, text] of Object.entries(ignored)) repo.write(file, text);

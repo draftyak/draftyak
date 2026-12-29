@@ -1,19 +1,30 @@
-import { defineAiProviderPlugin, type PluginEntry, PluginError, serve } from "@draftyak/sdk";
+import {
+	defineAiProviderPlugin,
+	type PluginEntry,
+	PluginError,
+	type PluginInstance,
+	serveBootstrapped,
+} from "@draftyak/sdk";
 import manifest from "../draftyak.plugin.json" with { type: "json" };
-import { MODES } from "./modes.ts";
+import { MODES, readSettings } from "./modes.ts";
 
-/** Production entry: the accepted SDK initializes validation before mounting the provider. */
-export function createPlugin(mode = "api-key"): PluginEntry {
+/** The plugin for one instance. Settings it can't use stop it before it serves anything. */
+export function createPlugin({ config }: Pick<PluginInstance, "config">): PluginEntry {
+	const { mode = "api-key" } = config;
 	const handlers = typeof mode === "string" && Object.hasOwn(MODES, mode) ? MODES[mode] : undefined;
 	if (!handlers) throw new PluginError("UNSUPPORTED");
+	try {
+		readSettings(config);
+	} catch {
+		throw new PluginError("INVALID_INPUT");
+	}
 	return defineAiProviderPlugin({ manifest, ...handlers });
 }
 
 export function startPlugin(
-	mode = "api-key",
-	options?: Parameters<typeof serve>[1],
-): ReturnType<typeof serve> {
-	return serve(createPlugin(mode), options);
+	options?: Parameters<typeof serveBootstrapped>[1],
+): ReturnType<typeof serveBootstrapped> {
+	return serveBootstrapped(createPlugin, options);
 }
 
-if (import.meta.main) startPlugin();
+if (import.meta.main) void startPlugin();

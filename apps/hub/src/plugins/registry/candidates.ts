@@ -21,3 +21,8 @@ export interface PluginCandidateRecord {
 	readonly from: PluginCandidatePrior | null;
 	readonly installed: InstalledPlugin;
 }
+
+export type PluginCandidateSelection = Pick<
+	PluginCandidateRecord,
+	"id" | "registryId" | "versionId" | "expectedGeneration"
+>;

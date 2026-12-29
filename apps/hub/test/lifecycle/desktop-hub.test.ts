@@ -10,9 +10,17 @@ import {
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
 } from "../../src/api/device/context.ts";
+import { CredentialKindRegistry } from "../../src/credentials/registry.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
+import type {
+	HubComposed,
+	HubCompositionAdapter,
+	HubCompositionLoader,
+} from "../../src/kernel/composition.ts";
+import { HUB_COMPOSITION_RUNTIME } from "../../src/kernel/composition-runtime.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { type DesktopHubOptions, runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
+import { RestoreStartError } from "../../src/lifecycle/restore-start.ts";
 import { HubSessionError } from "../../src/lifecycle/session.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
 
@@ -155,6 +163,24 @@ type Hub = ReturnType<typeof launch>;
 const announced = (hub: Hub): Promise<void> =>
 	until(() => expect(hub.stdout.frames()).toEqual([READY]));
 
+/** An optional module whose code arrives, or fails to, when the test says so. */
+function optionalModule() {
+	const composition = Object.freeze({
+		entry: Object.freeze({ namespace: "notes", migrations: folder }),
+		credentialKinds: new CredentialKindRegistry(),
+		compose: async () => ({}) as HubComposed,
+	});
+	const adapter = vi.fn<HubCompositionAdapter>(() => composition);
+	const { promise, resolve, reject } = Promise.withResolvers<{ default: HubCompositionAdapter }>();
+	return {
+		composition,
+		adapter,
+		load: vi.fn<HubCompositionLoader>(() => promise),
+		arrive: () => resolve({ default: adapter }),
+		fail: () => reject(new Error(CANARY)),
+	};
+}
+
 async function ended(hub: Hub, code: 0 | 1, line = ""): Promise<void> {
 	await hub.done;
 	expect(hub.exit).toHaveBeenCalledExactlyOnceWith(code);
@@ -187,7 +213,10 @@ describe("start and stop", () => {
 		const [options, config, bootstrapSecret] = hub.open.mock.calls[0] ?? expect.unreachable();
 		expect(options.folder).toBe(folder);
 		expect(options.nativeBinding).toBe(path.join(entry, "native", BINDING));
+		// The session's daily maintenance follows this state.
+		expect(options.lifecycle?.state).toBe("ready");
 		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
+		expect(options.composition).toBeUndefined();
 		expect(bootstrapSecret).toEqual(secret);
 		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });
 		expect(Object.isFrozen(config)).toBe(true);
@@ -252,6 +281,51 @@ describe("start and stop", () => {
 		await ended(hub, 1);
 		expect(hub.stdout.text()).toBe("");
 	});
+});
+
+describe("the optional module", () => {
+	it("is loaded once the key is here, before the store opens with its composition", async () => {
+		const { composition, adapter, load, arrive } = optionalModule();
+		const hub = launch({ load });
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(load).not.toHaveBeenCalled();
+		hub.stdin.push(initial());
+		await until(() => expect(load).toHaveBeenCalledTimes(1));
+		expect(hub.open).not.toHaveBeenCalled();
+		arrive();
+		await announced(hub);
+		expect(adapter).toHaveBeenCalledExactlyOnceWith(HUB_COMPOSITION_RUNTIME);
+		const opened = hub.open.mock.calls[0]?.[0].composition;
+		expect(opened).toEqual({ ...composition, compose: expect.any(Function) });
+		expect(opened?.credentialKinds).toBe(composition.credentialKinds);
+		hub.stdin.push(null);
+		await ended(hub, 0);
+		expect(load).toHaveBeenCalledTimes(1);
+	});
+
+	it.each<[string, (hub: Hub) => unknown, 0 | 1, "arrive" | "fail"]>([
+		["a shutdown frame", (hub) => hub.stdin.push(shutdown()), 0, "arrive"],
+		["a closed stdin", (hub) => hub.stdin.push(null), 0, "fail"],
+		["a signal", (hub) => hub.events.emit("SIGTERM", "SIGTERM"), 1, "arrive"],
+	])(
+		"still loading holds up no stop by %s, and nothing opens later",
+		async (_, stop, code, late) => {
+			const destroy = vi.spyOn(MasterKey.prototype, "destroy");
+			const module = optionalModule();
+			const hub = launch({ load: module.load });
+			hub.stdin.push(initial());
+			await until(() => expect(module.load).toHaveBeenCalledTimes(1));
+			stop(hub);
+			await until(() => expect(hub.exit).toHaveBeenCalledExactlyOnceWith(code));
+			const erased = destroy.mock.contexts as MasterKey[];
+			expect(erased).toHaveLength(1);
+			expect(() => erased[0]?.derive("db")).toThrow("locked");
+			module[late]();
+			await ended(hub, code);
+			expect(hub.open).not.toHaveBeenCalled();
+			expect(hub.stdout.text()).toBe("");
+		},
+	);
 });
 
 describe("standard output and errors", () => {
@@ -448,6 +522,28 @@ describe("refused starts", () => {
 		await refusedUnopened(launch(), "NATIVE_BINDING_MISSING");
 	});
 
+	it.each<[string, HubCompositionLoader]>([
+		["can't be imported", () => Promise.reject(new Error(CANARY))],
+		["gives no adapter", async () => ({}) as Awaited<ReturnType<HubCompositionLoader>>],
+		[
+			"refuses the hub's functions",
+			async () => ({
+				default: () => {
+					throw new Error(CANARY);
+				},
+			}),
+		],
+		["makes no composition", async () => ({ default: () => ({}) as never })],
+	])("names an optional module that %s by one code and erases the key", async (_, load) => {
+		await refusedUnopened(launch({ load }), "COMPOSITION_UNAVAILABLE");
+	});
+
+	it("loads no optional module for a data folder it refuses", async () => {
+		const { load } = optionalModule();
+		await refusedUnopened(launch({ env: {}, load }), "DATA_DIR_INVALID");
+		expect(load).not.toHaveBeenCalled();
+	});
+
 	it("falls back to the native package beside the hub in a release bundle", async () => {
 		const bundled = placeBinding(path.join(root, "app", "native", "prebuilds"));
 		for (const expected of [path.join(entry, "native", BINDING), bundled]) {
@@ -481,6 +577,110 @@ describe("refused starts", () => {
 		expect(secret).toEqual(Buffer.alloc(16));
 		expect(closeFailed).not.toHaveBeenCalled();
 	});
+});
+
+describe("a start from a backup file", () => {
+	type Restore = NonNullable<DesktopHubOptions["restore"]>;
+	const code = randomBytes(20);
+	const pin = "27182818";
+	const file = path.resolve(CANARY, "Sicherung ä.dyk");
+	const restoring = (key: Uint8Array = randomBytes(32), secret: Uint8Array = randomBytes(16)) =>
+		frame({
+			masterKey: Buffer.from(key).toString("hex"),
+			bootstrapSecret: Buffer.from(secret).toString("hex"),
+			recoveryCode: code.toString("hex"),
+			pin,
+			backupFile: Buffer.from(file).toString("hex"),
+		});
+
+	it("restores into the app's folder, then opens it with the same key and secret", async () => {
+		const secret = randomBytes(16);
+		const restored = Promise.withResolvers<void>();
+		const restore = vi.fn<Restore>(({ restore: material }) => {
+			expect(material.recoveryCode).toEqual(code);
+			expect(material.pin.toString("latin1")).toBe(pin);
+			expect(material.backupFile.toString("utf8")).toBe(file);
+			return restored.promise;
+		});
+		const hub = launch({ restore });
+		hub.stdin.push(restoring(undefined, secret));
+		await until(() => expect(restore).toHaveBeenCalledTimes(1));
+		await new Promise((resolve) => setImmediate(resolve));
+		expect(hub.open).not.toHaveBeenCalled();
+		restored.resolve();
+		await announced(hub);
+		const [start] = restore.mock.calls[0] ?? expect.unreachable();
+		expect(start.folder).toBe(folder);
+		expect(start.nativeBinding).toBe(path.join(entry, "native", BINDING));
+		const [options, , bootstrapSecret] = hub.open.mock.calls[0] ?? expect.unreachable();
+		expect(options.folder).toBe(folder);
+		expect(options.masterKey).toBe(start.masterKey);
+		expect(bootstrapSecret).toEqual(secret);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+		expect(restore).toHaveBeenCalledTimes(1);
+	});
+
+	it("restores with the tables of the module that the hub then opens with", async () => {
+		const { composition, load, arrive } = optionalModule();
+		const restore = vi.fn<Restore>(async () => {});
+		const hub = launch({ load, restore });
+		hub.stdin.push(restoring());
+		arrive();
+		await announced(hub);
+		expect(restore.mock.calls[0]?.[0].compositionEntry).toEqual(composition.entry);
+		expect(hub.open.mock.calls[0]?.[0].composition?.entry).toEqual(composition.entry);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+	});
+
+	it("restores nothing for the usual first frame, nor for a later one", async () => {
+		const restore = vi.fn<Restore>(async () => {});
+		const hub = launch({ restore });
+		hub.stdin.push(initial());
+		await announced(hub);
+		hub.stdin.push(restoring());
+		await ended(hub, 1, "SIDECAR_INPUT_ORDER");
+		expect(restore).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["a refusal", () => new RestoreStartError("RESTORE_BACKUP_REFUSED"), "RESTORE_BACKUP_REFUSED"],
+		["an unknown error", () => new Error(CANARY), "START_FAILED"],
+	])("names %s by a fixed code, erases the key and opens nothing", async (_, reason, line) => {
+		const restore = vi.fn<Restore>(async () => {
+			throw reason();
+		});
+		const hub = launch({ restore });
+		hub.stdin.push(restoring());
+		await ended(hub, 1, line);
+		expect(hub.stdout.text()).toBe("");
+		expect(hub.open).not.toHaveBeenCalled();
+		expect(() => restore.mock.calls[0]?.[0].masterKey.derive("db")).toThrow("locked");
+	});
+
+	it.each(["is done", "gives up"])(
+		"opens nothing when the restore %s after a stop",
+		async (outcome) => {
+			const restored = Promise.withResolvers<void>();
+			const restore = vi.fn<Restore>(() => restored.promise);
+			const hub = launch({ restore });
+			hub.stdin.push(restoring());
+			await until(() => expect(restore).toHaveBeenCalledTimes(1));
+			const [start] = restore.mock.calls[0] ?? expect.unreachable();
+			expect(start.stopping()).toBe(false);
+			hub.stdin.push(shutdown());
+			await until(() => expect(hub.stdin.destroyed).toBe(true));
+			expect(start.stopping()).toBe(true);
+			expect(hub.exit).not.toHaveBeenCalled();
+			if (outcome === "is done") restored.resolve();
+			else restored.reject(new RestoreStartError("RESTORE_FAILED"));
+			await ended(hub, 0);
+			expect(hub.open).not.toHaveBeenCalled();
+			expect(hub.stdout.text()).toBe("");
+			expect(() => start.masterKey.derive("db")).toThrow("locked");
+		},
+	);
 });
 
 describe("an open that failed and couldn't close everything", () => {

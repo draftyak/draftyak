@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { setImmediate } from "node:timers/promises";
+import { inspect } from "node:util";
 import type { AiRequestBindingWithoutNetwork } from "@draftyak/hub";
 import type { HostFetchParams } from "@draftyak/protocol/host-channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -346,7 +347,7 @@ describe("accepted SDK provider mount", () => {
 			assert.equal(z.config().jitless,false);
 			const {createPlugin}=await import(${JSON.stringify(plugin)});
 			assert.equal(z.config().jitless,true);
-			assert.equal(createPlugin().tools.length,4);
+			assert.equal(createPlugin({config:{}}).tools.length,4);
 		`;
 		const result = spawnSync(
 			process.execPath,
@@ -367,8 +368,29 @@ describe("accepted SDK provider mount", () => {
 		expect(result.status, result.stdout).toBe(0);
 	});
 
+	it("takes a mode and an effort and refuses other settings without repeating them", () => {
+		for (const config of [{ mode: "api-key", effort: "max" }, { effort: "none" }])
+			expect(createPlugin({ config }).plugin).toBe("ai-responses-api");
+		for (const [config, code] of [
+			[{ mode: CANARY }, "UNSUPPORTED"],
+			[{ effort: CANARY }, "INVALID_INPUT"],
+			[{ effort: null }, "INVALID_INPUT"],
+			[{ [CANARY]: true }, "INVALID_INPUT"],
+			[{ maxTokens: 2_048 }, "INVALID_INPUT"],
+		] as const) {
+			let refusal: unknown;
+			try {
+				createPlugin({ config });
+			} catch (error) {
+				refusal = error;
+			}
+			expect(refusal).toMatchObject({ result: { code } });
+			expect(inspect(refusal, { depth: null, showHidden: true })).not.toContain(CANARY);
+		}
+	});
+
 	it("serves exactly the four accepted tools and describes itself without host I/O", async () => {
-		expect(createPlugin().plugin).toBe("ai-responses-api");
+		expect(createPlugin({ config: {} }).plugin).toBe("ai-responses-api");
 		await mountedProvider(
 			() => {
 				throw new Error("Unexpected host request");

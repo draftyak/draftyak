@@ -4,6 +4,8 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { deviceApiError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import { EventLog } from "../events/log.ts";
+import { WorkDatabase } from "../jobs/database.ts";
 import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
 import { HubStore, type SqlReader } from "../store/store.ts";
 
@@ -34,7 +36,9 @@ export interface OwnerSettingsHandle {
 }
 
 const read = HubStore.prototype.read;
-const write = HubStore.prototype.write;
+const write = WorkDatabase.prototype.write;
+const sqlFor = WorkDatabase.prototype.sql;
+const appendEvent = EventLog.prototype.append;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const assertCurrent = Authorizer.prototype.assertCurrentGrant;
 const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
@@ -57,7 +61,7 @@ function guard<T>(work: () => T): T {
 }
 
 /** Capture native view slots only; caller properties and shared memory are not request bytes. */
-function requestBytes(value: unknown): Uint8Array {
+export function captureRequestBytes(value: unknown, maxBytes: number): Uint8Array {
 	try {
 		if (!isView(value) || tag?.call(value) !== "Uint8Array") throw new Error();
 		const length = byteLength?.call(value);
@@ -65,7 +69,7 @@ function requestBytes(value: unknown): Uint8Array {
 		if (
 			!Number.isSafeInteger(length) ||
 			length < 1 ||
-			length > OWNER_SETTINGS_MAX_BYTES ||
+			length > maxBytes ||
 			types.isSharedArrayBuffer(storage)
 		)
 			throw new Error();
@@ -114,6 +118,8 @@ export function createOwnerSettings(session: HubSession): OwnerSettingsHandle {
 	return guard(() => {
 		assertHubSessionAdmission(session);
 		const store = session.store;
+		const database = new WorkDatabase(store);
+		const events = new EventLog(database, Date.now);
 		const authorizer = new Authorizer(session.devices);
 		const live = (): void => {
 			assertHubSessionAdmission(session);
@@ -139,11 +145,13 @@ export function createOwnerSettings(session: HubSession): OwnerSettingsHandle {
 			put(peer: NativeDevicePeer, payload: Uint8Array): OwnerSettingsValue {
 				return guard(() => {
 					live();
-					return (write<OwnerSettingsValue>).call(store, (tx) => {
+					return (write<OwnerSettingsValue>).call(database, (scope) => {
+						live();
+						const tx = sqlFor.call(database, scope);
 						live();
 						const grant = requirePeer.call(authorizer, tx, peer, "admin");
 						live();
-						const bytes = requestBytes(payload);
+						const bytes = captureRequestBytes(payload, OWNER_SETTINGS_MAX_BYTES);
 						live();
 						const value = settings(bytes, "INVALID_REQUEST");
 						live();
@@ -151,17 +159,25 @@ export function createOwnerSettings(session: HubSession): OwnerSettingsHandle {
 						live();
 						assertCurrent.call(authorizer, tx, grant);
 						live();
-						const result = tx.run(
+						const { changes } = tx.run(
 							"INSERT INTO owner_settings(user_id, settings_json) VALUES(?, ?) " +
-								"ON CONFLICT(user_id) DO UPDATE SET settings_json=excluded.settings_json",
+								"ON CONFLICT(user_id) DO UPDATE SET settings_json=excluded.settings_json " +
+								"WHERE settings_json IS NOT excluded.settings_json",
 							[grant.ownerUserId, json],
 						);
 						live();
-						if (result.changes !== 1) throw new OwnerSettingsError("UNAVAILABLE");
 						const saved = stored(tx, grant.ownerUserId);
 						live();
 						if (saved === undefined || canonicalize(saved) !== json)
 							throw new OwnerSettingsError("UNAVAILABLE");
+						if (changes !== 0)
+							appendEvent.call(events, scope, {
+								userId: grant.ownerUserId,
+								accountId: null,
+								dataClass: "hub.state",
+								kind: "settings.changed",
+								ids: [],
+							});
 						live();
 						// This write changed the read stamp; bind the final check to its new state.
 						const finalGrant = requirePeer.call(authorizer, tx, peer, "admin");

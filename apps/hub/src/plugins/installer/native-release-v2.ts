@@ -9,7 +9,7 @@ import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import { Sha256Hex } from "@draftyak/protocol/scalars";
 import type { PackageLock } from "../../artifacts/index.ts";
 import { snapshotPackageLock } from "../../artifacts/pin.ts";
-import { BUNDLED_PLUGIN_IDS, type BundledPluginId, record } from "./policy.ts";
+import { BUNDLED_PLUGINS, type BundledPlugin, type BundledPluginId, record } from "./policy.ts";
 
 export interface NativeReleaseV2File {
 	readonly path: string;
@@ -105,14 +105,15 @@ function version(raw: unknown): string {
 
 function descriptor(
 	raw: unknown,
+	plugins: readonly BundledPlugin[],
 	names: ReadonlySet<string>,
 	archives: Set<string>,
 	executable: string,
 	entry: string,
 ): NativeReleaseV2Bundle {
 	const bundle = record(raw, ["id", "package", "archive", "expectedSurfaceDigest"]);
-	if (!BUNDLED_PLUGIN_IDS.some((candidate) => candidate === bundle.id)) refuse();
-	const id = bundle.id as BundledPluginId;
+	const id = plugins.find((plugin) => plugin.id === bundle.id)?.id;
+	if (id === undefined) refuse();
 	const pin = snapshotPackageLock(bundle.package);
 	if (pin.name !== `@draftyak/${id}`) refuse();
 	const archive = releasePath(bundle.archive);
@@ -123,7 +124,7 @@ function descriptor(
 	return Object.freeze({ id, package: pin, archive, expectedSurfaceDigest });
 }
 
-function content(raw: unknown): NativeReleaseV2 {
+function content(raw: unknown, plugins: readonly BundledPlugin[]): NativeReleaseV2 {
 	const data = record(raw, [
 		"v",
 		"application",
@@ -144,9 +145,9 @@ function content(raw: unknown): NativeReleaseV2 {
 		!Array.isArray(data.files) ||
 		data.files.length > 4096 ||
 		!Array.isArray(data.bundles) ||
-		data.bundles.length !== BUNDLED_PLUGIN_IDS.length ||
+		data.bundles.length !== plugins.length ||
 		!Array.isArray(data.candidates) ||
-		data.candidates.length > BUNDLED_PLUGIN_IDS.length
+		data.candidates.length > plugins.length
 	)
 		refuse();
 	const appVersion = version(data.version);
@@ -170,14 +171,14 @@ function content(raw: unknown): NativeReleaseV2 {
 	const selected = new Map<BundledPluginId, NativeReleaseV2Bundle>();
 	const archives = new Set<string>();
 	const bundles = data.bundles.map((rawBundle): NativeReleaseV2Bundle => {
-		const bundle = descriptor(rawBundle, names, archives, executable, entry);
+		const bundle = descriptor(rawBundle, plugins, names, archives, executable, entry);
 		if (selected.has(bundle.id)) refuse();
 		selected.set(bundle.id, bundle);
 		return bundle;
 	});
 	const candidateIds = new Set<BundledPluginId>();
 	const candidates = data.candidates.map((rawCandidate): NativeReleaseV2Bundle => {
-		const candidate = descriptor(rawCandidate, names, archives, executable, entry);
+		const candidate = descriptor(rawCandidate, plugins, names, archives, executable, entry);
 		if (
 			candidateIds.has(candidate.id) ||
 			selected.get(candidate.id)?.package.version === candidate.package.version
@@ -202,12 +203,14 @@ function content(raw: unknown): NativeReleaseV2 {
 
 /**
  * Verify exact canonical v2 bytes using only the supplied public Ed25519 key.
- * This does not select a trusted origin, inspect files or issue native authority.
+ * This does not select a trusted origin, inspect files or issue native authority. The release
+ * selects one bundle for each of `plugins`, which are the hub's own unless handed in.
  */
 export function verifyNativeReleaseV2(
 	manifestBytes: Uint8Array,
 	signature: Uint8Array,
 	publicKey: KeyObject,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
 ): NativeReleaseV2 {
 	try {
 		const manifest = snapshot(manifestBytes, 1, MANIFEST_LIMIT);
@@ -219,7 +222,7 @@ export function verifyNativeReleaseV2(
 		);
 		const parsed = parseStrict(manifest);
 		if (!Buffer.from(canonicalize(parsed)).equals(manifest)) refuse();
-		const release = content(parsed);
+		const release = content(parsed, plugins);
 		if (!verify(null, Buffer.concat([DOMAIN, manifest]), verificationKey, signed)) refuse();
 		return release;
 	} catch {

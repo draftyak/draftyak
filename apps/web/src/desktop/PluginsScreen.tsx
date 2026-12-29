@@ -2,13 +2,11 @@ import type { ReactElement, ReactNode } from "react";
 import { Codes, Fact, ReviewAction } from "./DesktopParts.tsx";
 import type { DesktopSnapshot } from "./desktop-controller.ts";
 import {
-	BUILT_IN_PLUGIN_IDS,
-	BUILT_IN_PLUGINS,
-	type BuiltInPluginId,
 	type EgressAccess,
 	type PluginList,
 	type PluginRecord,
 	type PluginState,
+	shippedPlugins,
 } from "./desktop-records.ts";
 
 export interface PluginsScreenProps {
@@ -64,15 +62,14 @@ function reviewLabel(label: string, { state, version, candidate }: PluginRecord)
 }
 
 function PluginRow({
-	pluginId,
+	label,
 	plugin,
 	snapshot,
 }: {
-	readonly pluginId: BuiltInPluginId;
+	readonly label: string;
 	readonly plugin: PluginRecord | undefined;
 	readonly snapshot: DesktopSnapshot;
 }): ReactElement {
-	const { label } = BUILT_IN_PLUGINS[pluginId];
 	if (plugin === undefined) {
 		return (
 			<li>
@@ -133,11 +130,11 @@ function PluginRow({
 export function PluginsScreen({ snapshot, list }: PluginsScreenProps): ReactElement {
 	return (
 		<ul className="desktop-screens__rows">
-			{BUILT_IN_PLUGIN_IDS.map((pluginId) => (
+			{shippedPlugins().map(({ id, label }) => (
 				<PluginRow
-					key={pluginId}
-					pluginId={pluginId}
-					plugin={list.plugins.find((plugin) => plugin.pluginId === pluginId)}
+					key={id}
+					label={label}
+					plugin={list.plugins.find((plugin) => plugin.pluginId === id)}
 					snapshot={snapshot}
 				/>
 			))}

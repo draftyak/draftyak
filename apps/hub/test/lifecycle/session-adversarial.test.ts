@@ -13,6 +13,7 @@ import {
 } from "../../src/lifecycle/session.ts";
 import { HubStore } from "../../src/store/store.ts";
 import { blockNativeClose } from "../extensions/helpers.ts";
+import { noteModule } from "./composition-helpers.ts";
 import {
 	configureModule,
 	digest,
@@ -105,6 +106,19 @@ describe("options", () => {
 		],
 		["a log that is not a function", (o) => Object.assign(o, { log: "log" })],
 		["a proxied log", (o) => Object.assign(o, { log: new Proxy(() => {}, {}) })],
+		[
+			"a composition that is not frozen",
+			(o, f) => Object.assign(o, { composition: { ...noteModule(f).composition } }),
+		],
+		[
+			"a composition with the hub's own namespace",
+			(o, f) => {
+				const { composition } = noteModule(f);
+				const entry = { ...composition.entry, namespace: "audit" };
+				Object.assign(o, { composition: Object.freeze({ ...composition, entry }) });
+			},
+		],
+		["an instance lookup that is not a function", (o) => Object.assign(o, { instanceLookup: {} })],
 		["an unknown option", (o) => Object.assign(o, { create: true })],
 		[
 			"an accessor option",
@@ -241,17 +255,20 @@ describe("first run", () => {
 		]);
 	});
 
-	it.each(["ext-probe.db", "plugins"])("refuses a lost database whose %s remains", async (name) => {
-		const first = await f.open();
-		await first.close();
-		if (name === "plugins") mkdirSync(path.join(f.folder, name));
-		else writeFileSync(path.join(f.folder, name), "");
-		rmSync(f.database);
-		const key = f.key();
-		expect((await refusal(f.open({ masterKey: key }))).code).toBe("HUB_STATE_INCOMPLETE");
-		expectErased(key);
-		expect(listing(f.folder)).toEqual([name, "run"]);
-	});
+	it.each(["ext-probe.db", "plugins", "plugin-data"])(
+		"refuses a lost database whose %s remains",
+		async (name) => {
+			const first = await f.open();
+			await first.close();
+			if (name.startsWith("plugin")) mkdirSync(path.join(f.folder, name));
+			else writeFileSync(path.join(f.folder, name), "");
+			rmSync(f.database);
+			const key = f.key();
+			expect((await refusal(f.open({ masterKey: key }))).code).toBe("HUB_STATE_INCOMPLETE");
+			expectErased(key);
+			expect(listing(f.folder)).toEqual([name, "run"]);
+		},
+	);
 
 	it("refuses an invalid native addon before creating a database and admits a repaired binding", async () => {
 		const garbage = path.join(f.scratch(), "garbage.node");
@@ -295,6 +312,7 @@ describe("first run", () => {
 				["tickets"],
 				["accounts"],
 				["pluginregistry"],
+				["pluginactivation"],
 				["outbox"],
 				["challenges"],
 				["verifier"],
@@ -308,6 +326,8 @@ describe("first run", () => {
 				["replysources"],
 				["gmailcredentials"],
 				["gmailpoll"],
+				["gmailconnections"],
+				["contacts"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

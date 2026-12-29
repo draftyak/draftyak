@@ -1,24 +1,24 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { mountedProvider } from "./helpers.ts";
 
-type StartPlugin = (
-	mode: string,
+type Serve = (
+	entry: unknown,
 	options: { host: { transport: { start(): Promise<void> } } },
 ) => { close(): Promise<void> };
 
-const { closeHost, startPlugin } = vi.hoisted(() => ({
+const { closeHost, serve } = vi.hoisted(() => ({
 	closeHost: vi.fn(),
-	startPlugin: vi.fn<StartPlugin>(),
+	serve: vi.fn<Serve>(),
 }));
 
-vi.mock("@draftyak/sdk", () => ({ memoryHost: () => ({ close: closeHost }) }));
-vi.mock("../src/plugin.ts", () => ({ startPlugin }));
+vi.mock("@draftyak/sdk", () => ({ memoryHost: () => ({ close: closeHost }), serve }));
+vi.mock("../src/plugin.ts", () => ({ createPlugin: () => ({}) }));
 
 afterEach(() => vi.resetAllMocks());
 
 it("closes the fixture host when starting the plugin throws", async () => {
 	const failure = new Error("Synthetic startup failure");
-	startPlugin.mockImplementationOnce(() => {
+	serve.mockImplementationOnce(() => {
 		throw failure;
 	});
 	const check = vi.fn();
@@ -32,7 +32,7 @@ it("closes the fixture host when starting the plugin throws", async () => {
 it("closes the fixture host when closing the plugin rejects", async () => {
 	const failure = new Error("Synthetic shutdown failure");
 	const close = vi.fn().mockRejectedValue(failure);
-	startPlugin.mockImplementationOnce((_mode, { host }) => {
+	serve.mockImplementationOnce((_entry, { host }) => {
 		void host.transport.start();
 		return { close };
 	});

@@ -456,6 +456,9 @@ function appendRevision(f: Fixture, input: DraftCreation): void {
 function readLink(f: Fixture, input: DraftCreation) {
 	return f.database.write((scope) => f.replies.read(scope, binding(input)));
 }
+function answeredMail(f: Fixture, input: DraftCreation) {
+	return f.store.write((tx) => f.replies.mailInTransaction(tx, binding(input)));
+}
 /** The authentic link and audit rows of a creation that never commits. */
 function rolledBackCreation(
 	f: Fixture,
@@ -803,9 +806,14 @@ describe("native immutable reply source association", () => {
 		);
 		const row = savedLink(f, input.draftId);
 		f.apply([{ ...emailMessage(source.providerId), threadId: "DYTEST-changed-thread" }]);
-		expect(() => f.database.write((scope) => f.replies.read(scope, binding(input)))).toThrow(
-			ReplySourceError,
-		);
+		const gone = () => {
+			expect(() => readLink(f, input)).toThrow(ReplySourceError);
+			expect(answeredMail(f, input)).toBeUndefined();
+		};
+		gone();
+		// The same text again, but in a conversation that the draft doesn't belong to.
+		expect(f.extract(source.messageId, source.raw, source.mail).mail).toEqual(source.mail);
+		gone();
 		expect(savedLink(f, input.draftId)).toEqual(row);
 	});
 
@@ -843,25 +851,23 @@ describe("native immutable reply source association", () => {
 		expect(readLink(f, input)).toEqual(first);
 	});
 
-	it("retires the link when a label change gives the same extraction a newer checkpoint", async () => {
+	it("keeps the link through label changes, until an extraction at a newer checkpoint retires it", async () => {
 		const f = await fixture(),
 			source = await f.seed(),
-			input = creation(f, source);
-		createLink(f, input, source);
+			input = creation(f, source),
+			first = createLink(f, input, source);
 		const row = savedLink(f, input.draftId);
-		f.apply([
-			{
-				kind: "email.labels",
-				providerId: source.providerId,
-				threadId: source.threadId,
-				labelIds: ["INBOX", "STARRED"],
-			},
-		]);
-		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		const { providerId, threadId } = source;
+		for (const labelIds of [[], ["STARRED"], ["INBOX", "STARRED"]]) {
+			f.apply([{ kind: "email.labels", providerId, threadId, labelIds }]);
+			expect(readLink(f, input)).toEqual(first);
+			expect(answeredMail(f, input)).toEqual(source.mail);
+		}
 		const reparsed = f.extract(source.messageId, source.raw, source.mail);
 		expect(reparsed.sourceCheckpoint.revision).toBeGreaterThan(source.sourceCheckpoint.revision);
 		expect({ ...reparsed, sourceCheckpoint: source.sourceCheckpoint }).toEqual(source);
 		expect(() => readLink(f, input)).toThrow(ReplySourceError);
+		expect(answeredMail(f, input)).toEqual(source.mail);
 		expect(savedLink(f, input.draftId)).toEqual(row);
 	});
 

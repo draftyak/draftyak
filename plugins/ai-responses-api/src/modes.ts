@@ -50,12 +50,15 @@ function modelList(value: unknown): { models: ModelInfo[] } {
 	return { models };
 }
 
-function settings(context: PluginContext): Settings {
-	const effort = context.instance?.config.effort;
-	if (effort === undefined) return {};
-	if (typeof effort !== "string" || !EFFORTS.includes(effort as Effort))
+/** What an instance sets besides its mode. A refusal never repeats what the owner entered. */
+export function readSettings(config: Readonly<Record<string, unknown>>): Settings {
+	const { mode: _mode, effort, ...others } = config;
+	if (
+		Object.keys(others).length > 0 ||
+		(effort !== undefined && (typeof effort !== "string" || !EFFORTS.includes(effort as Effort)))
+	)
 		throw new ResponsesError("INVALID_INPUT");
-	return { effort: effort as Effort };
+	return effort === undefined ? {} : { effort: effort as Effort };
 }
 
 const apiKey: ResponsesModeHandlers = Object.freeze<ResponsesModeHandlers>({
@@ -73,7 +76,7 @@ const apiKey: ResponsesModeHandlers = Object.freeze<ResponsesModeHandlers>({
 		}),
 	generateDraft: (request, context) =>
 		guarded(context, async () => {
-			const configured = settings(context);
+			const configured = readSettings(context.instance?.config ?? {});
 			let active = true;
 			let progress = 0;
 			const report = (): void => {

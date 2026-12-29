@@ -174,6 +174,44 @@
       "valid": false
     },
     {
+      "id": "OperationSecret-base",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationSecret-unknown-member",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationSecretHeld-base",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationSecretHeld-unknown-member",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "SyncPause-base",
       "action": "schema",
       "schema": "SyncPause",
@@ -576,6 +614,413 @@
       "schema": "ApiError",
       "value": {
         "code": "INVALID_REQUEST",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-base",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-unknown-member",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocation-base",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocation-unknown-member",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryStatus-base",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "RecoveryStatus-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        },
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelRequest-base",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {},
+      "valid": true
+    },
+    {
+      "id": "RecoveryCancelRequest-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelled-base",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true
+      },
+      "valid": true
+    },
+    {
+      "id": "RecoveryCancelled-unknown-member",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerStatus-base",
+      "action": "schema",
+      "schema": "ListenerStatus",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "ListenerStatus-unknown-member",
+      "action": "schema",
+      "schema": "ListenerStatus",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ],
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerRemovalRequest-base",
+      "action": "schema",
+      "schema": "ListenerRemovalRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ListenerRemovalRequest-unknown-member",
+      "action": "schema",
+      "schema": "ListenerRemovalRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerRemoved-base",
+      "action": "schema",
+      "schema": "ListenerRemoved",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ListenerRemoved-unknown-member",
+      "action": "schema",
+      "schema": "ListenerRemoved",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupFile-base",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupFile-unknown-member",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPartRequest-base",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPart-base",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupPart-unknown-member",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportStatus-base",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportStatus-unknown-member",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPartRequest-base",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPart-base",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportPart-unknown-member",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelRequest-base",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportCancelRequest-unknown-member",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelled-base",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "ExportCancelled-unknown-member",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "unexpected": true
       },
       "valid": false
@@ -1114,6 +1559,106 @@
       "value": {
         "statement": "eyJjb250ZW50SGFzaCI6IjVjZDM2ZGYxNGMyOTkyYWU5NzViZTI5NjJmYWU3NjVhNzk1NGRlOGQyNmI2MzYwZWMxYmQ3N2I3ZDY3ODEwZWEiLCJkZWxpdmVyQnkiOjE3OTIzNDM3MDAwMDAsImRldmljZSI6IjAxSkFaM1czQjZROE0yVjBHNVQ5SzRYN1JIIiwiZXBvY2giOjEsImV4cCI6MTc5MjM0MjkyMDAwMCwiZmxhZ3NBY2tlZCI6WyJFWFRFUk5BTF9MSU5LIiwiTkVXX1JFQ0lQSUVOVCJdLCJmbGFnc0hhc2giOiI5ODQ3OTYyM2U1ZjM5ZDdhNjE1YWExNmFlMGNjNmNiY2U5NzYyMTliZjEwNjZhMDFmNWZmNjhjN2YwNWY0OTBlIiwiaHViIjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsImlhdCI6MTc5MjM0MjgwMDAwMCwibm9uY2UiOiJBQUVDQXdRRkJnY0lDUW9MREEwT0R3Iiwibm90QmVmb3JlIjpudWxsLCJvdXRib3giOiIwMUpBWjNXM0I2UThNMlYwRzVUOUs0WDdSQyIsInYiOjF9",
         "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "pin": "123456 "
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-5",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "11111"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-6",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "111111"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-64",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": true
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-65",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "11111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"１２３４５６\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "１２３４５６"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"12345x\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "12345x"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456\\r\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456\r"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456\\n\"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456\n"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456 \"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456 "
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-pin-invalid-\"123456 \"",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
         "pin": "123456 "
       },
       "valid": false
@@ -1919,7 +2464,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-policy.auto-draft-enable",
@@ -2030,7 +2575,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-tool.instance-create",
@@ -2252,7 +2797,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-tool.enable",
@@ -3029,7 +3574,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-access.advertised-addresses-set",
@@ -3140,7 +3685,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-security.device-capabilities",
@@ -3362,7 +3907,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-security.key-rotate",
@@ -3584,7 +4129,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-data.backup",
@@ -4095,12 +4640,204 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-tool.secret-set-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-security.device-capabilities-count-0",
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
         "kind": "security.device-capabilities",
-        "ids": []
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
       },
       "valid": false
     },
@@ -4112,6 +4849,11 @@
         "kind": "security.device-capabilities",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
         ]
       },
       "valid": true
@@ -4125,7 +4867,85 @@
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
         ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": []
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-data.export-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
       "valid": false
     },
@@ -4235,11 +5055,1047 @@
       "valid": false
     },
     {
-      "id": "OperationRequest-empty-admin-ids",
+      "id": "OperationRequest-access.bind-address-add-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-address",
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
         "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-access.bind-address-add",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-access.advertised-addresses-set",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.export-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m",
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-security.device-capabilities",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-data.export-no-wanted-value",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.install-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.install",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-plugin.upgrade-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.upgrade",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.connect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.disconnect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-account.mode-full-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "account.mode-full",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.secret-set-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.secret-set",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.routing-loosen-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.routing-loosen",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-policy.auto-draft-enable-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "policy.auto-draft-enable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.bind-address-add-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.bind-address-add",
+        "ids": [],
+        "address": "192.168.1.20:8443",
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-access.advertised-addresses-set-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "access.advertised-addresses-set",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.device-capabilities-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.device-capabilities",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.pin-change-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.pin-change",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-data.backup-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "data.backup",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-connect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-connect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-ai.credential-disconnect-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "ai.credential-disconnect",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-tool.enable-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "new-operation-data.export",
+      "action": "request",
+      "route": "new-operation",
+      "value": {
+        "kind": "data.export",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-empty-admin-ids",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "tool.enable",
         "ids": []
       },
       "valid": true
@@ -4297,7 +6153,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K00000",
           "01JAZ3W3B6Q8M2V0G5T9K00001",
@@ -4409,7 +6265,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
@@ -4447,7 +6303,7 @@
       "action": "schema",
       "schema": "OperationRequest",
       "value": {
-        "kind": "data.export",
+        "kind": "tool.enable",
         "ids": [
           "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
         ],
@@ -5247,6 +7103,26 @@
       "valid": false
     },
     {
+      "id": "OperationSecret-sas-member",
+      "action": "schema",
+      "schema": "OperationSecret",
+      "value": {
+        "secret": "DYTEST-operation-secret",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationSecretHeld-sas-member",
+      "action": "schema",
+      "schema": "OperationSecretHeld",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
       "id": "SyncPause-sas-member",
       "action": "schema",
       "schema": "SyncPause",
@@ -5428,6 +7304,218 @@
       "schema": "ApiError",
       "value": {
         "code": "INVALID_REQUEST",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocationRequest-sas-member",
+      "action": "schema",
+      "schema": "DeviceRevocationRequest",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "DeviceRevocation-sas-member",
+      "action": "schema",
+      "schema": "DeviceRevocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryStatus-sas-member",
+      "action": "schema",
+      "schema": "RecoveryStatus",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        },
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelRequest-sas-member",
+      "action": "schema",
+      "schema": "RecoveryCancelRequest",
+      "value": {
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "RecoveryCancelled-sas-member",
+      "action": "schema",
+      "schema": "RecoveryCancelled",
+      "value": {
+        "cancelled": true,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerStatus-sas-member",
+      "action": "schema",
+      "schema": "ListenerStatus",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ],
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerRemovalRequest-sas-member",
+      "action": "schema",
+      "schema": "ListenerRemovalRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ListenerRemoved-sas-member",
+      "action": "schema",
+      "schema": "ListenerRemoved",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupFile-sas-member",
+      "action": "schema",
+      "schema": "BackupFile",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPartRequest-sas-member",
+      "action": "schema",
+      "schema": "BackupPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupPart-sas-member",
+      "action": "schema",
+      "schema": "BackupPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportStatus-sas-member",
+      "action": "schema",
+      "schema": "ExportStatus",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPartRequest-sas-member",
+      "action": "schema",
+      "schema": "ExportPartRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportPart-sas-member",
+      "action": "schema",
+      "schema": "ExportPart",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelRequest-sas-member",
+      "action": "schema",
+      "schema": "ExportCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "ExportCancelled-sas-member",
+      "action": "schema",
+      "schema": "ExportCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "sas": "004917"
       },
       "valid": false
@@ -13415,6 +15503,2657 @@
       "valid": false
     },
     {
+      "id": "access-device-revocation-allowed",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-device-revocation-role",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-known",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-revoked",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-pending",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-old-epoch",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-no-capabilities",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-device-revocation-capability-alone",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-device-revocation-other-capabilities",
+      "action": "access",
+      "route": "device-revocation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-device-revocation-request-1024",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-device-revocation-request-1025",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-device-revocation-response-1024",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-device-revocation-response-1025",
+      "action": "cap",
+      "route": "device-revocation",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-allowed",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-status-role",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-known",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-revoked",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-pending",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-old-epoch",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-no-capabilities",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-status-capability-alone",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-status-other-capabilities",
+      "action": "access",
+      "route": "recovery-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-status-request-0",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-status-request-1",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-status-response-1024",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-status-response-1025",
+      "action": "cap",
+      "route": "recovery-status",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-allowed",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-cancel-role",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-known",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-revoked",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-pending",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-old-epoch",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-no-capabilities",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-recovery-cancel-capability-alone",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-recovery-cancel-other-capabilities",
+      "action": "access",
+      "route": "recovery-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-cancel-request-1024",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-cancel-request-1025",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-recovery-cancel-response-1024",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-recovery-cancel-response-1025",
+      "action": "cap",
+      "route": "recovery-cancel",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-allowed",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-listener-status-role",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-known",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-revoked",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-pending",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-old-epoch",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-no-capabilities",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-status-capability-alone",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-listener-status-other-capabilities",
+      "action": "access",
+      "route": "listener-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-listener-status-request-0",
+      "action": "cap",
+      "route": "listener-status",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-listener-status-request-1",
+      "action": "cap",
+      "route": "listener-status",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-listener-status-response-4096",
+      "action": "cap",
+      "route": "listener-status",
+      "direction": "response",
+      "length": 4096,
+      "valid": true
+    },
+    {
+      "id": "cap-listener-status-response-4097",
+      "action": "cap",
+      "route": "listener-status",
+      "direction": "response",
+      "length": 4097,
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-allowed",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-listener-removal-role",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-known",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-revoked",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-pending",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-old-epoch",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-no-capabilities",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-listener-removal-capability-alone",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-listener-removal-other-capabilities",
+      "action": "access",
+      "route": "listener-removal",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-listener-removal-request-1024",
+      "action": "cap",
+      "route": "listener-removal",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-listener-removal-request-1025",
+      "action": "cap",
+      "route": "listener-removal",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-listener-removal-response-1024",
+      "action": "cap",
+      "route": "listener-removal",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-listener-removal-response-1025",
+      "action": "cap",
+      "route": "listener-removal",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-allowed",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-file-role",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-known",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-revoked",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-pending",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-old-epoch",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-no-capabilities",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-file-capability-alone",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-file-other-capabilities",
+      "action": "access",
+      "route": "backup-file",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-backup-file-request-0",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-file-request-1",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-backup-file-response-1024",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-file-response-1025",
+      "action": "cap",
+      "route": "backup-file",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-allowed",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-part-role",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-known",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-revoked",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-pending",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-old-epoch",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-no-capabilities",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-part-capability-alone",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-part-other-capabilities",
+      "action": "access",
+      "route": "backup-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-backup-part-request-1024",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-part-request-1025",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-backup-part-response-1048576",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-part-response-1048577",
+      "action": "cap",
+      "route": "backup-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-allowed",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-operation-secret-role",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-known",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-revoked",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-pending",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-old-epoch",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-no-capabilities",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-operation-secret-capability-alone",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-operation-secret-other-capabilities",
+      "action": "access",
+      "route": "operation-secret",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-operation-secret-request-32768",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "request",
+      "length": 32768,
+      "valid": true
+    },
+    {
+      "id": "cap-operation-secret-request-32769",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "request",
+      "length": 32769,
+      "valid": false
+    },
+    {
+      "id": "cap-operation-secret-response-1024",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-operation-secret-response-1025",
+      "action": "cap",
+      "route": "operation-secret",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-export-status-allowed",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-status-role",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-known",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-revoked",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-pending",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-old-epoch",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-no-capabilities",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-status-capability-alone",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-status-other-capabilities",
+      "action": "access",
+      "route": "export-status",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-status-request-0",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-export-status-request-1",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-export-status-response-1024",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-status-response-1025",
+      "action": "cap",
+      "route": "export-status",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-export-part-allowed",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-part-role",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-known",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-revoked",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-pending",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-old-epoch",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-no-capabilities",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-part-capability-alone",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-part-other-capabilities",
+      "action": "access",
+      "route": "export-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-part-request-1024",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-part-request-1025",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-export-part-response-1048576",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-export-part-response-1048577",
+      "action": "cap",
+      "route": "export-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-allowed",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-cancel-role",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-known",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-revoked",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-pending",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-old-epoch",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-no-capabilities",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-export-cancel-capability-alone",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-export-cancel-other-capabilities",
+      "action": "access",
+      "route": "export-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-export-cancel-request-1024",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-cancel-request-1025",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-export-cancel-response-1024",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-export-cancel-response-1025",
+      "action": "cap",
+      "route": "export-cancel",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -15588,6 +20327,793 @@
         "cursor": ""
       },
       "padToBytes": 65537,
+      "valid": false
+    },
+    {
+      "id": "request-device-revocation-base",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-device-revocation-received-1024",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-device-revocation-received-1025",
+      "action": "request",
+      "route": "device-revocation",
+      "value": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "pin": "123456"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-device-revocation-base",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "response-device-revocation-received-1024",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-device-revocation-received-1025",
+      "action": "response",
+      "route": "device-revocation",
+      "value": {
+        "revoked": true,
+        "reapproval": 3
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-absent",
+      "action": "request",
+      "route": "recovery-status",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-recovery-status-body-null",
+      "action": "request",
+      "route": "recovery-status",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-body-[object Object]",
+      "action": "request",
+      "route": "recovery-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-recovery-status-empty-received-body",
+      "action": "request",
+      "route": "recovery-status",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-recovery-status-base",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "valid": true
+    },
+    {
+      "id": "response-recovery-status-received-1024",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-recovery-status-received-1025",
+      "action": "response",
+      "route": "recovery-status",
+      "value": {
+        "recovery": {
+          "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "state": "waiting",
+          "startedAt": 1792342800000,
+          "remainingMs": 86399999,
+          "lapsesAt": 1794934800000
+        }
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-recovery-cancel-base",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "valid": true
+    },
+    {
+      "id": "request-recovery-cancel-received-1024",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-recovery-cancel-received-1025",
+      "action": "request",
+      "route": "recovery-cancel",
+      "value": {},
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-recovery-cancel-base",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
+      },
+      "valid": true
+    },
+    {
+      "id": "response-recovery-cancel-received-1024",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-recovery-cancel-received-1025",
+      "action": "response",
+      "route": "recovery-cancel",
+      "value": {
+        "cancelled": true
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-listener-status-absent",
+      "action": "request",
+      "route": "listener-status",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-listener-status-body-null",
+      "action": "request",
+      "route": "listener-status",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-listener-status-body-[object Object]",
+      "action": "request",
+      "route": "listener-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-listener-status-empty-received-body",
+      "action": "request",
+      "route": "listener-status",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-listener-status-base",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "response-listener-status-received-4096",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "padToBytes": 4096,
+      "valid": true
+    },
+    {
+      "id": "response-listener-status-received-4097",
+      "action": "response",
+      "route": "listener-status",
+      "value": {
+        "listeners": [
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+            "address": "192.168.1.20",
+            "port": 8443,
+            "state": "listening",
+            "reached": true
+          },
+          {
+            "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+            "address": "fd00::20",
+            "port": 8443,
+            "state": "address-missing",
+            "reached": false
+          }
+        ]
+      },
+      "padToBytes": 4097,
+      "valid": false
+    },
+    {
+      "id": "request-listener-removal-base",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-listener-removal-received-1024",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-listener-removal-received-1025",
+      "action": "request",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-listener-removal-base",
+      "action": "response",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-listener-removal-received-1024",
+      "action": "response",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-listener-removal-received-1025",
+      "action": "response",
+      "route": "listener-removal",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-absent",
+      "action": "request",
+      "route": "backup-file",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-backup-file-body-null",
+      "action": "request",
+      "route": "backup-file",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-body-[object Object]",
+      "action": "request",
+      "route": "backup-file",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-backup-file-empty-received-body",
+      "action": "request",
+      "route": "backup-file",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-backup-file-base",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "response-backup-file-received-1024",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-backup-file-received-1025",
+      "action": "response",
+      "route": "backup-file",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "byteLength": 1048676,
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "remainingMs": 600000
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-backup-part-base",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-backup-part-received-1024",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-backup-part-received-1025",
+      "action": "request",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-backup-part-base",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-backup-part-received-1048576",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-backup-part-received-1048577",
+      "action": "response",
+      "route": "backup-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0,
+        "data": "RFlURVNULWJhY2t1cA"
+      },
+      "padToBytes": 1048577,
+      "valid": false
+    },
+    {
+      "id": "request-operation-secret-base",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-operation-secret-received-32768",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "padToBytes": 32768,
+      "valid": true
+    },
+    {
+      "id": "request-operation-secret-received-32769",
+      "action": "request",
+      "route": "operation-secret",
+      "value": {
+        "secret": "DYTEST-operation-secret"
+      },
+      "padToBytes": 32769,
+      "valid": false
+    },
+    {
+      "id": "response-operation-secret-base",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-operation-secret-received-1024",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-operation-secret-received-1025",
+      "action": "response",
+      "route": "operation-secret",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-export-status-absent",
+      "action": "request",
+      "route": "export-status",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-export-status-body-null",
+      "action": "request",
+      "route": "export-status",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-export-status-body-[object Object]",
+      "action": "request",
+      "route": "export-status",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-export-status-empty-received-body",
+      "action": "request",
+      "route": "export-status",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-export-status-base",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-status-received-1024",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-export-status-received-1025",
+      "action": "response",
+      "route": "export-status",
+      "value": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-export-part-base",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-export-part-received-1024",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-export-part-received-1025",
+      "action": "request",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-export-part-base",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-part-received-1048576",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-export-part-received-1048577",
+      "action": "response",
+      "route": "export-part",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "file": "mbox",
+        "offset": 0,
+        "data": "RFlURVNULWV4cG9ydA"
+      },
+      "padToBytes": 1048577,
+      "valid": false
+    },
+    {
+      "id": "request-export-cancel-base",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-export-cancel-received-1024",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-export-cancel-received-1025",
+      "action": "request",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-export-cancel-base",
+      "action": "response",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-export-cancel-received-1024",
+      "action": "response",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-export-cancel-received-1025",
+      "action": "response",
+      "route": "export-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
       "valid": false
     },
     {

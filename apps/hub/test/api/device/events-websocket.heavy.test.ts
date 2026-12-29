@@ -523,6 +523,23 @@ describe("native TLS event WebSocket transport", () => {
 		expect((await deadline(response)).split("\r\n", 1)[0]).toMatch(/^HTTP\/1\.1 400(?: |$)/);
 	});
 
+	it("spreads events that outgrow the output queue over later polls", async () => {
+		const system = await setup();
+		const live = await open(system);
+		append(system, 60, 1, false, true);
+		const all = Array.from({ length: 6000 }, (_, index) => eventId(100 + index));
+		await until(live, () => eventIds(live).length >= all.length);
+		// A page that was away finds all of them at once.
+		const resumed = await open(system, readyCursor(live));
+		await until(resumed, () => eventIds(resumed).length >= all.length);
+		for (const wire of [live, resumed]) {
+			expect(eventIds(wire)).toEqual(all);
+			expect(wire.frames.filter((frame) => frame.type === "ready")).toHaveLength(1);
+			expect(checkEventStream(wire.frames)).toBe(true);
+			expect(wire.socket.readyState).toBe(WebSocket.OPEN);
+		}
+	});
+
 	it("bounds a real corked TLS output queue and closes the slow client with 1013", async () => {
 		const system = await setup();
 		const wire = await open(system);
@@ -532,8 +549,12 @@ describe("native TLS event WebSocket transport", () => {
 		try {
 			append(system, 100, 1, false, true);
 			await until(wire, () => server.writableLength >= 100_000 || server.destroyed);
+			const queued = server.writableLength;
+			expect(queued).toBeLessThanOrEqual(CAP);
+			// The next poll finds the queue just as full, so only the close joins it.
+			await until(wire, () => server.writableLength !== queued || server.destroyed);
 			expect(server.destroyed).toBe(false);
-			expect(server.writableLength).toBeGreaterThanOrEqual(100_000);
+			expect(server.writableLength).toBeGreaterThan(queued);
 			expect(server.writableLength).toBeLessThanOrEqual(CAP);
 		} finally {
 			server.uncork();

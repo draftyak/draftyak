@@ -204,7 +204,7 @@ it("refuses a server-confirmed mobile even though its genuine draft grant is cur
 		f.authorizer.assertCurrentGrant(db, draft);
 		refusal(
 			() => requireNativeOutboxCancelPermission(f.store, f.registry, f.authorizer, db, client.peer),
-			"UNAVAILABLE",
+			"PRESET_REFUSED",
 		);
 	});
 	expect(authority(f, client)).toEqual(before);

@@ -5,6 +5,7 @@ import { Cursor } from "@draftyak/protocol/channel-v1";
 import type { Provenance } from "@draftyak/protocol/entities/common";
 import { MAX_CHANGES, NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { purgeKnownContacts } from "../contacts/store.ts";
 import { EVENT_PAGE_SIZE, EventLog } from "../events/log.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -382,6 +383,10 @@ function purgeRawAccount(
 		).changes;
 		if (removed !== 1) refuse();
 		deleted += removed;
+		sql.run("UPDATE main.content_messages SET raw_ref=NULL WHERE account_id=? AND raw_ref=?", [
+			accountId,
+			blobId,
+		]);
 	}
 	return {
 		deleted,
@@ -512,6 +517,27 @@ export class NativeMetadataStore {
 			refuse();
 		return Object.freeze({ cursor: cursor(row.cursor), revision: integer(row.revision, 1) });
 	}
+	#announce(
+		scope: WorkScope,
+		userId: string,
+		accountId: string,
+		messages: readonly string[],
+		conversations: readonly string[],
+	): void {
+		for (const [kind, ids] of [
+			["messages.changed", messages],
+			["threads.changed", conversations],
+		] as const) {
+			for (let start = 0; start < ids.length; start += EVENT_PAGE_SIZE)
+				appendEvent.call(this.#events, scope, {
+					userId,
+					accountId,
+					dataClass: "gmail.metadata",
+					kind,
+					ids: ids.slice(start, start + EVENT_PAGE_SIZE),
+				});
+		}
+	}
 	checkpoint(scope: WorkScope, input: MetadataAccountRef): MetadataCheckpoint {
 		return this.#work(scope, (sql) => {
 			const ref = reference(snapshot(input));
@@ -540,6 +566,25 @@ export class NativeMetadataStore {
 			if (!row) return undefined;
 			if (row.valid !== 1) refuse();
 			return Object.freeze({ id: id(row.id), threadId: visible(row.threadId, 256) });
+		});
+	}
+	/** A mail is shown only once its text is stored, so the pages need a second hint by then. */
+	announce(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		messageId: string,
+		conversationId: string,
+	): void {
+		this.#work(scope, (sql) => {
+			const ref = reference(snapshot(input));
+			const record = this.#account(scope, sql, ref);
+			this.#announce(
+				scope,
+				record.account.userId,
+				ref.accountId,
+				[id(messageId)],
+				[id(conversationId)],
+			);
 		});
 	}
 	messages(
@@ -632,8 +677,11 @@ export class NativeMetadataStore {
 							? change.internalDate
 							: (before?.internalDate ?? refuse()),
 					labelIds: change.labelIds,
+					// Not every page reports the size, and another size would drop the stored text.
 					sizeBytes:
-						change.kind === "email.message" ? change.sizeBytes : (before?.sizeBytes ?? null),
+						(change.kind === "email.message" ? change.sizeBytes : null) ??
+						before?.sizeBytes ??
+						null,
 					state: "unparsed",
 					direction: "inbound",
 				});
@@ -680,19 +728,7 @@ export class NativeMetadataStore {
 			);
 			// A forged, retired or expired lease aborts every preceding metadata write too.
 			completeJob.call(this.#jobs, scope, lease);
-			for (const [kind, ids] of [
-				["messages.changed", [...changed]],
-				["threads.changed", [...threads]],
-			] as const) {
-				for (let start = 0; start < ids.length; start += EVENT_PAGE_SIZE)
-					appendEvent.call(this.#events, scope, {
-						userId: owner,
-						accountId: value.accountId,
-						dataClass: "gmail.metadata",
-						kind,
-						ids: ids.slice(start, start + EVENT_PAGE_SIZE),
-					});
-			}
+			this.#announce(scope, owner, value.accountId, [...changed], [...threads]);
 			return Object.freeze({
 				cursor: value.cursor,
 				revision,
@@ -707,7 +743,8 @@ export class NativeMetadataStore {
 			const record = this.#account(scope, sql, ref, true);
 			this.#lease(lease, record, "retention");
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
-			let deleted = raw.deleted;
+			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
+			let deleted = raw.deleted + contacts.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -761,6 +798,18 @@ export class NativeMetadataStore {
 					[ref.accountId, CONTENT_PURGE_BATCH],
 				).changes;
 			}
+			// A reply draft's link to its message names the account only in its payload.
+			deleted += sql.run(
+				`DELETE FROM main.native_reply_sources WHERE draft_id IN
+ (SELECT draft_id FROM main.native_reply_sources
+  WHERE json_extract(payload,'$.binding.accountId')=? ORDER BY draft_id LIMIT ?)`,
+				[ref.accountId, CONTENT_PURGE_BATCH],
+			).changes;
+			const linksMore =
+				sql.get(
+					"SELECT 1 FROM main.native_reply_sources WHERE json_extract(payload,'$.binding.accountId')=? LIMIT 1",
+					[ref.accountId],
+				) !== undefined;
 			const metadataMore = [
 				"sync_page_observations",
 				"sync_scan_pages",
@@ -774,7 +823,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || metadataMore;
+			const more = raw.more || contacts.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);
