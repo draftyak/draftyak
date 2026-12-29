@@ -147,6 +147,7 @@ const hub: ConversationsClient & ConversationClient & DraftsClient & SendRequest
 	},
 	pageDraftRevisions: (draftId) => later({ draftId, revisions: [], nextAfterRev: null }),
 	saveDraftRevision: () => Promise.reject(new Error("DYTEST nothing is saved")),
+	discardDraft: () => Promise.reject(new Error("DYTEST nothing is discarded")),
 	pageOutboxItems: (accountId) => later({ accountId, items: sends, nextBefore: null }),
 	requestDraftSend(draftId, request) {
 		asked.push(JSON.stringify({ draftId, ...request }));

@@ -101,7 +101,7 @@ export function proposal(
 	});
 }
 
-export type CallName = "list" | "current" | "history" | "save" | "outbox" | "send";
+export type CallName = "list" | "current" | "history" | "save" | "discard" | "outbox" | "send";
 
 export interface Call {
 	readonly name: CallName;
@@ -157,6 +157,7 @@ export function harness(): Harness {
 		pageDraftRevisions: (draftId, afterRev, options) =>
 			send("history", [draftId, afterRev], options?.signal),
 		saveDraftRevision: (draftId, value, options) => send("save", [draftId, value], options?.signal),
+		discardDraft: (draftId, value, options) => send("discard", [draftId, value], options?.signal),
 		pageOutboxItems: (accountId, before, options) =>
 			send("outbox", [accountId, before], options?.signal),
 		requestDraftSend: (draftId, value, options) => send("send", [draftId, value], options?.signal),

@@ -40,6 +40,7 @@ export type SendBlock =
 	| "asking"
 	| "lost"
 	| "saving"
+	| "discarding"
 	| "undecided"
 	| "unsaved";
 
@@ -54,7 +55,7 @@ export interface SendRequests {
 }
 
 export function sendBlock(
-	{ draft, waiting, locks, save, superseded, changed }: ReadyDraft,
+	{ draft, waiting, locks, save, discard, superseded, changed }: ReadyDraft,
 	last: SendRequest | undefined,
 ): SendBlock | null {
 	if (draft.state !== "open") return "ended";
@@ -62,6 +63,8 @@ export function sendBlock(
 	if (waiting !== null) return "waiting";
 	if (last?.status === "asking" || last?.status === "lost") return last.status;
 	if (save === "saving" || save === "checking" || save === "unknown") return "saving";
+	if (discard === "discarding" || discard === "checking" || discard === "unknown")
+		return "discarding";
 	if (superseded) return "undecided";
 	return changed ? "unsaved" : null;
 }
