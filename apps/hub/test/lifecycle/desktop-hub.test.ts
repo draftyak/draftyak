@@ -377,7 +377,7 @@ describe("start and stop", () => {
 		const hub = launch({ clock, open: async () => devices(close, start) });
 		hub.stdin.push(initial());
 		await until(() => expect(start).toHaveBeenCalledTimes(1));
-		expect(hub.stdout.frames()).toEqual([READY, { keepAwake: 1_800_000_000_000 }]);
+		expect(hub.stdout.frames()).toEqual([OPENING, READY, { keepAwake: 1_800_000_000_000 }]);
 		hub.stdin.push(shutdown());
 		await ended(hub, 0);
 		expect(order).toEqual(["started while ready", "drained", "stop steps", "devices closed"]);
@@ -440,7 +440,7 @@ describe("start and stop", () => {
 		const hub = launch({ open: async () => devices(async () => {}, start) });
 		hub.stdin.push(initial());
 		await until(() => expect(hub.stderr.text()).toBe("hub: SEND_PATH_UNAVAILABLE\n"));
-		expect(hub.stdout.frames()).toEqual([READY]);
+		expect(hub.stdout.frames()).toEqual([OPENING, READY]);
 		expect(hub.exit).not.toHaveBeenCalled();
 		// Resumed frames that nothing reads don't hold up the shutdown.
 		for (let wake = 0; wake < 3; wake++) {
@@ -476,7 +476,7 @@ describe("start and stop", () => {
 		const hub = launch({ clock, lifecycle, open: async () => devices(close, sending, start) });
 		hub.stdin.push(initial());
 		await until(() => expect(start).toHaveBeenCalledTimes(1));
-		expect(hub.stdout.frames()).toEqual([READY]);
+		expect(hub.stdout.frames()).toEqual([OPENING, READY]);
 		await until(() => expect(reasons).toEqual(["start"]));
 		expect(wake).not.toHaveBeenCalled();
 		hub.stdin.push(frame({ power: "resumed" }));
