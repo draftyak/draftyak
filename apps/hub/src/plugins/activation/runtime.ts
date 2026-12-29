@@ -11,7 +11,6 @@ import {
 } from "../../lifecycle/native-session-context.ts";
 import { nativePluginRuntimeLifetime } from "../../lifecycle/session.ts";
 import { SendTicketLedger } from "../../outbox/tickets.ts";
-import { stopNativePluginOutbox } from "../../outbox/void-plugin.ts";
 import { endNativeAccountSends, endNativePluginSends } from "../../outbox/void-triggers.ts";
 import { createPluginHostHandler } from "../broker/host.ts";
 import { createChannelHostFetch } from "../broker/host-fetch.ts";
@@ -173,8 +172,8 @@ export function createNativePluginRuntime(
 				context: PluginHostRequestContext,
 			) => services().host.request(method, params, context),
 		});
-		const switchedOff: NativePluginActivationsOptions["switchedOff"] = ({ pluginInstanceId }) =>
-			stopNativePluginOutbox(proposals(), pluginInstanceId);
+		const switchedOff: NativePluginActivationsOptions["switchedOff"] = (instance) =>
+			endNativePluginSends(proposals()).switchedOff(instance);
 		const surfaceReplaced: NativePluginActivationsOptions["surfaceReplaced"] = (sql, instance) =>
 			endNativePluginSends(proposals()).surfaceReplaced(sql, instance);
 		return {
