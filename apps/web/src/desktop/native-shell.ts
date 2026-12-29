@@ -1,4 +1,4 @@
-import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
 import {
 	type DesktopShell,
 	DesktopShellError,
@@ -7,6 +7,7 @@ import {
 	type ShellMode,
 	type ShellState,
 } from "./desktop-bridge.ts";
+import { callNative, watchNative } from "./native-call.ts";
 
 const HUBS: readonly unknown[] = [
 	"off",
@@ -51,15 +52,8 @@ function shellState(answer: unknown): ShellState {
 	throw new DesktopShellError("SHELL_STATE_INVALID");
 }
 
-/** The native app rejects with its fixed code as the whole reason; anything else has none. */
 async function call(command: string, args?: { readonly mode: ShellMode }): Promise<ShellState> {
-	let answer: unknown;
-	try {
-		answer = await (args === undefined ? invoke(command) : invoke(command, args));
-	} catch (reason) {
-		throw new DesktopShellError(isCode(reason) ? reason : "SHELL_UNAVAILABLE");
-	}
-	return shellState(answer);
+	return shellState(await callNative(command, args));
 }
 
 const shell: DesktopShell = Object.freeze({
@@ -74,18 +68,7 @@ const shell: DesktopShell = Object.freeze({
 	openSetup: () => call("shell_open_setup"),
 	openPairing: () => call("shell_open_pairing"),
 	forget: () => call("shell_forget"),
-	watch(changed: () => void): () => void {
-		let watching = true;
-		const tell = (): void => {
-			if (watching) changed();
-		};
-		const channel = new Channel<unknown>(tell);
-		// Without this command nothing is announced, and the page has to ask by itself.
-		void invoke("shell_watch", { channel }).then(tell, () => {});
-		return () => {
-			watching = false;
-		};
-	},
+	watch: (changed: () => void) => watchNative("shell_watch", changed),
 });
 
 /** The native app's side of this page, or null in a browser. */
