@@ -132,6 +132,8 @@ function startedRun(value: number, draft: Draft): ApiDraftRun {
 		draftRev: null,
 		ownerNotes: null,
 		questions: [],
+		omittedMessages: null,
+		truncatedCharacters: null,
 		retryAt: null,
 		startedAt: 3000,
 		finishedAt: null,
@@ -172,6 +174,8 @@ export function scriptedMail(): ScriptedMail {
 			draftRev: write(Number(run.draftId) - 400, body, { kind: "ai", id: run.id }),
 			ownerNotes: "DYTEST check the date",
 			questions: ["DYTEST Is Friday right?"],
+			omittedMessages: 0,
+			truncatedCharacters: 0,
 			finishedAt: 4000,
 		};
 	}

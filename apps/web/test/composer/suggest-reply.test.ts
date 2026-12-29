@@ -44,6 +44,8 @@ function run(changes: Partial<ApiDraftRun> = {}): ApiDraftRun {
 		draftRev: null,
 		ownerNotes: null,
 		questions: [],
+		omittedMessages: null,
+		truncatedCharacters: null,
 		retryAt: null,
 		startedAt: 1_000,
 		finishedAt: null,
@@ -58,13 +60,16 @@ const succeeded = (changes: Partial<ApiDraftRun> = {}): ApiDraftRun =>
 		draftRev: 3,
 		ownerNotes: "DYTEST check the date",
 		questions: ["DYTEST Is Friday right?"],
+		omittedMessages: 0,
+		truncatedCharacters: 0,
 		finishedAt: 2_000,
 		...changes,
 	});
 const failed = (reason: string, changes: Partial<ApiDraftRun> = {}): ApiDraftRun =>
 	run({
 		state: reason === "CANCELLED" ? "CANCELLED" : "FAILED",
-		reason,
+		// A newer hub can name one that this page doesn't know.
+		reason: reason as ApiDraftRun["reason"],
 		destination: "cloud",
 		tokens: { input: null, output: 0 },
 		finishedAt: 2_000,

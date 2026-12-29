@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
-import { AiDraftingScreen, type AiDraftingScreenProps } from "./ai-drafting/AiDraftingScreen.tsx";
+import { AiDraftingScreen, type DraftingAccount } from "./ai-drafting/AiDraftingScreen.tsx";
 import type { AiModeSlots } from "./ai-modes.ts";
 import { type AiModuleHost, type AiModuleLoader, startAiModule } from "./ai-module.ts";
 import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
@@ -13,14 +13,9 @@ const AGAIN = "Close DraftYak and open it again.";
 const MISSING = [
 	`DraftYak couldn't load this provider's settings, so you can't see or change them here. ${AGAIN}`,
 	`DraftYak couldn't load who pays for drafts with this provider. ${AGAIN}`,
-	`DraftYak couldn't load what you can do about this. ${AGAIN}`,
 ];
-const LOADING = [
-	"Loading this provider's settings",
-	"Loading who pays for these drafts",
-	"Loading what you can do about this",
-];
-const PARTS = ["DYTEST provider part 1", "DYTEST billing part", "DYTEST failure part"];
+const LOADING = ["Loading this provider's settings", "Loading who pays for these drafts"];
+const PARTS = ["DYTEST provider part 1", "DYTEST billing part"];
 
 const host: AiModuleHost = {
 	readState: async () => null,
@@ -43,7 +38,6 @@ function slots(mode = MODE): AiModeSlots {
 			mode,
 			label: "DYTEST billing",
 			component: () => "DYTEST billing part",
-			failure: () => "DYTEST failure part",
 		},
 	};
 }
@@ -51,25 +45,12 @@ function slots(mode = MODE): AiModeSlots {
 const none = async (): Promise<void> => {};
 function screens(mode = MODE) {
 	const drafts = { id: id(11), name: "DYTEST one", model: "dytest-1", mode };
-	const result = { status: "failed", reason: "UNSUPPORTED", providerText: null } as const;
-	const thread = {
-		conversation: {
-			channel: "email",
-			id: id(21),
-			accountId: id(1),
-			workspaceId: null,
-			assigneeUserId: null,
-			archived: false,
-			read: false,
-			lastMessageAt: 0,
-			threadId: "DYTEST-thread",
-			subject: { untrusted: true, text: "DYTEST subject" },
-			labelIds: [],
-		},
-		lastAttempt: { id: id(41), startedBy: "owner", provider: drafts, result },
-		automaticRefusal: null,
-	} as AiDraftingScreenProps["thread"];
-	const routed = [{ account: { id: id(1) }, providerId: drafts.id, automatic: false }];
+	const account = { id: id(1), alias: "dytest-mail", channel: "email", mode: "full" };
+	const routed = {
+		account: account as DraftingAccount["account"],
+		providerId: drafts.id,
+		automatic: "off",
+	} as const;
 	return (
 		<>
 			<AiRoutingScreen
@@ -80,14 +61,11 @@ function screens(mode = MODE) {
 				intents={REFUSING}
 			/>
 			<AiDraftingScreen
-				thread={thread}
 				providers={[drafts]}
-				accounts={routed as unknown as AiDraftingScreenProps["accounts"]}
-				styleNotes=""
+				accounts={[routed]}
+				styleNotes={{ text: "", version: 1 }}
 				intents={{
-					requestDraft: none,
-					openSuggestion: () => {},
-					saveStyleNotes: none,
+					saveStyleNotes: async () => 1,
 					requestAutomaticDrafting: none,
 					stopAutomaticDrafting: none,
 				}}

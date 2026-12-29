@@ -1,5 +1,5 @@
 import "./jitless-schemas.ts";
-import { createApiClient, createDraftRunsClient } from "@draftyak/client";
+import { createApiClient } from "@draftyak/client";
 import { createHashHistory } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -73,12 +73,11 @@ export function mountApplication(
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
 	const drafts = createDraftController(client);
-	const runs = createDraftRunsClient({ transport: hub.platform, baseUrl });
 	const mail: MailControllers = Object.freeze({
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
 		drafts,
-		suggestions: createSuggestions(runs, drafts),
+		suggestions: createSuggestions(client, drafts),
 		review: createReviewController({
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
