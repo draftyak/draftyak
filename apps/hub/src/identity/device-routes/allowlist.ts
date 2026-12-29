@@ -60,6 +60,7 @@ const PRODUCT_API_STATES: States = {
 	pageConversations: "served",
 	pageMessages: "served",
 	getMessageBody: "served",
+	searchMail: "served",
 	pageAccounts: "served",
 	getAccount: "served",
 	startGmailFlow: "served",

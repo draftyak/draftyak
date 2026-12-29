@@ -94,6 +94,7 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	pageConversations: INBOX_RESPONSE_BYTES,
 	pageMessages: INBOX_RESPONSE_BYTES,
 	getMessageBody: INBOX_RESPONSE_BYTES,
+	searchMail: INBOX_RESPONSE_BYTES,
 	pageAccounts: 1_048_576,
 	getAccount: 1_048_576,
 	getSchedulingNotice: 4096,
@@ -116,6 +117,7 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 /** The only requests with a body, and how large each may be. */
 const REQUEST_BYTES: ReadonlyMap<DesktopOperation, number> = new Map([
 	["putOwnerSettings", 4096],
+	["searchMail", 4096],
 	["saveDraftRevision", DRAFT_REQUEST_BYTES],
 	["startReplyDraft", DRAFT_COMMAND_BYTES],
 	["discardDraft", DRAFT_COMMAND_BYTES],
@@ -126,6 +128,7 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/settings", "getOwnerSettings"],
 	["PUT /api/v1/settings", "putOwnerSettings"],
 	["GET /api/v1/accounts", "pageAccounts"],
+	["POST /api/v1/search", "searchMail"],
 	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
 	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
 	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],

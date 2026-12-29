@@ -294,6 +294,49 @@ describe("the typed client over the desktop platform", () => {
 		await platform.close();
 	});
 
+	it("sends a search as a named operation with its words in the body alone", async () => {
+		const found = { accountId: id(7), hits: [], nextBefore: null, oldestAt: null, complete: false };
+		const bridge = fakeBridge(() => reply(found));
+		const platform = createDesktopPlatform(bridge);
+		await expect(api(platform).searchMail(id(7), "DYTEST words")).resolves.toEqual(found);
+		const [{ body = null, ...target } = {}] = bridge.calls.map(({ call }) => call);
+		expect(target).toEqual({ operation: "searchMail", id: null, before: null });
+		expect(body && JSON.parse(new TextDecoder().decode(body))).toEqual({
+			accountId: id(7),
+			before: null,
+			query: "DYTEST words",
+		});
+		await platform.close();
+	});
+
+	it("holds a search and its answer to the hub's own limits", async () => {
+		let size = INBOX_RESPONSE_BYTES;
+		const bridge = fakeBridge(() => ({ status: 200, body: new Uint8Array(size) }));
+		const platform = createDesktopPlatform(bridge);
+		const ask = (bytes: number, path = "search", method = "POST") =>
+			platform.fetch(
+				new Request(`${DESKTOP_API_ORIGIN}/api/v1/${path}`, {
+					method,
+					body: "s".repeat(bytes) || null,
+				}),
+			);
+		expect((await (await ask(4096)).arrayBuffer()).byteLength).toBe(size);
+		size += 1;
+		expect(await failure(ask(4096))).toBe("INVALID_RESPONSE");
+		expect(bridge.calls).toHaveLength(2);
+		for (const other of [
+			[0],
+			[4097],
+			[2, "search?query=dytest"],
+			[2, "search/dytest"],
+			[2, "search", "PUT"],
+			[0, "search", "GET"],
+		] as const)
+			expect(await failure(ask(...other)), other.join()).toBe("INVALID_REQUEST");
+		expect(bridge.calls).toHaveLength(2);
+		await platform.close();
+	});
+
 	it("sends its scheduling requests as named operations without a body", async () => {
 		const notice = { acknowledgedAt: 7 };
 		const sends = sendPage([send(4)], { nextId: ulid(4) });

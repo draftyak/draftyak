@@ -10,6 +10,7 @@ export type DesktopOperation =
 	| "pageConversations"
 	| "pageMessages"
 	| "getMessageBody"
+	| "searchMail"
 	| "pageAccounts"
 	| "getAccount"
 	| "getSchedulingNotice"
@@ -40,8 +41,8 @@ export interface DesktopCall {
 	 */
 	readonly before: string | null;
 	/**
-	 * Owner settings or a change to a draft as the typed client serialized it, or a Gmail sign-in's
-	 * choices as JSON; null for every other operation.
+	 * Owner settings, a search or a change to a draft as the typed client serialized it, or a Gmail
+	 * sign-in's choices as JSON; null for every other operation.
 	 */
 	readonly body: Uint8Array | null;
 }

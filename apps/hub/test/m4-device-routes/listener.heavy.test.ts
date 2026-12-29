@@ -83,6 +83,14 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
 	pageConversations: (port) => http(port, "GET", `/api/v1/conversations?accountId=${ID}`),
+	searchMail: (port) =>
+		http(
+			port,
+			"POST",
+			"/api/v1/search",
+			[],
+			`{"accountId":"${ID}","before":null,"query":"DYTEST"}`,
+		),
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
 	startGmailFlow: (port) =>
 		http(
@@ -167,6 +175,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	pageConversations: forRead("404 NOT_FOUND"),
 	pageMessages: forRead("404 NOT_FOUND"),
 	getMessageBody: forRead("404 NOT_FOUND"),
+	searchMail: forRead("404 NOT_FOUND"),
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
 	getSchedulingNotice: forRead("200"),
