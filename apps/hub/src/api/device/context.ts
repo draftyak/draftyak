@@ -26,6 +26,7 @@ import {
 	createPendingAdminService,
 	type PendingAdminService,
 } from "../../identity/pending-admin/service.ts";
+import { systemClock } from "../../kernel/clock.ts";
 import { type ControlChannel, ControlChannelError } from "../../kernel/control.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
@@ -62,11 +63,13 @@ import type { SchedulerStatus } from "../../outbox/scheduler-loop.ts";
 import { RECOVERY_CAPSULE_V1 } from "../../recovery/backup-capsule.ts";
 import { enrollFirstRecoveryCode } from "../../recovery/first-enrollment.ts";
 import { RecoveryError } from "../../recovery/recovery-code.ts";
+import { createNativeAttachments, type NativeAttachments } from "../attachments.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
+import { dispatchMessageDeviceRequest, isMessageDeviceRequest } from "./message-routes.ts";
 import {
 	captureNativeOutboxFooterPolicy,
 	createNativeOutboxReadContext,
@@ -163,6 +166,7 @@ interface Owner {
 	endpoint?: NativeDeviceEndpoint;
 	sidecar?: DevicePairingAuthority;
 	outbox?: NativeOutboxReadContext;
+	attachments?: NativeAttachments;
 	admin?: PendingAdminService;
 	runtime?: NativeRuntimeState;
 	api?: NativeApiRouter;
@@ -235,6 +239,7 @@ function closeOwner(owner: Owner): Promise<void> {
 		await Promise.all([owner.services?.close(), owner.sending?.close()]);
 		owner.facts?.close();
 		owner.outbox?.close();
+		await owner.attachments?.close();
 		if (owner.runtime) await owner.runtime.close();
 		await owner.pairingListeners?.close();
 		if (owner.listener && !owner.listenerClosed) {
@@ -400,13 +405,15 @@ async function bootstrap(
 
 /**
  * Keeps a request's work until it has settled, so that a close waits for it. Its writes have
- * committed by then, and the send loop and the channels' services look at once at what changed.
+ * committed by then: the send loop, the channels' services and the kept files of mails look at
+ * once at what changed.
  */
 function track<T>(owner: Owner, pending: Promise<T>): Promise<T> {
 	const watches = [owner.sending?.watch(), owner.services?.watch()];
 	const settled = (): void => {
 		owner.pending.delete(pending);
 		for (const changed of watches) changed?.();
+		owner.attachments?.recheck();
 	};
 	owner.pending.add(pending);
 	void pending.then(settled, settled);
@@ -452,6 +459,12 @@ function dispatch(
 		}
 		if (request.route === "scheduling-outbox") {
 			const result = (owner.outbox ?? unavailable()).summary(peer);
+			admitted(owner);
+			return result;
+		}
+		if (isMessageDeviceRequest(request)) {
+			const attachments = owner.attachments ?? unavailable();
+			const result = await dispatchMessageDeviceRequest(attachments, peer, request);
 			admitted(owner);
 			return result;
 		}
@@ -616,6 +629,7 @@ async function openContext(
 				if (startup.config.version !== undefined)
 					await openControl(owner, session, startup.config.version, options.log);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
+				owner.attachments = createNativeAttachments(session, options.clock ?? systemClock);
 				const { outbox, runtime } = owner;
 				owner.api = createNativeApiRouter(
 					session,

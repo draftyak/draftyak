@@ -77,7 +77,7 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
-it("has no mail route but the two lists and one message's body, and none that changes mail", () => {
+it("has no mail route but the two lists, one message's body and its files, and none that changes mail", () => {
 	const id = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 	const before = `before=0.${id}`;
 	for (const target of [
@@ -101,6 +101,11 @@ it("has no mail route but the two lists and one message's body, and none that ch
 		`/api/v1/messages/${id}/html`,
 		`/api/v1/messages/${id}/headers`,
 		`/api/v1/messages/${id}/attachments`,
+		"/api/v1/attachments/parts",
+		"/device/v1/attachments",
+		`/device/v1/attachments/${id}`,
+		"/device/v1/attachments/parts/",
+		`/device/v1/attachments/parts?messageId=${id}`,
 		`/api/v1/accounts/${id}/conversations`,
 		"/api/v1/search",
 	])
@@ -117,6 +122,10 @@ it("has no mail route but the two lists and one message's body, and none that ch
 			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
 				method === "GET" ? undefined : "INVALID_REQUEST",
 			);
+	for (const method of METHODS)
+		expect(decideDeviceRequest(strongest, method, "/device/v1/attachments/parts"), method).toBe(
+			method === "POST" ? undefined : "INVALID_REQUEST",
+		);
 });
 
 it("has no draft or outbox route that approves, sends or cancels", () => {
