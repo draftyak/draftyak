@@ -47,7 +47,12 @@ it("reaches no pending operation, even for the desktop that opened it", async ()
 				expect(
 					{ status: reply.status, body: Buffer.from(reply.body).toString() },
 					`${method} ${target}`,
-				).toEqual({ status: 404, body: '{"code":"NOT_FOUND"}' });
+				).toEqual(
+					// The reads of the outbox refuse every other path below it themselves.
+					target.startsWith("/api/v1/outbox/")
+						? { status: 400, body: '{"code":"INVALID_REQUEST"}' }
+						: { status: 404, body: '{"code":"NOT_FOUND"}' },
+				);
 			}
 	expect(row(f, id)).toEqual(before);
 	expect(count(f, "pending_admin_operations")).toBe(1);

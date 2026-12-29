@@ -16,10 +16,10 @@ import type {
 
 // Tool/input/R/policy admission are controlled orchestration fixtures. Capture files,
 // sealing, immutable reads, reader status and reader closes use the real module.
-// The policy seam never certifies these small graphs as genuine approved553 input.
+// The policy seam never certifies these small graphs as genuine approved532 input.
 // Only the explicit real-guard refusal below calls the actual policy function.
 // Supplied completion metadata is not evidence of a native process or policy basis.
-const FIXTURE_POLICY_SHA = "3dfd2b249ce43734a7ec281e10d1353a3bb9ce68a7684fa36639ea98f64791d0";
+const FIXTURE_POLICY_SHA = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
 const REQWEST_DENY_ROW = '    { name = "reqwest" },\n';
 const control = vi.hoisted(() => ({
 	ids: [] as string[],
@@ -229,7 +229,7 @@ vi.mock("../src/mobile-http-policy.ts", async (original) => {
 		proposedMobileHttpConfig: vi.fn((graph: unknown, policyBytes: unknown) => {
 			if (control.mobilePolicyMode === "real-guard")
 				return actual.proposedMobileHttpConfig(graph, policyBytes);
-			// TEST ONLY: the small orchestration graph is never certified as approved553.
+			// TEST ONLY: the small orchestration graph is never certified as approved532.
 			// This fixture preserves the real candidate's exact row transformation only.
 			if (
 				!Buffer.isBuffer(policyBytes) ||
@@ -970,10 +970,7 @@ describe("same-root audit data orchestration with controlled tool/input/R/policy
 				`db-path = ${JSON.stringify(path.dirname(selected.databaseRoot).replaceAll("\\", "/"))}\n`,
 			);
 			expect(config).toContain('db-urls = ["https://github.com/RustSec/advisory-db"]\n');
-			const oldIgnore = original.slice(
-				original.indexOf("ignore = [\n"),
-				original.indexOf("\n]\n", original.indexOf("ignore = [\n")) + 3,
-			);
+			const oldIgnore = /^ignore = \[[\s\S]*?\]\n/mu.exec(original)?.[0] ?? "";
 			const inverse = config
 				.replace(/^db-path = .*\ndb-urls = .*\n/mu, "")
 				.replace("ignore = []\n", oldIgnore);

@@ -1,5 +1,9 @@
 import type { Account } from "@draftyak/protocol/entities/account";
-import type { BlobRef, EmailMessageChange } from "@draftyak/protocol/normalized-change";
+import type {
+	BlobRef,
+	EmailMessageChange,
+	NormalizedChange,
+} from "@draftyak/protocol/normalized-change";
 import type { JobLease } from "../../src/jobs/queue.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedSource } from "../../src/sync/parsed.ts";
@@ -8,11 +12,15 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 requireLoopbackNetworkGuard();
 const [
 	{ NativeAccounts },
+	{ DeviceRegistry },
+	{ HubIdentity },
+	{ PinService },
 	{ EventLog },
 	{ WorkDatabase },
 	{ JobQueue },
 	{ newId },
 	{ HUB_NAMESPACES },
+	{ HubStore },
 	{ CONTENT_MIGRATIONS, NativeMetadataStore },
 	{ RAW_CONTENT_MIGRATIONS, NativeRawStore },
 	{ NativeParsedStore },
@@ -20,13 +28,18 @@ const [
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
 	{ default: Database },
 	{ captureConnections },
+	{ nativeBinding },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
+	import("../../src/identity/devices.ts"),
+	import("../../src/identity/hub-key.ts"),
+	import("../../src/identity/pin.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
 	import("../../src/jobs/queue.ts"),
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
+	import("../../src/store/store.ts"),
 	import("../../src/sync/apply.ts"),
 	import("../../src/sync/raw-store.ts"),
 	import("../../src/sync/parsed.ts"),
@@ -34,6 +47,7 @@ const [
 	import("../authz/native-fixture.ts"),
 	import("better-sqlite3-multiple-ciphers"),
 	import("../extensions/helpers.ts"),
+	import("../store/helpers.ts"),
 ]);
 
 const executeNative = Database.prototype.exec;
@@ -60,16 +74,18 @@ export interface NativeParsedFixture {
 	clock: { wall: number; monotonic: number };
 	ref(overrides?: Partial<MetadataAccountRef>): MetadataAccountRef;
 	lease(messageId: string, kind?: "sync" | "retention"): JobLease;
-	apply(changes: readonly EmailMessageChange[]): void;
+	apply(changes: readonly NormalizedChange[]): void;
 	project(bytes: Uint8Array): Promise<BlobRef>;
 	capture(messageId: string, blob: BlobRef): NativeParsedSource;
 	scan(source: NativeParsedSource, maxBytes?: number): Uint8Array;
 	breakParsedSchema(kind: keyof typeof PARSED_SCHEMA_DROPS): void;
+	/** Closes the store and opens its file again; the services above stay on the closed one. */
+	restart(): Promise<Pick<NativeParsedFixture, "database" | "model">>;
 	cleanup(): ReturnType<typeof import("../authz/native-fixture.ts").closeFixture>;
 }
 
-/** Uses the original native services. The content 0002 migration must be owner-delivered first. */
-export async function fixture(): Promise<NativeParsedFixture> {
+/** Uses the original native services, and another folder's content migrations for an older schema. */
+export async function fixture(content: string = CONTENT_MIGRATIONS): Promise<NativeParsedFixture> {
 	const observed = captureConnections();
 	let native: NativeParsedFixture["native"];
 	try {
@@ -79,7 +95,7 @@ export async function fixture(): Promise<NativeParsedFixture> {
 					([name]) => !["audit", "core", "devices"].includes(name),
 				),
 			),
-			content: CONTENT_MIGRATIONS,
+			content,
 			rawcontent: RAW_CONTENT_MIGRATIONS,
 		});
 	} finally {
@@ -99,20 +115,24 @@ export async function fixture(): Promise<NativeParsedFixture> {
 		await bootstrap(native);
 		const clock = { wall: 1_000_000, monotonic: 50_000 };
 		const clockApi = { wallMs: () => clock.wall, monotonicMs: () => clock.monotonic };
-		const database = new WorkDatabase(native.store);
-		const events = new EventLog(database, clockApi.wallMs);
-		const accounts = new NativeAccounts(database, events, native.audit, clockApi.wallMs);
-		const jobs = new JobQueue(database, events, clockApi);
-		const metadata = new NativeMetadataStore(
-			database,
-			accounts,
-			native.registry,
-			jobs,
-			events,
-			clockApi,
-		);
-		const raw = new NativeRawStore(database, accounts, native.registry, clockApi);
-		const model = new NativeParsedStore(database, accounts, native.registry, jobs, metadata, raw);
+		const services = () => {
+			const database = new WorkDatabase(native.store);
+			const events = new EventLog(database, clockApi.wallMs);
+			const accounts = new NativeAccounts(database, events, native.audit, clockApi.wallMs);
+			const jobs = new JobQueue(database, events, clockApi);
+			const metadata = new NativeMetadataStore(
+				database,
+				accounts,
+				native.registry,
+				jobs,
+				events,
+				clockApi,
+			);
+			const raw = new NativeRawStore(database, accounts, native.registry, clockApi);
+			const model = new NativeParsedStore(database, accounts, native.registry, jobs, metadata, raw);
+			return { database, accounts, jobs, metadata, raw, model };
+		};
+		const { database, accounts, jobs, metadata, raw, model } = services();
 		const account: EmailAccount = {
 			channel: "email",
 			id: newId(),
@@ -151,7 +171,7 @@ export async function fixture(): Promise<NativeParsedFixture> {
 				if (!claimed) throw new Error("Synthetic parse job was not claimed");
 				return claimed;
 			});
-		const apply = (changes: readonly EmailMessageChange[]): void => {
+		const apply = (changes: readonly NormalizedChange[]): void => {
 			const current = database.write((scope) => metadata.checkpoint(scope, ref()));
 			const handle = lease(newId());
 			database.write((scope) =>
@@ -237,6 +257,28 @@ export async function fixture(): Promise<NativeParsedFixture> {
 						throw new Error("Synthetic parsed native transaction unavailable");
 					executeNative.call(connection, PARSED_SCHEMA_DROPS[kind]);
 				});
+			},
+			async restart() {
+				native.registry.lock();
+				native.pins.lock();
+				native.identity.lock();
+				native.store.close();
+				native.store = new HubStore({
+					filename: native.filename,
+					nativeBinding,
+					masterKey: native.key,
+					migrations: {
+						...HUB_NAMESPACES,
+						content: CONTENT_MIGRATIONS,
+						rawcontent: RAW_CONTENT_MIGRATIONS,
+					},
+				});
+				native.identity = await HubIdentity.loadOrCreate(native.store, native.key);
+				native.pins = new PinService(native.store, native.audit);
+				native.registry = new DeviceRegistry(native.store, native.audit, native.pins, {
+					identity: native.identity,
+				});
+				return services();
 			},
 			cleanup: () => closeFixture(native),
 		};

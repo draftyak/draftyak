@@ -12,11 +12,13 @@ const actions = [
 	"outbox.superseded",
 	"outbox.approved",
 	"outbox.missed",
+	"outbox.cancelled",
 	"outbox.claimed",
 	"outbox.sent",
 	"outbox.failed",
 	"outbox.refused",
 	"outbox.unknown",
+	"outbox.not_found",
 	"outbox.voided",
 	"outbox.cancelled",
 ] as const;

@@ -710,10 +710,8 @@ describe("the platform", () => {
 			},
 			...createReviewReaders({ platform, baseUrl }),
 		});
-		const until = async (done: () => boolean) => {
-			for (let turn = 0; turn < 200 && !done(); turn += 1) await settle();
-			expect(done()).toBe(true);
-		};
+		const until = (done: () => boolean) =>
+			vi.waitFor(() => expect(done()).toBe(true), { timeout: 10_000, interval: 5 });
 		controller.select(ACCOUNT_A);
 		await until(() => controller.getSnapshot().older === "available");
 		controller.show([id(60), id(59), id(3)]);

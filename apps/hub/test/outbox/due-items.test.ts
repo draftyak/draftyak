@@ -1,4 +1,3 @@
-import type { SendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { afterEach, describe, expect, it } from "vitest";
 import type {
 	NativeOutboxDueCursor,
@@ -12,14 +11,14 @@ requireLoopbackNetworkGuard();
 const { fixture, closeFixture, native, proposal } = await import(
 	"../identity/challenges-fixture.ts"
 );
-const { approve, claim, everything, itemRow, refusal, resignItem, restart, setWall, tamper } =
+const { approve, claim, copies, everything, itemRow, refusal, restart, rewrite, setWall, tamper } =
 	await import("./claim-fixture.ts");
 const { ChatChannelType } = await import("@draftyak/protocol/entities/common");
 const { canonicalize } = await import("@draftyak/protocol/jcs");
-const { contentHash } = await import("@draftyak/protocol/snapshot");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const {
+	readNativeOutboxDueAccounts,
 	readNativeOutboxDueItem,
 	readNativeOutboxDuePage,
 	readNativeOutboxNextDue,
@@ -67,52 +66,6 @@ function putRow(f: Fixture, id: string, row: Row): void {
 			id,
 		),
 	).toBe(1);
-}
-/** Changes a stored item and signs it again, which only code with the hub's key can do. */
-function rewrite(f: Fixture, id: string, change: (stored: NativeProposalRecord) => void): void {
-	resignItem(f, id, (payload) => {
-		change(payload as unknown as NativeProposalRecord);
-		payload.contentHash = contentHash(payload.snapshot as SendSnapshotV1);
-	});
-}
-/** Signed copies of an item with their own ids, drafts and log entries, in any account. */
-function copies(
-	f: Fixture,
-	source: Item,
-	accountId: string,
-	count: number,
-	change: (index: number) => object = () => ({}),
-): string[] {
-	const { draftId: original } = source.binding;
-	return Array.from({ length: count }, (_, index) => {
-		const id = newId(f.time.wall),
-			draftId = newId(f.time.wall);
-		f.native.store.write((tx) => {
-			f.native.audit.append(tx, {
-				id: newId(f.time.wall),
-				at: f.time.wall,
-				action: "outbox.approved",
-				actor: { kind: "hub", id: null },
-				refs: { outbox: id },
-			});
-			tx.run(
-				"INSERT INTO main.native_drafts SELECT ?,payload,audit_seq,mac FROM main.native_drafts WHERE id=?",
-				[draftId, original],
-			);
-			tx.run(
-				`INSERT INTO main.outbox SELECT ?,user_id,?,?,state,schedule_kind,payload,
-				 (SELECT audit_seq FROM main.audit_meta),mac FROM main.outbox WHERE id=?`,
-				[id, accountId, draftId, source.id],
-			);
-		});
-		rewrite(f, id, (stored) => {
-			Object.assign(stored, { id, accountId, draftId, ...change(index) });
-			Object.assign(stored.binding, { accountId, draftId });
-			Object.assign(stored.snapshot, { outbox: id, account: accountId });
-			Object.assign(stored.snapshot.source, { draft: draftId });
-		});
-		return id;
-	});
 }
 function refuses(work: () => unknown, code: string, name?: string): void {
 	let failure: unknown;
@@ -618,6 +571,16 @@ describe("the reads", () => {
 			refuses(() => page(f, accountId, 1, value as never), "INVALID_INPUT");
 	});
 
+	it("name an account with waiting items once, and none whose items are under way", async () => {
+		const f = await setup(),
+			sending = await approve(f, "now"),
+			item = await approve(f, "at");
+		copies(f, item, item.binding.accountId, 2);
+		claim(f, sending.input);
+		expect(readNativeOutboxDueAccounts(f.target)).toEqual([item.binding.accountId]);
+		expect(page(f, item.binding.accountId, item.notBefore).items).toHaveLength(3);
+	});
+
 	it("take only the original target while it is open, and not inside its write", async () => {
 		const f = await setup(),
 			item = await approve(f, "now"),
@@ -625,6 +588,7 @@ describe("the reads", () => {
 				() => readNativeOutboxDuePage(target, item.binding.accountId, item.notBefore),
 				() => readNativeOutboxDueItem(target, item.id),
 				() => readNativeOutboxNextDue(target, 0),
+				() => readNativeOutboxDueAccounts(target),
 			],
 			none = (target: unknown): void => {
 				for (const work of read(target)) refuses(work, "SCHEDULER_STORE");
@@ -646,6 +610,7 @@ describe("the reads", () => {
 			{ items: [{ outboxId: item.id }] },
 			{ outboxId: item.id },
 			item.notBefore,
+			[item.binding.accountId],
 		]);
 		const closed = f.target;
 		restart(f);
@@ -663,6 +628,7 @@ describe("the reads", () => {
 		page(f, item.binding.accountId, item.notBefore);
 		readNativeOutboxDueItem(f.target, item.id);
 		next(f);
+		readNativeOutboxDueAccounts(f.target);
 		refuses(() => page(f, "", 0), "INVALID_INPUT");
 		const reader = viewNativeOutboxTarget(
 			f.target,

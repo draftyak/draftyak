@@ -2,9 +2,7 @@ import type { Conversation as ConversationEntity } from "@draftyak/protocol/enti
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import * as z from "zod";
-import { installInboxWorkspaceObserver } from "./inbox-workspace-observer.ts";
 
-installInboxWorkspaceObserver();
 z.config({ jitless: true });
 const [
 	{ Account },

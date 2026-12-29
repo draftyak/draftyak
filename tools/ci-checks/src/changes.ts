@@ -30,6 +30,23 @@ const postponedImplementation = (file: string): boolean =>
 	!file.startsWith(`${postponedSpike}/evidence/`);
 const communityFiles = new Set(["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES"]);
 const toolchainFiles = new Set(["rust-toolchain.toml", "rust-toolchain"]);
+// These decide how the crates/ dependencies are checked, so a change to one has to run that check.
+const dependencyCheckFiles = new Set([
+	...[
+		"cargo-graph",
+		"decision",
+		"evidence",
+		"finite-policy-ci",
+		"inputs",
+		"known-advisories",
+		"mobile-http-policy",
+		"native-capture",
+		"strict-json",
+		"tool-provenance",
+	].map((name) => `tools/native-dependency-policy/src/${name}.ts`),
+	"tools/verify/steps/rust.ts",
+	"tools/ci-checks/src/changes.ts",
+]);
 // Every heavy suite depends on these; so does pnpm-lock.yaml when no package.json changed.
 const globalFiles = new Set([
 	".node-version",
@@ -75,6 +92,7 @@ const sharedSpikeFiles = new Set([
 	"tools/verify/lib/rust-source.ts",
 	"tools/verify/lib/imports.ts",
 	"tools/verify/lib/allowed.ts",
+	"tools/verify/lib/pins.ts",
 	"tools/verify/reserved-tripwire.ts",
 	"tools/verify/preinstall.ts",
 	"tools/verify/lib/hooks.ts",
@@ -675,6 +693,7 @@ export function classify(
 			alone.add(requiredTransportTests(root));
 			rust.add("crates");
 		}
+		if (dependencyCheckFiles.has(file)) addWorkspace("crates/Cargo.toml");
 		shared ||= sharedSpikeFile(file);
 		if (file.startsWith(".github/")) workflows = true;
 		else if (toolchainFiles.has(file)) {

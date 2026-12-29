@@ -1,12 +1,12 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { setImmediate as checkpoint } from "node:timers/promises";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NativeAccounts } from "../../src/accounts/records.ts";
 import { EventLog } from "../../src/events/log.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import { type HubSession, nativeApprovals } from "../../src/lifecycle/session.ts";
 import {
 	accountApprovalEvidence,
 	issueAccountApproval,
@@ -18,6 +18,7 @@ import {
 	nativeBinding,
 	refusal,
 	refusalNow,
+	type SessionFixture,
 	sessionFixture,
 } from "./session-helpers.ts";
 
@@ -35,6 +36,8 @@ const observed = vi.hoisted(() => ({
 	next: undefined as KdfHold | undefined,
 	derived: [] as { readonly label: string; readonly view: Uint8Array }[],
 	firstDrafts: undefined as (() => void) | undefined,
+	/** How many approval keys can still be derived before one derivation fails. */
+	approvalsLeft: undefined as number | undefined,
 	failDestroy: false,
 	destroyAttempts: 0,
 	destroyed: 0,
@@ -44,6 +47,8 @@ vi.mock("node:crypto", async (importOriginal) => {
 	const hkdfSync: typeof actual.hkdfSync = (...args) => {
 		const output = actual.hkdfSync(...args);
 		const info = args[3];
+		if (info === "draftyak/v1/approvals" && observed.approvalsLeft !== undefined)
+			if (observed.approvalsLeft-- === 0) throw new Error("DYTEST derivation failed");
 		if (
 			info === "draftyak/v1/drafts" ||
 			info === "draftyak/v1/outbox" ||
@@ -362,4 +367,58 @@ it("retries retained genuine revision cleanup after a failed close has erased th
 			observed.derived.length = 0;
 		}
 	}
+});
+
+describe("a composition that is interrupted", () => {
+	let storage: SessionFixture;
+	let session: HubSession;
+	beforeEach(async () => {
+		storage = sessionFixture("draftyak-account-compose-");
+		session = await storage.open();
+		observed.derived.length = 0;
+	});
+	afterEach(async () => {
+		observed.firstDrafts = undefined;
+		observed.approvalsLeft = undefined;
+		await storage.remove();
+		observed.derived.length = 0;
+	});
+	const labels = () => observed.derived.map(({ label }) => label);
+	const allErased = () => observed.derived.every(({ view }) => erased(view));
+	const attempt = () => refusalNow(() => session.accountApprovals()).code;
+
+	it("refuses a call from within itself and still composes once", () => {
+		let nested: string | undefined;
+		observed.firstDrafts = () => {
+			nested = attempt();
+		};
+		const approvals = session.accountApprovals();
+		expect(nested).toBe("SESSION_UNAVAILABLE");
+		expect(session.accountApprovals()).toBe(approvals);
+		expect(labels().filter((label) => label === "draftyak/v1/drafts")).toHaveLength(1);
+	});
+
+	it("stops at once when it is closed from within", async () => {
+		const approvals = nativeApprovals(session);
+		let closing: Promise<void> | undefined;
+		observed.firstDrafts = () => {
+			closing = approvals.close();
+		};
+		expect(attempt()).toBe("SESSION_UNAVAILABLE");
+		expect(labels()).toEqual(["draftyak/v1/drafts"]);
+		expect(allErased()).toBe(true);
+		await closing;
+	});
+
+	it("erases what a failed one derived and refuses every later attempt", () => {
+		observed.approvalsLeft = 1;
+		expect(attempt()).toBe("SESSION_UNAVAILABLE");
+		const derived = ["draftyak/v1/drafts", "draftyak/v1/outbox", "draftyak/v1/approvals"];
+		expect(labels()).toEqual(derived);
+		expect(allErased()).toBe(true);
+		observed.approvalsLeft = undefined;
+		expect(attempt()).toBe("SESSION_UNAVAILABLE");
+		expect(labels()).toEqual(derived);
+		expect(session.store.read((sql) => sql.get("SELECT 1 AS alive"))).toEqual({ alive: 1 });
+	});
 });

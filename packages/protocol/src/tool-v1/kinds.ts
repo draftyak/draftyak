@@ -310,6 +310,10 @@ export const toolKindsV1: { readonly [K in ToolKind]: ToolKindV1<K> } = deepFree
 	},
 });
 
+// How long a tool_probe call may take, whatever kinds the plugin serves. It isn't in toolV1Schema,
+// so the schemaDigest every plugin declares doesn't depend on it.
+export const TOOL_PROBE_TIMEOUT_MS = 15_000;
+
 export const canonicalToolsV1: { readonly [N in CanonicalToolName]: CanonicalTool<N> } = deepFreeze(
 	{
 		tool_describe: {

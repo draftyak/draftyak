@@ -7,14 +7,23 @@ export type DesktopOperation =
 	| "pageAudit"
 	| "getOwnerSettings"
 	| "putOwnerSettings"
+	| "pageConversations"
+	| "pageMessages"
+	| "getMessageBody"
 	| "pageAccounts"
-	| "getAccount";
+	| "getAccount"
+	| "getSchedulingNotice"
+	| "acknowledgeSchedulingNotice"
+	| "pageScheduledSends"
+	| "cancelOutboxItem";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
-	/** The record to read, or the last id of the page before; null when there is neither. */
+	/** The record to read, cancel or list from, or the last id of the page before; null without one. */
 	readonly id: string | null;
-	/** Owner settings as the typed client serialized them; null for every read. */
+	/** Where an older page of mail starts, as the hub named it; null for every other call. */
+	readonly before: string | null;
+	/** Owner settings as the typed client serialized them; null for every other operation. */
 	readonly body: Uint8Array | null;
 }
 
@@ -50,4 +59,19 @@ export interface DesktopBridge {
 	/** Creates the pending operation and opens it; "opened" or a device API error code. */
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<string>;
 	close(): Promise<void>;
+}
+
+/** Where the hub runs: on this computer, or on another one that this app connects to. */
+export type ShellMode = "hub" | "connect";
+
+/** The choice as the native app holds it for this session; null until the first one. */
+export interface ShellState {
+	readonly mode: ShellMode | null;
+}
+
+/** What the native app gives the first screen, before there is a hub to ask. */
+export interface DesktopShell {
+	state(): Promise<ShellState>;
+	/** Resolves only when the native app answers that it now holds this mode. */
+	selectMode(mode: ShellMode): Promise<ShellState>;
 }

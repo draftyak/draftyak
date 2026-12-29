@@ -237,12 +237,33 @@ function message(capture: Capture, value: unknown): ThreadMessage {
 	return { id, conversationId, body: hygiene(capture, record.body), direction, dmarc, ...metadata };
 }
 
-function tokens(text: string): Set<string> {
+// Punctuation and markup that can stand directly before or after an address in a text.
+const MARKS = "?!'*_~`{}\u00a1\u00bf\u2018\u2019\u201a\u201c\u201d\u201e\u00ab\u00bb\u2039\u203a";
+
+/** A span without the marks around it. A mark that is the whole local part belongs to the address. */
+function withoutMarks(span: string): string {
+	let end = span.length;
+	const skipMarks = (): void => {
+		while (end > 0 && MARKS.includes(span.charAt(end - 1))) end--;
+	};
+	skipMarks();
+	// One final period may be prose punctuation only when the entire preceding span is valid.
+	if (span.charAt(end - 1) === ".") end--;
+	skipMarks();
+	if (["'s", "\u2019s"].includes(span.slice(end - 2, end))) end -= 2;
+	skipMarks();
+	let start = 0;
+	while (start < end && MARKS.includes(span.charAt(start)) && span.charAt(start + 1) !== "@")
+		start++;
+	return span.slice(start, end);
+}
+
+/** The addresses and long numbers in a text, which the comparison below looks for. */
+export function crossThreadTokens(text: string): Set<string> {
 	const result = new Set<string>();
 	// Whole spans only: do not recover a valid suffix from a malformed larger mailbox-like span.
-	for (const [candidate] of text.matchAll(/[^\s<>()",;:\[\]]+/gu)) {
-		// One final period may be prose punctuation only when the entire preceding span is valid.
-		const literal = candidate.endsWith(".") ? candidate.slice(0, -1) : candidate;
+	for (const [candidate] of text.matchAll(/[^\s<>()",;:[\]|\u2013\u2014\u2026]+/gu)) {
+		const literal = withoutMarks(candidate);
 		if (!literal.includes("@") || literal.length > 254) continue;
 		const normalized = normalizeAddress(literal);
 		if (
@@ -278,11 +299,11 @@ export function classifySuppliedCrossThreadEmailAndNumberFlags(
 			seen.add(checked.id);
 			return checked;
 		});
-		const candidates = tokens(checkedContent.body);
+		const candidates = crossThreadTokens(checkedContent.body);
 		let matched = false;
 		for (const source of checkedMessages) {
 			if (source.conversationId === checkedDraft.conversationId) continue;
-			for (const candidate of tokens(source.body.text))
+			for (const candidate of crossThreadTokens(source.body.text))
 				if (candidates.has(candidate)) matched = true;
 		}
 		return Flags.parse(matched ? [{ code: "CROSS_THREAD_DATA", severity: "ack" }] : []);

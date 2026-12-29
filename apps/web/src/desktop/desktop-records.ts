@@ -121,9 +121,9 @@ export const DevicePage: z.ZodType<DevicePage> = z
 		({ epoch, devices, nextId }) =>
 			continues(devices, nextId) &&
 			devices.every(
-				({ capabilities, confirmedEpoch, revoked }) =>
+				({ capabilities, confirmedEpoch, keyClass, revoked }) =>
 					(confirmedEpoch ?? 0) <= epoch &&
-					capabilities.length > 0 === (!revoked && confirmedEpoch === epoch),
+					capabilities.length > 0 === (!revoked && keyClass !== "dev" && confirmedEpoch === epoch),
 			),
 	);
 
