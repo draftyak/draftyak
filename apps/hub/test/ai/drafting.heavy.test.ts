@@ -355,6 +355,7 @@ describe("an answer", () => {
 describe("a provider that fails", () => {
 	it.each<[DraftProviderFailure, number | null]>([
 		["KEY_REFUSED", null],
+		["REQUEST_REFUSED", null],
 		["RATE_LIMITED", 5_000],
 		["QUOTA_EXCEEDED", 60_000],
 		["TIMED_OUT", null],

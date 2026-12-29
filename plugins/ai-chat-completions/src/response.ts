@@ -59,8 +59,7 @@ function responseFailure(config: CompatibleConfig, input: unknown): CompatibleEr
 		const status = response.status;
 		if (status === 401) return new CompatibleError("AUTH_REVOKED");
 		if (status === 403) return new CompatibleError("PERMISSION_DENIED");
-		if (status === 400 || (status === 404 && config.format === "ollama"))
-			return new CompatibleError("INVALID_INPUT");
+		if (status === 400 || status === 404) return new CompatibleError("INVALID_INPUT");
 		if (status === 429)
 			return new CompatibleError(
 				quotaExceeded(response.body) ? "QUOTA_EXCEEDED" : "RATE_LIMITED",

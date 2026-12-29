@@ -14,6 +14,8 @@ import type { ProviderCallOrigin } from "./providers/on-demand.ts";
 
 export type DraftProviderFailure =
 	| "KEY_REFUSED"
+	/** The provider doesn't offer the model, or doesn't take such a request for it. */
+	| "REQUEST_REFUSED"
 	| "RATE_LIMITED"
 	| "QUOTA_EXCEEDED"
 	| "TIMED_OUT"
@@ -64,6 +66,9 @@ const REASONS: Readonly<Partial<Record<PluginErrorCode, DraftProviderFailure>>> 
 	AUTH_EXPIRED: "KEY_REFUSED",
 	AUTH_REVOKED: "KEY_REFUSED",
 	PERMISSION_DENIED: "KEY_REFUSED",
+	INVALID_INPUT: "REQUEST_REFUSED",
+	NOT_FOUND: "REQUEST_REFUSED",
+	UNSUPPORTED: "REQUEST_REFUSED",
 	RATE_LIMITED: "RATE_LIMITED",
 	QUOTA_EXCEEDED: "QUOTA_EXCEEDED",
 });

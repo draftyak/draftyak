@@ -147,6 +147,7 @@ it.each<[DraftRunFailure, DraftRunRecord["state"]]>([
 	["TRUNCATED", "FAILED"],
 	["UNEXPECTED", "FAILED"],
 	["KEY_REFUSED", "FAILED"],
+	["REQUEST_REFUSED", "FAILED"],
 	["RATE_LIMITED", "FAILED"],
 	["QUOTA_EXCEEDED", "FAILED"],
 	["TIMED_OUT", "FAILED"],
