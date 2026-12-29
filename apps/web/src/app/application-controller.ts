@@ -9,6 +9,7 @@ import {
 } from "./query-application-client.ts";
 import {
 	createSettingsAppController,
+	type SettingsAppController,
 	type SettingsAppSnapshot,
 	type SettingsAppView,
 } from "./settings-app-controller.ts";
@@ -19,6 +20,7 @@ export type ApplicationSnapshot =
 
 export interface ApplicationController {
 	readonly accountDirectory: Pick<AccountsController, "getSnapshot" | "subscribe">;
+	readonly ownerSettings: SettingsAppController["ownerSettings"];
 	getSnapshot(): ApplicationSnapshot;
 	subscribe(notify: () => void): () => void;
 	start(): Promise<void>;
@@ -211,6 +213,7 @@ export function createApplicationController(
 
 	return Object.freeze({
 		accountDirectory,
+		ownerSettings: settings.ownerSettings,
 		getSnapshot: (): ApplicationSnapshot => snapshot,
 		subscribe(notify: () => void): () => void {
 			if (closed || typeof notify !== "function") return () => {};

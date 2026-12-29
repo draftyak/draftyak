@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -12,6 +20,7 @@ import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { openNativeStorage } from "../../src/native-storage.ts";
 import { captureMigrationPlan, migrate } from "../../src/store/migrator.ts";
 import { openEncrypted, releaseFailedOpen, type SqliteDatabase } from "../../src/store/open.ts";
+import { LaterSchemaError, RefusedSchemaError } from "../../src/store/schema.ts";
 import { HubStore } from "../../src/store/store.ts";
 import {
 	configureModule,
@@ -24,6 +33,7 @@ import { migrations as delivered, nativeBinding } from "./helpers.ts";
 const REFUSED = "Database schema is not recognized";
 const CLEANUP = "Database initialization cleanup unavailable";
 const COMPONENT_SCHEMAS = [
+	["pluginactivation", "0001_instances", ["plugin_instances"]],
 	["outbox", "0001_proposals", ["outbox"]],
 	["challenges", "0001_challenges", ["approval_challenges", "pair_confirm_operations"]],
 	["verifier", "0001_approvals", ["approvals"]],
@@ -34,6 +44,7 @@ const COMPONENT_SCHEMAS = [
 	["backupops", "0001_backup_operations", ["native_backup_operations"]],
 	["backupchallenges", "0001_backup_challenges", ["native_backup_challenges"]],
 	["replysources", "0001_reply_source", ["native_reply_sources"]],
+	["contacts", "0001_known_contacts", ["known_contacts"]],
 ] as const;
 const require = createRequire(import.meta.url);
 const addon = require(nativeBinding) as { Database: { prototype: { close(): unknown } } };
@@ -109,8 +120,10 @@ function expectComponentSchemas(store: HubStore): void {
 		expect(db.all("SELECT name FROM main._migrations_tickets ORDER BY name")).toEqual([
 			{ name: "0001_send_attempts" },
 			{ name: "0002_gmail_receipts" },
+			{ name: "0003_slack_receipts" },
 		]);
-		expect(db.get("SELECT count(*) AS n FROM main.native_gmail_send_receipts")).toEqual({ n: 0 });
+		for (const table of ["native_gmail_send_receipts", "native_slack_send_receipts"])
+			expect(db.get(`SELECT count(*) AS n FROM main.${table}`)).toEqual({ n: 0 });
 	});
 }
 /** Another holder of the database key, working on the closed file directly. */
@@ -343,14 +356,44 @@ describe("migration ledger", () => {
 		writeFileSync(path.join(app, "0002_labels.sql"), LABELS);
 		writeFileSync(path.join(app, "0003_later.sql"), "CREATE TABLE later(x);");
 		edit(sql);
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error.message).toBe(REFUSED);
+		expect(error).toBeInstanceOf(RefusedSchemaError);
+		expect(error).not.toBeInstanceOf(LaterSchemaError);
 	});
 
-	it("refuses applied files the trusted folder no longer holds", async () => {
+	it("refuses a damaged page for what the file holds", async () => {
+		const app = folder("app", { "0001_items.sql": ITEMS });
+		await created({ app });
+		const at = raw((db) => {
+			const page = db
+				.prepare("SELECT rootpage FROM sqlite_schema WHERE name='_migrations_app'")
+				.pluck()
+				.get() as number;
+			return page * (db.pragma("page_size", { simple: true }) as number) - 100;
+		});
+		const bytes = readFileSync(filename);
+		bytes.writeUInt8(bytes.readUInt8(at) ^ 1, at);
+		writeFileSync(filename, bytes);
+		const error = refusal(() => open({ app }));
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
+		expect(error).toBeInstanceOf(RefusedSchemaError);
+		expect(error).not.toHaveProperty("cause");
+	});
+
+	it("refuses applied files the trusted folder no longer holds as a later version's", async () => {
 		const app = folder("app", { "0001_items.sql": ITEMS, "0002_labels.sql": LABELS });
 		await created({ app });
 		unlinkSync(path.join(app, "0002_labels.sql"));
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
+		expect(error).toBeInstanceOf(LaterSchemaError);
+		expect(error).not.toHaveProperty("cause");
+		edit("UPDATE _migrations_app SET name = '0001_foreign' WHERE name = '0001_items';");
+		expect(refusal(() => open({ app }))).not.toBeInstanceOf(LaterSchemaError);
+		// A folder without any file is a broken installation, not an earlier version.
+		unlinkSync(path.join(app, "0001_items.sql"));
+		expect(refusal(() => open({ app }))).not.toBeInstanceOf(LaterSchemaError);
 	});
 
 	it("refuses a captured plan whose applied file now says something else", async () => {
@@ -366,6 +409,8 @@ describe("migration ledger", () => {
 		rmSync(app, { recursive: true });
 		const error = refusal(() => open({ app }));
 		expect(error.message).toBe(REFUSED);
+		// The installation is at fault here, not the file.
+		expect(error).not.toBeInstanceOf(RefusedSchemaError);
 		expect(String(error)).not.toContain(dir);
 	});
 
@@ -376,7 +421,9 @@ describe("migration ledger", () => {
 		const app = folder("app", { "0001_items.sql": ITEMS });
 		const extra = folder("extra", files);
 		await created({ app, extra });
-		expect(() => open({ app })).toThrow(REFUSED);
+		const error = refusal(() => open({ app }));
+		expect(error).toBeInstanceOf(LaterSchemaError);
+		expect(String(error)).toBe(`Error: ${REFUSED}`);
 		expect(open({ app, extra }).read((db) => db.get("SELECT count(*) AS n FROM items"))).toEqual({
 			n: 0,
 		});
@@ -387,7 +434,9 @@ describe("migration ledger", () => {
 		async (namespace) => {
 			const extra = folder(namespace, { "0001_extra.sql": "CREATE TABLE extra(x);" });
 			await created({ [namespace]: extra });
-			expect(() => open()).toThrow(REFUSED);
+			const error = refusal(() => open());
+			expect(String(error)).toBe(`Error: ${REFUSED}`);
+			expect(error).toBeInstanceOf(LaterSchemaError);
 			expect(
 				open({ [namespace]: extra }).read((db) => db.get("SELECT count(*) AS n FROM extra")),
 			).toEqual({
@@ -438,6 +487,28 @@ describe("compositions", () => {
 			await expect(open().migrate(namespace)).rejects.toThrow("not registered");
 			closeAll();
 		}
+	});
+
+	it("reopens native storage that holds a module's tables only with the module's entry", async () => {
+		const options = { filename, nativeBinding, masterKey: key };
+		const migrations = folder("app", { "0001_items.sql": ITEMS });
+		for (const namespace of ["jobs", "App"])
+			await expect(
+				openNativeStorage({
+					...options,
+					create: true,
+					compositionEntry: { namespace, migrations },
+				}),
+			).rejects.toThrow("Hub composition refused");
+		expect(existsSync(filename)).toBe(false);
+		const compositionEntry = { namespace: "app", migrations };
+		const store = await openNativeStorage({ ...options, create: true, compositionEntry });
+		await store.migrate("app");
+		store.close();
+		await expect(openNativeStorage(options)).rejects.toThrow(REFUSED);
+		const reopened = await openNativeStorage({ ...options, compositionEntry });
+		stores.push(reopened);
+		expect(reopened.read((db) => db.get("SELECT count(*) AS n FROM items"))).toEqual({ n: 0 });
 	});
 
 	it("stores one exact-size binding DATA row and reopens it without registration", async () => {

@@ -11,7 +11,7 @@ import type {ProcessPluginFiles} from "@draftyak/plugin-testkit";
 import type {MockPlugin} from "@draftyak/plugin-testkit/types";
 import manifest from "../../../draftyak.plugin.json" with {type: "json"};
 
-export const plugin: MockPlugin = {manifest, entry: createPlugin("api-key")};
+export const plugin: MockPlugin = {manifest, entry: createPlugin({config: {}})};
 
 const MAX_FILES = 128;
 const MAX_FILE_BYTES = 16 * 1024 ** 2;
@@ -142,9 +142,8 @@ async function prepareFiles(): Promise<{
 	const packageDirectory = fileURLToPath(new URL("../../../", import.meta.url));
 	const config: InlineConfig = {
 		config: false,
-		define: {"import.meta.main": "false"},
 		cwd: packageDirectory,
-		entry: {entry: fileURLToPath(new URL("./entry.mjs", import.meta.url))},
+		entry: {entry: fileURLToPath(new URL("../../../src/plugin.ts", import.meta.url))},
 		outDir: directory,
 		format: "esm",
 		platform: "node",

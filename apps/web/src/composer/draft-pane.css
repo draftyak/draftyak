@@ -1,0 +1,61 @@
+.draft-notice,
+.send-request {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	margin-block: 0.75rem;
+}
+
+.draft-notice > p,
+.send-request p,
+.send-request h3 {
+	margin: 0;
+}
+
+.draft-notice > [role="alert"],
+.send-request [role="alert"] {
+	padding-inline-start: 0.75rem;
+	border-inline-start: 0.25rem solid currentColor;
+}
+
+.draft-notice > details,
+.send-request > details {
+	max-inline-size: 100%;
+}
+
+.draft-notice button,
+.send-request button,
+.draft-older button,
+.leave-question button {
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	font: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.leave-question {
+	box-sizing: border-box;
+	max-inline-size: min(28rem, calc(100% - 2rem));
+	padding: 1rem;
+	border: 1px solid currentColor;
+	border-radius: 0.5rem;
+	overflow-wrap: anywhere;
+}
+
+.leave-question__choices {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.draft-older:focus,
+.send-request:focus,
+.leave-question button:focus-visible {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.2rem;
+}
+
+.send-request button[aria-disabled="true"] {
+	opacity: 0.6;
+}

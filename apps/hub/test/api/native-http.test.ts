@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { type IncomingHttpHeaders, IncomingMessage } from "node:http";
 import { Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isDraftApiPath } from "../../src/api/draft-paths.ts";
 import {
 	isNativeHttpPath,
 	type NativeHttpOperation,
@@ -75,16 +76,20 @@ afterEach(async () => {
 });
 
 describe("native HTTP operation DATA", () => {
-	it("captures only the accounts/settings namespace and preserves exact method and target bytes", async () => {
+	it("captures only its own namespaces and preserves exact method and target bytes", async () => {
 		for (const path of [
 			undefined,
 			"/device/v1/events",
 			"/api/v1/account",
 			"/api/v1/accounts-extra",
+			"/api/v1/devices/",
+			"/api/v1/devices-extra",
+			"/api/v1/audit/export?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV",
 			"/api/v1/conversations-extra",
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
 			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/ai/instances",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -94,6 +99,9 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
+			["GET", "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state"],
+			["GET", "/api/v1/devices?afterId=%2F"],
+			["POST", "/api/v1/audit"],
 		]) {
 			const fixture = incoming(method, path);
 			const pending = readNativeHttpOperation(fixture.request);
@@ -144,6 +152,28 @@ describe("native HTTP operation DATA", () => {
 		payload.fill(0);
 		expect(captured.body).toEqual(expected);
 		expectReadRetired(fixture);
+	});
+
+	it("reads a body of at most 1024 bytes for the two Gmail sign-in requests that send one", async () => {
+		const read = async (method: string, path: string, size: number) => {
+			const fixture = incoming(method, `/api/v1/accounts/gmail/flow/${path}`, {
+				"content-length": String(size),
+				"content-type": "application/json",
+			});
+			const pending = readNativeHttpOperation(fixture.request);
+			finish(fixture.request, [Buffer.alloc(size, 0x20)]);
+			return (await pending).body?.byteLength;
+		};
+		expect(await read("POST", "start", 1024)).toBe(1024);
+		expect(await read("POST", "cancel", 40)).toBe(40);
+		for (const [method, path, size] of [
+			["POST", "start", 1025],
+			["POST", "current", 1],
+			["GET", "current", 1],
+			["PUT", "start", 1],
+			["POST", "start/", 1],
+		] as const)
+			await expect(read(method, path, size)).rejects.toBeInstanceOf(NativeHttpRequestError);
 	});
 
 	it("refuses malformed or over-limit declared lengths before attaching body readers", async () => {
@@ -248,12 +278,96 @@ describe("native HTTP operation DATA", () => {
 	});
 });
 
+describe("draft and outbox operations", () => {
+	const draft = `/api/v1/drafts/${"0".repeat(26)}`;
+	const save = `${draft}/revisions`;
+	const discard = `${draft}/discard`;
+	const reply = `/api/v1/messages/${"0".repeat(26)}/drafts`;
+	const json = (length: number, type = "application/json") => ({
+		"content-length": String(length),
+		"content-type": type,
+	});
+
+	it("takes the two namespaces and nothing that only starts like them", async () => {
+		for (const path of [
+			"/api/v1/drafts",
+			"/api/v1/drafts?conversationId=x",
+			save,
+			"/api/v1/outbox?accountId=x",
+			"/api/v1/outbox/x",
+			reply,
+			`${reply}/x`,
+			"/api/v1/messages/x/drafts?mode=reply",
+		]) {
+			const { request } = incoming("GET", path);
+			const pending = readNativeHttpOperation(request);
+			finish(request);
+			expect(await pending).toEqual({ method: "GET", path, body: undefined });
+		}
+		for (const path of [
+			"/api/v1/draft",
+			"/api/v1/drafts-export",
+			"/api/v1/outbox2",
+			"/api/v1/outbox#x",
+		])
+			expect(isNativeHttpPath(path)).toBe(false);
+		// Other groups may own the rest of a message's paths.
+		for (const path of ["", "/x", "/x/body", "/x/drafts-export", "/x/y/drafts", "/drafts"])
+			expect(isDraftApiPath(`/api/v1/messages${path}`)).toBe(false);
+	});
+	it.each([
+		[1, save],
+		[1_048_576, save],
+		[4096, reply],
+		[4096, discard],
+	])("reads the %i bytes of a request to %s", async (size, path) => {
+		const { request } = incoming("POST", path, json(size));
+		const pending = readNativeHttpOperation(request);
+		finish(request, [Buffer.alloc(size, 0x20)]);
+		expect((await pending).body?.byteLength).toBe(size);
+	});
+	it("refuses a larger body, and any body on every other request", async () => {
+		const body = json(1);
+		for (const [method, path, headers] of [
+			["POST", save, json(1_048_577)],
+			["POST", save, json(10_000_000)],
+			["POST", save, json(1, "text/plain")],
+			["POST", save, {}],
+			["POST", `${save}?afterRev=1`, body],
+			["POST", draft, body],
+			["PUT", save, body],
+			["POST", reply, json(4097)],
+			["POST", reply, json(1, "text/plain")],
+			["POST", reply, {}],
+			["POST", `${reply}?mode=reply`, body],
+			["PUT", reply, body],
+			["POST", discard, json(4097)],
+			["POST", `${discard}/`, body],
+			["DELETE", discard, body],
+			["POST", "/api/v1/outbox", body],
+			["PUT", "/api/v1/settings", json(4097)],
+		] as const) {
+			const fixture = incoming(method, path, headers);
+			await expect(readNativeHttpOperation(fixture.request)).rejects.toMatchObject({
+				code: "INVALID_REQUEST",
+			});
+			expectReadRetired(fixture);
+		}
+	});
+});
+
 describe("native HTTP response DATA", () => {
 	it.each([
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
+		["/api/v1/devices", 65_536],
+		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state", 4096],
+		["/api/v1/outbox", 1_048_576],
+		["/api/v1/drafts", 2_162_688],
+		["/api/v1/messages/x/drafts", 2_162_688],
 	] as const)("enforces the %s cap and owns the returned copy", (path, limit) => {
 		const bytes = new Uint8Array(limit).fill(0x61);
 		const copied = nativeHttpResponseBytes(operation(path), response(bytes));

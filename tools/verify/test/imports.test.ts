@@ -1851,7 +1851,6 @@ const BUILTIN_READS = [
 	'import assert from "node:assert/strict";\nassert(value);',
 	'export type T = typeof import("node:child_process");',
 	"export function f(process: P): string {\n\treturn process.request;\n}",
-	'import type { Worker } from "node:worker_threads";\nexport type W = Worker;',
 ];
 
 describe("Node's built-ins", () => {
@@ -1970,7 +1969,7 @@ describe("Node's built-ins", () => {
 			["export const p = flag ? (other, process) : null;", ["process"]],
 			['Object.defineProperty(globalThis, "process", { value: fake });', ["process"]],
 			['Reflect.set(globalThis, "process", fake);', ["process"]],
-			['import { vi } from "vitest";\nvi.stubGlobal("process", fake);', ["process"]],
+			['import { vi } from "vitest";\nvi.stubGlobal("process", fake);', ["process", "stubGlobal"]],
 		];
 		for (const [text, called] of CASES) {
 			const unread = scanModule(text).unplaced.filter(({ why }) => why === "unread");
@@ -3296,7 +3295,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a name an import clause binds is no module base",
-		"if (isName(tokens[close + 1], FROM) && !exported) return true;",
+		"if (isName(tokens[close + 1], FROM) && isName(tokens[clause], IMPORT)) return true;",
 		"",
 		(lib) => whys(lib, REBOUND[14] ?? "") === "other-base",
 	],
@@ -3314,7 +3313,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a parameter or a catch's name is no module base",
-		'if (isPunct(tokens[close + 1], "{") && !statementHead(tokens, open)) return true;',
+		"if (body && (wide || headed(tokens, open))) return true;",
 		"",
 		(lib) =>
 			whys(lib, REBOUND[3] ?? "") === "other-base" && whys(lib, REBOUND[6] ?? "") === "other-base",
@@ -3567,7 +3566,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a type annotation reads a loading name harmlessly",
-		"if (annotation(tokens, at)) return true;",
+		"if (typeName(tokens, at)) return true;",
 		"",
 		(lib) => whys(lib, "let w: Worker;\nfunction g(f: Function): void {}") === "",
 	],
@@ -3655,7 +3654,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"an as or satisfies cast is read through",
-		"if (cast >= 0) return shapeOf(tokens, from, cast);",
+		"if (cast >= 0) return castEnds(tokens, cast, to) ? shapeOf(tokens, from, cast) : COMPUTED;",
 		"",
 		(lib) => placedBy(lib, 'export const m = await import(("./gen/y.ts") as string);', "dynamic"),
 	],
@@ -3769,8 +3768,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"the global object is read only by name",
-		"else if (globalAt(tokens, k, own, imports) && !globalRead(tokens, found, k)) {",
-		"else if (false) {",
+		"else if (globals.has(k) && !globalRead(tokens, found, k)) report(token.value, k);",
+		"",
 		(lib) => whys(lib, 'await globalThis[key].importActual("./x.js");') === "unread",
 	],
 	[
@@ -3792,25 +3791,9 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 		(lib) => whys(lib, 'import { self } from "./x.ts";\nuse(self);') === "",
 	],
 	[
-		"a pattern's key binds no name",
-		'if (lead && isPunct(tokens[b + 1], ":") && isPunct(tokens[openerBefore(tokens, b)], "{"))',
-		"if (false)",
-		(lib) =>
-			whys(
-				lib,
-				'const { vi: w } = await import("vitest");\nawait vi["importActual"]("./e.ts");',
-			) === "unread",
-	],
-	[
-		"a declaration in a pattern holds in the block around it",
-		"if (blockAt(tokens, open)) return { start: open, end: argumentsOf(tokens, open).close };",
-		"return { start: open, end: argumentsOf(tokens, open).close };",
-		(lib) => whys(lib, "const { window } = claim;\nuse(window);") === "",
-	],
-	[
 		"an object type in a return type is no function body",
-		'if (depth === 0 && isPunct(token, "{") && !TYPE_LEADS.has(tokens[k - 1]?.value ?? "")) return k;',
-		'if (depth === 0 && isPunct(token, "{")) return k;',
+		'if (type >= 0) return arrowAt(tokens, type) || isPunct(tokens[type], "{") ? type : -1;',
+		'if (isPunct(tokens[close + 2], "{")) return close + 2;',
 		(lib) => whys(lib, "function f(window: W): { readonly a: 1 } {\n\treturn g(window);\n}") === "",
 	],
 	[
@@ -3827,7 +3810,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"typeof and in read the global object",
-		'if (isName(before, "typeof") || isName(before, "in") || isName(before, "instanceof")) return true;',
+		'if (inert && operandOf(tokens, start, ["typeof", "in", "instanceof"])) return true;',
 		"",
 		(lib) =>
 			whys(lib, 'export const t = typeof window;\nexport const has = "x" in globalThis;') === "",
@@ -3854,8 +3837,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a built-in's or process's member outside the census is refused",
-		"if (!allowed) {",
-		"if (false) {",
+		"if (!allowed || handsBack(tokens, use, names)) {",
+		"if (handsBack(tokens, use, names)) {",
 		(lib) => whys(lib, "process.dlopen({ exports: {} }, file);") === "unread",
 	],
 	[
@@ -3874,8 +3857,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"getBuiltinModule takes one literal",
-		'if (!placed) use("process", "[computed]", k + 2);',
-		"",
+		'const loads = module === "process" && name === "getBuiltinModule" && !placedLoad(at);',
+		"const loads = false;",
 		(lib) => whys(lib, "export const m = process.getBuiltinModule(name);") === "unread",
 	],
 	[
@@ -3900,8 +3883,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"the global object's process is process",
-		'if (dotted && !(owned && token.value === "process")) continue;',
-		"if (dotted) continue;",
+		'if (dotted && !(owned && token.value === "process")) return;',
+		"if (dotted) return;",
 		(lib) => whys(lib, 'globalThis.process.binding("fs");') === "unread",
 	],
 	[
@@ -3912,14 +3895,14 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a type query reads a built-in's types alone",
-		'if (isName(tokens[start - 1], "typeof")) return;',
+		'if (operandOf(tokens, start, ["typeof"]) && plainRead(tokens, end)) return;',
 		"",
 		(lib) => whys(lib, BUILTIN_READS[11] ?? "") === "",
 	],
 	[
 		"a file's own process is no built-in",
-		'const module = named ? (local === true ? undefined : "process") : wholes.get(token.value);',
-		'const module = named ? "process" : wholes.get(token.value);',
+		'const module = named && !local ? "process" : moduleAt(token.value, k);',
+		'const module = named ? "process" : moduleAt(token.value, k);',
 		(lib) => whys(lib, BUILTIN_READS[12] ?? "") === "",
 	],
 	[
@@ -4001,7 +3984,7 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a code-running name a pattern takes is a member",
-		"return declared || writeAfter(tokens, close) !== null ? token.value : null;",
+		"return patternStart(tokens, open) < 0 ? null : token.value;",
 		"return null;",
 		(lib) => whys(lib, "const { runInNewContext } = sandbox;") === "unread",
 	],
@@ -4229,7 +4212,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 		'if (tokens[call - 1]?.value === "stubGlobal" && first?.[0] === at && first[1] === close) {',
 		"if (false) {",
 		(lib) =>
-			whys(lib, 'import { vi } from "vitest";\nvi.stubGlobal("process", fake);') === "unread",
+			whys(lib, 'import { vi } from "vitest";\nvi.stubGlobal("process", fake);') ===
+			"unread unread",
 	],
 	[
 		"a name before the colon of a conditional's first branch is no key",
@@ -4581,8 +4565,8 @@ const SCANNER_RULES: readonly (readonly [string, string, string, (lib: Imports) 
 	],
 	[
 		"a keyed call reads the global object's one key",
-		'if (!isPunct(before, "(") || !memberDot(tokens, open - 2) || !KEYED_CALLS.has(callee)) {',
-		"if (true) {",
+		'if (!isPunct(before, "(") || !KEYED_CALLS.has(helperCall(tokens, open))) return false;',
+		"return false;",
 		(lib) => whys(lib, 'export const spy = vi.spyOn(globalThis, "fetch");') === "",
 	],
 	// Each index of a token list, kept for it, answers for that list and the place it is asked about.

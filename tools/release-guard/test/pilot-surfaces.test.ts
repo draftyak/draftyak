@@ -575,16 +575,19 @@ describe("bundled plugins", () => {
 		).toEqual(refusal("plugins", `${folder}/draftyak.plugin.json`, "bundled plugin is missing"));
 	});
 
-	it("knows the hub's own registry migrations", () => {
-		const folder = "plugins/registry/migrations";
-		const files = readdirSync(path.resolve(import.meta.dirname, "../../../apps/hub/src", folder));
-		expect(files.sort().map((file) => `hub/${folder}/${file}`)).toEqual(registryMigrations);
+	it("knows the hub's own migrations for plugins", () => {
+		const folder = path.resolve(import.meta.dirname, "../../../apps/hub/src/plugins");
+		const files = readdirSync(folder, { encoding: "utf8", recursive: true })
+			.filter((file) => file.endsWith(".sql"))
+			.map((file) => `hub/plugins/${file.replaceAll(path.sep, "/")}`);
+		expect(files.sort()).toEqual(registryMigrations);
 	});
 
 	it.each([
 		["hub/plugins/channel-hello/draftyak.plugin.json", "hub/plugins/channel-hello"],
 		["hub/plugins/tool-hello/dist/index.mjs", "hub/plugins/tool-hello"],
 		["hub/plugins/constructor/index.mjs", "hub/plugins/constructor"],
+		["hub/plugins/activation/index.mjs", "hub/plugins/activation"],
 		["hub/plugins/registry/index.mjs", "hub/plugins/registry"],
 		["hub/plugins/registry/migrations/9999_added.sql", "hub/plugins/registry"],
 		["hub/plugins/index.mjs", "hub/plugins/index.mjs"],

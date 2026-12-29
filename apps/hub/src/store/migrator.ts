@@ -11,7 +11,7 @@ import {
 import { assertSettings, type SqliteDatabase } from "./open.ts";
 
 export const MIGRATION_FILE: RegExp = /^(\d{4})_[a-z0-9]+(?:_[a-z0-9]+)*\.sql$/;
-const NAMESPACE = /^[a-z][a-z0-9]*$/;
+export const NAMESPACE: RegExp = /^[a-z][a-z0-9]*$/;
 
 // SQLite runs DDL inside transactions, but Kysely 0.29.6's SqliteAdapter says it can't, so its
 // Migrator would run each statement of a migration in autocommit mode. With this adapter the

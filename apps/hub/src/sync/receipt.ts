@@ -105,7 +105,15 @@ function integerValue(value: unknown): number {
 	return value;
 }
 
-export function messageMetadataDigest(message: MetadataDigestRow): string {
+/**
+ * Ties a stored text to the message it was read from, without the labels, which don't change a text.
+ * A text stored before 0007_keep_parsed.sql is tied with the labels of that time as well: pass its
+ * `digest_labels`.
+ */
+export function messageMetadataDigest(
+	message: MetadataDigestRow,
+	digestLabels: string | null = null,
+): string {
 	// Reject non-DATA containers before enumeration, including revoked proxies.
 	dataField(message, "ingressSourceId");
 	const expectedKeys = [
@@ -132,6 +140,9 @@ export function messageMetadataDigest(message: MetadataDigestRow): string {
 			captured[key] = value === null ? null : integerValue(value);
 		} else if (key === "ingressSourceId") {
 			captured[key] = value === null ? null : stringValue(value);
+		} else if (key === "labelJson") {
+			stringValue(value);
+			if (digestLabels !== null) captured[key] = stringValue(digestLabels);
 		} else captured[key] = stringValue(value);
 	}
 	const snapshot = captured as unknown as MetadataDigestRow;

@@ -1,27 +1,13 @@
-import type {
-	Accepted,
-	Challenge,
-	OperationCreated,
-	OperationReview,
-} from "@draftyak/protocol/device-api";
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { candidateRefusal, plainRecord } from "../../authz/decide.ts";
 import { AuthzError } from "../../authz/errors.ts";
-import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import { cliConfirmPinScope } from "../../authz/scopes.ts";
 import { appendDevicesChangedInTransaction, EventLog } from "../../events/log.ts";
 import { WorkDatabase, type WorkScope } from "../../jobs/database.ts";
 import type { Clock } from "../../kernel/clock.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
 import { HubStore, type SqlReader } from "../../store/store.ts";
-import {
-	acceptNativeChallenge,
-	type ChallengeService,
-	issueNativeChallenge,
-	openNativePairConfirmation,
-	reviewNativePairConfirmation,
-} from "../challenges.ts";
 import { DeviceRegistry } from "../devices.ts";
 import { PinError, PinService } from "../pin.ts";
 
@@ -41,17 +27,14 @@ export interface ConfirmedDevice {
 	readonly capabilities: readonly DeviceCapability[];
 }
 
-/** Later devices only: the first approver comes from bootstrap, which happens once per hub. */
+/**
+ * The hub's own trusted surface for later devices; an approver confirms over the device routes.
+ * The first approver comes from bootstrap, which happens once per hub.
+ */
 export interface NativeDeviceConfirmation {
-	/** A current approver selects the pending device and the preset it would get. */
-	open(peer: NativeDevicePeer, request: unknown): OperationCreated;
-	review(peer: NativeDevicePeer, operation: string): OperationReview;
-	issue(peer: NativeDevicePeer, operation: string): Challenge;
-	/** The signed statement and the PIN; nothing earlier gives the device any capability. */
-	accept(peer: NativeDevicePeer, envelope: unknown): Promise<Accepted>;
-	/** Trusted hub surface: what to compare with the other screen. */
+	/** What to compare with the other screen. */
 	pending(device: string): PendingDevice;
-	/** Trusted hub surface: the compared code and the PIN give read and draft, never more. */
+	/** The compared code and the PIN give read and draft, never more. */
 	confirmFromCli(input: unknown): Promise<ConfirmedDevice>;
 }
 
@@ -108,17 +91,12 @@ export function createDeviceConfirmation(
 	parts: {
 		readonly store: HubStore;
 		readonly clock: Clock;
-		readonly challenges: () => ChallengeService;
 		readonly codeOf: PairingCodeSource;
 	},
 ): NativeDeviceConfirmation {
-	const { store, clock, challenges, codeOf } = parts;
+	const { store, clock, codeOf } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, () => clock.wallMs());
-	const shared = <T>(work: (service: ChallengeService) => T): T => {
-		lifetime.active();
-		return work(challenges());
-	};
 	const pending = (device: unknown): PendingDevice => {
 		try {
 			const session = lifetime.active();
@@ -160,18 +138,6 @@ export function createDeviceConfirmation(
 		}
 	};
 	return Object.freeze({
-		open: (peer: NativeDevicePeer, request: unknown): OperationCreated =>
-			shared((service) => openNativePairConfirmation(service, peer, request)),
-		review: (peer: NativeDevicePeer, operation: string): OperationReview =>
-			shared((service) => reviewNativePairConfirmation(service, peer, operation)),
-		issue: (peer: NativeDevicePeer, operation: string): Challenge =>
-			shared((service) =>
-				issueNativeChallenge(service, peer, { kind: "pair-confirm.v1", id: operation }),
-			),
-		accept: (peer: NativeDevicePeer, envelope: unknown): Promise<Accepted> =>
-			lifetime.track(async () =>
-				shared((service) => acceptNativeChallenge(service, peer, "pair-confirm.v1", envelope)),
-			),
 		pending,
 		confirmFromCli: (input: unknown): Promise<ConfirmedDevice> =>
 			lifetime.track(async () => confirmFromCli(input)),

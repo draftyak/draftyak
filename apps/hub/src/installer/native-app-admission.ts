@@ -163,8 +163,8 @@ async function captureInstalledRelease(capture: Capture): Promise<NativeAppAdmis
 		// Dispatch only by the explicit tag; neither signed grammar falls back to the other.
 		const release =
 			releaseVersion(signed.manifest) === 1
-				? verifyNativeAppRelease(signed.manifest, signed.signature, key)
-				: verifyNativeReleaseV2(signed.manifest, signed.signature, key);
+				? verifyNativeAppRelease(signed.manifest, signed.signature, key, capture.parts.plugins)
+				: verifyNativeReleaseV2(signed.manifest, signed.signature, key, capture.parts.plugins);
 		releaseMatchesHost(release, trust);
 		await files.verify(release);
 		live(capture);
@@ -173,7 +173,7 @@ async function captureInstalledRelease(capture: Capture): Promise<NativeAppAdmis
 			const archive = await files.archive(bundle.archive);
 			live(capture);
 			const prepared = preparePinnedPackage(archive, bundle.package);
-			declaration(prepared, bundle.id);
+			declaration(prepared, bundle.id, capture.parts.plugins);
 			bundles.push(Object.freeze({ id: bundle.id, package: bundle.package }));
 		}
 		await files.verify(release);
