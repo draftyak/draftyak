@@ -97,6 +97,18 @@ mod reach {
         present(reach, Box::new(panel)).await
     }
 
+    /// As [`open`], for an operation that needs no such entry and that the app has to go on with.
+    /// `follow` gets its id once the hub has taken it, or may have, and must not wait.
+    pub async fn open_and_follow(
+        reach: &Reach,
+        asked: Asked,
+        follow: impl FnOnce(String) + Send + 'static,
+    ) -> Result<(), &'static str> {
+        let (hub, timer, differing) = (reach.hub()?, Timer::system(), reach.differing());
+        let panel = AdminPanel::open(hub, timer, differing, asked).await?;
+        present(reach, Box::new(panel.followed_by(follow))).await
+    }
+
     pub(super) async fn present(reach: &Reach, panel: Box<dyn Panel>) -> Result<(), &'static str> {
         let reach = reach.clone();
         tokio::task::spawn_blocking(move || reach.show(panel))

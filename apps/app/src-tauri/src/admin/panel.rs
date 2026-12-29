@@ -151,6 +151,7 @@ pub struct AdminPanel {
     /// refuses a confirmation while one of them isn't ticked.
     ticked: BTreeMap<String, bool>,
     problem: Option<String>,
+    follow: Option<Box<dyn FnOnce(String) + Send>>,
 }
 
 impl AdminPanel {
@@ -172,7 +173,14 @@ impl AdminPanel {
             asked,
             ticked: BTreeMap::new(),
             problem: None,
+            follow: None,
         })
+    }
+
+    /// `follow` gets the id of the operation once the hub has taken it, or may have.
+    pub fn followed_by(mut self, follow: impl FnOnce(String) + Send + 'static) -> Self {
+        self.follow = Some(Box::new(follow));
+        self
     }
 
     fn first(shown: Shown) -> Stage {
@@ -245,9 +253,15 @@ impl AdminPanel {
                 Err(halt) => return self.halted(halt),
             }
         }
-        match admin_confirm::confirm(hub, asked, operation, pin.reveal()).await {
+        let id = operation.id().to_owned();
+        let end = admin_confirm::confirm(hub, asked, operation, pin.reveal()).await;
+        let follows = matches!(end, Ok(()) | Err(Halt::Unknown(_)));
+        match end {
             Ok(()) => self.stage = Stage::Accepted,
             Err(halt) => self.halted(halt),
+        }
+        if follows && let Some(follow) = self.follow.take() {
+            follow(id);
         }
     }
 
@@ -393,6 +407,7 @@ impl Panel for AdminPanel {
 
     fn closed(&mut self) {
         self.stage = Stage::Closed;
+        self.follow = None;
     }
 }
 
