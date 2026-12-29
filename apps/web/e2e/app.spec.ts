@@ -170,6 +170,36 @@ test("asks for a send at a chosen time in the owner's time zone", async ({ page 
 	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
 });
 
+test("says where a send is approved, and takes an approved one back", async ({ page }) => {
+	await openReply(page);
+	await page.getByRole("button", { name: "Ask to send now" }).press("Enter");
+	const panel = page.getByRole("region", { name: "Send this reply" });
+	const inBrowser = page.getByRole("button", { name: /trusted window/ });
+	await expect(panel).toContainText(
+		"This page can't open that window. Approve this send in the DraftYak app, on a computer that your hub has confirmed.",
+	);
+	await expect(inBrowser).toHaveCount(0);
+	await accessible(page);
+	await view(page, "Review").press("Enter");
+	await expect(
+		page.getByText(
+			"You approve a proposal in the trusted window of the desktop app, on a computer that your hub has confirmed. This page can't approve or send anything.",
+		),
+	).toBeVisible();
+	await expect(inBrowser).toHaveCount(0);
+	await page.evaluate(() => {
+		window.hubForTest.putSend(11, "APPROVED");
+		window.hubForTest.sendEvent();
+	});
+	await expect(page.getByRole("timer")).toHaveText(/^(?:10|[1-9]) more seconds?$/);
+	await accessible(page);
+	await page.getByRole("button", { name: "Take back" }).press("Enter");
+	await expect(page.getByText("This send was taken back, so it doesn't go out.")).toBeVisible();
+	await page.evaluate(() => window.hubForTest.sendEvent());
+	await expect(page.getByRole("region", { name: "Ended proposals" })).toContainText("Cancelled");
+	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(2);
+});
+
 /** Why the hub can refuse to prepare a send. A draft that is locked already has one. */
 const NO_SEND = Object.keys({
 	FLAGS_CHANGED: true,

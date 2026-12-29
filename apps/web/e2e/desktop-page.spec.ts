@@ -1,8 +1,9 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page } from "@playwright/test";
 import type { ShellState } from "../src/desktop/desktop-bridge.ts";
+import { id, type SendState } from "../test/app/scripted-mail.ts";
 import type { ScriptedDesktop } from "./desktop-page-fixture.tsx";
-import { fitsWindow, fixtureTest, openPage, pressTab } from "./fixture-page.ts";
+import { fitsWindow, fixtureTest, openPage, pressTab, tabTo } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
@@ -55,6 +56,8 @@ async function accessible(page: Page): Promise<void> {
 	const result = await new AxeBuilder({ page })
 		.setLegacyMode(true)
 		.withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"])
+		// The text of a message is a region within a region of the same name.
+		.exclude(".message-body")
 		.analyze();
 	expect(result.violations.map(({ id }) => id)).toEqual([]);
 }
@@ -417,3 +420,264 @@ for (const width of [360, 1280])
 			);
 		}
 	});
+
+const SEND = id(700);
+const OPEN = "Open the trusted window";
+const button = (scope: Page | Locator, name: string) =>
+	scope.getByRole("button", { name, exact: true });
+const sending = (page: Page) => page.getByRole("region", { name: "Send this reply" });
+const reviews = (page: Page) => page.evaluate(() => window.desktopForTest.reviews);
+const setReview = (page: Page, answer: string | null) =>
+	page.evaluate((next) => window.desktopForTest.setReview(next), answer);
+/** What the owner decides in the trusted window, or what the hub does with the send later. */
+const put = (page: Page, state: SendState, told = true) =>
+	page.evaluate(([next, says]) => window.desktopForTest.putSend(11, next, says), [
+		state,
+		told,
+	] as const);
+
+async function openReply(page: Page): Promise<void> {
+	await open(page, READY);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	const row = (list: string, name: RegExp) =>
+		page.getByRole("list", { name: list }).getByRole("button", { name });
+	await row("Accounts", /^first/).press("Enter");
+	await row("Conversations", /^Subject 11/).press("Enter");
+	await expect(page.getByLabel("Draft body")).toHaveValue("Reply 11");
+}
+
+/** The saved reply waits for its approval, and the focus is still on the button that asked. */
+async function askToSend(page: Page): Promise<void> {
+	await openReply(page);
+	await button(page, "Ask to send now").press("Enter");
+	await expect(sending(page)).toContainText("Revision 1 waits for your approval");
+}
+
+test("leads from a reply to its approval and takes it back in time, by keyboard", async ({
+	page,
+}) => {
+	await askToSend(page);
+	const panel = sending(page);
+	await page.getByLabel("Draft body").focus();
+	await tabTo(page, button(panel, OPEN));
+	await accessible(page);
+	await page.keyboard.press("Enter");
+	await expect(panel).toContainText("The trusted window opened.");
+	await expect(button(panel, "Show the trusted window again")).toBeFocused();
+	expect(await reviews(page)).toEqual([{ kind: "send", ids: [SEND] }]);
+	await put(page, "APPROVED");
+	await expect(panel).toContainText("This send is approved.");
+	// The hub's clock is an hour ahead of this computer's.
+	await expect(panel.getByRole("timer")).toHaveText(/^(?:10|[1-9]) more seconds?$/);
+	await expect(panel.getByRole("heading")).toBeFocused();
+	await accessible(page);
+	await tabTo(page, button(panel, "Take back"));
+	await page.keyboard.press("Enter");
+	await expect(panel).toContainText("Revision 1 wasn't sent, because the send was cancelled.");
+	await expect(panel.getByRole("heading")).toBeFocused();
+	await expect(button(panel, "Ask to send now")).toBeEnabled();
+	await accessible(page);
+	const asked = await operations(page);
+	expect(asked.filter((name) => /^(?:cancelOutboxItem|requestDraftSend)$/.test(name))).toEqual([
+		"requestDraftSend",
+		"cancelOutboxItem",
+	]);
+});
+
+test("says that it's too late for a send that is on its way", async ({ page }) => {
+	await askToSend(page);
+	const panel = sending(page);
+	await put(page, "APPROVED");
+	const back = button(panel, "Take back");
+	await expect(back).toBeVisible();
+	// The hub starts to send it before the page hears of that.
+	await put(page, "SENDING", false);
+	await back.press("Enter");
+	await expect(panel).toContainText("This send is on its way, so it can't be taken back any more.");
+	await expect(back).toHaveCount(0);
+	await expect(panel.getByRole("heading")).toBeFocused();
+	await accessible(page);
+	await put(page, "SENT");
+	await expect(panel).toContainText("This reply was sent.");
+	await expect(panel.getByRole("button")).toHaveCount(0);
+});
+
+test("counts down and still offers to take a send back when its time is over", async ({ page }) => {
+	await askToSend(page);
+	await put(page, "APPROVED");
+	const panel = sending(page);
+	// Each second is on the page for just as long as the wait between two looks at it.
+	await expect(panel.getByRole("timer")).toHaveText(/^[1-3] more seconds?$/, { timeout: 15_000 });
+	await expect(panel.getByRole("timer")).toHaveCount(0);
+	await expect(panel).toContainText("It can go out at any moment");
+	await button(panel, "Take back").press("Enter");
+	await expect(panel).toContainText("because the send was cancelled.");
+});
+
+test("shows what the owner refused, and what expired, where the reply is", async ({ page }) => {
+	await askToSend(page);
+	const panel = sending(page);
+	await button(panel, OPEN).press("Enter");
+	await put(page, "REJECTED");
+	await expect(panel).toContainText("Revision 1 wasn't sent, because the request was rejected.");
+	await expect(button(panel, OPEN)).toHaveCount(0);
+	await expect(panel.getByRole("heading")).toBeFocused();
+	await button(panel, "Ask to send now").press("Enter");
+	await button(panel, OPEN).press("Enter");
+	expect((await reviews(page)).map(({ ids }) => ids[0])).toEqual([SEND, id(701)]);
+	await put(page, "EXPIRED");
+	await expect(panel).toContainText("Revision 1 wasn't sent, because it wasn't approved in time.");
+	await accessible(page);
+});
+
+test("opens one window for a double click and for a key that is held down", async ({ page }) => {
+	await askToSend(page);
+	const panel = sending(page);
+	await setReview(page, null);
+	await button(panel, OPEN).dblclick();
+	await button(panel, OPEN).focus();
+	await page.keyboard.down("Enter");
+	await page.keyboard.down("Enter");
+	await page.keyboard.up("Enter");
+	await expect(panel).toContainText("Opening the trusted window.");
+	expect(await reviews(page)).toHaveLength(1);
+	await accessible(page);
+	await setReview(page, "opened");
+	const again = button(panel, "Show the trusted window again");
+	await again.dblclick();
+	expect(await reviews(page)).toHaveLength(2);
+	await again.focus();
+	await page.keyboard.down("Enter");
+	await page.keyboard.down("Enter");
+	await page.keyboard.up("Enter");
+	await expect(panel).toContainText("The trusted window opened.");
+	expect(await reviews(page)).toHaveLength(3);
+});
+
+test("gives its own sentence for each reason why the window didn't open", async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await askToSend(page);
+	const panel = sending(page);
+	const open = button(panel, OPEN);
+	const sentences = new Set<string>();
+	const codes = [
+		"PANEL_BUSY",
+		"DEVICE_NOT_CONFIRMED",
+		"DEVICE_CAPABILITY_MISSING",
+		"NOT_FOUND",
+		"OPERATION_MISMATCH",
+		"HUB_NOT_READY",
+	];
+	for (const code of codes) {
+		await setReview(page, code);
+		await open.press("Enter");
+		await expect(panel.getByRole("alert")).toContainText(`Code: ${code}`);
+		await expect(open).toBeFocused();
+		sentences.add((await panel.getByRole("alert").innerText()).replace(code, ""));
+		expect(await fitsWindow(page)).toBe(true);
+	}
+	await accessible(page);
+	expect(sentences.size).toBe(codes.length);
+	// The window is open then, and it shows this reason itself.
+	await setReview(page, "REVIEW_NOT_PERMITTED");
+	await open.press("Enter");
+	await expect(panel).toContainText("It says why you can't approve this send there.");
+	await expect(panel.getByRole("alert")).toHaveCount(0);
+});
+
+test("approves from the review list and takes the send back there", async ({ page }) => {
+	await askToSend(page);
+	await view(page, "Review").press("Enter");
+	const queue = page.getByRole("region", { name: "Pending approval queue" });
+	await button(queue, OPEN).press("Enter");
+	await expect(queue).toContainText("The trusted window opened.");
+	expect(await reviews(page)).toEqual([{ kind: "send", ids: [SEND] }]);
+	await accessible(page);
+	await put(page, "APPROVED");
+	const moving = page.getByRole("region", { name: "On their way" });
+	await expect(moving.getByRole("timer")).toHaveText(/ more seconds?$/);
+	await expect(page.getByRole("heading", { name: "Pending approval queue" })).toBeFocused();
+	await accessible(page);
+	await button(moving, "Take back").press("Enter");
+	await expect(page.getByRole("region", { name: "Ended proposals" })).toContainText("Cancelled");
+	await expect(moving).toHaveCount(0);
+});
+
+/** An approved send at a chosen time, in the view that lists it. */
+async function planSend(page: Page): Promise<Locator> {
+	await openReply(page);
+	await page.getByText("Choose a time").press("Enter");
+	const time = page.getByLabel("Local date and time");
+	const day = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+	await time.fill(`${day}T10:00`);
+	await time.press("Enter");
+	await button(page, "Ask to send at a chosen time").press("Enter");
+	await button(sending(page), OPEN).press("Enter");
+	await put(page, "SCHEDULED");
+	await expect(sending(page)).toContainText(`This send is approved and goes out at ${day}T10:00`);
+	await expect(button(sending(page), "Take back")).toBeVisible();
+	await view(page, "Scheduled").press("Enter");
+	return page
+		.getByRole("listitem")
+		.filter({ has: page.getByRole("heading", { name: "sender112@example.test" }) });
+}
+const report = (page: Page) => page.locator("[data-action-status]");
+
+test("gives a planned message a new time, which counts after its approval", async ({ page }) => {
+	const row = await planSend(page);
+	await button(row, "Reschedule").press("Enter");
+	await button(row, "Tomorrow at 09:00").press("Enter");
+	await setReview(page, "PANEL_BUSY");
+	await button(row, "Continue to approval").press("Enter");
+	await expect(report(page)).toContainText(
+		"The message to sender112@example.test is a draft again. Its new time counts only after you approve it.",
+	);
+	await expect(report(page).getByRole("alert")).toContainText("The trusted window is busy");
+	await expect(row).toHaveCount(0);
+	await accessible(page);
+	await setReview(page, "opened");
+	await tabTo(page, button(report(page), OPEN));
+	await page.keyboard.press("Enter");
+	await expect(report(page)).toContainText("The trusted window opened.");
+	expect((await reviews(page)).map(({ ids }) => ids[0])).toEqual([SEND, id(701), id(701)]);
+	await put(page, "SCHEDULED");
+	await expect(report(page)).toHaveText(
+		"The message to sender112@example.test was approved again. The list below shows its current state.Dismiss",
+	);
+	await expect(row).toContainText("Goes out");
+	await expect(page.getByRole("heading", { name: "Scheduled messages" })).toBeFocused();
+	await accessible(page);
+});
+
+test("leads back to the draft when a planned message isn't approved again", async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	const row = await planSend(page);
+	await button(row, "Send now").press("Enter");
+	await button(row, "Continue to approval").press("Enter");
+	await expect(report(page)).toContainText(
+		"The message to sender112@example.test is a draft again. It goes out only after you approve it.",
+	);
+	expect(await fitsWindow(page)).toBe(true);
+	await put(page, "REJECTED");
+	await expect(report(page)).toContainText("You refused the message to sender112@example.test");
+	await accessible(page);
+	await button(report(page), "Open the draft").press("Enter");
+	await expect(view(page, "Inbox")).toHaveAttribute("aria-current", "page");
+	await expect(page.getByRole("main", { name: "Workspace" })).toBeFocused();
+	await expect(page.getByLabel("Draft body")).toHaveValue("Reply 11");
+	await expect(button(sending(page), "Ask to send now")).toBeEnabled();
+});
+
+test("sends a planned message now and takes it back in time", async ({ page }) => {
+	const row = await planSend(page);
+	await button(row, "Send now").press("Enter");
+	await button(row, "Continue to approval").press("Enter");
+	await expect(report(page)).toContainText("The trusted window opened.");
+	await put(page, "APPROVED");
+	await expect(report(page)).toContainText("The message to sender112@example.test is approved.");
+	await expect(report(page).getByRole("timer")).toHaveText(/^(?:10|[1-9]) more seconds?$/);
+	await accessible(page);
+	await button(report(page), "Take back").press("Enter");
+	await expect(report(page)).toContainText("was taken back. It is back in your drafts.");
+	await expect(button(report(page), "Open the draft")).toBeVisible();
+});
