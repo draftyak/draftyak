@@ -15,7 +15,7 @@ function runCount(value: string | undefined): 12 | 500 | 10_000 {
 const RUNS = runCount(process.env.DRAFTYAK_APPROVAL_MODEL_RUNS),
 	// Hashing the PIN leaves the main thread, so four histories at a time save much of the wait.
 	// Twelve runs from these seeds reach every case. A changed command needs new seeds for that.
-	SEEDS = [55188, 181036, 221189, 244324],
+	SEEDS = [24877, 42823, 45867, 137124],
 	// 500 runs end by themselves, with a report, before a CI job of 30 minutes is cut off.
 	LIMIT_MS = 120_000 + RUNS * 2_400;
 

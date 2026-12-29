@@ -102,11 +102,13 @@ export const CASES = [
 	"asked for an expired item",
 	"asked for an ended item",
 	"schedule too far ahead",
-	"proposed by a refused device",
+	"proposed by a revoked device",
+	"proposed by an unconfirmed device",
 	"proposed before the last change",
 	"proposed without the right to send",
 	"proposed after it was sent",
-	"draft locked",
+	"draft locked by an approved item",
+	"draft locked by a scheduled item",
 	"draft locked by a send",
 	"draft locked by an uncertain send",
 	"proposed after the right came back",
@@ -296,17 +298,21 @@ class Oracle implements Calls {
 		const known = at(this.#drafts, draft),
 			mine = this.items.filter((item) => item.draft === draft),
 			live = mine.find(({ state }) => LIVE.includes(state)),
-			refused = this.#refusal(device) !== undefined,
+			refusal = this.#refusal(device)?.kind,
 			early = this.wall < known.updatedAt;
-		if (refused || early) {
-			if (refused !== early && !live && !known.sent && known.allowed)
-				this.#seen[refused ? "proposed by a refused device" : "proposed before the last change"]++;
+		if (refusal || early) {
+			if (!(refusal && early) && !live && !known.sent && known.allowed) {
+				if (early) this.#seen["proposed before the last change"]++;
+				else if (refusal === "revoked") this.#seen["proposed by a revoked device"]++;
+				else this.#seen["proposed by an unconfirmed device"]++;
+			}
 			return "PROPOSAL_STALE";
 		}
 		if (live) {
 			if (live.state === "SENDING") this.#seen["draft locked by a send"]++;
 			else if (live.state === "UNKNOWN") this.#seen["draft locked by an uncertain send"]++;
-			else this.#seen["draft locked"]++;
+			else if (live.state === "SCHEDULED") this.#seen["draft locked by a scheduled item"]++;
+			else this.#seen["draft locked by an approved item"]++;
 			return "DRAFT_LOCKED";
 		}
 		if (!known.allowed) {
@@ -762,9 +768,11 @@ class Oracle implements Calls {
 			from = choice === 7 || fit.length === 0 ? all : fit;
 		return at(from, choice % from.length);
 	}
+	/** Here it is now and then one that may not act, if there is one. */
 	device(choice: number): number {
 		const { approvers } = this,
-			from = choice === 7 || approvers.length === 0 ? this.#devices.map((_, i) => i) : approvers;
+			refused = this.#devices.flatMap((_, i) => (approvers.includes(i) ? [] : [i])),
+			from = refused.length > 0 && (choice === 7 || approvers.length === 0) ? refused : approvers;
 		return at(from, choice % from.length);
 	}
 	asked(choice: number): number {
@@ -1377,10 +1385,16 @@ const nothing = fc.constant<Command | undefined>(undefined),
 	),
 	replace = command(
 		"propose again",
-		fc.record({ item: choice, proposal, before: pause }),
+		fc.record({
+			item: choice,
+			of: fc.constantFrom("waiting", "approved"),
+			proposal,
+			before: pause,
+		}),
 		async (run, given) => {
 			const { items } = run.oracle,
-				{ draft } = at(items, run.oracle.item(given.item, PENDING));
+				states = given.of === "waiting" ? PENDING : APPROVED,
+				{ draft } = at(items, run.oracle.item(given.item, states));
 			await given.before?.run(run);
 			await suggest(run, draft, given.proposal);
 		},
