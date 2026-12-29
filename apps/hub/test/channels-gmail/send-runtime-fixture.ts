@@ -48,6 +48,7 @@ const [
 	{ closeSessionTransport, nativeBinding, sessionFixture, sessionTransport },
 	{ http, reply },
 	{ envelope },
+	{ approvedPlugins },
 	{ createTlsFixture },
 ] = await Promise.all([
 	import("@draftyak/fakes"),
@@ -78,6 +79,7 @@ const [
 	import("../lifecycle/session-helpers.ts"),
 	import("../m4-device-routes/standings.ts"),
 	import("../m4-pending-admin/fixture.ts"),
+	import("../plugins/activation/approved-plugins.ts"),
 	import("../plugins/broker/tls-fixture.ts"),
 ]);
 
@@ -411,9 +413,12 @@ export class RuntimeHub {
 			vault = new CredentialVault(store, audit, key);
 		try {
 			this.#device = await bootstrap(native);
-			const ownerUserId = owner(native);
+			const ownerUserId = owner(native),
+				plugins = await approvedPlugins({ store, audit, devices }),
+				pluginInstanceId = await plugins.switchOn("email");
+			await plugins.close();
 			for (const { address, client = DESKTOP_CLIENT, noTokens = false } of options) {
-				const box = mailbox({ store, audit, devices, key, ownerUserId }, address),
+				const box = mailbox({ store, audit, devices, key, ownerUserId, pluginInstanceId }, address),
 					{ id, userId } = box.account,
 					{ gmail, accessToken, refreshToken } = this.google.connect(address, client),
 					clients = new GmailAccountClients({

@@ -327,8 +327,8 @@ describe("an account that can't send", () => {
 	};
 
 	it.each([
-		["is read-only", "at", "NEEDS_REAPPROVAL", "policy"],
-		["is read-only", "now", "NEEDS_REAPPROVAL", "policy"],
+		["is read-only", "at", "CANCELLED", null],
+		["is read-only", "now", "CANCELLED", null],
 		["is signed out", "at", "SCHEDULED", null],
 		["is signed out", "now", "APPROVED", null],
 	] as const)("claims nothing when it %s: %s", async (name, kind, state, reason) => {
