@@ -81,6 +81,8 @@ export interface NativePolicyOperationsOptions {
 	readonly clock: TimerClock;
 	/** Absent, nothing can be loosened; what was allowed before can still be taken back. */
 	readonly instances?: ProviderInstances;
+	/** Hears of each provider that was taken back for an account, once that is stored. */
+	readonly withdrawn?: (accountId: string, instanceId: string) => void;
 }
 /** What the owner is asked to sign, built from stored data only. */
 interface Facts {
@@ -142,6 +144,7 @@ export class NativePolicyOperations {
 	readonly #identity: HubIdentity;
 	readonly #clock: TimerClock;
 	readonly #instances: ProviderInstances | undefined;
+	readonly #withdrawn: NativePolicyOperationsOptions["withdrawn"];
 	readonly #database: WorkDatabase;
 	readonly #accounts: NativeAccounts;
 	readonly #consent: NativeProviderConsent;
@@ -189,6 +192,7 @@ export class NativePolicyOperations {
 		this.#identity = identity;
 		this.#clock = clock;
 		this.#instances = options.instances;
+		this.#withdrawn = options.withdrawn;
 		owners.set(this, store);
 	}
 	/** Whether a store of provider instances is connected, without which both kinds refuse. */
@@ -505,11 +509,13 @@ export class NativePolicyOperations {
 	}
 	/** Taking a provider back for an account: no approval, no PIN, and its drafting ends as well. */
 	withdraw(peer: NativeDevicePeer, accountId: string, instanceId: string): PolicyTightening {
-		return this.#tighten(
+		const ended = this.#tighten(
 			[accountId, instanceId],
 			(scope) => this.#consent.withdraw(scope, peer, accountId, instanceId),
 			({ account, instance }) => account === accountId && instance === instanceId,
 		);
+		this.#withdrawn?.(accountId, instanceId);
+		return ended;
 	}
 	stopAutoDraft(peer: NativeDevicePeer, accountId: string): PolicyTightening {
 		return this.#tighten(

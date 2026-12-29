@@ -26,7 +26,11 @@ import {
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
 import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
 import type { ProviderInstances } from "../policy/instances.ts";
-import { lockNativePolicyOperations, NativePolicyOperations } from "../policy/operations.ts";
+import {
+	lockNativePolicyOperations,
+	NativePolicyOperations,
+	type NativePolicyOperationsOptions,
+} from "../policy/operations.ts";
 import type { HubStore } from "../store/store.ts";
 import {
 	lockNativeAdminOperations,
@@ -85,6 +89,8 @@ export interface NativeApprovalPorts extends AccountPorts {
 	readonly plugins?: PluginApprovalParts["activations"];
 	/** The owner's AI provider instances, for the approvals that let one have content. */
 	readonly providerInstances?: ProviderInstances;
+	/** Ends what still runs for a provider that the owner took back for an account. */
+	readonly providerWithdrawn?: NativePolicyOperationsOptions["withdrawn"];
 	/** The session's store of the owner's model providers. */
 	readonly aiInstances?: () => Pick<NativeAiInstances, "keys">;
 	/** How this hub runs. A composed module's operations need it. */
@@ -253,7 +259,7 @@ export function createNativeApprovalsHandle(
 			}),
 			(part) => part.lock(),
 		);
-		const { providerInstances: instances } = ports;
+		const { providerInstances: instances, providerWithdrawn: withdrawn } = ports;
 		const policy = keep(
 			new NativePolicyOperations({
 				store,
@@ -265,6 +271,7 @@ export function createNativeApprovalsHandle(
 				identity,
 				clock,
 				...(instances && { instances }),
+				...(withdrawn && { withdrawn }),
 			}),
 			lockNativePolicyOperations,
 		);

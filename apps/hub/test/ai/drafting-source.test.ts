@@ -336,6 +336,7 @@ it(
 );
 
 it.each([
+	["its permission is taken back", withdraw, "NOT_ALLOWED"],
 	["its plugin is switched off", ({ hub }: Scene) => switchOff(hub, drafts, 1), "PLUGIN_OFF"],
 	[
 		"its provider is removed",
@@ -355,7 +356,8 @@ it.each([
 			await expect.poll(() => scene.served.open.size, { timeout: 5_000 }).toBe(0);
 			await expect
 				.poll(async () => (await scene.call("GET", `${RUNS}/${run.id}`)).body, SOON)
-				.toMatchObject({ state: "FAILED", draftRev: null });
+				// The run's own check, every eight seconds, would say ROUTE_REFUSED.
+				.toMatchObject({ state: "FAILED", reason: "UNAVAILABLE", draftRev: null });
 			expect(await request(scene, scene.replies[1])).toEqual(refusal(reason));
 			expect(scene.served.received()).toHaveLength(1);
 			expect(reading.revoked).toBe(false);

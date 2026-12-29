@@ -469,7 +469,7 @@ export function startNativeApprovals(
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		{ ...approvalPorts(session as HubSession, owner.config, channels), proposals, mode },
+		{ ...approvalPorts(session as HubSession, owner, channels), proposals, mode },
 	);
 	return owner.approvals;
 }
@@ -480,14 +480,14 @@ export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		approvalPorts(session as HubSession, owner.config),
+		approvalPorts(session as HubSession, owner),
 	);
 	return owner.approvals;
 }
 /** All that the approvals get from the hub's other parts. */
 function approvalPorts(
 	session: HubSession,
-	{ bundles }: Settings,
+	owner: NativeOwner,
 	channels: readonly ChannelAccounts[] = [],
 ): NativeApprovalPorts {
 	return {
@@ -496,7 +496,10 @@ function approvalPorts(
 			get: (db, ownerUserId, id) => nativeAiInstances(session).records.get(db, ownerUserId, id),
 		}),
 		...accountPorts(channels),
-		...(bundles && { plugins: () => nativePluginActivations(session) }),
+		// A provider that fails to end here is ended with the session, and may do nothing until then.
+		providerWithdrawn: (accountId, instanceId) =>
+			void owner.aiProviders?.pool.withdrawn(accountId, instanceId).catch(() => {}),
+		...(owner.config.bundles && { plugins: () => nativePluginActivations(session) }),
 		aiInstances: () => nativeAiInstances(session),
 	};
 }
