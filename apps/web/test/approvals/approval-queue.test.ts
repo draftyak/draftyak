@@ -1,10 +1,11 @@
 import { runInNewContext } from "node:vm";
 import type { SendReview } from "@draftyak/protocol/device-api";
 import { OutboxItem, StateReason } from "@draftyak/protocol/entities/outbox";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApprovalQueue, type MissingReview } from "../../src/approvals/ApprovalQueue.tsx";
+import { approvalsHarness, closeApprovals } from "./approvals-fixture.ts";
 
 const ITEM = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const ACCOUNT = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
@@ -89,8 +90,9 @@ const nativeTemporal: unknown =
 	Reflect.get(globalThis, "Temporal") ??
 	runInNewContext("typeof Temporal === 'undefined' ? undefined : Temporal");
 
-afterEach(() => {
+afterEach(async () => {
 	cleanup();
+	await closeApprovals();
 	vi.unstubAllGlobals();
 });
 
@@ -431,6 +433,50 @@ describe("ApprovalQueue", () => {
 		render(createElement(ApprovalQueue, { items: [item()], reviews: [chat] }));
 		expect(screen.getByText("Chat: general; public; sharing fact unavailable")).toBeDefined();
 		expect(screen.queryByText(/not shared/)).toBeNull();
+	});
+
+	it("leads from each waiting proposal to the window that approves it", async () => {
+		const { approvals, openReview } = approvalsHarness();
+		const missed = { id: USER, state: "NEEDS_REAPPROVAL", stateReason: "missed" };
+		const items = [{}, { id: OTHER }, missed].map((change) =>
+			OutboxItem.parse({ ...item(), ...change }),
+		);
+		render(createElement(ApprovalQueue, { items, approvals }));
+		const line = (id: string): HTMLElement => {
+			const article = screen.getByText(id).closest("article");
+			if (article === null) throw new Error("DYTEST proposal missing");
+			return article;
+		};
+		// A proposal that needs a new approval has to be asked for again first.
+		expect(
+			[ITEM, OTHER, USER].map((id) => within(line(id)).queryAllByRole("button").length),
+		).toEqual([1, 1, 0]);
+		const open = within(line(OTHER)).getByRole("button", { name: "Open the trusted window" });
+		expect(open.getAttribute("aria-describedby")?.split(" ")).toContain(
+			within(line(OTHER)).getByRole("heading").id,
+		);
+		await act(async () => {
+			fireEvent.click(open);
+		});
+		expect(openReview).toHaveBeenCalledExactlyOnceWith(
+			{ kind: "send", ids: [OTHER] },
+			expect.any(AbortSignal),
+		);
+		expect([ITEM, OTHER].map((id) => within(line(id)).getByRole("status").textContent)).toEqual([
+			"",
+			"The trusted window opened. You approve or refuse this send there.",
+		]);
+	});
+
+	it("says in a browser on which computer to approve, and offers no button", () => {
+		const { approvals } = approvalsHarness("browser");
+		render(createElement(ApprovalQueue, { items: [item()], approvals }));
+		expect(
+			screen.getByText(
+				"You approve a proposal in the trusted window of the desktop app, on a computer that your hub has confirmed. This page can't approve or send anything.",
+			),
+		).toBeDefined();
+		expect(screen.queryByRole("button")).toBeNull();
 	});
 
 	it("removes a previously displayed snapshot when its binding changes", () => {

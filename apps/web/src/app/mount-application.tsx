@@ -5,6 +5,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createReviewReaders } from "../approvals/review-client.ts";
 import { createReviewController } from "../approvals/review-controller.ts";
+import {
+	createSendApprovals,
+	type OpenReview,
+	type SendApprovals,
+} from "../approvals/send-approvals.ts";
 import { createDraftController } from "../composer/draft-controller.ts";
 import { createSendRequests } from "../composer/send-request.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
@@ -27,9 +32,16 @@ import {
 import { createChosenAccount } from "./chosen-account.ts";
 import { type AppView, addressedView, BROWSER_VIEWS, createAppRouter } from "./router.tsx";
 
+/** What the application offers to the host's own views. */
+export interface ExtendedApplication extends Pick<ApplicationController, "ownerSettings"> {
+	readonly approvals: SendApprovals;
+}
+
 /** Views that only this host has. They live, refresh and end with the application. */
 export interface ApplicationExtension {
 	readonly views: readonly ExtraView[];
+	/** Opens the host's window that approves a send. A browser has none. */
+	readonly openReview?: OpenReview;
 	/** Rereads what these views show, with every refresh after an event. */
 	refetch(signal: AbortSignal): Promise<void>;
 	/** Aborts the views' own requests at once and waits for them. */
@@ -42,9 +54,7 @@ export interface MountApplicationOptions {
 	readonly baseUrl: URL;
 	/** Where the shown view is kept: in the page's address unless the host says otherwise. */
 	readonly history?: RouterHistory;
-	readonly extend?: (
-		application: Pick<ApplicationController, "ownerSettings">,
-	) => ApplicationExtension;
+	readonly extend?: (application: ExtendedApplication) => ApplicationExtension;
 }
 
 export interface MountedApplication {
@@ -66,6 +76,11 @@ export function mountApplication(
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
 	const drafts = createDraftController(client);
+	const approvals: SendApprovals = createSendApprovals({
+		client,
+		openReview: () => extension?.openReview,
+		onNews: drafts.retry,
+	});
 	const mail: MailControllers = Object.freeze({
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
@@ -75,6 +90,7 @@ export function mountApplication(
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
 		}),
+		approvals,
 	});
 	const parts = [mail.conversations, mail.conversation, drafts, mail.review];
 	// Only the page's address can change on its own, not a history that the host keeps.
@@ -93,7 +109,7 @@ export function mountApplication(
 		client,
 		addressedView(history.location.href) ?? "inbox",
 	);
-	const extension = extend?.({ ownerSettings: controller.ownerSettings });
+	const extension = extend?.({ ownerSettings: controller.ownerSettings, approvals });
 	const extraViews = extension?.views ?? [];
 	const chosen = createChosenAccount(controller.accountDirectory);
 	const updateObservers = new Set<{ readonly notify: () => void }>();
@@ -119,6 +135,8 @@ export function mountApplication(
 	);
 	const stopFollowing = controller.subscribe(() => router.sync(controller.getSnapshot().view));
 	chosen.subscribe(leaveFormerAccount);
+	drafts.subscribe(hearSends);
+	mail.review.subscribe(hearSends);
 	const root = createRoot(element);
 	let closing: Promise<void> | undefined;
 
@@ -132,6 +150,14 @@ export function mountApplication(
 			drafts.open(null, null);
 		}
 		if (review.getSnapshot().accountId !== accountId) review.select(null);
+	}
+
+	/** Also while no view shows them, so that the time left of an approved send stays right. */
+	function hearSends(): void {
+		const draft = drafts.getSnapshot();
+		if (draft.status === "ready")
+			approvals.hear(draft.waiting === null ? draft.sends : [draft.waiting, ...draft.sends]);
+		approvals.hear(mail.review.getSnapshot().items);
 	}
 
 	/** Undefined when nothing is in the way. */
@@ -203,6 +229,7 @@ export function mountApplication(
 			extension?.close(),
 			...parts.map((part) => part.close()),
 			mail.sends.close(),
+			approvals.close(),
 			hub.close(),
 		]).then((ended) => {
 			if (ended.every(({ status }) => status === "fulfilled")) closed.resolve();

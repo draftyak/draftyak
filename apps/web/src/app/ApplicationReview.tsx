@@ -7,7 +7,7 @@ import { useOwnerZone } from "./owner-zone.ts";
 export function ApplicationReview({
 	controller,
 	account,
-	mail: { review },
+	mail: { review, approvals },
 }: ApplicationViewProps): ReactElement {
 	const zone = useOwnerZone(controller);
 	return (
@@ -19,6 +19,7 @@ export function ApplicationReview({
 				account={account?.account ?? null}
 				controller={review}
 				ownerZone={zone ?? "UTC"}
+				approvals={approvals}
 			/>
 		</>
 	);

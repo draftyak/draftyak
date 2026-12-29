@@ -25,7 +25,9 @@ import {
 	type ReviewSnapshot,
 	SWITCHING,
 } from "./review-controller.ts";
+import { SendSteps } from "./SendSteps.tsx";
 import { createScreenTracker } from "./screen-tracker.ts";
+import type { SendApprovals } from "./send-approvals.ts";
 import { useKeptFocus } from "./use-kept-focus.ts";
 
 export interface ReviewViewProps {
@@ -37,6 +39,8 @@ export interface ReviewViewProps {
 	/** Another scheduled part, such as the desktop app's own. */
 	readonly renderScheduled?: ReviewWorkspaceProps["renderScheduled"];
 	readonly onInspectScheduled?: ScheduledViewProps["onInspect"];
+	/** Opens the window that approves a proposal, where there is one, and takes a send back. */
+	readonly approvals?: SendApprovals | undefined;
 }
 
 const LABELS: Readonly<Record<OutboxState, string>> = {
@@ -49,10 +53,12 @@ function ProposalList({
 	heading,
 	items,
 	ownerZone,
+	approvals,
 }: {
 	readonly heading: string;
 	readonly items: readonly OutboxItem[];
 	readonly ownerZone: string;
+	readonly approvals?: SendApprovals | undefined;
 }): ReactElement {
 	const id = useId();
 	return (
@@ -69,7 +75,7 @@ function ProposalList({
 							</p>
 							<dl>
 								<dt>Proposal</dt>
-								<dd>
+								<dd id={`${id}-${item.id}`}>
 									<code>{item.id}</code>
 								</dd>
 								<dt>Proposed by {item.proposedBy.kind === "owner" ? "you" : "an agent"}</dt>
@@ -81,6 +87,14 @@ function ProposalList({
 									<ScheduledTimestamp value={displayTime(item.updatedAt, ownerZone).value} />
 								</dd>
 							</dl>
+							{approvals !== undefined && (
+								<SendSteps
+									approvals={approvals}
+									item={item}
+									ownerZone={ownerZone}
+									describedBy={`${id}-${item.id}`}
+								/>
+							)}
 						</li>
 					))}
 				</ul>
@@ -176,7 +190,10 @@ function queueState(
 	snapshot: ReviewSnapshot,
 	accountId: string,
 	controller: ReviewController,
-	shown: Pick<Extract<ReviewQueueState, { status: "ready" }>, "newestOnly" | "ownerZone" | "watch">,
+	shown: Pick<
+		Extract<ReviewQueueState, { status: "ready" }>,
+		"newestOnly" | "ownerZone" | "watch" | "approvals"
+	>,
 ): ReviewQueueState {
 	if (snapshot.status === "error") return { accountId, status: "error", onRetry: controller.retry };
 	if (snapshot.status !== "ready") return { accountId, status: "loading" };
@@ -206,6 +223,7 @@ export function ReviewView({
 	ownerZone,
 	renderScheduled,
 	onInspectScheduled,
+	approvals,
 }: ReviewViewProps): ReactElement {
 	const latest = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const accountId = account?.id ?? null;
@@ -228,6 +246,7 @@ export function ReviewView({
 					newestOnly,
 					ownerZone,
 					watch: tracker.watch,
+					approvals,
 				})}
 				scheduled={{
 					accountId: accountId ?? "",
@@ -251,7 +270,12 @@ export function ReviewView({
 					<>
 						{underWay.length > 0 && (
 							<div className="review-workspace-panel">
-								<ProposalList heading="On their way" items={underWay} ownerZone={ownerZone} />
+								<ProposalList
+									heading="On their way"
+									items={underWay}
+									ownerZone={ownerZone}
+									approvals={approvals}
+								/>
 							</div>
 						)}
 						<div className="review-workspace-panel">

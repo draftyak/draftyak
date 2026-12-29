@@ -7,6 +7,7 @@ import { createElement, type ReactElement, StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ReviewView, type ReviewViewProps } from "../../src/approvals/ReviewView.tsx";
 import { MAX_PROPOSALS } from "../../src/approvals/review-controller.ts";
+import { approvalsHarness, closeApprovals } from "./approvals-fixture.ts";
 import {
 	ACCOUNT_A,
 	ACCOUNT_B,
@@ -119,6 +120,7 @@ const definition = (within_: HTMLElement, term: string): string | null | undefin
 afterEach(async () => {
 	cleanup();
 	for (const created of harnesses.splice(0)) await created.end();
+	await closeApprovals();
 	vi.unstubAllGlobals();
 });
 
@@ -201,6 +203,62 @@ describe("ReviewView groups", () => {
 			"Show older proposals",
 		]);
 		expect(container.querySelectorAll("a,form,input,select,textarea,iframe")).toHaveLength(0);
+	});
+});
+
+describe("ReviewView with the owner's next steps", () => {
+	const names = (name: string) =>
+		within(region(name))
+			.queryAllByRole("button")
+			.map(({ textContent }) => textContent);
+	const every = OutboxState.options.map((state, index) => proposal(100 - index, { state }));
+
+	it("offers the window for what waits and to take back what is approved", async () => {
+		const { approvals, openReview, cancelOutboxItem } = approvalsHarness();
+		await shown(every, { approvals });
+		expect(names("Pending approval queue")).toEqual(["Open the trusted window"]);
+		expect(names("On their way")).toEqual(["Take back"]);
+		expect(names("Ended proposals")).toEqual([]);
+		await step(() => void press("Open the trusted window"));
+		await step(() => void press("Take back"));
+		const of = (state: OutboxState) => every.find((item) => item.state === state)?.id;
+		expect(openReview.mock.calls[0]?.[0]).toEqual({
+			kind: "send",
+			ids: [of("PENDING_APPROVAL")],
+		});
+		expect(cancelOutboxItem.mock.calls[0]?.[0]).toBe(of("APPROVED"));
+		expect(
+			within(region("On their way"))
+				.getAllByRole("status")
+				.map(({ textContent }) => textContent),
+		).toEqual([
+			"This send was taken back, so it doesn't go out.",
+			"This send is on its way, so it can't be taken back any more.",
+			"This send is on its way, so it can't be taken back any more.",
+			"The hub doesn't know yet whether this was sent, so it can't be taken back any more.",
+		]);
+	});
+
+	it("offers no window in a browser, but still takes a send back", async () => {
+		const { approvals } = approvalsHarness("browser");
+		await shown(every, { approvals });
+		expect(names("Pending approval queue")).toEqual([]);
+		expect(names("On their way")).toEqual(["Take back"]);
+	});
+
+	it("moves a proposal and the focus on when it is approved in the window", async () => {
+		const { approvals } = approvalsHarness();
+		const { h } = await shown([proposal(1)], { approvals });
+		await step(() => void press("Open the trusted window"));
+		await refresh(h);
+		const now = [proposal(1, { state: "APPROVED" })];
+		await step(() => {
+			h.pages.next().resolve(page(now));
+			h.statuses.next().resolve(RUNNING);
+		});
+		expect(names("Pending approval queue")).toEqual([]);
+		expect(names("On their way")).toEqual(["Take back"]);
+		expect(document.activeElement?.tagName).toMatch(/^H[1-3]$/);
 	});
 });
 
