@@ -13,6 +13,7 @@ use super::{
     Reach,
     devices::{self, Device, DeviceHub},
     panel::{CLOSE, PIN, button, notice, pin_field},
+    present,
 };
 use crate::approval::{
     admin_confirm::{Failure, explain, passing, pin_fits},
@@ -367,9 +368,7 @@ impl Panel for RemovalPanel {
 /// Reads the device `id` from the hub and opens the approval window for it.
 pub async fn open(hub: Arc<dyn DeviceHub>, reach: Reach, id: String) -> Result<(), &'static str> {
     let panel = RemovalPanel::open(hub, Clock::system(), &id).await?;
-    tokio::task::spawn_blocking(move || reach.show(Box::new(panel)))
-        .await
-        .unwrap_or(Err("APPROVAL_WINDOW_UNAVAILABLE"))
+    present(&reach, Box::new(panel)).await
 }
 
 #[cfg(test)]
