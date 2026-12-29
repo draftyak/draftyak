@@ -10,6 +10,21 @@ import {
 
 const selections = ["--filter=@draftyak/verify", "--filter=!@draftyak/verify"] as const;
 const unsupported = "Windows test partition no longer matches the default test step";
+type Part = { readonly filter?: string; readonly env?: Readonly<Record<string, string>> } | null;
+const hubPart = (mail: "false" | "only"): Part => ({
+	filter: "--filter=@draftyak/hub",
+	env: { DRAFTYAK_HUB_MAIL_TESTS: mail },
+});
+type Partition = "gate" | "hub" | "hub-mail" | "other";
+// What a partition takes of each selection; null takes nothing. The vitest.config.ts of tools/verify
+// and of apps/hub read the variables: false leaves a package's named tests out, only runs no others. A
+// positive filter beside the first selection's own would union the two, rather than intersect them.
+const partitions: Readonly<Record<Partition, readonly [Part, Part]>> = {
+	gate: [{ env: { DRAFTYAK_GATE_TESTS: "only" } }, null],
+	hub: [null, hubPart("false")],
+	"hub-mail": [null, hubPart("only")],
+	other: [{ env: { DRAFTYAK_GATE_TESTS: "false" } }, { filter: "--filter=!@draftyak/hub" }],
+};
 
 function hasHubTests(root: string): boolean {
 	try {
@@ -29,10 +44,7 @@ function hasHubTests(root: string): boolean {
 
 // Keep the default callback, including its policy-first ordering and failure handling. The
 // checked adapter intersects each of its two selections with this profile's test partition.
-export function partitionTests(
-	steps: readonly Step[],
-	partition: "hub" | "other",
-): readonly Step[] {
+export function partitionTests(steps: readonly Step[], partition: Partition): readonly Step[] {
 	const tests = stepsFor("default", steps).filter((step) => step.name === "test");
 	if (tests.length !== 1) throw new Error(unsupported);
 	const original = tests[0];
@@ -77,17 +89,14 @@ export function partitionTests(
 						) {
 							return refuse();
 						}
-						// The policy-only selection has no Hub test task. Adding a positive Hub
-						// filter would union the selections, rather than intersect them.
-						if (partition === "hub" && index === 0) return Promise.resolve(0);
-						const filters =
-							index === 0
-								? []
-								: [partition === "hub" ? "--filter=@draftyak/hub" : "--filter=!@draftyak/hub"];
+						const taken: Part = partitions[partition][index === 0 ? 0 : 1];
+						if (taken === null) return Promise.resolve(0);
+						const filters = taken.filter === undefined ? [] : [taken.filter];
+						const chosen = taken.env && { ...options, env: { ...options?.env, ...taken.env } };
 						active = true;
 						let running: Promise<number>;
 						try {
-							running = ctx.turbo([...args, ...filters, "--concurrency=1"], options);
+							running = ctx.turbo([...args, ...filters, "--concurrency=1"], chosen ?? options);
 						} catch (error) {
 							active = false;
 							executionFailed = true;
@@ -132,6 +141,7 @@ export function partitionTests(
 
 export const profile: Profile = {
 	name: "windows-tests",
-	description: "Windows unit tests outside Hub after windows-core succeeds",
+	description:
+		"Windows unit tests outside Hub, without the gate's slow ones, after windows-core succeeds",
 	select: (steps) => partitionTests(steps, "other"),
 };

@@ -1,4 +1,5 @@
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
+import { aiModuleSettled } from "../features/ai-mode-store.ts";
 import {
 	createOwnerSettingsController,
 	type OwnerSettingsPort,
@@ -263,7 +264,11 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 			const page = await hub.pageDevices(position, signal);
 			return page.epoch === access.epoch ? { screen, page } : "UNAVAILABLE";
 		}
-		if (screen === "plugins") return { screen, list: await hub.listPlugins(signal) };
+		if (screen === "plugins") {
+			// The list's check knows the module's own plugin only once the module is there.
+			await aiModuleSettled(signal);
+			return { screen, list: await hub.listPlugins(signal) };
+		}
 		if (screen === "audit") return { screen, page: await hub.pageAudit(position, signal) };
 		await settings.refetch(signal);
 		return settingsView();

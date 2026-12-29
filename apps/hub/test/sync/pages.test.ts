@@ -449,6 +449,65 @@ describe("native sync page associations", () => {
 		expect(observations(test, result.scan)).toEqual([]);
 	});
 
+	it("recovers an empty terminal replacement by its exact page job and ordinal", async () => {
+		const test = await nativePages(true);
+		const { f, cursors, pages } = test;
+		const cursor = "DYTEST-empty-rescan-origin";
+		const originalPage = record(test, test.scan, test.lease, { changes: [], cursor, more: true });
+		const retiredLease = claim(f, originalPage.scan);
+		const replacement = f.database.write((scope) => {
+			f.jobs.cancel(scope, retiredLease.job.id);
+			const jobId = newId();
+			f.jobs.enqueue(scope, {
+				id: jobId,
+				accountId: f.account.id,
+				ownerId: originalPage.scan.ownerId,
+				kind: "sync",
+				refId: originalPage.scan.scanId,
+				maxAttempts: retiredLease.job.maxAttempts,
+			});
+			return cursors.resync(
+				scope,
+				f.ref(),
+				originalPage.scan.scanId,
+				originalPage.scan.version,
+				jobId,
+			);
+		});
+		const terminal = record(test, replacement, claim(f, replacement), {
+			changes: [],
+			cursor,
+			more: false,
+		});
+		const ref = { ...f.ref(), scanId: terminal.scan.scanId };
+		const read = (pageJobId: string, pageOrdinal: number) =>
+			f.database.write((scope) =>
+				pages.readPageReceipt(scope, ref, terminal.scan.version, { pageJobId, pageOrdinal }),
+			);
+
+		expect(observations(test, terminal.scan)).toEqual([]);
+		expect(read(originalPage.pageJobId, originalPage.pageOrdinal)).toMatchObject({
+			cursor,
+			revision: originalPage.revision,
+			observationCount: 0,
+			reportedMore: true,
+			resyncCount: 0,
+		});
+		const receipt = read(terminal.pageJobId, terminal.pageOrdinal);
+		expect(receipt).toEqual({
+			scanId: terminal.scan.scanId,
+			pageJobId: terminal.pageJobId,
+			pageOrdinal: originalPage.pageOrdinal + 1,
+			cursor,
+			revision: originalPage.revision + 1,
+			observationCount: 0,
+			reportedMore: false,
+			resyncCount: 1,
+		});
+		expect(Object.isFrozen(receipt)).toBe(true);
+		expect(() => read(originalPage.pageJobId, terminal.pageOrdinal)).toThrow(NativeSyncError);
+	});
+
 	it("rolls back all page state when a copied lease refusal is caught in the write", async () => {
 		const test = await nativePages();
 		const lateJobId = newId();

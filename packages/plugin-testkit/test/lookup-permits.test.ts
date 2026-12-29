@@ -214,7 +214,7 @@ it("drops and cancels late headers from a fake that ignored host closure", async
 	expect(cancels).toBe(1);
 });
 
-it("does not issue a kind permit to a probe or admit its unbound fetch", async () => {
+it("does not issue a permit to tool_describe or admit its unbound fetch", async () => {
 	const bridge = bridgeFor();
 	await bridge.lookup(async (_signal, permit) => {
 		expect(permit).toBeUndefined();

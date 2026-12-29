@@ -959,6 +959,8 @@ export interface SlackReadConversation {
 	readonly archived: boolean;
 	readonly sharing: "none" | "internal" | "external";
 	readonly memberCount: number;
+	/** An external share that is offered but not accepted yet; false when left out. */
+	readonly pendingExternal?: boolean;
 }
 export interface SlackReadMessage {
 	readonly ts: string;
@@ -1051,7 +1053,16 @@ function user(raw: unknown): SlackReadUser {
 	if (!name || controls(name) || controls(displayName) || controls(realName)) refuse();
 	return Object.freeze({ id, name, displayName, realName });
 }
-const conversationKeys = ["id", "name", "kind", "member", "archived", "sharing", "memberCount"];
+const conversationKeys = [
+	"id",
+	"name",
+	"kind",
+	"member",
+	"archived",
+	"sharing",
+	"memberCount",
+	"pendingExternal",
+];
 function conversation(raw: unknown): SlackReadConversation {
 	const data = object(raw, conversationKeys),
 		id = identifier(data.id),
@@ -1065,7 +1076,8 @@ function conversation(raw: unknown): SlackReadConversation {
 		!["none", "internal", "external"].includes(data.sharing as string) ||
 		!Number.isSafeInteger(data.memberCount) ||
 		(data.memberCount as number) < 0 ||
-		(data.memberCount as number) > 1_000_000_000
+		(data.memberCount as number) > 1_000_000_000 ||
+		!["undefined", "boolean"].includes(typeof data.pendingExternal)
 	)
 		refuse();
 	return Object.freeze({
@@ -1076,6 +1088,9 @@ function conversation(raw: unknown): SlackReadConversation {
 		archived: data.archived,
 		sharing: data.sharing as SlackReadConversation["sharing"],
 		memberCount: data.memberCount as number,
+		...(data.pendingExternal === undefined
+			? {}
+			: { pendingExternal: data.pendingExternal as boolean }),
 	});
 }
 function stamp(raw: unknown): string {
@@ -1188,6 +1203,10 @@ export function createSlackReadFake(raw: {
 	readonly nowMs?: number;
 	/** Synthetic per-method fixed window; this is not a provider tier guarantee. */
 	readonly readBudget?: { readonly calls: number; readonly windowMs: number };
+	/** Page cursor lifetime on the injected clock, 60,000 ms when left out. */
+	readonly cursorMs?: number;
+	/** Gives a root its own thread_ts from its first reply on, as Slack does; off when left out. */
+	readonly threadedRoots?: boolean;
 }): SlackReadFake {
 	try {
 		const input = object(raw, [
@@ -1197,6 +1216,8 @@ export function createSlackReadFake(raw: {
 			"scopes",
 			"nowMs",
 			"readBudget",
+			"cursorMs",
+			"threadedRoots",
 		]);
 		const ownerId = userId(input.ownerId === undefined ? "UDYTEST01" : input.ownerId);
 		const scopes = new Set<SlackReadScope>();
@@ -1261,6 +1282,9 @@ export function createSlackReadFake(raw: {
 			(budget.windowMs as number) > 3_600_000
 		)
 			refuse();
+		const cursorMs = input.cursorMs === undefined ? CURSOR_MS : (input.cursorMs as number);
+		if (!Number.isSafeInteger(cursorMs) || cursorMs < 1 || cursorMs > 3_600_000) refuse();
+		if (!["undefined", "boolean"].includes(typeof input.threadedRoots)) refuse();
 		const cursors = new Map<string, Cursor>(),
 			rates = new Map<Method, { start: number; count: number }>();
 		let revoked = false;
@@ -1278,7 +1302,7 @@ export function createSlackReadFake(raw: {
 			}
 			last = value;
 			for (const [key, cursor] of cursors)
-				if (value - cursor.at >= CURSOR_MS) {
+				if (value - cursor.at >= cursorMs) {
 					cursors.delete(key);
 					cursorBytes -= cursor.bytes;
 				}
@@ -1307,20 +1331,24 @@ export function createSlackReadFake(raw: {
 			is_shared: c.sharing !== "none",
 			is_ext_shared: c.sharing === "external",
 			is_org_shared: c.sharing === "internal",
-			is_pending_ext_shared: false,
+			is_pending_ext_shared: c.pendingExternal === true,
 			...(members ? { num_members: c.memberCount } : {}),
 		});
 		const wireMessage = (
 			m: SlackReadMessage,
 			all: readonly SlackReadMessage[],
-		): Record<string, unknown> => ({
-			type: "message",
-			ts: m.ts,
-			user: m.user,
-			text: m.text,
-			...(m.threadTs === undefined ? {} : { thread_ts: m.threadTs }),
-			reply_count: all.filter((r) => r.threadTs === m.ts && r.ts !== m.ts).length,
-		});
+		): Record<string, unknown> => {
+			const replies = all.filter((r) => r.threadTs === m.ts && r.ts !== m.ts).length;
+			const threadTs = m.threadTs ?? (input.threadedRoots && replies > 0 ? m.ts : undefined);
+			return {
+				type: "message",
+				ts: m.ts,
+				user: m.user,
+				text: m.text,
+				...(threadTs === undefined ? {} : { thread_ts: threadTs }),
+				reply_count: replies,
+			};
+		};
 		const page = (
 			key: string,
 			q: Map<string, string>,
@@ -1566,7 +1594,14 @@ export function createSlackReadFake(raw: {
 			): void {
 				current();
 				const prior = channel(id),
-					changes = object(patch, ["name", "member", "archived", "sharing", "memberCount"]);
+					changes = object(patch, [
+						"name",
+						"member",
+						"archived",
+						"sharing",
+						"memberCount",
+						"pendingExternal",
+					]);
 				channels.set(id, conversation({ ...prior, ...changes }));
 			},
 			addMessage(id: string, rawMessage: SlackReadMessage): void {

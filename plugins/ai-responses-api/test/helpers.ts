@@ -68,8 +68,8 @@ export async function mountedProvider(
 	) => Promise<void>,
 	options: PluginServerOptions = {},
 ): Promise<void> {
-	const { memoryHost } = await import("@draftyak/sdk");
-	const { startPlugin } = await import("../src/plugin.ts");
+	const { memoryHost, serve } = await import("@draftyak/sdk");
+	const { createPlugin } = await import("../src/plugin.ts");
 	const host = memoryHost(handler);
 	const ready = Promise.withResolvers<void>();
 	const pending = new Map<number, ReturnType<typeof Promise.withResolvers<MountedReply>>>();
@@ -91,9 +91,9 @@ export async function mountedProvider(
 			transport.onclose?.();
 		},
 	};
-	let handle: ReturnType<typeof startPlugin> | undefined;
+	let handle: ReturnType<typeof serve> | undefined;
 	try {
-		handle = startPlugin("api-key", { ...options, host: { ...host, transport } });
+		handle = serve(createPlugin({ config: {} }), { ...options, host: { ...host, transport } });
 		await ready.promise;
 		await check(
 			async (method, params = {}) => {

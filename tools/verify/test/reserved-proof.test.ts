@@ -21,11 +21,15 @@ import {
 	reservedWord,
 	testTier,
 } from "../../../reserved-tests.ts";
+import { ALLOWED_CRATES } from "../lib/allowed.ts";
 import { gitChildEnv, START_STOP_LINE } from "../lib/bootstrap.ts";
 import {
 	biomeArgs,
 	type CountsReport,
 	check,
+	clippyArgs,
+	crateCounts,
+	crateTestCalls,
 	type Deps,
 	defaults,
 	describeProblem,
@@ -56,7 +60,7 @@ import {
 	type Step,
 	type StepContext,
 } from "../lib/registry.ts";
-import { capture } from "../lib/spawn.ts";
+import { type Captured, capture } from "../lib/spawn.ts";
 import { biomeTool, resolveBiome, turboTool } from "../lib/tools.ts";
 import { step as reservedStep } from "../steps/reserved.ts";
 import {
@@ -156,6 +160,17 @@ const heavyReports = (): CountsReport[] => [
 ];
 const unitRun = (reports = unitReports(), code = 0): ReadonlyMap<ProofTier, TierRun> =>
 	new Map([["unit", { code, reports }]]);
+
+// The reserved crate, with two test files, and its rows.
+const crate = (ALLOWED_CRATES[0]?.root ?? "").slice(0, -1);
+const crateName = path.posix.basename(crate);
+const crateTests = [`${crate}/tests/one.rs`, `${crate}/tests/two.rs`];
+const crateFiles = [`${crate}/Cargo.toml`, `${crate}/src/lib.rs`, ...crateTests];
+const crateRows: Row[] = crateTests.map((file) => ({ file, tier: "unit", minPassed: 2 }));
+// What a test target prints, with a result line.
+const cargoOutput = (passed: number, more = "", failed = 0, ignored = 0): string =>
+	`\nrunning ${passed + failed + ignored} tests\n${more}\ntest result: ${failed === 0 ? "ok" : "FAILED"}. ${passed} passed; ${failed} failed; ${ignored} ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n`;
+
 const kinds = (input: Parameters<typeof check>[0]) =>
 	check(input).map((problem) =>
 		"row" in problem ? `${problem.kind} ${problem.row}` : problem.kind,
@@ -179,7 +194,7 @@ describe("the inventory", () => {
 		expect(String(parseInventory(text)).includes(message)).toBe(true);
 	});
 
-	it("refuses a rust key: no Rust row is proven", () => {
+	it("refuses a rust key: a crate's rows stand among the files", () => {
 		const rust = [{ package: "p", target: "t", module: "m", tier: "unit", minPassed: 2 }];
 		for (const value of [
 			{ about: "x", files: rows, rust },
@@ -187,7 +202,7 @@ describe("the inventory", () => {
 			{ rust: [] },
 		]) {
 			expect(parseInventory(JSON.stringify(value))).toBe(
-				'has a "rust" key; the proof runs no Rust rows',
+				'has a "rust" key; Rust test files belong in "files"',
 			);
 		}
 	});
@@ -271,6 +286,46 @@ describe("check", () => {
 			{ file: `${only}/test/gone.test.ts`, tier: "unit", minPassed: 1 } as const,
 		];
 		expect(kinds({ tracked, rows: stale, runs: new Map() })).toEqual(["stale-row 6"]);
+	});
+
+	it("needs a row of the unit tier for every test file of a reserved crate, and for none of its other files", () => {
+		const files = [
+			...tracked,
+			...crateFiles,
+			`${crate}/tests/deep/part.rs`,
+			`${crate}/src/tests/part.rs`,
+		];
+		expect(kinds({ tracked: files, rows, runs: new Map() })).toEqual(["missing-row"]);
+		expect(kinds({ tracked: files, rows: [...rows, ...crateRows], runs: new Map() })).toEqual([]);
+		const heavy = crateRows.map((row) => ({ ...row, tier: "heavy" }) as const);
+		expect(kinds({ tracked: files, rows: [...rows, ...heavy], runs: new Map() })).toEqual([
+			"tier-mismatch 6",
+			"tier-mismatch 7",
+		]);
+		const lib: Row = { file: `${crate}/src/lib.rs`, tier: "unit", minPassed: 1 };
+		expect(kinds({ tracked: files, rows: [...rows, ...crateRows, lib], runs: new Map() })).toEqual([
+			"stale-row 8",
+		]);
+	});
+
+	it("reads a test target's counts from its one result line, and from no other output", () => {
+		const file = crateTests[0] ?? "";
+		same(crateCounts(file, cargoOutput(3, "test a ... ok")), counts(file, 3));
+		same(
+			crateCounts(file, cargoOutput(3, "", 1, 2).replaceAll("\n", "\r\n")),
+			counts(file, 3, { state: "failed", failed: 1, skipped: 2 }),
+		);
+		const filtered = cargoOutput(1).replace("0 filtered out", "4 filtered out");
+		same(crateCounts(file, filtered), counts(file, 1, { skipped: 4 }));
+		for (const output of [
+			"",
+			"running 3 tests\n",
+			`${cargoOutput(3)}${cargoOutput(3)}`,
+			cargoOutput(3).replace("test result", "a test result"),
+			cargoOutput(3).replace("3 passed", "many passed"),
+		]) {
+			expect(crateCounts(file, output)).toBe(null);
+		}
 	});
 
 	it("refuses a row whose tier isn't the file name's, and a minimum below 1 or fractional", () => {
@@ -600,12 +655,28 @@ describe("check", () => {
 				[`pkgs/mixed/test/x-${word}.test.ts`, "pkgs/mixed"],
 			].toSorted(),
 		);
-		// Reserved data outside every package and reserved Rust have no package to run them.
+		// Reserved data outside every package, and reserved Rust outside a reserved crate, have none to
+		// run them.
 		same(unowned, [
 			`spec/vectors/x-${word}/a.json`,
 			`crates/p/src/x_${word}.rs`,
 			`loose/x-${word}.json`,
 		]);
+	});
+
+	it("answers for a reserved crate's files through the crate, and for no reserved name inside or beside it", () => {
+		const beside = [
+			`${crate}-more/src/lib.rs`,
+			`${crate}/src/x_${word}.rs`,
+			`crates/p/${crateName}/src/lib.rs`,
+			crate,
+		];
+		const { owned, unowned } = reservedOwners([...crateFiles, ...beside], workspace);
+		same(
+			[...owned],
+			crateFiles.map((file) => [file, crate]),
+		);
+		same(unowned, beside);
 	});
 
 	it("needs a reserved-only package's scripts to start through the kit and its config to import only off.ts up front", () => {
@@ -1075,8 +1146,8 @@ describe("the proof's children", () => {
 		}
 	};
 
-	// What git, turbo, turbo's dry run and Biome reach of the planted programs, and the files the
-	// proof's git lists.
+	// What git, turbo, turbo's dry run, Biome and cargo reach of the planted programs, and the files
+	// the proof's git lists. cargo is a node by that name, next on PATH after them.
 	async function children(changes: readonly LibraryChange[] = []) {
 		const repo = tempRepo();
 		try {
@@ -1087,7 +1158,12 @@ describe("the proof's children", () => {
 			installTool(dir, biomeTool(), node);
 			const bin = path.join(dir, "node_modules", ".bin");
 			plantTools(bin);
-			const parent = plantedPath(bin);
+			const tools = path.join(repo.outside, "tools");
+			mkdirSync(tools);
+			node(path.join(tools, process.platform === "win32" ? "cargo.exe" : "cargo"));
+			mkdirSync(path.join(dir, "crates"));
+			const planted = plantedPath(bin);
+			const parent = { ...planted, PATH: [bin, tools, planted.PATH].join(path.delimiter) };
 			const proof = (await import(
 				copied("tools/verify/lib/proof.ts")
 			)) as typeof import("../lib/proof.ts");
@@ -1100,7 +1176,8 @@ describe("the proof's children", () => {
 			await proof.defaults.turbo(env("turbo.json"), parent);
 			await proof.defaults.turboDry(env("dry.json"), parent);
 			await proof.defaults.biome(env("biome.json"), parent);
-			const reached = ["turbo.json", "dry.json", "biome.json"].map((name) =>
+			await proof.defaults.cargo(env("cargo.json"), parent);
+			const reached = ["turbo.json", "dry.json", "biome.json", "cargo.json"].map((name) =>
 				reachedIn(bin, written(path.join(repo.outside, name)), repo.outside),
 			);
 			return { listed, reached };
@@ -1113,7 +1190,7 @@ describe("the proof's children", () => {
 	it("starts no child on a node, git or pnpm in the checkout's node_modules/.bin", async () => {
 		const { listed, reached } = await children();
 		expect(Array.isArray(listed) && listed.includes("tools/verify/lib/proof.ts")).toBe(true);
-		expect(reached).toEqual([[], [], []]);
+		expect(reached).toEqual([[], [], [], []]);
 	});
 
 	it("starts its children on the checkout's node, git and pnpm once PATH is handed on as given", async () => {
@@ -1125,7 +1202,7 @@ describe("the proof's children", () => {
 			},
 		]);
 		expect(listed).toBe("git ls-files exited 1");
-		expect(reached).toEqual([PLANTED, PLANTED, PLANTED]);
+		expect(reached).toEqual([PLANTED, PLANTED, PLANTED, PLANTED]);
 	});
 });
 
@@ -1190,6 +1267,8 @@ describe("the proof's main", () => {
 		readonly checked?: number | null;
 		readonly root?: string;
 		readonly gate?: Deps["gate"];
+		// What cargo answers to a call, 2 passed tests of each target unless set.
+		readonly cargo?: (args: readonly string[]) => Partial<Captured>;
 	}
 	function deps(env: NodeJS.ProcessEnv, stubs: Stubs = {}) {
 		const lines: string[] = [];
@@ -1197,6 +1276,7 @@ describe("the proof's main", () => {
 		// Every dependency call, in order.
 		const order: string[] = [];
 		const linted: { args: readonly string[]; config: string }[] = [];
+		const crated: Call[] = [];
 		const folders: string[] = [];
 		const value: Deps = {
 			root: stubs.root ?? root,
@@ -1246,6 +1326,11 @@ describe("the proof's main", () => {
 					count === null ? "" : `Checked ${count} ${count === 1 ? "file" : "files"} in 1ms.\n`;
 				return { code: stubs.biome ?? 0, output: `${summary}x-${word} lint output` };
 			},
+			async cargo(args, childEnv) {
+				order.push("cargo");
+				crated.push({ args, env: childEnv });
+				return { code: 0, stdout: cargoOutput(2), stderr: "", ...stubs.cargo?.(args) };
+			},
 			marksDir() {
 				order.push("marksDir");
 				const dir = mkdtempSync(path.join(scratch, "marks-"));
@@ -1262,7 +1347,7 @@ describe("the proof's main", () => {
 					(call.args[1] === "test" || call.args[1] === "test:heavy") &&
 					!call.args.includes("--dry=json"),
 			);
-		return { value, lines, calls, order, runs, linted, folders };
+		return { value, lines, calls, order, runs, linted, crated, folders };
 	}
 	const on = { [RESERVED_TESTS]: "1", PATH: "x" };
 
@@ -1578,7 +1663,7 @@ describe("the proof's main", () => {
 		const copied = mutatedLibrary(scratch, [
 			{
 				file: "tools/verify/lib/proof.ts",
-				from: "reports: unreadable > 0 ? [...own, broken(tier)] : own,",
+				from: "reports: [...own, ...cargo.run.reports, ...(unreadable > 0 ? [broken(tier)] : [])],",
 				to: "reports: own,",
 			},
 		]);
@@ -1850,6 +1935,180 @@ describe("the proof's main", () => {
 		}
 	});
 
+	const withCrate = { files: [...rows, ...crateRows] };
+	const crateStubs = (cargo?: Stubs["cargo"]): Stubs => ({
+		files: [...tracked, ...crateFiles],
+		root: checkout(withCrate),
+		...(cargo === undefined ? {} : { cargo }),
+	});
+	const crateCalls = [
+		clippyArgs(crate),
+		...crateTestCalls(crate, crateTests).map(({ args }) => args),
+	];
+	const problemsOf = (lines: readonly string[]): string[] =>
+		lines
+			.filter((line) => line.includes(" problem: "))
+			.map((line) => line.slice("reserved proof: problem: ".length));
+
+	it("has cargo lint a reserved crate and run its unit tests, doc tests and each test file, opted in, then proves its rows", async () => {
+		const shared = {
+			...on,
+			[TYPECHECK_MARKS]: "held",
+			CARGO_TARGET_DIR: scratch,
+			CARGO_BUILD_BUILD_DIR: scratch,
+		};
+		const { value, lines, crated, runs, linted } = deps(shared, crateStubs());
+		expect(await main(["--tier", "unit"], value)).toBe(0);
+		same(
+			crated.map(({ args }) => args),
+			[
+				["clippy", "--package", crateName, "--all-targets", "--locked", "--", "--deny", "warnings"],
+				["test", "--package", crateName, "--locked", "--lib"],
+				["test", "--package", crateName, "--locked", "--doc"],
+				["test", "--package", crateName, "--locked", "--test", "one"],
+				["test", "--package", crateName, "--locked", "--test", "two"],
+			],
+		);
+		same(
+			crated.map(({ args }) => args),
+			crateCalls,
+		);
+		expect(crated.every(({ env }) => env[RESERVED_TESTS] === "1")).toBe(true);
+		expect(crated.every(({ env }) => env[TYPECHECK_MARKS] === undefined)).toBe(true);
+		expect(lines).toContain(
+			"reserved proof: unit: 3 reserved test file(s); 2 package(s) holding reserved files, opted in, uncached",
+		);
+		const target = path.join(value.root, "crates", "target");
+		for (const name of ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"]) {
+			expect(crated.map(({ env }) => env[name])).toEqual(crated.map(() => target));
+		}
+		// turbo and Biome never see it.
+		expect(linted.flatMap(({ args }) => args).filter((arg) => arg.startsWith(crate))).toEqual([]);
+		same(
+			runs().map(({ args }) => args),
+			[tierArgs("unit", ["pkgs/mixed", only], false)],
+		);
+		same(
+			lines.filter((line) => line.includes("cargo")),
+			[
+				"reserved proof: unit: cargo clippy of a reserved crate exited 0, its tests 0; 2 of its 2 test file(s) gave counts",
+			],
+		);
+		same(lines.at(-1), "reserved proof: proven: unit 5/5; typecheck marks 1/1");
+		expect(named(lines)).toBe(0);
+	});
+
+	it("fails on a reserved crate whose lints or tests fail, or whose test file gives no counts or too few", async () => {
+		const answers = (
+			at: number,
+			answer: Partial<Captured>,
+		): ((args: readonly string[]) => Partial<Captured>) => {
+			return (args) => (args.join(" ") === crateCalls[at]?.join(" ") ? answer : {});
+		};
+		const exited = "unit: the tier run exited 101";
+		const missed = "unit: the tier run exited 1";
+		const outcome = "unit: a run ended with failed tests or unhandled errors";
+		const broken = { code: 101, stdout: cargoOutput(1, `test x_${word} ... FAILED`, 1) };
+		const cases: [string, ReturnType<typeof answers>, string[]][] = [
+			[
+				"clippy",
+				answers(0, { code: 101 }),
+				["unit: cargo clippy over the reserved crates exited 101 (--names prints it)"],
+			],
+			["unit tests", answers(1, broken), [exited, outcome]],
+			[
+				"unit tests that end early",
+				answers(1, { stdout: "\nrunning 1 test\n" }),
+				[missed, outcome],
+			],
+			["an ignored unit test", answers(1, { stdout: cargoOutput(2, "", 0, 1) }), [missed, outcome]],
+			["doc tests", answers(2, broken), [exited, outcome]],
+			[
+				"a test file",
+				answers(4, broken),
+				[
+					exited,
+					outcome,
+					"row 7: a test failed or the file didn't load",
+					"row 7: 1 passed, below its minimum 2",
+				],
+			],
+			["a crash", answers(3, { code: 101, stdout: "" }), [exited, outcome, "row 6: never ran"]],
+			["no result line", answers(3, { stdout: "" }), ["row 6: never ran"]],
+			["two result lines", answers(3, { stdout: cargoOutput(2).repeat(2) }), ["row 6: never ran"]],
+			["too few", answers(3, { stdout: cargoOutput(1) }), ["row 6: 1 passed, below its minimum 2"]],
+			[
+				"no tests",
+				answers(4, { stdout: cargoOutput(0) }),
+				["row 7: collected no tests", "row 7: 0 passed, below its minimum 2"],
+			],
+			[
+				"an ignored test",
+				answers(4, { stdout: cargoOutput(2, "", 0, 1) }),
+				["row 7: 1 skipped or todo, above its maxSkipped 0"],
+			],
+		];
+		for (const [what, cargo, problems] of cases) {
+			const { value, lines } = deps(on, crateStubs(cargo));
+			expect([what, await main(["--tier", "unit"], value)]).toEqual([what, 1]);
+			expect([what, problemsOf(lines)]).toEqual([what, problems]);
+			expect([what, named(lines)]).toEqual([what, 0]);
+		}
+	});
+
+	it("prints a failing cargo call's output only when --names asks", async () => {
+		const failing: Stubs["cargo"] = (args) =>
+			args[0] === "clippy" ? { code: 101, stdout: "", stderr: `error: x-${word}\r\n  at y` } : {};
+		const quiet = deps(on, crateStubs(failing));
+		expect(await main(["--tier", "unit"], quiet.value)).toBe(1);
+		expect(quiet.lines.some((line) => line.includes("at y"))).toBe(false);
+		const loud = deps(on, crateStubs(failing));
+		expect(await main(["--tier", "unit", "--names"], loud.value)).toBe(1);
+		same(
+			loud.lines.filter((line) => line.includes("error: ") || line.includes("at y")),
+			[`error: x-${word}`, "  at y"],
+		);
+		// A failing test's name is in what cargo prints to stdout; a passing call's output stays out.
+		const broken = { code: 101, stdout: cargoOutput(1, `test x_${word} ... FAILED`, 1) };
+		const failed = deps(
+			on,
+			crateStubs((args) => (args.at(-1) === "two" ? broken : {})),
+		);
+		expect(await main(["--tier", "unit", "--names"], failed.value)).toBe(1);
+		expect(failed.lines).toContain(`test x_${word} ... FAILED`);
+		expect(failed.lines.filter((line) => line.startsWith("test result: "))).toHaveLength(1);
+	});
+
+	it("fails when cargo can't be started, naming nothing", async () => {
+		const { value, lines } = deps(
+			on,
+			crateStubs(() => {
+				throw new Error(`spawn cargo ENOENT ${crateName}`);
+			}),
+		);
+		expect(await main(["--tier", "unit"], value)).toBe(1);
+		same(problemsOf(lines), [
+			"unit: cargo can't be started, so no reserved crate was linted or tested",
+			"unit: 1 package(s) holding reserved files wrote no counts, so their suites never ran opted in",
+			"row 6: never ran",
+			"row 7: never ran",
+		]);
+		expect(named(lines)).toBe(0);
+	});
+
+	it("runs a reserved crate alone under --within its folder, and never in the heavy tier or for a filter", async () => {
+		const alone = deps(on, crateStubs());
+		expect(await main(["--tier", "unit", "--within", crate], alone.value)).toBe(0);
+		same([alone.crated.length, alone.calls, alone.linted], [5, [], []]);
+		same(alone.lines.at(-1), "reserved proof: partial: unit 2/5; typecheck marks 0/0");
+		const heavy = deps(on, { ...crateStubs(), write: heavyReports });
+		expect(await main(["--tier", "heavy"], heavy.value)).toBe(0);
+		const dry = JSON.stringify({ tasks: [{ task: "test", directory: "pkgs/mixed" }] });
+		const filtered = deps(on, { ...crateStubs(), dry });
+		expect(await main(["--tier", "unit", "--filter", "./pkgs/mixed"], filtered.value)).toBe(0);
+		same([heavy.crated, filtered.crated], [[], []]);
+	});
+
 	it("fails on a reserved file, test or not, that no workspace package holds", async () => {
 		for (const loose of [`loose/x-${word}.test.ts`, `loose/x-${word}.json`]) {
 			const files = [...tracked, loose];
@@ -1902,7 +2161,10 @@ describe("the proof's main", () => {
 
 	it("fails on an inventory with a rust key, or with any key but about and files", async () => {
 		for (const [inventory, detail] of [
-			[{ about: "x", files: rows, rust: [] }, 'has a "rust" key; the proof runs no Rust rows'],
+			[
+				{ about: "x", files: rows, rust: [] },
+				'has a "rust" key; Rust test files belong in "files"',
+			],
 			[{ files: rows, notes: "x" }, 'has keys other than "about" and "files"'],
 		] as const) {
 			const { value, lines } = deps(on, { root: checkout(inventory) });

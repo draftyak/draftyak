@@ -10,6 +10,7 @@ import { type CredentialBinding, CredentialVault } from "../../src/credentials/v
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
+import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import {
 	resetSendTicketStorageForRestore,
 	type SendAttemptState,
@@ -295,13 +296,45 @@ function seedGmail(f: Fixture, sent: boolean): StoredAttempt {
 			: original.transition.call(f.storage, tx, row, "UNKNOWN");
 	});
 }
-function receipts(db: SqlReader) {
-	return db
+const slackReceipt: NativeSlackSendReceiptData = {
+	channelId: "C0RESTORED",
+	ts: "1760000001.000100",
+};
+function seedSlack(f: Fixture, sent: boolean): StoredAttempt {
+	return f.store.write((tx) => {
+		const ticket = original.insert.call(f.storage, tx, f.make());
+		let row = original.find.call(f.storage, tx, "ticket_id", ticket.id);
+		if (!row) throw new Error("Missing Slack storage DATA record");
+		for (const next of paths.SENDING) row = original.transition.call(f.storage, tx, row, next);
+		return sent
+			? f.storage.completeSlackSendInTransaction(tx, row, slackReceipt)
+			: original.transition.call(f.storage, tx, row, "UNKNOWN");
+	});
+}
+const providers = {
+	Gmail: {
+		table: "native_gmail_send_receipts",
+		seed: seedGmail,
+		receipt: gmailReceipt,
+		changed: { ...gmailReceipt, messageIdHeader: "<changed@example.invalid>" },
+		read: (f: Fixture, db: SqlReader, row: StoredAttempt) => f.storage.gmailReceipt(db, row),
+	},
+	Slack: {
+		table: "native_slack_send_receipts",
+		seed: seedSlack,
+		receipt: slackReceipt,
+		changed: { ...slackReceipt, ts: "1760000001.000101" },
+		read: (f: Fixture, db: SqlReader, row: StoredAttempt) => f.storage.slackReceipt(db, row),
+	},
+} as const;
+type Provider = keyof typeof providers;
+const providerNames = Object.keys(providers) as Provider[];
+const receipts = (provider: Provider) => (db: SqlReader) =>
+	db
 		.all<{ attempt_id: string; receipt: Uint8Array }>(
-			"SELECT attempt_id,receipt FROM main.native_gmail_send_receipts ORDER BY attempt_id",
+			`SELECT attempt_id,receipt FROM main.${providers[provider].table} ORDER BY attempt_id`,
 		)
 		.map((row) => ({ ...row, receipt: Buffer.from(row.receipt).toString("utf8") }));
-}
 function rows(db: SqlReader): StoredAttempt[] {
 	return db.all<StoredAttempt>("SELECT * FROM main.native_send_attempts ORDER BY id");
 }
@@ -417,52 +450,62 @@ describe("restored send-ticket storage DATA restriction", () => {
 			expect(f.store.read(fingerprint)).toBe(once);
 		}));
 
-	it("keeps a sent Gmail attempt and its receipt while reducing a live attempt", () =>
-		owned(async () => {
-			const f = await fixture();
-			seed(f, "ISSUED");
-			const sent = seedGmail(f, true),
-				saved = f.store.read(receipts);
-			expect(saved).toEqual([{ attempt_id: sent.id, receipt: canonicalize(gmailReceipt) }]);
-			expect(f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx))).toBe(1);
-			expect(f.store.read((db) => original.find.call(f.storage, db, "id", sent.id))).toEqual(sent);
-			expect(f.store.read(receipts)).toEqual(saved);
-			expect(f.store.read((db) => f.storage.gmailReceipt(db, sent))).toEqual(gmailReceipt);
-			verify(f);
-		}));
-
-	for (const [damage, sent, stored] of [
-		["changed", true, { ...gmailReceipt, messageIdHeader: "<changed@example.invalid>" }],
-		["missing", true, undefined],
-		["forged", false, gmailReceipt],
-	] as const) {
-		it(`refuses a ${damage} Gmail receipt and rolls back earlier reductions`, () =>
+	it.each(providerNames)(
+		"keeps a sent %s attempt and its receipt while reducing a live attempt",
+		(name) =>
 			owned(async () => {
-				const f = await fixture();
+				const f = await fixture(),
+					provider = providers[name],
+					stored = receipts(name);
 				seed(f, "ISSUED");
-				f.time.wall += 1;
-				const gmail = seedGmail(f, sent),
-					damaged = stored ? [{ attempt_id: gmail.id, receipt: canonicalize(stored) }] : [];
-				f.store.write((tx) => {
-					tx.run("DELETE FROM main.native_gmail_send_receipts WHERE attempt_id=?", [gmail.id]);
-					for (const row of damaged)
-						tx.run("INSERT INTO main.native_gmail_send_receipts(attempt_id,receipt) VALUES(?,?)", [
-							row.attempt_id,
-							Buffer.from(row.receipt),
-						]);
-				});
-				expect(f.store.read(receipts)).toEqual(damaged);
-				const before = f.store.read(fingerprint);
-				f.time.reads = 0;
-				expect(() =>
-					f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx)),
-				).toThrowError("Send ticket unavailable");
-				expect(f.time.reads).toBe(1);
-				expect(f.store.read(fingerprint)).toBe(before);
-				expect(f.store.read(receipts)).toEqual(damaged);
-				f.store.read((db) => f.audit.verify(db));
-			}));
-	}
+				const sent = provider.seed(f, true),
+					saved = f.store.read(stored);
+				expect(saved).toEqual([{ attempt_id: sent.id, receipt: canonicalize(provider.receipt) }]);
+				expect(f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx))).toBe(1);
+				expect(f.store.read((db) => original.find.call(f.storage, db, "id", sent.id))).toEqual(
+					sent,
+				);
+				expect(f.store.read(stored)).toEqual(saved);
+				expect(f.store.read((db) => provider.read(f, db, sent))).toEqual(provider.receipt);
+				verify(f);
+			}),
+	);
+
+	for (const name of providerNames)
+		for (const [damage, sent, stored] of [
+			["changed", true, providers[name].changed],
+			["missing", true, undefined],
+			["forged", false, providers[name].receipt],
+		] as const) {
+			it(`refuses a ${damage} ${name} receipt and rolls back earlier reductions`, () =>
+				owned(async () => {
+					const f = await fixture(),
+						{ table, seed: seedSent } = providers[name],
+						read = receipts(name);
+					seed(f, "ISSUED");
+					f.time.wall += 1;
+					const attempt = seedSent(f, sent),
+						damaged = stored ? [{ attempt_id: attempt.id, receipt: canonicalize(stored) }] : [];
+					f.store.write((tx) => {
+						tx.run(`DELETE FROM main.${table} WHERE attempt_id=?`, [attempt.id]);
+						for (const row of damaged)
+							tx.run(`INSERT INTO main.${table}(attempt_id,receipt) VALUES(?,?)`, [
+								row.attempt_id,
+								Buffer.from(row.receipt),
+							]);
+					});
+					expect(f.store.read(read)).toEqual(damaged);
+					const before = f.store.read(fingerprint);
+					f.time.reads = 0;
+					expect(() =>
+						f.store.write((tx) => resetSendTicketStorageForRestore(f.storage, tx)),
+					).toThrowError("Send ticket unavailable");
+					expect(f.time.reads).toBe(1);
+					expect(f.store.read(fingerprint)).toBe(before);
+					expect(f.store.read(read)).toEqual(damaged);
+					f.store.read((db) => f.audit.verify(db));
+				}));
+		}
 
 	it("refuses an empty corrupt ID before reducing later valid rows", () =>
 		owned(async () => {

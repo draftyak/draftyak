@@ -2,6 +2,7 @@ import { DEVICE_API_ROUTES } from "@draftyak/protocol/device-api";
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
 import { HUB_RUNTIME_ROUTES } from "@draftyak/protocol/hub-runtime";
 import { OAUTH_RELAY_ROUTES } from "@draftyak/protocol/oauth-relay";
+import { OPERATION_AUTHORIZATION_ROUTE } from "../../api/device/authorization-route.ts";
 import { NATIVE_API_ROUTE_DESCRIPTORS } from "../../api/router.ts";
 import { decideCapability, decideRoute, type PeerFacts } from "../../authz/decide.ts";
 import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/errors.ts";
@@ -9,7 +10,14 @@ import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/err
 /** Reserved routes have a contract but no handler yet; postponed ones are outside the pilot. */
 export type DeviceRouteState = "served" | "reserved" | "postponed";
 export interface DeviceRouteRow {
-	readonly contract: "device-api" | "hub-runtime" | "oauth-relay" | "pairing" | "product-api";
+	readonly contract:
+		| "device-api"
+		| "hub-runtime"
+		| "oauth-relay"
+		| "pairing"
+		| "product-api"
+		/** What a composed module answers; without one the route knows no operation. */
+		| "composition";
 	readonly id: string;
 	readonly method: string;
 	readonly path: string;
@@ -36,14 +44,46 @@ const DEVICE_API_STATES: States = {
 	admin: "served",
 	"sync-pause": "served",
 	events: "served",
+	"device-revocation": "reserved",
+	"recovery-status": "reserved",
+	"recovery-cancel": "reserved",
+	"listener-status": "reserved",
+	"listener-removal": "reserved",
+	"backup-file": "reserved",
+	"backup-part": "reserved",
+	"operation-secret": "reserved",
+	"export-status": "reserved",
+	"export-part": "reserved",
+	"export-cancel": "reserved",
 };
 const HUB_RUNTIME_STATES: States = { scheduling: "served", "scheduling-outbox": "served" };
-const OAUTH_RELAY_STATES: States = { client: "reserved", authorize: "reserved", relay: "reserved" };
+const OAUTH_RELAY_STATES: States = { client: "served", authorize: "served", relay: "served" };
 const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",
+	pageDevices: "served",
+	pageAudit: "served",
+	pageConversations: "served",
+	pageMessages: "served",
+	getMessageBody: "served",
 	pageAccounts: "served",
 	getAccount: "served",
+	getAiInstanceState: "served",
+	getSchedulingNotice: "served",
+	acknowledgeSchedulingNotice: "served",
+	pageScheduledSends: "served",
+	cancelOutboxItem: "served",
+	startGmailFlow: "reserved",
+	getGmailFlow: "reserved",
+	cancelGmailFlow: "reserved",
+	listConversationDrafts: "reserved",
+	getCurrentDraft: "reserved",
+	pageDraftRevisions: "reserved",
+	saveDraftRevision: "reserved",
+	startReplyDraft: "reserved",
+	discardDraft: "reserved",
+	pageOutboxItems: "reserved",
+	getOutboxItem: "reserved",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>
@@ -107,11 +147,23 @@ export const DEVICE_ROUTE_ALLOWLIST: readonly DeviceRouteRow[] = Object.freeze(
 				state: stateOf(PRODUCT_API_STATES, operationId),
 			}),
 		),
+		{
+			contract: "composition" as const,
+			...OPERATION_AUTHORIZATION_ROUTE,
+			state: "served" as const,
+		},
 	].map((row) => Object.freeze(row)),
 );
 
-// The only route that takes a query string; its handler parses it.
-const QUERY_ROUTE = "pageAccounts";
+// The only routes that take a query string; their handlers parse it.
+const QUERY_ROUTES: ReadonlySet<string> = new Set([
+	"pageDevices",
+	"pageAudit",
+	"pageConversations",
+	"pageMessages",
+	"pageAccounts",
+	"pageScheduledSends",
+]);
 const PARAMETER = /^(?:<[a-z]+>|\{[A-Za-z]+\})$/;
 interface Matcher {
 	readonly row: DeviceRouteRow;
@@ -128,7 +180,7 @@ function rowsAt(target: string): readonly DeviceRouteRow[] {
 	const segments = (mark < 0 ? target : target.slice(0, mark)).split("/");
 	return MATCHERS.filter(
 		(entry) =>
-			(mark < 0 || entry.row.id === QUERY_ROUTE) &&
+			(mark < 0 || QUERY_ROUTES.has(entry.row.id)) &&
 			entry.segments.length === segments.length &&
 			entry.segments.every((expected, index) =>
 				expected === undefined ? segments[index] !== "" : segments[index] === expected,

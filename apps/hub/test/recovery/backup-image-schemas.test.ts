@@ -265,16 +265,32 @@ describe("the backup copy", () => {
 	});
 
 	it.each([
-		["template", "owner_settings", HUB_STATE.limit],
-		["content", "content_pages", SYNCED_CONTENT.limit],
-	] as const)("refuses more objects in the %s than its limit", (side, name, limit) => {
-		// Automatic indexes are the only objects without a name in the lists.
-		const columns = Array.from({ length: limit }, (_, index) => `c${index} TEXT UNIQUE`);
-		expectRefusedWith(`DROP TABLE ${name}; CREATE TABLE ${name}(${columns.join(",")}) STRICT`, [
-			"source",
-			side,
-		]);
-	});
+		["template", "owner_settings", "user_id TEXT,settings_json TEXT", HUB_STATE.limit],
+		["content", "content_pages", "id TEXT", SYNCED_CONTENT.limit],
+	] as const)(
+		"accepts exactly the limit of objects in the %s and not one more",
+		(side, name, columns, limit) => {
+			const others = objects(databases[side]).filter((row) => row.tbl_name !== name).length;
+			const withObjects = (total: number, check: () => void): void => {
+				// Each unique column adds an automatic index, the only kind of object that no list names.
+				const unique = Array.from(
+					{ length: total - others - 1 },
+					(_, index) => `,c${index} TEXT UNIQUE`,
+				);
+				const change = `DROP TABLE ${name}; CREATE TABLE ${name}(${columns}${unique.join("")}) STRICT`;
+				withChange(change, ["source", side], () => {
+					expect(objects(databases[side])).toHaveLength(total);
+					check();
+				});
+			};
+			withObjects(limit, () => {
+				expect(copied()).toHaveLength(HUB_STATE.tables.size);
+			});
+			withObjects(limit + 1, () => {
+				expect(copied).toThrow(BackupImageCopyError);
+			});
+		},
+	);
 
 	it.each([
 		["template", "owner_settings", "user_id TEXT PRIMARY KEY,settings_json TEXT"],

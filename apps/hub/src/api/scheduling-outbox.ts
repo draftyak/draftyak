@@ -1,8 +1,9 @@
 import type { Account } from "@draftyak/protocol/entities/account";
-import { OutboxItem, type OutboxState, type StateReason } from "@draftyak/protocol/entities/outbox";
+import type { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import { UtcMs } from "@draftyak/protocol/scalars";
 import type { ScheduledItem } from "@draftyak/protocol/scheduled-summary";
+import { Authorizer } from "../authz/authorizer.ts";
 import { AuthzError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { immutableDraftData } from "../drafts/revisions.ts";
@@ -11,20 +12,23 @@ import {
 	nativeRuntimeStatusInTransaction,
 } from "../lifecycle/native-runtime-state.ts";
 import type { HubSession } from "../lifecycle/session.ts";
+import { requireNativeOutboxCancelPermission } from "../outbox/cancel-permission.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../outbox/propose.ts";
 import type { HoldKind, HoldView } from "../outbox/scheduler-ports.ts";
 import {
+	ACCOUNT_KEPT,
 	type NativeOutboxReadContext,
 	operateNativeOutbox,
 	ownedOutboxReader,
 	scheduledItemOf,
 } from "./device/outbox-context.ts";
+import { itemOf } from "./outbox-routes.ts";
 
 export interface NativeSchedulingSources {
 	readonly outbox: NativeOutboxReadContext;
 	readonly runtime: NativeRuntimeState;
-	/** The running scheduler's holds. Without this the page says that it can't tell. */
-	readonly holds?: () => readonly HoldView[];
+	/** The running scheduler's holds. Without them the page says that it can't tell. */
+	readonly holds?: () => readonly HoldView[] | undefined;
 }
 export interface ScheduledHold {
 	readonly kind: HoldKind;
@@ -67,32 +71,13 @@ const shownStates = new Set<OutboxState>([
 const holdable = new Set<OutboxState>(["SCHEDULED", "RETRY_WAIT"]);
 // A voided send stays listed until its draft is proposed again, sent or discarded.
 const PAGE = `SELECT o.id AS id FROM main.outbox AS o
- WHERE o.user_id=? AND o.schedule_kind='at' AND o.id>? AND (
+ WHERE o.user_id=? AND o.schedule_kind='at' AND o.id>? AND ${ACCOUNT_KEPT} AND (
   o.state IN ('SCHEDULED','SENDING','RETRY_WAIT','UNKNOWN') OR (o.state='NEEDS_REAPPROVAL'
    AND NOT EXISTS (SELECT 1 FROM main.outbox AS n WHERE n.draft_id=o.draft_id AND n.audit_seq>o.audit_seq)
    AND EXISTS (SELECT 1 FROM main.native_drafts AS d WHERE d.id=o.draft_id
     AND json_extract(d.payload,'$.draft.state')='open')))
  ORDER BY o.id LIMIT ?`;
 const cancelInTransaction = NativeOutboxProposals.prototype.cancelInTransaction;
-
-function itemOf(record: NativeProposalRecord): OutboxItem {
-	return OutboxItem.parse({
-		id: record.id,
-		accountId: record.accountId,
-		draftId: record.draftId,
-		rev: record.rev,
-		proposedBy: { kind: "owner", id: record.userId },
-		contentHash: record.contentHash,
-		flagsHash: record.flagsHash,
-		notBefore: record.notBefore,
-		deliverBy: record.deliverBy,
-		requiredApprovals: record.requiredApprovals,
-		createdAt: record.createdAt,
-		updatedAt: record.updatedAt,
-		state: record.state,
-		stateReason: record.stateReason,
-	});
-}
 
 function readHolds(source: NativeSchedulingSources["holds"]): readonly HoldView[] | undefined {
 	try {
@@ -119,6 +104,7 @@ export function createSchedulingOutbox(
 	session: HubSession,
 	{ outbox, runtime, holds: source }: NativeSchedulingSources,
 ): SchedulingOutboxHandle {
+	const authorizer = new Authorizer(session.devices);
 	return Object.freeze({
 		page(peer: NativeDevicePeer, afterId: string | null): ScheduledSendPage {
 			return operateNativeOutbox(outbox, peer, "read", (proposals, tx, grant) => {
@@ -149,7 +135,9 @@ export function createSchedulingOutbox(
 			});
 		},
 		cancel(peer: NativeDevicePeer, outboxId: string): OutboxCancelResult | undefined {
-			return operateNativeOutbox(outbox, peer, "draft", (proposals, _tx, _grant, scope) => {
+			return operateNativeOutbox(outbox, peer, "draft", (proposals, tx, _grant, scope) => {
+				// The cancellation checks this too, but reports every refusal as the same failure.
+				requireNativeOutboxCancelPermission(session.store, session.devices, authorizer, tx, peer);
 				const result = cancelInTransaction.call(proposals, scope, peer, outboxId);
 				if (result === undefined) return undefined;
 				const { id, state, stateReason } = result.record;
