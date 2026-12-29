@@ -96,7 +96,7 @@ interface Delivery {
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write;
 const append = AuditChain.prototype.append,
-	verify = AuditChain.prototype.verify;
+	verifyWhole = AuditChain.prototype.verifyWhole;
 const requireKind = Authorizer.prototype.requireKind,
 	requirePeerKind = Authorizer.prototype.requirePeerKind;
 const same = (left: Signer, right: Signer): boolean =>
@@ -164,7 +164,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		const at = sample(clock).wall;
 		write.call(store, (tx: SqlTransaction) => {
 			// The steps of the making check only the end of the log; the offer needs all of it to hold.
-			if (what === "made") verify.call(audit, tx);
+			if (what === "made") verifyWhole.call(audit, tx);
 			append.call(audit, tx, {
 				id: newId(at),
 				at,
