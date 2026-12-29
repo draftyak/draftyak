@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod approval;
 pub mod autostart;
+pub mod backup;
 #[cfg(any(feature = "desktop", test))]
 pub mod bootstrap;
 #[cfg(any(feature = "desktop", test))]

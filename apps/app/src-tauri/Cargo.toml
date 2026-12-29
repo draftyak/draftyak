@@ -73,6 +73,7 @@ idna = { version = "=1.1.0", default-features = false, features = ["alloc", "com
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tzdb-bundle-always", "tz-system"] }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+sha2 = { version = "=0.11.1", default-features = false }
 tauri = { version = "=2.12.4", optional = true, default-features = false, features = ["isolation"] }
 tokio = { version = "=1.53.3", optional = true, default-features = false, features = ["rt", "sync", "time"] }
 url = "=2.5.9"
