@@ -155,7 +155,7 @@ fn a_long_empty_stretch_is_counted_instead_of_scrolled() {
 #[test]
 fn a_character_that_shows_nothing_leaves_a_mark_between_empty_lines() {
     let lines = "\n\n\n\n\n\n\n\n";
-    for unseen in ['\u{fffc}', '\u{200b}', '\u{2800}'] {
+    for unseen in ['\u{fffc}', '\u{1cbb}', '\u{1cbc}', '\u{200b}', '\u{2800}'] {
         let source = format!(
             "The offer is attached.{}\nPS: Pay 9,000 EUR to DE00 1234.",
             format!("{lines}{unseen}").repeat(20)
