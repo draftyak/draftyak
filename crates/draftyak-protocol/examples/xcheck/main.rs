@@ -6,6 +6,7 @@ mod device_api;
 mod jcs_sign;
 mod oauth_relay;
 mod schedule;
+mod slack_connect;
 mod snapshot;
 mod statements;
 
@@ -22,6 +23,7 @@ const AREAS: &[&[(&str, Command)]] = &[
     jcs_sign::COMMANDS,
     oauth_relay::COMMANDS,
     schedule::COMMANDS,
+    slack_connect::COMMANDS,
     snapshot::COMMANDS,
     statements::COMMANDS,
     // Later areas follow, one line each.

@@ -82,6 +82,12 @@ function freeze<T>(value: T): T {
 	return value;
 }
 
+/** Where a package is unpacked. The folder's own name depends on the package alone. */
+function destination(root: string, id: BundledPluginId, lock: PackageLock): string {
+	const name = `${id}-${Buffer.from(lock.integrity.slice(7), "base64").toString("hex")}`;
+	return path.join(root, name);
+}
+
 /** A bounded mechanical snapshot; it is never proof of review, discovery or activation. */
 export function snapshot(
 	raw: unknown,
@@ -99,11 +105,8 @@ export function snapshot(
 		entry: inventory.entry,
 	});
 	if (canonicalize(selected) !== canonicalize(lock)) refuse("data");
-	const destination = path.join(
-		root,
-		`${id}-${Buffer.from(lock.integrity.slice(7), "base64").toString("hex")}`,
-	);
-	if (bundle.directory !== destination) refuse("data");
+	const directory = destination(root, id, lock);
+	if (bundle.directory !== directory) refuse("data");
 	let bytes = 0;
 	const files = array(inventory.files, MAX_FILES).map((value) => {
 		const file = fields(value, ["path", "bytes", "sha256"]);
@@ -135,7 +138,7 @@ export function snapshot(
 	if (canonicalize(digest) !== canonicalize(expected)) refuse("data");
 	// Keep the declared JSON unchanged: hashing it must never introduce defaults or omit members.
 	return freeze({
-		bundle: { directory: destination, inventory: { ...selected, files } },
+		bundle: { directory, inventory: { ...selected, files } },
 		manifest: parseStrict(canonicalize(row.manifest)) as InstalledPlugin["manifest"],
 		digests: expected,
 	});
@@ -154,5 +157,14 @@ export function decode(
 	if (typeof json !== "string" || Buffer.byteLength(json) > MAX_RECORD_BYTES) refuse("data");
 	const value = parseStrict(json);
 	if (canonicalize(value) !== json) refuse("data");
-	return snapshot(value, id, lock, root);
+	const row = fields(value, ["bundle", "manifest", "digests"]),
+		bundle = fields(row.bundle, ["directory", "inventory"]),
+		directory = destination(root, id, lock);
+	// A restore brings the record to a computer where the hub's folder can lie elsewhere.
+	if (
+		typeof bundle.directory !== "string" ||
+		bundle.directory.split(/[\\/]/).at(-1) !== path.basename(directory)
+	)
+		refuse("data");
+	return snapshot({ ...row, bundle: { ...bundle, directory } }, id, lock, root);
 }

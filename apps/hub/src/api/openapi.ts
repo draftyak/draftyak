@@ -1,10 +1,8 @@
+import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS, type DraftApiParameter } from "./draft-openapi.ts";
+import { isDraftApiPath } from "./draft-paths.ts";
 import { LIST_OPERATIONS, LIST_SCHEMA_IDS } from "./list-openapi.ts";
 import { listMaxBytes } from "./list-paths.ts";
-import {
-	type DescribedOperation,
-	SCHEDULING_OPERATIONS,
-	SCHEDULING_SCHEMA_IDS,
-} from "./scheduling-openapi.ts";
+import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
 import { SCHEDULING_BASE } from "./scheduling-paths.ts";
 
 export interface NativeApiOpenApiDescriptor {
@@ -36,7 +34,7 @@ export interface NativeApiOpenApiOperation {
 	"x-draftyak-native-only": true;
 	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name: "accountId" | "afterId" | "beforeId" | "outboxId";
+		name: "afterId" | "beforeId" | DraftApiParameter["name"];
 		in: "path" | "query";
 		required: boolean;
 		schema: Record<string, unknown>;
@@ -67,11 +65,36 @@ const ACCOUNT_PATH = "/api/v1/accounts/{accountId}";
 const PAGE_PATH = "/api/v1/accounts";
 // Only this API's encoded JSON response is capped; the M1 Account contract is unchanged.
 const ACCOUNT_RESPONSE_BYTES = 1_048_576;
+const REVISION = { type: "integer", minimum: 0, maximum: 999_999_999_999_999 };
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
+interface DescribedOperation {
+	readonly route: object;
+	readonly description: string;
+	readonly parameters: readonly Readonly<{
+		name: "afterId" | "beforeId" | DraftApiParameter["name"];
+		in: "path" | "query";
+		required: boolean;
+	}>[];
+}
 const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
-	...SCHEDULING_OPERATIONS,
-	...LIST_OPERATIONS,
+	...[...SCHEDULING_OPERATIONS, ...LIST_OPERATIONS].map(
+		([id, { parameter, ...operation }]): [string, DescribedOperation] => [
+			id,
+			{
+				...operation,
+				parameters:
+					parameter === undefined ? [] : [{ ...parameter, required: parameter.in === "path" }],
+			},
+		],
+	),
+	...DRAFT_API_ROUTES.map((entry): [string, DescribedOperation] => [
+		entry.route.operationId,
+		entry,
+	]),
 ]);
+const isDescribedPath = (path: unknown): boolean =>
+	typeof path === "string" &&
+	(path.startsWith(SCHEDULING_BASE) || listMaxBytes(path) !== undefined || isDraftApiPath(path));
 const ERRORS = {
 	INVALID_REQUEST: { status: 400, description: "Invalid request" },
 	FORBIDDEN: { status: 403, description: "Forbidden" },
@@ -143,11 +166,8 @@ function descriptor(
 ): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
-	if (
-		typeof route.path === "string" &&
-		(route.path.startsWith(SCHEDULING_BASE) || listMaxBytes(route.path) !== undefined)
-	) {
-		const known = DESCRIBED_OPERATIONS.get(String(route.operationId));
+	const known = DESCRIBED_OPERATIONS.get(String(route.operationId));
+	if (known !== undefined || isDescribedPath(route.path)) {
 		if (
 			known === undefined ||
 			JSON.stringify(route) !== JSON.stringify(copyJson(known.route)) ||
@@ -354,7 +374,7 @@ function takeSchemas(
 		ids.map((id) => {
 			const document = record(input[id]);
 			delete input[id];
-			if (document.type !== "object") return refuse();
+			if (document.type !== "object" && !Array.isArray(document.oneOf)) return refuse();
 			const root = record(copyJson(document));
 			return [
 				id,
@@ -411,6 +431,7 @@ export function buildNativeApiOpenApi(
 	const described = {
 		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
 		...takeSchemas(additional, LIST_SCHEMA_IDS),
+		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS),
 	};
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
 	const routes = input.map((value) => descriptor(value, accounts !== undefined, described));
@@ -452,24 +473,24 @@ export function buildNativeApiOpenApi(
 			responses,
 		};
 		if (route.request.schemaRef !== null) {
-			operation.requestBody = { required: true, content: media(route.request.maxBytes) };
+			operation.requestBody = {
+				required: true,
+				content: media(route.request.maxBytes, route.request.schemaRef),
+			};
 		}
-		const parameter =
-			known?.parameter ??
+		const parameters: DescribedOperation["parameters"] =
+			known?.parameters ??
 			(route.response.schemaRef === RECORD_ID
-				? ({ name: "accountId", in: "path" } as const)
+				? [{ name: "accountId", in: "path", required: true }]
 				: route.response.schemaRef === PAGE_ID
-					? ({ name: "afterId", in: "query" } as const)
-					: undefined);
-		if (parameter !== undefined) {
+					? [{ name: "afterId", in: "query", required: false }]
+					: []);
+		if (parameters.length > 0) {
 			if (accounts === undefined) return refuse();
-			operation.parameters = [
-				{
-					...parameter,
-					required: parameter.in === "path",
-					schema: record(copyJson(accounts.idSchema)),
-				},
-			];
+			operation.parameters = parameters.map((parameter) => ({
+				...parameter,
+				schema: record(copyJson(parameter.name === "afterRev" ? REVISION : accounts.idSchema)),
+			}));
 		}
 		path[method] = operation;
 		paths[route.path] = path;

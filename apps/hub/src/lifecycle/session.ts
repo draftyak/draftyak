@@ -15,6 +15,10 @@ import {
 	type NativeDraftReadContext,
 	type NativeDraftReads,
 } from "../api/device/draft-context.ts";
+import {
+	createNativeOutboxReadContext,
+	type NativeOutboxReadContext,
+} from "../api/device/outbox-context.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { EventLog } from "../events/log.ts";
 import { singleOwnerIdentity } from "../extensions/free/identity.ts";
@@ -49,6 +53,7 @@ import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
+import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
@@ -69,8 +74,15 @@ import {
 	type NativeBackupRecoveryHandle,
 } from "../recovery/backup-recovery.ts";
 import { HubStore } from "../store/store.ts";
+import {
+	createNativeMailServicesHandle,
+	type NativeMailServices,
+	type NativeMailServicesHandle,
+} from "../sync/native-mail-services.ts";
+import { startMaintenance } from "./maintenance.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
+import type { HubLifecycle } from "./state.ts";
 
 export type HubSessionErrorCode =
 	| "SESSION_OPTIONS"
@@ -109,6 +121,8 @@ export interface HubSessionOptions {
 	readonly log?: (entry: ExtensionLogEntry) => void;
 	/** Immutable native startup pins; no request or archive supplies this catalog. */
 	readonly bundles?: readonly BundledPluginPin[];
+	/** The running hub's. With it the session does its daily maintenance while the hub is ready. */
+	readonly lifecycle?: Pick<HubLifecycle, "state">;
 }
 
 /** The unlocked hub's services. JSON and inspection show none of them. */
@@ -145,6 +159,7 @@ interface Settings {
 	readonly clock: TimerClock;
 	readonly log: HubSessionOptions["log"];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
+	readonly lifecycle: HubSessionOptions["lifecycle"];
 }
 interface Parts {
 	readonly store: HubStore;
@@ -164,7 +179,7 @@ const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
 const IDENTITY_TABLE =
@@ -207,6 +222,8 @@ interface NativeOwner {
 	draftReads?: NativeDraftReadContext;
 	draftReadFacade?: NativeDraftReads;
 	draftReadsClosed: boolean;
+	outbox?: NativeOutboxReadContext;
+	outboxClosed: boolean;
 	pairingWindows?: NativePairingWindowsHandle;
 	pairingWindowsClosed: boolean;
 	recovery?: NativeBackupRecoveryHandle;
@@ -215,6 +232,9 @@ interface NativeOwner {
 	artifactsClosed: boolean;
 	images?: NativeBackupImagesHandle;
 	imagesClosed: boolean;
+	mailServices?: NativeMailServicesHandle;
+	mailServicesClosed: boolean;
+	maintenance?: SchedulerLoop;
 	closePromise?: Promise<void>;
 	stopped: boolean;
 	drained: boolean;
@@ -311,6 +331,13 @@ export function nativeBackupRecovery(session: unknown): NativeBackupRecovery {
 	const facade = owner.recovery.get();
 	assertNativeBackupRecoveryOwner(session, owner.recovery);
 	return facade;
+}
+
+/** Deep consuming seam for the draft and outbox routes; the original Session closes the context. */
+export function nativeOutboxContext(session: unknown): NativeOutboxReadContext {
+	const owner = sessionOwner(session, "open");
+	owner.outbox ??= createNativeOutboxReadContext(session as HubSession, owner.config.masterKey);
+	return owner.outbox;
 }
 
 /** Deep consuming seam; the original Session retains and drains the private handle. */
@@ -418,6 +445,25 @@ export function nativeBackupImages(session: unknown): NativeBackupImages {
 	assertNativeBackupImagesOwner(session, owner.images);
 	return facade;
 }
+/** Deep consuming seam only; no package-root export or public Session field. */
+export function nativeMailServices(session: unknown): NativeMailServices {
+	try {
+		const owner = sessionOwner(session, "open");
+		const { store, devices, audit } = owner.parts;
+		owner.mailServices ??= createNativeMailServicesHandle(
+			session,
+			store,
+			devices,
+			audit,
+			owner.config.clock,
+		);
+		const services = owner.mailServices.get();
+		sessionOwner(session, "open");
+		return services;
+	} catch {
+		throw new HubSessionError("SESSION_UNAVAILABLE");
+	}
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,
@@ -440,6 +486,7 @@ export function nativePluginSession(
 			owner.rootStat = rootDirectory(directory);
 			const database = new WorkDatabase(owner.parts.store);
 			owner.native = Object.freeze({
+				hub: owner.parts.identity.hid,
 				store: owner.parts.store,
 				database,
 				devices: owner.parts.devices,
@@ -495,10 +542,11 @@ function settings(options: unknown): Settings {
 		clock = systemClock,
 		log,
 		bundles,
+		lifecycle,
 	} = inertRecord(
 		options,
 		["folder", "nativeBinding", "masterKey"],
-		["clock", "log", "bundles"],
+		["clock", "log", "bundles", "lifecycle"],
 		"config",
 	);
 	if (
@@ -516,7 +564,9 @@ function settings(options: unknown): Settings {
 		clock === null ||
 		types.isProxy(clock) ||
 		!usableClock(clock) ||
-		(log !== undefined && (typeof log !== "function" || types.isProxy(log)))
+		(log !== undefined && (typeof log !== "function" || types.isProxy(log))) ||
+		(lifecycle !== undefined &&
+			(typeof lifecycle !== "object" || lifecycle === null || types.isProxy(lifecycle)))
 	)
 		throw new HubSessionError("SESSION_OPTIONS");
 	return {
@@ -526,6 +576,7 @@ function settings(options: unknown): Settings {
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
 		bundles: bundles === undefined ? undefined : snapshotPins(bundles),
+		lifecycle: lifecycle as Settings["lifecycle"],
 	};
 }
 
@@ -605,10 +656,12 @@ function session(
 		approvalsClosed: false,
 		deviceAuthorityClosed: false,
 		draftReadsClosed: false,
+		outboxClosed: false,
 		pairingWindowsClosed: false,
 		recoveryClosed: false,
 		artifactsClosed: false,
 		imagesClosed: false,
+		mailServicesClosed: false,
 		storeClosed: false,
 	};
 	const close = (): Promise<void> => {
@@ -621,6 +674,7 @@ function session(
 		const { promise: closing, resolve, reject } = Promise.withResolvers<void>();
 		owner.closePromise = closing;
 		const draining: Promise<void>[] = [];
+		if (owner.maintenance) draining.push(owner.maintenance.stop());
 		if (owner.runtimeLifetime) {
 			try {
 				draining.push(closeRuntimeLifetime.call(owner.runtimeLifetime));
@@ -631,15 +685,24 @@ function session(
 		const approvals = owner.approvals;
 		const deviceAuthority = owner.deviceAuthority;
 		const drafts = owner.draftReads;
+		const outbox = owner.outbox;
 		const recovery = owner.recovery;
 		const pairingWindows = owner.pairingWindows;
 		const images = owner.images;
 		const artifacts = owner.artifacts;
+		const mail = owner.mailServices;
 		if (drafts && !owner.draftReadsClosed) {
 			try {
 				drafts.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (outbox && !owner.outboxClosed) {
+			try {
+				outbox.close();
+			} catch {
+				// Refused from here on; the drain below repeats the cleanup.
 			}
 		}
 		if (artifacts && !owner.artifactsClosed) {
@@ -659,6 +722,13 @@ function session(
 		if (deviceAuthority && !owner.deviceAuthorityClosed) {
 			try {
 				deviceAuthority.beginClose();
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				mail.beginClose();
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
@@ -705,6 +775,15 @@ function session(
 			} catch {
 				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
 			}
+		}
+		if (outbox && !owner.outboxClosed) {
+			// A request that is still running has unwound before this microtask.
+			draining.push(
+				Promise.resolve().then(() => {
+					outbox.close();
+					owner.outboxClosed = true;
+				}),
+			);
 		}
 		if (approvals && !owner.approvalsClosed) {
 			try {
@@ -766,6 +845,17 @@ function session(
 				draining.push(
 					images.close().then(() => {
 						owner.imagesClosed = true;
+					}),
+				);
+			} catch {
+				draining.push(Promise.reject(new HubSessionError("CLOSE_INCOMPLETE")));
+			}
+		}
+		if (mail && !owner.mailServicesClosed) {
+			try {
+				draining.push(
+					mail.close().then(() => {
+						owner.mailServicesClosed = true;
 					}),
 				);
 			} catch {
@@ -893,6 +983,9 @@ function session(
 	nativeOwners.set(result, owner);
 	Object.defineProperty(result, "toJSON", { value: redacted });
 	Object.defineProperty(result, inspect.custom, { value: redacted });
+	const { clock, log, lifecycle } = config,
+		{ store, audit } = parts;
+	if (lifecycle) owner.maintenance = startMaintenance({ lifecycle, clock, store, audit, log });
 	return Object.freeze(result);
 }
 
@@ -975,7 +1068,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		if (!established) store.enableSnapshots(snapshots);
 		const auditKey = deriveKey.call(masterKey, "audit");
 		try {
-			audit = new AuditChain(auditKey);
+			audit = new AuditChain(auditKey, clock);
 		} finally {
 			auditKey.fill(0);
 		}

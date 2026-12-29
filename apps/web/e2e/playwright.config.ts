@@ -18,7 +18,7 @@ if (
 
 const config: PlaywrightTestConfig = defineConfig({
 	testDir: ".",
-	testMatch: "flags.spec.ts",
+	testMatch: ["flags.spec.ts", "fixture-page.spec.ts"],
 	outputDir: "dist/test-results",
 	fullyParallel: false,
 	workers: 1,

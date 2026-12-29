@@ -214,6 +214,35 @@ it("cancels a live job and never completes its old capability", () => {
 	expect(f.database.write((s) => f.queue.cancel(s, lease.job.id))).toBe(false);
 	expect(() => f.database.write((s) => f.queue.complete(s, lease))).toThrow(WorkError);
 });
+it("forgets ended jobs of one account and kind, but never an open one", () => {
+	for (let n = 10; n < 15; n++) enqueue(input(n, { maxAttempts: 1 }));
+	enqueue(input(15, { accountId: testId(4) }));
+	enqueue(input(16, { kind: "draft" }));
+	const [succeeded, failed] = [claim(ACCOUNT, testId(10)), testId(11)];
+	f.database.write((s) => f.queue.complete(s, succeeded));
+	const lost = claim(ACCOUNT, failed);
+	f.database.write((s) => f.queue.fail(s, lost));
+	for (const n of [12, 15, 16]) f.database.write((s) => f.queue.cancel(s, testId(n)));
+	const running = claim(ACCOUNT, testId(14));
+	const ids = [10, 11, 12, 13, 14, 15, 16, 99].map(testId);
+	const forget = (jobIds: readonly string[]): number =>
+		f.database.write((s) => f.queue.forget(s, ACCOUNT, "sync", jobIds));
+	const events = (): unknown =>
+		f.store.read((tx) => tx.get("SELECT count(*) AS n FROM main.events"));
+	const before = events();
+	expect(forget([])).toBe(0);
+	expect(forget(ids)).toBe(3);
+	expect(ids.map(state)).toEqual([
+		...[undefined, undefined, undefined, "PENDING", "RUNNING", "CANCELLED", "CANCELLED"],
+		undefined,
+	]);
+	expect(forget(ids)).toBe(0);
+	expect(events()).toEqual(before);
+	for (const damaged of [["DYTEST"], [testId(12), 12], new Proxy([testId(12)], {}), testId(12)])
+		expect(() => forget(damaged as never)).toThrow(WorkError);
+	f.database.write((s) => f.queue.complete(s, running));
+	expect(state(testId(14))).toBe("SUCCEEDED");
+});
 it("joins consumer state, enqueue, event and actual audit in one native commit", () => {
 	f.database.write((s) => {
 		s.sql.run("UPDATE main.consumer_state SET value=1 WHERE id=1");

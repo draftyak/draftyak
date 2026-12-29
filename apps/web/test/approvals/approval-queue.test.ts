@@ -357,6 +357,28 @@ describe("ApprovalQueue", () => {
 		expect(screen.queryByRole("link")).toBeNull();
 	});
 
+	it("shows the marks that would turn an attachment's name around", () => {
+		const input = review();
+		const attachments = [
+			{
+				filename: "DYTEST-\u202efdp.exe",
+				contentType: "text/plain" as const,
+				size: 4,
+				sha256: "d".repeat(64),
+			},
+		];
+		render(
+			createElement(ApprovalQueue, {
+				items: [item()],
+				reviews: [{ ...input, snapshot: { ...input.snapshot, attachments } }],
+			}),
+		);
+		expect(
+			within(screen.getByRole("list", { name: "Proposal attachments" })).getByRole("listitem")
+				.textContent,
+		).toBe("DYTEST-\\u{202E}fdp.exe, text/plain, 4 bytes");
+	});
+
 	it("preserves a legacy absent sharing fact without inventing false", () => {
 		const input = review();
 		const { snapshot } = input;

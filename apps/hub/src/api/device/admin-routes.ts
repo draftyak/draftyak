@@ -76,7 +76,8 @@ export const isAdminDeviceRequest = (request: {
 }): request is AdminDeviceRequest => isAdminDeviceRoute(request.route);
 
 export function matchAdminDeviceRoute(target: string): AdminDeviceRoute | undefined {
-	return target.startsWith(REVIEW_PREFIX) ? "operation-review" : PATHS.get(target);
+	if (!target.startsWith(REVIEW_PREFIX)) return PATHS.get(target);
+	return target.includes("/", REVIEW_PREFIX.length) ? undefined : "operation-review";
 }
 export function adminDeviceRouteMethod(route: AdminDeviceRoute): string | undefined {
 	return CATALOGUE.get(route)?.method;

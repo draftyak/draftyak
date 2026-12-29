@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { types } from "node:util";
 import { INBOX_RESPONSE_BYTES } from "@draftyak/protocol/inbox-api";
+import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
 import {
@@ -55,7 +56,8 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
 			path.startsWith(SCHEDULING_BASE) ||
-			listMaxBytes(path) !== undefined)
+			listMaxBytes(path) !== undefined ||
+			isDraftApiPath(path))
 	);
 }
 
@@ -67,14 +69,17 @@ export async function readNativeHttpOperation(
 	const path = request.url;
 	if (typeof method !== "string" || !isNativeHttpPath(path) || request.aborted || request.destroyed)
 		throw new NativeHttpRequestError();
-	const put = method === "PUT" && path === "/api/v1/settings";
+	const maxBytes =
+		method === "PUT" && path === "/api/v1/settings"
+			? SETTINGS_BYTES
+			: draftRequestBytes(method, path);
 	const length = request.headers["content-length"];
 	let expected = 0;
-	if (put) {
+	if (maxBytes > 0) {
 		if (
 			typeof length !== "string" ||
-			!/^[1-9][0-9]{0,3}$/.test(length) ||
-			Number(length) > SETTINGS_BYTES ||
+			!/^[1-9][0-9]{0,6}$/.test(length) ||
+			Number(length) > maxBytes ||
 			!/^application\/json(?:;\s*charset=utf-8)?$/i.test(request.headers["content-type"] ?? "")
 		)
 			throw new NativeHttpRequestError();
@@ -128,7 +133,7 @@ export async function readNativeHttpOperation(
 		request.once("error", fail);
 		request.once("close", fail);
 	});
-	return Object.freeze({ method, path, body: put ? body : undefined });
+	return Object.freeze({ method, path, body: maxBytes > 0 ? body : undefined });
 }
 
 /** Bounds the genuine router result before the attachment copies it for framing. */
@@ -152,7 +157,9 @@ export function nativeHttpResponseBytes(
 		? ACCOUNT_BYTES
 		: request.method === "GET" && request.path.startsWith(SCHEDULED_SENDS_PATH)
 			? SCHEDULED_PAGE_MAX_BYTES
-			: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
+			: isDraftApiPath(request.path)
+				? draftResponseBytes(request.path)
+				: (listMaxBytes(request.path) ?? SETTINGS_BYTES);
 	if (
 		types.isSharedArrayBuffer(buffer) ||
 		resizable?.call(buffer) === true ||

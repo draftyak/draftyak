@@ -244,6 +244,7 @@ function sameBinding(left: CredentialBinding, right: CredentialBinding): boolean
 		left.ownerKind === right.ownerKind && left.ownerId === right.ownerId && left.kind === right.kind
 	);
 }
+/** Any provider kind may stand here: describe() refuses one that isn't the credential's own. */
 function captureUse(raw: CredentialUse): CredentialUse {
 	const use = fields(raw, ["reference", "generation", "binding", "signal"]);
 	const binding = fields(use.binding, ["ownerKind", "ownerId", "kind"]);
@@ -252,7 +253,7 @@ function captureUse(raw: CredentialUse): CredentialUse {
 		!Number.isSafeInteger(use.generation) ||
 		Number(use.generation) < 1 ||
 		binding.ownerKind !== "provider" ||
-		binding.kind !== "provider-key" ||
+		typeof binding.kind !== "string" ||
 		typeof binding.ownerId !== "string"
 	)
 		refuse();
@@ -262,7 +263,7 @@ function captureUse(raw: CredentialUse): CredentialUse {
 		binding: Object.freeze({
 			ownerKind: "provider",
 			ownerId: binding.ownerId,
-			kind: "provider-key",
+			kind: binding.kind,
 		}),
 		signal: signal(use.signal),
 	});
