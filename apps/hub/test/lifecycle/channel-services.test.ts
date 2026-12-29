@@ -10,20 +10,27 @@ import type {
 	ChannelServicesOptions,
 } from "../../src/lifecycle/channel-services.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { PluginActivation } from "../../src/plugins/supervisor/activation.ts";
 import type { ChannelPageAnswer, ChannelPort } from "../../src/sync/jobs.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
+vi.mock("../../src/lifecycle/session.ts", async (importOriginal) => {
+	const original = await importOriginal<typeof import("../../src/lifecycle/session.ts")>();
+	return { ...original, nativePluginActivations: vi.fn(original.nativePluginActivations) };
+});
 const [
 	{ CredentialVault },
 	{ newId },
 	{ MasterKey },
 	{ ChannelServicesError, createChannelServices },
-	{ nativeMailServices },
+	{ nativeMailServices, nativePluginActivations },
 	{ createHubLifecycle, HUB_DRAIN_MS },
 	{ FakeClock, settle },
 	{ emailMessage },
 	{ MAIL_KEY, mailHub },
+	{ RETRY_PAUSE_MS },
+	{ HubStore },
 ] = await Promise.all([
 	import("../../src/credentials/vault.ts"),
 	import("../../src/kernel/ids.ts"),
@@ -34,6 +41,8 @@ const [
 	import("../kernel/fake-clock.ts"),
 	import("../sync/apply-fixture.ts"),
 	import("./mail-services-fixture.ts"),
+	import("../../src/plugins/activation/runtime.ts"),
+	import("../../src/store/store.ts"),
 ]);
 
 const CANARY = "DYTEST-PRIVATE-CHANNEL";
@@ -729,6 +738,28 @@ describe("trouble with one channel", () => {
 		await expect(plugins.start("channel-slack")).rejects.toMatchObject({
 			name: "PluginActivationError",
 		});
+	});
+
+	it("starts no plugin while the hub can't answer it", async () => {
+		const h = await harness();
+		const email = fakeService();
+		const { start } = await h.launch();
+		start({ channels: { email: email.create } });
+		const { plugins } = email.create.mock.calls[0]?.[0] ?? expect.unreachable();
+		const activation = {} as PluginActivation;
+		vi.mocked(nativePluginActivations)
+			.mockClear()
+			.mockResolvedValueOnce({ start: async () => activation } as never);
+		const locked = vi.spyOn(HubStore.prototype, "assertMasterKey").mockImplementation(() => {
+			throw new Error(CANARY);
+		});
+		await expect(plugins.start("channel-gmail")).rejects.toThrow();
+		expect(nativePluginActivations).not.toHaveBeenCalled();
+		expect(h.troubles).toEqual(["CHANNEL_PLUGINS_UNAVAILABLE"]);
+
+		locked.mockRestore();
+		await h.pass(RETRY_PAUSE_MS);
+		expect(await plugins.start("channel-gmail")).toBe(activation);
 	});
 
 	it("says once that it fails, until it works again", async () => {

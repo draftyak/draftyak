@@ -253,9 +253,10 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 	async function activations(): Promise<PluginActivations> {
 		try {
 			if (ending) refuseActivation();
-			// Without the host nothing answers a process, so none may start. It is asked for each time, as
-			// a session gets one only after its owner has confirmed the desktop.
-			nativeChannelHost(session);
+			// Without the host nothing answers a process, so none may start. Asking for a part of it makes
+			// the hub build it. That happens each time, as a session gets one only after its owner has
+			// confirmed the desktop.
+			void nativeChannelHost(session).tickets;
 			const opened = await nativePluginActivations(session);
 			noPlugins = false;
 			return opened;
