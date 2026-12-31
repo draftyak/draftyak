@@ -164,7 +164,7 @@ describe("the parts of a file", () => {
 		expect(worker.asked).toEqual([sha256(file)]);
 	});
 
-	it("aren't given when the stored mail is gone or its file isn't the listed one", async () => {
+	it("aren't given when the stored mail or its file isn't the listed one, or is gone", async () => {
 		const file = fileOf(1000, 6);
 		const mine = box();
 		const first = await receive(mine, file);
@@ -179,12 +179,18 @@ describe("the parts of a file", () => {
 		}
 		worker.change = undefined;
 		expect(await ask(attachments, first.messageId, file)).toBeDefined();
-		const second = await receive(mine, file);
-		f.session.store.write((tx) =>
-			tx.run("DELETE FROM main.rawcontent_chunks WHERE object_id=?", [second.raw.ref]),
-		);
+		const gone = await receive(mine, file);
+		const swapped = await receive(mine, file, fileOf(9, 7));
+		f.session.store.write((tx) => {
+			tx.run("DELETE FROM main.rawcontent_chunks WHERE object_id=?", [gone.raw.ref]);
+			// The other mail has the same file in it.
+			const to = [first.raw.ref, swapped.messageId];
+			tx.run("UPDATE main.content_messages SET raw_ref=? WHERE id=?", to);
+			tx.run("UPDATE main.content_parsed_messages SET raw_ref=? WHERE message_id=?", to);
+		});
 		worker.asked.length = 0;
-		await expect(ask(attachments, second.messageId, file)).rejects.toMatchObject(UNAVAILABLE);
+		for (const { messageId } of [gone, swapped])
+			await expect(ask(attachments, messageId, file)).rejects.toMatchObject(UNAVAILABLE);
 		expect(worker.asked).toEqual([]);
 	});
 });
@@ -210,9 +216,9 @@ describe("a kept file", () => {
 		expect(worker.asked).toHaveLength(2);
 	});
 
-	it("goes with its message, with its account and with the hub", async () => {
+	it("goes with its message, with its mail, with its account and with the hub", async () => {
 		const file = fileOf(1000, 9);
-		for (const end of ["message", "account", "hub"]) {
+		for (const end of ["message", "mail", "account", "hub"]) {
 			const mine = box();
 			const record = await receive(mine, file);
 			const attachments = open();
@@ -221,6 +227,7 @@ describe("a kept file", () => {
 			attachments.recheck();
 			expect(wiped(kept), end).toBe(false);
 			if (end === "message") mine.remove(record);
+			if (end === "mail") await mine.reparse(record);
 			if (end === "account") mine.changeMode("read_only");
 			if (end === "hub") await attachments.close();
 			attachments.recheck();
@@ -229,7 +236,7 @@ describe("a kept file", () => {
 				await expect(ask(attachments, record.messageId, file)).rejects.toMatchObject(UNAVAILABLE);
 			else expect(await ask(attachments, record.messageId, file)).toBeUndefined();
 		}
-		expect(worker.asked).toHaveLength(3);
+		expect(worker.asked).toHaveLength(4);
 	});
 
 	it("makes room for the next one, the one used longest ago first", async () => {
@@ -281,7 +288,12 @@ describe("while a file is being unpacked", () => {
 		release = hold();
 		const late = ask(attachments, next.messageId, file);
 		await vi.waitFor(() => expect(worker.asked).toHaveLength(2));
-		const closed = attachments.close();
+		let done = false;
+		const closed = attachments.close().then(() => {
+			done = true;
+		});
+		await settle();
+		expect(done).toBe(false);
 		release();
 		await expect(late).rejects.toMatchObject(UNAVAILABLE);
 		await closed;
