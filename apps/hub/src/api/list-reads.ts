@@ -4,7 +4,11 @@ import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { effectiveCapabilities } from "../authz/decide.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { type DeviceFacts, DeviceRegistry } from "../identity/devices.ts";
-import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
+import {
+	assertHubSessionAdmission,
+	type HubSession,
+	openNativePlugins,
+} from "../lifecycle/session.ts";
 import { openedNativePluginRegistry, PluginRegistryError } from "../plugins/registry/index.ts";
 import { HubStore, type SqlReader } from "../store/store.ts";
 import { type PluginList, pluginList } from "./list-plugins.ts";
@@ -91,6 +95,8 @@ export function createNativeListReads(session: HubSession): NativeListReads {
 		},
 		listPlugins(peer: NativeDevicePeer): PluginList {
 			return administered(peer, (db) => {
+				// Whoever looks at the plugins again gets another try after an opening that failed.
+				openNativePlugins(session);
 				const registry = openedNativePluginRegistry(session);
 				if (!registry) throw new PluginRegistryError("unavailable");
 				return pluginList(registry, db);

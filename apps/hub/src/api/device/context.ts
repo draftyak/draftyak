@@ -50,8 +50,8 @@ import {
 	type HubSessionOptions,
 	nativeDeviceAuthority,
 	nativePairingWindows,
-	nativePluginActivations,
 	openHubSession,
+	openNativePlugins,
 	startNativeApprovals,
 } from "../../lifecycle/session.ts";
 import {
@@ -369,11 +369,6 @@ function status(owner: Owner, peer: NativeDevicePeer, config: NativeDeviceApiCon
 	return result;
 }
 
-/** This reads all of the app's files, so what is being answered goes first. */
-function openPlugins(session: HubSession): void {
-	setImmediate(() => void nativePluginActivations(session).catch(() => undefined));
-}
-
 async function bootstrap(
 	owner: Owner,
 	peer: NativeDevicePeer,
@@ -396,7 +391,7 @@ async function bootstrap(
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		admitted(owner);
 		// The hub started without an owner, and then the plugins can't be opened.
-		openPlugins(session);
+		openNativePlugins(session);
 		return result;
 	} finally {
 		session.devices.discard(prepared);
@@ -759,7 +754,7 @@ async function openContext(
 		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
-		if (startup && session.devices.currentState().bootstrapDone) openPlugins(session);
+		if (startup && session.devices.currentState().bootstrapDone) openNativePlugins(session);
 		return context;
 	} catch (error) {
 		if (!owner.session) throw error;

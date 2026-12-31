@@ -474,3 +474,15 @@ it("opens the plugins at a later request when that failed, and closes them with 
 	expect(destroy).toHaveBeenCalledOnce();
 	await until(() => !isAlive(pid));
 });
+
+it("opens the plugins again when their list is asked for after that failed", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	let passed = 0;
+	const clock = { ...systemClock, monotonicMs: () => systemClock.monotonicMs() + passed };
+	Object.assign(folders, { failAt: 1, failed: 0 });
+	const { f, hub } = await start({ bundles, clock });
+	await until(() => folders.failed === 1);
+	expect(await listed(hub, f.device)).toBeUndefined();
+	passed += RETRY_PAUSE_MS;
+	expect(await offered(hub, f.device)).toMatchObject({ pluginId: gmail.id, state: "available" });
+});

@@ -462,6 +462,13 @@ export async function nativePluginActivations(session: unknown): Promise<PluginA
 		throw new HubSessionError("PLUGINS_UNAVAILABLE");
 	}
 }
+/**
+ * Opens the plugins if nothing did yet, or tries again some time after that failed. It reads all of
+ * the app's files, so what is being answered goes first.
+ */
+export function openNativePlugins(session: unknown): void {
+	setImmediate(() => void nativePluginActivations(session).catch(() => undefined));
+}
 /** Deep consuming seam for the channels that connect accounts and start plugin processes for them. */
 export function nativeChannelHost(session: unknown): NativeChannelHost {
 	try {
