@@ -24,6 +24,7 @@ const config: UserConfig = defineConfig({
 		{ from: "src/plugins/activation/migrations/*.sql", to: "dist/plugins/activation/migrations" },
 		{ from: "src/accounts/migrations/*.sql", to: "dist/accounts/migrations" },
 		{ from: "src/policy/consent-migrations/*.sql", to: "dist/consent-migrations" },
+		{ from: "src/ai/run-migrations/*.sql", to: "dist/ai/run-migrations" },
 		{ from: "src/sync/migrations/*.sql", to: "dist/sync/migrations" },
 		{ from: "src/identity/challenges-migrations/*.sql", to: "dist/identity/challenges-migrations" },
 		{ from: "src/outbox/verifier-migrations/*.sql", to: "dist/outbox/verifier-migrations" },
@@ -36,6 +37,10 @@ const config: UserConfig = defineConfig({
 		{
 			from: "src/identity/pending-admin/migrations/*.sql",
 			to: "dist/identity/pending-admin/migrations",
+		},
+		{
+			from: "src/identity/hub-key-rotation/migrations/*.sql",
+			to: "dist/identity/hub-key-rotation/migrations",
 		},
 		{ from: "src/sync/raw-migrations/*.sql", to: "dist/sync/raw-migrations" },
 		{ from: "src/sync/chat-migrations/*.sql", to: "dist/chat-migrations" },

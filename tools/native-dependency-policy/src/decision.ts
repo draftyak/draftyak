@@ -38,7 +38,7 @@ const FIXED_EXPIRY_ADVISORIES = new Set([
 // This exact graph also contains the time-bounded duplicate-version scope.
 export const CURRENT_FINITE_GRAPH_TERM: Readonly<{ digest: string; expiresAt: number }> =
 	Object.freeze({
-		digest: "4931914e2b28ecbca9430d486c08013486e0230dd87414663a894670a20933fa",
+		digest: "3de9e7a425e39b66e256e3128ea8de517490c2da0d9a4d926d3a210718892ee8",
 		expiresAt: FINITE_EXPIRY,
 	});
 

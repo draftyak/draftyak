@@ -83,7 +83,7 @@ export function tamper(f: Fixture, table: "approvals" | "audit_events", change: 
 }
 /** Makes one statement fail, or do something else, while the work runs, by another connection's trigger. */
 export function withFault(
-	f: Fixture,
+	f: Pick<Fixture, "native">,
 	statement: string,
 	work: () => void,
 	instead = "SELECT RAISE(ABORT,'DYTEST fault')",
@@ -316,7 +316,7 @@ const rows = (value: unknown): unknown =>
 	);
 
 function signature(
-	f: Fixture,
+	f: Pick<Fixture, "native">,
 	purpose: "outbox" | "approvals" | "drafts",
 	domain: string,
 	value: unknown,
@@ -333,7 +333,7 @@ function signature(
 }
 /** Rewrites an outbox row with a valid signature, which only code with the hub's key can do. */
 export function resignItem(
-	f: Fixture,
+	f: Pick<Fixture, "native">,
 	id: string,
 	change: (payload: Record<string, unknown>) => void,
 	within?: SqlTransaction,

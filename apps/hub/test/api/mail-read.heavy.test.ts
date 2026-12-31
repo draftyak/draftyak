@@ -359,6 +359,84 @@ describe("what is shown", () => {
 	});
 });
 
+describe("mail in the trash or marked as spam", () => {
+	const idsOn = (page: MessagePage): string[] => page.messages.map(({ id }) => id);
+
+	it.each(["TRASH", "SPAM"])("is left out under %s and comes back as it was", async (label) => {
+		const box = await f.mailbox();
+		const [older, newer] = box.seed([
+			{ thread: "a", at: 1000, labels: ["INBOX", "Alpha"], mail: { subject: "Older" } },
+			{ thread: "a", at: 3000, labels: ["INBOX", "UNREAD"], mail: { subject: "Newer" } },
+			{ thread: "b", at: 2000 },
+		]) as [string, string];
+		const before = conversations(box.id);
+		const id = before.conversations[0]?.id as string;
+		const list = messages(id);
+		const bodies = [messageBody(older), messageBody(newer)];
+		expect(idsOn(list)).toEqual([newer, older]);
+
+		box.relabel(newer, ["UNREAD", label]);
+		expect(conversations(box.id).conversations).toMatchObject([
+			{ threadId: "b" },
+			{ id, lastMessageAt: 1000, read: true, archived: false, labelIds: ["Alpha", "INBOX"] },
+		]);
+		expect(idsOn(messages(id))).toEqual([older]);
+
+		box.relabel(newer, ["INBOX", "UNREAD"]);
+		box.relabel(older, ["INBOX", "Alpha", label]);
+		expect(conversations(box.id).conversations).toMatchObject([
+			{ id, lastMessageAt: 3000, subject: { text: "Newer" }, labelIds: ["INBOX", "UNREAD"] },
+			{ threadId: "b" },
+		]);
+		expect(idsOn(messages(id))).toEqual([newer]);
+
+		box.relabel(newer, [label]);
+		expect(conversations(box.id).conversations.map((row) => row.id)).not.toContain(id);
+		expect(get(messagesPath(id))).toEqual(NOT_FOUND);
+		expect([messageBody(older), messageBody(newer)]).toEqual(bodies);
+
+		box.relabel(older, ["INBOX", "Alpha"]);
+		box.relabel(newer, ["INBOX", "UNREAD"]);
+		expect(conversations(box.id)).toEqual(before);
+		expect(messages(id)).toEqual(list);
+	});
+
+	it("doesn't shorten a page", async () => {
+		const box = await f.mailbox();
+		const labels = ["INBOX", "TRASH", "SPAM"];
+		box.seed(
+			Array.from({ length: 160 }, (_, index) => ({
+				thread: `t${index}`,
+				at: index,
+				labels: [labels[index % 3] as string],
+			})),
+		);
+		const ids = box.seed(
+			Array.from({ length: 160 }, (_, index) => ({
+				thread: "a",
+				at: 1000 + index,
+				labels: [labels[index % 3] as string],
+			})),
+		);
+		const rows = allConversations(box.id);
+		expect(rows.map((page) => page.length)).toEqual([50, 5]);
+		const list = allMessages(rows[0]?.[0]?.id as string);
+		expect(list.map((page) => page.length)).toEqual([50, 4]);
+		expect(list.flat().map(({ id }) => id)).toEqual(
+			ids.filter((_, index) => index % 3 === 0).toReversed(),
+		);
+	});
+
+	it("isn't mail under another label that only looks like these", async () => {
+		const box = await f.mailbox();
+		const labels = ["trash", "Spam", "TRASHED", "SPAM/2026", '","TRASH'];
+		const ids = box.seed(labels.map((label, at) => ({ thread: "a", at, labels: [label] })));
+		const [row] = conversations(box.id).conversations;
+		expect(row).toHaveProperty("labelIds", labels.toSorted());
+		expect(idsOn(messages(row?.id as string))).toEqual(ids.toReversed());
+	});
+});
+
 describe("pages", () => {
 	it("walks 120 conversations of three milliseconds without a gap or a repeat", async () => {
 		const box = await f.mailbox();

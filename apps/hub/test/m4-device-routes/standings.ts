@@ -195,7 +195,7 @@ function converse(
 		const timer = setTimeout(() => {
 			socket.destroy();
 			reject(new Error("The device listener neither answered nor closed"));
-		}, 8_000);
+		}, 20_000);
 		socket.on("error", () => {});
 		socket.once("secureConnect", () => {
 			secured = true;

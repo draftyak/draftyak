@@ -80,6 +80,7 @@ function open(
 // later file documents. A table that is new and not named here must be empty.
 function upgraded(old: Rows): Rows {
 	const rows = (table: string): readonly Row[] => old[table] ?? [];
+	const unknown = ({ id }: Row): Row => ({ message_id: id as string, token: "?", held: null });
 	return {
 		...old,
 		// core 0002: syncing starts unpaused.
@@ -111,11 +112,19 @@ function upgraded(old: Rows): Rows {
 		})),
 		// content 0005: every stored body is numbered and indexed.
 		// content 0007: the old digest covers the labels of that time, so they stay with the text.
+		// content 0009: the subject and the mailboxes stand beside the body and are indexed with it.
 		content_parsed_messages: searchable(rows("content_parsed_messages")).map((row) => ({
 			digest_labels: rows("content_messages").find((message) => message.id === row.message_id)
 				?.label_json as string,
 			...row,
 		})),
+		// content 0008 and chatcontent 0002: what an old message holds is unknown.
+		content_message_tokens: old.content_message_tokens ?? rows("content_messages").map(unknown),
+		chatcontent_message_tokens:
+			old.chatcontent_message_tokens ??
+			rows("chatcontent_messages")
+				.filter(({ deleted }) => !deleted)
+				.map(unknown),
 	};
 }
 

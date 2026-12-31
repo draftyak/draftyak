@@ -1,7 +1,7 @@
 import { inspect } from "node:util";
 import type { OperationRequest, SignedEnvelope } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdminAcceptContext } from "../../src/identity/challenges-admin.ts";
 import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
 import type {
@@ -20,6 +20,7 @@ import type { ServiceFixture } from "./service-fixture.ts";
 requireLoopbackNetworkGuard();
 const { count, envelope, refusal, refusalOf, refused, row, SAS } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
+const { FakeClock, settle } = await import("../kernel/fake-clock.ts");
 const { NativeAccounts } = await import("../../src/accounts/records.ts");
 const { Authorizer } = await import("../../src/authz/authorizer.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
@@ -188,6 +189,21 @@ function channel(f: Pick<ServiceFixture, "session" | "key" | "time" | "clock" | 
 		},
 	};
 	return { account, signIn, connect, write, save, database, disconnect, purge };
+}
+
+/** The channel undoes the change after all and doesn't say so. */
+function takenBack<T>(
+	{ write }: Pick<AccountDisconnectPort, "write">,
+	work: (scope: WorkScope, sql: SqlTransaction) => T,
+): T {
+	try {
+		return write((scope, sql) => {
+			work(scope, sql);
+			throw new ChannelError("GMAIL_DISCONNECT_REFUSED");
+		});
+	} catch {
+		return undefined as T;
+	}
 }
 
 const connecting = (id: string): OperationRequest => ({ kind: "account.connect", ids: [id] });
@@ -517,6 +533,7 @@ describe("disconnecting an account", () => {
 						}),
 				},
 			],
+			[f.createAccount(), { write: (work) => takenBack(disconnect, work) }],
 			[
 				f.createAccount(),
 				{
@@ -585,6 +602,156 @@ describe("disconnecting an account", () => {
 		expect(await refusalOf(second.accept())).toEqual(STALE);
 		expect(refusal(() => service.open(f.device.peer, disconnecting(accountId)))).toEqual(STALE);
 		expect(purge.steps).toEqual([`run ${accountId}`]);
+	});
+
+	it.each([
+		["saved", true],
+		["taken back", false],
+	] as const)(
+		"when nobody can say what became of the approval, deletes only if it was saved (%s)",
+		async (_name, saved) => {
+			const f = await setup();
+			const { disconnect, purge } = channel(f);
+			let busy: Promise<unknown> | undefined;
+			const clock: TimerClock = {
+				...f.clock,
+				async after(ms) {
+					checkWait(ms);
+					await busy;
+				},
+			};
+			const accountId = f.createAccount();
+			const write: AccountDisconnectPort["write"] = (work) => {
+				const done = saved ? disconnect.write(work) : takenBack(disconnect, work);
+				// Until this has ended, nobody can read the store.
+				busy = f.session.store.migrate("core");
+				return done;
+			};
+			const service = createPendingAdminService(
+				createNativeApprovalsHandle(f.session, f.key, clock, {
+					disconnect: () => ({ ...disconnect, write }),
+				}),
+			);
+			const { id, accept } = approval(f, service, disconnecting(accountId));
+			expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+			await busy;
+			if (saved)
+				await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+			await service.close();
+			if (saved) return;
+			expect(purge.steps).toEqual([]);
+			expect(f.account(accountId).status).toBe("active");
+			expect(row(f, id)?.consumed_at).toBeNull();
+		},
+	);
+
+	it("runs one deletion when an approval that was taken back is repeated, and starts it at once", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const clock = new FakeClock(f.time.wall, f.time.mono);
+		const accountId = f.createAccount();
+		let busy: Promise<unknown> | undefined;
+		const lock = (): void => {
+			// Until this has ended, nobody can read the store.
+			busy = f.session.store.migrate("core");
+		};
+		const write: AccountDisconnectPort["write"] = (work) => {
+			if (busy) return disconnect.write(work);
+			const done = takenBack(disconnect, work);
+			lock();
+			return done;
+		};
+		const run = vi.fn(disconnect.run).mockRejectedValueOnce(new ChannelError("GMAIL_PURGE_FAILED"));
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, write, run }),
+			}),
+		);
+		const waits = () => clock.pending().map(({ ms }) => ms);
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+		await busy;
+		// The first deletion can't read the store either, twice, and rests for longer each time.
+		expect(waits()).toEqual([15_000]);
+		lock();
+		clock.elapse();
+		await busy;
+		expect(waits()).toEqual([15_000]);
+		clock.elapse();
+		await settle();
+		expect(waits()).toEqual([15_000]);
+		expect(run).not.toHaveBeenCalled();
+
+		const { promise, resolve } = Promise.withResolvers<void>();
+		purge.hold.run = promise;
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		await expect.poll(() => run.mock.calls).toHaveLength(1);
+		await settle();
+		// This try failed, so the next one comes after the first pause again.
+		for (const wait of clock.pending()) clock.elapse(wait);
+		await settle();
+		expect(purge.steps).toEqual([`run ${accountId}`]);
+		expect(waits()).toEqual([]);
+		resolve();
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+		await service.close();
+		expect(run).toHaveBeenCalledTimes(2);
+	});
+
+	it("deletes after a repeated approval, also when the first deletion found nothing and ended", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const clock = new FakeClock(f.time.wall, f.time.mono);
+		const accountId = f.createAccount();
+		let busy: Promise<unknown> | undefined;
+		const write: AccountDisconnectPort["write"] = (work) => {
+			if (busy) return disconnect.write(work);
+			const done = takenBack(disconnect, work);
+			// Until this has ended, nobody can read the store.
+			busy = f.session.store.migrate("core");
+			return done;
+		};
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, write }),
+			}),
+		);
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+		await busy;
+		expect(clock.pending().map(({ ms }) => ms)).toEqual([15_000]);
+		clock.elapse();
+		await settle();
+		expect(clock.pending()).toEqual([]);
+		expect(purge.steps).toEqual([]);
+
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+		await service.close();
+	});
+
+	it("lets the hub close when a deletion goes on after it was told to stop", async () => {
+		const f = await setup();
+		const { disconnect } = channel(f);
+		const waits: number[] = [];
+		const clock: TimerClock = {
+			...f.clock,
+			async after(ms) {
+				waits.push(checkWait(ms));
+			},
+		};
+		const run = vi.fn<AccountDisconnectPort["run"]>(() => new Promise(() => {}));
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, clock, {
+				disconnect: () => ({ ...disconnect, run }),
+			}),
+		);
+		await approval(f, service, disconnecting(f.createAccount())).accept();
+		await expect.poll(() => run.mock.calls).toHaveLength(1);
+		expect(waits).toEqual([]);
+		await service.close();
+		expect(run.mock.calls[0]?.[1].aborted).toBe(true);
+		expect(waits).toEqual([5_000]);
 	});
 
 	it("deletes at once when the channel fails after its commit", async () => {

@@ -3,6 +3,7 @@ import { DataClass, type HubDataClass } from "@draftyak/protocol/data-class";
 import { RoutingDestination } from "@draftyak/protocol/entities/routing";
 import { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import { canonicalize } from "@draftyak/protocol/jcs";
+import { DisplayName } from "@draftyak/protocol/pairing";
 import { Ulid } from "@draftyak/protocol/scalars";
 import { fields } from "../jobs/values.ts";
 
@@ -11,6 +12,14 @@ export type ProviderContentClass = Extract<HubDataClass, "gmail.content" | "slac
 export type ProviderEndpointDestination = Extract<
 	RoutingDestination,
 	"local" | "local-network" | "cloud"
+>;
+/**
+ * Where a route leads, in the words the owner is shown. `cloud` is any public address but a
+ * provider's own: only the owner's word says that nothing there trains on the content.
+ */
+export type ProviderDestination = Extract<
+	RoutingDestination,
+	"local" | "local-network" | "cloud-no-train" | "cloud-consumer-plan" | "cloud"
 >;
 export type ProviderConsentProvider = ProviderContentClass extends `${infer Area}.content`
 	? Area
@@ -24,6 +33,13 @@ const endpointDestinations: ReadonlySet<ProviderEndpointDestination> = new Set([
 	"local-network",
 	"cloud",
 ]);
+const providerDestinations: ReadonlySet<ProviderDestination> = new Set([
+	"local",
+	"local-network",
+	"cloud-no-train",
+	"cloud-consumer-plan",
+	"cloud",
+]);
 /** Native configuration data only; no field grants broker or account authority. */
 export interface ProviderConsentTarget {
 	readonly accountId: string;
@@ -32,6 +48,8 @@ export interface ProviderConsentTarget {
 	readonly provider: ProviderConsentProvider;
 	readonly providerName: string;
 	readonly endpoint: string;
+	/** Where the endpoint led when the owner chose; anywhere else is another provider. */
+	readonly destination: ProviderDestination;
 	readonly training: TrainingPosture;
 }
 export interface ProviderConsentAcknowledgement {
@@ -53,6 +71,7 @@ const targetKeys = [
 	"provider",
 	"providerName",
 	"endpoint",
+	"destination",
 	"training",
 ] as const;
 
@@ -95,14 +114,21 @@ export function captureProviderConsentTarget(input: unknown): ProviderConsentTar
 		const contentClass = providerContentClass(data.provider);
 		if (typeof data.training !== "string") throw refused();
 		const training = TrainingPosture.safeParse(data.training);
-		if (!training.success) throw refused();
+		if (
+			!training.success ||
+			!providerDestinations.has(data.destination as ProviderDestination) ||
+			!DisplayName.safeParse(data.providerName).success
+		)
+			throw refused();
 		return Object.freeze({
 			accountId: checkedId(data.accountId),
 			instanceId: checkedId(data.instanceId),
 			profileId: text(data.profileId, 128),
 			provider: contentClass === "gmail.content" ? "gmail" : "slack",
-			providerName: text(data.providerName, 128),
+			// The approval's own rule for names: what the owner read is kept character for character.
+			providerName: data.providerName as string,
 			endpoint,
+			destination: data.destination as ProviderDestination,
 			training: training.data,
 		});
 	} catch {

@@ -16,6 +16,7 @@ import {
 	type PluginActivations,
 	type PluginActivationsOptions,
 } from "./service.ts";
+import { stageShippedPlugins } from "./shipped.ts";
 
 export type NativePluginActivationsOptions = Pick<
 	PluginActivationsOptions,
@@ -43,7 +44,12 @@ async function open(
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 	}
-	return openPluginActivations({
+	let service: PluginActivations | undefined;
+	const makeReady = (): void => {
+		// An opening service already tells of what is off; the call after it covers every plugin.
+		if (service) void stageShippedPlugins(service, release);
+	};
+	service = await openPluginActivations({
 		hub: parts.hub,
 		store: parts.store,
 		database: parts.database,
@@ -56,13 +62,21 @@ async function open(
 		stdioRoot: path.join(folder, "run"),
 		host,
 		approvals,
-		switchedOff,
+		switchedOff(instance) {
+			makeReady();
+			return switchedOff(instance);
+		},
 		surfaceReplaced,
 		clock: parts.clock,
 	});
+	makeReady();
+	return service;
 }
 
-/** The session's only one: a second would run a plugin the first is already running. */
+/**
+ * The session's only one: a second would run a plugin the first is already running. It makes the
+ * release's plugins ready for review by itself, in the background.
+ */
 export function openNativePluginActivations(
 	session: unknown,
 	options: NativePluginActivationsOptions,

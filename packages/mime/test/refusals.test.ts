@@ -2,6 +2,7 @@ import MailComposer from "nodemailer/lib/mail-composer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	type ClaimStamp,
+	isMessageId,
 	type ListHeader,
 	MAX_ATTACHMENTS,
 	MAX_BYTES,
@@ -130,6 +131,7 @@ describe("message-id grammar", () => {
 		"<abc@[IPv6:2001:db8::1]>",
 		"<a.b+c!d@example.test>",
 	])("accepts and preserves %s in all three message-id fields", async (id) => {
+		expect(isMessageId(id)).toBe(true);
 		const result = await renderMime(
 			{ ...input(), inReplyTo: id, references: [id] },
 			{ ...stamp(), messageId: id },
@@ -147,6 +149,7 @@ describe("message-id grammar", () => {
 		"<abc@[bad\\literal]>",
 		"<abc@例.example>",
 	])("refuses malformed %s in all three fields", async (id) => {
+		expect(isMessageId(id)).toBe(false);
 		for (const [value, claim] of [
 			[input(), { ...stamp(), messageId: id }],
 			[{ ...input(), inReplyTo: id }, stamp()],

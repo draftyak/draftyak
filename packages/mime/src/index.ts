@@ -93,9 +93,14 @@ export function normalizeSubject(subject: string): string {
 	return subject.replace(/\s+/g, " ").trim();
 }
 
+/** Whether a mail can carry this value, brackets included, as a Message-ID or a reference. */
+export function isMessageId(value: string): boolean {
+	return Buffer.byteLength(value) <= 250 && ID.test(value);
+}
+
 function messageId(value: string): void {
 	header(value);
-	if (!ID.test(value) || Buffer.byteLength(value) > 250) throw new MimeError("BAD_MESSAGE_ID");
+	if (!isMessageId(value)) throw new MimeError("BAD_MESSAGE_ID");
 }
 
 function stampOptions(stamp: ClaimStamp): void {

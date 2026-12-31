@@ -1,7 +1,7 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { cleanHtml } from "../src/html.ts";
-import { cleanText } from "../src/hygiene.ts";
+import { cleanText, visibleText } from "../src/hygiene.ts";
 import { ContentError } from "../src/limits.ts";
 
 describe("text hygiene", () => {
@@ -11,6 +11,10 @@ describe("text hygiene", () => {
 		);
 		expect(result.text).toBe("café\nabc end\nnext");
 		expect(result.removals.invisible).toBe(9);
+	});
+	it("reads another text as cleaning would, without changing its lines or links", () => {
+		const text = " cafe\u0301\u200b \u202ehttps://example.com/a\r\n\u0000end ";
+		expect(visibleText(text)).toBe(" caf\u00e9 https://example.com/a\r\nend ");
 	});
 	it("annotates HTTP links using only canonical hostnames", () => {
 		const result = cleanText(

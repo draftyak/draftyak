@@ -8,9 +8,13 @@ import {
 	ProposalError,
 	resetNativeOutboxProposalsForRestoreInTransaction,
 } from "../../src/outbox/propose.ts";
+import { resignItem } from "../outbox/claim-fixture.ts";
 import { type Candidate, native } from "../outbox/propose-fixture.ts";
 import {
+	advanceTo,
 	attempts,
+	claimPort,
+	claimRequest,
 	type SchedulingFixture,
 	schedulingFixture,
 	stored,
@@ -39,6 +43,42 @@ function edit(item: Candidate, body: string) {
 	);
 }
 
+/** Asks for one approval of the item. What it returns signs it and sends it with the PIN. */
+function requested(id: string) {
+	const { base, challenges } = f.expiry;
+	const challenge = challenges.issue(base.device.peer, {
+		kind: "approval.send.v1",
+		id,
+		flagsAcked: [],
+	});
+	const bytes = fromBase64Url(challenge.statement);
+	const statement = bytes && parseStatement(challenge.kind, bytes);
+	if (!statement) throw new Error("Cancel test statement missing");
+	return () =>
+		challenges.accept(base.device.peer, challenge.kind, {
+			statement: challenge.statement,
+			signature: signStatement(challenge.kind, statement, base.device.privateKey),
+			pin: native.PIN,
+		});
+}
+
+/** An open item with an unused approval. A pending one still waits for its second. */
+async function open(state: "PENDING_APPROVAL" | "APPROVED" | "SCHEDULED"): Promise<Candidate> {
+	if (state !== "PENDING_APPROVAL") return f.expiry.approve(state === "SCHEDULED" ? "at" : "now");
+	const item = f.expiry.base.proposal({ requiredApprovals: 2 });
+	await requested(item.id)();
+	return item;
+}
+
+/** The stored approvals of this item, and those of every other one. */
+function approvals(id: string) {
+	const rows = stored(f.expiry).approvals as Record<string, unknown>[];
+	return {
+		own: rows.filter((row) => row.outbox_id === id),
+		others: rows.filter((row) => row.outbox_id !== id),
+	};
+}
+
 function refused(work: () => unknown): void {
 	let failure: unknown;
 	try {
@@ -53,17 +93,16 @@ function refused(work: () => unknown): void {
 
 describe("cancelling a send", () => {
 	it.each(["PENDING_APPROVAL", "APPROVED", "SCHEDULED"] as const)(
-		"withdraws a %s item and unlocks its draft",
+		"withdraws a %s item, ends its approval and unlocks its draft",
 		async (state) => {
 			const { base, target, revisions } = f.expiry;
-			const item =
-				state === "PENDING_APPROVAL"
-					? base.proposal()
-					: await f.expiry.approve(state === "SCHEDULED" ? "at" : "now");
+			const item = await open(state);
 			const before = f.expiry.read(item.id);
 			expect(before?.state).toBe(state);
 			expect(revisions.current(item.binding).lockId).not.toBeNull();
 			expect(() => edit(item, "DYTEST too early")).toThrow();
+			const unused = approvals(item.id);
+			expect(unused.own).toMatchObject([{ consumed_at: null, voided_at: null }]);
 			const earlier = stored(f.expiry);
 			base.time.wall += 1_000;
 			base.time.mono += 1_000;
@@ -80,11 +119,18 @@ describe("cancelling a send", () => {
 			});
 			const later = stored(f.expiry);
 			const audits = later.audit.slice(earlier.audit.length) as { action: string }[];
-			expect(
-				audits.map(({ action }) => action).filter((action) => action.startsWith("outbox.")),
-			).toEqual(["outbox.cancelled"]);
+			expect(audits.map(({ action }) => action)).toEqual([
+				"approval.lapsed",
+				"draft.freeze_released",
+				"draft.unlocked",
+				"outbox.cancelled",
+			]);
 			expect(later.events.length).toBe(earlier.events.length + 1);
-			expect(later.approvals).toEqual(earlier.approvals);
+			const ended = approvals(item.id);
+			expect(ended.own).toMatchObject([
+				{ consumed_at: null, voided_at: base.time.wall, void_reason: "policy" },
+			]);
+			expect(ended.others).toEqual(unused.others);
 			expect(attempts(f.expiry, item.id)).toEqual([]);
 			const freed = revisions.current(item.binding);
 			expect(freed.lockId).toBeNull();
@@ -94,6 +140,25 @@ describe("cancelling a send", () => {
 			);
 		},
 	);
+
+	it("withdraws an item that waits for another try, although its claim has used up the lock", async () => {
+		const { base, target, revisions } = f.expiry;
+		const item = await f.expiry.approve("at");
+		const request = claimRequest(f.expiry, item.id);
+		advanceTo(f.expiry, request.window.notBefore + 1_000);
+		await claimPort(f.expiry).claim(request, new AbortController().signal);
+		// Nothing retries yet, so only a rewritten row can be in this state.
+		resignItem(base, item.id, (payload) => Object.assign(payload, { state: "RETRY_WAIT" }));
+		const used = approvals(item.id);
+		expect(used.own).toMatchObject([{ consumed_at: base.time.wall, voided_at: null }]);
+		expect(target.cancel(base.device.peer, item.id)).toMatchObject({
+			cancelled: true,
+			record: { id: item.id, state: "CANCELLED", stateReason: null },
+		});
+		expect(approvals(item.id)).toEqual(used);
+		const { draft, lockId } = revisions.current(item.binding);
+		expect({ state: draft.state, lockId }).toEqual({ state: "open", lockId: null });
+	});
 
 	it("never revives an approval, so the same draft needs a new one", async () => {
 		const { base, target } = f.expiry;
@@ -119,27 +184,14 @@ describe("cancelling a send", () => {
 	});
 
 	it("refuses an approval that was requested before the cancellation", async () => {
-		const { base, target, challenges } = f.expiry;
+		const { base, target } = f.expiry;
 		const item = base.proposal();
-		const challenge = challenges.issue(base.device.peer, {
-			kind: "approval.send.v1",
-			id: item.id,
-			flagsAcked: [],
-		});
-		const bytes = fromBase64Url(challenge.statement);
-		const statement = bytes && parseStatement(challenge.kind, bytes);
-		if (!statement) throw new Error("Cancel test statement missing");
+		const accept = requested(item.id);
 		expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(true);
-		const { approvals } = stored(f.expiry);
-		await expect(
-			challenges.accept(base.device.peer, challenge.kind, {
-				statement: challenge.statement,
-				signature: signStatement(challenge.kind, statement, base.device.privateKey),
-				pin: native.PIN,
-			}),
-		).rejects.toThrow();
+		const before = stored(f.expiry).approvals;
+		await expect(accept()).rejects.toThrow();
 		expect(f.expiry.read(item.id)?.state).toBe("CANCELLED");
-		expect(stored(f.expiry).approvals).toEqual(approvals);
+		expect(stored(f.expiry).approvals).toEqual(before);
 	});
 
 	it("changes nothing for a repeated, unknown or malformed id", async () => {

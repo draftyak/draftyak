@@ -48,11 +48,30 @@ export interface PendingAdminChallenge {
 	readonly epoch: number;
 	readonly bytes: Uint8Array;
 }
+/** Whether a kind takes this value as its secret. It keeps no reference to the bytes. */
+export type OperationSecretCheck = (secret: Uint8Array) => boolean;
 export interface PendingAdminRecords {
 	/** Runs `execute` between two authority checks and records who asked, for what and until when. */
-	open(peer: NativeDevicePeer, request: OperationRequest, execute: () => OperationReview): string;
+	open(
+		peer: NativeDevicePeer,
+		request: OperationRequest,
+		execute: () => OperationReview,
+		takesSecret?: boolean,
+	): string;
 	/** The caller's own live record; another device's id reads as unknown. */
 	find(peer: NativeDevicePeer, id: string): PendingAdminOperation;
+	/**
+	 * Keeps a copy of the one secret the caller's operation takes, in memory only. `checkOf` names
+	 * the check of the operation's kind, or none for a kind that takes no secret.
+	 */
+	hold(
+		peer: NativeDevicePeer,
+		id: string,
+		secret: Uint8Array,
+		checkOf: (kind: OperationRequest["kind"]) => OperationSecretCheck | undefined,
+	): void;
+	/** Lends the held secret to `use`, which must copy what it needs before it returns. */
+	withSecret<T>(id: string, use: (secret: Uint8Array) => T): T;
 	/** Ties the operation to its newest challenge. */
 	bind(tx: SqlTransaction, challenge: PendingAdminChallenge): void;
 	/** Spends the operation with the one challenge it is tied to. */
@@ -66,6 +85,8 @@ export interface PendingAdminRecordsOptions {
 	readonly masterKey: MasterKey;
 	readonly authorizer: Authorizer;
 	readonly clock: Clock;
+	/** Refuses an approval whose work can't start now, before its challenge is spent. */
+	readonly admit?: (operation: OperationRequest, device: string) => void;
 }
 
 interface Row {
@@ -86,6 +107,11 @@ interface Live {
 	readonly wall: number;
 	readonly expires: number;
 	readonly mono: number;
+	readonly takesSecret: boolean;
+}
+interface HeldSecret {
+	readonly bytes: Buffer;
+	readonly expiry: ReturnType<typeof setTimeout>;
 }
 const text = (column: string, bytes: number): string =>
 	`CASE WHEN typeof(${column})='text' AND length(CAST(${column} AS BLOB))<=${bytes} THEN ${column} END AS ${column}`;
@@ -95,18 +121,25 @@ const ROW = `SELECT ${text("id", 26)},${text("operation", 4096)},${text("target_
  FROM main.pending_admin_operations WHERE id=?`;
 
 const stores = new WeakMap<object, HubStore>();
+const forgetters = new WeakMap<HubStore, Set<(device: string) => void>>();
 const read = HubStore.prototype.read,
 	write = HubStore.prototype.write,
 	assertKey = HubStore.prototype.assertMasterKey;
 const derive = MasterKey.prototype.derive;
 const requireRoute = Authorizer.prototype.requirePeerRoute,
 	requireKind = Authorizer.prototype.requirePeerKind,
+	requireDevice = Authorizer.prototype.requirePeerDevice,
 	assertGrant = Authorizer.prototype.assertCurrentGrant;
 
 /** Only records created for this very store can gate its challenges. */
 export function assertPendingAdminRecords(value: unknown, store: HubStore): void {
 	if (value === null || typeof value !== "object" || stores.get(value) !== store)
 		refuse("UNAVAILABLE");
+}
+
+/** Ends what a device asked for before it lost a right, with the secrets it holds. Nothing revives. */
+export function forgetDeviceOperations(store: HubStore, device: string): void {
+	for (const forget of forgetters.get(store) ?? []) forget(device);
 }
 
 /** Whether the reviewed subject is the very target the request named. */
@@ -116,6 +149,34 @@ function describes(review: OperationReview, request: OperationRequest): boolean 
 			request.kind === "pair-confirm" &&
 			review.subject.candidate === request.ids[0] &&
 			review.subject.preset === request.preset
+		);
+	if (review.kind === "plugin.install" || review.kind === "plugin.upgrade")
+		return (
+			request.kind === review.kind &&
+			review.subject.registryId === request.ids[0] &&
+			review.subject.to.versionId === request.ids[1]
+		);
+	// The hub names the PIN itself, and a backup has no target, so neither request names one.
+	if (review.kind === "data.backup" || review.kind === "security.pin-change")
+		return request.kind === review.kind;
+	if (review.kind === "policy.routing-loosen" || review.kind === "policy.auto-draft-enable")
+		return (
+			request.kind === review.kind &&
+			review.subject.account === request.ids[0] &&
+			review.subject.instance === request.ids[1]
+		);
+	if (review.kind === "security.device-capabilities")
+		return (
+			request.kind === review.kind &&
+			review.subject.device === request.ids[0] &&
+			canonicalize(review.subject.capabilities) === canonicalize(request.capabilities)
+		);
+	if (review.kind === "access.bind-address-add")
+		return request.kind === review.kind && review.subject.address === request.address;
+	if (review.kind === "access.advertised-addresses-set")
+		return (
+			request.kind === review.kind &&
+			canonicalize(review.subject.addresses) === canonicalize(request.addresses)
 		);
 	return (
 		(review.kind === "account.connect" ||
@@ -158,6 +219,7 @@ export function createPendingAdminRecords(
 ): PendingAdminRecords {
 	const { store, masterKey, authorizer, clock } = options;
 	const live = new Map<string, Live>();
+	const secrets = new Map<string, HeldSecret>();
 	let key: Buffer | undefined;
 	guard(() => {
 		if ([store, masterKey, authorizer, clock].some(types.isProxy)) refuse("UNAVAILABLE");
@@ -193,25 +255,48 @@ export function createPendingAdminRecords(
 		now.wall > held.expires ||
 		now.mono < held.mono ||
 		now.mono - held.mono > PENDING_ADMIN_TTL_MS;
-	/** The requester's genuine record while it can still be approved. */
-	function pending(
-		db: SqlReader,
-		id: string,
-		requester: { readonly device: string; readonly user: string; readonly epoch: number },
-		now: ClockSample,
-	): { readonly row: Row; readonly held: Live } {
+	const remaining = (held: Live, now: ClockSample): number =>
+		Math.max(
+			0,
+			Math.floor(Math.min(held.expires - now.wall, PENDING_ADMIN_TTL_MS - (now.mono - held.mono))),
+		);
+	const erase = (id: string): void => {
+		const secret = secrets.get(id);
+		if (!secret) return;
+		clearTimeout(secret.expiry);
+		secret.bytes.fill(0);
+		secrets.delete(id);
+	};
+	const forget = (id: string): void => {
+		erase(id);
+		live.delete(id);
+	};
+	const forgetDevice = (device: string): void => {
+		for (const [id, held] of live) if (held.device === device) forget(id);
+	};
+	/** The requester's genuine record, whatever became of it. */
+	function owned(db: SqlReader, id: string, device: string): Row {
 		const row = load(db, id);
-		if (!row || row.device_id !== requester.device) return refuse("NOT_FOUND");
-		const held = live.get(id);
+		return row?.device_id === device ? row : refuse("NOT_FOUND");
+	}
+	/** That record while it can still be approved. */
+	function pending(
+		row: Row,
+		requester: { readonly user: string; readonly epoch: number },
+		now: ClockSample,
+	): Live {
+		const held = live.get(row.id);
 		if (
-			!held ||
-			row.consumed_at !== null ||
-			row.user_id !== requester.user ||
-			row.epoch !== requester.epoch ||
-			ended(held, now)
+			held &&
+			row.consumed_at === null &&
+			row.user_id === requester.user &&
+			row.epoch === requester.epoch &&
+			!ended(held, now)
 		)
-			return refuse("STALE");
-		return { row, held };
+			return held;
+		// Its secret goes at once, and a clock that is set back brings neither of them back.
+		if (secrets.has(row.id)) forget(row.id);
+		return refuse("STALE");
 	}
 	function requester(db: SqlReader, peer: NativeDevicePeer, request: OperationRequest) {
 		requireRoute.call(
@@ -226,7 +311,7 @@ export function createPendingAdminRecords(
 		return requireKind.call(authorizer, db, peer, request.kind);
 	}
 	function admit(device: string, now: ClockSample): void {
-		for (const [id, held] of live) if (ended(held, now)) live.delete(id);
+		for (const [id, held] of live) if (ended(held, now)) forget(id);
 		let own = 0;
 		for (const held of live.values()) if (held.device === device) own++;
 		if (live.size >= MAX_PENDING_ADMIN || own >= MAX_DEVICE_PENDING_ADMIN) refuse("UNAVAILABLE");
@@ -254,8 +339,9 @@ export function createPendingAdminRecords(
 	}
 	function challenged(tx: SqlTransaction, challenge: PendingAdminChallenge, now: ClockSample): Row {
 		assertStoreTransaction(store, tx);
-		const { row } = pending(tx, challenge.target, challenge, now);
-		if (!authorizes(challenge, row)) refuse("STALE");
+		const row = owned(tx, challenge.target, challenge.device);
+		const { takesSecret } = pending(row, challenge, now);
+		if (!authorizes(challenge, row) || (takesSecret && !secrets.has(row.id))) refuse("STALE");
 		return row;
 	}
 
@@ -264,6 +350,7 @@ export function createPendingAdminRecords(
 			peer: NativeDevicePeer,
 			request: OperationRequest,
 			execute: () => OperationReview,
+			takesSecret = false,
 		): string {
 			return guard(() => {
 				// Taken before the executor opens, so the record never outlives its operation.
@@ -293,6 +380,7 @@ export function createPendingAdminRecords(
 					wall: row.opened_at,
 					expires: row.expires_at,
 					mono: started.mono,
+					takesSecret,
 				});
 				write.call(store, (tx: SqlTransaction) => {
 					tx.run(
@@ -318,12 +406,8 @@ export function createPendingAdminRecords(
 						// Every operation needs at least this right, so an unknown id says nothing without it.
 						const grant = requireKind.call(authorizer, db, peer, "pair-confirm");
 						const now = sample(clock);
-						const { row, held } = pending(
-							db,
-							id,
-							{ device: grant.deviceId, user: grant.userId, epoch: grant.epoch },
-							now,
-						);
+						const row = owned(db, id, grant.deviceId);
+						const held = pending(row, { user: grant.userId, epoch: grant.epoch }, now);
 						const operation = requested(row);
 						requireRoute.call(authorizer, db, peer, "operation-review", { kind: operation.kind });
 						assertGrant.call(authorizer, db, grant);
@@ -332,18 +416,41 @@ export function createPendingAdminRecords(
 							operation,
 							targetDigest: row.target_digest,
 							expiresAt: row.expires_at,
-							remainingMs: Math.max(
-								0,
-								Math.floor(
-									Math.min(
-										row.expires_at - now.wall,
-										PENDING_ADMIN_TTL_MS - (now.mono - held.mono),
-									),
-								),
-							),
+							remainingMs: remaining(held, now),
 						});
 					}) as PendingAdminOperation,
 			);
+		},
+		hold(
+			peer: NativeDevicePeer,
+			id: string,
+			secret: Uint8Array,
+			checkOf: (kind: OperationRequest["kind"]) => OperationSecretCheck | undefined,
+		): void {
+			guard(() => {
+				const left = read.call(store, (db: SqlReader) => {
+					requireRoute.call(authorizer, db, peer, "operation-secret");
+					const grant = requireDevice.call(authorizer, db, peer, "admin");
+					const now = sample(clock);
+					const row = owned(db, id, grant.deviceId);
+					// Asked before the state, so that such a kind never reads as merely too late.
+					const check = checkOf(requested(row).kind) ?? refuse("NOT_FOUND");
+					const held = pending(row, { user: grant.userId, epoch: grant.epoch }, now);
+					if (secrets.has(id)) refuse("STALE");
+					if (!check(secret)) refuse("INVALID_REQUEST");
+					assertGrant.call(authorizer, db, grant);
+					return remaining(held, now);
+				}) as number;
+				const bytes = Buffer.alloc(secret.byteLength);
+				bytes.set(secret);
+				// It also goes when nobody asks for the operation again.
+				const expiry = setTimeout(forget, left + 1, id);
+				expiry.unref();
+				secrets.set(id, { bytes, expiry });
+			});
+		},
+		withSecret<T>(id: string, use: (secret: Uint8Array) => T): T {
+			return use(secrets.get(id)?.bytes ?? refuse("STALE"));
 		},
 		bind(tx: SqlTransaction, challenge: PendingAdminChallenge): void {
 			const row = challenged(tx, challenge, sample(clock));
@@ -358,18 +465,20 @@ export function createPendingAdminRecords(
 			const row = challenged(tx, challenge, now);
 			if (row.challenge_id !== challenge.id || row.statement_digest !== sha256Hex(challenge.bytes))
 				refuse("CHALLENGE_INVALID");
+			options.admit?.(requested(row), row.device_id);
 			change(tx, row, { ...row, consumed_at: now.wall });
 		},
-		settle(id: string): void {
-			live.delete(id);
-		},
+		settle: forget,
 		lock(): void {
 			key?.fill(0);
 			key = undefined;
+			for (const id of [...secrets.keys()]) erase(id);
 			live.clear();
 			stores.delete(records);
+			forgetters.get(store)?.delete(forgetDevice);
 		},
 	});
 	stores.set(records, store);
+	forgetters.set(store, (forgetters.get(store) ?? new Set()).add(forgetDevice));
 	return records;
 }

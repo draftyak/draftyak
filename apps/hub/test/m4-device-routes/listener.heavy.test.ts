@@ -53,6 +53,19 @@ const SETTINGS =
 	'{"workingHours":{"days":["mon","wed","fri"],"end":"17:00","start":"09:00"},"zone":"America/Chicago"}';
 const relayStep = (id: string) => (port: number) =>
 	http(port, "POST", `/device/v1/accounts/gmail/flow/${id}`, [], "{}");
+const REVISION = JSON.stringify({
+	expectedRev: 1,
+	content: {
+		channel: "email",
+		to: ["dytest-recipient@example.invalid"],
+		cc: [],
+		bcc: [],
+		subject: "DYTEST subject",
+		body: "DYTEST body",
+		attachments: [],
+	},
+});
+const SEND_NOW = '{"expectedRev":1,"schedule":{"kind":"now"}}';
 // A well-formed request where one answers, and a body only its handler can refuse elsewhere.
 const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	bootstrap: (port) => http(port, "POST", "/device/v1/bootstrap", [], '{"pin":"000000"}'),
@@ -64,11 +77,24 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	client: relayStep("client"),
 	authorize: relayStep("authorize"),
 	relay: relayStep("relay"),
+	"device-revocation": (port) => http(port, "POST", "/device/v1/devices/revoke", [], "{}"),
+	"recovery-cancel": (port) => http(port, "POST", "/device/v1/recovery/cancel", [], "{}"),
 	claim: (port) => http(port, "POST", "/pair/v1/claim", [], "{}", "keep-alive"),
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
 	pageConversations: (port) => http(port, "GET", `/api/v1/conversations?accountId=${ID}`),
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
+	listConversationDrafts: (port) => http(port, "GET", `/api/v1/drafts?conversationId=${ID}`),
+	saveDraftRevision: (port) => http(port, "POST", `/api/v1/drafts/${ID}/revisions`, [], REVISION),
+	startReplyDraft: (port) =>
+		http(port, "POST", `/api/v1/messages/${ID}/drafts`, [], '{"mode":"reply"}'),
+	discardDraft: (port) =>
+		http(port, "POST", `/api/v1/drafts/${ID}/discard`, [], '{"expectedRev":1}'),
+	requestDraftSend: (port) =>
+		http(port, "POST", `/api/v1/drafts/${ID}/send-requests`, [], SEND_NOW),
+	pageOutboxItems: (port) => http(port, "GET", `/api/v1/outbox?accountId=${ID}`),
+	narrowDeviceCapabilities: (port) =>
+		http(port, "PUT", `/api/v1/devices/${ID}/capabilities`, [], '{"capabilities":["read"]}'),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
 const forRead = (served: string): string[] => [
@@ -77,6 +103,8 @@ const forRead = (served: string): string[] => [
 	served,
 	served,
 ];
+// Every preset that may read may also write drafts.
+const forDraft = forRead;
 const forDesktop = (served: string): string[] => [...Array(6).fill("403 FORBIDDEN"), served];
 // One answer per standing: unknown, revoked, pending, stale, cli, mobile, desktop.
 const EXPECTED: Readonly<Record<string, readonly string[]>> = {
@@ -95,14 +123,14 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	admin: forDesktop("400 INVALID_REQUEST"),
 	"sync-pause": [...Array(5).fill("403 FORBIDDEN"), "200", "200"],
 	events: forRead("101"),
-	"device-revocation": absent,
-	"recovery-status": absent,
-	"recovery-cancel": absent,
-	"listener-status": absent,
-	"listener-removal": absent,
-	"backup-file": absent,
-	"backup-part": absent,
-	"operation-secret": absent,
+	"device-revocation": forDesktop("400 INVALID_REQUEST"),
+	"recovery-status": forRead("200"),
+	"recovery-cancel": forDesktop("200"),
+	"listener-status": forDesktop("200"),
+	"listener-removal": forDesktop("400 INVALID_REQUEST"),
+	"backup-file": forDesktop("404 NOT_FOUND"),
+	"backup-part": forDesktop("400 INVALID_REQUEST"),
+	"operation-secret": forDesktop("400 INVALID_REQUEST"),
 	"export-status": absent,
 	"export-part": absent,
 	"export-cancel": absent,
@@ -116,6 +144,8 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	getOwnerSettings: forRead("200"),
 	putOwnerSettings: forDesktop("200"),
 	pageDevices: forDesktop("200"),
+	// This hub has no plugin release, so there is no registry to list.
+	listPlugins: forDesktop("503 UNAVAILABLE"),
 	pageAudit: forDesktop("200"),
 	pageConversations: forRead("404 NOT_FOUND"),
 	pageMessages: forRead("404 NOT_FOUND"),
@@ -135,14 +165,18 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	startGmailFlow: absent,
 	getGmailFlow: absent,
 	cancelGmailFlow: absent,
-	listConversationDrafts: absent,
-	getCurrentDraft: absent,
-	pageDraftRevisions: absent,
-	saveDraftRevision: absent,
-	startReplyDraft: absent,
-	discardDraft: absent,
-	pageOutboxItems: absent,
-	getOutboxItem: absent,
+	listConversationDrafts: forRead("200"),
+	getCurrentDraft: forRead("404 NOT_FOUND"),
+	pageDraftRevisions: forRead("404 NOT_FOUND"),
+	saveDraftRevision: forDraft("404 NOT_FOUND"),
+	startReplyDraft: forDraft("404 NOT_FOUND"),
+	discardDraft: forDraft("404 NOT_FOUND"),
+	requestDraftSend: forDraft("404 NOT_FOUND"),
+	pageOutboxItems: forRead("404 NOT_FOUND"),
+	getOutboxItem: forRead("404 NOT_FOUND"),
+	withdrawProvider: forDesktop("200"),
+	stopAutoDraft: forDesktop("200"),
+	narrowDeviceCapabilities: forDesktop("404 NOT_FOUND"),
 };
 
 it("answers every route by the caller's role, capability, confirmation and epoch over mTLS", async () => {
@@ -157,7 +191,10 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 				http(
 					to,
 					row.method,
-					row.path.replace(/<id>|\{(?:account|conversation|draft|message|outbox)Id\}/, ID),
+					row.path.replace(
+						/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g,
+						ID,
+					),
 				))
 		)(port);
 		seen[row.id] = await Promise.all(
@@ -310,8 +347,13 @@ it("refuses a request before any of its body arrives", async () => {
 		["desktop", "/device/v1/bootstrap", "409 STALE"],
 		["cli", "/device/v1/operations", "403 FORBIDDEN"],
 		["mobile", "/device/v1/admin", "403 FORBIDDEN"],
+		["mobile", "/device/v1/backup/parts", "403 FORBIDDEN"],
+		["mobile", "/device/v1/listeners/remove", "403 FORBIDDEN"],
+		["mobile", `/device/v1/operations/${ID}/secret`, "403 FORBIDDEN"],
 		["desktop", "/device/v1/login", "404 NOT_FOUND"],
 		["pending", `/api/v1/scheduling/outbox/${ID}/cancel`, "403 FORBIDDEN"],
+		["pending", `/api/v1/drafts/${ID}/revisions`, "403 FORBIDDEN"],
+		["revoked", `/api/v1/drafts/${ID}/send-requests`, "403 FORBIDDEN"],
 		["desktop", `/api/v1/scheduling/outbox/${ID}/cancel`, "400 INVALID_REQUEST"],
 	] as const)
 		expect(await answer(port, identities[standing], announced(target)), target).toBe(expected);

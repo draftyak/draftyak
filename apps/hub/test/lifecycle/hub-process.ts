@@ -6,7 +6,7 @@ import { expect, vi } from "vitest";
 
 export const PACKAGE: string = path.resolve(import.meta.dirname, "../..");
 export const ENTRY: string = path.join(PACKAGE, "dist/hub.mjs");
-const WAIT = { timeout: 60_000, interval: 25 };
+export const WAIT = { timeout: 60_000, interval: 25 };
 
 export function frame(value: unknown): Buffer {
 	const body = Buffer.from(JSON.stringify(value), "utf8");
@@ -17,10 +17,12 @@ export function frame(value: unknown): Buffer {
 export const initial = (
 	key: Uint8Array = randomBytes(32),
 	secret: Uint8Array = randomBytes(16),
+	code?: Uint8Array,
 ): Buffer =>
 	frame({
 		masterKey: Buffer.from(key).toString("hex"),
 		bootstrapSecret: Buffer.from(secret).toString("hex"),
+		...(code && { recoveryCode: Buffer.from(code).toString("hex") }),
 	});
 export const shutdown = (): Buffer => frame({ shutdown: true });
 

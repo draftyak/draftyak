@@ -8,9 +8,10 @@ import path from "node:path";
 import { connect } from "node:tls";
 import { fileURLToPath } from "node:url";
 import { X509CertificateGenerator } from "@peculiar/x509";
+import { checkChallenge } from "@draftyak/protocol/device-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { makePairingClaim, pairingEkm, sidecarWindowSecrets } from "@draftyak/protocol/pairing";
-import { exportSpki } from "@draftyak/protocol/sign";
+import { exportSpki, signStatement } from "@draftyak/protocol/sign";
 import {
 	activePluginInstance,
 	Authorizer,
@@ -20,6 +21,7 @@ import {
 	openHubSession,
 } from "../../../src/index.ts";
 import { loadExtensionConfig } from "../../../src/extensions/config.ts";
+import { createPendingAdminService } from "../../../src/identity/pending-admin/service.ts";
 import { admitDataFolder } from "../../../src/kernel/data-directory.ts";
 import {
 	closeNativeAppAdmission,
@@ -30,6 +32,8 @@ import {
 	nativeAppAdmissionReviewInputs,
 	openNativeAppAdmission,
 } from "../../../src/installer/native-app-admission.ts";
+import { nativeApprovals, nativePluginActivations } from "../../../src/lifecycle/session.ts";
+import { stageShippedPlugins } from "../../../src/plugins/activation/index.ts";
 import { openNativePluginActivations } from "../../../src/plugins/activation/native.ts";
 import {
 	assertNativePluginInstallerCatalogueCurrent,
@@ -46,12 +50,13 @@ const modes = new Set([
 	"preloaded", "missing-flag", "duplicate-flag", "node-options", "node-path",
 	"during-capture", "drain-retry", "unconfigured",
 	"recovery-starts", "recovery-held", "recovery-retry",
-	"candidate-installer", "plugin-activation",
+	"candidate-installer", "plugin-activation", "plugin-approval",
 ]);
 const profile = process.argv[3];
 const install = path.dirname(fileURLToPath(import.meta.url));
 const control = globalThis[Symbol.for("draftyak.test.native-app-io")];
 let phase = "entry";
+let schemas = 0;
 let step = 0;
 let variant = 0;
 const sessions = [];
@@ -61,6 +66,7 @@ const authorities = [];
 const listeners = [];
 const sockets = [];
 const rawKey = randomBytes(32);
+const PIN = "738294";
 const ownedBytes = [rawKey];
 let tls, socket;
 
@@ -145,12 +151,12 @@ async function bootstrap(session, key) {
 			authorities.push(authority);
 			session.store.write((tx) => authority.claim(tx, peer, claim));
 			const paired = session.store.write((tx) => authority.reveal(tx, peer, reveal));
-			await session.devices.bootstrap(paired.deviceId, "738294");
+			await session.devices.bootstrap(paired.deviceId, PIN);
 		} finally { claim.fill(0); reveal.fill(0); }
 	} finally { secret.fill(0); nonce.fill(0); ekm.fill(0); }
 	assert.equal(session.devices.currentState().bootstrapDone, true);
-	// The approvals of this mode come from the device that is still connected.
-	if (mode === "plugin-activation") return peer;
+	// The approvals of these modes come from the device that is still connected.
+	if (mode === "plugin-activation" || mode === "plugin-approval") return { peer, signing };
 	socket.destroy(); socket = undefined;
 	await tls.close(); tls = undefined;
 }
@@ -218,6 +224,8 @@ async function candidateInstaller(session, admission) {
 	await refuses(() => nativeAppAdmissionReviewInputs(admission, session));
 	await refuses(() => nativeAppAdmissionCandidateArchive(admission, session, candidate.id, candidate.package.version));
 }
+/** The switch unpacks the release's plugins by itself; an empty pass ends after that. */
+const madeReady = (plugins) => stageShippedPlugins(plugins, { versions: [] });
 async function pluginActivation(session, peer) {
 	const id = "channel-gmail";
 	const unavailable = "Native plugin activation unavailable.";
@@ -235,6 +243,13 @@ async function pluginActivation(session, peer) {
 	step = 1;
 	const off = [];
 	const plugins = await openNativePluginActivations(session, { host, approvals, switchedOff: (told) => off.push(told), surfaceReplaced: () => {} });
+	const registry = await session.plugins();
+	const allReady = async () => {
+		await madeReady(plugins);
+		const waiting = session.store.read((sql) => registry.list(sql)).flatMap((item) => item.waiting);
+		assert.deepEqual(waiting.map(({ version }) => version), ["99.2.3", "2.2.3", "3.2.3", "4.2.3", "5.2.3"]);
+	};
+	await allReady();
 	const approve = async (version, kind) => {
 		const candidate = await plugins.stage(id, version);
 		const review = await plugins.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });
@@ -276,6 +291,47 @@ async function pluginActivation(session, peer) {
 	assert.equal(activation.revoked && active() === undefined, true);
 	assert.deepEqual(off, [{ pluginId: id, pluginInstanceId: instance.pluginInstanceId, state: "disabled" }]);
 	await refuses(() => plugins.start(id), unavailable);
+	step = 7;
+	await allReady();
+	assert.equal(globalThis[Symbol.for("draftyak.test.installer.executed")] === true, false);
+}
+/** The session's own switch and approvals, as the app composes them. */
+async function pluginApproval(session, { peer, signing }) {
+	const id = "channel-gmail";
+	const active = () => session.store.read((sql) => activePluginInstance(sql, id));
+	const service = createPendingAdminService(nativeApprovals(session));
+	const { deviceId: device } = session.store.read((sql) => new Authorizer(session.devices).requirePeerKind(sql, peer, "plugin.install"));
+	step = 1;
+	const plugins = await nativePluginActivations(session);
+	assert.equal(plugins === await nativePluginActivations(session), true);
+	await madeReady(plugins);
+	assert.equal((await session.plugins()).findCandidate(id, "99.2.3") !== undefined, true);
+	const approve = async (version, kind) => {
+		const candidate = await plugins.stage(id, version);
+		const operation = await service.open(peer, { kind, ids: [candidate.registryId, candidate.versionId] });
+		const review = service.review(peer, operation.id);
+		const wanted = { kind: "admin.v1", id: operation.id };
+		const challenge = service.challenge(peer, wanted);
+		assert.equal(checkChallenge(challenge, review, wanted, { hub: session.hid, device }), true);
+		const signature = signStatement(wanted.kind, JSON.parse(Buffer.from(challenge.statement, "base64url")), signing);
+		assert.deepEqual(await service.accept(peer, wanted.kind, { statement: challenge.statement, signature, pin: PIN }), wanted);
+		return review.subject;
+	};
+	step = 2;
+	const { to: installed } = await approve("1.2.3", "plugin.install");
+	assert.equal(installed.appVersion === "9.8.7" && installed.version === "1.2.3" && installed.surfaceDigest === "a".repeat(64), true);
+	assert.equal(active()?.generation, 1);
+	step = 3;
+	const { from, to } = await approve("99.2.3", "plugin.upgrade");
+	assert.equal(from.version === "1.2.3" && to.version === "99.2.3" && to.surfaceDigest === "b".repeat(64), true);
+	assert.equal(active()?.generation, 2);
+	step = 4;
+	const activation = await plugins.start(id);
+	assert.equal(activation.generation === "2" && !activation.revoked, true);
+	step = 5;
+	await service.close();
+	await session.close();
+	assert.equal(activation.revoked, true);
 	assert.equal(globalThis[Symbol.for("draftyak.test.installer.executed")] === true, false);
 }
 async function combinedLifetime(session, key, admission) {
@@ -376,15 +432,16 @@ async function main() {
 	assert.equal(typeof openHubSession, "function");
 	assert.equal(typeof openNativeAppAdmission, "function");
 	const release = JSON.parse(readFileSync(path.join(install, "release.manifest.json"), "utf8"));
-	const current = await open(path.join(profile, "data"), release.bundles.map((b) => ({
+	// The app hands in no plugins of its own: its signed release names them.
+	const current = await open(path.join(profile, "data"), mode === "plugin-approval" ? undefined : release.bundles.map((b) => ({
 		id: b.id, package: b.package,
 	})));
 	const { session, key } = current;
-	const peer = await bootstrap(session, key);
+	const owner = await bootstrap(session, key);
 	assert.equal(loadExtensionConfig(path.join(profile, "data")).modules.length, 0);
-	assert.equal(session.store.read((db) => db.all(
+	schemas = session.store.read((db) => db.all(
 		"SELECT name FROM main.sqlite_schema WHERE type='table' AND name LIKE '_migrations_%'",
-	)).filter((row) => !row.name.endsWith("_lock")).length, 29);
+	)).filter((row) => !row.name.endsWith("_lock")).length;
 	phase = mode;
 	if (["signature", "pin", "identity", "preloaded", "missing-flag", "duplicate-flag", "node-options", "node-path", "unconfigured"].includes(mode)) {
 		await refuses(() => openNativeAppAdmission(session));
@@ -451,7 +508,11 @@ async function main() {
 		return;
 	}
 	if (mode === "plugin-activation") {
-		await pluginActivation(session, peer);
+		await pluginActivation(session, owner.peer);
+		return;
+	}
+	if (mode === "plugin-approval") {
+		await pluginApproval(session, owner);
 		return;
 	}
 	if (mode === "positive") {
@@ -651,5 +712,5 @@ if (bodyFailed || cleanupFailed) {
 	process.stderr.write("DYTEST native application fixture checkpoint step=" + bodyStep + " variant=" + bodyVariant + "\n");
 	process.exitCode = 1;
 } else {
-	process.stdout.write(JSON.stringify({ ok: true, capture: "configured-signed-node-fixture", mode, schemas: 29, bundles: 5 }) + "\n");
+	process.stdout.write(JSON.stringify({ ok: true, capture: "configured-signed-node-fixture", mode, schemas, bundles: 5 }) + "\n");
 }

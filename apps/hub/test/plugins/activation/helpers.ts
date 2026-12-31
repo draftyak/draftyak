@@ -27,13 +27,18 @@ import {
 	type PluginApprovals,
 	type PluginReview,
 	type SwitchedOffInstance,
+	stageShippedPlugins,
 } from "../../../src/plugins/activation/index.ts";
 import { PluginActivationLifetime } from "../../../src/plugins/activation/lifetime.ts";
 import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
-import type { BundledPluginId, InstalledPlugin } from "../../../src/plugins/installer/index.ts";
+import {
+	type BundledPluginId,
+	type InstalledPlugin,
+	openNativePluginInstaller,
+} from "../../../src/plugins/installer/index.ts";
 import type { PluginCandidateRecord, PluginRegistry } from "../../../src/plugins/registry/index.ts";
 import type { PluginActivation, PluginHostHandler } from "../../../src/plugins/supervisor/index.ts";
-import type { SqlTransaction } from "../../../src/store/store.ts";
+import type { HubStore, SqlTransaction, SqlValue } from "../../../src/store/store.ts";
 import {
 	device,
 	idOf,
@@ -77,6 +82,25 @@ export function plugin(id: BundledPluginId = "channel-gmail", version = "1.0.0")
 		tool: tools[0] ?? "",
 	};
 }
+
+/** Stands in for a session's signed release, which only the packaged app has. */
+export async function signedRelease(session: unknown, item: TestPlugin): Promise<PluginRelease> {
+	const installer = await openNativePluginInstaller(session);
+	return {
+		appVersion: "3.2.1",
+		versions: [{ id: item.id, version: item.version }],
+		archive: async () => item.bundle.archive,
+		check: async (id, version) => ({
+			installed: await installer.inspect(id, version, item.bundle.archive),
+			surfaceDigest: item.surfaceDigest,
+		}),
+		assertCurrent: () => {},
+	};
+}
+
+/** Resolves once everything is done that the service has begun to make ready by itself. */
+export const madeReady = (service: PluginActivations): Promise<unknown> =>
+	stageShippedPlugins(service, { versions: [] });
 
 /** Stands in for the approval service: an approval is spent once, inside the transaction. */
 class Approvals implements PluginApprovals {
@@ -148,6 +172,10 @@ export class World {
 	/** What the app release says a version answers with, when it isn't what the plugin says. */
 	readonly surfaces: Map<TestPlugin, string> = new Map();
 	releaseCurrent: boolean = true;
+	/** Each package the release has handed out so far, for unpacking. */
+	readonly handedOut: TestPlugin[] = [];
+	/** What happens before it hands one out; it can take its time, or fail. */
+	handOut: (item: TestPlugin) => Promise<void> | void = () => {};
 	/** What the service has told of, unless a test puts something else in its place. */
 	readonly told: SwitchedOffInstance[] = [];
 	switchedOff: (instance: SwitchedOffInstance) => void = (instance) => {
@@ -228,7 +256,7 @@ export class World {
 			authorizer: this.native.authorizer,
 			audit: this.native.audit,
 			registry: this.registry,
-			release: this.#release(),
+			release: this.release(),
 			lifetime: this.lifetime,
 			...this.folders,
 			host: this.#host,
@@ -274,10 +302,19 @@ export class World {
 		if (!found) throw new Error("DYTEST not in this release");
 		return found;
 	}
-	#release(): PluginRelease {
+	/** The release holds every plugin of this world, and wants the last version of each reviewed. */
+	release(): PluginRelease {
 		return {
 			appVersion: "3.2.1",
-			archive: async (id, version) => this.#plugin(id, version).bundle.archive,
+			versions: [...new Map(this.plugins.map(({ id, version }) => [id, version]))].map(
+				([id, version]) => ({ id, version }),
+			),
+			archive: async (id, version) => {
+				const item = this.#plugin(id, version);
+				this.handedOut.push(item);
+				await this.handOut(item);
+				return item.bundle.archive;
+			},
 			check: async (id, version) => {
 				const item = this.#plugin(id, version);
 				const hold = this.#hold;
@@ -388,8 +425,44 @@ export class World {
 	}
 }
 
+/**
+ * What the database would hold if another plugin were on as well: the first one's rows once more,
+ * under the other id.
+ */
+export function repeatRows(
+	store: HubStore,
+	from: string,
+	to: string,
+): { readonly instanceId: string; readonly registryId: string; readonly versionId: string } {
+	const [instanceId, registryId, versionId] = [newId(), newId(), newId()] as const;
+	store.write((sql) => {
+		const repeat = (table: string, changes: Readonly<Record<string, string>>): void => {
+			const row = sql.get<Record<string, SqlValue>>(
+				`SELECT * FROM main.${table} WHERE plugin_id=?`,
+				[from],
+			);
+			if (!row) throw new Error("DYTEST plugin off");
+			const values = Object.values({ ...row, plugin_id: to, ...changes });
+			sql.run(
+				`INSERT INTO main.${table}(${Object.keys(row).join()}) VALUES(${values.map(() => "?").join()})`,
+				values,
+			);
+		};
+		repeat("plugin_versions", { id: versionId });
+		repeat("plugin_registry_identities", { id: registryId });
+		repeat("plugin_generations", { id: registryId, version_id: versionId });
+		repeat("plugin_instances", {
+			id: instanceId,
+			registry_id: registryId,
+			version_id: versionId,
+			operation_id: newId(),
+		});
+	});
+	return { instanceId, registryId, versionId };
+}
+
 export function request(
-	{ registryId, versionId }: PluginCandidateRecord,
+	{ registryId, versionId }: Pick<PluginCandidateRecord, "registryId" | "versionId">,
 	kind: PluginReview["kind"] = "plugin.install",
 ): unknown {
 	return { kind, ids: [registryId, versionId] };

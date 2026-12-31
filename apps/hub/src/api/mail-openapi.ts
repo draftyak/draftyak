@@ -39,7 +39,7 @@ const OPERATIONS = [
 		operationId: "pageConversations",
 		path: CONVERSATIONS_PATH,
 		schemaRef: CONVERSATION_PAGE,
-		description: "Conversation page, the newest message first",
+		description: "Conversation page, the newest message first, without trash and spam",
 		parameters: [
 			{ name: "accountId", in: "query", required: true },
 			{ name: "before", in: "query", required: false },
@@ -49,7 +49,7 @@ const OPERATIONS = [
 		operationId: "pageMessages",
 		path: CONVERSATION_MESSAGES_PATH,
 		schemaRef: MESSAGE_PAGE,
-		description: "Message page, the newest first",
+		description: "Message page, the newest first, without trash and spam",
 		parameters: [
 			{ name: "conversationId", in: "path", required: true },
 			{ name: "before", in: "query", required: false },

@@ -76,7 +76,7 @@ afterEach(async () => {
 });
 
 describe("native HTTP operation DATA", () => {
-	it("captures only the accounts/settings namespace and preserves exact method and target bytes", async () => {
+	it("captures only the product namespace and preserves exact method and target bytes", async () => {
 		for (const path of [
 			undefined,
 			"/device/v1/events",
@@ -89,6 +89,10 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/conversations/01ARZ3NDEKTSV4RRFFQ69G5FAV/drafts",
 			"/api/v1/message",
 			"/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities/read",
+			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities?role=device",
+			"/api/v1/plugins/channel-gmail",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
 		}
@@ -97,8 +101,10 @@ describe("native HTTP operation DATA", () => {
 			["get", "/api/v1/accounts/%2f?afterId=%2F"],
 			["GET", "/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV"],
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
+			["GET", "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
 			["GET", "/api/v1/devices?afterId=%2F"],
+			["GET", "/api/v1/plugins"],
 			["POST", "/api/v1/audit"],
 		]) {
 			const fixture = incoming(method, path);
@@ -197,6 +203,26 @@ describe("native HTTP operation DATA", () => {
 		}
 	});
 
+	it("limits the rights of a device to 1024 bytes", async () => {
+		const path = "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities";
+		const sent = (method: string, size: number) => {
+			const fixture = incoming(method, path, {
+				"content-length": String(size),
+				"content-type": "application/json",
+			});
+			const pending = readNativeHttpOperation(fixture.request);
+			finish(fixture.request, [Buffer.alloc(size, 0x30)]);
+			return pending;
+		};
+		expect(await sent("PUT", 1024)).toEqual({
+			method: "PUT",
+			path,
+			body: Buffer.alloc(1024, 0x30),
+		});
+		for (const refused of [sent("PUT", 1025), sent("POST", 1), sent("PATCH", 1)])
+			await expect(refused).rejects.toBeInstanceOf(NativeHttpRequestError);
+	});
+
 	it("rejects a streaming overflow without waiting for EOF or copying an aggregate body", async () => {
 		const fixture = incoming("PUT", "/api/v1/settings", {
 			"content-length": "4096",
@@ -281,6 +307,7 @@ describe("draft and outbox operations", () => {
 	const save = `${draft}/revisions`;
 	const discard = `${draft}/discard`;
 	const reply = `/api/v1/messages/${"0".repeat(26)}/drafts`;
+	const send = `${draft}/send-requests`;
 	const json = (length: number, type = "application/json") => ({
 		"content-length": String(length),
 		"content-type": type,
@@ -318,6 +345,8 @@ describe("draft and outbox operations", () => {
 		[1_048_576, save],
 		[4096, reply],
 		[4096, discard],
+		[1, send],
+		[1024, send],
 	])("reads the %i bytes of a request to %s", async (size, path) => {
 		const { request } = incoming("POST", path, json(size));
 		const pending = readNativeHttpOperation(request);
@@ -332,6 +361,10 @@ describe("draft and outbox operations", () => {
 			["POST", save, json(1, "text/plain")],
 			["POST", save, {}],
 			["POST", `${save}?afterRev=1`, body],
+			["POST", send, json(1025)],
+			["POST", send, json(1, "text/plain")],
+			["POST", `${send}?x=1`, body],
+			["PUT", send, body],
 			["POST", draft, body],
 			["PUT", save, body],
 			["POST", reply, json(4097)],
@@ -359,6 +392,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/settings", 4096],
 		["/api/v1/accounts", 1_048_576],
 		["/api/v1/devices", 65_536],
+		["/api/v1/plugins", 65_536],
 		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],

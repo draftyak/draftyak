@@ -12,11 +12,10 @@ import {
 	MAX_PARSED_JSON_BYTES,
 	type NativeParsedRecord,
 	NativeParsedStore,
+	TEXT_FAILED,
 } from "../sync/parsed.ts";
 import {
-	CREATED_LINK_SQL,
 	captureDraftBinding,
-	type DraftAuditReceipt,
 	type DraftBinding,
 	type DraftCreation,
 	draftRecord,
@@ -64,6 +63,27 @@ const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
   AND json_extract(d.payload,'$.draft.accountId')=?
   AND json_extract(d.payload,'$.draft.state')='open'
  ORDER BY json_extract(d.payload,'$.draft.createdAt') DESC,d.id DESC LIMIT 1`;
+// Every copy of the thread: each generation of the account that stores mail has a checkpoint and a
+// copy of its own.
+const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_checkpoints g
+ CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
+ CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND m.direction='inbound'
+ WHERE g.account_id=? AND c.provider_id=?`;
+// A mail gets no text any more once its last job failed for good, or once its account changed: then
+// it is stored again under a new id.
+const WAITING_SQL = `SELECT 1 FROM main.content_messages m
+ JOIN main.accounts a ON a.id=m.account_id AND a.generation=m.generation
+ WHERE m.id=? AND m.conversation_id=?
+ AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=m.id)
+ AND NOT (${TEXT_FAILED})`;
+// The account's present generation has the thread, or all mail since before this one, but not the
+// mail: it was deleted at the provider, or moved, while the account was paused.
+const GONE_SQL = `SELECT 1 FROM main.content_messages old JOIN main.accounts a ON a.id=old.account_id
+ WHERE old.id=? AND NOT EXISTS(SELECT 1 FROM main.content_messages m JOIN main.content_conversations c ON c.id=m.conversation_id
+  WHERE m.account_id=a.id AND m.generation=a.generation AND m.provider_id=old.provider_id AND c.provider_id=?)
+ AND (EXISTS(SELECT 1 FROM main.content_conversations c WHERE c.account_id=a.id AND c.generation=a.generation AND c.provider_id=?)
+  OR EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.account_id=a.id AND s.generation=a.generation
+   AND s.status='waiting' AND s.request_mode<>'delta' AND s.since<=old.internal_date))`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
@@ -71,6 +91,7 @@ const original = Object.freeze({
 	assertRevisionStore: NativeDraftRevisions.prototype.assertStore,
 	assertRevisionTransaction: NativeDraftRevisions.prototype.assertTransaction,
 	create: NativeDraftRevisions.prototype.createInTransaction,
+	created: NativeDraftRevisions.prototype.createdInTransaction,
 	current: NativeDraftRevisions.prototype.currentInTransaction,
 	history: NativeDraftRevisions.prototype.historyInTransaction,
 	readParsed: NativeParsedStore.prototype.read,
@@ -104,6 +125,12 @@ export interface ReplySourceAssociation {
 	readonly currentRev: number;
 	readonly source: EmailReplySourceAnchor;
 	readonly association: "unverified";
+}
+export interface AnsweredMail {
+	readonly threadId: string;
+	readonly mail: ParsedMail;
+	/** The provider's time, in milliseconds, of the newest mail that others sent to the thread. */
+	readonly newestInbound: number;
 }
 interface Payload {
 	readonly version: 1;
@@ -299,7 +326,7 @@ export class NativeReplySourceStore {
 	}
 	/** MAC of the draft's committed creation event; a rolled-back one for the same ID differs. */
 	#createdMac(tx: SqlTransaction, draftId: string): string {
-		const event = tx.get<DraftAuditReceipt>(CREATED_LINK_SQL, [canonicalize({ draft: draftId })]);
+		const event = original.created.call(this.#revisions, tx, draftId);
 		if (!event) refuse();
 		original.assertRevisionTransaction.call(this.#revisions, tx, integer(event.seq, 1));
 		return sha(event.mac);
@@ -435,6 +462,48 @@ export class NativeReplySourceStore {
 	 * be parsed again or got another result then.
 	 */
 	mailInTransaction(tx: SqlTransaction, input: DraftBinding): ParsedMail | undefined {
+		return this.#answered(tx, input)?.mail;
+	}
+	/** The id of the message this draft answers, stored or not. Refused without an intact link. */
+	answeredIdInTransaction(tx: SqlTransaction, input: DraftBinding): string {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			return this.#linked(tx, emailBinding(input)).stored.source.messageId;
+		} catch {
+			throw new ReplySourceError();
+		}
+	}
+	/** Whether that mail is stored and still waits for its parser. Refused without an intact link. */
+	mailWaitsInTransaction(tx: SqlTransaction, input: DraftBinding): boolean {
+		try {
+			this.#live();
+			assertStoreTransaction(this.#store, tx);
+			const { messageId, conversationId } = this.#linked(tx, emailBinding(input)).stored.source;
+			return tx.get(WAITING_SQL, [messageId, conversationId]) !== undefined;
+		} catch {
+			throw new ReplySourceError();
+		}
+	}
+	/**
+	 * The same mail with what sending the reply needs of its thread. Refused without a mail, and once
+	 * a resumed account's new copy of the mailbox shows that the mail is gone.
+	 */
+	answeredInTransaction(tx: SqlTransaction, input: DraftBinding): AnsweredMail {
+		const { source, mail } = this.#answered(tx, input) ?? refuse();
+		try {
+			const { threadId } = source;
+			if (tx.get(GONE_SQL, [source.messageId, threadId, threadId])) refuse();
+			const row = tx.get<{ newest: number }>(NEWEST_SQL, [source.account.accountId, threadId]);
+			return immutableDraftData({ threadId, mail, newestInbound: integer(row?.newest) });
+		} catch {
+			throw new ReplySourceError();
+		}
+	}
+	#answered(
+		tx: SqlTransaction,
+		input: DraftBinding,
+	): { readonly source: EmailReplySourceAnchor; readonly mail: ParsedMail } | undefined {
 		try {
 			this.#live();
 			assertStoreTransaction(this.#store, tx);
@@ -447,7 +516,7 @@ export class NativeReplySourceStore {
 			if (typeof row.json !== "string") refuse();
 			const mail = JSON.parse(row.json) as ParsedMail;
 			if (jcsSha256(mail) !== stored.source.mailSha256) return undefined;
-			return immutableDraftData(mail);
+			return immutableDraftData({ source: stored.source, mail });
 		} catch {
 			throw new ReplySourceError();
 		}

@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { EVENT_MIGRATIONS } from "../events/log.ts";
 import { DEVICE_MIGRATIONS } from "../identity/devices.ts";
 import { JOB_MIGRATIONS } from "../jobs/queue.ts";
+import { PROVIDER_CONSENT_MIGRATIONS } from "../policy/consent.ts";
 import { captureMigrationPlan } from "../store/migrator.ts";
 import { HubStore, type StoreOptions } from "../store/store.ts";
 
@@ -38,7 +39,10 @@ type HubNamespace =
 	| "gmailcredentials"
 	| "gmailpoll"
 	| "gmailconnections"
-	| "contacts";
+	| "contacts"
+	| "draftruns"
+	| "providerconsents"
+	| "hubkeys";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -81,6 +85,9 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 			: "connection-migrations",
 	),
 	contacts: bundled("contacts/migrations"),
+	draftruns: bundled("ai/run-migrations"),
+	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
+	hubkeys: bundled("identity/hub-key-rotation/migrations"),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -129,6 +136,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["admin", "0001_operations.sql"],
 	["adminchallenges", "0001_admin_challenges.sql"],
 	["pendingadmin", "0001_pending_operations.sql"],
+	["pendingadmin", "0002_challenges.sql"],
 	["backup", "0001_backup_recovery.sql"],
 	["backupops", "0001_backup_operations.sql"],
 	["backupchallenges", "0001_backup_challenges.sql"],
@@ -139,6 +147,10 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["gmailpoll", "0001_poll_journal.sql"],
 	["gmailconnections", "0001_connections.sql"],
 	["contacts", "0001_known_contacts.sql"],
+	["draftruns", "0001_native_draft_runs.sql"],
+	["providerconsents", "0001_native_provider_consents.sql"],
+	["providerconsents", "0002_policy_approvals.sql"],
+	["hubkeys", "0001_rotations.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],
@@ -148,9 +160,13 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0005_parsed_search.sql"],
 	["content", "0006_metadata_receipt.sql"],
 	["content", "0007_keep_parsed.sql"],
+	["content", "0008_message_tokens.sql"],
+	["content", "0009_search_headers.sql"],
+	["content", "0010_removed_texts.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["chatcontent", "0001_chat.sql"],
+	["chatcontent", "0002_message_tokens.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

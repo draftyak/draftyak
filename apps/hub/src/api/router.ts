@@ -11,6 +11,12 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
+import {
+	dispatchNativeDeviceCapabilities,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
+	type NativeDeviceCapabilitiesRouteDescriptor,
+} from "./device-capabilities-routes.ts";
 import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
@@ -27,6 +33,11 @@ import {
 	type NativeMailApiRouteDescriptor,
 } from "./mail-routes.ts";
 import { createNativeOutboxApiRoutes } from "./outbox-routes.ts";
+import {
+	createNativePolicyApiRoutes,
+	NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	type NativePolicyApiRouteDescriptor,
+} from "./policy-routes.ts";
 import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
 import {
 	createNativeSchedulingApiRoutes,
@@ -86,7 +97,9 @@ export type NativeApiRouteDescriptor =
 	| NativeAccountApiRouteDescriptor
 	| NativeSchedulingApiRouteDescriptor
 	| GmailFlowApiRouteDescriptor
-	| NativeDraftApiRouteDescriptor;
+	| NativeDraftApiRouteDescriptor
+	| NativePolicyApiRouteDescriptor
+	| NativeDeviceCapabilitiesRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -168,23 +181,28 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	...NATIVE_SCHEDULING_API_ROUTE_DESCRIPTORS,
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
 ]);
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, and
+ * without a footer policy every request to send a draft.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
+	footerPolicy?: NativeOutboxFooterPolicy,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const lists = createNativeListApiRoutes(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
-	const drafts = createNativeDraftApiRoutes(session);
+	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
+	const policy = createNativePolicyApiRoutes(session);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -213,6 +231,10 @@ export function createNativeApiRouter(
 			const draftResponse =
 				drafts.dispatch(peer, method, path, body) ?? outbox.dispatch(peer, method, path, body);
 			if (draftResponse !== undefined) return draftResponse;
+			const policyResponse = policy.dispatch(peer, method, path, body);
+			if (policyResponse !== undefined) return policyResponse;
+			const rights = dispatchNativeDeviceCapabilities(session, peer, method, path, body);
+			if (rights !== undefined) return rights;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

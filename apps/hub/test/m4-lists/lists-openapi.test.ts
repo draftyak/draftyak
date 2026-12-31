@@ -13,7 +13,9 @@ type Route = Record<string, unknown>;
 
 const SETTINGS = "draftyak.entities.OwnerSettings";
 const DEVICES = "draftyak.native.DevicePage";
+const PLUGINS = "draftyak.native.PluginList";
 const AUDIT = "draftyak.native.AuditPage";
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const INVALID = /^Invalid native API description$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
@@ -24,27 +26,35 @@ const mailSchemas = new Set<string>(
 );
 const lists = () => structuredClone(NATIVE_LIST_API_ROUTE_DESCRIPTORS) as unknown[];
 /**
- * Describes routes with the published schemas in the form the export passes in. The mail reads
- * have a builder and schemas of their own.
+ * Describes routes with the published schemas in the form the export passes in. Mail reads and
+ * device rights have builders and schemas of their own.
  */
-function build(routes: readonly unknown[], without: readonly string[] = []) {
+function build(
+	routes: readonly unknown[],
+	without: readonly string[] = [],
+	changed: Record<string, Schema> = {},
+) {
 	const { [SETTINGS]: settings = {}, ...schemas } = Object.fromEntries(
 		Object.entries(document.components.schemas)
-			.filter(([id]) => !without.includes(id) && !mailSchemas.has(id))
+			.filter(([id]) => !without.includes(id) && !mailSchemas.has(id) && !RIGHTS.test(id))
 			.map(([id, schema]): [string, Schema] => [
 				id,
 				JSON.parse(JSON.stringify(schema).replaceAll(`"#/components/schemas/${id}/`, '"#/')),
 			]),
 	);
-	return buildNativeApiOpenApi(routes as readonly NativeApiOpenApiDescriptor[], settings, schemas);
+	return buildNativeApiOpenApi(routes as readonly NativeApiOpenApiDescriptor[], settings, {
+		...schemas,
+		...changed,
+	});
 }
 
 describe("the lists in the API document", () => {
 	it("are the ones the hub serves, for a device that may administer it", () => {
 		const { paths, components } = build(lists());
-		expect(Object.keys(paths)).toEqual(["/api/v1/audit", "/api/v1/devices"]);
+		expect(Object.keys(paths)).toEqual(["/api/v1/audit", "/api/v1/devices", "/api/v1/plugins"]);
 		for (const [path, id, cursor, schema, bytes] of [
 			["/api/v1/devices", "pageDevices", "afterId", DEVICES, 65_536],
+			["/api/v1/plugins", "listPlugins", undefined, PLUGINS, 65_536],
 			["/api/v1/audit", "pageAudit", "beforeId", AUDIT, 262_144],
 		] as const) {
 			expect(paths[path]).toEqual(document.paths[path]);
@@ -56,7 +66,7 @@ describe("the lists in the API document", () => {
 			expect(get).not.toHaveProperty("requestBody");
 			expect(
 				get?.parameters?.map(({ name, in: place, required }) => [name, place, required]),
-			).toEqual([[cursor, "query", false]]);
+			).toEqual(cursor && [[cursor, "query", false]]);
 			expect(Object.keys(get?.responses ?? {})).toEqual(["200", "400", "403", "503"]);
 			expect(get?.responses["200"]?.content["application/json"]).toEqual({
 				schema: { $ref: `#/components/schemas/${schema}` },
@@ -68,30 +78,35 @@ describe("the lists in the API document", () => {
 	it.each<[string, number, (route: Route) => void]>([
 		["another method", 0, (route) => Object.assign(route, { method: "POST" })],
 		["the other list's path", 0, (route) => Object.assign(route, { path: "/api/v1/audit" })],
-		["an unknown operation", 1, (route) => Object.assign(route, { operationId: "exportAudit" })],
+		["an unknown operation", 2, (route) => Object.assign(route, { operationId: "exportAudit" })],
 		[
 			"another list's operation",
-			1,
+			2,
 			(route) => Object.assign(route, { operationId: "pageScheduledSends" }),
 		],
 		[
 			"a weaker right",
-			1,
+			2,
 			(route) => Object.assign(route.security as Route, { capability: "read" }),
 		],
 		["a body", 0, (route) => Object.assign(route.request as Route, { maxBytes: 1 })],
 		["a larger answer", 0, (route) => Object.assign(route.response as Route, { maxBytes: 65_537 })],
 		["another schema", 0, (route) => Object.assign(route.response as Route, { schemaRef: AUDIT })],
-		["a missing error", 1, (route) => (route.errors as unknown[]).pop()],
-		["an extra field", 1, (route) => Object.assign(route, { parameters: [] })],
+		["a missing error", 2, (route) => (route.errors as unknown[]).pop()],
+		["an extra field", 2, (route) => Object.assign(route, { parameters: [] })],
 	])("refuse a route with %s", (_name, index, change) => {
 		const routes = lists();
 		change(routes[index] as Route);
 		expect(() => build(routes)).toThrow(INVALID);
 	});
 
-	it("refuse to be described without both of their schemas", () => {
-		for (const missing of [[DEVICES], [AUDIT], [DEVICES, AUDIT]])
+	it("refuse a union in place of a page", () => {
+		for (const id of [DEVICES, PLUGINS, AUDIT])
+			expect(() => build(lists(), [], { [id]: { oneOf: [{ type: "object" }] } })).toThrow(INVALID);
+	});
+
+	it("refuse to be described without all of their schemas", () => {
+		for (const missing of [[DEVICES], [PLUGINS], [AUDIT], [DEVICES, PLUGINS, AUDIT]])
 			expect(() => build(lists(), missing)).toThrow(INVALID);
 	});
 });

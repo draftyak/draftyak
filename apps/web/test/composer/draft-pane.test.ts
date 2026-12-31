@@ -180,6 +180,8 @@ async function shown(
 
 // jsdom has no modal dialogs. This is the part of a browser's behavior that the pane relies on.
 const native = Object.getOwnPropertyDescriptors(HTMLDialogElement.prototype);
+/** How a closed dialog tells the page so. A browser does that a little later. */
+let tellClosed: (tell: () => void) => void = queueMicrotask;
 beforeAll(() => {
 	const before = new WeakMap<HTMLDialogElement, Element | null>();
 	Object.defineProperties(HTMLDialogElement.prototype, {
@@ -196,7 +198,7 @@ beforeAll(() => {
 			value(this: HTMLDialogElement) {
 				this.open = false;
 				(before.get(this) as HTMLElement | null | undefined)?.focus();
-				queueMicrotask(() => this.dispatchEvent(new Event("close")));
+				tellClosed(() => this.dispatchEvent(new Event("close")));
 			},
 		},
 	});
@@ -209,6 +211,7 @@ afterAll(() => {
 	}
 });
 afterEach(async () => {
+	tellClosed = queueMicrotask;
 	cleanup();
 	await closeHarnesses();
 });
@@ -608,6 +611,29 @@ describe("leaving unsaved text", () => {
 		expect(field().value).toBe("My text");
 		await act(async () => press("Next conversation"));
 		expect(question()).not.toBeNull();
+	});
+
+	it("asks again for a press before the page hears that Escape closed the question", async () => {
+		const h = await shown();
+		write("My text");
+		await act(async () => press("Next conversation"));
+		const asked = question();
+		if (!(asked instanceof HTMLDialogElement)) throw new Error("Expected a native dialog");
+		const tells: (() => void)[] = [];
+		tellClosed = (tell) => void tells.push(tell);
+		await act(async () => asked.dispatchEvent(new Event("cancel", { cancelable: true })));
+		// The browser closes it after that event, unless the page already has.
+		if (asked.open) act(() => asked.close());
+		expect(question()).toBeNull();
+		expect(document.activeElement).toBe(button("Next conversation"));
+		await act(async () => press(/second-mail/));
+		await act(async () => {
+			for (const tell of tells) tell();
+		});
+		expect(document.activeElement).toBe(button("Stay and keep my text"));
+		await act(async () => press("Leave and drop my text"));
+		expect(button(/second-mail/).getAttribute("aria-current")).toBe("true");
+		expect(h.controller.getSnapshot().unsaved).toBe(false);
 	});
 
 	it("goes on by itself when a running save ends well", async () => {

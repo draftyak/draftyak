@@ -157,9 +157,9 @@ describe("the scheduled messages", () => {
 			["Waiting to retry", []],
 			["Send outcome unknown", []],
 			["Missed: Needs new approval", change],
-			["Needs new approval: Restored from backup", change],
+			["Needs new approval: Restored from backup, may already have been sent", change],
 			["Needs new approval: New reply received", change],
-			["Needs new approval: Original message not found", change],
+			["Needs new approval: May already have been sent", change],
 		]);
 		const claims = [
 			"It wasn't sent",

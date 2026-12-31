@@ -42,6 +42,13 @@ const GMAIL_HOSTS: readonly string[] = Object.freeze([
 	"gmail.googleapis.com",
 	"www.googleapis.com",
 ]);
+const SLACK_HOSTS: readonly string[] = Object.freeze(["slack.com"]);
+/** The only hosts that each profile's requests may name. */
+export const PROFILE_HOSTS: Readonly<Record<ChannelProfile, readonly string[]>> = Object.freeze({
+	"gmail-v1": GMAIL_HOSTS,
+	"gmail-readonly-v1": GMAIL_HOSTS,
+	"slack-v1": SLACK_HOSTS,
+});
 const GMAIL_PROFILE = templates("/gmail/v1/users/me/profile");
 const GMAIL_READ = templates(
 	"/gmail/v1/users/{user}/messages",
@@ -116,7 +123,7 @@ function gmailClass(method: ChannelMethod, url: ChannelUrl): ChannelClassificati
 
 function slackClass(method: ChannelMethod, url: ChannelUrl): ChannelClassification {
 	const [prefix = "", name = ""] = url.segments;
-	if (url.host !== "slack.com" || url.segments.length !== 2) return denied("off_profile");
+	if (!SLACK_HOSTS.includes(url.host) || url.segments.length !== 2) return denied("off_profile");
 	if (prefix.toLowerCase() === "api") {
 		const lower = name.toLowerCase();
 		if (lower === "chat.postmessage") return SEND;

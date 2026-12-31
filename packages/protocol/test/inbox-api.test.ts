@@ -389,7 +389,8 @@ describe("inbox API contract", () => {
 
 	it("answers a request to send with a waiting item, the changed draft or one fixed reason", () => {
 		const current = { kind: "conflict", current: saved.current };
-		for (const value of [waiting, current, refusedSend])
+		const processing = { kind: "refused", reason: "MAIL_PROCESSING" };
+		for (const value of [waiting, current, refusedSend, processing])
 			expect(DraftSendResult.parse(value)).toEqual(value);
 		for (const value of [
 			{ kind: "waiting" },
