@@ -7,6 +7,7 @@ import { appendDevicesChangedInTransaction, EventLog } from "../../events/log.ts
 import { WorkDatabase } from "../../jobs/database.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
+import { endDeviceChoicesInTransaction } from "../../policy/consent.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
 import { type AuthorityLifetime, refuseUnlessNamed } from "../device-confirmation/index.ts";
 import {
@@ -71,7 +72,7 @@ export function createDeviceRevocation(
 	): RevokedDevice => {
 		try {
 			const session = lifetime.active();
-			const { devices } = session;
+			const { audit, devices } = session;
 			recovery.settle();
 			const change = (tx: SqlTransaction, endApprovals: EndApprovals) => {
 				const facts = registryFacts.call(devices, tx, device);
@@ -88,6 +89,11 @@ export function createDeviceRevocation(
 				let reapproval = 0;
 				if (revoked) {
 					reapproval = endApprovals(deviceId);
+					endDeviceChoicesInTransaction(audit, tx, {
+						deviceId,
+						by: actor.kind === "cli" ? { kind: "cli", id: null } : { kind: "device", id: actor.id },
+						at: clock.wallMs(),
+					});
 					const userId = registryState.call(devices, tx).ownerUserId;
 					if (userId !== null) appendDevicesChangedInTransaction(events, tx, { userId, deviceId });
 				}

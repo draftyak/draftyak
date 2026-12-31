@@ -14,6 +14,7 @@ vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 			withStandInNames(() => actual.classifyEndpoint(...input)),
 	};
 });
+const { enrollRecovery } = await import("../m4-device-authority/asking.ts");
 const { envelope, tamper } = await import("../m4-pending-admin/fixture.ts");
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
 const { ENDPOINTS, PROVIDER_NAME, policyFixture, serverAt } = await import("./policy-fixture.ts");
@@ -90,16 +91,26 @@ const administers = ({ peer }: TestDevice): boolean => {
 /** The two events that end what `allow` stored, consent first. */
 const ends = ([account, instance]: Ids, actor: string | null) =>
 	ENDS.map((action) => ({ action, refs: { account, instance }, actor }));
-/** Tries to take the right while the log takes no such event: nothing at all changes. */
-async function refused(action: string, take: () => unknown): Promise<void> {
-	const now = () => ({ log: p.f.auditLog(), rows: rows() });
+/**
+ * Tries to take the right while the log takes no such event: nothing at all changes. A PIN is
+ * checked before that, and its own event stays.
+ */
+async function refused(
+	action: string,
+	take: () => unknown,
+	checked: readonly string[] = [],
+): Promise<void> {
+	const now = () => ({ log: p.f.auditLog().trimEnd().split("\n"), rows: rows() });
 	const before = now();
 	tamper(
 		p.f,
 		`CREATE TRIGGER dytest_refusal BEFORE INSERT ON audit_events WHEN NEW.action='${action}' BEGIN SELECT RAISE(ABORT,'DYTEST'); END`,
 	);
 	await expect((async () => take())()).rejects.toMatchObject({ code: "UNAVAILABLE" });
-	expect(now()).toEqual(before);
+	const after = now();
+	const added = after.log.splice(before.log.length);
+	expect(added.map((line) => (JSON.parse(line) as { action: string }).action)).toEqual(checked);
+	expect(after).toEqual(before);
 	expect(administers(desktop)).toBe(true);
 	tamper(p.f, "DROP TRIGGER dytest_refusal");
 }
@@ -214,6 +225,36 @@ describe("what a device approved for a provider, once it may no longer administe
 		await p.narrow(desktop, ["read", "approve", "admin"]);
 		expect(state(ids)).toEqual(BOTH);
 		expect(p.events()).toEqual(before);
+	});
+
+	it.each([
+		["another device", ["pin.verified"]],
+		["the hub's own surface", []],
+		["the start of a recovery", []],
+	] as const)("ends with its revocation by %s, or neither does", async (by, checked) => {
+		const [mine, others] = [pair(), pair()];
+		await allow(desktop, mine);
+		await allow(p.f.device, others);
+		const before = p.events().length;
+		const { recovery, revocation } = p.authority();
+		const [device, code] = [native.idOf(desktop), await enrollRecovery(p.f.session)];
+		const revoke = async () => {
+			if (by === "another device")
+				return revocation.revoke(p.f.device.peer, { device, pin: native.PIN });
+			if (by === "the hub's own surface") return revocation.revokeFromCli(device);
+			return recovery.start(code, device);
+		};
+		for (const action of ENDS) await refused(action, revoke, checked);
+		expect([state(mine), state(others)]).toEqual([BOTH, BOTH]);
+
+		await revoke();
+		const actor = by === "another device" ? native.idOf(p.f.device) : null;
+		expect(p.events().slice(before)).toEqual(ends(mine, actor));
+		expect([state(mine), state(others)]).toEqual([NEITHER, BOTH]);
+		expect(rows().map((table) => table.map(({ account_id }) => account_id))).toEqual([
+			[others[0]],
+			[others[0]],
+		]);
 	});
 
 	it("doesn't count for the same device when a restored hub confirms it again", async () => {
