@@ -20,6 +20,10 @@ use crate::{
     pairing::Surroundings,
     sidecar::StartMaterialUnavailable,
     trust::{HubStanding, TrustError},
+    upgrade::{
+        APP_FILES_CHANGED,
+        tests::{Installed, NODE},
+    },
 };
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -168,6 +172,16 @@ fn a_hub_whose_forgetting_was_cut_off_stays_locked_after_a_restart() {
 
     let lost = device_store(None, || panic!("the profile isn't held any more"));
     assert_eq!(lost.err(), Some(StoreError::Unavailable));
+}
+
+#[test]
+fn a_hub_from_a_backup_needs_the_files_that_the_app_started_from() {
+    let (installed, app, work) = (Installed::new(), mock_app(), Folder::new());
+    let parts = restore_parts(app.handle(), &ProfileChoice::Default, installed.start()).unwrap();
+    let refused = || (parts.launch)(&work.join("")).err();
+    assert_ne!(refused(), Some(APP_FILES_CHANGED));
+    installed.put(2, [NODE]);
+    assert_eq!(refused(), Some(APP_FILES_CHANGED));
 }
 
 #[test]

@@ -19,6 +19,7 @@ use draftyak_desktop::{
         Backup, Keys, Launch, Parts, RESTORE_RUNNING, RESTORE_UNFINISHED, Refusal, Restores,
     },
     sidecar::Policy,
+    upgrade::APP_FILES_CHANGED,
 };
 use draftyak_recovery_capsule::parse_code;
 use serde_json::{Value, json};
@@ -302,6 +303,16 @@ fn a_restore_that_is_called_off_leaves_nothing() {
 }
 
 #[test]
+fn files_that_are_being_replaced_make_no_hub() {
+    let mut scene = Scene::new(json!({ "does": "restore" }));
+    let launch: Launch = Box::new(|_| Err(APP_FILES_CHANGED));
+    scene.restores = restores(&scene.profile, &scene.store, launch);
+    assert_eq!(scene.bring_back(), Err(Refusal::FilesChanged));
+    assert_eq!(scene.started(), None);
+    scene.is_as_before();
+}
+
+#[test]
 fn another_code_starts_no_hub() {
     let scene = Scene::new(json!({ "does": "restore" }));
     let mut other = code();
@@ -480,6 +491,7 @@ fn no_words_for_the_owner_name_a_file() {
         Refusal::Stopped,
         Refusal::KeyStore("STORE_UNAVAILABLE"),
         Refusal::Leftover(RESTORE_UNFINISHED),
+        Refusal::FilesChanged,
         Refusal::Failed("RESTORE_FAILED".into()),
     ];
     let words: Vec<_> = refusals.iter().map(ToString::to_string).collect();

@@ -32,6 +32,7 @@ use crate::{
     sidecar::{
         HubFailure, HubStatus, HubSupervisor, Policy, StartMaterialUnavailable, StopOutcome,
     },
+    upgrade::APP_FILES_CHANGED,
 };
 
 pub use file::Backup;
@@ -94,6 +95,8 @@ pub enum Refusal {
     Stopped,
     /// Something is left that has to go before a hub can start here.
     Leftover(&'static str),
+    /// The app's own files are being replaced, and no hub starts from them.
+    FilesChanged,
     Failed(String),
 }
 
@@ -111,6 +114,7 @@ impl fmt::Display for Refusal {
             Self::NotEmpty => "This computer has a hub already, or files of one, so nothing was changed.",
             Self::NoSpace => "This computer doesn't have enough free space for your hub. Make room, then try again.",
             Self::Stopped => "Your hub wasn't brought back, and nothing was changed.",
+            Self::FilesChanged => "DraftYak's own files are being replaced, or some of them are missing, so nothing was changed. Close this window. Once the files are complete, DraftYak opens again by itself, and you can try again.",
             Self::KeyStore(code) => {
                 return write!(f, "This computer's password store didn't take the key of your hub ({code}), and DraftYak keeps it nowhere else. Check that the store is unlocked, then try again.");
             }
@@ -126,6 +130,14 @@ impl fmt::Display for Refusal {
 
 fn failed(code: &str) -> Refusal {
     Refusal::Failed(code.into())
+}
+
+fn not_launched(code: &'static str) -> Refusal {
+    if code == APP_FILES_CHANGED {
+        Refusal::FilesChanged
+    } else {
+        failed(code)
+    }
 }
 
 impl From<io::Error> for Refusal {
@@ -286,7 +298,7 @@ impl Restores {
         };
         let start = StartFrame::from_backup(secrets.key, &bootstrap, &start)
             .ok_or_else(|| failed(RESTORE_FAILED))?;
-        let launch = (self.parts.launch)(work).map_err(failed)?;
+        let launch = (self.parts.launch)(work).map_err(not_launched)?;
         let policy = Policy {
             restarts: 0,
             open_within: self.parts.policy.opens_within(backup.bytes()),
