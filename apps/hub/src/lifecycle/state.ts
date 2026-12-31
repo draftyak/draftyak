@@ -49,6 +49,8 @@ export interface HubLifecycle {
 	 * and never await the stop, which waits for each step without a limit.
 	 */
 	addStopStep(step: () => void | Promise<void>): void;
+	/** Called each time the hub becomes ready: after the unlock and after every maintenance. */
+	addReadyStep(step: () => void): void;
 	stop(reason: string): Promise<HubStopReport>;
 	readonly stopped: Promise<HubStopReport>;
 }
@@ -75,6 +77,7 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 	let idle: PromiseWithResolvers<void> | undefined;
 	const permits = new Set<ClaimPermit>();
 	const steps: (() => void | Promise<void>)[] = [];
+	const readySteps: (() => void)[] = [];
 	const { promise: stopped, resolve: finish } = Promise.withResolvers<HubStopReport>();
 	const stopping = (): boolean => state === "stopping" || state === "stopped";
 	const refuse = (code: HubLifecycleErrorCode): never => {
@@ -97,6 +100,12 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 		}
 	}
 
+	function becomeReady(): void {
+		state = "ready";
+		// The hub is ready, whatever a step makes of it.
+		for (const step of readySteps) void Promise.try(step).catch(() => {});
+	}
+
 	async function unlock<Session extends HubLifecycleSession>(
 		open: () => Promise<Session>,
 	): Promise<Session> {
@@ -113,7 +122,7 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 		}
 		// A stop that began while opening closes this session; the hub never becomes ready.
 		if (state !== "opening") refuse("HUB_STOPPING");
-		state = "ready";
+		becomeReady();
 		return opened;
 	}
 
@@ -138,14 +147,15 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 		await drain();
 		if (state !== "maintenance") refuse("HUB_STOPPING");
 		if (permits.size > 0) {
-			state = "ready";
+			becomeReady();
 			refuse("HUB_BUSY");
 		}
 		let held = true;
 		return Object.freeze({
 			release: (): void => {
-				if (held && state === "maintenance") state = "ready";
+				const ends = held && state === "maintenance";
 				held = false;
+				if (ends) becomeReady();
 			},
 		});
 	}
@@ -153,6 +163,10 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 	function addStopStep(step: () => void | Promise<void>): void {
 		if (stopping()) refuse("HUB_STOPPING");
 		steps.push(step);
+	}
+
+	function addReadyStep(step: () => void): void {
+		readySteps.push(step);
 	}
 
 	async function run(reason: string): Promise<void> {
@@ -195,6 +209,7 @@ export function createHubLifecycle(options: { readonly clock: TimerClock }): Hub
 		beginClaim,
 		enterMaintenance,
 		addStopStep,
+		addReadyStep,
 		stop,
 		stopped,
 	});

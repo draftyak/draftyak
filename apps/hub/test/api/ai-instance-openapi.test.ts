@@ -16,6 +16,7 @@ const LIST = "draftyak.native.AiInstanceList";
 const MAIL_READS = ["ConversationPage", "MessagePage", "MessageBody"].map(
 	(name) => `draftyak.inbox-api.${name}`,
 );
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
@@ -24,8 +25,8 @@ const document = JSON.parse(
 function schemas(): Record<string, Schema> {
 	return Object.fromEntries(
 		Object.entries(document.components.schemas)
-			// The mail reads add theirs after this builder.
-			.filter(([id]) => !MAIL_READS.includes(id))
+			// Mail reads and device rights add theirs after this builder.
+			.filter(([id]) => !MAIL_READS.includes(id) && !RIGHTS.test(id))
 			.map(([id, schema]) => [
 				id,
 				JSON.parse(JSON.stringify(schema).replaceAll(`"#/components/schemas/${id}/`, '"#/')),

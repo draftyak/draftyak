@@ -13,6 +13,7 @@ export type {
 	ApiDraftDiscardResult,
 	ApiDraftRevisionPage,
 	ApiDraftSaveResult,
+	ApiDraftSendResult,
 	ApiMessageBody,
 	ApiMessagePage,
 	ApiOutboxCancelResult,

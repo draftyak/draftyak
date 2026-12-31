@@ -474,6 +474,28 @@ describe("handlers that claim for themselves", () => {
 		expect(run).toHaveBeenCalledTimes(7);
 	});
 
+	it("are asked again at once after a recheck, however long they were going to wait", async () => {
+		const h = await harness();
+		h.add(100, { kind: "sync" });
+		const run = vi.fn();
+		const runner = await h.run({ sync: { lease: "handler", run } });
+		await h.pass(10 * MINUTE);
+		const calls = run.mock.calls.length;
+		runner.wake();
+		await settle();
+		expect(run).toHaveBeenCalledTimes(calls);
+		runner.recheck();
+		await settle();
+		expect(run).toHaveBeenCalledTimes(calls + 1);
+		// The waits begin with the shortest one again.
+		await h.pass(1_000);
+		expect(run).toHaveBeenCalledTimes(calls + 2);
+		await runner.stop();
+		runner.recheck();
+		await settle();
+		expect(run).toHaveBeenCalledTimes(calls + 2);
+	});
+
 	it("end a job that they fail without a wait at its maximum", async () => {
 		const h = await harness();
 		h.add(100, { kind: "sync", maxAttempts: 3 });

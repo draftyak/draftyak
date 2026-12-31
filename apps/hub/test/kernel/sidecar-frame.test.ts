@@ -371,7 +371,7 @@ describe("sidecar frame grammar", () => {
 });
 
 type StartField = "masterKey" | "bootstrapSecret" | "recoveryCode" | "pin" | "backupFile";
-/** Every field of the second form as its own JSON text, so a test can spoil just one. */
+/** Every field of the longest form as its own JSON text, so a test can spoil just one. */
 type StartFields = Record<StartField, string>;
 
 const START_FIELDS: readonly StartField[] = [
@@ -435,7 +435,7 @@ describe("the initial frame that starts from a backup file", () => {
 		expect(read(object(fields))).toEqual(fields);
 	});
 
-	it("takes exactly the fields of one form or of the other", () => {
+	it("takes exactly the fields of one of the three forms", () => {
 		const fields = startFields();
 		const accepted: string[] = [];
 		for (let chosen = 0; chosen < 2 ** START_FIELDS.length; chosen++) {
@@ -443,10 +443,24 @@ describe("the initial frame that starts from a backup file", () => {
 			const some = Object.fromEntries(names.map((name) => [name, fields[name]]));
 			if (scan(object(some))) accepted.push(names.join());
 		}
-		expect(accepted).toEqual(["masterKey,bootstrapSecret", START_FIELDS.join()]);
-		expect(scan(object(fields))).toHaveProperty("restore");
-		const { masterKey, bootstrapSecret } = fields;
-		expect(scan(object({ masterKey, bootstrapSecret }))).not.toHaveProperty("restore");
+		expect(accepted).toEqual([
+			"masterKey,bootstrapSecret",
+			"masterKey,bootstrapSecret,recoveryCode",
+			START_FIELDS.join(),
+		]);
+		const { masterKey, bootstrapSecret, recoveryCode } = fields;
+		const normal = { masterKey, bootstrapSecret };
+		for (const [form, more] of [
+			[normal, []],
+			[{ ...normal, recoveryCode }, ["recoveryCodeAt"]],
+			[fields, ["restore"]],
+		] as const)
+			expect(Object.keys(scan(object(form)) ?? {})).toEqual([
+				"kind",
+				"masterKeyAt",
+				"bootstrapSecretAt",
+				...more,
+			]);
 	});
 
 	it("refuses any field twice and any other field beside them", () => {
@@ -512,5 +526,70 @@ describe("the initial frame that starts from a backup file", () => {
 		expect(accepted).toEqual([]);
 		for (const after of ["x", "}", ",", "\0", "{}", payload])
 			expect(scan(payload + after), after.slice(0, 2)).toBeUndefined();
+	});
+});
+
+describe("a recovery code in the initial frame", () => {
+	const code = randomBytes(20);
+	const rc = code.toString("hex");
+	const withCode = (values: Synthetic, value: string): string =>
+		`${keyFirst(values).slice(0, -1)},"recoveryCode":${value}}`;
+
+	it("is an optional third member, in any order", () => {
+		const values = synthetic();
+		const key = `"masterKey":"${values.mk}"`;
+		const secret = `"bootstrapSecret":"${values.bs}"`;
+		const third = `"recoveryCode":"${rc}"`;
+		for (const order of [
+			[key, secret, third],
+			[key, third, secret],
+			[secret, key, third],
+			[secret, third, key],
+			[third, key, secret],
+			[third, secret, key],
+		])
+			for (const payload of [`{${order.join(",")}}`, `\n{ ${order.join(" ,\t")}\r\n} `]) {
+				expectInitial(payload, values);
+				const { recoveryCodeAt } = scan(payload) as InitialFrame;
+				const decoded = Buffer.alloc(20);
+				decodeLowerHex(bytes(payload), recoveryCodeAt ?? expect.unreachable(), decoded);
+				expect(decoded.equals(code)).toBe(true);
+			}
+		expect((scan(keyFirst(values)) as InitialFrame).recoveryCodeAt).toBeUndefined();
+	});
+
+	it.each<Case>([
+		["39 digits", (v) => withCode(v, `"${rc.slice(1)}"`)],
+		["41 digits", (v) => withCode(v, `"${rc}0"`)],
+		["no digits", (v) => withCode(v, '""')],
+		["a bootstrap secret's length", (v) => withCode(v, `"${v.bs}"`)],
+		["upper-case digits", (v) => withCode(v, `"${rc.toUpperCase()}"`)],
+		["one upper-case digit", (v) => withCode(v, `"A${rc.slice(1)}"`)],
+		["a digit that isn't hex", (v) => withCode(v, `"${rc.slice(1)}g"`)],
+		["an escaped digit", (v) => withCode(v, `"${escaped(0x30)}${rc.slice(1)}"`)],
+		["the form that people read", (v) => withCode(v, `"${"ABCD-".repeat(8).slice(0, -1)}"`)],
+		["no quotes", (v) => withCode(v, rc)],
+		["null", (v) => withCode(v, "null")],
+		["an array", (v) => withCode(v, `["${rc}"]`)],
+		["the same code again", (v) => withCode(v, `"${rc}","recoveryCode":"${rc}"`)],
+		["another code", (v) => withCode(v, `"${rc}","recoveryCode":"${v.bs}00000000"`)],
+		["another letter case in its name", (v) => withCode(v, `"${rc}"`).replace("Code", "code")],
+	])("is refused with %s", (_label, build) => {
+		const values = synthetic();
+		expect(scan(withCode(values, `"${rc}"`))?.kind).toBe("initial");
+		expect(scan(build(values))).toBeUndefined();
+	});
+
+	it("comes only with a master key and a bootstrap secret", () => {
+		const { mk, bs } = synthetic();
+		for (const others of [
+			"",
+			`,"masterKey":"${mk}"`,
+			`,"bootstrapSecret":"${bs}"`,
+			',"power":"resumed"',
+			',"shutdown":true',
+			`,"masterKey":"${mk}","bootstrapSecret":"${bs}","shutdown":true`,
+		])
+			expect(scan(`{"recoveryCode":"${rc}"${others}}`), others).toBeUndefined();
 	});
 });

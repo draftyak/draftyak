@@ -13,6 +13,8 @@ import {
 	ProviderPolicyError,
 } from "./provider-values.ts";
 
+/** What a stored record says: this provider may get the account's content, or drafts by itself. */
+export type ProviderChoice = "provider-consent" | "auto-draft";
 /** Authenticated storage DATA, not a current native grant, PIN proof or audit verification. */
 export interface ProviderConsentRecord {
 	readonly target: ProviderConsentTarget;
@@ -76,31 +78,29 @@ function record(input: unknown): ProviderConsentRecord {
 		auditMac: raw.auditMac as string,
 	});
 }
-function mac(key: Uint8Array, payload: string): string {
+function mac(key: Uint8Array, payload: string, choice: ProviderChoice): string {
 	if (!types.isUint8Array(key) || length?.call(key) !== 32) throw refused();
-	return createHmac("sha256", key)
-		.update("draftyak/provider-consent/v1\n")
-		.update(payload)
-		.digest("hex");
+	return createHmac("sha256", key).update(`draftyak/${choice}/v1\n`).update(payload).digest("hex");
 }
 export function sealProviderConsentRecord(
 	key: Uint8Array,
 	input: ProviderConsentRecord,
+	choice: ProviderChoice = "provider-consent",
 ): Readonly<{ payload: string; mac: string }> {
 	try {
 		const payload = canonicalize(record(input));
 		if (Buffer.byteLength(payload, "utf8") > MAX_PROVIDER_CONSENT_RECORD_BYTES) throw refused();
-		return Object.freeze({ payload, mac: mac(key, payload) });
+		return Object.freeze({ payload, mac: mac(key, payload, choice) });
 	} catch {
 		throw refused();
 	}
 }
-/** Verifies bytes/schema/binding only. The native service still checks all live authority. */
-export function openProviderConsentRecord(
+/** Verifies bytes and schema only; the reader still compares what the record is about. */
+export function readProviderConsentRecord(
 	key: Uint8Array,
 	input: unknown,
-	target: ProviderConsentTarget,
 	now: number,
+	choice: ProviderChoice,
 ): ProviderConsentRecord {
 	try {
 		const row = fields(input, ["payload", "mac"]);
@@ -115,18 +115,28 @@ export function openProviderConsentRecord(
 			throw refused();
 		if (
 			!timingSafeEqual(
-				Buffer.from(mac(key, row.payload), "hex"),
+				Buffer.from(mac(key, row.payload, choice), "hex"),
 				Buffer.from(row.mac as string, "hex"),
 			)
 		)
 			throw refused();
 		const saved = record(JSON.parse(row.payload));
-		if (
-			canonicalize(saved) !== row.payload ||
-			saved.revoked ||
-			saved.at > now ||
-			canonicalize(saved.target) !== canonicalize(captureProviderConsentTarget(target))
-		)
+		if (canonicalize(saved) !== row.payload || saved.revoked || saved.at > now) throw refused();
+		return saved;
+	} catch {
+		throw refused();
+	}
+}
+/** Verifies bytes/schema/binding only. The native service still checks all live authority. */
+export function openProviderConsentRecord(
+	key: Uint8Array,
+	input: unknown,
+	target: ProviderConsentTarget,
+	now: number,
+): ProviderConsentRecord {
+	try {
+		const saved = readProviderConsentRecord(key, input, now, "provider-consent");
+		if (canonicalize(saved.target) !== canonicalize(captureProviderConsentTarget(target)))
 			throw refused();
 		return saved;
 	} catch {

@@ -35,6 +35,8 @@ const CURRENT =
 	"SELECT id,epoch,started_at,waited_ms,audit_seq,mac FROM main.device_recovery WHERE singleton=1";
 const LATEST = `SELECT seq FROM main.audit_events
  WHERE action IN ('recovery.started','recovery.cancelled','recovery.completed','recovery.lapsed') ORDER BY seq DESC LIMIT 1`;
+const WINDOW =
+	"SELECT seq FROM main.audit_events WHERE action='recovery.window_opened' AND seq>? LIMIT 1";
 const HEAD = "SELECT audit_seq FROM main.audit_meta WHERE singleton=1";
 
 export const lapsed = (row: RecoveryRow, at: number): boolean =>
@@ -65,7 +67,7 @@ export class RecoveryRows {
 	#append(
 		tx: SqlTransaction,
 		at: number,
-		action: "recovery.started" | "recovery.ready" | RecoveryEnd,
+		action: "recovery.started" | "recovery.ready" | "recovery.window_opened" | RecoveryEnd,
 		actor: AuditActor,
 		refs: Readonly<Record<string, string>>,
 	): number {
@@ -124,6 +126,13 @@ export class RecoveryRows {
 		if (next.waited_ms === RECOVERY_DELAY_MS && row.waited_ms < RECOVERY_DELAY_MS)
 			this.#append(tx, at, "recovery.ready", HUB, { recovery: row.id });
 		return next;
+	}
+	/** Uses up the one pairing window of a recovery; false when it has had it. */
+	openWindow(tx: SqlTransaction, row: RecoveryRow, at: number): boolean {
+		assertStoreTransaction(this.#store, tx);
+		if (tx.get(WINDOW, [row.audit_seq])) return false;
+		this.#append(tx, at, "recovery.window_opened", CLI, { recovery: row.id });
+		return true;
 	}
 	end(
 		tx: SqlTransaction,

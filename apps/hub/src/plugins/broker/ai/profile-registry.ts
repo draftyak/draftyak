@@ -415,13 +415,20 @@ export function aiRequestEndpoint(handle: CapturedAiRequestInputs): string {
 
 /** Captured native expectations are data, not a permission to disclose or connect. */
 export function aiRequestTransport(handle: CapturedAiRequestInputs): Readonly<{
+	/** A draft, and no metadata request. Only a draft's stream may take long. */
+	draft: boolean;
 	authentication: "provider-key" | "none";
 	expectedDestination: AiRequestBinding["expectedDestination"];
 }> {
 	const source = captured(handle);
 	if (source.kind !== "draft" && source.kind !== "compatible")
-		return Object.freeze({ authentication: "provider-key", expectedDestination: "cloud" });
+		return Object.freeze({
+			draft: false,
+			authentication: "provider-key",
+			expectedDestination: "cloud",
+		});
 	return Object.freeze({
+		draft: source.kind === "draft",
 		authentication: source.binding.authentication ?? "provider-key",
 		expectedDestination: source.binding.expectedDestination,
 	});

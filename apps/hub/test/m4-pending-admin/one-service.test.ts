@@ -1,7 +1,9 @@
+import { readdirSync } from "node:fs";
 import {
 	type Challenge,
 	DEVICE_API_ROUTES,
 	type OperationRequest,
+	type OperationReview,
 	PairingWindow,
 } from "@draftyak/protocol/device-api";
 import type { ConfirmationPreset } from "@draftyak/protocol/entities/device";
@@ -41,6 +43,8 @@ const { openFakeDevice } = await import("../support/fake-device/client.ts");
 const { envelope } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
 const { nativeDeviceAuthority } = await import("../../src/lifecycle/session.ts");
+const { openNativeBackupRecovery } = await import("../../src/recovery/backup-recovery.ts");
+const { generateRecoveryCode } = await import("../../src/recovery/recovery-code.ts");
 
 type Hub = Awaited<ReturnType<typeof runHub>>;
 let f: ServiceFixture | undefined;
@@ -58,6 +62,7 @@ async function start(): Promise<{
 }> {
 	f = await serviceFixture();
 	const accounts = [f.createAccount(), f.createAccount()] as const;
+	await openNativeBackupRecovery(f.session).enroll(generateRecoveryCode());
 	await f.retire();
 	return { hub: await runHub(f.files), owner: f.device, accounts };
 }
@@ -113,9 +118,9 @@ async function approve(
 	hub: Hub,
 	approver: FakeDeviceIdentity,
 	operation: OperationRequest,
-): Promise<unknown> {
+): Promise<OperationReview> {
 	const { id } = await ask<{ id: string }>(hub, approver, "new-operation", operation);
-	const review = await ask(hub, approver, "operation-review", undefined, id);
+	const review = await ask<OperationReview>(hub, approver, "operation-review", undefined, id);
 	const [kind, route] =
 		operation.kind === "pair-confirm"
 			? (["pair-confirm.v1", "pair-confirmation"] as const)
@@ -180,4 +185,18 @@ it("approves accounts and devices in any order, whatever else its session approv
 		),
 	).toEqual([{ mode: "full" }, { mode: "full" }]);
 	expect(built.filter((store) => store === session.store)).toHaveLength(1);
+});
+
+it("approves a backup with the same services, and leaves nothing of it when the hub closes", async () => {
+	const { hub, owner, accounts } = await start();
+	const { session } = hub;
+	await approve(hub, owner, modeFull(accounts[0]));
+	const { id } = await approve(hub, owner, { kind: "data.backup", ids: [] });
+	expect(Object.isFrozen(session.accountApprovals())).toBe(true);
+	await approve(hub, owner, modeFull(accounts[1]));
+	expect(await ask(hub, owner, "backup-file", undefined, id)).toMatchObject({ id });
+	expect(built.filter((store) => store === session.store)).toHaveLength(1);
+	await closeRunning();
+	const { folder } = f?.files ?? expect.unreachable("DYTEST fixture missing");
+	expect(readdirSync(folder).filter((name) => name.startsWith(".backup-"))).toEqual([]);
 });

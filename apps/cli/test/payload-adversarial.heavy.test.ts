@@ -199,7 +199,9 @@ it.each([[], ["help"], ["--help"], ["-h"]].map((argv) => ({ argv })))(
 		const result = invoke(ordinary, argv);
 		expect(result.status).toBe(0);
 		expect(result.stdout).toBe("");
-		expect(result.stderr).toBe("Usage: draftyak <command>\nCommands:\nhelp\n");
+		expect(result.stderr).toBe(
+			"Usage: draftyak <command>\nCommands:\ncancel\ndevice\nhelp\nrecovery\nstatus\nEvery other command explains itself with --help.\n",
+		);
 	},
 );
 

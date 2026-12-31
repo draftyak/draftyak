@@ -98,7 +98,9 @@ async function setup(
 		clock: new FakeClock(),
 	});
 	supervisors.push(supervisor);
-	const bundle = lineBundle(path.join(roots.bundles, ulid()));
+	const bundle = lineBundle(path.join(roots.bundles, ulid()), {
+		tools: ["run", "channel_sync", "ai_draft_generate"],
+	});
 	const activate = (name: string) =>
 		supervisor.activate(generation(bundle, { kind, generation: name }), { epoch: epoch() });
 	const adopt = (activation: supervision.PluginActivation, id = ulid()) => {
@@ -449,6 +451,7 @@ describe("host requests of an AI plugin", () => {
 		const context = Promise.withResolvers<supervision.PluginHostRequestContext>();
 		const started = Promise.withResolvers<void>();
 		const sent = Promise.withResolvers<void>();
+		const progress = vi.fn();
 		let replied = false;
 		const ports = {
 			providerCallFor: (from: supervision.PluginHostRequestContext) => {
@@ -476,13 +479,14 @@ describe("host requests of an AI plugin", () => {
 								seen.startedAfterReply = replied;
 								started.resolve();
 							},
+							progress,
 							cancel() {},
 						};
 					},
 				),
 			},
 		};
-		return { ports, seen, context: context.promise, sent: sent.promise };
+		return { ports, seen, progress, context: context.promise, sent: sent.promise };
 	}
 
 	it("get a stream only after its reply, and its last chunk is no cut-off", async () => {
@@ -502,6 +506,28 @@ describe("host requests of an AI plugin", () => {
 		expect(seen.startedAfterReply).toBe(true);
 		expect((await context).signal.aborted).toBe(true);
 		expect(seen.signal?.aborted).toBe(false);
+	});
+
+	it("hear of every report of their draft", async () => {
+		const { ports, progress, context } = streamed([]);
+		const { handle } = await setup("ai-provider", ports);
+		const fetch = { ...POST, stream: true };
+		const call = handle.callTool("ai_draft_generate", { do: "draft", fetch });
+		const live = await context;
+		await live.replyWritten;
+		const say = (data: string): Promise<void> =>
+			live.notify({
+				jsonrpc: "2.0",
+				method: "host/ws.message",
+				params: { socketId: "test", data },
+			});
+		for (const [count, report] of ["{}", "host/progress"].entries()) {
+			await say(report);
+			await vi.waitFor(() => expect(progress).toHaveBeenCalledTimes(count + 1));
+		}
+		await say("answer");
+		await call;
+		expect(progress).toHaveBeenCalledTimes(2);
 	});
 
 	it("cut a running stream off when the call ends", async () => {

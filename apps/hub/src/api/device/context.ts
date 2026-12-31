@@ -1,3 +1,4 @@
+import { finished } from "node:stream/promises";
 import type { TLSSocket } from "node:tls";
 import { types } from "node:util";
 import {
@@ -26,25 +27,48 @@ import {
 	createPendingAdminService,
 	type PendingAdminService,
 } from "../../identity/pending-admin/service.ts";
+import { type ControlChannel, ControlChannelError } from "../../kernel/control.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
+import {
+	type ChannelServices,
+	type ChannelServicesOptions,
+	createChannelServices,
+} from "../../lifecycle/channel-services.ts";
+import { openHubControl } from "../../lifecycle/hub-control.ts";
 import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
 } from "../../lifecycle/native-runtime-state.ts";
 import {
+	createSendPath,
+	type SendPath,
+	SendPathError,
+	type SendPathOptions,
+} from "../../lifecycle/send-path.ts";
+import {
 	assertHubSessionAdmission,
 	type HubSession,
 	type HubSessionOptions,
 	nativeAiInstances,
-	nativeApprovals,
 	nativeDeviceAuthority,
 	nativeGmailSignIn,
 	nativePairingWindows,
 	openHubSession,
+	openNativePlugins,
+	startNativeApprovals,
 } from "../../lifecycle/session.ts";
+import {
+	createNativeProposalProviders,
+	type NativeProposalProviderSet,
+} from "../../outbox/proposal-providers.ts";
+import type { SchedulerStatus } from "../../outbox/scheduler-loop.ts";
+import { RECOVERY_CAPSULE_V1 } from "../../recovery/backup-capsule.ts";
+import { enrollFirstRecoveryCode } from "../../recovery/first-enrollment.ts";
+import { RecoveryError } from "../../recovery/recovery-code.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
+import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
 import {
 	captureNativeOutboxFooterPolicy,
@@ -68,6 +92,8 @@ export interface NativeDeviceApiConfig {
 	readonly footerPolicy?: NativeOutboxFooterPolicy;
 	/** Hosting choice captured by native construction, never selected by a request. */
 	readonly runtimeMode?: HubMode;
+	/** The release that `draftyak status` names. Without it the hub opens no control channel. */
+	readonly version?: string;
 }
 
 export interface NativeDeviceEndpoint {
@@ -95,8 +121,17 @@ export interface NativeDeviceMountedRegistration {
 }
 
 export interface NativeDeviceApiContext extends NativeDeviceContext {
+	/** Whether the hub has an owner and opened without taking the recovery code of this start. */
+	readonly recoveryCodeIgnored: boolean;
 	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
 	mountedRegistration(): NativeDeviceMountedRegistration;
+	/**
+	 * Starts sending approved items, once for this session. close() ends it before the session.
+	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
+	 */
+	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
+	/** Starts what the channels do in the background, under the same conditions. */
+	startServices(options: Omit<ChannelServicesOptions, "session" | "masterKey">): ChannelServices;
 }
 
 export type NativeDeviceContextErrorCode =
@@ -104,6 +139,7 @@ export type NativeDeviceContextErrorCode =
 	| "CONTEXT_UNAVAILABLE"
 	| "OPEN_REFUSED"
 	| "OPEN_INCOMPLETE"
+	| "RECOVERY_CODE_REFUSED"
 	| "CLOSE_INCOMPLETE";
 
 /** Fixed errors carry no service, socket, path or underlying diagnostic. */
@@ -124,6 +160,7 @@ interface Owner {
 	/** After committing a revocation, call `recheck` to end that device's connections at once. */
 	connections?: DeviceConnections;
 	retention?: EventRetention;
+	control?: ControlChannel;
 	listener?: NativeDeviceTls;
 	pairingListeners?: PairingListeners;
 	endpoint?: NativeDeviceEndpoint;
@@ -133,6 +170,10 @@ interface Owner {
 	runtime?: NativeRuntimeState;
 	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
+	sending?: SendPath;
+	services?: ChannelServices;
+	/** What approvals and sends are checked with. It outlives both. */
+	facts?: NativeProposalProviderSet;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
 	listenerClosed: boolean;
@@ -144,9 +185,16 @@ interface Owner {
 interface NativeApiStartup {
 	readonly masterKey: MasterKey | undefined;
 	readonly secret: Uint8Array | undefined;
+	readonly recoveryCode: Uint8Array | undefined;
 	readonly config: NativeDeviceApiConfig;
 }
 
+const NOT_STARTED: SchedulerStatus = Object.freeze({
+	state: "new",
+	schedulingAvailable: false,
+	lastTickWall: null,
+});
+const BOOTSTRAP_SECRET_BYTES = 16;
 const failedOpens = new WeakMap<object, Owner>();
 const closeListener = NativeDeviceTls.prototype.close;
 const closeSidecar = DevicePairingAuthority.prototype.close;
@@ -176,6 +224,8 @@ function closeOwner(owner: Owner): Promise<void> {
 	const { promise, resolve, reject } = Promise.withResolvers<void>();
 	owner.closing = promise;
 	const run = async (): Promise<void> => {
+		// Takes no more requests from here on; the one it may be serving still needs the session.
+		const controlClosed = owner.control?.close();
 		owner.retention?.close();
 		owner.connections?.close();
 		// First: an approval that finishes while something else closes would be answered as failed.
@@ -185,6 +235,8 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.eventsClosed = true;
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
+		await Promise.all([owner.services?.close(), owner.sending?.close()]);
+		owner.facts?.close();
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
 		await owner.pairingListeners?.close();
@@ -195,6 +247,7 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.listenerClosed = true;
 		}
 		await Promise.allSettled([...owner.pending]);
+		await controlClosed;
 		if (owner.session && !owner.sessionClosed) {
 			await owner.session.close();
 			owner.sessionClosed = true;
@@ -232,8 +285,14 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 	const keys = Reflect.ownKeys(value);
 	if (
 		keys.length < 1 ||
-		keys.length > 3 ||
-		keys.some((key) => key !== "testUpstreams" && key !== "footerPolicy" && key !== "runtimeMode")
+		keys.length > 4 ||
+		keys.some(
+			(key) =>
+				key !== "testUpstreams" &&
+				key !== "footerPolicy" &&
+				key !== "runtimeMode" &&
+				key !== "version",
+		)
 	)
 		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 	const slot = Object.getOwnPropertyDescriptor(value, "testUpstreams");
@@ -243,6 +302,7 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 		testUpstreams: boolean;
 		footerPolicy?: NativeOutboxFooterPolicy;
 		runtimeMode?: HubMode;
+		version?: string;
 	} = { testUpstreams: slot.value };
 	const footer = Object.getOwnPropertyDescriptor(value, "footerPolicy");
 	if (footer) {
@@ -263,17 +323,29 @@ function startupConfig(value: NativeDeviceApiConfig): NativeDeviceApiConfig {
 			throw new NativeDeviceContextError("CONTEXT_OPTIONS");
 		captured.runtimeMode = nativeMode;
 	}
+	const version = Object.getOwnPropertyDescriptor(value, "version");
+	if (version) {
+		if (!version.enumerable || typeof version.value !== "string")
+			throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+		captured.version = version.value;
+	}
 	return Object.freeze(captured);
 }
 
 /** Takes the valid original view before any configuration or asynchronous startup can fail. */
-function takeBootstrapSecret(value: Uint8Array | undefined): Uint8Array | undefined {
+function takeSecret(value: Uint8Array | undefined, length: number): Uint8Array | undefined {
 	if (value === undefined) return undefined;
-	if (types.isProxy(value) || !types.isUint8Array(value) || secretByteLength?.call(value) !== 16)
+	if (types.isProxy(value) || !types.isUint8Array(value))
 		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+	const given = secretByteLength?.call(value);
+	if (given !== length) {
+		// A detached view reads as empty, holds nothing and can't be filled.
+		if (given) fillSecret.call(value, 0);
+		throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+	}
 	let copy: Uint8Array | undefined;
 	try {
-		copy = new Uint8Array(16);
+		copy = new Uint8Array(length);
 		setSecret.call(copy, value);
 		return copy;
 	} catch {
@@ -321,10 +393,27 @@ async function bootstrap(
 		});
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
 		admitted(owner);
+		// The hub started without an owner, and then the plugins can't be opened.
+		openNativePlugins(session);
 		return result;
 	} finally {
 		session.devices.discard(prepared);
 	}
+}
+
+/**
+ * Keeps a request's work until it has settled, so that a close waits for it. Its writes have
+ * committed by then, and the send loop and the channels' services look at once at what changed.
+ */
+function track<T>(owner: Owner, pending: Promise<T>): Promise<T> {
+	const watches = [owner.sending?.watch(), owner.services?.watch()];
+	const settled = (): void => {
+		owner.pending.delete(pending);
+		for (const changed of watches) changed?.();
+	};
+	owner.pending.add(pending);
+	void pending.then(settled, settled);
+	return pending;
 }
 
 function dispatch(
@@ -332,11 +421,12 @@ function dispatch(
 	peer: NativeDevicePeer,
 	config: NativeDeviceApiConfig,
 	request: NativeDeviceRequest,
+	sent: () => Promise<unknown>,
 ): Promise<NativeDeviceRouteResult> {
 	admitted(owner);
 	if (request.route === "status") return Promise.resolve(status(owner, peer, config));
 	// Register the operation before the microtask starts any real asynchronous service work.
-	const pending = Promise.resolve().then(async () => {
+	const work = async (): Promise<NativeDeviceRouteResult> => {
 		const { session, authorizer } = admitted(owner);
 		if (request.route === "bootstrap") return bootstrap(owner, peer, config, request.body);
 		if (request.route === "scheduling") {
@@ -345,7 +435,21 @@ function dispatch(
 			return result;
 		}
 		if (isAdminDeviceRequest(request)) {
-			const result = await dispatchAdminDeviceRequest(owner.admin ?? unavailable(), peer, request);
+			const admin = owner.admin ?? unavailable();
+			const result = await dispatchAdminDeviceRequest(admin, peer, request, sent);
+			admitted(owner);
+			return result;
+		}
+		if (isAuthorityDeviceRequest(request)) {
+			const listeners = owner.pairingListeners ?? unavailable();
+			if (request.route === "listener-status") {
+				// An address can have come or gone since the listeners were last looked at.
+				await listeners.settle();
+				admitted(owner);
+			}
+			session.store.read((db) => authorizer.requirePeerRoute(db, peer, request.route));
+			const authority = nativeDeviceAuthority(session);
+			const result = await dispatchAuthorityDeviceRequest(authority, peer, request, listeners);
 			admitted(owner);
 			return result;
 		}
@@ -362,6 +466,7 @@ function dispatch(
 		if (request.route === "sync-pause") {
 			session.store.read((db) => authorizer.requirePeerRoute(db, peer, "sync-pause"));
 			const state = (owner.runtime ?? unavailable()).pauseSync(peer, request.body.paused);
+			if (!state.syncPaused) owner.services?.wake();
 			admitted(owner);
 			return Object.freeze({ paused: state.syncPaused });
 		}
@@ -417,13 +522,8 @@ function dispatch(
 		} else return unavailable();
 		admitted(owner);
 		return result;
-	});
-	owner.pending.add(pending);
-	void pending.then(
-		() => owner.pending.delete(pending),
-		() => owner.pending.delete(pending),
-	);
-	return pending;
+	};
+	return track(owner, Promise.resolve().then(work));
 }
 
 /** Answers a product route inside one admitted turn; nothing runs once its deadline has passed. */
@@ -435,18 +535,41 @@ function dispatchApi(
 	deadline: number,
 ): Promise<void> {
 	admitted(owner);
-	const pending = Promise.resolve().then(() => {
-		admitted(owner);
-		if (performance.now() >= deadline) return unavailable();
-		const api = owner.api ?? unavailable();
-		publish(api.dispatch(peer, request.method, request.path, request.body));
-	});
-	owner.pending.add(pending);
-	void pending.then(
-		() => owner.pending.delete(pending),
-		() => owner.pending.delete(pending),
+	return track(
+		owner,
+		Promise.resolve().then(() => {
+			admitted(owner);
+			if (performance.now() >= deadline) return unavailable();
+			const api = owner.api ?? unavailable();
+			publish(api.dispatch(peer, request.method, request.path, request.body));
+		}),
 	);
-	return pending;
+}
+
+/** Without its control channel the hub still serves the app, so a failure is only logged. */
+async function openControl(
+	owner: Owner,
+	session: HubSession,
+	version: string,
+	log: HubSessionOptions["log"],
+): Promise<void> {
+	try {
+		owner.control = await openHubControl(session, { version });
+	} catch (error) {
+		const code = error instanceof ControlChannelError ? error.code : "CONTROL_UNAVAILABLE";
+		try {
+			log?.(
+				Object.freeze({
+					module: "hub",
+					level: "warn",
+					action: "control.open_failed",
+					refs: Object.freeze({ code }),
+				}),
+			);
+		} catch {
+			// A log that fails doesn't stop the hub either.
+		}
+	}
 }
 
 type NativeDeviceOnPeer = (
@@ -476,6 +599,7 @@ async function openContext(
 		sessionClosed: false,
 		pending: new Set(),
 	};
+	let recoveryCodeIgnored = false;
 	try {
 		const session = await openHubSession(options);
 		owner.session = session;
@@ -484,23 +608,47 @@ async function openContext(
 		if (startup) {
 			try {
 				if (!startup.masterKey) throw new NativeDeviceContextError("CONTEXT_OPTIONS");
+				if (startup.recoveryCode) {
+					recoveryCodeIgnored = !(await enrollFirstRecoveryCode(session, startup.recoveryCode));
+					fillSecret.call(startup.recoveryCode, 0);
+				}
 				owner.gate = createDeviceRouteGate(session);
 				const events = createNativeEventWebSocket(session);
 				owner.events = events;
 				owner.connections = createDeviceConnections(session, events.end);
 				owner.retention = startEventRetention(session);
-				if (startup.config.runtimeMode !== undefined)
+				if (startup.config.runtimeMode !== undefined) {
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
+					// Before any loop starts: a lifecycle takes one only, so a start can't be undone.
+					owner.runtime.adoptScheduler({
+						scheduler: { status: () => owner.sending?.scheduler.status() ?? NOT_STARTED },
+						holds: () => owner.sending?.holds() ?? [],
+					});
+				}
 				nativeDeviceAuthority(session).recovery.resume();
+				if (startup.config.version !== undefined)
+					await openControl(owner, session, startup.config.version, options.log);
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
 				const mode = startup.config.runtimeMode;
+				const { outbox, runtime } = owner;
 				owner.api = createNativeApiRouter(
 					session,
-					owner.runtime && { outbox: owner.outbox, runtime: owner.runtime },
+					runtime && { outbox, runtime, holds: () => runtime.holds() },
+					startup.config.footerPolicy,
 					mode,
 					nativeAiInstances(session).records,
 				);
-				owner.admin = createPendingAdminService(nativeApprovals(session, mode));
+				const { footerPolicy } = startup.config;
+				if (footerPolicy)
+					owner.facts = createNativeProposalProviders(
+						session,
+						startup.masterKey,
+						footerPolicy,
+						options.clock,
+					);
+				owner.admin = createPendingAdminService(
+					startNativeApprovals(session, { proposals: owner.facts?.providers, mode }),
+				);
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
 					owner.sidecar = new DevicePairingAuthority(
 						session.devices,
@@ -514,6 +662,7 @@ async function openContext(
 			}
 		}
 		const api = startup && {
+			masterKey: startup.masterKey,
 			config: startup.config,
 			events: owner.events ?? unavailable(),
 			registration: Object.freeze({ status: nativeDeviceStatusRoute, eventsUpgrade: true }),
@@ -551,9 +700,34 @@ async function openContext(
 			},
 			close: () => closeOwner(owner),
 			...(api && {
+				recoveryCodeIgnored,
 				mountedRegistration(): NativeDeviceMountedRegistration {
 					admitted(owner);
 					return api.registration;
+				},
+				startSending(options: Parameters<NativeDeviceApiContext["startSending"]>[0]): SendPath {
+					const { session } = admitted(owner);
+					if (owner.sending) return unavailable();
+					if (!owner.facts) throw new SendPathError("SEND_PATH_NO_FOOTER_POLICY");
+					owner.sending = createSendPath({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+						providers: owner.facts.providers,
+					});
+					return owner.sending;
+				},
+				startServices(
+					options: Parameters<NativeDeviceApiContext["startServices"]>[0],
+				): ChannelServices {
+					const { session } = admitted(owner);
+					if (owner.services) return unavailable();
+					owner.services = createChannelServices({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+					});
+					return owner.services;
 				},
 			}),
 		});
@@ -564,7 +738,10 @@ async function openContext(
 					(owner.connections ?? unavailable()).track(peer, socket);
 					attachNativeDeviceHttp(
 						socket,
-						(request) => dispatch(owner, peer, api.config, request),
+						(request) =>
+							dispatch(owner, peer, api.config, request, () =>
+								finished(socket, { readable: false }),
+							),
 						(request, upgradeSocket, head) => {
 							admitted(owner);
 							if (upgradeSocket !== socket || request.socket !== socket) return unavailable();
@@ -593,6 +770,7 @@ async function openContext(
 		}
 		owner.endpoint = Object.freeze({ address: "127.0.0.1", port, hid: session.identity.hid });
 		owner.phase = "open";
+		if (startup && session.devices.currentState().bootstrapDone) openNativePlugins(session);
 		return context;
 	} catch (error) {
 		if (!owner.session) throw error;
@@ -603,7 +781,9 @@ async function openContext(
 			failedOpens.set(retained, owner);
 			throw retained;
 		}
-		throw new NativeDeviceContextError("OPEN_REFUSED");
+		throw new NativeDeviceContextError(
+			error instanceof RecoveryError ? "RECOVERY_CODE_REFUSED" : "OPEN_REFUSED",
+		);
 	}
 }
 
@@ -617,22 +797,36 @@ export function openNativeDeviceContext(
 	return openContext(options, onPeer);
 }
 
-/** Mounts the bounded native HTTP routes on the original listener's real TLS connections. */
+/**
+ * Mounts the bounded native HTTP routes on the original listener's real TLS connections.
+ * `recoveryCode` is the first start's code, taken and erased like the secret: the hub binds it
+ * before it listens, or doesn't open. Once it has an owner it opens with any code and binds none.
+ */
 export async function openNativeDeviceApi(
 	options: HubSessionOptions,
 	config: NativeDeviceApiConfig,
 	bootstrapSecret?: Uint8Array,
+	recoveryCode?: Uint8Array,
 ): Promise<NativeDeviceApiContext> {
-	const secret = takeBootstrapSecret(bootstrapSecret);
+	let secret: Uint8Array | undefined;
+	let code: Uint8Array | undefined;
 	try {
+		// The bytes of both originals are erased, also of one that is refused.
+		try {
+			secret = takeSecret(bootstrapSecret, BOOTSTRAP_SECRET_BYTES);
+		} finally {
+			code = takeSecret(recoveryCode, RECOVERY_CAPSULE_V1.codeBytes);
+		}
 		const captured = startupConfig(config);
 		const startup = {
 			masterKey: startupMasterKey(options),
 			secret,
+			recoveryCode: code,
 			config: captured,
 		};
 		return await openContext(options, undefined, startup);
 	} finally {
 		if (secret) fillSecret.call(secret, 0);
+		if (code) fillSecret.call(code, 0);
 	}
 }

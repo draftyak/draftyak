@@ -38,7 +38,7 @@ beforeAll(async () => {
 		vault,
 		profiles: composedProfiles(LONGEST),
 	});
-	api = createNativeApiRouter(f.session, undefined, undefined, instances);
+	api = createNativeApiRouter(f.session, undefined, undefined, undefined, instances);
 	owner = native.owner(hub());
 }, 120_000);
 
@@ -244,7 +244,7 @@ describe("the list of provider instances", () => {
 		expect(Buffer.byteLength(body)).toBeGreaterThan(98_304);
 		expect(Buffer.byteLength(body)).toBeLessThan(131_072);
 		// An answer above the limit is none, rather than a part of the list.
-		const router = createNativeApiRouter(f.session, undefined, undefined, {
+		const router = createNativeApiRouter(f.session, undefined, undefined, undefined, {
 			list(db, user) {
 				const found = instances.list(db, user);
 				return [...found, ...found];
@@ -283,7 +283,7 @@ describe("where drafts go", () => {
 // Last, as it ends every connection of the fixture.
 it("is refused when the connection ends during the read", async () => {
 	let closing: Promise<void> | undefined;
-	const router = createNativeApiRouter(f.session, undefined, undefined, {
+	const router = createNativeApiRouter(f.session, undefined, undefined, undefined, {
 		list(db, user) {
 			const found = instances.list(db, user);
 			closing = hub().tls.close();

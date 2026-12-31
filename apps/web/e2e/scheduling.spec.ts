@@ -179,6 +179,8 @@ test("a send at a chosen time is asked for by keyboard, once, in the owner's zon
 	await expect(waits).toContainText("Revision 1 waits for your approval");
 	await expect(waits).toContainText("2026-03-03 09:15 (America/Chicago, UTC-06:00)");
 	await expect(ask(page)).toBeFocused();
+	// Also with the send waiting, another press asks for nothing.
+	await page.keyboard.press("Enter");
 	await expect(page.locator("body")).not.toContainText(BROWSER_ZONE);
 	expect((await asked(page)).map((request) => JSON.parse(request))).toEqual([
 		{
@@ -255,6 +257,20 @@ test("a missed window is for the hub to tell, and then a new approval is needed"
 	expect(await times(proposal)).toEqual(both);
 	await expect(page.getByText(/in the trusted window of the desktop app/)).toBeVisible();
 	await expect(proposal.getByRole("button")).toHaveCount(0);
+});
+
+test("a window that is over by the page's clock is still scheduled while the hub says so", async ({
+	page,
+}) => {
+	await page.clock.setSystemTime(Date.UTC(2026, 2, 9, 12));
+	await showReview(page);
+	const state = scheduled(page).getByRole("cell", { name: "Scheduled", exact: true });
+	await expect(state).toBeVisible();
+	await expect(page.getByText("No proposals awaiting approval")).toBeVisible();
+	await expect(page.getByRole("article")).toHaveCount(0);
+	await comeBack(page);
+	await expect(state).toBeVisible();
+	await expect(page.getByRole("article")).toHaveCount(0);
 });
 
 test("the owner reads what has to be on for a scheduled send", async ({ page }) => {

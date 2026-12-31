@@ -1094,6 +1094,21 @@ describe("restart loader refusals", () => {
 		}
 	});
 
+	it.each([
+		["an edited row", "UPDATE main.hub_identity_rotations SET epoch=epoch+1"],
+		["a removed row", "DELETE FROM main.hub_identity_rotations"],
+		[
+			"no stored identity",
+			"UPDATE main.hub_meta SET identity_wrapped=NULL,statement_wrapped=NULL,identity_cert=NULL",
+		],
+	])("does not open the rotation itself over %s", async (_name, sql) => {
+		await rotated();
+		service();
+		await f.tamper(UNGUARD);
+		f.store.write((tx) => tx.run(sql));
+		expect(() => service()).toThrow(CHAIN_UNAVAILABLE);
+	});
+
 	it("refuses a store without the rotation chain", async () => {
 		const bare = await rotationFixture(["audit", "core"]);
 		try {
@@ -1112,6 +1127,22 @@ describe("restart loader refusals", () => {
 });
 
 describe("insert-time chain constraints", () => {
+	it("takes 4,096 rotations and refuses the next one before it writes anything", async () => {
+		const old = await genesis();
+		const rotation = service();
+		await f.tamper(UNGUARD);
+		f.store.write((tx) => insertRow(tx, signedRow(testKey(), identityKey(old), 4095), false));
+		expect((await rotate(old, rotation)).seq).toBe(4096);
+		const last = track(await HubIdentity.loadExisting(f.store, f.key));
+		const prepared = await rotation.prepareSuccessor(last);
+		const before = snapshot();
+		// The refusal is swallowed, so the transaction would keep whatever was written before it.
+		f.store.write((tx) => {
+			expect(() => rotation.commit(tx, prepared, INPUT)).toThrow(UNAVAILABLE);
+		});
+		expect(snapshot()).toEqual(before);
+	});
+
 	it("rejects malformed rows and duplicate ids or successor keys before loading", async () => {
 		await f.tamper("DROP TRIGGER hub_identity_rotations_successor;");
 		const row = signedRow(testKey(), testKey().spki, 1);

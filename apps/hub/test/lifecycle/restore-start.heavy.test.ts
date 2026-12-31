@@ -243,26 +243,36 @@ describe("the built hub started from a backup file", () => {
 			`before ${lacks}`,
 			() => rewritten(unsent, change),
 		]),
-	])("shows a backup's messages from %s, none approved or scheduled", async (_, backup) => {
+	])("shows a backup's messages from %s, none of which can still go out", async (_, backup) => {
 		const folder = emptyFolder();
 		const secret = randomBytes(16);
 		const hub = start({ folder });
 		hub.send(restoring(backup(), secret));
 		const ready = await hub.ready();
 		const app = await pair(ready, secret);
-		const summary = await get(ready, app, OUTBOX);
-		expect(JSON.parse(summary.text)).toMatchObject({
-			pendingApprovalCount: 1,
-			pendingApprovalIds: [FRESH_PENDING_PROPOSAL],
+		const outbox = async (): Promise<Record<string, unknown>> =>
+			JSON.parse((await get(ready, app, OUTBOX)).text);
+		// A restored account may only read, so the running hub withdraws what still waits for an approval.
+		await vi.waitUntil(async () => (await outbox()).pendingApprovalCount === 0, {
+			timeout: 30_000,
+			interval: 250,
+		});
+		expect(await outbox()).toMatchObject({
+			pendingApprovalCount: 0,
+			pendingApprovalIds: [],
 			scheduledCount: 0,
 			items: [],
 		});
-		for (const id of [APPROVED_PROPOSAL, SCHEDULED_PROPOSAL]) {
+		for (const [id, state, stateReason] of [
+			[FRESH_PENDING_PROPOSAL, "CANCELLED", null],
+			[APPROVED_PROPOSAL, "NEEDS_REAPPROVAL", "restored"],
+			[SCHEDULED_PROPOSAL, "NEEDS_REAPPROVAL", "restored"],
+		]) {
 			const review = await get(ready, app, `/device/v1/outbox/${id}/snapshot`);
 			expect(review.status).toBe(200);
 			expect(JSON.parse(review.text)).toMatchObject({
-				state: "NEEDS_REAPPROVAL",
-				stateReason: "restored",
+				state,
+				stateReason,
 				snapshot: { body: { text: "Synthetic archive body" } },
 			});
 		}

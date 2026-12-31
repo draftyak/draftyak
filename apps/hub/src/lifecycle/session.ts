@@ -28,6 +28,7 @@ import {
 	type NativeOutboxReadContext,
 } from "../api/device/outbox-context.ts";
 import { AuditChain } from "../audit/chain.ts";
+import { accountPorts, type ChannelAccounts } from "../channels/account-ports.ts";
 import {
 	createNativeGmailSignInHandle,
 	type NativeGmailSignInHandle,
@@ -48,9 +49,11 @@ import {
 } from "../identity/device-confirmation/session-authority.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
+import { assertIdentityKept, HubKeyRotation } from "../identity/hub-key-rotation/rotation.ts";
 import {
 	createNativeApprovalsHandle,
 	type NativeAccountApprovals,
+	type NativeApprovalPorts,
 	type NativeApprovalsHandle,
 } from "../identity/native-account-approvals.ts";
 import {
@@ -60,6 +63,7 @@ import {
 	nativePairingSas,
 } from "../identity/pairing-windows.ts";
 import { PinService } from "../identity/pin.ts";
+import { nativeAppReleaseTrust } from "../installer/native-app-trust.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { systemClock, type TimerClock } from "../kernel/clock.ts";
 import {
@@ -71,7 +75,15 @@ import { admitDataFolder, type DataFolder } from "../kernel/data-directory.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { migrateHubStore, openHubStore } from "../kernel/namespaces.ts";
 import { PluginActivationLifetime } from "../kernel/plugin-runtime-lifetime.ts";
+import { cancelOutboxFromCli } from "../outbox/cancel-from-cli.ts";
+import type { NativeOutboxCancellation, NativeProposalProviders } from "../outbox/propose.ts";
 import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
+import {
+	createNativePluginRuntime,
+	type NativeChannelHost,
+	type NativePluginRuntime,
+} from "../plugins/activation/runtime.ts";
+import type { PluginActivations } from "../plugins/activation/service.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { BUNDLED_PLUGINS, type BundledPlugin } from "../plugins/installer/policy.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
@@ -82,10 +94,12 @@ import {
 	type NativeBackupArtifacts,
 	type NativeBackupArtifactsHandle,
 } from "../recovery/backup-artifact-native.ts";
+import { removeAbandonedBackupDeliveries } from "../recovery/backup-delivery-file.ts";
 import {
 	createNativeBackupImagesHandle,
 	type NativeBackupImages,
 	type NativeBackupImagesHandle,
+	removeAbandonedBackupImages,
 } from "../recovery/backup-image.ts";
 import {
 	createNativeBackupRecoveryHandle,
@@ -116,7 +130,9 @@ export type HubSessionErrorCode =
 	| "FIRST_RUN_INTERRUPTED"
 	| "UNLOCK_REFUSED"
 	| "STORE_UNAVAILABLE"
+	| "AUDIT_UNAVAILABLE"
 	| "IDENTITY_UNAVAILABLE"
+	| "IDENTITY_ROTATION_UNAVAILABLE"
 	| "DEVICES_UNAVAILABLE"
 	| "IDENTITY_PROVIDER_UNAVAILABLE"
 	| "EXTENSIONS_UNAVAILABLE"
@@ -177,9 +193,10 @@ export interface HubSession {
 	/** Authenticated saved drafts from this original session. Accepts no configuration arguments. */
 	draftReads(): NativeDraftReads;
 	/**
-	 * Closes the extensions, locks device authority, the PIN service and identity, destroys the audit key, closes
-	 * the store and erases the master key. Idempotent; a store close that fails is retried next call.
-	 * A composed module closes before the audit key is destroyed, whether or not its close succeeds.
+	 * Closes the extensions, locks device authority, the PIN service, the key rotation and identity, destroys
+	 * the audit key, closes the store and erases the master key. Idempotent; a store close that fails is
+	 * retried next call. A composed module closes before the audit key is destroyed, whether or not its
+	 * close succeeds.
 	 */
 	close(): Promise<void>;
 }
@@ -214,22 +231,27 @@ const AUDIT_INCOMPLETE =
 	"Audit storage is missing or incomplete. Restore a valid backup; remove and recreate the database only if it was never used.";
 // Without the database, any of these means a lost database rather than a first run.
 const HUB_STATE =
-	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-image-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
+	/^(?:draftyak\.db-(?:wal|shm|journal)|snapshots|mk\.recovery|plugins|plugin-data|\.backup-(?:image|delivery)-.+|ext-.+\.db(?:-wal|-shm|-journal)?)$/;
 const AUDIT_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='audit_meta'";
 const IDENTITY_TABLE =
 	"SELECT 1 AS found FROM main.sqlite_schema WHERE type='table' AND name='hub_meta'";
 const IDENTITY =
 	"SELECT 1 AS found FROM main.hub_meta WHERE identity_wrapped IS NOT NULL OR statement_wrapped IS NOT NULL OR identity_cert IS NOT NULL";
+/** A signed app release names its plugins itself. A hub without one has none unless it is given some. */
+const RELEASE_BUNDLES: readonly BundledPluginPin[] | undefined =
+	nativeAppReleaseTrust && Object.freeze([]);
 const deriveKey = MasterKey.prototype.derive;
 const destroyKey = MasterKey.prototype.destroy;
 const closeStore = HubStore.prototype.close;
 const assertStoreKey = HubStore.prototype.assertMasterKey;
 const currentDevices = DeviceRegistry.prototype.currentState;
 const deviceState = DeviceRegistry.prototype.state;
+const verifyAudit = AuditChain.prototype.verify;
 const destroyAudit = AuditChain.prototype.destroy;
 const lockIdentity = HubIdentity.prototype.lock;
 const lockPins = PinService.prototype.lock;
+const lockRotation = HubKeyRotation.prototype.lock;
 const lockDevices = DeviceRegistry.prototype.lock;
 const closeRuntimeLifetime = PluginActivationLifetime.prototype.close;
 const redacted = (): string => "[REDACTED]";
@@ -246,10 +268,12 @@ interface NativeOwner {
 	readonly admission: DataFolder;
 	readonly folderStat: BigIntStats;
 	readonly parts: Parts;
+	readonly rotation: HubKeyRotation;
 	phase: "open" | "closing" | "closed";
 	native?: NativePluginSessionParts;
 	rootStat?: BigIntStats;
 	runtimeLifetime?: PluginActivationLifetime;
+	pluginRuntime?: NativePluginRuntime;
 	pluginsPromise?: Promise<PluginRegistry>;
 	/** What pluginsPromise resolved to, for a reader that can't wait. */
 	registry?: PluginRegistry;
@@ -384,6 +408,15 @@ export function nativeOutboxContext(session: unknown): NativeOutboxReadContext {
 	return owner.outbox;
 }
 
+function pairingWindowsHandle(session: unknown): NativePairingWindowsHandle {
+	const owner = sessionOwner(session, "open");
+	owner.pairingWindows ??= createNativePairingWindowsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+	);
+	return owner.pairingWindows;
+}
+
 /** Deep consuming seam; the original Session retains and drains the private handle. */
 export async function nativePairingWindows(
 	...arguments_: unknown[]
@@ -392,11 +425,7 @@ export async function nativePairingWindows(
 		if (arguments_.length !== 1) throw new HubSessionError("SESSION_UNAVAILABLE");
 		const session = arguments_[0];
 		const owner = sessionOwner(session, "open");
-		owner.pairingWindows ??= createNativePairingWindowsHandle(
-			session as HubSession,
-			owner.config.masterKey,
-		);
-		const handle = owner.pairingWindows;
+		const handle = pairingWindowsHandle(session);
 		const facade = await handle.get();
 		if (
 			sessionOwner(session, "open") !== owner ||
@@ -410,19 +439,89 @@ export async function nativePairingWindows(
 	}
 }
 
+/** What the approvals can't find in their own session. */
+export interface NativeApprovalSources {
+	/** What a send is compared with. Without it no send gets a challenge or an approval. */
+	readonly proposals?: NativeProposalProviders | undefined;
+	/** The channels whose accounts can be connected or disconnected. */
+	readonly channels?: readonly ChannelAccounts[];
+	/** How the hub runs. Without it a composed module's operations are refused. */
+	readonly mode?: HubMode | undefined;
+}
 /**
- * Deep consuming seam; the original Session owns and drains its one set of approval services. The
- * first caller says how the hub runs, or a composed module's operations are refused.
+ * Deep consuming seam for the start of the hub, which gives the approvals their sources. Only once,
+ * and before anything else asks for them: they are built with what is there at their first use.
  */
-export function nativeApprovals(session: unknown, mode?: HubMode): NativeApprovalsHandle {
+export function startNativeApprovals(
+	session: unknown,
+	{ proposals, channels = [], mode }: NativeApprovalSources,
+): NativeApprovalsHandle {
+	const owner = sessionOwner(session, "open");
+	if (owner.approvals) throw new HubSessionError("SESSION_UNAVAILABLE");
+	owner.approvals = createNativeApprovalsHandle(
+		session as HubSession,
+		owner.config.masterKey,
+		owner.config.clock,
+		{ ...approvalPorts(session as HubSession, owner.config, channels), proposals, mode },
+	);
+	return owner.approvals;
+}
+/** Deep consuming seam; the original Session owns and drains its one set of approval services. */
+export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 	const owner = sessionOwner(session, "open");
 	owner.approvals ??= createNativeApprovalsHandle(
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		{ pairConfirmSas: nativePairingSas(session as HubSession), ...(mode && { mode }) },
+		approvalPorts(session as HubSession, owner.config),
 	);
 	return owner.approvals;
+}
+/** All that the approvals get from the hub's other parts. */
+function approvalPorts(
+	session: HubSession,
+	{ bundles }: Settings,
+	channels: readonly ChannelAccounts[] = [],
+): NativeApprovalPorts {
+	return {
+		pairConfirmSas: nativePairingSas(session),
+		...accountPorts(channels),
+		...(bundles && { plugins: () => nativePluginActivations(session) }),
+	};
+}
+
+function pluginRuntime(session: unknown): NativePluginRuntime {
+	const owner = sessionOwner(session, "open");
+	owner.pluginRuntime ??= createNativePluginRuntime(
+		session,
+		owner.config.masterKey,
+		() => nativeApprovals(session).get().proposals,
+		owner.config.log,
+	);
+	return owner.pluginRuntime;
+}
+/** Deep consuming seam; the original Session's one plugin switch. Some refusals last until the next start. */
+export async function nativePluginActivations(session: unknown): Promise<PluginActivations> {
+	try {
+		return await pluginRuntime(session).activations();
+	} catch {
+		throw new HubSessionError("PLUGINS_UNAVAILABLE");
+	}
+}
+/**
+ * Opens the plugins if nothing did yet, or tries again some time after that failed. It reads all of
+ * the app's files, so what is being answered goes first.
+ */
+export function openNativePlugins(session: unknown): void {
+	setImmediate(() => void nativePluginActivations(session).catch(() => undefined));
+}
+/** Deep consuming seam for the channels that connect accounts and start plugin processes for them. */
+export function nativeChannelHost(session: unknown): NativeChannelHost {
+	try {
+		return pluginRuntime(session).channels();
+	} catch {
+		throw new HubSessionError("PLUGINS_UNAVAILABLE");
+	}
 }
 
 /** Deep consuming seam; decisions about devices stay outside the public Session shape. */
@@ -437,6 +536,7 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 		clock: owner.config.clock,
 		codeOf: nativePairingSas(session as HubSession),
 		capsule: () => nativeBackupRecovery(session).readCapsule(),
+		windows: () => pairingWindowsHandle(session),
 	});
 	const facade = owner.deviceAuthority.get();
 	if (sessionOwner(session, "open") !== owner || owner.deviceAuthorityClosed)
@@ -453,6 +553,32 @@ export function nativeGmailSignIn(session: unknown): GmailSignIn {
 		owner.config.clock,
 	);
 	return owner.gmailSignIn.get();
+}
+
+/** What the control channel of the hub's own computer takes from the original open session. */
+export interface NativeHubControlParts {
+	/** The owner-only folder that holds the single-hub lock. */
+	readonly runPath: string;
+	readonly clock: TimerClock;
+	/** Withdraws one send without a device or a PIN; undefined for a message the hub doesn't know. */
+	cancelOutbox(outboxId: string): NativeOutboxCancellation | undefined;
+}
+/** Deep consuming seam; it hands out no key, store or other service part. */
+export function nativeHubControl(session: unknown): NativeHubControlParts {
+	const { admission, config } = sessionOwner(session, "open");
+	return Object.freeze({
+		runPath: admission.runPath,
+		clock: config.clock,
+		cancelOutbox: (outboxId: string): NativeOutboxCancellation | undefined => {
+			const { parts } = sessionOwner(session, "open");
+			return cancelOutboxFromCli(parts, config.masterKey, config.clock, outboxId);
+		},
+	});
+}
+
+/** Deep consuming seam; the session opened it on a complete chain, and locks it when it closes. */
+export function nativeHubKeyRotation(session: unknown): HubKeyRotation {
+	return sessionOwner(session, "open").rotation;
 }
 
 /** Private association proof only; the cache comparison precedes key or Store work. */
@@ -558,6 +684,10 @@ function lookupSource(session: HubSession | undefined): InstanceLookupSource {
 			throw new HubSessionError("PLUGINS_UNAVAILABLE");
 		},
 	};
+}
+/** Internal only: the held data folder, for the files that backup and recovery keep there. */
+export function nativeBackupFolder(session: unknown): string {
+	return sessionOwner(session, "open").config.folder;
 }
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
@@ -690,7 +820,7 @@ function settings(options: unknown): Settings {
 		clock: clock as TimerClock,
 		log: log as Settings["log"],
 		plugins,
-		bundles: bundles === undefined ? undefined : snapshotPins(bundles, plugins),
+		bundles: bundles === undefined ? RELEASE_BUNDLES : snapshotPins(bundles, plugins),
 		composition: captured,
 		instanceLookup: instanceLookup as Settings["instanceLookup"],
 		lifecycle: lifecycle as Settings["lifecycle"],
@@ -720,6 +850,16 @@ const notADatabase = (error: unknown): boolean =>
 const hasIdentity = (store: HubStore): boolean =>
 	store.read((db) => db.get(IDENTITY_TABLE) && db.get(IDENTITY)) !== undefined;
 
+/** The key rotation opens on a whole audit log only, so what it refuses may be the log's damage. */
+function auditDamaged(store: HubStore, audit: AuditChain): boolean {
+	try {
+		store.read((db) => verifyAudit.call(audit, db));
+		return false;
+	} catch {
+		return true;
+	}
+}
+
 /** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
 function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	try {
@@ -740,8 +880,8 @@ function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	}
 }
 
-/** The handoff order before the store closes: extensions, devices, PIN service, identity, audit key. */
-function stop(parts: Partial<Parts>): boolean {
+/** The handoff order before the store closes: extensions, devices, PINs, key rotation, identity, audit key. */
+function stop(parts: Partial<Parts>, rotation: HubKeyRotation | undefined): boolean {
 	let clean = true;
 	try {
 		parts.extensions?.close();
@@ -750,6 +890,7 @@ function stop(parts: Partial<Parts>): boolean {
 	}
 	if (parts.devices) lockDevices.call(parts.devices);
 	if (parts.pins) lockPins.call(parts.pins);
+	if (rotation) lockRotation.call(rotation);
 	if (parts.identity) lockIdentity.call(parts.identity);
 	if (parts.audit) destroyAudit.call(parts.audit);
 	return clean;
@@ -760,6 +901,7 @@ function session(
 	admission: DataFolder,
 	folderStat: BigIntStats,
 	parts: Parts,
+	rotation: HubKeyRotation,
 	composed: ComposedModule | undefined,
 ): HubSession {
 	const { folder, masterKey } = config;
@@ -768,6 +910,7 @@ function session(
 		admission,
 		folderStat,
 		parts,
+		rotation,
 		phase: "open",
 		stopped: false,
 		drained: false,
@@ -792,6 +935,7 @@ function session(
 			owner.closePromise = Promise.resolve();
 			return owner.closePromise;
 		}
+		owner.pluginRuntime?.save();
 		owner.phase = "closing";
 		const { promise: closing, resolve, reject } = Promise.withResolvers<void>();
 		owner.closePromise = closing;
@@ -1027,7 +1171,7 @@ function session(
 			owner.stopped = true;
 			try {
 				// A composed module still writes audited changes while it closes.
-				clean = stop(composed ? { ...parts, audit: undefined } : parts);
+				clean = stop(composed ? { ...parts, audit: undefined } : parts, rotation);
 			} catch {
 				clean = false;
 			}
@@ -1172,8 +1316,10 @@ function session(
  * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
  * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade, also one
  * of a composition's own schema, then copies the existing database there once, before its first
- * change; a failed copy refuses. A composition is composed last, under the folder's lock; if it
- * fails or takes longer than ten seconds, so does the open.
+ * change; a failed copy refuses. A damaged audit log refuses, and so does an identity that doesn't
+ * end its own rotations: nothing can finish or undo those. One that is gone after a rotation is never
+ * replaced by a new one. A composition is composed last, under the folder's lock; if it fails or takes
+ * longer than ten seconds, so does the open.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1204,6 +1350,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		audit: AuditChain | undefined,
 		identity: HubIdentity | undefined,
 		pins: PinService | undefined,
+		rotation: HubKeyRotation | undefined,
 		devices: DeviceRegistry | undefined,
 		extensions: ExtensionHost | undefined,
 		composed: ComposedModule | undefined,
@@ -1245,6 +1392,9 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
 			expireSnapshots(store, log);
 		}
+		// The same goes for what a crash left of a backup: the folder is held and nothing has started.
+		removeAbandonedBackupImages(folder);
+		removeAbandonedBackupDeliveries(folder);
 		await store.upgrade(async (upgrading) => {
 			await migrateHubStore(upgrading);
 			if (!composition) return;
@@ -1263,8 +1413,15 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			auditKey.fill(0);
 		}
 		code = "IDENTITY_UNAVAILABLE";
+		assertIdentityKept(store);
 		identity = await HubIdentity.loadOrCreate(store, masterKey);
 		pins = new PinService(store, audit, clock);
+		code = "IDENTITY_ROTATION_UNAVAILABLE";
+		try {
+			rotation = new HubKeyRotation(store, masterKey, audit, { clock });
+		} catch {
+			throw new HubSessionError(auditDamaged(store, audit) ? "AUDIT_UNAVAILABLE" : code);
+		}
 		code = "DEVICES_UNAVAILABLE";
 		devices = new DeviceRegistry(store, audit, pins, { identity, clock });
 		code = "EXTENSIONS_UNAVAILABLE";
@@ -1299,15 +1456,16 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			admission,
 			folderStat,
 			{ store, audit, identity, pins, devices, identityProvider, extensions },
+			rotation,
 			composed,
 		);
 		// The module's lookup can't wait for the plugins, so they start to open now.
 		if (composed && !config.instanceLookup) opened.plugins().catch(() => {});
 		return opened;
 	} catch (error) {
-		stop({ extensions, devices, pins, identity });
+		stop({ extensions, devices, pins, identity }, rotation);
 		if (composed) await composed.close();
-		stop({ audit });
+		stop({ audit }, undefined);
 		let closed = !store || tryClose(store);
 		erase(masterKey);
 		if (store && !closed && composition) closed = await closeLater(store, clock);

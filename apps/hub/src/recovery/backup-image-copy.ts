@@ -86,6 +86,7 @@ export const TABLES: readonly Table[] = [
 		"pending_admin_operations",
 		"id,operation,target_digest,device_id,user_id,epoch,opened_at,expires_at,challenge_id,statement_digest,consumed_at,mac",
 	),
+	table("pending_admin_challenges", challengeColumns),
 	table("native_backup_recovery", "singleton,binding", "singleton"),
 	table(
 		"native_backup_operations",
@@ -137,6 +138,19 @@ export const TABLES: readonly Table[] = [
 	table("_migrations_contacts", "name,timestamp", "name"),
 	table("_migrations_contacts_lock", "id,is_locked"),
 	table(
+		"draft_runs",
+		"id,owner_id,account_id,draft_id,instance_id,destination,model,answer_model,prompt_sha256,repair_prompt_sha256,state,attempts,reason,retry_at,input_tokens,output_tokens,draft_rev,notes,started_at,finished_at",
+	),
+	table("_migrations_draftruns", "name,timestamp", "name"),
+	table("_migrations_draftruns_lock", "id,is_locked"),
+	table("native_provider_consents", "account_id,instance_id,payload,mac", "account_id,instance_id"),
+	table("native_auto_drafts", "account_id,instance_id,payload,mac", "account_id"),
+	table("_migrations_providerconsents", "name,timestamp", "name"),
+	table("_migrations_providerconsents_lock", "id,is_locked"),
+	table("hub_identity_rotations", "seq,id,old_key,new_key,epoch,iat,statement,signature", "seq"),
+	table("_migrations_hubkeys", "name,timestamp", "name"),
+	table("_migrations_hubkeys_lock", "id,is_locked"),
+	table(
 		"ai_instances",
 		"id,owner_user_id,plugin_id,provider_name,profile,endpoint,allow_plaintext_lan,format,model,settings,training,configuration_revision,state,created_at,audit_seq,audit_mac,mac",
 	),
@@ -145,13 +159,14 @@ export const TABLES: readonly Table[] = [
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
-	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,ai_instances_owner",
+	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,pending_admin_challenges_target,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,draft_runs_one_running,draft_runs_account,ai_instances_owner",
 );
 const triggers = nameSet(
-	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,ai_instances_fixed,ai_instances_forward,ai_instances_removal,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace",
+	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,pending_admin_challenges_fixed,pending_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,ai_instances_fixed,ai_instances_forward,ai_instances_removal,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace,hub_identity_rotations_no_update,hub_identity_rotations_no_delete,hub_identity_rotations_successor",
 );
 const tableNames = new Set([...TABLES.map((value) => value.name), "sqlite_sequence"]);
 interface Inventory {
+	/** The views too. */
 	readonly tables: ReadonlySet<string>;
 	readonly indexes: ReadonlySet<string>;
 	readonly triggers: ReadonlySet<string>;
@@ -163,13 +178,13 @@ export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, lim
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(
-		"content_checkpoints,content_conversations,content_messages,content_pages,content_parsed_messages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,_migrations_chatcontent,_migrations_chatcontent_lock",
+		"content_checkpoints,content_conversations,content_messages,content_message_tokens,content_pages,content_parsed_messages,content_parsed_removed,content_parsed_texts,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,chatcontent_message_tokens,_migrations_chatcontent,_migrations_chatcontent_lock",
 	),
 	indexes: nameSet(
-		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread",
+		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_message_tokens_message,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread,chatcontent_message_tokens_message",
 	),
 	triggers: nameSet(
-		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au",
+		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_removed_ad",
 	),
 	limit: 128,
 };
@@ -206,8 +221,9 @@ function catalog(values: SchemaObject[], known: Inventory, module?: string): Sch
 			(value.tbl_name.startsWith("_migrations_") && !ledger.includes(value.tbl_name));
 		if (found.has(value.name) || (!native && unknown)) refuse();
 		found.add(value.name);
-		if (value.type === "table") {
-			if (value.name !== value.tbl_name) refuse();
+		if (value.type === "table" || value.type === "view") {
+			// A module brings tables, but no view.
+			if (value.name !== value.tbl_name || (value.type === "view" && !native)) refuse();
 		} else if (value.type === "index") {
 			if (value.sql === null) {
 				if (!value.name.startsWith(`sqlite_autoindex_${value.tbl_name}_`)) refuse();

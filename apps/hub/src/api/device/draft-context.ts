@@ -5,7 +5,6 @@ import { Authorizer } from "../../authz/authorizer.ts";
 import { AuthzError } from "../../authz/errors.ts";
 import type { NativeDevicePeer } from "../../authz/native-peer.ts";
 import {
-	DRAFT_USED_SQL,
 	type DraftBinding,
 	NativeDraftRevisions,
 	type NativeRevision,
@@ -42,6 +41,7 @@ const requireRead = Authorizer.prototype.requirePeerDevice;
 const assertGrant = Authorizer.prototype.assertCurrentGrant;
 const current = NativeDraftRevisions.prototype.currentInTransaction;
 const history = NativeDraftRevisions.prototype.historyInTransaction;
+const used = NativeDraftRevisions.prototype.usedInTransaction;
 const destroy = NativeDraftRevisions.prototype.destroy;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 
@@ -50,13 +50,17 @@ interface Operation {
 }
 
 // These bounded fields are routing hints only. The original domain reader authenticates them.
-export function draftBinding(tx: SqlTransaction, id: string): DraftBinding | undefined {
+export function draftBinding(
+	tx: SqlTransaction,
+	id: string,
+	revisions: NativeDraftRevisions,
+): DraftBinding | undefined {
 	const row = tx.get<{ payload: string | null }>(
 		`SELECT CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND 8192 THEN payload ELSE NULL END AS payload FROM main.native_drafts WHERE id=?`,
 		[id],
 	);
 	if (row === undefined) {
-		if (tx.get(DRAFT_USED_SQL, [id]) !== undefined) throw new AuthzError("UNAVAILABLE");
+		if (used.call(revisions, tx, id)) throw new AuthzError("UNAVAILABLE");
 		return undefined;
 	}
 	if (typeof row.payload !== "string") throw new AuthzError("UNAVAILABLE");
@@ -127,7 +131,7 @@ export function createNativeDraftReadContext(
 			result = write.call(session.store, (tx: SqlTransaction) => {
 				admitted();
 				const grant = requireRead.call(authorizer, tx, peer, "read");
-				const bound = draftBinding(tx, id);
+				const bound = draftBinding(tx, id, revisions);
 				let result: T | undefined;
 				if (bound !== undefined) {
 					result = readSaved(revisions, tx, bound);

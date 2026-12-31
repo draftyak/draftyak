@@ -41,12 +41,12 @@ async function withFixture(work: (fixture: Fixture) => void | Promise<void>): Pr
 function target(fixture: Fixture): ProviderConsentTarget {
 	return {
 		accountId: fixture.account.account.id,
-		// A synthetic profile identifier is configuration DATA; it grants no plugin authority.
 		instanceId: newId(),
-		profileId: "dytest-compatible",
+		profileId: "chat-completions-v1",
 		provider: "slack",
 		providerName: "DYTEST Compatible",
 		endpoint: "https://8.8.8.8/v1/chat/completions",
+		destination: "cloud",
 		training: "no-train",
 	};
 }
@@ -173,7 +173,7 @@ describe("provider consent with a genuine native peer", () => {
 	it("consumes a real proof bound to the wrong target without creating a consent or audit record", async () => {
 		await withFixture(async (fixture) => {
 			const selected = target(fixture);
-			const different = { ...selected, profileId: "dytest-different-profile" };
+			const different = { ...selected, providerName: "DYTEST Different" };
 			const proof = await issueProof(fixture, selected);
 			const before = providerAudit(fixture, selected);
 			expect(() => fixture.consent.set(fixture.peer, different, ACK, proof)).toThrow(

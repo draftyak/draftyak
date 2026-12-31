@@ -15,18 +15,19 @@ const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const MAIL_READS = ["ConversationPage", "MessagePage", "MessageBody"].map(
 	(name) => `draftyak.inbox-api.${name}`,
 );
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
 
 /**
  * The document's own schemas in the form the export passes in: references inside each schema. Those
- * of the mail reads go to the builder that wraps this one.
+ * of mail reads and device rights go to the builders that wrap this one.
  */
 function build(route: unknown, without?: string): NativeApiOpenApiDocument {
 	const { [OWNER_SETTINGS]: settings = {}, ...schemas } = Object.fromEntries(
 		Object.entries(document.components.schemas)
-			.filter(([id]) => id !== without && !MAIL_READS.includes(id))
+			.filter(([id]) => id !== without && !MAIL_READS.includes(id) && !RIGHTS.test(id))
 			.map(([id, schema]) => [
 				id,
 				JSON.parse(

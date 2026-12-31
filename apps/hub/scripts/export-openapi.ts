@@ -130,6 +130,10 @@ function schedulingSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const instant = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
 	return {
+		"draftyak.native.PolicyTightening": closed({
+			autoDraftStopped: { type: "boolean" },
+			consentWithdrawn: { type: "boolean" },
+		}),
 		"draftyak.native.SchedulingNotice": closed({ acknowledgedAt: nullable(instant) }),
 		"draftyak.native.OutboxCancelResult": {
 			...closed({
@@ -296,6 +300,33 @@ function listSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>
 	};
 }
 
+function deviceCapabilitiesSchemas() {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const capabilities = {
+		type: "array",
+		minItems: 1,
+		uniqueItems: true,
+		items: { $ref: `#/$defs/${DEVICE_CAPABILITY}` },
+	};
+	const body = (properties: Record<string, unknown>) => ({
+		type: "object",
+		properties,
+		required: Object.keys(properties),
+		additionalProperties: false,
+		$defs: { [DEVICE_CAPABILITY]: object(entity[DEVICE_CAPABILITY]) },
+	});
+	return {
+		deviceId: object(object(object(entity["draftyak.entities.Device"]).properties).id),
+		bodies: {
+			"draftyak.native.KeptCapabilities": body({ capabilities }),
+			"draftyak.native.NarrowedDevice": body({
+				capabilities,
+				reapproval: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+			}),
+		},
+	};
+}
+
 /** Each schema with every definition that it refers to, however deep. */
 function draftSchemas(
 	ids: readonly string[],
@@ -355,6 +386,75 @@ function aiInstanceSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	};
 }
 
+/** Names the hub's own plugins, network profiles and request classes. */
+async function pluginListSchema(): Promise<Readonly<Record<string, unknown>>> {
+	const [{ AI_HTTP_PROFILES }, { PROFILE_CLASSES }, { BUNDLED_PLUGIN_IDS }] = await Promise.all([
+		import("@draftyak/protocol/manifest/ai-http"),
+		import("../src/plugins/broker/channel/profiles.ts"),
+		import("../src/plugins/installer/policy.ts"),
+	]);
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const { id, spkiSha256: sha256 } = object(object(entity["draftyak.entities.Device"]).properties);
+	const oneOf = (...names: readonly string[]) => ({ type: "string", enum: names });
+	const text = (maxLength: number, pattern: string) => ({
+		type: "string",
+		minLength: 1,
+		maxLength,
+		pattern: `^${pattern}$(?![\\s\\S])`,
+	});
+	const set = (items: unknown, minItems: number, maxItems: number) => ({
+		type: "array",
+		minItems,
+		maxItems,
+		uniqueItems: true,
+		items,
+	});
+	const version = text(128, "[0-9A-Za-z.+-]+");
+	return closed({
+		plugins: {
+			type: "array",
+			maxItems: BUNDLED_PLUGIN_IDS.length,
+			items: closed({
+				id,
+				pluginId: oneOf(...BUNDLED_PLUGIN_IDS),
+				kind: oneOf("channel", "ai-provider"),
+				versionId: id,
+				version,
+				state: {
+					...oneOf("available", "staged", "enabled", "disabled", "quarantined"),
+					description: "Enabled only while the owner's approval of this version holds.",
+				},
+				trust: oneOf("first-party"),
+				runtime: oneOf("node"),
+				isolation: oneOf("standard"),
+				dataClasses: set(text(64, "[a-z][a-z0-9.-]+"), 1, 32),
+				egress: closed({
+					profile: oneOf(...Object.keys(PROFILE_CLASSES), ...AI_HTTP_PROFILES),
+					hosts: {
+						...set(text(253, "[a-z0-9.:-]+"), 0, 16),
+						description: "Empty when the destination comes from a provider connection.",
+					},
+					access: set(oneOf(...PROFILE_CLASSES["gmail-v1"]), 0, PROFILE_CLASSES["gmail-v1"].length),
+				}),
+				digests: closed({
+					package: {
+						...text(95, "sha512-[A-Za-z0-9+/]{85}[AQgw]=="),
+						description: "The package's SHA-512 integrity. The other digests are SHA-256.",
+					},
+					manifest: sha256,
+					egress: sha256,
+					send: nullable(sha256),
+					surface: nullable(sha256),
+				}),
+				candidate: {
+					...nullable(closed({ versionId: id, version })),
+					description: "The version that waits for the owner's review.",
+				},
+			}),
+		},
+	});
+}
+
 function formatDocument(document: unknown): Uint8Array {
 	const manifestFile = createRequire(import.meta.url).resolve("@biomejs/biome/package.json");
 	const manifest = object(JSON.parse(readFileSync(manifestFile, "utf8")));
@@ -394,11 +494,18 @@ function formatDocument(document: unknown): Uint8Array {
 }
 
 async function documentBuilder() {
-	const [{ buildNativeApiOpenApi }, { withMailOperations }] = await Promise.all([
-		import("../src/api/openapi.ts"),
-		import("../src/api/mail-openapi.ts"),
-	]);
-	return { buildNativeApiOpenApi: withMailOperations(buildNativeApiOpenApi, mailSchemas()) };
+	const [{ buildNativeApiOpenApi }, { withMailOperations }, { withDeviceCapabilities }] =
+		await Promise.all([
+			import("../src/api/openapi.ts"),
+			import("../src/api/mail-openapi.ts"),
+			import("../src/api/device-capabilities-openapi.ts"),
+		]);
+	return {
+		buildNativeApiOpenApi: withDeviceCapabilities(
+			withMailOperations(buildNativeApiOpenApi, mailSchemas()),
+			deviceCapabilitiesSchemas(),
+		),
+	};
 }
 
 export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
@@ -421,6 +528,7 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...listSchemas(),
 		...draftSchemas(DRAFT_API_SCHEMA_IDS),
 		...aiInstanceSchemas(),
+		"draftyak.native.PluginList": await pluginListSchema(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

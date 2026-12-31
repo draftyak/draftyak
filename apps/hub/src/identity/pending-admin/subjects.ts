@@ -20,9 +20,17 @@ export interface AdminSubjects {
 
 // The hub reviews and applies these itself.
 const HUB_KINDS: ReadonlySet<string> = new Set([
+	"plugin.install",
+	"plugin.upgrade",
 	"account.connect",
 	"account.disconnect",
 	"account.mode-full",
+	"policy.routing-loosen",
+	"policy.auto-draft-enable",
+	"access.bind-address-add",
+	"access.advertised-addresses-set",
+	"security.device-capabilities",
+	"security.pin-change",
 	"data.backup",
 ]);
 const KINDS: ReadonlySet<string> = new Set<string>(ADMIN_KINDS);
