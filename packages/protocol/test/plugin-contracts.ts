@@ -53,6 +53,20 @@ export const changes = {
 		internalDate: 1_792_000_001_000,
 		labelIds: [],
 	},
+	emailWithHeaders: {
+		kind: "email.message",
+		providerId: "18c2f0a1b2c3d4e8",
+		threadId: "18c2f0a1b2c3d4e0",
+		internalDate: 1_792_000_001_500,
+		labelIds: ["INBOX"],
+		sizeBytes: 7_340_032,
+		headers: [
+			{ name: "From", value: '"DYTEST, Sam" <sam@example.com>' },
+			{ name: "To", value: "owner@example.test, =?utf-8?q?Zo=C3=AB?= <zoe@example.test>" },
+			{ name: "Cc", value: "list@example.test, another@exa", truncated: true },
+			{ name: "Subject", value: "DYTEST Gr\u00fc\u00dfe\taus K\u00f6ln" },
+		],
+	},
 	emailInBlob: {
 		kind: "email.message",
 		providerId: "18c2f0a1b2c3d4e7",

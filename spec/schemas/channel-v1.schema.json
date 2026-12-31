@@ -486,6 +486,14 @@
                                 "additionalProperties": false
                               }
                             ]
+                          },
+                          "headers": {
+                            "description": "The message's fields of these names, in its own order and as often as it has them. All values together have at most 6144 characters, which JSON Schema can't state. They mean nothing beside `raw`.",
+                            "maxItems": 16,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/$defs/draftyak.normalized-change.EmailHeader"
+                            }
                           }
                         },
                         "required": [
@@ -723,6 +731,29 @@
                 },
                 "more": {
                   "type": "boolean"
+                },
+                "labels": {
+                  "description": "Every label that the owner made in the mailbox, each id once, which JSON Schema can't state. The hub keeps the ones it has when a page has no such member.",
+                  "maxItems": 5000,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/draftyak.normalized-change.ProviderId"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -2612,6 +2643,39 @@
       "not": {
         "pattern": "\\n"
       }
+    },
+    "draftyak.normalized-change.EmailHeader": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "From",
+            "Reply-To",
+            "To",
+            "Cc",
+            "Bcc",
+            "Subject"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 2048,
+          "not": {
+            "pattern": "[\\u0000-\\u0008\\u000a-\\u001f\\u007f]"
+          }
+        },
+        "truncated": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "A header field of a message as the provider gives it, on one line; a plugin decodes, joins and parses nothing. `truncated` says that the plugin cut the value, so the last address in it can be incomplete."
     },
     "draftyak.normalized-change.MediaType": {
       "type": "string",

@@ -9,6 +9,7 @@ import { Sha256Hex, Ulid, UtcMs } from "../scalars.ts";
 import { type AdminKind, SigningKey } from "../statements.ts";
 import type { AdminAdvertisedAddressesSubject, AdminBindAddressSubject } from "./addresses.ts";
 import type { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
+import type { AdminKeyRotateSubject } from "./hub-key.ts";
 import type {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -31,6 +32,7 @@ const reviewKinds = [
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"security.pin-change",
+	"security.key-rotate",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -233,29 +235,50 @@ export const AgeRecipient: z.ZodString = z
 	.length(62)
 	.regex(/^age1[ac-hj-np-z02-9]{58}$/)
 	.meta({ description: "An age X25519 public key: age1 and 58 lower-case Bech32 characters." });
-export interface AdminDataExportSubject {
-	readonly scope: "export";
-	readonly channel: "email";
-	readonly account: string;
-	readonly alias: string;
-	readonly address: string;
-	readonly recipient: string;
-}
+export type AdminDataExportSubject =
+	| {
+			readonly scope: "export";
+			readonly channel: "email";
+			readonly account: string;
+			readonly alias: string;
+			readonly address: string;
+			readonly recipient: string;
+	  }
+	| {
+			readonly scope: "export";
+			readonly channel: "chat";
+			readonly account: string;
+			readonly alias: string;
+			readonly teamId: string | null;
+			readonly selfUserId: string;
+			readonly recipient: string;
+	  };
 export const AdminDataExportSubject: z.ZodType<AdminDataExportSubject> = z
-	.strictObject({
-		scope: z.literal("export"),
-		channel: z.literal("email"),
-		account: accountFields.id,
-		alias: accountFields.alias,
-		address: EmailAccount.shape.address,
-		recipient: AgeRecipient,
-	})
+	.discriminatedUnion("channel", [
+		z.strictObject({
+			scope: z.literal("export"),
+			channel: z.literal("email"),
+			account: accountFields.id,
+			alias: accountFields.alias,
+			address: EmailAccount.shape.address,
+			recipient: AgeRecipient,
+		}),
+		z.strictObject({
+			scope: z.literal("export"),
+			channel: z.literal("chat"),
+			account: accountFields.id,
+			alias: accountFields.alias,
+			teamId: ChatAccount.shape.teamId,
+			selfUserId: ChatAccount.shape.selfUserId,
+			recipient: AgeRecipient,
+		}),
+	])
 	.meta({
 		id: "draftyak.device-api.AdminDataExportSubject",
 		description:
-			"A data.export operation: the mailbox it copies and the age public key its files are " +
-			"encrypted to. Whoever holds the matching secret key can read the whole mailbox, so the " +
-			"key is part of the record. The folder is chosen natively and isn't.",
+			"A data.export operation: the account whose messages it copies and the age public key " +
+			"its files are encrypted to. Whoever holds the matching secret key can read all of them, " +
+			"so the key is part of the record. The folder is chosen natively and isn't.",
 	});
 
 // The owner's key, which the hub can't know; it takes the account's identity from its own record.
@@ -448,6 +471,7 @@ export type AdminOperationReview =
 	| AdminReview<"access.advertised-addresses-set", AdminAdvertisedAddressesSubject>
 	| AdminReview<"security.device-capabilities", AdminDeviceCapabilitiesSubject>
 	| AdminReview<"security.pin-change", AdminPinChangeSubject>
+	| AdminReview<"security.key-rotate", AdminKeyRotateSubject>
 	| AdminReview<"data.export", AdminDataExportSubject>
 	| AdminReview<"data.backup", AdminDataBackupSubject>
 	| AdminReview<"ai.credential-connect", AdminAiConnectSubject>

@@ -85,10 +85,11 @@ function events(f: native.NativeFixture): Recorded[] {
 	);
 }
 const refused = (code: string): AdminOpResult => ({ ok: false, code, notices: [] });
-// The admitted kind whose request still takes any ids, because it has no review subject yet.
-const ANY_IDS = "security.key-rotate";
+// Two kinds that the policy admits: the request of the first names one id, that of the second two.
+const ONE_ID = "account.disconnect";
+const TWO_IDS = "plugin.install";
 const opRequest = (pin: string | null = native.PIN) => ({
-	kind: ANY_IDS,
+	kind: ONE_ID,
 	ids: [newId()],
 	...(pin === null ? {} : { pin }),
 });
@@ -121,7 +122,7 @@ it("runs a registered CLI op only after its PIN is verified and the approval is 
 	const service = build(f);
 	const calls: Call[] = [];
 	let seen: Recorded[] = [];
-	service.registry.registerAdminOp(ANY_IDS, async (op, context) => {
+	service.registry.registerAdminOp(TWO_IDS, async (op, context) => {
 		calls.push({ op, context });
 		seen = events(f);
 		return {
@@ -130,7 +131,7 @@ it("runs a registered CLI op only after its PIN is verified and the approval is 
 		};
 	});
 	const ids = [newId(), newId()];
-	expect(await runCliAdminOp(service, { kind: ANY_IDS, ids, pin: native.PIN })).toEqual({
+	expect(await runCliAdminOp(service, { kind: TWO_IDS, ids, pin: native.PIN })).toEqual({
 		ok: true,
 		ownerAction: false,
 		notices: ["exported"],
@@ -139,7 +140,7 @@ it("runs a registered CLI op only after its PIN is verified and the approval is 
 	const [call] = calls;
 	expect(call?.op).toEqual({
 		id: expect.stringMatching(ULID),
-		kind: ANY_IDS,
+		kind: TWO_IDS,
 		ids,
 	});
 	expect(Reflect.ownKeys(call?.context ?? {})).toEqual(["signal"]);
@@ -147,7 +148,7 @@ it("runs a registered CLI op only after its PIN is verified and the approval is 
 	expect(call?.context.signal.aborted).toBe(false);
 	expect(seen.slice(-2).map((event) => event.action)).toEqual([
 		"pin.verified",
-		"admin.security.key_rotate.approved",
+		"admin.plugin.install.approved",
 	]);
 	expect(seen.at(-1)).toMatchObject({ actor: { kind: "cli", id: null } });
 	expect(seen.at(-1)?.refs).toEqual({
@@ -206,7 +207,7 @@ it("records whether an op ended well, once it has ended", async () => {
 	let finish = Promise.withResolvers<void>(),
 		called = Promise.withResolvers<string>(),
 		outcome = outcomes[0]?.[0];
-	service.registry.registerAdminOp(ANY_IDS, async (op) => {
+	service.registry.registerAdminOp(ONE_ID, async (op) => {
 		called.resolve(op.id);
 		return { notices: [], done: finish.promise.then(outcome) as Promise<AdminOpResult> };
 	});
@@ -218,13 +219,13 @@ it("records whether an op ended well, once it has ended", async () => {
 		const operation = await called.promise;
 		await turn();
 		expect(events(f).at(-1)).toMatchObject({
-			action: "admin.security.key_rotate.approved",
+			action: "admin.account.disconnect.approved",
 			refs: { operation },
 		});
 		finish.resolve();
 		expect((await pending).ok).toBe(ended);
 		expect(events(f).at(-1)).toEqual({
-			action: `admin.security.key_rotate.${ended ? "completed" : "failed"}`,
+			action: `admin.account.disconnect.${ended ? "completed" : "failed"}`,
 			actor: { kind: "hub", id: null },
 			at: expect.any(Number),
 			refs: { operation },
@@ -235,27 +236,27 @@ it("records whether an op ended well, once it has ended", async () => {
 it("gives the op's result when its end can't be recorded", async () => {
 	const { f } = await setup(FAULTS);
 	const service = build(f);
-	service.registry.registerAdminOp(ANY_IDS, async () => {
-		failAudit(f, "admin.security.key_rotate.completed");
+	service.registry.registerAdminOp(ONE_ID, async () => {
+		failAudit(f, "admin.account.disconnect.completed");
 		return { notices: [], done: Promise.resolve(DONE) };
 	});
 	expect(await runCliAdminOp(service, opRequest())).toEqual(DONE);
-	expect(native.auditActions(f).at(-1)).toBe("admin.security.key_rotate.approved");
+	expect(native.auditActions(f).at(-1)).toBe("admin.account.disconnect.approved");
 });
 
 it("verifies the PIN for the op's kind and first target", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(TWO_IDS, handler);
 	const first = newId(),
 		second = newId();
 	const start = pinChecks.length;
 	expect(
-		await runCliAdminOp(service, { kind: ANY_IDS, ids: [first, second], pin: native.PIN }),
+		await runCliAdminOp(service, { kind: TWO_IDS, ids: [first, second], pin: native.PIN }),
 	).toEqual(DONE);
 	expect(pinChecks.slice(start).map((check) => check.scope)).toEqual([
-		`security.key-rotate:${first.toLowerCase()}`,
+		`plugin.install:${first.toLowerCase()}`,
 	]);
 	expect(calls).toHaveLength(1);
 });
@@ -264,7 +265,7 @@ it("refuses a missing or wrong PIN before the handler and spends one PIN per op"
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	expect(await runCliAdminOp(service, opRequest(null))).toEqual(refused("PIN_REQUIRED"));
 	expect(native.auditActions(f)).toEqual(start);
@@ -274,8 +275,8 @@ it("refuses a missing or wrong PIN before the handler and spends one PIN per op"
 	const ran = native.auditActions(f);
 	expect(ran.slice(start.length + 1)).toEqual([
 		"pin.verified",
-		"admin.security.key_rotate.approved",
-		"admin.security.key_rotate.completed",
+		"admin.account.disconnect.approved",
+		"admin.account.disconnect.completed",
 	]);
 	expect(await runCliAdminOp(service, opRequest(null))).toEqual(refused("PIN_REQUIRED"));
 	expect(native.auditActions(f)).toEqual(ran);
@@ -289,7 +290,7 @@ it("refuses a missing or wrong PIN before the handler and spends one PIN per op"
 		},
 	});
 	const late = createAdminOps({ store: f.store, audit: f.audit, devices: f.registry, pins });
-	late.registry.registerAdminOp(ANY_IDS, handler);
+	late.registry.registerAdminOp(ONE_ID, handler);
 	expect(await runCliAdminOp(late, opRequest())).toEqual(refused("PIN_REQUIRED"));
 	expect(native.auditActions(f)).toEqual([...ran, "pin.verified"]);
 	expect(calls).toHaveLength(1);
@@ -299,9 +300,9 @@ it("runs nothing when the approval can't be recorded", async () => {
 	const { f } = await setup(FAULTS);
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
-	failAudit(f, "admin.security.key_rotate.approved");
+	failAudit(f, "admin.account.disconnect.approved");
 	expect(await runCliAdminOp(service, opRequest())).toEqual(refused("UNAVAILABLE"));
 	expect(native.auditActions(f)).toEqual([...start, "pin.verified"]);
 	await expectProofGone(f);
@@ -312,7 +313,7 @@ it("runs nothing when the hub's owner is another one after the PIN check", async
 	const { f } = await setup(FAULTS);
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const pending = runCliAdminOp(service, opRequest());
 	const other = newId();
@@ -388,7 +389,7 @@ it("answers unavailable for an admitted kind with no handler before any PIN chec
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	expect(
 		await runCliAdminOp(service, {
@@ -431,7 +432,7 @@ it("registers each admin kind once and refuses every other registration", async 
 	const first = recorder(),
 		later = recorder();
 	for (const kind of ADMIN_KINDS) registerAll.call(all.registry, kind, first.handler);
-	expect(typeError(() => registerAll.call(all.registry, ANY_IDS, later.handler))).toBe(
+	expect(typeError(() => registerAll.call(all.registry, ONE_ID, later.handler))).toBe(
 		"Admin op kind already registered",
 	);
 	expect(await runCliAdminOp(all, opRequest())).toEqual(DONE);
@@ -444,13 +445,13 @@ it("registers each admin kind once and refuses every other registration", async 
 		[() => register.call(service.registry, "data.unknown", later.handler), "Admin op kind refused"],
 		[() => register.call(service.registry, 7 as never, later.handler), "Admin op kind refused"],
 		[() => register.call(service.registry, "read", later.handler), "Admin op kind refused"],
-		[() => register.call(service.registry, ANY_IDS, {} as never), "Admin op handler refused"],
+		[() => register.call(service.registry, ONE_ID, {} as never), "Admin op handler refused"],
 		[
-			() => register.call(service.registry, ANY_IDS, new Proxy(later.handler, {})),
+			() => register.call(service.registry, ONE_ID, new Proxy(later.handler, {})),
 			"Admin op handler refused",
 		],
-		[() => register.call({} as never, ANY_IDS, later.handler), "Admin op registry refused"],
-		[() => registerAll.call(service.registry, ANY_IDS, later.handler), "Admin op registry refused"],
+		[() => register.call({} as never, ONE_ID, later.handler), "Admin op registry refused"],
+		[() => registerAll.call(service.registry, ONE_ID, later.handler), "Admin op registry refused"],
 	];
 	for (const [action, message] of refusals) expect(typeError(action)).toBe(message);
 	const start = native.auditActions(f);
@@ -496,7 +497,7 @@ it("refuses a CLI op before the hub has an owner", async () => {
 	const f = await fresh();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	expect(await runCliAdminOp(service, opRequest())).toEqual(refused("NOT_BOOTSTRAPPED"));
 	expect(native.auditActions(f)).toEqual([]);
 	expect(calls).toHaveLength(0);
@@ -507,7 +508,7 @@ it("relays the run's notices before done's and returns done's result", async () 
 	const service = build(f);
 	const finish = Promise.withResolvers<AdminOpResult>();
 	const called = Promise.withResolvers<void>();
-	service.registry.registerAdminOp(ANY_IDS, async () => {
+	service.registry.registerAdminOp(ONE_ID, async () => {
 		called.resolve();
 		return { notices: ["first line", "second line"], done: finish.promise };
 	});
@@ -533,17 +534,16 @@ it("relays the run's notices before done's and returns done's result", async () 
 	expect(listener).toHaveBeenCalledTimes(3);
 });
 
-it("accepts ids, notices and codes exactly at their bounds", async () => {
+it("accepts notices and codes exactly at their bounds", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	const eight = Array.from({ length: 8 }, (_, index) => ` ${"~".repeat(8190)}${index}`);
 	expect(eight.every((line) => line.length === 8192)).toBe(true);
 	const long = `A${"_0Z9".repeat(15)}BCD`;
 	expect(long).toHaveLength(64);
-	const most = { ...opRequest(), ids: Array.from({ length: 31 }, () => newId()) };
 	let notices = eight;
 	let next: AdminOpResult = { ok: false, code: "A", notices: eight };
-	service.registry.registerAdminOp(ANY_IDS, async () => ({
+	service.registry.registerAdminOp(ONE_ID, async () => ({
 		notices,
 		done: Promise.resolve(next),
 	}));
@@ -551,12 +551,7 @@ it("accepts ids, notices and codes exactly at their bounds", async () => {
 	const onNotice = (line: string): void => {
 		lines.push(line);
 	};
-	expect(await runCliAdminOp(service, most, { onNotice })).toEqual(next);
-	const refs = events(f).at(-2)?.refs ?? {};
-	expect(Object.keys(refs)).toHaveLength(32);
-	expect(most.ids.map((_, index) => refs[index === 0 ? "target" : `target${index + 1}`])).toEqual(
-		most.ids,
-	);
+	expect(await runCliAdminOp(service, opRequest(), { onNotice })).toEqual(next);
 	expect(lines).toEqual([...eight, ...eight]);
 	notices = ["x"];
 	next = { ok: false, code: long, notices: ["x"] };
@@ -564,12 +559,42 @@ it("accepts ids, notices and codes exactly at their bounds", async () => {
 	expect(lines.slice(16)).toEqual(["x", "x"]);
 });
 
+it("reads as many ids as an audit entry has room for beside the op's own", async () => {
+	const { f } = await setup();
+	const service = build(f);
+	const { calls, handler } = recorder();
+	// The policy admits no kind with more than two ids, so a closed one shows how many are read.
+	const kind = "tool.enable";
+	service.registry.registerAdminOp(kind, handler);
+	const start = native.auditActions(f);
+	const most = Array.from({ length: 31 }, () => newId()),
+		over = [...most, newId()];
+	expect(OperationRequest.safeParse({ kind, ids: over }).success).toBe(true);
+	expect(await runCliAdminOp(service, { kind, ids: most })).toEqual(refused("KIND_UNAVAILABLE"));
+	expect(await runCliAdminOp(service, { kind, ids: over })).toEqual(refused("INVALID_REQUEST"));
+	expect(native.auditActions(f)).toEqual(start);
+	expect(calls).toHaveLength(0);
+	const record = (ids: readonly string[]): void =>
+		f.store.write((tx) => {
+			f.audit.append(tx, {
+				id: newId(),
+				at: Date.now(),
+				action: "admin.tool.enable.approved",
+				actor: { kind: "cli", id: null },
+				refs: Object.fromEntries([newId(), ...ids].map((id, index) => [`target${index}`, id])),
+			});
+		});
+	record(most);
+	expect(() => record(over)).toThrow("Audit metadata is invalid");
+	expect(native.auditActions(f)).toEqual([...start, "admin.tool.enable.approved"]);
+});
+
 it("turns a malformed run or result into the fixed failure code", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	let current: () => unknown = () => undefined;
 	const signals: AbortSignal[] = [];
-	service.registry.registerAdminOp(ANY_IDS, ((_op, context) => {
+	service.registry.registerAdminOp(ONE_ID, ((_op, context) => {
 		signals.push(context.signal);
 		return current();
 	}) as AdminOpHandler);
@@ -653,7 +678,7 @@ it("stops the work behind a malformed run and waits for it", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	let current: (signal: AbortSignal) => unknown = () => undefined;
-	service.registry.registerAdminOp(ANY_IDS, ((_op, context) =>
+	service.registry.registerAdminOp(ONE_ID, ((_op, context) =>
 		current(context.signal)) as AdminOpHandler);
 	const lines: string[] = [];
 	const onNotice = (line: string): void => {
@@ -692,7 +717,7 @@ it("aborts the handler's signal on the caller's abort and still awaits done", as
 	const service = build(f);
 	const finish = Promise.withResolvers<AdminOpResult>();
 	const called = Promise.withResolvers<AbortSignal>();
-	service.registry.registerAdminOp(ANY_IDS, async (_op, context) => {
+	service.registry.registerAdminOp(ONE_ID, async (_op, context) => {
 		called.resolve(context.signal);
 		return { notices: ["export started"], done: finish.promise };
 	});
@@ -749,7 +774,7 @@ it("answers cancelled when the caller aborts before the handler runs", async () 
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	expect(await runCliAdminOp(service, opRequest(), { signal: AbortSignal.abort() })).toEqual(
 		refused("CANCELLED"),
@@ -771,7 +796,7 @@ it("close aborts running ops, waits for them and refuses new ones", async () => 
 	const finish = Promise.withResolvers<AdminOpResult>();
 	const called = Promise.withResolvers<AbortSignal>();
 	let runs = 0;
-	register.call(service.registry, ANY_IDS, async (_op, context) => {
+	register.call(service.registry, ONE_ID, async (_op, context) => {
 		runs += 1;
 		called.resolve(context.signal);
 		return { notices: [], done: finish.promise };
@@ -801,7 +826,7 @@ it("close aborts running ops, waits for them and refuses new ones", async () => 
 
 	const other = build(f);
 	const { calls, handler } = recorder();
-	other.registry.registerAdminOp(ANY_IDS, handler);
+	other.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const verifying = runCliAdminOp(other, opRequest());
 	await other.close();
@@ -828,7 +853,7 @@ it("close waits ten seconds at most for a handler that doesn't stop", async () =
 	const service = build(f, clock);
 	const finish = Promise.withResolvers<AdminOpResult>();
 	const called = Promise.withResolvers<AbortSignal>();
-	service.registry.registerAdminOp(ANY_IDS, async (_op, context) => {
+	service.registry.registerAdminOp(ONE_ID, async (_op, context) => {
 		called.resolve(context.signal);
 		return { notices: [], done: finish.promise };
 	});
@@ -854,7 +879,7 @@ it("runs no accessor or proxy trap of a request or its options", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const request = opRequest();
 	let ran = 0;
@@ -905,18 +930,16 @@ it("refuses a malformed request or options before any check", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const id = newId(),
 		pin = native.PIN,
-		kind = ANY_IDS;
+		kind = ONE_ID;
 	const cases: [unknown, unknown][] = [
 		[{ kind: "plugin.install", ids: [id], pin }, undefined],
 		[{ kind: "account.disconnect", ids: [], pin }, undefined],
 		[{ kind: "data.backup", ids: [id], pin }, undefined],
-		// One more than an audit entry has room for; no PIN is asked for first.
-		[{ kind, ids: Array.from({ length: 32 }, () => newId()) }, undefined],
-		[{ kind, ids: [id, id], pin }, undefined],
+		[{ kind: TWO_IDS, ids: [id, id], pin }, undefined],
 		[{ kind, ids: [id.toLowerCase()], pin }, undefined],
 		[{ kind, ids: id, pin }, undefined],
 		[{ kind, ids: [id], pin, extra: true }, undefined],
@@ -937,7 +960,7 @@ it("refuses an abort signal that passes the brand check but takes no listener", 
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const real = new AbortController().signal;
 	const copy: Record<symbol, unknown> = {};
@@ -973,7 +996,7 @@ it("tracks an op for close before its caller's signal can run code", async () =>
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const signal = new AbortController().signal;
 	let closing: Promise<void> | undefined;
@@ -1001,7 +1024,7 @@ it("returns the op's result when its listener can't be removed from the caller's
 	const { f } = await setup();
 	const service = build(f);
 	const caller = new AbortController();
-	service.registry.registerAdminOp(ANY_IDS, async () => {
+	service.registry.registerAdminOp(ONE_ID, async () => {
 		Object.setPrototypeOf(caller.signal, null);
 		return { notices: [], done: Promise.resolve(DONE) };
 	});
@@ -1024,7 +1047,7 @@ it("answers cancelled when the caller's signal aborts while its listener is adde
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	const caller = new AbortController();
 	// Adding a listener reads the constructor, so the signal aborts before the entry listens to it.
@@ -1059,7 +1082,7 @@ it("answers unavailable for anything but a service this module built", async () 
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(ONE_ID, handler);
 	const start = native.auditActions(f);
 	for (const other of [service.registry, { ...service }, null])
 		expect(await runCliAdminOp(other as never, opRequest())).toEqual(refused("UNAVAILABLE"));
@@ -1118,14 +1141,14 @@ it("gives each op a new id and frozen inputs", async () => {
 	const { f } = await setup();
 	const service = build(f);
 	const { calls, handler } = recorder();
-	service.registry.registerAdminOp(ANY_IDS, handler);
+	service.registry.registerAdminOp(TWO_IDS, handler);
 	const ids = [newId(), newId()],
 		copy = [...ids];
-	const pending = runCliAdminOp(service, { kind: ANY_IDS, ids, pin: native.PIN });
+	const pending = runCliAdminOp(service, { kind: TWO_IDS, ids, pin: native.PIN });
 	ids[0] = newId();
 	ids.push(newId());
 	expect(await pending).toEqual(DONE);
-	expect(await runCliAdminOp(service, { kind: ANY_IDS, ids: copy, pin: native.PIN })).toEqual(DONE);
+	expect(await runCliAdminOp(service, { kind: TWO_IDS, ids: copy, pin: native.PIN })).toEqual(DONE);
 	const [first, second] = calls;
 	expect(first?.op.ids).toEqual(copy);
 	expect(first?.op.id).toMatch(ULID);

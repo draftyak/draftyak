@@ -23,6 +23,7 @@ import { parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/serve
 import {
 	type Deadline,
 	type DraftCall,
+	isSavedFetch,
 	isStreamedFetch,
 	requestLimit,
 	startDeadline,
@@ -375,11 +376,13 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			if (pending.size >= HOST_MAX_ACTIVE_REQUESTS)
 				return Promise.reject(new HostError("TOO_LARGE"));
 			let draft: DraftCall | undefined;
+			let saving: boolean | undefined;
 			let limit: number;
 			let timeout: number;
 			try {
 				draft = settings.draft;
-				limit = requestLimit(draft);
+				saving = settings.saving;
+				limit = requestLimit(draft, saving);
 				timeout = settings.timeoutMs ?? limit;
 			} catch {
 				return Promise.reject(new HostError("BAD_REQUEST"));
@@ -394,7 +397,7 @@ export function stdioHost(options: StdioHostOptions = {}): StdioHost {
 			} catch {
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			}
-			if (draft && !isStreamedFetch(method, parsed))
+			if ((draft && !isStreamedFetch(method, parsed)) || (saving && !isSavedFetch(method, parsed)))
 				return Promise.reject(new HostError("BAD_REQUEST"));
 			if (hasAborted(requestedSignal)) return Promise.reject(new HostError("DENIED"));
 			// Getters above can synchronously close the channel or admit sibling requests.

@@ -50,6 +50,18 @@ export interface BackupPart {
 export const BackupPart: z.ZodType<BackupPart> = z
 	.strictObject({ id: Ulid, offset: z.int().min(0), data: PartData })
 	.meta({ id: "draftyak.device-api.BackupPart" });
+export interface BackupCancelRequest {
+	readonly id: string;
+}
+export const BackupCancelRequest: z.ZodType<BackupCancelRequest> = z
+	.strictObject({ id: Ulid })
+	.meta({ id: "draftyak.device-api.BackupCancelRequest" });
+export interface BackupCancelled {
+	readonly id: string;
+}
+export const BackupCancelled: z.ZodType<BackupCancelled> = z
+	.strictObject({ id: Ulid })
+	.meta({ id: "draftyak.device-api.BackupCancelled" });
 
 const BackupContext = z.strictObject({ operation: Ulid, device: Ulid });
 /** Whether `file` is the one of this operation, made for this device. */
