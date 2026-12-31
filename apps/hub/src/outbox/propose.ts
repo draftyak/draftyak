@@ -1413,31 +1413,6 @@ export class NativeOutboxProposals {
 			return true;
 		});
 	}
-	/**
-	 * Whether the item's own row, unused approvals or draft are damaged. Nothing can stop such an item
-	 * then, but nothing can send it either: a claim and an approval check the same data.
-	 */
-	isDamaged(tx: SqlTransaction, scope: WorkScope, outboxId: string): boolean {
-		return this.#mutate(scope, (actualTx) => {
-			if (actualTx !== tx) refused();
-			const known = id(outboxId);
-			try {
-				const { record: item } = this.#authenticatedLoad(tx, known) ?? refused();
-				this.#assertApprovalsIntact(tx, item.id);
-				// The claim has used up the lock of a waiting retry.
-				if (item.state !== "RETRY_WAIT")
-					freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
-				else if (
-					revision.currentInTransaction.call(this.#revisions, tx, item.binding).lockId !==
-					item.lockId
-				)
-					refused();
-				return false;
-			} catch {
-				return true;
-			}
-		});
-	}
 	#supersede(scope: WorkScope, draftId: string): void {
 		const tx = workSql.call(this.#database, scope),
 			rows = tx.all<{ id: string }>(
@@ -2105,7 +2080,6 @@ const original = Object.freeze({
 	withdrawItem: NativeOutboxProposals.prototype.withdrawItem,
 	endForDisconnect: NativeOutboxProposals.prototype.endForDisconnect,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
-	isDamaged: NativeOutboxProposals.prototype.isDamaged,
 	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
@@ -2232,15 +2206,6 @@ export function voidNativeOutboxTarget(
 	reason: StateReason,
 ): boolean {
 	return original.voidItem.call(actual(target), tx, scope, outboxId, reason);
-}
-/** Tells an item that can't be stopped because of its own damaged data from a hub that can't write. */
-export function isNativeOutboxItemDamaged(
-	target: unknown,
-	tx: SqlTransaction,
-	scope: WorkScope,
-	outboxId: string,
-): boolean {
-	return original.isDamaged.call(actual(target), tx, scope, outboxId);
 }
 /** The identifier conveys no outcome: the target reads the attempt itself. */
 export function settleNativeOutboxTarget(
