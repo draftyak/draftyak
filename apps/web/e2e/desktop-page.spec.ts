@@ -306,6 +306,24 @@ test("draws no frame around what only the page itself focuses", async ({ page })
 	await expect(main).toHaveCSS("outline-style", "none");
 });
 
+test("shows each setting below its name", async ({ page }) => {
+	await open(page, READY);
+	await view(page, "Settings").press("Enter");
+	const settings = page.getByRole("region", { name: "Settings", exact: true });
+	const box = async (locator: Locator) => {
+		const { x, y, height } = (await locator.boundingBox()) ?? { x: 0, y: 0, height: 0 };
+		return { left: x, top: y, bottom: y + height };
+	};
+	for (const name of ["Owner time zone", "Working hours start", "Working hours end"]) {
+		const label = await box(settings.getByText(name, { exact: true }));
+		const field = await box(settings.getByLabel(name, { exact: true }));
+		expect(field.left).toBeCloseTo(label.left, 0);
+		expect(field.top).toBeGreaterThanOrEqual(label.bottom);
+	}
+	await accessible(page);
+	expect(await fitsWindow(page)).toBe(true);
+});
+
 test("names what the hub doesn't offer instead of an empty list", async ({ page }) => {
 	await open(page, READY);
 	await view(page, "Scheduled").press("Enter");

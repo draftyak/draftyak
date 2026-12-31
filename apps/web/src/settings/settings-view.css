@@ -1,0 +1,44 @@
+.settings-view,
+.settings-view__editor > div {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.settings-view :is(h2, p) {
+	margin: 0;
+}
+
+.settings-view__editor > div > label {
+	margin-block-start: 0.5rem;
+}
+
+.settings-view :is(input, select, button) {
+	box-sizing: border-box;
+	max-inline-size: 100%;
+}
+
+.settings-view :is(input[type="text"], select, button) {
+	padding: 0.5rem 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+	background: #fff;
+}
+
+.settings-view fieldset {
+	display: grid;
+	gap: 0.5rem;
+	min-inline-size: 0;
+	margin: 0;
+	padding: 0.5rem 0.75rem 0.75rem;
+	border: 1px solid currentColor;
+	border-radius: 0.25rem;
+}
+
+.settings-view fieldset > div {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
