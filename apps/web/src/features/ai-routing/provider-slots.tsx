@@ -12,12 +12,7 @@ export interface ProviderSlot {
 }
 
 function ApiKeyProvider(): ReactElement {
-	return (
-		<p>
-			It uses your own API key, which stays on the hub. You enter or replace the key in the approval
-			window of the DraftYak desktop app, never on this page.
-		</p>
-	);
+	return <p>It uses your own API key, which stays on the hub.</p>;
 }
 
 export const providerSlots: readonly ProviderSlot[] = [

@@ -379,12 +379,31 @@ describe("the providers in the mounted application", () => {
 		expect(screen.getByText("No AI provider is set up.")).toBeTruthy();
 	});
 
+	it("take no key as long as the application doesn't say that it can ask for one", async () => {
+		const { takesKeys: _, ...calls } = scriptedProviders().calls;
+		await calls.createAiInstance({
+			name: "DYTEST cloud",
+			pluginId: "ai-messages-api",
+			profile: "messages-api-v1",
+			model: "dytest-model",
+			training: "no-train",
+			server: null,
+		});
+		await mount(calls);
+		const names = screen.getAllByRole("button").map(({ textContent }) => textContent);
+		expect(names).toContain("Allow DYTEST cloud for first");
+		expect(names.filter((name) => /^(?:Enter the key|Add a provider)/.test(name ?? ""))).toEqual([
+			"Add a provider: Chat Completions API",
+		]);
+	});
+
 	it("offer a browser no step that only the desktop app can finish", async () => {
 		const { openReview: _, ...browser } = scriptedProviders().calls;
 		await mount(browser);
 		expect(document.body.textContent).toContain(
 			"This page is open without the approval window of the DraftYak desktop app.",
 		);
+		expect(document.body.textContent).not.toContain("isn't available in this version");
 		const names = screen.getAllByRole("button").map(({ textContent }) => textContent);
 		expect(names.filter((name) => name?.startsWith("Add a provider"))).toEqual([
 			"Add a provider: Chat Completions API",

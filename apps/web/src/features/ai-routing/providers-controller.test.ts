@@ -149,6 +149,7 @@ function hub() {
 			notices: [],
 		})),
 		openReview: vi.fn<ProviderCalls["openReview"]>(async () => "opened"),
+		takesKeys: true,
 	};
 	return { held, calls };
 }
@@ -479,6 +480,7 @@ describe("a version without a call", () => {
 		expect(listAiInstances).toHaveBeenCalledOnce();
 		expect(can).toEqual({
 			approvalWindow: false,
+			enterKey: false,
 			permissions: true,
 			withdraw: false,
 			choose: false,
@@ -499,6 +501,19 @@ describe("a version without a call", () => {
 		expect(calls.createAiInstance).not.toHaveBeenCalled();
 		calls.createAiInstance.mockResolvedValue({ outcome: "saved", instance: server(12) });
 		expect(await intents.addProvider(KEYLESS)).toBe("added");
+	});
+});
+
+describe.each([undefined, false])("a version whose word about keys is %s", (takesKeys) => {
+	it("asks for none and adds no provider that needs one", async () => {
+		const { calls } = hub();
+		const { can, intents } = await opened({ ...calls, takesKeys });
+		expect(can).toMatchObject({ approvalWindow: true, enterKey: false });
+		expect(await intents.enterKey(id(11))).toBe("unavailable");
+		expect(await intents.addProvider(KEYED)).toBe("unavailable");
+		expect(calls.createAiInstance).not.toHaveBeenCalled();
+		expect(calls.openReview).not.toHaveBeenCalled();
+		expect(await intents.requestPermission(id(2), id(11))).toBe("done");
 	});
 });
 

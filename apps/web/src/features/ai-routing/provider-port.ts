@@ -127,9 +127,11 @@ export interface ProviderCalls {
 	/** Can be repeated for an instance that is being removed. */
 	removeAiInstance(instanceId: string, options?: ApiCallOptions): Promise<RemovalAnswer>;
 	openReview(review: ProviderReview, signal: AbortSignal): Promise<ReviewAnswer>;
+	/** Whether the hub and that window know how to ask for a key. */
+	readonly takesKeys: boolean;
 }
 
-/** A call that is missing isn't available in this version, or not in this kind of window. */
+/** What is missing isn't available in this version, or not in this kind of window. */
 export interface ProviderPort extends Pick<ApiClient, "pageAccounts">, Partial<ProviderCalls> {}
 
 const MAX_INSTANCES = 32;

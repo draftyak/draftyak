@@ -167,6 +167,7 @@ export function scriptedProviders(): ScriptedProviders {
 				reviews.push(review);
 				return "opened";
 			},
+			takesKeys: true,
 		},
 	};
 }

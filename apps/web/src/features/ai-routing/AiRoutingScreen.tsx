@@ -85,6 +85,8 @@ export interface RemovedProvider {
 export interface RoutingAbilities {
 	/** The approval window of the desktop app, for permissions and keys. */
 	readonly approvalWindow: boolean;
+	/** Whether that window takes a key. */
+	readonly enterKey: boolean;
 	/** Whether the hub tells what each account allows. */
 	readonly permissions: boolean;
 	readonly withdraw: boolean;

@@ -847,9 +847,11 @@ describe("adding a provider", () => {
 			const panel = screen.getByRole("dialog");
 			expect(panel.textContent).toContain("This page never sees one");
 			expect(panel.textContent).toContain("until you also allow it for an account");
-			expect(section("AI providers").textContent).toContain(
+			const before = section("AI providers").textContent;
+			expect(before).toContain(
 				"You enter or replace the key in the approval window of the DraftYak desktop app, never on this page.",
 			);
+			expect(before).not.toContain("This isn't available in this version of DraftYak.");
 			const fields = [...panel.querySelectorAll("input, textarea, select")];
 			expect(fields.map((element) => element.getAttribute("type"))).toEqual([
 				"text",
@@ -1075,8 +1077,35 @@ describe("adding a provider", () => {
 		pick("Server", "other");
 		type("Address", "https://192.168.0.2");
 		fill();
-		await press(ADD_KEYED);
-		expect(alerts()).toEqual([expect.stringMatching(/^A server on another computer needs/)]);
+		const reason =
+			"A server on another computer needs an API key, and only the approval window of the desktop app takes one.";
+		expect(screen.getByRole("dialog").textContent).toContain(reason);
+		await press("Add it");
+		expect(alerts()).toEqual([reason]);
+		expect(calls(made)).toBe(0);
+	});
+
+	it("asks for no key that this version can't take, and adds nothing that needs one", async () => {
+		const made = intents();
+		const can = { ...EVERYTHING, enterKey: false };
+		render(<AiRoutingScreen {...props({ can, intents: made, providers: [CLOUD] })} />);
+		expect(screen.queryByRole("button", { name: /^Enter the key/ })).toBeNull();
+		const { textContent } = section("AI providers");
+		for (const what of ["Entering its key", "Adding a provider that needs your own API key"])
+			expect(textContent).toContain(`${what}: This isn't available in this version of DraftYak.`);
+		expect(textContent).not.toContain("You enter or replace the key");
+		expect(screen.queryByRole("button", { name: /(?:Messages|Responses) API$/ })).toBeNull();
+		expect(openAddProvider({ plugin: "ai-messages-api", mode: "api-key" })).toBe(false);
+		await press(ADD_SERVER);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.2");
+		fill();
+		const reason =
+			"A server on another computer needs an API key, and this version of DraftYak can't take one.";
+		expect(screen.getByRole("dialog").textContent).toContain(reason);
+		expect(screen.getByRole("dialog").textContent).not.toContain("takes the key");
+		await press("Add it");
+		expect(alerts()).toEqual([reason]);
 		expect(calls(made)).toBe(0);
 	});
 
@@ -1100,6 +1129,7 @@ describe("adding a provider", () => {
 	it("offers nothing that this version can't do", () => {
 		const can: RoutingAbilities = {
 			approvalWindow: true,
+			enterKey: false,
 			permissions: false,
 			withdraw: false,
 			choose: false,
@@ -1108,11 +1138,12 @@ describe("adding a provider", () => {
 			remove: false,
 		};
 		const accounts = [{ account: account("email"), routing: null }];
-		render(<AiRoutingScreen {...props({ accounts, can, providers: [LOCAL] })} />);
+		render(<AiRoutingScreen {...props({ accounts, can })} />);
 		expect(screen.queryByRole("button")).toBeNull();
 		expect(section("AI providers").textContent).toContain(
 			"Adding a provider: This isn't available in this version of DraftYak.",
 		);
+		expect(section("AI providers").textContent).not.toContain("Adding a provider that needs");
 		expect(section(MAIL).textContent).toBe(
 			`${MAIL}This version of DraftYak doesn't show which providers may get this account's content.`,
 		);
@@ -1207,6 +1238,9 @@ describe("a provider of a plugin that came with a billing mode", () => {
 		const { rerender } = render(<AiRoutingScreen {...props()} />);
 		expect(screen.queryByRole("button", { name: ADD_PLAN })).toBeNull();
 		act(addPlan);
+		expect(button(ADD_PLAN)).toBeTruthy();
+		// It has no key.
+		rerender(<AiRoutingScreen {...props({ can: { ...EVERYTHING, enterKey: false } })} />);
 		expect(button(ADD_PLAN)).toBeTruthy();
 		rerender(<AiRoutingScreen {...props({ can: { ...EVERYTHING, approvalWindow: false } })} />);
 		expect(screen.queryByRole("button", { name: ADD_PLAN })).toBeNull();

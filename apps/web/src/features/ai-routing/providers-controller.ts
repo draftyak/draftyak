@@ -153,6 +153,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 	/** Grows when an action of the owner ends, so that an older answer can't undo what it showed. */
 	let epoch = 0;
 	let closing: Promise<void> | undefined;
+	const takesKeys = port.openReview !== undefined && port.takesKeys === true;
 
 	function publish(stale: boolean): void {
 		if (found === undefined) {
@@ -420,13 +421,16 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		withdrawPermission: (accountId, providerId) =>
 			act(() => withdrawPermission(accountId, providerId)),
 		chooseProvider: (accountId, providerId) => act(() => chooseProvider(accountId, providerId)),
-		enterKey: (providerId) => act(() => review({ kind: "tool.secret-set", ids: [providerId] })),
+		enterKey: (providerId) =>
+			act(async () =>
+				takesKeys ? review({ kind: "tool.secret-set", ids: [providerId] }) : "unavailable",
+			),
 		addProvider: (provider) =>
 			act(async () => {
 				const choice = choiceFor(provider);
 				if (choice === undefined || port.createAiInstance === undefined) return "unavailable";
 				const keyed = billingMode(choice, provider.server?.endpoint ?? "") === "api-key";
-				if (keyed && port.openReview === undefined) return "unavailable";
+				if (keyed && !takesKeys) return "unavailable";
 				const answer = await saved(port.createAiInstance(provider, { signal }));
 				if (typeof answer === "string") return answer;
 				if (!keyed) return "added";
@@ -462,6 +466,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		subscribe: store.subscribe,
 		can: Object.freeze({
 			approvalWindow: port.openReview !== undefined,
+			enterKey: takesKeys,
 			permissions: port.getAccountRouting !== undefined,
 			withdraw: port.withdrawProvider !== undefined,
 			choose: port.chooseAccountProvider !== undefined,

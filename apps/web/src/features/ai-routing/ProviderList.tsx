@@ -30,7 +30,9 @@ import {
 	providerChoices,
 } from "./add-provider.ts";
 import {
+	keyProblem,
 	ModelField,
+	PROBLEMS,
 	readServer,
 	type ServerDraft,
 	ServerFields,
@@ -97,13 +99,13 @@ const FIRST_SERVER: ServerDraft = {
 };
 
 /** Checks the server that the owner chose and brings a wrong address back into view. */
-function useServer(first: ServerDraft, approvalWindow: boolean) {
+function useServer(first: ServerDraft, can: RoutingAbilities) {
 	const [draft, setDraft] = useState(first);
 	const [problem, setProblem] = useState<ServerProblem | null>(null);
 	const address = useRef<HTMLInputElement>(null);
 	const id = useId();
 	const read = () => {
-		const answer = readServer(draft, approvalWindow);
+		const answer = readServer(draft, can);
 		if (!("problem" in answer)) return answer.server;
 		setProblem(answer.problem);
 		address.current?.focus();
@@ -132,10 +134,11 @@ function AddForm({
 	const [name, setName] = useState("");
 	const [model, setModel] = useState("");
 	const [training, setTraining] = useState<TrainingPosture | null>(null);
-	const { read, fields, draft } = useServer(FIRST_SERVER, can.approvalWindow);
+	const { read, fields, draft } = useServer(FIRST_SERVER, can);
 	const pending = sent?.status === "pending";
 	const address = draft.origin === "other" ? draft.typed.trim() : draft.origin;
 	const keyed = billingMode(choice, address) === "api-key";
+	const missing = keyed ? keyProblem(can) : null;
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
 		if (training === null) return;
@@ -164,7 +167,9 @@ function AddForm({
 			<TrainingFields name={radios} value={training} change={setTraining} />
 			<p>
 				{keyed
-					? WITH_KEY
+					? missing === null
+						? WITH_KEY
+						: PROBLEMS[missing]
 					: choice.mode !== "none"
 						? WITHOUT_KEY
 						: draft.origin === "other"
@@ -173,7 +178,7 @@ function AddForm({
 			</p>
 			<ReliabilityNotice />
 			<button type="submit" aria-disabled={pending}>
-				{keyed ? "Add it and open the approval window" : "Add it"}
+				{keyed && missing === null ? "Add it and open the approval window" : "Add it"}
 			</button>
 			<button type="button" onClick={close}>
 				{sent === null ? "Cancel" : "Close"}
@@ -289,10 +294,9 @@ function ChangeForm({
 	const radios = useId();
 	const [model, setModel] = useState(provider.model ?? "");
 	const [training, setTraining] = useState(provider.training);
-	const { read, fields, draft } = useServer({ ...FIRST_SERVER, origin: "" }, can.approvalWindow);
+	const { read, fields, draft } = useServer({ ...FIRST_SERVER, origin: "" }, can);
 	const pending = sent?.status === "pending";
-	const asked =
-		!provider.hosted && draft.origin !== "" ? readServer(draft, can.approvalWindow) : null;
+	const asked = !provider.hosted && draft.origin !== "" ? readServer(draft, can) : null;
 	// An address that is still being typed counts as a new one.
 	const moves = asked !== null && !("server" in asked && isAt(asked.server, provider));
 	const submit = (event: FormEvent): void => {
@@ -410,6 +414,7 @@ function ProviderRow({
 	const Slot = providerSlotOf(mode)?.component;
 	const name = <bdi>{provider.name}</bdi>;
 	const changeable = can.change && state !== "removing" && mode !== "other";
+	const takesKey = mode === "api-key" && can.approvalWindow && state !== "removing";
 	if (opened?.panel === "change" && !changeable) setOpened(null);
 	useEffect(() => {
 		// The hub tells this page nothing about keys, but the owner knows what they did in that window.
@@ -454,7 +459,14 @@ function ProviderRow({
 				{state === "removing" && ". It is being removed and gets nothing"}
 			</p>
 			{Slot !== undefined && <Slot instanceId={provider.id} />}
-			{mode === "api-key" && can.approvalWindow && state !== "removing" && (
+			{takesKey && (
+				<p>
+					{can.enterKey
+						? "You enter or replace the key in the approval window of the DraftYak desktop app, never on this page."
+						: `Entering its key: ${NOT_IN_THIS_VERSION}`}
+				</p>
+			)}
+			{takesKey && can.enterKey && (
 				<button
 					type="button"
 					aria-disabled={asked?.status === "pending"}
@@ -543,11 +555,14 @@ export function ProviderList({
 	const status = useRef<HTMLParagraphElement>(null);
 	// A mode that comes later brings its choice.
 	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);
-	const { add, approvalWindow } = can;
+	const { add, approvalWindow, enterKey } = can;
 	// A hosted provider can't work without the window that takes its key and the owner's permission.
 	const offered = useMemo(
-		() => (add ? providerChoices(modes).filter(({ hosted }) => approvalWindow || !hosted) : []),
-		[add, approvalWindow, modes],
+		() =>
+			(add ? providerChoices(modes) : []).filter(
+				({ hosted, mode }) => !hosted || (approvalWindow && (enterKey || mode !== "api-key")),
+			),
+		[add, approvalWindow, enterKey, modes],
 	);
 	useEffect(
 		() =>
@@ -605,6 +620,9 @@ export function ProviderList({
 				))}
 			</ul>
 			{!add && <p>Adding a provider: {NOT_IN_THIS_VERSION}</p>}
+			{add && keyProblem(can) === "no-keys" && (
+				<p>Adding a provider that needs your own API key: {NOT_IN_THIS_VERSION}</p>
+			)}
 			{offered.map((choice) => (
 				<AddProvider
 					key={`${choice.mode} ${choice.plugin}`}
