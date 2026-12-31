@@ -15,9 +15,11 @@ export interface StepSuites {
 export const ownerItem = "M11.14";
 
 const withdrawnDraft = {
-	"apps/hub/test/m4-scheduling/cancel.test.ts": ["withdraws a %s item and unlocks its draft"],
+	"apps/hub/test/m4-scheduling/cancel.test.ts": [
+		"withdraws a %s item, ends its approval and unlocks its draft",
+	],
 	"apps/hub/test/m4-scheduling/cancel-claim-race.test.ts": [
-		"sends nothing when the cancellation comes first",
+		"claims nothing of an item for %s when the cancellation comes first",
 	],
 };
 const readOnlyAccount = {
@@ -446,7 +448,7 @@ export const runbookSuites: readonly StepSuites[] = [
 				clause: "The item cancelled on the first machine does not send there either",
 				tests: {
 					"apps/hub/test/m4-scheduling/cancel-claim-race.test.ts": [
-						"sends nothing when the cancellation comes first",
+						"claims nothing of an item for %s when the cancellation comes first",
 					],
 				},
 			},

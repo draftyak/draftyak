@@ -11,6 +11,7 @@ const checkout = readCheckout(root);
 const suite = "apps/hub/test/lifecycle/session-adversarial.test.ts";
 const title = "refuses an incomplete identity record instead of creating another identity";
 const install = "Install the selected candidate through its documented installer and open it";
+const hubConfig = "apps/hub/vitest.config.ts";
 
 /** The problems that remain once step 1 or its sources are changed. */
 function problems(change: Partial<StepSuites>, source: Partial<SuiteSource> = {}): string[] {
@@ -44,6 +45,18 @@ function withText(name: string, change: (text: string) => string): Partial<Suite
 			return file === name && text !== undefined ? change(text) : text;
 		},
 	};
+}
+
+/** The problems when a package's config may leave each of its suites out. */
+function mayBeLeftOut(folder: string): string[] {
+	const found = runbookSuites.flatMap(({ step, proved }) =>
+		proved
+			.flatMap(({ tests }) => Object.keys(tests))
+			.filter((file) => file.startsWith(`${folder}/`))
+			.map((file) => `step ${step}: ${file} may be left out by its package's own Vitest config`),
+	);
+	if (found.length === 0) throw new Error(`the runbook names no suite of ${folder}`);
+	return found;
 }
 
 test("the suites on this branch fit the runbook, clause by clause", () => {
@@ -239,6 +252,59 @@ test("refuses suites that their package may leave out or runs without Vitest", (
 		"step 3: plugins/channel-gmail/test/approved-reply.test.ts isn't run by its package's test or test:heavy script",
 		"step 6: plugins/channel-gmail/test/broker-profile.test.ts isn't run by its package's test or test:heavy script",
 	]);
+});
+
+test.each([
+	'config.test.include = ["test/authz/**/*.test.ts"];',
+	'config.test.exclude = ["test/authz/**"];',
+	'config.test.dir = "test/authz";',
+	"config.test.testNamePattern = /restore/;",
+	'config.test.tagsFilter = ["!requires:posix"];',
+	'process.env.DRAFTYAK_HUB_MAIL_TESTS = "only";',
+	'if (mailTests === "only" && env) config.test.include = ["test/{outbox,sync}/**/*.test.{ts,tsx}"];',
+])("refuses the hub's suites when its config also has the line %s", (line) => {
+	const text = checkout.text(hubConfig) ?? "";
+	const longer = text.replace(/^\treturn config;$/m, (end) => `\t${line}\n${end}`);
+	expect(longer).not.toBe(text);
+	expect(
+		problems(
+			{},
+			withText(hubConfig, () => longer),
+		),
+	).toEqual(mayBeLeftOut("apps/hub"));
+});
+
+test.each([
+	{
+		name: "leaves out other folders",
+		from: '"test/{outbox,sync}/**"',
+		to: '"test/{authz,sync}/**"',
+	},
+	{ name: "runs other folders alone", from: '["test/{outbox,sync}/', to: '["test/{authz,sync}/' },
+	{
+		name: "asks another variable",
+		from: "process.env.DRAFTYAK_HUB_MAIL_TESTS",
+		to: "process.env.CI",
+	},
+	{ name: "asks none", from: "process.env.DRAFTYAK_HUB_MAIL_TESTS", to: '"only"' },
+	{ name: "splits other runs", from: 'env.mode === "test"', to: 'env.mode !== "test"' },
+	{ name: "runs them alone unasked", from: 'mailTests === "only"', to: 'mailTests !== "only"' },
+	{ name: "leaves them out unasked", from: 'mailTests === "false"', to: 'mailTests !== "false"' },
+])("refuses the hub's suites when its config $name", ({ from, to }) => {
+	const text = checkout.text(hubConfig) ?? "";
+	expect(text.split(from)).toHaveLength(2);
+	expect(
+		problems(
+			{},
+			withText(hubConfig, () => text.replace(from, to)),
+		),
+	).toEqual(mayBeLeftOut("apps/hub"));
+});
+
+test("refuses the hub's lines in the config of another package", () => {
+	const split = checkout.text(hubConfig) ?? "";
+	const other = withText("plugins/channel-gmail/vitest.config.ts", () => split);
+	expect(problems({}, other)).toEqual(mayBeLeftOut("plugins/channel-gmail"));
 });
 
 test("the matrix names the command for the steps that have suites, and for no other", () => {
