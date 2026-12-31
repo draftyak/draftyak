@@ -143,6 +143,15 @@ describe("a stored text", () => {
 		expect(eventsOf(() => parse(received, other))).toEqual([]);
 	});
 
+	it("isn't announced again when only the addresses of its links are new", async () => {
+		const received = await receive("DYTEST https://a.example.invalid/");
+		const { linkAddresses, ...shown } = received.mail;
+		expect(linkAddresses).toHaveLength(1);
+		parse(received, shown);
+		expect(eventsOf(() => parse(received, received.mail))).toEqual([]);
+		expect(eventsOf(() => parse(received, received.mail))).toEqual([]);
+	});
+
 	it("leaves ids and fixed words in the events, never anything of a mail", async () => {
 		const received = await receive();
 		parse(received, received.mail);
