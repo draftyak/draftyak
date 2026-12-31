@@ -51,6 +51,8 @@ export interface MountedApplication {
 	updatesGaveUp(): boolean;
 	/** Tries live updates again, as the owner can too. For a host that sees its hub come back. */
 	retryUpdates(): void;
+	/** Closes an open question and keeps the text it asks about. For a host that hides all of this. */
+	stay(): void;
 	/** Ends everything once, starts no request afterwards and waits for the open ones. */
 	close(): Promise<void>;
 }
@@ -227,6 +229,7 @@ export function mountApplication(
 	return Object.freeze({
 		updatesGaveUp: () => session.getState().connection.status === "unavailable",
 		retryUpdates: session.retry,
+		stay: drafts.stay,
 		close,
 	});
 }

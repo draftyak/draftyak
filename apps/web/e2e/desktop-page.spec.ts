@@ -1,5 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import type { ShellState } from "../src/desktop/desktop-bridge.ts";
 import type { ScriptedDesktop } from "./desktop-page-fixture.tsx";
 import { fitsWindow, fixtureTest, openPage, pressTab } from "./fixture-page.ts";
@@ -37,6 +37,9 @@ const view = (page: Page, name: string) =>
 		.getByRole("navigation", { name: "Primary views" })
 		.getByRole("button", { name, exact: true });
 const operations = (page: Page) => page.evaluate(() => window.desktopForTest.operations);
+const openStreams = (page: Page) => page.evaluate(() => window.desktopForTest.openStreams);
+const setConnected = (page: Page, connected: boolean) =>
+	page.evaluate((next) => window.desktopForTest.setConnected(next), connected);
 const change = (page: Page, changes: Partial<ShellState>) =>
 	page.evaluate((next) => window.desktopForTest.change(next), changes);
 
@@ -62,6 +65,20 @@ async function next(page: Page, changes: Partial<ShellState>, heading: string): 
 	await expect(title(page)).toBeFocused();
 	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
+}
+
+/** Opens the newest conversation and writes into the reply that is drafted there. */
+async function writeReply(page: Page, text: string): Promise<Locator> {
+	const list = (name: string) => page.getByRole("list", { name });
+	await list("Accounts")
+		.getByRole("button", { name: /^dytest/ })
+		.press("Enter");
+	await list("Conversations")
+		.getByRole("button", { name: /^DYTEST subject 71/ })
+		.press("Enter");
+	const reply = page.getByLabel("Draft body");
+	await reply.fill(text);
+	return reply;
 }
 
 test("leads from the first choice to the inbox by keyboard", async ({ page }) => {
@@ -173,14 +190,14 @@ test("says above the application why the hub doesn't answer", async ({ page }) =
 	await expect(page.getByText("Live updates current.")).toBeVisible();
 	const notice = page.locator(".page-notice");
 	await expect(notice).toHaveText("");
-	await page.evaluate(() => window.desktopForTest.setConnected(false));
+	await setConnected(page, false);
 	await view(page, "This hub").press("Enter");
 	await expect(notice).toHaveText(
 		"Your hub didn't answer. If it runs on another computer, check that it is on and in the same network. Then try again. Code: HUB_UNREACHABLE",
 	);
 	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
-	await page.evaluate(() => window.desktopForTest.setConnected(true));
+	await setConnected(page, true);
 	await page.getByRole("button", { name: "Try again" }).press("Enter");
 	await expect(page.getByRole("heading", { name: "dytest-desktop-1" })).toBeVisible();
 	await expect(notice).toHaveText("");
@@ -248,22 +265,78 @@ test("rereads the shown view for a live update", async ({ page }) => {
 	]);
 });
 
-test("closes the application with its hub and opens a new one for the next", async ({ page }) => {
+test("goes on where the owner was once the hub here has started again", async ({ page }) => {
 	await open(page, READY);
-	await view(page, "This hub").press("Enter");
-	await expect(page.getByRole("heading", { name: "dytest-desktop-1" })).toBeVisible();
-	await page.evaluate(() => window.desktopForTest.setConnected(false));
+	const reply = await writeReply(page, "DYTEST reply");
+	await reply.evaluate((field: HTMLTextAreaElement) => field.setSelectionRange(7, 7));
+	const list = page.locator(".inbox-panel__viewport");
+	await list.evaluate(
+		(element) =>
+			new Promise<void>((done) => {
+				// The list reads its place once more, a moment after it was scrolled.
+				element.addEventListener("scroll", () => setTimeout(done, 300), { once: true });
+				element.scrollTop = 1600;
+			}),
+	);
+	const row = page.getByRole("button", { name: /^DYTEST subject 66/ });
+	await expect(row).toBeVisible();
+	await setConnected(page, false);
 	await next(page, { hub: "waiting" }, "Your hub starts again shortly");
-	await expect(page.getByText(/dytest-/)).toHaveCount(0);
-	expect(await page.evaluate(() => window.desktopForTest.openStreams)).toBe(0);
+	await expect(reply).toBeHidden();
+	await next(page, { hub: "starting" }, "Starting your hub");
+	await next(page, { hub: "opening" }, "Your hub is checking its database");
+	expect(await openStreams(page)).toBe(0);
 	const before = (await operations(page)).length;
-	await page.evaluate(() => window.desktopForTest.setConnected(true));
+	await setConnected(page, true);
 	await change(page, { hub: "ready" });
+	await expect(reply).toBeFocused();
+	await expect(reply).toBeInViewport();
+	await page.keyboard.type("typed ");
+	await expect(reply).toHaveValue("DYTEST typed reply");
+	await expect(row).toBeVisible();
+	expect(await list.evaluate(({ scrollTop }) => scrollTop)).toBe(1600);
+	await expect(page.getByText("Live updates current.")).toBeVisible();
+	expect((await operations(page)).length).toBeGreaterThan(before);
+	expect(await openStreams(page)).toBe(1);
+	await expect(page.locator("#root main")).toHaveCount(1);
+});
+
+test("lets a hub that failed be started again while a reply isn't saved", async ({ page }) => {
+	await open(page, READY);
+	const reply = await writeReply(page, "DYTEST typed reply");
+	await view(page, "Settings").press("Enter");
+	const question = page.getByRole("dialog");
+	await expect(question).toBeVisible();
+	await setConnected(page, false);
+	await next(page, { hub: "failed", code: "HUB_ENDED_TOO_OFTEN" }, "Your hub didn't start");
+	await expect(question).toBeHidden();
+	await pressTab(page);
+	await expect(page.getByRole("button", { name: "Try again" })).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(page.getByText("DraftYak tried again.")).toBeVisible();
+	await setConnected(page, true);
+	await change(page, { hub: "ready", code: null });
+	await expect(view(page, "Settings")).toBeFocused();
+	await expect(view(page, "Inbox")).toHaveAttribute("aria-current", "page");
+	await expect(question).toBeHidden();
+	await expect(reply).toHaveValue("DYTEST typed reply");
+});
+
+test("ends the application with this computer's access and opens a new one later", async ({
+	page,
+}) => {
+	await open(page, READY);
+	const reply = await writeReply(page, "DYTEST typed reply");
+	await next(page, { device: "changed" }, "This computer doesn't belong to its hub any more");
+	await expect(page.locator("#root")).not.toContainText(/dytest/i);
+	await expect(reply).toHaveCount(0);
+	expect(await openStreams(page)).toBe(0);
+	await change(page, { device: "confirmed" });
 	await expect(page.getByRole("main", { name: "Workspace" })).toBeFocused();
 	await expect(page.getByText("Live updates current.")).toBeVisible();
 	await expect(view(page, "Inbox")).toHaveAttribute("aria-current", "page");
-	expect((await operations(page)).length).toBeGreaterThan(before);
-	expect(await page.evaluate(() => window.desktopForTest.openStreams)).toBe(1);
+	await expect(reply).toHaveCount(0);
+	expect(await openStreams(page)).toBe(1);
 	await next(
 		page,
 		{ mode: null, hub: "off", device: "none" },

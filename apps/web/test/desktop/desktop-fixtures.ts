@@ -3,6 +3,7 @@ import type { DeviceStatus } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { AuditEvent } from "@draftyak/protocol/entities/audit";
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
+import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
 import type { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import type { MessageBody } from "@draftyak/protocol/inbox-api";
@@ -181,6 +182,45 @@ export function messageBody(value: number, conversationNumber: number): MessageB
 		attachments: [],
 	};
 }
+const replyDraft: Draft = {
+	id: id(90),
+	accountId: mailbox.id,
+	conversationId: id(71),
+	rev: 1,
+	state: "open",
+	createdAt: 80,
+	updatedAt: 80,
+};
+const replyRevision: DraftRevision = {
+	draftId: replyDraft.id,
+	rev: 1,
+	author: { kind: "agent", id: id(91) },
+	content: {
+		channel: "email",
+		to: ["dytest-sender-80@example.invalid"],
+		cc: [],
+		bcc: [],
+		subject: "Re: DYTEST subject 71",
+		body: "DYTEST reply",
+		attachments: [],
+	},
+	contentSha256: digest(90),
+	flags: [],
+	createdAt: 80,
+};
+/** What the hub answers about its mail: twelve conversations, and a draft of a reply in the newest. */
+export const mail: Partial<Record<DesktopOperation, unknown>> = {
+	pageConversations: {
+		accountId: mailbox.id,
+		conversations: Array.from({ length: 12 }, (_, older) => conversation(71 - older)),
+		nextBefore: null,
+	},
+	pageMessages: { conversationId: id(71), messages: [message(80, 71)], nextBefore: null },
+	getMessageBody: messageBody(80, 71),
+	listConversationDrafts: { conversationId: id(71), drafts: [replyDraft] },
+	getCurrentDraft: { draft: replyDraft, revision: replyRevision },
+	pageOutboxItems: { accountId: mailbox.id, items: [], nextBefore: null },
+};
 
 export function reply(value: unknown, code = 200): DesktopReply {
 	return { status: code, body: new TextEncoder().encode(JSON.stringify(value)) };

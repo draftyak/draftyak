@@ -7,6 +7,7 @@ import {
 	devicePage,
 	type FakeBridge,
 	fakeBridge,
+	mail,
 	mailbox,
 	reply,
 	scheduling,
@@ -19,6 +20,21 @@ vi.hoisted(() => {
 	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
 	globalThis.EventTarget = Object.getPrototypeOf(AbortSignal.prototype).constructor;
 	window.scrollTo = () => {};
+	// It has no layout either, and a list shows only the rows that fit into its viewport.
+	const shown = (element: Element) => element.classList.contains("inbox-panel__viewport");
+	Object.defineProperties(HTMLElement.prototype, {
+		clientHeight: {
+			get(this: HTMLElement) {
+				return shown(this) ? 640 : 0;
+			},
+		},
+		getBoundingClientRect: {
+			value(this: HTMLElement) {
+				return DOMRect.fromRect(shown(this) ? { width: 800, height: 640 } : {});
+			},
+		},
+		scrollTo: { value: () => {} },
+	});
 });
 
 const READY = shellState({ hub: "ready", device: "confirmed" });
@@ -28,6 +44,7 @@ const HUB: Partial<Record<DesktopOperation, unknown>> = {
 	pageDevices: devicePage([device(1), device(2)]),
 	getOwnerSettings: settings,
 	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
+	...mail,
 };
 /** The inbox's button for that account. Without the styles nothing parts the two words. */
 const ACCOUNT = "dytestEmail";
@@ -68,6 +85,15 @@ const views = (): readonly (string | null)[] =>
 		.getAllByRole("button")
 		.map((each) => each.textContent);
 const inApplication = (): boolean => screen.queryByRole("main", { name: "Workspace" }) !== null;
+const field = () => screen.queryByLabelText<HTMLTextAreaElement>("Draft body");
+/** Opens the newest conversation and writes into its reply, with the cursor in the text. */
+async function writeReply(text: string): Promise<void> {
+	await press(ACCOUNT);
+	await press(/^DYTEST subject 71/);
+	field()?.focus();
+	fireEvent.change(screen.getByLabelText("Draft body"), { target: { value: text } });
+	await settle();
+}
 const notice = (): string | null | undefined => root.querySelector(".page-notice")?.textContent;
 const failWith = (code: string) => () =>
 	Promise.reject(Object.assign(new Error("DYTEST private"), { code }));
@@ -392,17 +418,76 @@ describe("the application", () => {
 		expect(screen.getByText("Live updates current.")).toBeTruthy();
 	});
 
-	it("closes when the hub goes away and starts anew when it is back", async () => {
+	it("keeps a typed reply and its cursor while the hub here starts again", async () => {
+		// Live updates mustn't connect again by themselves here.
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		await open(READY);
+		await writeReply("DYTEST typed");
+		const typed = field();
+		expect(typed?.value).toBe("DYTEST typed");
+		for (const hub of ["waiting", "starting", "opening"] as const) {
+			bridge.streams.at(-1)?.end();
+			await change({ hub });
+			expect(inApplication()).toBe(false);
+			expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
+		}
+		const streams = bridge.streams.length;
+		await change({ hub: "ready" });
+		expect(inApplication()).toBe(true);
+		expect(field()).toBe(typed);
+		expect(typed?.value).toBe("DYTEST typed");
+		expect(document.activeElement).toBe(typed);
+		expect(bridge.streams).toHaveLength(streams + 1);
+	});
+
+	it("keeps it through a hub that gave up, until the owner starts that again", async () => {
+		await open(READY);
+		await writeReply("DYTEST typed");
+		await change({ hub: "failed", code: "HUB_ENDED_TOO_OFTEN" });
+		shell.now = shellState({ hub: "starting", device: "confirmed" });
+		await press("Try again");
+		expect(title()).toBe("Starting your hub");
+		await change({ hub: "ready" });
+		expect(field()?.value).toBe("DYTEST typed");
+	});
+
+	it.each([
+		{ device: "unconfirmed" },
+		{ device: "none" },
+		{ device: "changed" },
+		{ device: "locked", code: "HUB_FORGET_UNFINISHED" },
+		{ mode: "connect", hub: "off" },
+		{ mode: null, hub: "off", device: "none" },
+	] satisfies readonly Partial<ShellState>[])(
+		"ends with everything typed once this isn't the same hub's computer: %j",
+		async (changes) => {
+			await open(READY);
+			await writeReply("DYTEST typed");
+			const [stream] = bridge.streams;
+			await change({ hub: "waiting" });
+			expect(stream?.signal.aborted).toBe(false);
+			await change(changes);
+			expect(stream?.signal.aborted).toBe(true);
+			expect(field()).toBeNull();
+			expect(document.body.textContent).not.toContain("DYTEST");
+			await change({ ...READY });
+			expect(inApplication()).toBe(true);
+			expect(field()).toBeNull();
+			expect(screen.getByText("Choose an account")).toBeTruthy();
+		},
+	);
+
+	it("ends its requests when this computer is removed and starts anew later", async () => {
 		await open(READY);
 		await press("This hub");
 		const held = Promise.withResolvers<never>();
 		bridge.answer = () => held.promise;
 		await press("Refresh");
 		const old = [...bridge.calls];
-		await change({ hub: "waiting", code: "START_FAILED" });
+		await change({ device: "changed" });
 		expect(inApplication()).toBe(false);
-		expect(title()).toBe("Your hub starts again shortly");
-		expect(document.activeElement?.textContent).toBe("Your hub starts again shortly");
+		expect(title()).toBe("This computer doesn't belong to its hub any more");
+		expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 }));
 		expect(document.body.textContent).not.toMatch(/dytest-desktop|dytestEmail/);
 		expect(old.at(-1)?.signal.aborted).toBe(true);
 		expect(bridge.streams.every(({ signal }) => signal.aborted)).toBe(true);
@@ -410,7 +495,7 @@ describe("the application", () => {
 		await settle();
 		expect(operations()).toHaveLength(old.length);
 		bridge.answer = ({ operation }) => reply(answers[operation]);
-		await change({ hub: "ready", code: null });
+		await change({ device: "confirmed" });
 		expect(screen.getByRole("button", { name: "Inbox" }).getAttribute("aria-current")).toBe("page");
 		expect(bridge.closes).toBe(0);
 	});

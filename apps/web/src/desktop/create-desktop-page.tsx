@@ -34,6 +34,8 @@ interface OpenApplication {
 	readonly element: HTMLElement;
 	readonly application: MountedApplication;
 	readonly stopAsking: () => void;
+	/** Had the focus when the application was hidden. */
+	focused: HTMLElement | null;
 }
 
 const ASK_LOST_HUB_MS = 30_000;
@@ -70,7 +72,7 @@ export function createDesktopPage(
 		return () => clearInterval(timer);
 	}
 
-	function enter(mode: ShellMode, askAgain: () => void): void {
+	function enter(mode: ShellMode, askAgain: () => void): OpenApplication {
 		const element = root.appendChild(document.createElement("div"));
 		const platform = createDesktopPlatform(leaseBridge(bridge, askAgain, trouble));
 		// Drawn at once, so that the focus has somewhere to go.
@@ -82,7 +84,34 @@ export function createDesktopPage(
 				extend: (parts) => createDesktopViews(platform, parts),
 			}),
 		);
-		open = { mode, element, application, stopAsking: askWhileLost(platform, application) };
+		const stopAsking = askWhileLost(platform, application);
+		return { mode, element, application, stopAsking, focused: null };
+	}
+
+	/** Another screen takes its place while its hub starts again. What was typed in it stays. */
+	function hide(): void {
+		if (open === undefined || open.element.hidden) return;
+		const { element, application } = open;
+		// An open question would keep the owner from using that screen.
+		flushSync(application.stay);
+		const { activeElement } = document;
+		open.focused =
+			activeElement instanceof HTMLElement && element.contains(activeElement)
+				? activeElement
+				: null;
+		element.hidden = true;
+	}
+
+	function show({ element, application }: OpenApplication): void {
+		element.hidden = false;
+		trouble.publish(null);
+		application.retryUpdates();
+	}
+
+	/** Puts the focus back to where it was, or on the application as a whole. */
+	function takeFocus({ element, focused }: OpenApplication): void {
+		focused?.focus();
+		if (!element.contains(document.activeElement)) element.querySelector("main")?.focus();
 	}
 
 	function leave(): void {
@@ -104,13 +133,17 @@ export function createDesktopPage(
 		const page = controller.getSnapshot();
 		const before = shown;
 		shown = screenOf(page);
-		const mode = shown === "application" ? page.shell?.mode : undefined;
-		if (mode === open?.mode) return;
-		leave();
-		if (mode == null) return;
-		enter(mode, controller.refresh);
+		const mode = page.shell?.device === "confirmed" ? page.shell.mode : null;
+		if (mode !== open?.mode) leave();
+		if (mode === null || shown !== "application") {
+			hide();
+			return;
+		}
+		if (open === undefined) open = enter(mode, controller.refresh);
+		else if (open.element.hidden) show(open);
+		else return;
 		// A page that opens with its inbox takes the focus from nobody.
-		if (before !== "reading") open?.element.querySelector("main")?.focus();
+		if (before !== "reading") takeFocus(open);
 	}
 
 	if (shell === null) {

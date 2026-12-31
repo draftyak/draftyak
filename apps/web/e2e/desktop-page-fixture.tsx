@@ -6,6 +6,7 @@ import {
 	device,
 	devicePage,
 	fakeBridge,
+	mail,
 	mailbox,
 	plugin,
 	pluginList,
@@ -54,6 +55,7 @@ const answers: Partial<Record<DesktopOperation, unknown>> = {
 	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
 	getSchedulingNotice: { acknowledgedAt: 1 },
 	pageScheduledSends: sendsPage([send(1, { notBefore: Date.parse("2036-01-07T15:00:00Z") })]),
+	...mail,
 };
 const shell = fakeShell(shellState(window.firstStateForTest));
 const { refuse, selectMode } = shell;
