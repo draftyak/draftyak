@@ -318,14 +318,16 @@ test("goes on where the owner was once the hub here has started again", async ({
 	await list.evaluate(
 		(element) =>
 			new Promise<void>((done) => {
-				// The list reads its place once more, a moment after it was scrolled.
-				element.addEventListener("scroll", () => setTimeout(done, 300), { once: true });
+				function stopHub(): void {
+					window.desktopForTest.setConnected(false);
+					window.desktopForTest.change({ hub: "waiting" });
+					done();
+				}
+				// The list reads its place once more a moment later, and is hidden by then.
+				element.addEventListener("scroll", stopHub, { once: true });
 				element.scrollTop = 1600;
 			}),
 	);
-	const row = page.getByRole("button", { name: /^DYTEST subject 66/ });
-	await expect(row).toBeVisible();
-	await setConnected(page, false);
 	await next(page, { hub: "waiting" }, "Your hub starts again shortly");
 	await expect(reply).toBeHidden();
 	await next(page, { hub: "starting" }, "Starting your hub");
@@ -338,7 +340,7 @@ test("goes on where the owner was once the hub here has started again", async ({
 	await expect(reply).toBeInViewport();
 	await page.keyboard.type("typed ");
 	await expect(reply).toHaveValue("DYTEST typed reply");
-	await expect(row).toBeVisible();
+	await expect(page.getByRole("button", { name: /^DYTEST subject 66/ })).toBeVisible();
 	expect(await list.evaluate(({ scrollTop }) => scrollTop)).toBe(1600);
 	await expect(page.getByText("Live updates current.")).toBeVisible();
 	expect((await operations(page)).length).toBeGreaterThan(before);
