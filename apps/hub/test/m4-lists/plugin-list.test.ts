@@ -363,7 +363,7 @@ describe("the plugin list", { concurrent: false }, () => {
 		const refused = () => {
 			for (const { peer } of others) expect(call(hub, peer)).toEqual(refusal(403, "FORBIDDEN"));
 		};
-		// Nothing is told before the registry is open, and asking doesn't open it.
+		// Nothing is told before the registry is open, which the desktop's request only starts.
 		refused();
 		expect(call(hub, hub.desktop.peer)).toEqual(refusal(503, "UNAVAILABLE"));
 		const registry = await hub.session.plugins();

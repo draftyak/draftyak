@@ -34,7 +34,7 @@ export interface DevicePage {
 }
 export interface NativeListReads {
 	pageDevices(peer: NativeDevicePeer, afterId: string | null): DevicePage;
-	/** Refuses until the session has opened its plugin registry; it never opens it itself. */
+	/** Refuses until the plugin registry is open. Asking opens it, but doesn't wait for that. */
 	listPlugins(peer: NativeDevicePeer): PluginList;
 	/** Undefined when beforeId is not the id of an event. */
 	pageAudit(peer: NativeDevicePeer, beforeId: string | null): AuditPage | undefined;
