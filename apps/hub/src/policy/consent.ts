@@ -516,9 +516,9 @@ export class NativeProviderConsent {
 		});
 	}
 	/**
-	 * Ends all that a provider may do for any account, in the transaction that deletes it. The caller
-	 * has checked that `actor` may do that. The audit log says what that is, so a row that isn't there
-	 * at the moment doesn't count later either.
+	 * Ends all that a provider may do for any account, in the transaction that changes or deletes it.
+	 * The caller has checked that `actor` may do that. The audit log says what that is, so a row that
+	 * isn't there at the moment doesn't count later either.
 	 */
 	forget(sql: SqlTransaction, instanceId: string, actor: AuditActor): void {
 		this.#live();

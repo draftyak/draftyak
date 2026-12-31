@@ -32,7 +32,11 @@ export interface NewProvider {
 	/** Null for a profile that has an address of its own. */
 	readonly server: ProviderServer | null;
 }
-/** What is left out stays as it is. Another address deletes the key, which was for the last one. */
+/**
+ * What is left out stays as it is. Another address deletes the key, which was for the last one.
+ * Another address or another answer about training ends every account's choice of the provider and
+ * all that it was allowed.
+ */
 export interface ProviderChange {
 	/** The revision that the owner looked at. */
 	readonly configurationRevision: number;

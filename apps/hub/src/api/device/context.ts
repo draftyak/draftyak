@@ -676,10 +676,12 @@ async function openContext(
 					mode,
 				});
 				const instances = nativeAiInstances(session);
-				// With a provider goes what it was chosen and allowed for.
-				instances.registerRemoval((tx, { id }, actor) =>
-					approvals.get().providers?.forget(tx, id, actor),
-				);
+				// What a provider was chosen and allowed for ends with it, with its address and with its
+				// answer about training. Without that none of them may change.
+				for (const register of [instances.registerRemoval, instances.registerChange])
+					register((tx, { id }, actor) =>
+						(approvals.get().providers ?? unavailable()).forget(tx, id, actor),
+					);
 				if (startup.drafting)
 					owner.drafting = openNativeDrafting(session, startup.masterKey, startup.drafting);
 				owner.api = createNativeApiRouter(

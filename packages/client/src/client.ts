@@ -209,7 +209,10 @@ export interface ApiClient {
 		instance: ApiNewAiInstance,
 		options?: ApiCallOptions,
 	): Promise<ApiAiInstanceSaved>;
-	/** Changes only what is given. Another server deletes the key. */
+	/**
+	 * Changes only what is given. Another server deletes the key. Another server or another answer
+	 * about training ends every account's choice of the instance and all that it was allowed.
+	 */
 	changeAiInstance(
 		instanceId: string,
 		change: ApiAiInstanceChange,

@@ -410,7 +410,7 @@ export class NativeAccountProviders {
 	}
 	/**
 	 * Takes back what a provider was chosen and allowed for, for every account, in the transaction that
-	 * deletes it. The caller has checked that `actor` may do that.
+	 * changes or deletes it. The caller has checked that `actor` may do that.
 	 */
 	forget(tx: SqlTransaction, instanceId: string, actor: AuditActor = HUB): void {
 		this.#live();

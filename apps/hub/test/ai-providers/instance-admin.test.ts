@@ -29,6 +29,10 @@ const SERVER: ProviderServer = {
 	format: "json_schema",
 	allowPlaintextLan: false,
 };
+const ELSEWHERE: ProviderServer = {
+	...SERVER,
+	endpoint: "https://other.example.com/v1/chat/completions",
+};
 const OWN: NewProvider = {
 	name: "Own server",
 	pluginId: "ai-chat-completions",
@@ -266,6 +270,52 @@ describe("changing a provider", () => {
 				actor_id: native.idOf(f.device),
 			})),
 		);
+	});
+
+	it("ends in one transaction what stood for it as it was, or changes nothing", async () => {
+		const { f, admin, add, key, left, list, changed } = await hub();
+		const { id } = add();
+		// Stands for a record that another part of the hub keeps about the first one.
+		const other = add();
+		for (const target of [id, other.id]) key(target);
+		const before = list();
+		const seen: unknown[] = [];
+		const answers: (() => unknown)[] = [
+			() => {
+				throw new Error("DYTEST not now");
+			},
+			async () => undefined,
+		];
+		nativeAiInstances(f.session).registerChange((tx, instance, actor) => {
+			tx.run("DELETE FROM main.credentials WHERE owner_id=?", [other.id]);
+			seen.push([instance.id, instance.endpoint, instance.training, actor]);
+			return answers.shift()?.() as undefined;
+		});
+		const change = (revision: number, changes: Omit<ProviderChange, "configurationRevision">) =>
+			admin.change(f.device.peer, id, { configurationRevision: revision, ...changes }).outcome;
+		expect(() => change(1, { server: ELSEWHERE })).toThrow("DYTEST not now");
+		expect(() => change(1, { server: ELSEWHERE })).toThrow(
+			expect.objectContaining({ code: "AI_INSTANCE_UNAVAILABLE" }),
+		);
+		expect(seen.splice(0)).toHaveLength(2);
+		expect(list()).toEqual(before);
+		expect(changed).not.toHaveBeenCalled();
+
+		// Nothing stood for the model or the format, and what is refused or the same ends nothing.
+		expect(change(1, { model: null })).toBe("saved");
+		expect(change(2, { server: { ...SERVER, format: "json_object" } })).toBe("saved");
+		expect(change(3, { training: "no-train" })).toBe("saved");
+		expect(change(1, { server: ELSEWHERE })).toBe("stale");
+		expect(change(3, { server: { ...SERVER, endpoint: "not an address" } })).toBe("invalid");
+		expect([seen, left(other.id)]).toEqual([[], ["enabled", 1]]);
+		expect(change(3, { training: "may-train" })).toBe("saved");
+		expect(change(4, { server: ELSEWHERE })).toBe("saved");
+		const actor = { kind: "device", id: native.idOf(f.device) };
+		expect(seen).toEqual([
+			[id, SERVER.endpoint, "may-train", actor],
+			[id, ELSEWHERE.endpoint, "may-train", actor],
+		]);
+		expect(left(other.id)).toEqual(["enabled", 0]);
 	});
 
 	it("refuses what isn't valid or no longer there, and changes nothing", async () => {

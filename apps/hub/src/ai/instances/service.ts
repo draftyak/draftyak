@@ -46,7 +46,13 @@ export interface NativeAiInstances {
 	 * Adds what else goes with an instance, such as what its owner allowed it. `work` runs at once in
 	 * the transaction that deletes the instance, before it goes. If it throws, everything stays.
 	 */
-	registerRemoval(work: InstanceRemovalWork): void;
+	registerRemoval(work: InstanceWork): void;
+	/**
+	 * Adds what ends when an instance gets another address or another answer about training, such as
+	 * what its owner allowed it as it was. `work` runs at once in the transaction of that change. If it
+	 * throws, the instance stays as it was.
+	 */
+	registerChange(work: InstanceWork): void;
 	/**
 	 * The hosts an instance's data can reach, as the Security Center lists them: the server its
 	 * drafts go to, and those its credential kinds call for it.
@@ -74,7 +80,7 @@ export interface NativeAiInstances {
 	): Promise<readonly string[]>;
 }
 
-export type InstanceRemovalWork = (
+export type InstanceWork = (
 	tx: SqlTransaction,
 	instance: AiInstance,
 	actor: CredentialActor | undefined,
@@ -115,7 +121,8 @@ export function createNativeAiInstancesHandle(
 ): NativeAiInstancesHandle {
 	const { masterKey, clock, module, plugins = BUNDLED_PLUGINS } = parts;
 	const pending = new Set<Promise<unknown>>();
-	const removals: InstanceRemovalWork[] = [];
+	const removals: InstanceWork[] = [];
+	const changes: InstanceWork[] = [];
 	const rounds = new Map<string, Promise<unknown>>();
 	/** What the kinds have answered about each instance that is being removed. */
 	const notices = new Map<string, Set<string>>();
@@ -217,6 +224,17 @@ export function createNativeAiInstancesHandle(
 			rounds.set(id, round);
 			return round;
 		}
+		/** Work that isn't done when it returns has failed. */
+		function run(works: readonly InstanceWork[], ...input: Parameters<InstanceWork>): void {
+			for (const work of works) if (isThenable(work(...input))) refuse("AI_INSTANCE_UNAVAILABLE");
+		}
+		const configure: AiInstances["configure"] = (tx, ownerUserId, id, seen, wanted, actor) => {
+			const held = instances.get(tx, ownerUserId, id);
+			const saved = instances.configure(tx, ownerUserId, id, seen, wanted, actor);
+			if (held?.endpoint !== saved.endpoint || held.training !== saved.training)
+				run(changes, tx, saved, actor);
+			return saved;
+		};
 		function step(
 			authorize: (tx: SqlTransaction) => void,
 			work: (tx: SqlTransaction) => void,
@@ -236,7 +254,7 @@ export function createNativeAiInstancesHandle(
 				find: whileOpen(instances.find),
 				forDrafting: whileOpen(instances.forDrafting),
 				create: whileOpen(instances.create),
-				configure: whileOpen(instances.configure),
+				configure: whileOpen(configure),
 				setState: whileOpen(instances.setState),
 			}),
 			keys: Object.freeze({ find: whileOpen(keys.find), set: whileOpen(keys.set) }),
@@ -245,7 +263,8 @@ export function createNativeAiInstancesHandle(
 				registerBeforeRemove: whileOpen(lifecycle.registerBeforeRemove),
 				registerInstanceHosts: whileOpen(lifecycle.registerInstanceHosts),
 			}),
-			registerRemoval: whileOpen((work: InstanceRemovalWork) => void removals.push(work)),
+			registerRemoval: whileOpen((work: InstanceWork) => void removals.push(work)),
+			registerChange: whileOpen((work: InstanceWork) => void changes.push(work)),
 			destinations: ({ id, endpoint }) =>
 				track(() => answered(() => lifecycle.destinationData(id, [new URL(endpoint).hostname]))),
 			remove: (ownerUserId, id, authorize, actor) =>
@@ -259,8 +278,7 @@ export function createNativeAiInstancesHandle(
 						const instance = instances.get(tx, ownerUserId, id);
 						// Of two removals that waited together the first leaves nothing for the second.
 						if (!instance) return;
-						for (const work of removals)
-							if (isThenable(work(tx, instance, actor))) refuse("AI_INSTANCE_UNAVAILABLE");
+						run(removals, tx, instance, actor);
 						instances.remove(tx, ownerUserId, id, actor);
 					});
 					notices.delete(id);

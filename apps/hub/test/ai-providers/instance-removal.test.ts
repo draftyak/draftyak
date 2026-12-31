@@ -502,6 +502,8 @@ describe("removing an instance", () => {
 				() => records.setState(tx, owner, id, "disabled"),
 				() => instances.lifecycle.registerBeforeRemove("late-kind", () => undefined),
 				() => instances.lifecycle.registerInstanceHosts("late-kind", () => []),
+				() => instances.registerRemoval(() => undefined),
+				() => instances.registerChange(() => undefined),
 			])
 				expect(refusal(use)).toBe("AI_INSTANCE_UNAVAILABLE");
 		});

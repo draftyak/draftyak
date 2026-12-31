@@ -391,14 +391,136 @@ describe("the provider an account uses", () => {
 		expect(chosen()).toEqual({ refusal: "provider" });
 		setState("enabled");
 		expect(await show(hub, owner, account)).toEqual(routing);
-		configure(2, { training: "may-train" });
-		expect(await show(hub, owner, account)).toEqual(gone);
 		await nativeAiInstances(hub.session).remove(userId, instance, () => {});
-		expect(await show(hub, owner, account)).toEqual(gone);
-		expect(await choose(hub, owner, account, null, routing.revision)).toMatchObject({
-			outcome: "chosen",
-			routing: { ...nothing, refusal: "not-chosen" },
+		const left = await show(hub, owner, account);
+		expect(left).toEqual({
+			...{ ...nothing, refusal: "not-chosen", permissions: [] },
+			revision: expect.any(Number),
 		});
+		expect(await choose(hub, owner, account, null, routing.revision)).toEqual({
+			outcome: "stale",
+			routing: left,
+		});
+	});
+
+	const NO = { training: "no-train" } as const;
+	const server = (address: string, format: "json_schema" | "json_object" = "json_schema") => ({
+		endpoint: `${address}/v1/chat/completions`,
+		format,
+		allowPlaintextLan: false,
+	});
+	const [HERE, THERE, AWAY] = ["http://127.0.0.1:8080", "http://127.0.0.1:9090", "https://8.8.8.8"];
+	const change = ({ port }: Hub, instance: string, seen: number, changes: object): string => {
+		const body = canonicalize({ configurationRevision: seen, ...changes });
+		return http(port, "PUT", `/api/v1/ai/instances/${instance}`, [], body);
+	};
+	const unused = (account: string) => ({
+		accountId: account,
+		revision: expect.any(Number),
+		providerId: null,
+		refusal: "not-chosen",
+		automatic: false,
+		permissions: [],
+	});
+
+	it.each<
+		[string, NewAiInstance, setting: object, other: object, kinds: (typeof LOOSEN | typeof AUTO)[]]
+	>([
+		[
+			"answer about training",
+			hosted(NO),
+			{ model: "dytest-model" },
+			{ training: "may-train" },
+			[LOOSEN, AUTO],
+		],
+		[
+			"address on this computer",
+			local({ ...server(HERE), ...NO }),
+			{ server: server(HERE, "json_object") },
+			{ server: server(THERE), ...NO },
+			[AUTO],
+		],
+		[
+			"address on the internet",
+			local({ ...server(AWAY), ...NO }),
+			{ server: server(AWAY, "json_object") },
+			{ server: server(HERE), ...NO },
+			[LOOSEN],
+		],
+	])("ends with its %s, and doesn't come back with it", async (_, input, setting, other, kinds) => {
+		const { hub, owner, account, chat, userId, records, create } = await real();
+		const kept = await choose(hub, owner, chat, create(local(NO)), 0);
+		expect(kept.outcome).toBe("chosen");
+		const instance = create(input);
+		for (const kind of kinds) await approve(hub, owner, kind, [account, instance]);
+		const { outcome, routing } = await choose(hub, owner, account, instance, 0);
+		expect([outcome, routing.automatic]).toEqual(["chosen", kinds.includes(AUTO)]);
+
+		let revision = 1;
+		const save = async (changes: object): Promise<void> => {
+			const saved = await sent(hub, owner, change(hub, instance, revision++, changes));
+			expect(saved).toMatchObject({
+				outcome: "saved",
+				instance: { configurationRevision: revision },
+			});
+		};
+		// Nobody was asked about the model or the format.
+		await save(setting);
+		expect(await show(hub, owner, account)).toEqual(routing);
+		await save(other);
+		expect(await show(hub, owner, account)).toEqual(unused(account));
+		const { endpoint, format, allowPlaintextLan } = input;
+		await save({ ...NO, ...(format && { server: { endpoint, format, allowPlaintextLan } }) });
+		expect(hub.session.store.read((db) => records.get(db, userId, instance))).toMatchObject({
+			endpoint,
+			...NO,
+		});
+		expect(await show(hub, owner, account)).toEqual(unused(account));
+		expect(await show(hub, owner, chat)).toEqual(kept.routing);
+
+		const end = { [LOOSEN]: "provider_consent.revoke", [AUTO]: "auto_draft.disable" };
+		expect(
+			hub.session.store.read((db) =>
+				db.all(
+					"SELECT action,actor_id AS actor,refs FROM main.audit_events WHERE action IN('provider_consent.revoke','auto_draft.disable','ai_account_provider.cleared') ORDER BY seq",
+				),
+			),
+		).toEqual(
+			[...kinds.map((kind) => end[kind]), "ai_account_provider.cleared"].map((action) => ({
+				action,
+				actor: native.idOf(owner),
+				refs: canonicalize({ account, instance }),
+			})),
+		);
+	});
+
+	it("ends with such a change or keeps all as it was, from a hub's first request on", async () => {
+		const { hub: first, files, owner, account, create } = await real();
+		const instance = create(hosted(NO));
+		const allow = async (hub: Hub): Promise<AccountRouting> => {
+			for (const kind of [LOOSEN, AUTO]) await approve(hub, owner, kind, [account, instance]);
+			const { revision } = await show(hub, owner, account);
+			const { routing } = await choose(hub, owner, account, instance, revision);
+			expect(routing).toMatchObject({ providerId: instance, automatic: true });
+			return routing;
+		};
+		const allowed = await allow(first);
+		const providers = nativeApprovals(first.session).get().providers ?? expect.unreachable();
+		vi.spyOn(providers, "forget").mockImplementationOnce(() => {
+			throw new Error("DYTEST-PRIVATE");
+		});
+		const trains = (hub: Hub): string => change(hub, instance, 1, { training: "may-train" });
+		expect(await answer(first.port, owner, trains(first))).toBe("503 UNAVAILABLE");
+		expect(await show(first, owner, account)).toEqual(allowed);
+		await closeRunning();
+
+		const next = await runHub(files);
+		// The revision is still the first one, so nothing of the refused change was kept.
+		expect(await sent(next, owner, trains(next))).toMatchObject({ outcome: "saved" });
+		expect(await show(next, owner, account)).toEqual(unused(account));
+		await sent(next, owner, change(next, instance, 2, NO));
+		// The owner can allow all of it again, with the PIN.
+		await allow(next);
 	});
 
 	it("doesn't hold up a hub that closes while an address is looked up", async () => {
