@@ -28,6 +28,7 @@ vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 		},
 	};
 });
+const { watchLog } = await import("../audit/segment-fixture.ts");
 const { tamper } = await import("../m4-pending-admin/fixture.ts");
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
 const { ENDPOINTS, PROVIDER_NAME, policyFixture, serverAt } = await import(
@@ -490,7 +491,7 @@ describe("the provider an account uses", () => {
 			actor: actor.id,
 		});
 		expect(t.events().slice(earlier)).toEqual([
-			...[account, other].sort().map((id) => ended("provider_consent.revoke", id)),
+			...[account, other].map((id) => ended("provider_consent.revoke", id)),
 			ended("auto_draft.disable", account),
 		]);
 		expect(events(t).at(-1)).toEqual(ended("ai_account_provider.cleared", account));
@@ -504,6 +505,87 @@ describe("the provider an account uses", () => {
 		forget();
 		expect([t.events().length, events(t).length]).toEqual(recorded);
 		expect(lookup(t, account)).toEqual({ refusal: "not-chosen" });
+	});
+
+	it("goes with its provider for good, even if its rows weren't there at that moment", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const instance = t.providers.put(HOSTED);
+		await t.approve(LOOSEN, [account, instance]);
+		await t.approve(AUTO, [account, instance]);
+		expect(await choose(t, account, instance)).toMatchObject({ automatic: true });
+		const { store } = t.f.session;
+		const taken = ["native_provider_consents", "native_auto_drafts", "ai_account_providers"].map(
+			(table) => {
+				const row = store.read((db) =>
+					db.get<Record<string, string | number>>(`SELECT * FROM main.${table}`),
+				);
+				tamper(t.f, `DELETE FROM main.${table}`);
+				return { table, cells: Object.values(row ?? {}).map((value) => `'${value}'`) };
+			},
+		);
+		store.write((tx) => t.choices().forget(tx, instance));
+		for (const { table, cells } of taken)
+			tamper(t.f, `INSERT INTO main.${table} VALUES(${cells.join(",")})`);
+		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
+		expect(t.drafting(account)).toBeUndefined();
+		expect(await show(t, account)).toMatchObject({
+			providerId: null,
+			automatic: false,
+			permissions: [],
+		});
+	});
+
+	it("stays when the provider before it goes", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const [before, now] = [t.providers.put(HOSTED), t.providers.put(HOSTED)];
+		for (const instance of [before, now]) {
+			await t.approve(LOOSEN, [account, instance]);
+			await t.approve(AUTO, [account, instance]);
+			await choose(t, account, instance);
+		}
+		const chosen = await show(t, account);
+		expect(chosen).toMatchObject({ providerId: now, automatic: true });
+		const [earlier, recorded] = [t.events().length, events(t).length];
+		t.f.session.store.write((tx) => t.choices().forget(tx, before));
+		expect(await show(t, account)).toEqual({
+			...chosen,
+			permissions: chosen.permissions.filter(({ providerId }) => providerId === now),
+		});
+		const revoked = { action: "provider_consent.revoke", refs: { account, instance: before } };
+		expect(t.events().slice(earlier)).toEqual([{ ...revoked, actor: null }]);
+		expect(events(t)).toHaveLength(recorded);
+	});
+
+	it("goes by the audit entries that name its provider or account, and by no others", async () => {
+		const t = await setup();
+		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [instance, later] = [t.providers.put(HOSTED), t.providers.put(HOSTED)];
+		for (const id of [account, other]) await t.approve(LOOSEN, [id, instance]);
+		await t.approve(AUTO, [account, instance]);
+		await t.approve(LOOSEN, [other, later]);
+		for (const id of [account, other]) await choose(t, id, instance);
+		await choose(t, other, later);
+		const { audit, store } = t.f.session;
+		store.read((db) => audit.verify(db));
+		// Only a look-up authenticates the entries again, and it never reads the whole log.
+		const { scans } = watchLog();
+		store.write((tx) => t.choices().forget(tx, instance));
+		expect(scans).toEqual([]);
+		vi.restoreAllMocks();
+		expect(t.events().slice(-3)).toMatchObject([
+			...[account, other].map((id) => ({
+				action: "provider_consent.revoke",
+				refs: { account: id, instance },
+			})),
+			{ action: "auto_draft.disable", refs: { account, instance } },
+		]);
+		expect(events(t).at(-1)).toMatchObject({
+			action: "ai_account_provider.cleared",
+			refs: { account, instance },
+		});
+		expect(await show(t, other)).toMatchObject({ providerId: later, refusal: null });
 	});
 
 	it("goes with the account", async () => {

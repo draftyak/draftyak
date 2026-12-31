@@ -22,6 +22,7 @@ import {
 	contentDestination,
 	NativeProviderConsent,
 	type ProviderConsentStanding,
+	standingAccounts,
 } from "../policy/consent.ts";
 import {
 	captureProviderInstance,
@@ -132,6 +133,7 @@ type Leads = ReadonlyMap<string, ProviderEndpointDestination>;
 
 const CHOSEN = "ai_account_provider.chosen";
 const CLEARED = "ai_account_provider.cleared";
+const CHOICE = Object.freeze({ key: "account_id", set: CHOSEN, end: CLEARED });
 const HUB: AuditActor = Object.freeze({ kind: "hub", id: null });
 // An oversized or mistyped value reads as null, which its MAC then refuses.
 const text = (column: string, bytes: number): string =>
@@ -414,11 +416,9 @@ export class NativeAccountProviders {
 		this.#live();
 		assertStoreTransaction(this.#store, tx);
 		this.#consent.forget(tx, instanceId, actor);
-		const held = tx.all<{ account: string }>(
-			"SELECT account_id AS account FROM main.ai_account_providers WHERE instance_id=? ORDER BY account_id",
-			[instanceId],
-		);
-		for (const { account } of held) this.#record(tx, actor, CLEARED, account, instanceId);
+		verifyScope.call(this.#audit, tx);
+		for (const account of standingAccounts(this.#audit, tx, CHOICE, instanceId))
+			this.#record(tx, actor, CLEARED, account, instanceId);
 		tx.run("DELETE FROM main.ai_account_providers WHERE instance_id=?", [instanceId]);
 	}
 	/** Audits a change by ids only and returns its entry, which the row then names. */

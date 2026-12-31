@@ -123,6 +123,32 @@ export interface PolicyTightening {
 	readonly autoDraftStopped: boolean;
 }
 
+const NEWEST_FOR =
+	"SELECT json_extract(refs,'$.account') AS account,action,max(seq) AS seq FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND json_extract(refs,'$.instance')=? GROUP BY account ORDER BY seq";
+const LATER =
+	"SELECT 1 FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND json_extract(refs,'$.account')=? AND seq>? LIMIT 1";
+/**
+ * The accounts whose newest audit entry about a choice made it for this provider. Each entry that
+ * says so is authenticated again: one that is gone is an error, even if nothing shows it. The caller
+ * has verified the log.
+ */
+export function standingAccounts(
+	audit: AuditChain,
+	sql: SqlTransaction,
+	{ key, set, end }: Readonly<Record<"key" | "set" | "end", string>>,
+	instanceId: string,
+): readonly string[] {
+	const about = (id: string) => lookupAudit.call(audit, sql, id);
+	return about(instanceId)
+		.all<{ account: string; action: string; seq: number }>(NEWEST_FOR, [set, end, instanceId])
+		.filter(
+			({ account, action, seq }) =>
+				action === set &&
+				// An account that can have only one may have chosen another provider since.
+				(key !== "account_id" || !about(account).get(LATER, [set, end, account, seq])),
+		)
+		.map(({ account }) => account);
+}
 /**
  * Ends every choice that a device made, together with its right to administer the hub: none of them
  * counts again when the device gets that right back. Drafting that another device approved ends too
@@ -491,18 +517,18 @@ export class NativeProviderConsent {
 	}
 	/**
 	 * Ends all that a provider may do for any account, in the transaction that deletes it. The caller
-	 * has checked that `actor` may do that.
+	 * has checked that `actor` may do that. The audit log says what that is, so a row that isn't there
+	 * at the moment doesn't count later either.
 	 */
 	forget(sql: SqlTransaction, instanceId: string, actor: AuditActor): void {
 		this.#live();
 		assertStoreTransaction(this.#store, sql);
 		const at = this.#now();
-		for (const { table, end } of Object.values(CHOICES)) {
-			const held = sql.all<{ account: string }>(
-				`SELECT account_id AS account FROM ${table} WHERE instance_id=? ORDER BY account_id`,
-				[instanceId],
-			);
-			for (const { account } of held) this.#record(sql, actor, at, end, account, instanceId);
+		verifyAudit.call(this.#audit, sql);
+		for (const choice of Object.values(CHOICES)) {
+			const { table, end } = choice;
+			for (const account of standingAccounts(this.#audit, sql, choice, instanceId))
+				this.#record(sql, actor, at, end, account, instanceId);
 			sql.run(`DELETE FROM ${table} WHERE instance_id=?`, [instanceId]);
 		}
 	}
