@@ -52,6 +52,13 @@ async function setup() {
 		await check();
 		await older();
 	};
+	/** What a finished sign-in writes for a mailbox that the hub has. */
+	const signIn = () => {
+		const { f } = box;
+		({ generation: f.generation } = f.database.write((scope) =>
+			f.accounts.replace(scope, f.account, f.generation),
+		));
+	};
 	/** Lets time pass, in which the mailbox goes on answering its polls. */
 	const later = async (ms = 60_000, cursor = "gh1.p.300") => {
 		box.clock.advance(ms);
@@ -65,7 +72,21 @@ async function setup() {
 	await sync();
 	await sync();
 	box.calls.length = 0;
-	return { box, bodies, sync, check, older, begin, journal, ids, labels, asked, noted, later };
+	return {
+		box,
+		bodies,
+		sync,
+		check,
+		older,
+		begin,
+		journal,
+		ids,
+		labels,
+		asked,
+		noted,
+		signIn,
+		later,
+	};
 }
 
 describe("stored mail from before a pass", () => {
@@ -159,6 +180,27 @@ describe("stored mail from before a pass", () => {
 		expect(await older()).toEqual(DONE);
 		expect(ids()).toEqual(["1", "21", "22", "23"]);
 		expect(box.bodyCalls).toHaveLength(1);
+	});
+
+	it("goes on when Gmail is signed in again, before it is noted and while it is listed", async () => {
+		const { box, begin, older, ids, labels, asked, noted, signIn, later } = await setup();
+		signIn();
+		await later(0);
+		await begin();
+		expect(noted()).toBe(4);
+		box.answers.push(reply(page("gi1.w.one", [old(21, ["INBOX"]), old(23)], true)));
+		expect(await older()).toEqual(DONE);
+		expect(labels(21)).toEqual(["INBOX"]);
+		expect(noted()).toBe(2);
+		signIn();
+		expect((await older()).worked).toBe(false);
+		await later();
+		box.answers.push(reply(page("gh1.p.999", [old(24)])));
+		expect(await older()).toEqual(DONE);
+		expect(asked().at(-1)).toEqual({ mode: "resync", since: OLDEST, cursor: "gi1.w.one" });
+		box.bodyAnswers.push(GONE);
+		expect(await older()).toEqual(DONE);
+		expect(ids()).toEqual(["1", "21", "23", "24"]);
 	});
 
 	it("is listed from the start again when the plugin no longer knows the place", async () => {
@@ -301,7 +343,8 @@ describe("stored mail from before a pass", () => {
 		);
 		expect(stored).toEqual([{ labels: '["INBOX","UNREAD"]' }]);
 		expect((await older(box.ref({ generation: 2 }))).worked).toBe(false);
-		expect(box.rows("SELECT 1 FROM gmail_rescans")).toEqual([]);
+		// What is noted stays for the new connection.
+		expect(box.rows("SELECT 1 FROM gmail_rescans")).toHaveLength(1);
 	});
 
 	it("breaks its page off for a message that is opened, and asks for it again", async () => {

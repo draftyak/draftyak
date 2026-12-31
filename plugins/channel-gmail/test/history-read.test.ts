@@ -624,6 +624,27 @@ describe("Gmail history transport", () => {
 		}
 	});
 
+	it("gives up its place when an answer never holds as few changes as it was asked for", async () => {
+		const f = fixture({
+			reply: (request) =>
+				new URL(request.url).pathname === HISTORY
+					? padded(addedPage(...Array<number>(300).fill(1)), MAX_BYTES)
+					: padded({}, MAX_BYTES),
+		});
+		try {
+			expect(await refused(() => direct(f), "CURSOR_EXPIRED")).toBe(true);
+			const histories = f.requests().filter(({ path }) => path === HISTORY);
+			expect(histories.map(({ query }) => new URLSearchParams(query).get("maxResults"))).toEqual([
+				"50",
+				"12",
+				"3",
+				"1",
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+
 	it("ends a page before the messages that it has no room for", async () => {
 		const f = fixture({
 			reply: (request) => {

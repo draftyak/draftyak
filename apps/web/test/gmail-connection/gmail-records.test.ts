@@ -151,9 +151,9 @@ describe("how current a mailbox is", () => {
 
 	it("calls a mailbox current only while the hub still asks and had everything just now", () => {
 		const at = (syncedAt: number | null) => mailState(mailRecord(50, { syncedAt }), NOW);
-		expect([NOW, NOW - 5 * MINUTE, NOW + 5 * MINUTE].map(at)).toEqual(Array(3).fill("current"));
-		expect(at(NOW - 5 * MINUTE - 1)).toBe("behind");
-		expect(at(NOW + 5 * MINUTE + 1)).toBe("unclear");
+		expect([NOW, NOW - 10 * MINUTE, NOW + 10 * MINUTE].map(at)).toEqual(Array(3).fill("current"));
+		expect(at(NOW - 10 * MINUTE - 1)).toBe("behind");
+		expect(at(NOW + 10 * MINUTE + 1)).toBe("unclear");
 		expect(at(null)).toBe("first");
 		expect(mailState(undefined, NOW)).toBe("unknown");
 		for (const stopCode of PluginErrorCode.options)

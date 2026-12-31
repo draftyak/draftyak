@@ -345,7 +345,7 @@ it.each(compiledSessionModes)(
 				mode,
 				schemas: folders.size,
 				businessTables: 83,
-				bookkeepingTables: 8 * folders.size,
+				bookkeepingTables: 2 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",

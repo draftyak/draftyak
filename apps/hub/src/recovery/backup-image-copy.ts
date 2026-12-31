@@ -173,7 +173,7 @@ interface Inventory {
 	readonly limit: number;
 }
 /** What an image holds. */
-export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 320 };
+export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 344 };
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(

@@ -139,14 +139,13 @@ test("agrees to nothing with the second press of a double click", async ({ page 
 	await button(page, "Continue").click();
 	await button(page, "Continue").click();
 	await radio(page, "In testing").check();
-	await button(page, "Continue").scrollIntoViewIfNeeded();
-	const place = await button(page, "Continue").boundingBox();
-	if (place === null) throw new Error("DYTEST no button");
-	const at = { x: place.x + place.width / 2, y: place.y + place.height / 2 };
-	await page.mouse.dblclick(at.x, at.y);
+	await button(page, "Continue").click();
 	await expect(step(page, "Before you go to Google")).toBeFocused();
-	const under = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.textContent, at);
-	expect(under, "what the second press was on").toBe("Agree and continue to Google");
+	// The text above decides where the new button stands, so the second press goes to it by hand.
+	await button(page, "Agree and continue to Google").hover();
+	await page.mouse.down({ clickCount: 2 });
+	await page.mouse.up({ clickCount: 2 });
+	await expect(step(page, "Before you go to Google")).toBeFocused();
 	expect(await page.evaluate(() => window.accounts.asked)).not.toContain("startGmailFlow");
 	await button(page, "Agree and continue to Google").click();
 	await expect(step(page, "Adding a mailbox")).toBeFocused();

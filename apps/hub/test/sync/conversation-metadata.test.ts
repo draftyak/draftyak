@@ -7,6 +7,7 @@ import {
 	emailMessage,
 	type NativeApplyFixture,
 } from "./apply-fixture.ts";
+import { startCopy } from "./start-copy.ts";
 
 type Ref = ReturnType<NativeApplyFixture["ref"]>;
 type Locator = { readonly id: string; readonly threadId: string };
@@ -98,7 +99,9 @@ function snapshot(f: NativeApplyFixture): unknown {
 function seed(f: NativeApplyFixture, ref: Ref = f.ref(), threadId: string = newId()): Locator {
 	const lease = f.lease("sync", ref.accountId, f.account.userId);
 	f.database.write((scope) => {
-		f.model.applyPage(scope, lease, f.page([emailMessage(newId(), { threadId })], ref));
+		const { cursor, revision } = f.model.checkpoint(scope, ref);
+		const page = { ...ref, expectedCursor: cursor, expectedRevision: revision };
+		f.model.applyPage(scope, lease, f.page([emailMessage(newId(), { threadId })], page));
 	});
 	const row = f.store.read((sql) =>
 		sql.get<Locator>(
@@ -196,7 +199,7 @@ describe("canonical conversation metadata in the original account scope", () => 
 	);
 
 	testcase(
-		"refuses the stale generation and does not expose its row through the real new generation",
+		"refuses the stale generation, whose row the real new one exposes unless it has its own copy",
 		(f) => {
 			const oldRef = f.ref();
 			const old = seed(f, oldRef);
@@ -208,6 +211,9 @@ describe("canonical conversation metadata in the original account scope", () => 
 				generation: replacement.generation,
 				mode: replacement.account.mode,
 			});
+			refused(f, oldRef, old.id);
+			expect(lookup(f, currentRef, old.id)).toEqual(old);
+			f.store.write((sql) => startCopy(sql, currentRef));
 			const current = seed(f, currentRef);
 			refused(f, oldRef, old.id);
 			const before = snapshot(f);

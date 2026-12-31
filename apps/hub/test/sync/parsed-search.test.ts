@@ -11,6 +11,7 @@ import {
 	NativeParsedError,
 } from "../../src/sync/parsed.ts";
 import { emailMessage, fixture, type NativeParsedFixture } from "./parsed-fixture.ts";
+import { startCopy } from "./start-copy.ts";
 
 // The fixture uses real native storage, jobs, Raw admission and scopes. What a search finds and
 // in which order is tested with whole mailboxes in search.test.ts.
@@ -563,6 +564,7 @@ describe("native parsed purge barrier DATA", () => {
 		await storedForPurgeGeneration(firstRef, 1001, 500);
 		const secondRef = replacePurgeAccount("active");
 		expect(secondRef.generation).toBe(firstRef.generation + 1);
+		f.database.write((scope) => startCopy(f.database.sql(scope), secondRef));
 		await storedForPurgeGeneration(secondRef, 1);
 		const beforeParsed = purgeParsedSnapshot(),
 			beforeRaw = purgeRawSnapshot();

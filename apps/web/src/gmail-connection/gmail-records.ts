@@ -101,8 +101,8 @@ export type MailState =
 	| "stopped"
 	| "unclear"
 	| "unknown";
-/** The hub asks every half minute, and two devices' clocks are never quite the same. */
-const CURRENT_MS = 300_000;
+/** The hub asks every half minute, and an open page asks the hub again only after five minutes. */
+const CURRENT_MS = 600_000;
 
 /** What a page can say about the mail of a connected mailbox at this moment. */
 export function mailState(mailbox: MailboxRecord | undefined, now: number): MailState {

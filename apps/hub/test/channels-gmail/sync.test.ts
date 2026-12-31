@@ -266,11 +266,18 @@ describe("a clock that was ahead by more than the chosen days", () => {
 	const AHEAD_MS = 8 * DAY_MS;
 
 	it.each([
-		["with mail", [mail(5)]],
-		["without any mail", []],
-	])("keeps nothing back that arrives in a mailbox %s", async (_name, had) => {
+		["with mail", [mail(5)], false],
+		["without any mail", [], false],
+		["with mail that was signed in again", [mail(5)], true],
+		["without any mail that was signed in again", [], true],
+	])("keeps nothing back that arrives in a mailbox %s", async (_name, had, again) => {
 		const { box, step, caughtUp } = await setup({ historyLimitDays: 7 });
 		await caughtUp(had);
+		const { f } = box;
+		if (again)
+			({ generation: f.generation } = f.database.write((scope) =>
+				f.accounts.replace(scope, f.account, f.generation),
+			));
 		box.clock.setWall(NOW + AHEAD_MS);
 		const past = mail(3, { internalDate: NOW - 7 * DAY_MS - 1 });
 		box.answers.push(reply(page("gh1.p.110", [mail(1), mail(2), past])));

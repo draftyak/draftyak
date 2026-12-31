@@ -3,6 +3,7 @@ import { writeSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
 import { nativePluginActivations } from "../../src/lifecycle/session.ts";
+import { stageShippedPlugins } from "../../src/plugins/activation/index.ts";
 import { captureEgressPolicy } from "../../src/plugins/broker/network/index.ts";
 import { createTestRoutes } from "../../src/plugins/broker/network/test-routes.ts";
 import type { StartInput } from "./box.ts";
@@ -12,12 +13,14 @@ const { ports, ca, offer } = JSON.parse(process.env.DRAFTYAK_WHOLE_HUB ?? "") as
 
 /**
  * Lets the owner approve the app's Gmail plugin as soon as there is an owner, and tells the test its
- * ids. The hub neither offers the plugins that it ships nor names them to the app yet.
+ * ids. The hub makes its plugins ready by itself, and two that unpack the same one get in each
+ * other's way, so this waits until the hub is through.
  */
 async function offerGmail(version: string): Promise<void> {
 	const session = await openedSession;
 	while (session.devices.currentState().ownerUserId === null) await delay(50);
 	const plugins = await nativePluginActivations(session);
+	await stageShippedPlugins(plugins, { versions: [] });
 	const { registryId, versionId } = await plugins.stage("channel-gmail", version);
 	writeSync(3, `${JSON.stringify([registryId, versionId])}\n`);
 }

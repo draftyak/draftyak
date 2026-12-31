@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/body.ts";
 import { GmailBodyReread } from "../../src/channels/gmail/reread.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
+import type { WorkScope } from "../../src/jobs/database.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedStore } from "../../src/sync/parsed.ts";
 import { settle } from "../kernel/fake-clock.ts";
@@ -84,7 +85,11 @@ async function setup() {
 			f.generation = generation;
 			return before;
 		},
-		mails: () => box.messages().map(({ providerId }) => name(providerId)),
+		mails: () =>
+			box
+				.messages()
+				.map(({ providerId }) => name(providerId))
+				.toSorted(),
 		/** The messages whose text has the word, as the search behind drafting finds them. */
 		found: (word: string) =>
 			box.f.database
@@ -279,14 +284,13 @@ describe("the connection before a new sign-in", () => {
 		const before = t.signIn();
 		const { database, model } = t.box.f;
 		const { parsed } = bodyStores(t.box);
-		for (const read of [
-			(scope: Parameters<typeof model.checkpoint>[0]) => model.checkpoint(scope, before),
-			(scope: Parameters<typeof model.checkpoint>[0]) => model.messages(scope, before),
-			(scope: Parameters<typeof model.checkpoint>[0]) => parsed.read(scope, before, messageId),
-			(scope: Parameters<typeof model.checkpoint>[0]) =>
-				parsed.search(scope, before, "text", null, 10),
-		])
-			expect(() => database.write(read)).toThrow();
+		const reads: readonly ((scope: WorkScope) => unknown)[] = [
+			(scope) => model.checkpoint(scope, before),
+			(scope) => model.messages(scope, before),
+			(scope) => parsed.read(scope, before, messageId),
+			(scope) => parsed.search(scope, before, "text", null, 10),
+		];
+		for (const read of reads) expect(() => database.write(read)).toThrow();
 	});
 });
 

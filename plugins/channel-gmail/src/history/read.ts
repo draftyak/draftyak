@@ -32,6 +32,13 @@ interface Allowance {
 	readonly end: number;
 }
 
+/** An answer that is larger than what is left of the page's limit. */
+class AnswerTooLarge extends PluginError {
+	constructor() {
+		super("QUOTA_EXCEEDED");
+	}
+}
+
 /** A page that is larger than its limit, with the number of changes it holds or was asked for. */
 class PageTooLarge extends Error {
 	readonly records: number;
@@ -98,7 +105,7 @@ async function jsonBody(
 			}
 			if (!(chunk.value instanceof Uint8Array)) throw new PluginError("TRANSIENT");
 			if (++reads > GMAIL_JSON_MAX_CHUNKS) throw new PluginError("QUOTA_EXCEEDED");
-			if (chunk.value.byteLength > budget.remaining) throw new PluginError("QUOTA_EXCEEDED");
+			if (chunk.value.byteLength > budget.remaining) throw new AnswerTooLarge();
 			budget.remaining -= chunk.value.byteLength;
 			size += chunk.value.byteLength;
 			chunks.push(new Uint8Array(chunk.value));
@@ -190,8 +197,7 @@ async function readPage(
 		try {
 			return await jsonBody(response, signal, budget);
 		} catch (error) {
-			if (!(error instanceof PluginError) || error.result.code !== "QUOTA_EXCEEDED") throw error;
-			throw new PageTooLarge(held);
+			throw error instanceof AnswerTooLarge ? new PageTooLarge(held) : error;
 		}
 	};
 	/** The messages that Google's history calls deleted further on, as far as there is room to look. */
@@ -274,9 +280,11 @@ export async function readHistoryPage(
 			return await readPage(context, settings, records, left);
 		} catch (error) {
 			if (!(error instanceof PageTooLarge)) throw error;
+			// An answer may hold more changes than it was asked for.
+			const held = Math.min(records, error.records);
 			// A single change that is too large can only be passed over by listing the mailbox again.
-			if (error.records <= 1) throw new PluginError("CURSOR_EXPIRED");
-			records = Math.max(1, Math.floor(error.records / 4));
+			if (held <= 1) throw new PluginError("CURSOR_EXPIRED");
+			records = Math.max(1, Math.floor(held / 4));
 		}
 	}
 }

@@ -650,6 +650,21 @@ describe("Gmail history page DATA reduction", () => {
 		);
 	});
 
+	it("counts a list as too large that alone is longer than a page may be", () => {
+		const gone = (id: string, count: number) => ({
+			id,
+			messagesDeleted: Array.from({ length: count }, (_, n) => ({
+				message: reference(`m${id}-${n}`),
+			})),
+		});
+		const large = gone("1002", 20_001);
+		expect(() => decodeHistoryPage(page([large], "1002"), { startHistoryId: START })).toThrow(
+			GmailRecordTooLargeError,
+		);
+		const { changes, lastId, more } = reduce(page([gone("1001", 1), large], "1002"), []);
+		expect([changes.length, lastId, more]).toEqual([1, "1001", true]);
+	});
+
 	it.each(["", "a b", "next\npage", "a".repeat(2049)])(
 		"refuses invalid page tokens",
 		(nextPageToken) => {

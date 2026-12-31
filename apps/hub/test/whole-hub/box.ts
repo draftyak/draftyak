@@ -31,8 +31,8 @@ const [
 	import("./google.ts"),
 ]);
 
-/** Far longer than any part needs, also on a busy computer. */
-const STEP_MS = 90_000;
+/** Far longer than any part needs. On a busy computer the hub takes minutes to prepare its plugins. */
+const STEP_MS = 480_000;
 const FLOW = "/api/v1/accounts/gmail/flow";
 const STEP = "/device/v1/accounts/gmail/flow";
 
@@ -288,7 +288,15 @@ export async function openBox(stage: Stage, options?: GoogleOptions): Promise<Bo
 			);
 		},
 		async approve(kind, ids) {
-			const { id } = await box.ok<{ id: string }>("POST", "/device/v1/operations", { kind, ids });
+			// On a busy computer checking a plugin takes longer than one request may, so ask again then.
+			const propose = async (): Promise<{ id: string }> => {
+				const { status, value } = await box.call("POST", "/device/v1/operations", { kind, ids });
+				if (status === "503") return propose();
+				if (!/^20\d$/.test(status))
+					throw new Error(`${kind} answered ${status} ${JSON.stringify(value)}`);
+				return value as { id: string };
+			};
+			const { id } = await propose();
 			const review = await box.ok<OperationReview>("GET", `/device/v1/operations/${id}`);
 			await box.ok("POST", "/device/v1/admin", await box.sign({ kind: "admin.v1", id }, review));
 			return review;

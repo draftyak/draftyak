@@ -590,10 +590,11 @@ export class GmailBodies implements GmailAccountTask {
 			);
 			let { records, bytes } = used ?? refuse();
 			const oldest = sql.all<BodyRow>(
-				`${ANSWERED} ${BODY} b LEFT JOIN answered a ON a.id=b.message_id
- WHERE account_id=? AND eviction_id IS NULL AND message_id<>? AND a.waiting IS NOT 1
+				`${ANSWERED} ${BODY} b WHERE account_id=? AND eviction_id IS NULL AND message_id<>?
+ AND message_id NOT IN (SELECT id FROM answered WHERE waiting AND id IS NOT NULL)
  AND EXISTS(SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=b.message_id)
- ORDER BY a.id IS NOT NULL AND accessed_at>?,accessed_at,message_id LIMIT ?`,
+ ORDER BY accessed_at>? AND message_id IN (SELECT id FROM answered WHERE id IS NOT NULL),
+  accessed_at,message_id LIMIT ?`,
 				[account.accountId, keep, integer(services.clock.wallMs()) - this.#keepMs, ROOM_BATCH],
 			);
 			let made = false;
@@ -656,8 +657,8 @@ export class GmailBodies implements GmailAccountTask {
 			if (cleaned.deletedChunks > 0 || cleaned.deletedObjects > 0) return true;
 			const now = integer(services.clock.wallMs());
 			const due = sql.get<BodyRow>(
-				`${ANSWERED} ${BODY} b WHERE account_id=? AND eviction_id IS NULL AND accessed_at<=?
- AND NOT EXISTS(SELECT 1 FROM answered a WHERE a.id=b.message_id)
+				`${ANSWERED} ${BODY} WHERE account_id=? AND eviction_id IS NULL AND accessed_at<=?
+ AND message_id NOT IN (SELECT id FROM answered WHERE id IS NOT NULL)
  ORDER BY accessed_at,message_id LIMIT 1`,
 				[accountId, now - this.#keepMs],
 			);

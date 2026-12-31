@@ -50,6 +50,8 @@ class Mailbox {
 	/** Mail that the search doesn't show yet. */
 	readonly unlisted = new Set<string>();
 	onRead: ((path: string) => void) | undefined;
+	/** Changes what Gmail says of the mailbox's changes. */
+	onHistory: ((body: unknown) => unknown) | undefined;
 	#cursor: string | undefined;
 	#listed = false;
 	readonly #kv = new Map<string, unknown>();
@@ -82,9 +84,15 @@ class Mailbox {
 			const path = url.pathname.slice(API.length);
 			reads.push(path);
 			if (path === "messages") this.searches.push(url.searchParams.get("q") ?? "");
+			// This host hands over 64 KiB at once, so a long list of deletions comes in more pages.
+			if (url.searchParams.has("historyTypes")) url.searchParams.set("maxResults", "250");
 			const response = await this.fake.fetch(url, { headers: { authorization: "Bearer DYTEST" } });
 			this.onRead?.(path);
-			const body = Buffer.from(await response.arrayBuffer());
+			const sent = Buffer.from(await response.arrayBuffer());
+			const body =
+				path === "history" && response.ok && this.onHistory
+					? Buffer.from(JSON.stringify(this.onHistory(JSON.parse(sent.toString("utf8")))))
+					: sent;
 			const shown = path === "messages" && response.ok ? without(this.unlisted, body) : body;
 			return {
 				status: response.status,
@@ -414,5 +422,31 @@ describe("a second look after a listing of Gmail", () => {
 		expect(look).toBeLessThan(box.pages.length - 1);
 		await box.rest();
 		expect(box.pages.at(-1)).toEqual(["history"]);
+	});
+
+	it("keeps its place in a change that names more messages than a page may read", async () => {
+		const box = await listed();
+		for (let id = 0; id < 120; id++) box.add(`n${String(id).padStart(3, "0")}`, NOW + 5_000 + id);
+		// Gmail puts all of them into one change.
+		box.onHistory = (body) => {
+			const { history, ...rest } = body as {
+				history?: { id: string; messagesAdded?: unknown[] }[];
+			};
+			const added = history?.flatMap(({ messagesAdded = [] }) => messagesAdded) ?? [];
+			return added.length < 120
+				? body
+				: { ...rest, history: [{ id: history?.at(-1)?.id, messagesAdded: added }] };
+		};
+		for (let page = 0; page < 9; page++) expect((await box.page()).more).toBe(true);
+		const before = box.stored.size;
+		expect(before).toBeLessThan(120);
+		box.unlisted.clear();
+		vi.setSystemTime(NOW + 120_000);
+		await box.rest();
+		expect(box.stored.size).toBe(123);
+		// The changes brought each of them only once.
+		const changes = box.pages.filter(([path]) => path === "history").flat();
+		const read = changes.filter((path) => /^messages\/n\d/.test(path));
+		expect([read.length, new Set(read).size]).toEqual([120, 120]);
 	});
 });

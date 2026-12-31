@@ -13,6 +13,7 @@ import {
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
 import { readGmailRescan, recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import {
 	advanceGmailSyncState,
 	GmailPageError,
@@ -110,16 +111,20 @@ const pageUnits = ({ last, scan: { cursor, requestMode } }: OpenScan): number =>
 };
 
 /** When the newest stored mail came, by Google's clock; null while there is none. */
-const newestMail = (sql: SqlReader, { accountId, generation }: MetadataAccountRef): number | null =>
+const newestMail = (sql: SqlReader, ref: MetadataAccountRef): number | null =>
 	sql.get<{ at: number | null }>(
 		"SELECT max(internal_date) AS at FROM main.content_messages WHERE account_id=? AND generation=?",
-		[accountId, generation],
+		[ref.accountId, storedAs(sql, ref).generation],
 	)?.at ?? null;
 
-/** The last complete listing of this connection. */
-const lastListing = (sql: SqlReader, { accountId, generation }: MetadataAccountRef) => {
-	const listing = readGmailRescan(sql, accountId);
-	return listing?.generation === generation ? listing : undefined;
+/** The last complete listing, which a new sign-in doesn't end. */
+const lastListing = (sql: SqlReader, ref: MetadataAccountRef) => {
+	const listing = readGmailRescan(sql, ref.accountId);
+	const known =
+		listing !== undefined &&
+		listing.generation >= storedAs(sql, ref).generation &&
+		listing.generation <= ref.generation;
+	return known ? listing : undefined;
 };
 
 /**

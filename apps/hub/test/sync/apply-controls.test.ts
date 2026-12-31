@@ -9,6 +9,7 @@ import { NativeSyncError } from "../../src/sync/apply.ts";
 import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { nativeBinding } from "../store/helpers.ts";
 import { emailMessage, fixture } from "./apply-fixture.ts";
+import { startCopy } from "./start-copy.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Page = ReturnType<Fixture["page"]>;
@@ -384,9 +385,19 @@ describe("native metadata purge controls", () => {
 		f.database.write((scope) => f.model.applyPage(scope, first, f.page([emailMessage()])));
 		const generation = replace({ mode: "read_only" });
 		const secondRef = f.ref({ generation, mode: "read_only" });
+		f.store.write((sql) => startCopy(sql, secondRef));
 		const second = f.lease();
 		f.database.write((scope) =>
-			f.model.applyPage(scope, second, f.page([emailMessage("DYTEST-generation-2")], secondRef)),
+			f.model.applyPage(
+				scope,
+				second,
+				f.page([emailMessage("DYTEST-generation-2")], {
+					...secondRef,
+					expectedCursor: "DYTEST-cursor-1",
+					expectedRevision: 1,
+					cursor: "DYTEST-cursor-2",
+				}),
+			),
 		);
 		const other = f.email();
 		f.database.write((scope) => f.accounts.create(scope, other));

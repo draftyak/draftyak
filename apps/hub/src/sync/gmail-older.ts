@@ -28,6 +28,7 @@ import {
 	pauseGmailRescan,
 } from "./gmail-rescan.ts";
 import { checkedSyncPage } from "./pages.ts";
+import { storedAs } from "./stored-as.ts";
 
 /** One page of the listing, and the job it is asked for with. */
 interface OlderPage extends GmailMessageLease {
@@ -64,16 +65,17 @@ function labelsOf({ changes }: SyncPage) {
 /** Notes some more of the stored messages from before the pass, in the order of their IDs. */
 function note(
 	sql: SqlTransaction,
-	{ accountId, generation }: MetadataAccountRef,
+	account: MetadataAccountRef,
 	{ scanId, since }: GmailRescanNotes,
 ): GmailTaskStep {
+	const { accountId } = account;
 	const { changes } = sql.run(
 		`INSERT INTO main.gmail_rescan_checks(account_id,message_id)
  SELECT account_id,id FROM main.content_messages INDEXED BY content_messages_page
  WHERE account_id=? AND generation=? AND internal_date<? AND id>coalesce(
   (SELECT max(message_id) FROM main.gmail_rescan_checks WHERE account_id=? AND tries=0),'')
  ORDER BY id LIMIT ?`,
-		[accountId, generation, since, accountId, NOTE_BATCH],
+		[accountId, storedAs(sql, account).generation, since, accountId, NOTE_BATCH],
 	);
 	if (changes < NOTE_BATCH)
 		sql.run("UPDATE main.gmail_rescans SET older_pages=0 WHERE account_id=? AND scan_id=?", [
@@ -169,7 +171,7 @@ export class GmailOlderMail implements GmailAccountTask {
 		untrusted: unknown,
 	): GmailTaskStep {
 		const { checkpoint, number, request, scanId } = page;
-		const { accountId, generation } = account;
+		const { accountId } = account;
 		try {
 			const listed = checkedSyncPage(untrusted);
 			// What an endless listing never gets to is asked about one by one as well.
@@ -178,6 +180,7 @@ export class GmailOlderMail implements GmailAccountTask {
 			const labels = labelsOf(listed);
 			transact(this.#services.database, (scope, sql) => {
 				applyGmailRead(this.#services, scope, account, { checkpoint, lease }, ...labels);
+				const { generation } = storedAs(sql, account);
 				for (const { providerId } of labels)
 					sql.run(
 						`DELETE FROM main.gmail_rescan_checks WHERE account_id=? AND tries=0 AND message_id=

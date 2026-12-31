@@ -25,6 +25,7 @@ import {
 	type SessionFixture,
 	sessionFixture,
 } from "../lifecycle/session-helpers.ts";
+import { startCopy } from "../sync/start-copy.ts";
 import { type NativeApiFixture, openNativeApi } from "./native-api-fixture.ts";
 
 /** Marks what no answer may contain. */
@@ -227,13 +228,9 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 					const current = accounts.get(scope, account.userId, account.id);
 					if (!current) throw new Error("Synthetic account is missing");
 					const { generation } = accounts.replace(scope, current.account, current.generation);
-					if (empty)
-						database.sql(scope).run(
-							`INSERT INTO main.content_checkpoints(account_id,generation,user_id,plugin_instance_id,mode,cursor,revision)
- SELECT account_id,?,user_id,plugin_instance_id,mode,cursor,revision FROM main.content_checkpoints WHERE account_id=? ORDER BY generation DESC LIMIT 1`,
-							[generation, account.id],
-						);
-					return { ...ref, generation };
+					const next = { ...ref, generation };
+					if (empty) startCopy(database.sql(scope), next);
+					return next;
 				});
 				blob = await project();
 			};

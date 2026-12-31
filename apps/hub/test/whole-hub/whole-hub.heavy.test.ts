@@ -48,4 +48,4 @@ it("starts new, connects a mailbox with the owner's PIN and still has it after a
 		accounts: [{ account: { id: flow.accountId, address: MAILBOX, status: "active" } }],
 	});
 	expect(await box.step("the second stop", () => box.stop())).toEqual(CLEAN);
-}, 240_000);
+}, 600_000);

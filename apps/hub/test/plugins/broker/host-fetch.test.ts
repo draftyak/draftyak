@@ -927,14 +927,17 @@ describe("host/fetch for channel plugins", () => {
 		const f = await fixture();
 		const refresh = () => Promise.reject(new CredentialRefreshError("temporary"));
 		const other = { requestClass: "read", refresh } as const;
+		const { promise: clockRight, resolve } = Promise.withResolvers<void>();
 		f.reply = async (_request, response) => {
 			const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * HOUR);
 			const late = f.vault.withCredential(f.credential, f.owner, other, () => undefined);
 			await expect(late).rejects.toThrow("Credential unavailable");
 			now.mockRestore();
+			resolve();
 			response.end("DYTEST late reply");
 		};
 		expect(await f.run({})).toBe("TIMEOUT");
+		await clockRight;
 		expect(f.seen).toHaveLength(1);
 		f.reply = (_request, response) => response.end("DYTEST reply");
 		expect(text(await f.run({}))).toBe("DYTEST reply");

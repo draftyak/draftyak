@@ -128,7 +128,9 @@ function copyPart(size: CopySize, input: unknown, level: number, outer = false):
 		)
 			invalidHistory();
 		const keys = Reflect.ownKeys(value);
-		if (keys.length > MAX_NODES || keys.some((key) => typeof key !== "string")) invalidHistory();
+		// So long a list counts as too large, like a page with as many values.
+		if (keys.length > MAX_NODES) size.nodes += keys.length;
+		if (tooLarge(size) || keys.some((key) => typeof key !== "string")) invalidHistory();
 		const descriptors = Object.getOwnPropertyDescriptors(value);
 		active.add(value);
 		try {

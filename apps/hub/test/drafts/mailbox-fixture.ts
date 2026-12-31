@@ -10,6 +10,7 @@ import type { HubStore } from "../../src/store/store.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import { startCopy } from "../sync/start-copy.ts";
 
 requireLoopbackNetworkGuard();
 const [
@@ -340,14 +341,7 @@ export function mailbox(
 			}
 		},
 		startOver(): void {
-			store.write((tx) =>
-				tx.run(
-					`INSERT INTO main.content_checkpoints(account_id,generation,user_id,plugin_instance_id,mode,cursor,revision)
- SELECT account_id,?,user_id,plugin_instance_id,?,cursor,revision FROM main.content_checkpoints
- WHERE account_id=? ORDER BY generation DESC LIMIT 1`,
-					[ref.generation, ref.mode, account.id],
-				),
-			);
+			store.write((tx) => startCopy(tx, ref));
 		},
 		destroy(): void {
 			replies.destroy();
