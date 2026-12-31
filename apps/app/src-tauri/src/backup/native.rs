@@ -102,6 +102,12 @@ impl Backup {
         }
     }
 
+    /// Whether one is on its way, from the moment that its approval is asked for.
+    pub fn is_running(&self) -> bool {
+        let state = self.state();
+        state.going.is_some() || state.approvals > 0
+    }
+
     /// Changes with every snapshot.
     pub fn changes(&self) -> watch::Receiver<()> {
         self.changed.subscribe()

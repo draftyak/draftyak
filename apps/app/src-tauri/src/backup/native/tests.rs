@@ -285,17 +285,21 @@ async fn a_backup_begins_with_the_pin_and_ends_with_the_file() {
         last: None,
     };
     assert_eq!(desk.backup.snapshot(), idle);
+    assert!(!desk.backup.is_running());
     desk.start().await.unwrap();
     desk.press(CONFIRM, Some("000000")).await;
     assert_eq!(desk.backup.snapshot().step, "approving", "a wrong PIN");
+    assert!(desk.backup.is_running());
     assert!(desk.asked().is_empty());
 
     let before = jiff::Timestamp::now().as_millisecond();
     desk.press(CONFIRM, Some(PIN)).await;
     desk.until("choosing", None).await;
+    assert!(desk.backup.is_running());
     assert_eq!(desk.start().await, Err("BACKUP_BUSY"));
     desk.places.send(Ok(desk.target())).unwrap();
     let saved = desk.until("idle", Some("BACKUP_SAVED")).await;
+    assert!(!desk.backup.is_running());
     assert!(saved.last.unwrap() >= before);
     assert!(fs::read(desk.target()).unwrap() == desk.hub.held().bytes);
 

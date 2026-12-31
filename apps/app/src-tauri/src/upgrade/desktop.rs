@@ -6,7 +6,9 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime, process::current_binary};
 
 use super::{Files, Pace, Upgrade};
+use crate::backup::native::Backup;
 use crate::hub_child::RUNTIME_FOLDER;
+use crate::restore::Restores;
 use crate::tray::native::{log, resident};
 use crate::window_security::{MAIN_LABEL, TRUSTED_LABEL};
 
@@ -49,10 +51,16 @@ pub(crate) fn watch<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Whether the owner is asked something in the approval window or has unsaved text in the main one.
-/// A page that gives no answer may hold such text too.
+/// Whether the owner is asked something in the approval window, a backup is on its way, a hub comes
+/// back from one, or the main window has unsaved text. A page that gives no answer may hold such
+/// text too.
 fn holds_work<R: Runtime>(app: &AppHandle<R>) -> bool {
-    if app.get_webview_window(TRUSTED_LABEL).is_some() {
+    let backup = app.try_state::<Arc<Backup>>();
+    let restores = app.try_state::<Arc<Restores>>();
+    if app.get_webview_window(TRUSTED_LABEL).is_some()
+        || backup.is_some_and(|backup| backup.is_running())
+        || restores.is_some_and(|restores| restores.is_running())
+    {
         return true;
     }
     let Some(main) = app.get_webview_window(MAIN_LABEL) else {
