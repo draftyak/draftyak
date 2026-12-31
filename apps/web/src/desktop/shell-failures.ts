@@ -109,6 +109,14 @@ const REASONS: Reasons = [
 		"The very first start of this hub was cut off, or its database is damaged. Nothing was changed. If you already used this hub, bring it back from a backup.",
 	],
 	[
+		["AUDIT_UNAVAILABLE"],
+		"The hub's log of what was approved and changed is damaged or can't be read, so the hub didn't start. Try again. If it stays like this, bring your hub back from a backup.",
+	],
+	[
+		["IDENTITY_ROTATION_UNAVAILABLE"],
+		"What the hub keeps about a change of its own key doesn't fit together, so the hub didn't start. Try again. If it stays like this, bring your hub back from a backup.",
+	],
+	[
 		["RECOVERY_CODE_REFUSED"],
 		"The hub was set up with a recovery code that this computer doesn't have, so it doesn't start. Trying again doesn't change that. A window of its own offers a new hub in its place. This one has no PIN and no mail yet, so nothing is lost.",
 	],
