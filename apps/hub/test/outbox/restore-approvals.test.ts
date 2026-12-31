@@ -252,6 +252,11 @@ class Fixture {
 				refs,
 			});
 	}
+	damagedForBackup(tx?: SqlTransaction) {
+		const ask = (tx: SqlTransaction) =>
+			api.damagedNativeApprovalForRestoreInTransaction(this.reducer, tx);
+		return tx ? ask(tx) : this.db.write(ask);
+	}
 	/** An approval that nobody can verify any more. */
 	damaged(tx: SqlTransaction) {
 		const row = this.seed(tx);
@@ -694,6 +699,7 @@ describe("approval storage restore in the original native write", () => {
 			return f.seed(tx);
 		});
 		const before = f.snapshot();
+		expect(f.damagedForBackup()).toBeUndefined();
 		const reset = () =>
 			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx));
 		expect(reset()).toBe(1);
@@ -721,6 +727,7 @@ describe("approval storage restore in the original native write", () => {
 			}),
 		);
 		const before = f.snapshot();
+		expect(f.damagedForBackup()).toBeUndefined();
 		f.wall = NOW - 10;
 		const reset = () =>
 			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx));
@@ -801,8 +808,12 @@ describe("approval storage restore in the original native write", () => {
 				let ready = false;
 				expect(() =>
 					f.db.write((tx) => {
-						change(tx, f.damaged(tx));
+						const given = f.damaged(tx);
+						change(tx, given);
 						ready = true;
+						// A backup made now is named as unusable, unless the log itself is no good.
+						if (!name.startsWith("somebody else"))
+							expect(f.damagedForBackup(tx), name).toEqual({ approval: given.row.id });
 						return api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx);
 					}),
 				).toThrow(api.ApprovalRestoreError);

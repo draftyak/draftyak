@@ -15,6 +15,7 @@ import { PinService } from "../../src/identity/pin.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { HUB_NAMESPACES, migrateHubSchemas } from "../../src/kernel/namespaces.ts";
 import {
+	damagedNativeOutboxForRestoreInTransaction,
 	expireNativeOutboxPendingForRestoreInTransaction,
 	NativeOutboxProposals,
 	type NativeProposalRecord,
@@ -532,6 +533,8 @@ describe("proposal restore in the original native write", () => {
 			}));
 		const before = stored();
 		expect(before.rows).toHaveLength(damaged.length);
+		const named = (tx: SqlTransaction) => damagedNativeOutboxForRestoreInTransaction(f.target, tx);
+		expect(f.store.write(named)).toBeUndefined();
 		f.wall = NOW + 86_400_000;
 		const restore = () => f.store.write((tx) => reductions.map((reduce) => reduce(f.target, tx)));
 		expect(restore()).toEqual([1, 1]);
@@ -597,8 +600,14 @@ describe("proposal restore in the original native write", () => {
 				expect(
 					() =>
 						f.store.write((tx) => {
-							change(tx, f.seed(tx, "APPROVED"));
+							const item = f.seed(tx, "APPROVED");
+							change(tx, item);
 							ready = true;
+							// A backup made now is named as unusable, unless the log itself is no good.
+							if (!name.startsWith("somebody else"))
+								expect(damagedNativeOutboxForRestoreInTransaction(f.target, tx), name).toEqual({
+									outbox: item.id,
+								});
 							return reduce(f.target, tx);
 						}),
 					name,
