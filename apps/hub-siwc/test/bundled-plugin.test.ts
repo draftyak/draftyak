@@ -1,35 +1,20 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { HUB_COMPOSITION_RUNTIME } from "../../hub/src/index.ts";
 import { loadComposition } from "../../hub/src/kernel/compositions.ts";
 import { loadHubComposition } from "../../hub/src/lifecycle/composition-load.ts";
-import { ownedSession, pins } from "../../hub/test/lifecycle/module-plugin-helpers.ts";
+import { ownedSession } from "../../hub/test/lifecycle/module-plugin-helpers.ts";
 import {
 	refusal,
 	type SessionFixture,
 	sessionFixture,
 } from "../../hub/test/lifecycle/session-helpers.ts";
-import { bundle, finalName } from "../../hub/test/plugins/installer-fixtures.ts";
+import { finalName } from "../../hub/test/plugins/installer-fixtures.ts";
 import adapter from "../src/compose.ts";
+import { bundles, manifest, manifestText, plan, read } from "./support/plan-bundle.ts";
 
 // The plan's plugin as the hub's installer meets it, with the plugin's own manifest.
-
-const read = (name: string): string =>
-	readFileSync(
-		path.resolve(import.meta.dirname, "../../../plugins/ai-responses-siwc", name),
-		"utf8",
-	);
-const manifestText = read("draftyak.plugin.json");
-const manifest = JSON.parse(manifestText) as {
-	readonly id: string;
-	readonly version: string;
-	readonly kind: string;
-	readonly egress: { readonly profile: string };
-};
-/** Its real manifest and package name around the helpers' entry file, which nothing runs. */
-const plan = bundle(manifest.id, { version: manifest.version, manifestText });
-const bundles = pins(plan);
 
 let f: SessionFixture;
 beforeEach(() => {

@@ -13,8 +13,8 @@ import {
 } from "../../../packages/protocol-siwc/src/siwc-l2.ts";
 import { type NativeDeviceContext, openNativeDeviceApi } from "../../hub/src/api/device/context.ts";
 import { loadComposition } from "../../hub/src/kernel/compositions.ts";
-import { newId } from "../../hub/src/kernel/ids.ts";
 import { loadHubComposition } from "../../hub/src/lifecycle/composition-load.ts";
+import { type HubSession, nativeAiInstances } from "../../hub/src/lifecycle/session.ts";
 import { bootstrap, idOf, PIN, type TestDevice } from "../../hub/test/authz/native-fixture.ts";
 import {
 	closeSessionTransport,
@@ -26,7 +26,9 @@ import {
 import { confirm, http, pair, reply } from "../../hub/test/m4-device-routes/standings.ts";
 import { envelope } from "../../hub/test/m4-pending-admin/fixture.ts";
 import type { SiwcSignInDeps } from "../src/signin.ts";
-import { browse, type Harness, SIGN_IN_AUTH } from "./support/sign-in-harness.ts";
+import { SIWC_RESPONSES_URL } from "../src/verifier.ts";
+import { bundles, manifest, plan } from "./support/plan-bundle.ts";
+import { browse, type Harness } from "./support/sign-in-harness.ts";
 import {
 	SIWC_AUTH_ACCOUNT,
 	SIWC_AUTH_ISSUER,
@@ -35,8 +37,9 @@ import {
 	startSiwcAuthFront,
 } from "./support/siwc-auth-front.ts";
 
-// The connected module in a running hub: a device asks, reviews and approves over the hub's own
-// listener, and only the auth server and the owner's browser are stand-ins.
+// The connected module in a running hub with a stored instance of the plan: a device asks, reviews
+// and approves over the hub's own listener, and only the auth server and the owner's browser are
+// stand-ins.
 
 // The fixed callback port may be taken on the computer that runs this.
 vi.mock("../src/signin.ts", async (importOriginal) => {
@@ -48,7 +51,6 @@ vi.mock("../src/signin.ts", async (importOriginal) => {
 
 const NAME = "DYTEST plan";
 const WAIT = { timeout: 15_000, interval: 50 };
-const instance = newId();
 let files: SessionFixture | undefined;
 let front: SiwcAuthFront | undefined;
 let hub: NativeDeviceContext | undefined;
@@ -58,16 +60,41 @@ afterEach(async () => {
 	await front?.close();
 });
 
-/** The app that runs the hub and another confirmed desktop, both paired before the hub starts. */
-async function pairedDesktops(f: SessionFixture): Promise<readonly [TestDevice, TestDevice]> {
+/** Installs the plan's plugin and stores the owner's instance of it. */
+async function planInstance(session: HubSession): Promise<string> {
+	const plugins = await session.plugins();
+	await plugins.stageBundled(plan.id, manifest.version, plan.archive, 0);
+	const owner = session.devices.currentState().ownerUserId as string;
+	const { records } = nativeAiInstances(session);
+	const { id } = session.store.write((tx) =>
+		records.create(tx, owner, {
+			pluginId: plan.id,
+			providerName: NAME,
+			profile: "responses-plan-v1",
+			endpoint: SIWC_RESPONSES_URL,
+			format: null,
+			model: "dytest-plan-model",
+			settings: {},
+			allowPlaintextLan: false,
+		}),
+	);
+	return id;
+}
+interface Prepared {
+	readonly app: TestDevice;
+	readonly other: TestDevice;
+	readonly instance: string;
+}
+/** The app that runs the hub, another confirmed desktop and the instance, before the hub starts. */
+async function prepared(f: SessionFixture): Promise<Prepared> {
 	const key = f.key();
-	const session = await f.open({ masterKey: key });
+	const session = await f.open({ masterKey: key, bundles, composition: await connected() });
 	const native = await sessionTransport(session, key, f.folder);
 	try {
 		const app = await bootstrap(native);
 		const other = await pair(session, native, app);
 		await confirm(native, app, other, "desktop");
-		return [app, other];
+		return { app, other, instance: await planInstance(session) };
 	} finally {
 		await closeSessionTransport(native);
 		await session.close();
@@ -82,17 +109,11 @@ it("signs in and disconnects by the hub's own review, PIN and routes", async () 
 	files = f;
 	const auth = await startSiwcAuthFront();
 	front = auth;
-	const [app, other] = await pairedDesktops(f);
+	const { app, other, instance } = await prepared(f);
 	const composition = await connected();
 	const running = await auth.net(() =>
 		openNativeDeviceApi(
-			{
-				folder: f.folder,
-				nativeBinding,
-				masterKey: f.key(),
-				composition,
-				instanceLookup: (id) => (id === instance ? { name: NAME, auth: SIGN_IN_AUTH } : undefined),
-			},
+			{ folder: f.folder, nativeBinding, masterKey: f.key(), bundles, composition },
 			Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" }),
 		),
 	);
@@ -134,6 +155,8 @@ it("signs in and disconnects by the hub's own review, PIN and routes", async () 
 		return JSON.parse(body);
 	};
 
+	// The module finds the instance once the hub has opened its plugins, which it does by itself.
+	await vi.waitFor(async () => expect(await state()).toMatchObject({ signIn: "none" }), WAIT);
 	const connect = await reviewed("ai.credential-connect");
 	expect(connect.subject).toEqual({
 		instance,
@@ -172,7 +195,7 @@ it("signs in and disconnects by the hub's own review, PIN and routes", async () 
 	expect(revoked).toHaveLength(1);
 
 	await running.close();
-	const session = await f.open({ composition: await connected() });
+	const session = await f.open({ bundles, composition: await connected() });
 	const log = session.store.read((db) => {
 		session.audit.verify(db);
 		return session.audit.exportVerifiedJsonl(db).jsonl;
