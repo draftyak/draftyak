@@ -36,8 +36,9 @@ multiple-versions-include-dev = true
 skip = [
     { name = "getrandom", version = "=0.2.17", reason = "ring 0.17.14 requires getrandom 0.2; rand 0.10.3 requires getrandom 0.4.3" },
     { name = "windows-sys", version = "=0.52.0", reason = "ring 0.17.14 requires windows-sys 0.52; tokio, mio and socket2 require 0.61.2" },
-    { name = "windows-sys", version = "=0.101.0", reason = "zbus 6.9.0 requires windows-sys 0.101 on Windows only, where nothing uses zbus, so no target builds it" },
+    { name = "windows-sys", version = "=0.101.0", reason = "zbus 6.10.0 and zruntime 0.3.0 require windows-sys 0.101 on Windows only, where nothing uses them, so no target builds it" },
     { name = "windows-link", version = "=0.101.0", reason = "windows-sys 0.101.0 requires windows-link 0.101; windows-sys 0.61.2 and jiff require 0.2.1" },
+    { name = "zruntime", version = "=0.2.5", reason = "secret-service 6.0.0 requires zruntime 0.2; zbus 6.10.0 requires zruntime 0.3" },
 ]
 deny = [
     { name = "reqwest" },
