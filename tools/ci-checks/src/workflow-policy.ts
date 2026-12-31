@@ -2189,29 +2189,10 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			run: offlineNodePreparation.run ?? "",
 		},
 		{
-			id: "browser-setup",
-			env: {
-				SPIKES: `\${{ needs.changes.outputs.spikes }}`,
-				PLAYWRIGHT_BROWSERS_PATH: `\${{ runner.temp }}/draftyak-playwright`,
-			},
-			run: "node tools/ci-checks/src/browser-setup.ts plan",
-		},
-		browserCache,
-		{
-			if: browserRequired,
-			env: {
-				SPIKES: `\${{ needs.changes.outputs.spikes }}`,
-				PLAYWRIGHT_BROWSERS_PATH: browserPath,
-			},
-			run: "node tools/ci-checks/src/browser-setup.ts install",
-		},
-		browserSave,
-		{
 			id: "heavy-test",
 			env: {
 				HEAVY: `\${{ needs.changes.outputs.ordinary-heavy }}`,
 				SMOKE: `\${{ needs.changes.outputs.template-smoke == 'true' || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}`,
-				PLAYWRIGHT_BROWSERS_PATH: browserPath,
 				DRAFTYAK_TEST_NODE_CACHE: `\${{ steps.offline-node.outputs.cache }}`,
 				DRAFTYAK_CACHE_DIR: `\${{ runner.temp }}/draftyak-node-scratch`,
 			},
@@ -3789,9 +3770,9 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 	const ci = file === ".github/workflows/ci.yml";
 	const spikes = file === ".github/workflows/spikes.yml";
 	// The steps the policy pins for a job, each read as the reviewed whole it is: ci.yml's gate,
-	// source capture and listed commands, and its full job's browser cache, which later milestones'
-	// full jobs keep, spikes.yml's gate, start steps and commands, pr-title.yml's commands, the
-	// reviewed steps that may run after a failure, and every step of an exact contract that matched.
+	// source capture and listed commands, spikes.yml's gate, start steps and commands, pr-title.yml's
+	// commands, the reviewed steps that may run after a failure, and every step of an exact contract
+	// that matched.
 	const contract =
 		reviewedLabels || reviewedNativeStore || reviewedNativeSupervisor || reviewedNightly;
 	const reviewedSteps = (job: string): readonly YamlMap[] => {
@@ -3799,12 +3780,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 			return asList(asMap(asMap(workflow.jobs)[job]).steps).map((step) => unnamed(asMap(step)));
 		}
 		const pinned = ci
-			? [
-					{ run: gate },
-					sourceCapture,
-					...(ciCommands[job] ?? []),
-					...(job === "full" ? [browserCache, browserSave] : []),
-				]
+			? [{ run: gate }, sourceCapture, ...(ciCommands[job] ?? [])]
 			: spikes
 				? [{ run: gate }, ...(job === "run" ? spikesStart : []), ...(spikesCommands[job] ?? [])]
 				: file === ".github/workflows/pr-title.yml" && job === "pr-title"
@@ -4024,42 +4000,25 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 				}
 			}
 		}
-		// The full job may hold the browser cache that later milestones' full jobs keep only as the heavy
-		// job holds it: after the one step whose output names the cache's path, and before the install
-		// that uses it, each exactly as the heavy job pins it.
-		const heavyPins = (step: YamlMap | undefined): boolean =>
-			(ciCommands.heavy ?? []).some((pinned) => isDeepStrictEqual(unnamed(step ?? {}), pinned));
-		for (const job of ["spike-run", "heavy", "full"]) {
-			const steps = asList(asMap(asMap(workflow.jobs)[job]).steps).map(asMap);
-			const caches = steps.flatMap((step, index) => (step.id === "browser-cache" ? [index] : []));
-			if (job === "full" && caches.length === 0) continue;
-			const cacheAt = caches[0] ?? -1;
-			const cache = Object.fromEntries(
-				Object.entries(steps[cacheAt] ?? {}).filter(([key]) => key !== "name"),
+		// A spike's shard restores its browsers after the step whose output names their path and before
+		// the install that uses it.
+		const shard = asList(asMap(asMap(workflow.jobs)["spike-run"]).steps).map(asMap);
+		const caches = shard.flatMap((step, index) => (step.id === "browser-cache" ? [index] : []));
+		const cacheAt = caches[0] ?? -1;
+		const planAt = shard.findIndex((step) => step.id === "browser-setup");
+		const installAt = shard.findIndex(
+			(step) => step.run === "node tools/ci-checks/src/browser-setup.ts install",
+		);
+		if (
+			caches.length !== 1 ||
+			!isDeepStrictEqual(unnamed(shard[cacheAt] ?? {}), browserCache) ||
+			cacheAt <= planAt ||
+			cacheAt >= installAt
+		) {
+			report(
+				["jobs", "spike-run", "steps"],
+				"must preserve the selected browser cache between its plan and install",
 			);
-			const planAt = steps.findIndex((step) => step.id === "browser-setup");
-			const installAt = steps.findIndex(
-				(step) => step.run === "node tools/ci-checks/src/browser-setup.ts install",
-			);
-			// As in the heavy job, the step that names the path comes after the install.
-			const pinned =
-				job !== "full" ||
-				(steps.filter((step) => step.id === "browser-setup").length === 1 &&
-					planAt > steps.findIndex((step) => step.run === install) &&
-					heavyPins(steps[planAt]) &&
-					heavyPins(steps[installAt]));
-			if (
-				caches.length !== 1 ||
-				!isDeepStrictEqual(cache, browserCache) ||
-				cacheAt <= planAt ||
-				cacheAt >= installAt ||
-				!pinned
-			) {
-				report(
-					["jobs", job, "steps"],
-					"must preserve the selected browser cache between its plan and install",
-				);
-			}
 		}
 	}
 	if (spikes) {

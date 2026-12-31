@@ -20,6 +20,11 @@
         "$TURBO_ROOT$/spikes/*/ci.json",
         "$TURBO_ROOT$/spikes/*/package.json",
         "$TURBO_ROOT$/spikes/*/**/Cargo.toml",
+        "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/packages/*/package.json",
+        "$TURBO_ROOT$/plugins/*/package.json",
+        "$TURBO_ROOT$/tools/*/package.json",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/tools/native-dependency-policy/src/*.ts"
       ]
     }

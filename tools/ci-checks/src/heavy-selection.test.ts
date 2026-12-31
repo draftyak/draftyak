@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { classify, workspacePackages } from "./changes.ts";
+import { reservedWord } from "../../../reserved-tests.ts";
+import { planBrowserSetup } from "./browser-setup.ts";
+import { classify, consumingSpikes, type WorkspacePackage, workspacePackages } from "./changes.ts";
 import { parseYaml, type Yaml } from "./yaml.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -53,7 +56,7 @@ function replaceOnce(value: Yaml | undefined, target: string, replacement: strin
 	return changed;
 }
 
-function provisions(job: { [key: string]: Yaml }, browserSelection: string): void {
+function provisions(job: { [key: string]: Yaml }, browserSelection: string | null): void {
 	const all = steps(job);
 	const heavy = stepById(job, "heavy-test");
 	const rust = all.filter(
@@ -84,6 +87,20 @@ function provisions(job: { [key: string]: Yaml }, browserSelection: string): voi
 	expect(object(heavy.env).DRAFTYAK_CACHE_DIR, "separate Node scratch root").toBe(
 		`\${{ runner.temp }}/draftyak-node-scratch`,
 	);
+	for (const command of ["pnpm install --frozen-lockfile", "pnpm build"]) {
+		const matches = all.filter((step) => step.run === command);
+		expect(matches, "one install and build").toHaveLength(1);
+		expect(all.indexOf(object(matches[0])), "build before offline Node").toBeLessThan(
+			all.indexOf(offline),
+		);
+	}
+	expect(all.indexOf(offline), "offline Node before heavy command").toBeLessThan(
+		all.indexOf(heavy),
+	);
+	if (browserSelection === null) {
+		expect(JSON.stringify(job), "no browser in this job").not.toMatch(/browser/i);
+		return;
+	}
 	const browser = stepById(job, "browser-setup");
 	expect(browser.run, "browser planning command").toBe(
 		"node tools/ci-checks/src/browser-setup.ts plan",
@@ -111,13 +128,6 @@ function provisions(job: { [key: string]: Yaml }, browserSelection: string): voi
 	expect(object(heavy.env).PLAYWRIGHT_BROWSERS_PATH, "browser output binding").toBe(
 		`\${{ steps.browser-setup.outputs.path }}`,
 	);
-	for (const command of ["pnpm install --frozen-lockfile", "pnpm build"]) {
-		const matches = all.filter((step) => step.run === command);
-		expect(matches, "one install and build").toHaveLength(1);
-		expect(all.indexOf(object(matches[0])), "build before offline Node").toBeLessThan(
-			all.indexOf(offline),
-		);
-	}
 	expect(all.indexOf(offline), "offline Node before browser planning").toBeLessThan(
 		all.indexOf(browser),
 	);
@@ -153,7 +163,7 @@ function selectionContract(workflow: { [key: string]: Yaml }): void {
 			ordinary,
 			`${selectedCondition} && needs.changes.outputs.ordinary-heavy != ''`,
 			ordinaryCommand,
-			`\${{ needs.changes.outputs.spikes }}`,
+			null,
 		],
 	] as const) {
 		expect(job.needs, `${name} classifier dependency`).toBe("changes");
@@ -263,11 +273,53 @@ function selectionContract(workflow: { [key: string]: Yaml }): void {
 	}
 }
 
+const lockedPackages = (): WorkspacePackage[] =>
+	workspacePackages(readFileSync(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8"));
+const manifest = (folder: string): { [key: string]: Yaml } =>
+	object(JSON.parse(readFileSync(path.join(root, folder, "package.json"), "utf8")));
+
+// The packages whose slow suite starts a browser, by the library that drives one, and those whose
+// job installs one first: the spikes that the browser plan names, unless the heavy job, which
+// installs none, takes them with a package they use.
+function browserSuites(
+	packages: readonly WorkspacePackage[],
+	read = manifest,
+): { starts: string[]; installs: string[] } {
+	const folders = packages
+		.map((pkg) => pkg.folder)
+		.filter((folder) => folder !== "." && !reservedWord.test(folder));
+	// Every filter the plan can give the heavy job.
+	const { heavy } = classify(
+		packages
+			.filter((pkg) => !pkg.folder.startsWith("spikes/"))
+			.map((pkg) => path.posix.join(pkg.folder, "package.json")),
+		root,
+		() => [],
+		() => packages,
+	);
+	const taken = heavy.flatMap((filter) => {
+		const used = /^\.{3}\{\.\/(.+)\}$/.exec(filter)?.[1];
+		return used === undefined ? [filter.slice(2)] : consumingSpikes([used], packages);
+	});
+	return {
+		starts: folders.filter((folder) => {
+			const own = read(folder);
+			return (
+				Object.hasOwn(object(own.scripts ?? {}), "test:heavy") &&
+				/playwright|puppeteer|selenium|webdriver/.test(JSON.stringify(own))
+			);
+		}),
+		installs: folders.filter(
+			(folder) =>
+				!taken.includes(folder) &&
+				planBrowserSetup({ SPIKES: folder, PLAYWRIGHT_BROWSERS_PATH: root }).required,
+		),
+	};
+}
+
 describe("heavy selection contract", () => {
 	it("selects real S2 consumers and every kit consumer using only lockfile importer metadata", () => {
-		const metadata = workspacePackages(
-			readFileSync(new URL("../../../pnpm-lock.yaml", import.meta.url), "utf8"),
-		);
+		const metadata = lockedPackages();
 		const s2 = classify(["spikes/s02-plugin-sandbox/src/spawn.ts"], root);
 		expect(s2.spikes).toEqual(
 			expect.arrayContaining([
@@ -293,6 +345,44 @@ describe("heavy selection contract", () => {
 		selectionContract(workflow());
 	});
 
+	it("runs each slow suite that starts a browser in a job that installs one", () => {
+		const { starts, installs } = browserSuites(lockedPackages());
+		expect(starts).toEqual(["spikes/s03-mcp-sdk", "spikes/s04-oauth-as"]);
+		expect(installs).toEqual(starts);
+	});
+
+	it("runs again for a change of any package's manifest or of the lockfile", () => {
+		const config = JSON.parse(readFileSync(new URL("../turbo.json", import.meta.url), "utf8"));
+		expect(config.tasks.test.inputs).toContain("$TURBO_ROOT$/pnpm-lock.yaml");
+		for (const { folder } of lockedPackages().filter((pkg) => pkg.folder !== ".")) {
+			expect(config.tasks.test.inputs, folder).toContain(
+				`$TURBO_ROOT$/${path.posix.dirname(folder)}/*/package.json`,
+			);
+		}
+	});
+
+	const library = { devDependencies: { "@playwright/test": "1.64.1" } };
+	it.each([
+		["a package's slow suite", "packages/content", library],
+		["a slow suite of the web app", "apps/web", { scripts: { "test:heavy": "playwright test" } }],
+		["a spike that the browser plan doesn't name", "spikes/s06-slack", library],
+	])("refuses a browser in %s", (_, folder, added) => {
+		const { starts, installs } = browserSuites(lockedPackages(), (name) =>
+			name === folder ? { ...manifest(name), ...added } : manifest(name),
+		);
+		expect(starts.filter((name) => !installs.includes(name))).toEqual([folder]);
+	});
+
+	it("refuses a browser in a spike that uses a package the heavy job takes", () => {
+		const packages = lockedPackages().map((pkg) =>
+			pkg.folder === "spikes/s04-oauth-as"
+				? { ...pkg, dependencies: [...pkg.dependencies, "packages/protocol"] }
+				: pkg,
+		);
+		const { starts, installs } = browserSuites(packages);
+		expect(starts.filter((name) => !installs.includes(name))).toEqual(["spikes/s04-oauth-as"]);
+	});
+
 	for (const jobName of ["spike-run", "heavy"] as const) {
 		it.each([
 			["missing selectors", "serial selected heavy command"],
@@ -300,7 +390,10 @@ describe("heavy selection contract", () => {
 				"wrong spike source",
 				jobName === "spike-run" ? "shard selector source" : "ordinary selector source",
 			],
-			["wrong browser cache", "browser output binding"],
+			[
+				"wrong browser cache",
+				jobName === "spike-run" ? "browser output binding" : "no browser in this job",
+			],
 			["missing Rust setup", "Rust setup pair"],
 			["wrong Rust cache", "Rust workspace selection"],
 			["missing strict skips", "strict skips required"],

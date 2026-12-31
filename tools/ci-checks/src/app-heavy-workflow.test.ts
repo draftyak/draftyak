@@ -92,7 +92,7 @@ function exercise(
 		} else if (effective.SPIKE !== "${{ matrix.spike }}" || selected.spikes.length !== 1) {
 			throw new Error("expected one selected shard importer");
 		}
-		const browserPath = path.join(root, "browsers");
+		const browserPath = sharded ? path.join(root, "browsers") : "";
 		const capture = path.join(root, "capture.mjs");
 		const output = path.join(root, "calls.jsonl");
 		writeFileSync(
@@ -156,7 +156,8 @@ describe("actual selected-heavy workflow application arguments", () => {
 		expect(step.if).toBeUndefined();
 		expect(shardStep.if).toBeUndefined();
 		expect(environment.HEAVY).toBe("${{ needs.changes.outputs.ordinary-heavy }}");
-		expect(environment.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ steps.browser-setup.outputs.path }}");
+		expect(environment.PLAYWRIGHT_BROWSERS_PATH).toBeUndefined();
+		expect(shardStep.env?.PLAYWRIGHT_BROWSERS_PATH).toBe("${{ steps.browser-setup.outputs.path }}");
 		expect(environment.DRAFTYAK_STRICT_SKIPS).toBe("1");
 		expect(shard.env?.SPIKE).toBe("${{ matrix.spike }}");
 		for (const [job, commandStep] of [
