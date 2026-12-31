@@ -9,6 +9,7 @@ import {
 import { gmailInStep, gmailListingOpen, readGmailSyncState } from "../channels/gmail/cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "../channels/gmail/job.ts";
 import { type GmailSyncServices, transact } from "../channels/gmail/sync-binding.ts";
+import type { WorkScope } from "../jobs/database.ts";
 import { JOB_MAX_RETRY_MS } from "../jobs/queue.ts";
 import { id, integer } from "../jobs/values.ts";
 import { MAX_WAIT_MS, nextTick } from "../kernel/clock.ts";
@@ -31,7 +32,7 @@ export interface GmailRescan {
 	readonly kept: number;
 }
 
-interface Row extends GmailRescan {
+export interface GmailRescanNotes extends GmailRescan {
 	readonly userId: string;
 	readonly pluginInstanceId: string;
 	readonly ownerEpoch: number;
@@ -39,6 +40,11 @@ interface Row extends GmailRescan {
 	/** The failures in a row, and when Gmail may be asked again after the last one. */
 	readonly attempts: number;
 	readonly nextAt: number;
+	/** The date of the oldest stored mail, once the mail from before the pass has its turn. */
+	readonly olderSince: number | null;
+	/** Where its listing goes on, and after how many pages. Null until all of it has been noted. */
+	readonly olderCursor: string | null;
+	readonly olderPages: number | null;
 }
 
 interface Check {
@@ -61,11 +67,12 @@ function refuse(): never {
 	throw new Error("Gmail rescan refused");
 }
 
-function row(sql: SqlReader, accountId: string): Row | undefined {
-	return sql.get<Row>(
+function row(sql: SqlReader, accountId: string): GmailRescanNotes | undefined {
+	return sql.get<GmailRescanNotes>(
 		`SELECT scan_id AS scanId,user_id AS userId,generation,plugin_instance_id AS pluginInstanceId,
  owner_epoch AS ownerEpoch,mode,since,scanned_at AS scannedAt,completed_at AS completedAt,
- attempts,next_at AS nextAt,removed,kept
+ attempts,next_at AS nextAt,removed,kept,
+ older_since AS olderSince,older_cursor AS olderCursor,older_pages AS olderPages
  FROM main.gmail_rescans WHERE account_id=?`,
 		[id(accountId)],
 	);
@@ -82,6 +89,15 @@ export function deleteGmailRescan(sql: SqlTransaction, accountId: string): numbe
 	const account = [id(accountId)];
 	sql.run("DELETE FROM main.gmail_rescan_checks WHERE account_id=?", account);
 	return sql.run("DELETE FROM main.gmail_rescans WHERE account_id=?", account).changes;
+}
+
+/** The date of the oldest stored mail, or later than any mail when there is none. */
+function oldestMail(sql: SqlReader, { accountId, generation }: MetadataAccountRef): number {
+	const oldest = sql.get<{ at: number | null }>(
+		"SELECT min(internal_date) AS at FROM main.content_messages WHERE account_id=? AND generation=?",
+		[accountId, generation],
+	);
+	return oldest?.at ?? Number.MAX_SAFE_INTEGER;
 }
 
 /**
@@ -112,6 +128,7 @@ export function recordGmailRescan(
   WHERE o.scan_id=? AND p.resync_count=? AND o.kind='email.message')`,
 		[accountId, generation, since, id(scan.scanId), scan.resyncCount],
 	).changes;
+	const older = oldestMail(sql, account);
 	const { changes } = sql.run(
 		`INSERT INTO main.gmail_rescans(account_id,user_id,generation,plugin_instance_id,owner_epoch,mode,
  scan_id,since,scanned_at,attempts,next_at,removed,kept,completed_at)
@@ -120,7 +137,7 @@ export function recordGmailRescan(
   plugin_instance_id=excluded.plugin_instance_id,owner_epoch=excluded.owner_epoch,mode=excluded.mode,
   scan_id=excluded.scan_id,since=excluded.since,scanned_at=excluded.scanned_at,
   attempts=0,next_at=CASE generation WHEN excluded.generation THEN next_at ELSE 0 END,
-  removed=0,kept=0,completed_at=excluded.completed_at
+  removed=0,kept=0,completed_at=excluded.completed_at,older_since=NULL,older_cursor=NULL,older_pages=NULL
  WHERE user_id=excluded.user_id AND generation<=excluded.generation`,
 		[
 			accountId,
@@ -132,10 +149,79 @@ export function recordGmailRescan(
 			scan.scanId,
 			since,
 			integer(now),
-			unlisted === 0 ? now : null,
+			unlisted === 0 && older >= since ? now : null,
 		],
 	);
 	if (changes !== 1) refuse();
+}
+
+/** The notes to go on with now, or how long to wait. Those of an earlier connection are dropped. */
+export function openGmailRescan(
+	{ clock, cursors }: GmailSyncServices,
+	scope: WorkScope,
+	sql: SqlTransaction,
+	account: MetadataAccountRef,
+): GmailRescanNotes | GmailTaskStep {
+	const { accountId, generation } = account;
+	const { ownerId } = current.call(cursors, scope, account);
+	const scan = row(sql, accountId);
+	if (scan === undefined) return idle(MAX_WAIT_MS);
+	if (
+		scan.userId !== ownerId ||
+		scan.generation !== generation ||
+		scan.pluginInstanceId !== account.pluginInstanceId ||
+		scan.ownerEpoch !== account.ownerEpoch ||
+		scan.mode !== account.mode
+	) {
+		deleteGmailRescan(sql, accountId);
+		return idle(MAX_WAIT_MS);
+	}
+	if (scan.completedAt !== null) return idle(MAX_WAIT_MS);
+	const now = integer(clock.wallMs());
+	const state = readGmailSyncState(sql, { accountId, userId: ownerId, generation });
+	// The end of a listing replaces this pass with its own.
+	if (!gmailInStep(state, now) || gmailListingOpen(sql, account)) return idle(MAX_WAIT_MS);
+	// No pause is ever longer than this, unless the clock was set back.
+	return scan.nextAt > now && scan.nextAt <= now + JOB_MAX_RETRY_MS
+		? idle(nextTick(now, scan.nextAt))
+		: scan;
+}
+
+/** Writes into a pass's notes, unless another pass has made its own meanwhile. */
+export function noteGmailRescan(
+	{ cursors, database }: GmailSyncServices,
+	account: MetadataAccountRef,
+	scanId: string,
+	work: (sql: SqlTransaction, scan: GmailRescanNotes) => GmailTaskStep,
+): GmailTaskStep {
+	try {
+		return transact(database, (scope, sql) => {
+			current.call(cursors, scope, account);
+			const scan = row(sql, account.accountId);
+			return scan?.scanId === scanId ? work(sql, scan) : idle(STALE_MS);
+		});
+	} catch {
+		return idle(STALE_MS);
+	}
+}
+
+/** Lets everything that is left wait after a failure: longer every time. */
+export function pauseGmailRescan(
+	sql: SqlTransaction,
+	{ clock }: GmailSyncServices,
+	accountId: string,
+	failed: number,
+	retryAfterMs = 0,
+): GmailTaskStep {
+	const attempts = Math.min(MAX_ATTEMPTS, failed + 1);
+	const pauseMs = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
+	const waitMs = Math.max(pauseMs, retryAfterMs);
+	sql.run("UPDATE main.gmail_rescans SET attempts=?,next_at=? WHERE account_id=?", [
+		attempts,
+		integer(clock.wallMs()) + waitMs,
+		accountId,
+	]);
+	return idle(waitMs);
 }
 
 /** Accepts a message's bytes only to drop them: the check needs to know that it still exists. */
@@ -155,8 +241,11 @@ function discard(): JsonMemberWriter {
  */
 export class GmailRescanCheck implements GmailAccountTask {
 	readonly #services: GmailSyncServices;
-	constructor(services: GmailSyncServices) {
+	readonly #older: boolean;
+	/** `older` takes the mail from before the pass, and nothing else. */
+	constructor(services: GmailSyncServices, older = false) {
 		this.#services = services;
+		this.#older = older;
 	}
 
 	async step(account: MetadataAccountRef, signal: AbortSignal): Promise<GmailTaskStep> {
@@ -169,6 +258,7 @@ export class GmailRescanCheck implements GmailAccountTask {
 		if ("worked" in next) return next;
 		const read = await readGmailMessage(this.#services, account, next.messageId, {
 			lane: "background",
+			anyAge: true,
 			openRaw: discard,
 			signal,
 		});
@@ -192,27 +282,15 @@ export class GmailRescanCheck implements GmailAccountTask {
 		}
 	}
 
-	/** The next message to ask about. Marks the rescan complete once none is left. */
+	/** The next message to ask about. Once none is left, older mail has its turn or all is done. */
 	#next(account: MetadataAccountRef): Check | GmailTaskStep {
-		const { clock, cursors, database } = this.#services;
+		const { clock, database } = this.#services;
 		return transact(database, (scope, sql) => {
-			const { ownerId } = current.call(cursors, scope, account);
-			const scan = row(sql, account.accountId);
-			if (scan === undefined) return idle(MAX_WAIT_MS);
-			if (!this.#current(scan, account, ownerId)) {
-				deleteGmailRescan(sql, account.accountId);
-				return idle(MAX_WAIT_MS);
-			}
-			if (scan.completedAt !== null) return idle(MAX_WAIT_MS);
+			const scan = openGmailRescan(this.#services, scope, sql, account);
+			if ("worked" in scan) return scan;
+			if (this.#older !== (scan.olderSince !== null)) return idle(MAX_WAIT_MS);
 			const { accountId, generation } = account;
 			const { scanId } = scan;
-			const now = integer(clock.wallMs());
-			const state = readGmailSyncState(sql, { accountId, userId: ownerId, generation });
-			// The end of a listing replaces this pass with its own.
-			if (!gmailInStep(state, now) || gmailListingOpen(sql, account)) return idle(MAX_WAIT_MS);
-			// No pause is ever longer than this, unless the clock was set back.
-			if (scan.nextAt > now && scan.nextAt <= now + JOB_MAX_RETRY_MS)
-				return idle(nextTick(now, scan.nextAt));
 			const next = sql.get<{ messageId: string; tries: number; stored: number }>(
 				`SELECT c.message_id AS messageId,c.tries,m.id IS NOT NULL AS stored
  FROM main.gmail_rescan_checks c
@@ -228,23 +306,14 @@ export class GmailRescanCheck implements GmailAccountTask {
 				this.#checked(sql, account, check);
 				return WORKED;
 			}
-			sql.run("UPDATE main.gmail_rescans SET completed_at=? WHERE account_id=? AND scan_id=?", [
-				now,
-				accountId,
-				scanId,
-			]);
+			const oldest = oldestMail(sql, account);
+			const more = !this.#older && oldest < scan.since;
+			sql.run(
+				`UPDATE main.gmail_rescans SET ${more ? "older_since" : "completed_at"}=? WHERE account_id=? AND scan_id=?`,
+				[more ? oldest : integer(clock.wallMs()), accountId, scanId],
+			);
 			return WORKED;
 		});
-	}
-
-	#current(scan: Row, account: MetadataAccountRef, ownerId: string): boolean {
-		return (
-			scan.userId === ownerId &&
-			scan.generation === account.generation &&
-			scan.pluginInstanceId === account.pluginInstanceId &&
-			scan.ownerEpoch === account.ownerEpoch &&
-			scan.mode === account.mode
-		);
 	}
 
 	#store(
@@ -272,45 +341,22 @@ export class GmailRescanCheck implements GmailAccountTask {
 	}
 
 	#keep(account: MetadataAccountRef, check: Check): GmailTaskStep {
-		return this.#settle(account, check, (sql) => {
+		return noteGmailRescan(this.#services, account, check.scanId, (sql) => {
 			this.#advance(sql, account, check, "kept");
 			return WORKED;
 		});
 	}
 
-	/** Puts a message without an answer behind the others, which wait as well: longer every time. */
+	/** Puts a message without an answer behind the others, which wait as well. */
 	#postpone(account: MetadataAccountRef, check: Check, retryAfterMs = 0): GmailTaskStep {
-		return this.#settle(account, check, (sql, scan) => {
-			const attempts = Math.min(MAX_ATTEMPTS, scan.attempts + 1);
-			const pauseMs = Math.min(LONGEST_RETRY_MS, FIRST_RETRY_MS * 2 ** (attempts - 1));
-			const waitMs = Math.max(pauseMs, retryAfterMs);
+		const { accountId } = account;
+		return noteGmailRescan(this.#services, account, check.scanId, (sql, { attempts }) => {
 			sql.run(
 				"UPDATE main.gmail_rescan_checks SET tries=tries+1 WHERE account_id=? AND tries=? AND message_id=?",
-				[account.accountId, check.tries, check.messageId],
+				[accountId, check.tries, check.messageId],
 			);
-			sql.run("UPDATE main.gmail_rescans SET attempts=?,next_at=? WHERE account_id=?", [
-				attempts,
-				integer(this.#services.clock.wallMs()) + waitMs,
-				account.accountId,
-			]);
-			return idle(waitMs);
+			return pauseGmailRescan(sql, this.#services, accountId, attempts, retryAfterMs);
 		});
-	}
-
-	/** Notes what became of a message, unless another pass has made its own notes meanwhile. */
-	#settle(
-		account: MetadataAccountRef,
-		{ scanId }: Check,
-		work: (sql: SqlTransaction, scan: Row) => GmailTaskStep,
-	): GmailTaskStep {
-		try {
-			return transact(this.#services.database, (_scope, sql) => {
-				const scan = row(sql, account.accountId);
-				return scan?.scanId === scanId ? work(sql, scan) : idle(STALE_MS);
-			});
-		} catch {
-			return idle(STALE_MS);
-		}
 	}
 
 	#checked(

@@ -4,7 +4,7 @@ import { GMAIL_HISTORY_DAYS, type GmailFlowStart, type GmailFlowStatus } from ".
 import type { GoogleAppState } from "./gmail-texts.ts";
 
 /** Goes with the text of the disclosure step: a changed text needs the next number. */
-export const GMAIL_DISCLOSURE_VERSION = 1;
+export const GMAIL_DISCLOSURE_VERSION = 2;
 
 export type SignInStep = "access" | "mailbox" | "google-app" | "disclosure";
 /** What the owner entered so far, as entered. */

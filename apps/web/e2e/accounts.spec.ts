@@ -77,7 +77,7 @@ test("connects a mailbox with the keyboard alone, and the focus follows each ste
 	await press(page, "Agree and continue to Google");
 	await expect(step(page, "Adding a mailbox")).toBeFocused();
 	expect(await page.evaluate(() => window.accounts.starts)).toEqual([
-		{ mode: "read_only", disclosureVersion: 1, historyLimitDays: 45, alias: "dytest-mail" },
+		{ mode: "read_only", disclosureVersion: 2, historyLimitDays: 45, alias: "dytest-mail" },
 	]);
 
 	await expect(page.getByText("Choose the client file of your Google app")).toBeVisible();

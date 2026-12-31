@@ -93,8 +93,15 @@ const NOTHING_OPEN: ConversationSnapshot = Object.freeze({ status: "none", conve
 const REPLY = ".inbox-workspace__composer";
 const PANES = `.mail-search__results, .inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
 
+/** The hub fetches no older mail, however many days of history the owner chose. */
+const MAIL_DAYS = 7;
+const NOT_LISTED =
+	"Some mail is only in Gmail: what was more than seven days old when your hub found it, " +
+	"mail over 5 MB, and what goes beyond 1,000 mails or 256 MB in a week.";
+
 function accountNote(account: Account, empty: boolean): string | undefined {
-	const { historyLimitDays: days } = account;
+	const { channel, historyLimitDays } = account;
+	const days = channel === "email" ? Math.min(MAIL_DAYS, historyLimitDays) : historyLimitDays;
 	switch (account.status) {
 		case "paused":
 			return "This account is paused, so new messages don't arrive until it runs again.";
@@ -345,13 +352,16 @@ export function InboxView({
 		place: listPlace,
 		intents: { selectConversation, retry: conversations.retry },
 		footer: rows !== undefined && (
-			<PageControls
-				older={rows.older}
-				refresh={rows.refresh}
-				words={CONVERSATION_WORDS}
-				onOlder={conversations.loadOlder}
-				onUpdate={conversations.retry}
-			/>
+			<>
+				<PageControls
+					older={rows.older}
+					refresh={rows.refresh}
+					words={CONVERSATION_WORDS}
+					onOlder={conversations.loadOlder}
+					onUpdate={conversations.retry}
+				/>
+				{mailAccountId !== null && rows.older === "none" && <p>{NOT_LISTED}</p>}
+			</>
 		),
 	};
 	const conversationView: InboxWorkspaceProps["conversationView"] = {

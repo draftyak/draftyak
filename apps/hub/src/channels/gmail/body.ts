@@ -166,7 +166,7 @@ export class GmailBodies implements GmailAccountTask {
 	readonly #options: GmailBodiesOptions;
 	readonly #keepMs: number;
 	readonly #requests = new Map<string, Request[]>();
-	readonly #ahead = new Map<string, { messageId: string; stop: AbortController }>();
+	readonly #ahead = new Map<string, { messageId: string | null; stop: AbortController }>();
 	/** The raw messages whose bytes are still on their way. */
 	readonly #arriving = new Set<string>();
 	constructor(options: GmailBodiesOptions) {
@@ -294,13 +294,23 @@ export class GmailBodies implements GmailAccountTask {
 		);
 	}
 
-	/** Runs work nobody waits for, and breaks it off once somebody opens another message. */
-	async #aside(
-		{ accountId }: MetadataAccountRef,
-		messageId: string,
+	/** Runs a step of other work that nobody waits for. It gives way to every body that is opened. */
+	async background(
+		account: MetadataAccountRef,
 		signal: AbortSignal,
-		work: (signal: AbortSignal) => Promise<GmailBodyFetch>,
-	): Promise<GmailBodyFetch> {
+		step: (signal: AbortSignal) => Promise<GmailTaskStep>,
+	): Promise<GmailTaskStep> {
+		if (this.#requests.has(account.accountId)) return idle(BUSY_MS);
+		return this.#aside(account, null, signal, step);
+	}
+
+	/** Runs work nobody waits for, and breaks it off once somebody opens another message. */
+	async #aside<T>(
+		{ accountId }: MetadataAccountRef,
+		messageId: string | null,
+		signal: AbortSignal,
+		work: (signal: AbortSignal) => Promise<T>,
+	): Promise<T> {
 		const ahead = { messageId, stop: new AbortController() };
 		this.#ahead.set(accountId, ahead);
 		try {

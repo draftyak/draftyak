@@ -50,15 +50,19 @@ const TITLES: Readonly<Record<SignInStep, string>> = {
 const ACCOUNT_MODES: readonly Account["mode"][] = ["full", "read_only"];
 
 // GMAIL_DISCLOSURE_VERSION names this text.
+const DISCLOSURE_COPY: readonly string[] = [
+	"The hub keeps a copy of this mailbox on its own computer: mail that is at most seven days old " +
+		"when the hub finds it, up to 5 MB each and 1,000 mails or 256 MB in a week.",
+	"It notes only the date, size and labels of all other mail from the days you chose on, " +
+		"and does not show that mail here.",
+];
 const DISCLOSURE: Readonly<Record<Account["mode"], readonly string[]>> = {
 	full: [
-		"The hub keeps a copy of this mailbox on its own computer: the days you chose, then all new mail.",
 		"It sends only what you approve, and it can archive, label and mark messages as you ask.",
 		"A message you schedule stays on the hub's computer, with its attachments, until it is sent, " +
 			"and the hub keeps what it sent.",
 	],
 	read_only: [
-		"The hub keeps a copy of this mailbox on its own computer: the days you chose, then all new mail.",
 		"It asks Google for reading only, so it cannot send, schedule or organize anything there.",
 	],
 };
@@ -189,7 +193,7 @@ function StepFields({
 					<TextField
 						name="days"
 						label="Days of history"
-						help={`How far back the hub fetches mail at first, from ${GMAIL_HISTORY_DAYS.min} to ${GMAIL_HISTORY_DAYS.max} days.`}
+						help={`How far back the hub notes the date, size and labels of your mail, from ${GMAIL_HISTORY_DAYS.min} to ${GMAIL_HISTORY_DAYS.max} days. The mail shown here starts with the last seven days, whatever you choose.`}
 						value={draft.days}
 						problem={problems.days}
 						numeric
@@ -248,7 +252,7 @@ function Disclosure({ draft }: { readonly draft: SignInDraft }): ReactElement {
 			</dl>
 			<h4>What you agree to, version {GMAIL_DISCLOSURE_VERSION}</h4>
 			<ul>
-				{[...DISCLOSURE[mode], ...DISCLOSURE_END].map((sentence) => (
+				{[...DISCLOSURE_COPY, ...DISCLOSURE[mode], ...DISCLOSURE_END].map((sentence) => (
 					<li key={sentence}>{sentence}</li>
 				))}
 			</ul>

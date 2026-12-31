@@ -102,7 +102,12 @@ const sent = (input: DesktopFixture, operation: string): unknown[] =>
 		.map(({ call }) =>
 			call.body === null ? call.id : JSON.parse(new TextDecoder().decode(call.body)),
 		);
-const started = gmailFlow({ alias: "dytest-new", mode: "read_only", historyLimitDays: 45 });
+const started = gmailFlow({
+	alias: "dytest-new",
+	mode: "read_only",
+	historyLimitDays: 45,
+	disclosureVersion: 2,
+});
 /** The accounts once the hub has connected the new mailbox. */
 const withNew = accountPage([mailbox(50), mailbox(61)]);
 const failed = (changes: Partial<GmailFlowStatus> = {}): GmailFlowStatus =>
@@ -271,7 +276,7 @@ describe("the list of accounts", () => {
 
 	it("starts no sign-in for an account that agreed to a newer text", async () => {
 		await open(({ answers }) => {
-			answers.pageAccounts = accountPage([mailbox(50, { disclosureVersion: 2 })]);
+			answers.pageAccounts = accountPage([mailbox(50, { disclosureVersion: 3 })]);
 		});
 		expect(row("dytest-50").textContent).toContain("Update the app first.");
 		expect(missing(/Sign in again/)).toBe(true);
@@ -306,7 +311,7 @@ describe("the choices before Google", () => {
 		expect(document.activeElement).toBe(heading("Before you go to Google"));
 		expect(said()).toContain("step 4 of 4");
 		expect(screen.getByRole("heading", { level: 4 }).textContent).toBe(
-			"What you agree to, version 1",
+			"What you agree to, version 2",
 		);
 		expect(said()).toContain("cannot send, schedule or organize anything");
 		for (const choice of ["Read-only", "45", "dytest-new", "In testing"])
@@ -318,10 +323,31 @@ describe("the choices before Google", () => {
 		await waitFor(() => expect(said()).toContain(PHASES["awaiting-client"]));
 		expect(document.activeElement).toBe(heading("Adding a mailbox"));
 		expect(sent(input, "startGmailFlow")).toEqual([
-			{ mode: "read_only", disclosureVersion: 1, historyLimitDays: 45, alias: "dytest-new" },
+			{ mode: "read_only", disclosureVersion: 2, historyLimitDays: 45, alias: "dytest-new" },
 		]);
 		for (const choice of ["Read-only", "45", "dytest-new", "In testing"])
 			expect(region().querySelector("dl")?.textContent).toContain(choice);
+	});
+
+	it.each(["Full access", "Read-only"])("says which mail is copied with %s", async (access) => {
+		await open();
+		press("Add a Gmail mailbox");
+		fireEvent.click(screen.getByLabelText(access));
+		press("Continue");
+		expect(said()).toContain(
+			"How far back the hub notes the date, size and labels of your mail, from 7 to 90 days. " +
+				"The mail shown here starts with the last seven days, whatever you choose.",
+		);
+		press("Continue");
+		fireEvent.click(screen.getByLabelText("Published"));
+		press("Continue");
+		const terms = screen.getByRole("heading", { level: 4 }).nextElementSibling?.children ?? [];
+		expect([...terms].slice(0, 2).map((term) => term.textContent)).toEqual([
+			"The hub keeps a copy of this mailbox on its own computer: mail that is at most seven days " +
+				"old when the hub finds it, up to 5 MB each and 1,000 mails or 256 MB in a week.",
+			"It notes only the date, size and labels of all other mail from the days you chose on, " +
+				"and does not show that mail here.",
+		]);
 	});
 
 	it("moves the focus to each step also when a press gives the button none", async () => {
@@ -435,7 +461,12 @@ describe("the choices before Google", () => {
 	});
 
 	it("signs a known account in again without asking for its history or name", async () => {
-		const known = gmailFlow({ reconnect: true, accountId: id(50), alias: "dytest-50" });
+		const known = gmailFlow({
+			reconnect: true,
+			accountId: id(50),
+			alias: "dytest-50",
+			disclosureVersion: 2,
+		});
 		const input = await open(({ answers }) => {
 			answers.startGmailFlow = known;
 		});
@@ -452,7 +483,7 @@ describe("the choices before Google", () => {
 		expect(said()).toContain("The mailbox stays as it is until you approve the sign-in");
 		expect(said()).not.toContain("Nothing is connected");
 		expect(sent(input, "startGmailFlow")).toEqual([
-			{ mode: "full", disclosureVersion: 1, accountId: id(50) },
+			{ mode: "full", disclosureVersion: 2, accountId: id(50) },
 		]);
 	});
 

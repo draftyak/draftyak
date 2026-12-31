@@ -1,4 +1,5 @@
 import type { NativeMailIngestor } from "../../content/ingest.ts";
+import { GmailOlderMail } from "../../sync/gmail-older.ts";
 import { GmailRescanCheck } from "../../sync/gmail-rescan.ts";
 import type { NativeParsedStore } from "../../sync/parsed.ts";
 import type { NativeRawStore } from "../../sync/raw-store.ts";
@@ -44,6 +45,7 @@ export function createGmailSyncService(options: GmailSyncServiceOptions): GmailS
 			polling,
 			new GmailRescanCheck(services),
 			new GmailPrefetch({ services, bodies }),
+			new GmailOlderMail(services, bodies),
 			new GmailBodyEviction(services, bodies),
 		],
 	});

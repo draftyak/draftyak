@@ -27,6 +27,7 @@ interface Fetch {
 const current = NativeSyncCursors.prototype.current;
 const getAccount = NativeAccounts.prototype.get;
 
+// The sign-in's disclosure and the inbox name these limits.
 export const GMAIL_PREFETCH_DAYS = 7;
 export const GMAIL_PREFETCH_LIMIT = 1_000;
 export const GMAIL_PREFETCH_BYTES: number = 256 * 1024 * 1024;

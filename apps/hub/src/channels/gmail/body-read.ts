@@ -1,4 +1,8 @@
-import type { BlobRef, EmailMessageChange } from "@draftyak/protocol/normalized-change";
+import type {
+	BlobRef,
+	EmailMessageChange,
+	NormalizedChange,
+} from "@draftyak/protocol/normalized-change";
 import { NativeAccounts } from "../../accounts/records.ts";
 import type { WorkScope } from "../../jobs/database.ts";
 import { type JobLease, JobQueue } from "../../jobs/queue.ts";
@@ -43,6 +47,8 @@ export type GmailMessageRead =
 
 export interface GmailMessageReadOptions {
 	readonly lane: GmailReadLane;
+	/** Reads a message that is older than the account's history too. One that is opened always is. */
+	readonly anyAge?: boolean;
 	readonly signal: AbortSignal;
 	readonly openRaw: () => JsonMemberWriter;
 }
@@ -92,7 +98,7 @@ function target(
 	services: GmailSyncServices,
 	ref: MetadataAccountRef,
 	messageId: string,
-	lane: GmailReadLane,
+	anyAge: boolean,
 ): Target | "missing" | "outside" {
 	const { accounts, clock, cursors, database } = services;
 	return transact(database, (scope, sql) => {
@@ -108,7 +114,7 @@ function target(
 		const account = getAccount.call(accounts, scope, ownerId, ref.accountId)?.account;
 		const since = integer(clock.wallMs()) - integer(account?.historyLimitDays, 1) * DAY_MS;
 		// The limit is for what the hub fetches by itself. The owner may open any mail in the lists.
-		if (lane !== "body" && row.internalDate < since) return "outside";
+		if (!anyAge && row.internalDate < since) return "outside";
 		return { providerId: row.providerId, afterId: row.afterId, checkpoint };
 	});
 }
@@ -122,13 +128,13 @@ export function releaseGmailRead(services: GmailSyncServices, lease: JobLease): 
 	}
 }
 
-/** Stores the one change a read proved, together with its job. The mailbox position stays put. */
+/** Stores the changes a read proved, together with its job. The mailbox position stays put. */
 export function applyGmailRead(
 	services: GmailSyncServices,
 	scope: WorkScope,
 	ref: MetadataAccountRef,
 	{ checkpoint, lease }: GmailMessageLease,
-	change: EmailMessageChange | { readonly kind: "email.deleted"; readonly providerId: string },
+	...changes: readonly NormalizedChange[]
 ): void {
 	const { cursor, revision } = checkpoint;
 	if (cursor === null) throw new Error("Gmail mailbox has no position");
@@ -137,7 +143,7 @@ export function applyGmailRead(
 		expectedCursor: cursor,
 		expectedRevision: revision,
 		cursor,
-		changes: [change],
+		changes,
 	});
 }
 
@@ -160,11 +166,11 @@ export async function readGmailMessage(
 	options: GmailMessageReadOptions,
 ): Promise<GmailMessageRead> {
 	const { budget, channel, clock, cursors, database, engine, jobs } = services;
-	const { lane, openRaw, signal } = options;
+	const { lane, anyAge = lane === "body", openRaw, signal } = options;
 	if (signal.aborted) return CANCELLED;
 	let found: Target | "missing" | "outside";
 	try {
-		found = target(services, ref, messageId, lane);
+		found = target(services, ref, messageId, anyAge);
 	} catch {
 		return STALE;
 	}
@@ -183,7 +189,7 @@ export async function readGmailMessage(
 			afterId,
 			limit: 1,
 			maxAttempts: 1,
-			anyAge: lane === "body",
+			anyAge,
 		});
 		if (!claimed) {
 			reservation.settle(0);

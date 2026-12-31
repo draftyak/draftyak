@@ -595,9 +595,18 @@ describe("searching the mail", () => {
 		await type("none");
 		expect(status()).toBe("No mail found.");
 		expect(screen.getByText(/still loading older mail/)).toBeDefined();
-		expect(screen.getByText(/back to 1970-01-01 00:00:01 UTC, without trash/)).toBeDefined();
+		expect(
+			screen.getByText(
+				"Your hub searches the mail whose text it keeps, back to 1970-01-01 00:00:01 UTC, " +
+					"without trash and spam. It finds other mail from the list again once you open it.",
+			),
+		).toBeDefined();
 		await type("nothing");
-		expect(screen.getByText("Your hub has no mail of this account yet.")).toBeDefined();
+		expect(
+			screen.getByText(
+				"Your hub keeps no text of this account's mail, so it has nothing to search.",
+			),
+		).toBeDefined();
 		expect(screen.queryByText(/still loading older mail/)).toBeNull();
 		await type("..");
 		expect(status()).toBe("Type a letter or a number to search.");
@@ -669,6 +678,8 @@ describe("searching the mail", () => {
 		expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
 		await h.answer("list", { accountId: SECOND, conversations: [], nextBefore: null });
 		expect(screen.getByRole("searchbox", { name: "Filter loaded conversations" })).toBeDefined();
+		expect(screen.getByText(/those of the last 30 days and new ones/)).toBeDefined();
+		expect(screen.queryByText(/only in Gmail/)).toBeNull();
 		press(button(/work-mail/));
 		await h.answer("list", conversations([conversation(1)]));
 		expect((field() as HTMLInputElement).value).toBe("");
@@ -749,6 +760,18 @@ describe("pages and refreshes on screen", () => {
 		await h.answer("list", conversations([conversation(1)]));
 		expect(screen.queryByRole("button", { name: "Show more conversations" })).toBeNull();
 		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Inbox" }));
+	});
+
+	it("says at the end of the list which mail is only in Gmail", async () => {
+		const sentence =
+			"Some mail is only in Gmail: what was more than seven days old when your hub found it, " +
+			"mail over 5 MB, and what goes beyond 1,000 mails or 256 MB in a week.";
+		const h = mount();
+		await h.answer("list", conversations([conversation(2)], `20.${id(2)}`));
+		expect(screen.queryByText(sentence)).toBeNull();
+		press(button("Show more conversations"));
+		await h.answer("list", conversations([conversation(1)]));
+		expect(screen.getByText(sentence)).toBeDefined();
 	});
 
 	it("puts older messages above and hands the focus to the open one at the end", async () => {
@@ -912,7 +935,7 @@ describe("accounts", () => {
 		[
 			"empty",
 			{},
-			"This account has no messages yet: those of the last 30 days and new ones appear here by themselves.",
+			"This account has no messages yet: those of the last 7 days and new ones appear here by themselves.",
 		],
 		[
 			"empty one-day",

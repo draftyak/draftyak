@@ -126,8 +126,8 @@ describe("a complete pass", () => {
 		expect(ids()).toHaveLength(4);
 	});
 
-	it("never asks about mail outside the pass: older, or stored after it ended", async () => {
-		const { box, sync, check, expired } = await setup();
+	it("asks neither about mail stored after it, nor about older mail before that has its turn", async () => {
+		const { box, sync, check, journal, expired } = await setup();
 		await expired(mail(1), mail(2));
 		box.f.store.write((sql) =>
 			sql.run("UPDATE content_messages SET internal_date=? WHERE provider_id='DYTEST-m4'", [
@@ -143,6 +143,18 @@ describe("a complete pass", () => {
 		expect(await check()).toMatchObject({ worked: false });
 		expect(box.bodyCalls.map(({ message }) => message.providerId)).toEqual(["DYTEST-m3"]);
 		expect(box.messages()).toHaveLength(4);
+		expect(journal()).toMatchObject({ completedAt: null });
+	});
+
+	it("asks about a message as well that has grown older than the history since", async () => {
+		const { box, sync, check, journal, later, expired } = await setup();
+		await expired(mail(1), mail(2), mail(3));
+		await sync();
+		await later(31 * DAY_MS);
+		box.bodyAnswers.push(GONE);
+		expect(await check()).toEqual(DONE);
+		expect(await check()).toEqual(DONE);
+		expect(journal()).toMatchObject({ completedAt: box.clock.wallMs(), removed: 1, kept: 0 });
 	});
 });
 

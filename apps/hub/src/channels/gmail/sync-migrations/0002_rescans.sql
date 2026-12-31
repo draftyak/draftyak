@@ -12,7 +12,10 @@ CREATE TABLE gmail_rescans (
  next_at INTEGER NOT NULL CHECK(next_at BETWEEN 0 AND 9007199254740991),
  removed INTEGER NOT NULL CHECK(removed BETWEEN 0 AND 9007199254740991),
  kept INTEGER NOT NULL CHECK(kept BETWEEN 0 AND 9007199254740991),
- completed_at INTEGER CHECK(completed_at IS NULL OR completed_at BETWEEN 0 AND 9007199254740991)
+ completed_at INTEGER CHECK(completed_at IS NULL OR completed_at BETWEEN 0 AND 9007199254740991),
+ older_since INTEGER CHECK(older_since IS NULL OR older_since BETWEEN 0 AND 9007199254740991),
+ older_cursor TEXT CHECK(older_cursor IS NULL OR length(CAST(older_cursor AS BLOB)) BETWEEN 1 AND 4096),
+ older_pages INTEGER CHECK(older_pages IS NULL OR older_pages BETWEEN 0 AND 4096)
 ) STRICT;
 
 CREATE TABLE gmail_rescan_checks (

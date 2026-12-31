@@ -40,7 +40,7 @@ export interface ClaimSyncMessage {
 	readonly afterId: string | null;
 	readonly limit: number;
 	readonly maxAttempts?: number;
-	/** Takes a message that is older than the account's history too: the owner opened it. */
+	/** Takes a message that is older than the account's history too: it is opened, or checked. */
 	readonly anyAge?: boolean;
 }
 

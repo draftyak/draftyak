@@ -183,8 +183,8 @@ export function MailSearchResults({
 					{footer}
 					<p>
 						{ready.oldestAt === null
-							? "Your hub has no mail of this account yet."
-							: `Your hub searches the mail it keeps, back to ${displayTime(ready.oldestAt).text}, without trash and spam.`}
+							? "Your hub keeps no text of this account's mail, so it has nothing to search."
+							: `Your hub searches the mail whose text it keeps, back to ${displayTime(ready.oldestAt).text}, without trash and spam. It finds other mail from the list again once you open it.`}
 					</p>
 				</>
 			)}

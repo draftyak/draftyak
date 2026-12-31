@@ -493,6 +493,37 @@ describe("a mailbox behind the real plugin", () => {
 		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "delta"]);
 	});
 
+	it("brings older mail up to date as well once the history has expired", async () => {
+		const { box, channel, fake, add, ids, serve, until, readable } = await setup();
+		for (const id of ["read", "deleted", "trashed"]) add(id, 25 * DAY_MS, ["INBOX", "UNREAD"]);
+		add("recent", DAY_MS);
+		serve();
+		await until(() => readable().length === 1);
+		expect(ids()).toHaveLength(4);
+		fake.setLabels("read", ["INBOX"]);
+		fake.setLabels("trashed", ["TRASH"]);
+		fake.deleteMessage("deleted");
+		fake.expireHistory(fake.historyId);
+		add("unseen", 50 * DAY_MS);
+		channel.reads.length = 0;
+		box.clock.advance(10 * DAY_MS);
+		add("new", 0);
+		const labels = (id: string) =>
+			box.messages().find(({ providerId }) => providerId === id)?.labelIds;
+		const done = () => ids().length === 4 && labels("trashed")?.[0] === "TRASH";
+		for (let second = 0; second < 1_000 && !done(); second++) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			box.clock.advance(1_000);
+		}
+		expect(ids().toSorted()).toEqual(["new", "read", "recent", "trashed"]);
+		expect(labels("read")).toEqual(["INBOX"]);
+		expect(labels("trashed")).toEqual(["TRASH"]);
+		expect(readable()).toEqual(["new", "recent"]);
+		// The new mail was listed and its text read before the older mail had its turn.
+		const before = channel.reads.slice(0, channel.reads.lastIndexOf("profile"));
+		expect(before.filter((path) => path === "messages/new")).toHaveLength(3);
+	});
+
 	it("shows mail again as soon as its labels have changed, also while syncing is paused", async () => {
 		const { box, channel, fake, add, serve, until, readable } = await setup();
 		for (const id of ["one", "two", "unread"]) add(id, DAY_MS, ["INBOX", "UNREAD"]);
