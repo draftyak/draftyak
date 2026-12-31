@@ -36,6 +36,7 @@ beforeEach(async () => {
 	f = await fixture({
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
+		accounts: path.resolve(import.meta.dirname, "../../../src/accounts/migrations"),
 		credentials: path.resolve(import.meta.dirname, "../../../src/credentials/migrations"),
 		gmailcredentials: GMAIL_CREDENTIAL_MIGRATIONS,
 		gmailconnections: GMAIL_CONNECTION_MIGRATIONS,

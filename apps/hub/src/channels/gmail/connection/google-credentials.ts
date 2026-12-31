@@ -327,7 +327,8 @@ export class GmailCredentials {
 					try {
 						const signals = AbortSignal.any([closing, stop]),
 							response = await exchange("/revoke", body, this.#policy, signals);
-						if (response.status === 200) return "revoked";
+						// A web page in between can answer with 200 as well.
+						if (response.status === 200) return response.body === undefined ? "failed" : "revoked";
 						if (response.status !== 400 || member(response.body, "error") !== "invalid_token")
 							return "failed";
 						// A refresh that was cut off may have replaced this token, so Google not knowing
