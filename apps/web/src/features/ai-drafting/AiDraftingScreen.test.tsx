@@ -93,8 +93,8 @@ describe("the words for what the hub reports", () => {
 			"unknown-contact rate-limited on-demand-only DYTEST-new"
 		).split(" ");
 		const failures = (
-			"KEY_REFUSED RATE_LIMITED QUOTA_EXCEEDED TIMED_OUT UNAVAILABLE ROUTE_REFUSED DRAFT_CHANGED " +
-			"INVALID_OUTPUT REFUSED TRUNCATED UNEXPECTED INTERRUPTED CANCELLED DYTEST_NEW"
+			"KEY_REFUSED REQUEST_REFUSED RATE_LIMITED QUOTA_EXCEEDED TIMED_OUT UNAVAILABLE ROUTE_REFUSED " +
+			"DRAFT_CHANGED INVALID_OUTPUT REFUSED TRUNCATED UNEXPECTED INTERRUPTED CANCELLED DYTEST_NEW"
 		).split(" ");
 		const refusals = (
 			"conflict locked busy incomplete unreadable NOT_CHOSEN NOT_ALLOWED DISABLED MODEL_MISSING " +
@@ -102,7 +102,10 @@ describe("the words for what the hub reports", () => {
 			"INVALID_REQUEST CLIENT_INVALID_REQUEST LOST RUN_GONE DYTEST_NEW"
 		).split(" ");
 		expect(new Set(automatic.map(automaticRefusalText)).size).toBe(automatic.length);
-		expect(new Set(failures.map(draftFailureText)).size).toBe(failures.length);
+		for (const destination of ["cloud", "local"])
+			expect(new Set(failures.map((reason) => draftFailureText(reason, destination))).size).toBe(
+				failures.length,
+			);
 		expect(new Set(refusals.map(askRefusalText)).size).toBe(refusals.length);
 		for (const text of [automaticRefusalText, draftFailureText, askRefusalText])
 			for (const reason of ["constructor", ""]) expect(text(reason)).toBe(text("DYTEST_NEW"));

@@ -237,8 +237,14 @@ test("says why no suggestion came, and leaves the reply and the focus alone", as
 	}
 	await accessible(page);
 	for (const [reason, text] of [
-		["UNAVAILABLE", "The AI provider couldn't be reached or had a problem."],
-		["TIMED_OUT", "The AI provider took too long or wrote too much, so your hub stopped it."],
+		[
+			"UNAVAILABLE",
+			"The model server on your hub's computer couldn't be reached, was still starting or had a problem. Check that it is running, then ask again.",
+		],
+		[
+			"TIMED_OUT",
+			"The model on your hub's computer took too long to start or to go on, or wrote too much, so your hub stopped it. Load the model in its own program first, then ask again.",
+		],
 		["REFUSED", "The AI provider refused to write this reply."],
 	] as const) {
 		await ask.press("Enter");

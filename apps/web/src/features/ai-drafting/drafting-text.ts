@@ -21,6 +21,7 @@ export type AutomaticRefusal = keyof typeof AUTOMATIC_REFUSALS;
 
 const DRAFT_FAILURES = {
 	KEY_REFUSED: "The AI provider didn't accept its key or its sign-in.",
+	REQUEST_REFUSED: "The AI provider didn't accept the request. It may not offer the chosen model.",
 	RATE_LIMITED: "The AI provider is limiting requests right now.",
 	QUOTA_EXCEEDED: "Your usage limit with the AI provider is used up.",
 	TIMED_OUT: "The AI provider took too long or wrote too much, so your hub stopped it.",
@@ -38,6 +39,16 @@ const DRAFT_FAILURES = {
 
 /** Why a run ended without a suggestion, in the hub's words. */
 export type DraftFailure = keyof typeof DRAFT_FAILURES;
+
+/** What the owner can look after when the model runs on the hub's own computer. */
+const OWN_SERVER_FAILURES = {
+	REQUEST_REFUSED:
+		"The model server on your hub's computer didn't accept the request. It may not have the chosen model.",
+	TIMED_OUT:
+		"The model on your hub's computer took too long to start or to go on, or wrote too much, so your hub stopped it. Load the model in its own program first, then ask again.",
+	UNAVAILABLE:
+		"The model server on your hub's computer couldn't be reached, was still starting or had a problem. Check that it is running, then ask again.",
+} as const satisfies Partial<Record<DraftFailure, string>>;
 
 const ASK_REFUSALS = {
 	conflict:
@@ -94,9 +105,11 @@ export function automaticRefusalText(reason: string): string {
 	return known(AUTOMATIC_REFUSALS, reason) ?? "This screen doesn't know the reason.";
 }
 
-export function draftFailureText(reason: string): string {
+export function draftFailureText(reason: string, destination: string | null = null): string {
 	return (
-		known(DRAFT_FAILURES, reason) ?? "The suggestion failed for a reason this page doesn't know."
+		(destination === "local" ? known(OWN_SERVER_FAILURES, reason) : undefined) ??
+		known(DRAFT_FAILURES, reason) ??
+		"The suggestion failed for a reason this page doesn't know."
 	);
 }
 

@@ -91,7 +91,7 @@ function problemText(attempt: SuggestionAttempt | null): string | undefined {
 	if (attempt?.status === "running" && attempt.stop === "failed")
 		return "Your hub didn't confirm that it stopped. The suggestion may still arrive.";
 	return attempt?.status === "ended" && attempt.run.state === "FAILED"
-		? `${draftFailureText(attempt.run.reason ?? "")} No other AI provider was tried.`
+		? `${draftFailureText(attempt.run.reason ?? "", attempt.run.destination)} No other AI provider was tried.`
 		: undefined;
 }
 

@@ -393,6 +393,10 @@ describe("the provider of the account", () => {
 describe("how a run can end", () => {
 	it.each([
 		["KEY_REFUSED", "The AI provider didn't accept its key or its sign-in."],
+		[
+			"REQUEST_REFUSED",
+			"The AI provider didn't accept the request. It may not offer the chosen model.",
+		],
 		["RATE_LIMITED", "The AI provider is limiting requests right now."],
 		["QUOTA_EXCEEDED", "Your usage limit with the AI provider is used up."],
 		["TIMED_OUT", "The AI provider took too long or wrote too much, so your hub stopped it."],
@@ -418,6 +422,21 @@ describe("how a run can end", () => {
 		expect(body().value).toBe("Saved text 2");
 		expect(off(askButton())).toBe(false);
 		expect(h.openCalls()).toEqual([]);
+	});
+
+	it.each([
+		["REQUEST_REFUSED", /didn't accept the request\. It may not have the chosen model\. No other/u],
+		["TIMED_OUT", /Load the model in its own program first, then ask again\. No other/u],
+		["UNAVAILABLE", /Check that it is running, then ask again\. No other/u],
+		["INVALID_OUTPUT", /^The AI provider's answer couldn't be used as a reply\. No other/u],
+	])("says what the owner can do after %s from a server of their own", async (reason, text) => {
+		const h = await shown();
+		await started(h);
+		await looked(h, failed(reason, { destination: "local" }));
+		expect(problem()).toMatch(text);
+		expect(facts(LAST)).toMatchObject({
+			"Where it runs": "on the computer that your hub runs on",
+		});
 	});
 
 	it("reads the reply again when a change of what the run began with ended it", async () => {
