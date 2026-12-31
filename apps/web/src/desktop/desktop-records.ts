@@ -60,6 +60,8 @@ const cursor = z
 	.max(512)
 	.refine((text) => [...text].every((char) => char.charCodeAt(0) < 128));
 export const EventCursor: z.ZodType<string | null> = cursor.nullable();
+/** A draft's revision as a query names it, or 0 for the place before the first one. */
+export const RevisionNumber: z.ZodType<string> = z.string().regex(/^(?:0|[1-9][0-9]{0,14})$/);
 export const EventFrameReply: z.ZodType<EventFrame> = z.discriminatedUnion("type", [
 	z.strictObject({ type: z.literal("ready"), cursor }),
 	z.strictObject({

@@ -231,6 +231,7 @@ describe("what a draft needs of an instance", () => {
 				provider: "gmail",
 				providerName,
 				endpoint,
+				destination: "cloud",
 				training,
 			} as const;
 			expect(captureProviderConsentTarget(target)).toEqual(target);

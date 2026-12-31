@@ -224,8 +224,11 @@ function LeaveQuestion({
 			className="leave-question"
 			aria-labelledby={heading}
 			aria-describedby={reason}
+			// Escape means to stay. The browser tells of the closed dialog only a moment later, and a
+			// press in between has to find the question answered.
+			onCancel={onStay}
 			onClose={() => {
-				// Escape closes the dialog without pressing a button.
+				// A browser can also close the dialog without asking first.
 				if (dialog.current?.open !== true) onStay();
 			}}
 		>

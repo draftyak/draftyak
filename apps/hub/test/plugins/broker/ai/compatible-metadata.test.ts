@@ -206,6 +206,7 @@ describe("model list and connection test of a compatible server", () => {
 		Object.assign(native, withKey);
 		expect(aiRequestEndpoint(capture)).toBe(`${local}/v1/models`);
 		expect(aiRequestTransport(capture)).toEqual({
+			draft: false,
 			authentication: "none",
 			expectedDestination: "local",
 		});

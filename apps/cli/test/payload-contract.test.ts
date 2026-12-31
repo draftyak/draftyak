@@ -26,12 +26,14 @@ it("exports the fixed inert payload handoff", () => {
 		expect(isCliExitCode(value)).toBe(false);
 });
 
-it("discovers only the implemented help command in the fixed source directory", async () => {
+it("discovers the implemented commands in the fixed source directory", async () => {
 	const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
 	const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-	expect(commandNames()).toEqual(["help"]);
+	expect(commandNames()).toEqual(["cancel", "device", "help", "recovery", "status"]);
 	expect(await main([])).toBe(0);
-	expect(stderr).toHaveBeenCalledExactlyOnceWith("Usage: draftyak <command>\nCommands:\nhelp\n");
+	expect(stderr).toHaveBeenCalledExactlyOnceWith(
+		"Usage: draftyak <command>\nCommands:\ncancel\ndevice\nhelp\nrecovery\nstatus\nEvery other command explains itself with --help.\n",
+	);
 	expect(stdout).not.toHaveBeenCalled();
 });
 

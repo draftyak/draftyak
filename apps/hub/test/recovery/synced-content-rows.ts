@@ -6,8 +6,10 @@ export const CONTENT_ROW_TABLES = [
 	"content_checkpoints",
 	"content_conversations",
 	"content_messages",
+	"content_message_tokens",
 	"content_pages",
 	"content_parsed_messages",
+	"content_parsed_removed",
 	"content_parsed_fts",
 	"sync_scans",
 	"sync_scan_pages",
@@ -19,6 +21,7 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_channels",
 	"chatcontent_threads",
 	"chatcontent_messages",
+	"chatcontent_message_tokens",
 ] as const;
 
 const DIGEST = "a".repeat(64);
@@ -37,7 +40,8 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 	const user = { user_id: newId() };
 	const plugin = { plugin_instance_id: newId(), mode: "read_only" };
 	const checkpoint = { ...account, ...user, ...plugin, cursor: marker, revision: 1 };
-	const [conversation, message, job, scan, raw, thread] = [
+	const [conversation, message, job, scan, raw, thread, chatMessage] = [
+		newId(),
 		newId(),
 		newId(),
 		newId(),
@@ -57,6 +61,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		internal_date: 1000,
 		label_json: JSON.stringify([marker]),
 	});
+	put("content_message_tokens", { message_id: message, token: marker });
 	put("content_pages", {
 		...account,
 		job_id: job,
@@ -91,6 +96,14 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 			hex(plugin.mode),
 			DIGEST,
 		].join("z"),
+		cleaned_body: marker,
+	});
+	put("content_parsed_removed", {
+		seq: 2,
+		account_id: account.account_id,
+		scope_token: marker,
+		subject: marker,
+		addresses: marker,
 		cleaned_body: marker,
 	});
 
@@ -173,7 +186,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		revision: 1,
 	});
 	put("chatcontent_messages", {
-		id: newId(),
+		id: chatMessage,
 		...account,
 		...user,
 		channel_id: marker,
@@ -185,6 +198,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		payload_json: JSON.stringify([marker]),
 		payload_sha256: DIGEST,
 	});
+	put("chatcontent_message_tokens", { message_id: chatMessage, token: marker });
 }
 
 /** SQL DATA of the record of what this draft answers; its first revision must exist. */

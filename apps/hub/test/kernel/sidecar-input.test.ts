@@ -1616,6 +1616,134 @@ describe("sidecar input that starts from a backup file", () => {
 	});
 });
 
+describe("a recovery code in the initial frame", () => {
+	const CODED_SIZES = [4, MIB, 32, 16, 20, 32];
+	const firstStart = (): Synthetic & { readonly code: Buffer; readonly coded: string } => {
+		const values = synthetic();
+		const code = randomBytes(20);
+		const coded = `${values.keyFirst.slice(0, -1)},"recoveryCode":"${code.toString("hex")}"}`;
+		return { ...values, code, coded };
+	};
+	const sizes = ({ owned }: Observation): number[] => owned.map(({ length }) => length);
+
+	// The desktop app's test of its start frame expects exactly this text.
+	it("is read from the bytes that the desktop app writes", async () => {
+		const text =
+			'{"masterKey":"abababababababababababababababababababababababababababababababab",' +
+			'"bootstrapSecret":"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",' +
+			'"recoveryCode":"000d1a2734414e5b6875828f9ca9b6c3d0ddeaf7"}';
+		const { input, feed } = open();
+		await feed(Buffer.concat([Buffer.from([0, 0, 0, 191]), Buffer.from(text, "latin1")]));
+		const material = input.takeInitial();
+		const sent = { key: Buffer.alloc(32, 0xab), bootstrap: Buffer.alloc(16, 0xcd) };
+		expectMaterial(material, { ...synthetic(), ...sent });
+		expect(material.recoveryCode).toEqual(
+			Buffer.from(Array.from({ length: 20 }, (_, i) => 13 * i)),
+		);
+		release(material);
+		await input.dispose();
+	});
+
+	it("goes to the caller with the key and the secret, and is never shown", async () => {
+		const values = firstStart();
+		let material: InitialMaterial | undefined;
+		const observation = await observeAllocations(async () => {
+			const { input, feed } = open();
+			await feed(frame(values.coded));
+			material = input.takeInitial();
+			await feed(frame(SHUTDOWN));
+			await input.closed;
+		});
+		expect(sizes(observation)).toEqual(CODED_SIZES);
+		expect(observation.others).toBe(0);
+		expectMaterial(material, values);
+		expect(Object.keys(material ?? {})).toEqual(["masterKey", "bootstrapSecret", "recoveryCode"]);
+		expect(material?.recoveryCode === observation.owned[4]).toBe(true);
+		expect(material?.recoveryCode?.equals(values.code)).toBe(true);
+		expect(inspect({ material }, { depth: 8 }) === "{ material: [REDACTED] }").toBe(true);
+		expect(JSON.stringify({ material }) === '{"material":"[REDACTED]"}').toBe(true);
+		release(material);
+	});
+
+	it.each([
+		["disposal", (h: Harness) => void h.input.dispose(), stop("disposed")],
+		[
+			"cancellation",
+			(_h: Harness, controller: AbortController) => controller.abort(),
+			stop("cancelled"),
+		],
+		["a shutdown", (h: Harness) => h.feed(frame(SHUTDOWN)), stop("shutdown")],
+		["the end of the input", (h: Harness) => void h.source.push(null), stop("eof")],
+		[
+			"a stream error",
+			(h: Harness) => void h.source.destroy(new Error("synthetic")),
+			stop("fault", SIDECAR_INPUT_IO),
+		],
+		[
+			"a second initial frame",
+			(h: Harness) => h.feed(frame(firstStart().coded)),
+			stop("fault", SIDECAR_INPUT_ORDER),
+		],
+		[
+			"a malformed frame",
+			(h: Harness) => h.feed(frame(firstStart().coded.toUpperCase())),
+			stop("fault", SIDECAR_INPUT_FORMAT),
+		],
+	])("is erased by %s when nobody took it", async (_label, end, expected) => {
+		let fed: Buffer[] = [];
+		let terminal: SidecarStop | undefined;
+		const observation = await observeAllocations(async () => {
+			const controller = new AbortController();
+			const harness = open({ signal: controller.signal });
+			fed = harness.fed;
+			await harness.feed(frame(firstStart().coded));
+			expect(harness.input.state).toBe("initial-available");
+			await end(harness, controller);
+			terminal = await harness.input.terminal;
+			await harness.input.closed.catch(() => undefined);
+			expectThrown(() => harness.input.takeInitial(), expected.code ?? SIDECAR_INPUT_STOPPED);
+		});
+		expect(terminal).toEqual(expected);
+		expect(sizes(observation)).toEqual(CODED_SIZES);
+		expect(observation.owned.every(zero)).toBe(true);
+		expect(fed.every(zero)).toBe(true);
+	});
+
+	it("is erased with the frame that is refused for it", async () => {
+		const { keyFirst, code } = firstStart();
+		const digits = code.toString("hex");
+		for (const wrong of [digits.slice(1), `${digits}0`, digits.toUpperCase()]) {
+			let fed: Buffer[] = [];
+			const observation = await observeAllocations(async () => {
+				const harness = open();
+				fed = harness.fed;
+				await harness.feed(frame(`${keyFirst.slice(0, -1)},"recoveryCode":"${wrong}"}`));
+				await expectRejected(harness.input.initialReady, SIDECAR_INPUT_FORMAT);
+				await harness.input.closed;
+			});
+			expect(sizes(observation)).toEqual([4, MIB]);
+			expect([...observation.owned, ...fed].every(zero)).toBe(true);
+		}
+	});
+
+	it.each([
+		["the code itself can't be kept", 4],
+		["the key can't be constructed", 5],
+	])("is erased with the secret when %s", async (_label, refusedAt) => {
+		const observation = await observeAllocations(
+			async () => {
+				const { input, feed } = open();
+				await feed(frame(firstStart().coded));
+				await expectRejected(input.initialReady, SIDECAR_INPUT_IO);
+				await input.closed;
+			},
+			(_size, index) => index === refusedAt,
+		);
+		expect(sizes(observation)).toEqual(CODED_SIZES.slice(0, refusedAt));
+		expect(observation.owned.every(zero)).toBe(true);
+	});
+});
+
 describe("sidecar input boundary", () => {
 	it("redacts the receiver, its material, stops and refusals", async () => {
 		const { input, values } = await opened();

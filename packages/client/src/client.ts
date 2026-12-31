@@ -12,6 +12,8 @@ import {
 	DraftRevisionPage,
 	DraftSaveRequest,
 	DraftSaveResult,
+	DraftSendRequest,
+	DraftSendResult,
 	INBOX_RESPONSE_BYTES,
 	MessageBody,
 	MessagePage,
@@ -19,6 +21,7 @@ import {
 	PageCursor,
 	ReplyDraftRequest,
 	ReplyDraftResult,
+	type SendRefusal,
 } from "@draftyak/protocol/inbox-api";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Alias, Ulid, UtcMs } from "@draftyak/protocol/scalars";
@@ -50,6 +53,7 @@ export type ApiDraftSaveResult = components["schemas"]["draftyak.inbox-api.Draft
 type ApiDraftSaveRequest = components["schemas"]["draftyak.inbox-api.DraftSaveRequest"];
 export type ApiReplyDraftResult = components["schemas"]["draftyak.inbox-api.ReplyDraftResult"];
 export type ApiDraftDiscardResult = components["schemas"]["draftyak.inbox-api.DraftDiscardResult"];
+export type ApiDraftSendResult = components["schemas"]["draftyak.inbox-api.DraftSendResult"];
 export type ApiOutboxPage = components["schemas"]["draftyak.inbox-api.OutboxPage"];
 export type ApiOutboxItem = components["schemas"]["draftyak.entities.OutboxItem"];
 export type ApiAiInstanceList = components["schemas"]["draftyak.native.AiInstanceList"];
@@ -139,6 +143,12 @@ export interface ApiClient {
 		value: unknown,
 		options?: ApiCallOptions,
 	): Promise<ApiDraftDiscardResult>;
+	/** Asks for a send that waits for the owner's approval; repeating it gives the same item. */
+	requestDraftSend(
+		draftId: string,
+		value: unknown,
+		options?: ApiCallOptions,
+	): Promise<ApiDraftSendResult>;
 	/** The newest send proposals of an account, or the ones before an id. */
 	pageOutboxItems(
 		accountId: string,
@@ -567,6 +577,25 @@ function aiInstanceList(value: unknown): ApiAiInstanceList {
 	const { instances } = fields(value, ["instances"]);
 	if (!Array.isArray(instances) || instances.length > 32) return fail("CLIENT_INVALID_RESPONSE");
 	return { instances: instances.map((row: unknown) => aiInstance(row)) };
+}
+
+/** A newer hub may name a reason that this client doesn't know. It's still a refusal. */
+function sendResult(value: unknown): DraftSendResult {
+	if ((value as { kind?: unknown } | null)?.kind !== "refused") return DraftSendResult.parse(value);
+	const { reason } = fields(value, ["kind", "reason"]);
+	return typeof reason === "string" && /^[A-Z][A-Z_]{0,63}$/.test(reason)
+		? { kind: "refused", reason: reason as SendRefusal }
+		: fail("CLIENT_INVALID_RESPONSE");
+}
+
+function sentAs(
+	draftId: string,
+	{ expectedRev }: DraftSendRequest,
+	result: DraftSendResult,
+): boolean {
+	if (result.kind === "waiting")
+		return result.item.draftId === draftId && result.item.rev === expectedRev;
+	return result.kind === "refused" || result.current.draft.id === draftId;
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {
@@ -1041,6 +1070,35 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 						params: { path: { draftId: id } },
 						body,
 						bodySerializer: () => canonicalize(body),
+						headers: { "content-type": "application/json" },
+					}),
+			);
+		},
+		async requestDraftSend(
+			draftId: string,
+			value: unknown,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiDraftSendResult> {
+			const id = identifier(draftId, "CLIENT_INVALID_REQUEST");
+			let prepared: DraftSendRequest;
+			let body: string;
+			try {
+				prepared = DraftSendRequest.parse(value);
+				body = canonicalize(prepared);
+			} catch {
+				return fail("CLIENT_INVALID_REQUEST");
+			}
+			return request(
+				DRAFT_RESPONSE_BYTES,
+				matching({ parse: sendResult }, (result) => sentAs(id, prepared, result)),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/drafts/{draftId}/send-requests", {
+						...(signal === undefined ? {} : { signal }),
+						params: { path: { draftId: id } },
+						body: prepared,
+						bodySerializer: () => body,
 						headers: { "content-type": "application/json" },
 					}),
 			);

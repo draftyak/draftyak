@@ -101,6 +101,10 @@ const assets = [
 		"identity/pending-admin/migrations/0001_pending_operations.sql",
 	],
 	[
+		"identity/pending-admin/migrations/0002_challenges.sql",
+		"identity/pending-admin/migrations/0002_challenges.sql",
+	],
+	[
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 		"recovery/backup-migrations/0001_backup_recovery.sql",
 	],
@@ -118,6 +122,11 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
 	["contacts/migrations/0001_known_contacts.sql", "contacts/migrations/0001_known_contacts.sql"],
+	["ai/run-migrations/0001_native_draft_runs.sql", "ai/run-migrations/0001_native_draft_runs.sql"],
+	[
+		"identity/hub-key-rotation/migrations/0001_rotations.sql",
+		"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	],
 	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -125,10 +134,22 @@ const assets = [
 	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
 	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 	["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
+	["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
+	["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
+	["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
+	["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
+	[
+		"policy/consent-migrations/0001_native_provider_consents.sql",
+		"consent-migrations/0001_native_provider_consents.sql",
+	],
+	[
+		"policy/consent-migrations/0002_policy_approvals.sql",
+		"consent-migrations/0002_policy_approvals.sql",
+	],
 	[
 		"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 		"credential-migrations/0001_credentials.sql",
@@ -146,6 +167,8 @@ const assets = [
 		"ai/instances/migrations/0001_ai_instances.sql",
 	],
 ] as const;
+// Each namespace has a folder of its own.
+const folders = [...new Set(assets.map(([source]) => path.posix.dirname(source)))];
 
 function checkRuntimeNames(directory: string): void {
 	let files = 0;
@@ -327,7 +350,14 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(47);
+		// Every schema file of every folder named above, each once.
+		expect(assets.map(([source]) => source).toSorted()).toEqual(
+			folders
+				.flatMap((folder) =>
+					readdirSync(path.join(hub, "src", folder)).map((name) => `${folder}/${name}`),
+				)
+				.toSorted(),
+		);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -407,7 +437,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 30,
+				receipt.schemas === folders.length,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.

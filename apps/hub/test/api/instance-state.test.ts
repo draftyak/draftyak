@@ -119,7 +119,7 @@ beforeAll(async () => {
 	hub = await openHub();
 	cli = await pair(hub.session, hub.native, hub.desktop);
 	await confirm(hub.native, hub.desktop, cli, "cli");
-	api = createNativeApiRouter(hub.session, undefined, "sidecar");
+	api = createNativeApiRouter(hub.session, undefined, undefined, "sidecar");
 }, 120_000);
 beforeEach(() => {
 	touched = 0;
@@ -155,7 +155,7 @@ describe("what the module answers", () => {
 		await confirm(other.native, desktop, phone, "mobile");
 		const modes: HubMode[] = ["sidecar", "service"];
 		for (const mode of modes) {
-			const router = createNativeApiRouter(other.session, undefined, mode);
+			const router = createNativeApiRouter(other.session, undefined, undefined, mode);
 			for (const [client, admin, ownApp] of [
 				[desktop, true, true],
 				[former, true, false],
@@ -320,7 +320,7 @@ describe("the instances of the hub's store", () => {
 		const native = await sessionTransport(session, key, files.folder);
 		try {
 			const desktop = await bootstrap(native);
-			const router = createNativeApiRouter(session, undefined, "sidecar");
+			const router = createNativeApiRouter(session, undefined, undefined, "sidecar");
 			const own = create(session, native, signedIn()),
 				keyed = create(session, native, hosted());
 			const state = (id: string) => get(router, desktop, statePath(id));
@@ -353,7 +353,7 @@ describe("the instances of the hub's store", () => {
 		const native = await sessionTransport(session, key, files.folder);
 		try {
 			const desktop = await bootstrap(native);
-			const router = createNativeApiRouter(session, undefined, "sidecar");
+			const router = createNativeApiRouter(session, undefined, undefined, "sidecar");
 			const id = create(session, native, hosted());
 			expect(get(router, desktop, statePath(id))).toEqual(NOT_FOUND);
 		} finally {
@@ -409,7 +409,7 @@ describe("the request", () => {
 		try {
 			const desktop = await bootstrap(native);
 			for (const mode of ["sidecar", undefined] as const) {
-				const router = createNativeApiRouter(session, undefined, mode);
+				const router = createNativeApiRouter(session, undefined, undefined, mode);
 				expect(get(router, desktop)).toEqual(NOT_FOUND);
 				expect(get(router, await device(native))).toEqual(FORBIDDEN);
 			}
@@ -477,7 +477,7 @@ describe("a change while the module answers", () => {
 	it("answers nothing once the devices are locked", async () => {
 		for (const answer of answers) {
 			const own = await openHub();
-			const router = createNativeApiRouter(own.session, undefined, "sidecar");
+			const router = createNativeApiRouter(own.session, undefined, undefined, "sidecar");
 			own.show = () => {
 				own.session.devices.lock();
 				return answer();
@@ -490,7 +490,7 @@ describe("a change while the module answers", () => {
 	it("answers nothing once the session closes", async () => {
 		for (const answer of answers) {
 			const own = await openHub();
-			const router = createNativeApiRouter(own.session, undefined, "sidecar");
+			const router = createNativeApiRouter(own.session, undefined, undefined, "sidecar");
 			let closed: Promise<void> | undefined;
 			own.show = () => {
 				closed = own.session.close();
@@ -500,7 +500,7 @@ describe("a change while the module answers", () => {
 			await closed;
 			expect(get(router, own.desktop)).toEqual(UNAVAILABLE);
 			expect(own.asked).toHaveLength(1);
-			expect(() => createNativeApiRouter(own.session, undefined, "sidecar")).toThrow();
+			expect(() => createNativeApiRouter(own.session, undefined, undefined, "sidecar")).toThrow();
 		}
 	});
 });

@@ -196,6 +196,8 @@ async function captureInstalledRelease(capture: Capture): Promise<NativeAppAdmis
 		try {
 			await capture.files?.close();
 			capture.closed = true;
+			// The next call starts over. Without a key this one stays, as it must never read as legacy DATA.
+			if (fixedTrust) sessions.delete(capture.owner);
 		} catch {
 			capture.closed = false;
 		}

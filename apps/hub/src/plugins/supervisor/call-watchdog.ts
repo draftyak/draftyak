@@ -1,9 +1,15 @@
 import { isPromise } from "node:util/types";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 
-export type PluginCallKind = "call" | "sync" | "lookup" | "calendar.freebusy";
+export type PluginCallKind = "call" | "draft" | "sync" | "lookup" | "calendar.freebusy";
 export interface PluginCallWatch<T> {
 	readonly terminal: Promise<T>;
 	readonly drained: Promise<void>;
+	/** Starts a draft's 30 s without progress again. The total never moves, nor does a cancelled call. */
+	progress(): void;
 	close(): Promise<void>;
 }
 export class PluginCallWatchdogError extends Error {
@@ -25,6 +31,8 @@ function budget(kind: PluginCallKind): number {
 	switch (kind) {
 		case "call":
 			return 30_000;
+		case "draft":
+			return HOST_DRAFT_TOTAL_TIMEOUT_MS;
 		case "sync":
 			return 120_000;
 		case "lookup":
@@ -57,7 +65,10 @@ export function watchPluginCall<T>(
 	} catch {
 		throw new PluginCallWatchdogError();
 	}
-	const deadline = performance.now() + milliseconds;
+	const started = performance.now();
+	const deadline = started + milliseconds;
+	const idle = kind === "draft" ? HOST_DRAFT_IDLE_TIMEOUT_MS : milliseconds;
+	let idleDeadline = started + idle;
 	let budgetTimer: ReturnType<typeof setTimeout> | undefined;
 	let graceTimer: ReturnType<typeof setTimeout> | undefined;
 	let graceDeadline = 0;
@@ -140,7 +151,7 @@ export function watchPluginCall<T>(
 	function budgetWake(): void {
 		budgetTimer = undefined;
 		if (answered || closed) return;
-		const remaining = deadline - performance.now();
+		const remaining = Math.min(deadline, idleDeadline) - performance.now();
 		if (remaining > 0) {
 			budgetTimer = setTimeout(budgetWake, remaining);
 			return;
@@ -154,18 +165,21 @@ export function watchPluginCall<T>(
 			finish();
 		}
 	}
+	function progress(): void {
+		if (kind === "draft" && !cancelled) idleDeadline = performance.now() + idle;
+	}
 	function close(): Promise<void> {
 		closed = true;
 		fence();
 		finish();
 		return drained;
 	}
-	const watch = Object.freeze({ terminal, drained, close });
+	const watch = Object.freeze({ terminal, drained, progress, close });
 	// Both outcomes are answers. Enroll before any cancellation callback or timer can run.
 	void Promise.allSettled([then.call(terminal, onAnswered, onAnswered)]);
 	add.call(signal, "abort", onAbort, { once: true });
 	// A prior abort has no historical timestamp here: grace starts at immediate enrollment.
 	if (aborted.call(signal)) startGrace();
-	else budgetTimer = setTimeout(budgetWake, milliseconds);
+	else budgetTimer = setTimeout(budgetWake, idle);
 	return watch;
 }

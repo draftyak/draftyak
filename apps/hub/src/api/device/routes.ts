@@ -64,6 +64,16 @@ import {
 	readAdminDeviceRequest,
 } from "./admin-routes.ts";
 import {
+	type AuthorityDeviceRequest,
+	type AuthorityDeviceResult,
+	authorityDeviceRequestBytes,
+	authorityDeviceRouteMethod,
+	encodeAuthorityDeviceResult,
+	isAuthorityDeviceRoute,
+	matchAuthorityDeviceRoute,
+	readAuthorityDeviceRequest,
+} from "./authority-routes.ts";
+import {
 	encodeOperationAuthorization,
 	OPERATION_AUTHORIZATION_ROUTE,
 	type OperationAuthorizationRequest,
@@ -83,6 +93,7 @@ export type NativeDeviceRequest =
 	| { readonly route: "pairing-reveal"; readonly body: Uint8Array }
 	| OperationAuthorizationRequest
 	| AdminDeviceRequest
+	| AuthorityDeviceRequest
 	| GmailRelayRequest;
 export type NativeDeviceRouteResult =
 	| DeviceStatus
@@ -94,6 +105,7 @@ export type NativeDeviceRouteResult =
 	| PairingResult
 	| ModuleAnswer
 	| AdminDeviceResult
+	| AuthorityDeviceResult
 	| GmailRelayResult
 	| undefined;
 
@@ -240,6 +252,11 @@ function match(request: IncomingMessage): Route {
 	if (admin !== undefined) {
 		if (request.method !== adminDeviceRouteMethod(admin)) return refuse("INVALID_REQUEST");
 		return admin;
+	}
+	const authority = matchAuthorityDeviceRoute(target);
+	if (authority !== undefined) {
+		if (request.method !== authorityDeviceRouteMethod(authority)) return refuse("INVALID_REQUEST");
+		return authority;
 	}
 	const relay = gmailRelayRoute(target);
 	if (relay !== undefined) {
@@ -628,12 +645,32 @@ export function attachNativeDeviceHttp(
 					limit,
 					bodyRefusal(route),
 				);
+				held = bytes;
 				const asked =
 					readAdminDeviceRequest(route, target ?? "", bytes) ?? refuse("INVALID_REQUEST");
 				if (closed || ending || socket.destroyed) return;
 				const result = await dispatch(asked);
 				if (closed || ending || socket.destroyed) return;
 				return send(response, 200, encodeAdminDeviceResult(asked, result) ?? refuse("UNAVAILABLE"));
+			}
+			if (isAuthorityDeviceRoute(route)) {
+				const limit = authorityDeviceRequestBytes(route);
+				if (limit === 0 && captured.has("content-length")) return refuse("INVALID_REQUEST");
+				const bytes = await receive(
+					request,
+					limit === 0 ? 0 : contentLength(captured, limit, route),
+					limit,
+					bodyRefusal(route),
+				);
+				const asked = readAuthorityDeviceRequest(route, bytes) ?? refuse("INVALID_REQUEST");
+				if (closed || ending || socket.destroyed) return;
+				const result = (await dispatch(asked)) ?? refuse("NOT_FOUND");
+				if (closed || ending || socket.destroyed) return;
+				return send(
+					response,
+					200,
+					encodeAuthorityDeviceResult(route, result) ?? refuse("UNAVAILABLE"),
+				);
 			}
 			if (route === "operation-authorization") {
 				if (captured.has("content-length")) return refuse("INVALID_REQUEST");

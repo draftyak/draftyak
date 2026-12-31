@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
@@ -17,6 +17,7 @@ import {
 } from "../../src/index.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import { nativeHubKeyRotation } from "../../src/lifecycle/session.ts";
 import {
 	generateRecoveryCode,
 	openRecoveryFile,
@@ -105,6 +106,8 @@ afterAll(async () => {
 	if (root) rmSync(root, { recursive: true });
 });
 
+const hidOf = (spki: string): string =>
+	createHash("sha256").update(Buffer.from(spki, "base64url")).digest("hex");
 function emptyFolder(): string {
 	const folder = path.join(root, `data-${++folders}`);
 	mkdirSync(folder, { mode: 0o700 });
@@ -261,6 +264,31 @@ it("holds nothing approved, claimable or connected from the archive", async () =
 			).toEqual([]);
 		});
 	});
+});
+
+it("opens with the identity that a finished key rotation ended in, and its signed row", async () => {
+	const fixture = await AuthorityResetFixture.create(nativeBinding, fixtures, false, false, false, {
+		keyRotation: "finished",
+	});
+	const { before, destination, recoveryCode } = fixture;
+	await restore(destination, fixture);
+	await opened(destination, recoveryCode, (session) => {
+		session.store.read((db) => {
+			expect(db.all("SELECT * FROM main.hub_identity_rotations")).toEqual(before?.keyRotations);
+			const chain = nativeHubKeyRotation(session).chain(db);
+			expect(chain.map(({ newKey }) => hidOf(newKey))).toEqual([session.hid]);
+		});
+	});
+});
+
+it("installs no hub from a backup whose identity does not end its key rotations", async () => {
+	const fixture = await AuthorityResetFixture.create(nativeBinding, fixtures, false, false, false, {
+		keyRotation: "unfinished",
+	});
+	await expect(restore(fixture.destination, fixture)).rejects.toMatchObject({
+		code: "BACKUP_RESTORE_UNAVAILABLE",
+	});
+	expect(listing(fixture.destination)).toEqual(["run"]);
 });
 
 /** Runs one restore in a process that kills itself after the named step. */

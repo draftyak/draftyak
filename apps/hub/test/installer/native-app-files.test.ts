@@ -512,6 +512,32 @@ describe("native application file DATA resources", () => {
 		});
 	});
 
+	it("reads everything again after a file couldn't be read, and nothing after a change", async () => {
+		await fixture(async ({ io, root, owner, release }) => {
+			const files = owner();
+			const failNext = (code: string): void => {
+				io.onOpen = () => {
+					io.onOpen = undefined;
+					throw Object.assign(new Error("DYTEST unreadable"), { code });
+				};
+			};
+			for (const code of ["EMFILE", "EBUSY"]) {
+				failNext(code);
+				expect(await denied(files.verify(release))).toBe(true);
+				expect(availability(files)).toBe("available");
+			}
+			await files.verify(release);
+			await files.close();
+
+			const gone = createNativeAppFiles(root);
+			failNext("ENOENT");
+			expect(await denied(gone.verify(release))).toBe(true);
+			expect(availability(gone)).toBe("unavailable");
+			expect(await denied(gone.verify(release))).toBe(true);
+			await gone.close();
+		});
+	});
+
 	it("binds the exact release object and never revives after a different object is refused", async () => {
 		await fixture(async ({ owner, release, archive }) => {
 			const files = owner();

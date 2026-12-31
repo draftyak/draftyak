@@ -246,6 +246,7 @@ const auditVerify = AuditChain.prototype.verify;
 const auditVerifyScope = AuditChain.prototype.verifyScope;
 const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
+const auditLookup = AuditChain.prototype.lookup;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
 const workJoin = WorkDatabase.prototype.join;
@@ -632,7 +633,8 @@ export class NativeOutboxProposals {
 	#load(db: SqlReader, outboxId: string): Loaded | undefined {
 		return this.#authenticatedLoad(this.#reader(db), outboxId);
 	}
-	#authenticatedLoad(tx: SqlTransaction, outboxId: string): Loaded | undefined {
+	#authenticatedLoad(db: SqlTransaction, outboxId: string): Loaded | undefined {
+		const tx = auditLookup.call(this.#audit, db, outboxId);
 		const row = tx.get<Row>(`${ROW} WHERE id=?`, [id(outboxId)]);
 		if (!row) return undefined;
 		const { mac, ...signed } = row;
@@ -946,6 +948,7 @@ export class NativeOutboxProposals {
 				current,
 				item.snapshot,
 				item.dataClass,
+				true,
 			);
 		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
 		const after = this.#load(tx, item.id),
@@ -1042,6 +1045,7 @@ export class NativeOutboxProposals {
 		action: "outbox.proposed" | "outbox.approved" | keyof typeof moves,
 		insert = false,
 		expected?: Loaded,
+		by: "hub" | "cli" = "hub",
 	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			value = record(raw),
@@ -1073,6 +1077,7 @@ export class NativeOutboxProposals {
 				tx,
 				action,
 				value.id,
+				by,
 			).seq,
 			signed = {
 				id: value.id,
@@ -1202,7 +1207,8 @@ export class NativeOutboxProposals {
 		action: "outbox.superseded" | "outbox.missed" | "outbox.cancelled" | "outbox.voided",
 		reason: StateReason,
 		now: number,
-	): void {
+		by: "hub" | "cli" = "hub",
+	): Loaded {
 		const tx = workSql.call(this.#database, scope),
 			item = loaded.record,
 			{ state } = moves[action],
@@ -1215,7 +1221,7 @@ export class NativeOutboxProposals {
 				outcome: "returned",
 			});
 		else freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-		this.#save(
+		return this.#save(
 			scope,
 			{
 				...item,
@@ -1226,6 +1232,7 @@ export class NativeOutboxProposals {
 			action,
 			false,
 			loaded,
+			by,
 		);
 	}
 	/**
@@ -1400,6 +1407,7 @@ export class NativeOutboxProposals {
 		current: NativeRevision,
 		snapshot: CurrentSendSnapshotV1,
 		dataClass: string,
+		proposed: boolean,
 	): number | null {
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const rawFacts = this.#providers.facts(tx, bound, current);
@@ -1409,6 +1417,11 @@ export class NativeOutboxProposals {
 			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
+		// Since the proposal, people may have left the channel, but nobody may have joined it.
+		const members = (count: number): number =>
+			proposed
+				? Math.min(count, integer((facts.chat as NativeProposalFacts["chat"])?.memberCount))
+				: count;
 		const expected =
 			snapshot.kind === "email"
 				? {
@@ -1434,14 +1447,14 @@ export class NativeOutboxProposals {
 						dataClass,
 						footer: snapshot.body.footer,
 						kind: "chat",
-						chat: snapshot.chat,
+						chat: { ...snapshot.chat, memberCount: members(snapshot.chat.memberCount) },
 					};
 		if (canonicalize(facts) !== canonicalize(expected)) refused("POLICY_DENIED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const recomputed = this.#providers.flags(tx, bound, current, snapshot);
 		if (recomputed === undefined) refused("NATIVE_FLAGS_UNAVAILABLE");
 		if (flagsHash(Flags.parse(captureDraftData(recomputed))) !== current.flagsHash)
-			refused("PROPOSAL_STALE");
+			refused("NATIVE_FLAGS_CHANGED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		return inboundWatermark === null ? null : integer(inboundWatermark);
 	}
@@ -1486,10 +1499,12 @@ export class NativeOutboxProposals {
 				!requiredUsers.includes(grant.ownerUserId) ||
 				at < current.draft.updatedAt ||
 				this.#load(tx, snapshot.outbox) ||
-				tx.get(
-					"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
-					[canonicalize({ outbox: snapshot.outbox })],
-				)
+				auditLookup
+					.call(this.#audit, tx, snapshot.outbox)
+					.get(
+						"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
+						[canonicalize({ outbox: snapshot.outbox })],
+					)
 			)
 				refused();
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
@@ -1500,6 +1515,7 @@ export class NativeOutboxProposals {
 				current,
 				snapshot,
 				dataClass,
+				false,
 			);
 			const latestGrant = authorizer.requirePeerDevice.call(this.#authorizer, tx, peer, "draft");
 			if (
@@ -1659,7 +1675,7 @@ export class NativeOutboxProposals {
 				current.revision.contentSha256 !== item.revisionContentHash
 			)
 				refused();
-			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass);
+			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass, true);
 			const freshAt = this.#now(),
 				after = this.#load(tx, item.id),
 				authorityAfter = registry.state.call(this.#registry, tx),
@@ -1727,8 +1743,9 @@ export class NativeOutboxProposals {
 		return this.write((_tx, scope) => this.cancelInTransaction(scope, peer, outboxId));
 	}
 	/**
-	 * A desktop or CLI device withdraws its owner's send. The draft's active lock decides between
-	 * this and a claim: only one of them can end it, and the other one changes nothing.
+	 * A desktop or CLI device withdraws its owner's send, and none of its approvals counts any more.
+	 * The draft's active lock decides between this and a claim: only one of them can end it, and the
+	 * other one changes nothing.
 	 */
 	cancelInTransaction(
 		scope: WorkScope,
@@ -1736,8 +1753,7 @@ export class NativeOutboxProposals {
 		outboxId: string,
 	): NativeOutboxCancellation | undefined {
 		return this.#mutate(scope, (tx) => {
-			const at = this.#now(),
-				grant = requireNativeOutboxCancelPermission(
+			const grant = requireNativeOutboxCancelPermission(
 					this.#store,
 					this.#registry,
 					this.#authorizer,
@@ -1746,21 +1762,27 @@ export class NativeOutboxProposals {
 				),
 				loaded = this.#load(tx, id(outboxId));
 			if (!loaded || loaded.record.userId !== grant.ownerUserId) return undefined;
-			const item = loaded.record,
-				open: readonly OutboxState[] = moves["outbox.cancelled"].from;
-			// The claim has used up the lock of a waiting retry, so there is none left to win here.
-			if (item.state === "RETRY_WAIT" || !open.includes(item.state))
-				return Object.freeze({ cancelled: false, record: item });
-			freeze.releaseInTransaction.call(this.#freeze, tx, item.binding, item.id);
-			const saved = this.#save(
-				scope,
-				{ ...item, state: "CANCELLED", updatedAt: Math.max(at, item.updatedAt) },
-				"outbox.cancelled",
-				false,
-				loaded,
-			);
-			return Object.freeze({ cancelled: true, record: saved.record });
+			return this.#withdraw(scope, loaded, "hub");
 		});
+	}
+	/** Trusted hub surface, without a device or a PIN: the same withdrawal through the same lock. */
+	cancelFromCli(outboxId: string): NativeOutboxCancellation | undefined {
+		return original.write.call(this, (_tx: SqlTransaction, scope: WorkScope) =>
+			this.#mutate(scope, (tx) => {
+				const loaded = this.#load(tx, id(outboxId)),
+					{ ownerUserId } = registry.state.call(this.#registry, tx);
+				if (!loaded || loaded.record.userId !== ownerUserId) return undefined;
+				return this.#withdraw(scope, loaded, "cli");
+			}),
+		) as NativeOutboxCancellation | undefined;
+	}
+	#withdraw(scope: WorkScope, loaded: Loaded, by: "hub" | "cli"): NativeOutboxCancellation {
+		const open: readonly OutboxState[] = moves["outbox.cancelled"].from;
+		if (!open.includes(loaded.record.state))
+			return Object.freeze({ cancelled: false, record: loaded.record });
+		// No void reason says "cancelled". Ending an item's approvals with it is the hub's own policy.
+		const { record } = this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now(), by);
+		return Object.freeze({ cancelled: true, record });
 	}
 	/** Spends a due item's sealed approvals and its draft lock, and moves it on to SENDING. */
 	claim(scope: WorkScope, claim: SendClaim, input: SendClaimInput): SendClaimFacts {
@@ -1956,6 +1978,7 @@ const original = Object.freeze({
 	settle: NativeOutboxProposals.prototype.settle,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
+	cancelFromCli: NativeOutboxProposals.prototype.cancelFromCli,
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
@@ -2091,6 +2114,13 @@ export function expireNativeOutboxMissed(target: unknown, outboxId: string): boo
 /** The same for a proposal that is still waiting when its time to be approved ends. */
 export function expireNativeOutboxPending(target: unknown, outboxId: string): boolean {
 	return original.expirePending.call(actual(target), outboxId);
+}
+/** Withdraws one send for the person at the hub's computer; it names no device and proves none. */
+export function cancelNativeOutboxFromCli(
+	target: unknown,
+	outboxId: string,
+): NativeOutboxCancellation | undefined {
+	return original.cancelFromCli.call(actual(target), outboxId);
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */
 export function resetNativeOutboxProposalsForRestoreInTransaction(

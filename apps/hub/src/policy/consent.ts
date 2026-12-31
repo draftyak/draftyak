@@ -3,9 +3,11 @@ import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Sha256Hex, UtcMs } from "@draftyak/protocol/scalars";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
+import { providerDestination } from "../ai/routing.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import type { DeviceGrant } from "../identity/devices.ts";
 import { type PinProof, PinService } from "../identity/pin.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { type Clock, systemClock } from "../kernel/clock.ts";
@@ -16,6 +18,8 @@ import { assertStoreTransaction, HubStore, type SqlTransaction } from "../store/
 import { classifyEndpoint, type EndpointClassification } from "./classification.ts";
 import {
 	openProviderConsentRecord,
+	type ProviderChoice,
+	readProviderConsentRecord,
 	type ProviderConsentRecord as Saved,
 	sealProviderConsentRecord,
 } from "./consent-record.ts";
@@ -25,6 +29,8 @@ import {
 	PROVIDER_CONSENT_VERSION,
 	type ProviderConsentAcknowledgement,
 	type ProviderConsentTarget,
+	type ProviderDestination,
+	type ProviderEndpointDestination,
 	ProviderPolicyError,
 	providerConsentPinScope,
 	providerContentClass,
@@ -54,11 +60,86 @@ const scopeSql = WorkDatabase.prototype.sql;
 const derive = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append;
 const verifyAudit = AuditChain.prototype.verify;
+const lookupAudit = AuditChain.prototype.lookup;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const consumePin = PinService.prototype.consume;
-const ACTIONS = "('provider_consent.set','provider_consent.revoke')";
-const ROW =
-	"SELECT CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND 16384 THEN payload ELSE NULL END AS payload,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac ELSE NULL END AS mac FROM main.native_provider_consents WHERE account_id=? AND instance_id=?";
+const CELLS =
+	"CASE WHEN typeof(payload)='text' AND length(CAST(payload AS BLOB)) BETWEEN 1 AND 16384 THEN payload ELSE NULL END AS payload,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac ELSE NULL END AS mac";
+const ROW = `SELECT ${CELLS} FROM main.native_provider_consents WHERE account_id=? AND instance_id=?`;
+const AUTO_DRAFT_ROW = `SELECT ${CELLS} FROM main.native_auto_drafts WHERE account_id=?`;
+/** An account may have consents for several providers, but only one of them drafts by itself. */
+const CHOICES = Object.freeze({
+	"provider-consent": Object.freeze({
+		table: "main.native_provider_consents",
+		key: "account_id,instance_id",
+		set: "provider_consent.set",
+		end: "provider_consent.revoke",
+		about: "refs=?",
+	}),
+	"auto-draft": Object.freeze({
+		table: "main.native_auto_drafts",
+		key: "account_id",
+		set: "auto_draft.enable",
+		end: "auto_draft.disable",
+		about: "json_extract(refs,'$.account')=?",
+	}),
+});
+
+interface ChoiceEvent {
+	readonly seq: number;
+	readonly mac: string;
+	readonly actor: string;
+	readonly action: string;
+	readonly at: number;
+}
+
+/** What taking a choice back ended. */
+export interface PolicyTightening {
+	readonly consentWithdrawn: boolean;
+	readonly autoDraftStopped: boolean;
+}
+
+/**
+ * Where a provider's content goes when its endpoint leads there, by the routing rule. Undefined
+ * for one that may have none: the rule refuses it, or it may train on what it gets.
+ */
+export function contentDestination(
+	target: Pick<ProviderConsentTarget, "profileId" | "endpoint" | "training">,
+	leads: ProviderEndpointDestination,
+): ProviderDestination | undefined {
+	if (target.training !== "no-train") return undefined;
+	try {
+		return providerDestination(target, leads);
+	} catch {
+		return undefined;
+	}
+}
+/** Whether the hub itself would give this provider the destination that the target names. */
+function rightlyClassed(target: ProviderConsentTarget): boolean {
+	const { destination } = target;
+	const leads = destination === "local" || destination === "local-network" ? destination : "cloud";
+	return contentDestination(target, leads) === destination;
+}
+/** Whether a provider like this could ever draft without being asked each time. */
+function draftsAlone(target: ProviderConsentTarget): boolean {
+	return (
+		(target.destination === "local" || target.destination === "cloud-no-train") &&
+		rightlyClassed(target)
+	);
+}
+/** Only a provider that keeps content from training, with everything the owner had to confirm. */
+function assertConsentable(
+	target: ProviderConsentTarget,
+	given: ProviderConsentAcknowledgement,
+): void {
+	if (
+		target.destination === "local" ||
+		!rightlyClassed(target) ||
+		!given.trainingOffAcknowledged ||
+		(target.provider === "slack" && !given.providerNamed)
+	)
+		throw refused();
+}
 
 interface IssuedClassification {
 	readonly peer: NativeDevicePeer;
@@ -144,51 +225,63 @@ export class NativeProviderConsent {
 			throw refused();
 		return record;
 	}
-	#save(
+	/** Appends the one audit event of a change and returns where it stands in the chain. */
+	#record(
+		sql: SqlTransaction,
+		grant: DeviceGrant,
+		at: number,
+		action: string,
+		accountId: string,
+		instanceId: string,
+	): { readonly seq: number; readonly mac: string } {
+		appendAudit.call(this.#audit, sql, {
+			id: newId(at),
+			at,
+			action,
+			actor: { kind: "device", id: grant.deviceId },
+			refs: { account: accountId, instance: instanceId },
+		});
+		const head = sql.get<{ seq: number; mac: string }>(
+			"SELECT audit_seq AS seq,audit_head AS mac FROM main.audit_meta WHERE singleton=1",
+		);
+		if (
+			!head ||
+			!Number.isSafeInteger(head.seq) ||
+			head.seq < 1 ||
+			!Sha256Hex.safeParse(head.mac).success
+		)
+			throw refused();
+		return head;
+	}
+	#keep(
+		scope: WorkScope,
 		peer: NativeDevicePeer,
+		choice: ProviderChoice,
 		target: ProviderConsentTarget,
 		ack: ProviderConsentAcknowledgement,
-		proof: PinProof | undefined,
 		revoked: boolean,
+		spend: (sql: SqlTransaction, ownerId: string) => void,
 	): void {
-		this.#live();
 		const at = this.#now();
-		write.call(this.#database, (scope: WorkScope) => {
-			const sql = this.#sql(scope);
-			const grant = requirePeer.call(this.#authorizer, sql, peer, "admin");
-			const account = this.#account(sql, grant.ownerUserId, target, revoked);
-			verifyAudit.call(this.#audit, sql);
-			currentGrant.call(this.#authorizer, sql, grant);
-			if (!revoked) {
-				if (proof === undefined) throw refused();
-				consumePin.call(
-					this.#pins,
-					sql,
-					proof,
-					grant.ownerUserId,
-					providerConsentPinScope("set", target, ack),
-				);
-			}
-			currentGrant.call(this.#authorizer, sql, grant);
-			const refs = { account: target.accountId, instance: target.instanceId };
-			appendAudit.call(this.#audit, sql, {
-				id: newId(at),
-				at,
-				action: revoked ? "provider_consent.revoke" : "provider_consent.set",
-				actor: { kind: "device", id: grant.deviceId },
-				refs,
-			});
-			const head = sql.get<{ seq: number; mac: string }>(
-				"SELECT audit_seq AS seq,audit_head AS mac FROM main.audit_meta WHERE singleton=1",
-			);
-			if (
-				!head ||
-				!Number.isSafeInteger(head.seq) ||
-				head.seq < 1 ||
-				!Sha256Hex.safeParse(head.mac).success
-			)
-				throw refused();
-			const sealed = sealProviderConsentRecord(this.#key, {
+		const sql = this.#sql(scope);
+		const grant = requirePeer.call(this.#authorizer, sql, peer, "admin");
+		const account = this.#account(sql, grant.ownerUserId, target, revoked);
+		verifyAudit.call(this.#audit, sql);
+		currentGrant.call(this.#authorizer, sql, grant);
+		spend(sql, grant.ownerUserId);
+		currentGrant.call(this.#authorizer, sql, grant);
+		const { table, key, set, end } = CHOICES[choice];
+		const head = this.#record(
+			sql,
+			grant,
+			at,
+			revoked ? end : set,
+			target.accountId,
+			target.instanceId,
+		);
+		const sealed = sealProviderConsentRecord(
+			this.#key,
+			{
 				target,
 				acknowledgement: ack,
 				version: PROVIDER_CONSENT_VERSION,
@@ -200,15 +293,38 @@ export class NativeProviderConsent {
 				revoked,
 				auditSeq: head.seq,
 				auditMac: head.mac,
-			});
-			sql.run(
-				"INSERT INTO main.native_provider_consents(account_id,instance_id,payload,mac) VALUES(?,?,?,?) ON CONFLICT(account_id,instance_id) DO UPDATE SET payload=excluded.payload,mac=excluded.mac",
-				[target.accountId, target.instanceId, sealed.payload, sealed.mac],
-			);
-			// Re-read current durable rights after our writes; the earlier read stamp is not reused.
-			requirePeer.call(this.#authorizer, sql, peer, "admin");
-			this.#live();
-		});
+			},
+			choice,
+		);
+		sql.run(
+			`INSERT INTO ${table}(account_id,instance_id,payload,mac) VALUES(?,?,?,?) ON CONFLICT(${key}) DO UPDATE SET instance_id=excluded.instance_id,payload=excluded.payload,mac=excluded.mac`,
+			[target.accountId, target.instanceId, sealed.payload, sealed.mac],
+		);
+		// Re-read current durable rights after our writes; the earlier read stamp is not reused.
+		requirePeer.call(this.#authorizer, sql, peer, "admin");
+		this.#live();
+	}
+	#save(
+		peer: NativeDevicePeer,
+		target: ProviderConsentTarget,
+		ack: ProviderConsentAcknowledgement,
+		proof: PinProof | undefined,
+		revoked: boolean,
+	): void {
+		this.#live();
+		write.call(this.#database, (scope: WorkScope) =>
+			this.#keep(scope, peer, "provider-consent", target, ack, revoked, (sql, ownerId) => {
+				if (revoked) return;
+				if (proof === undefined) throw refused();
+				consumePin.call(
+					this.#pins,
+					sql,
+					proof,
+					ownerId,
+					providerConsentPinScope("set", target, ack),
+				);
+			}),
+		);
 	}
 	set(
 		peer: NativeDevicePeer,
@@ -219,13 +335,37 @@ export class NativeProviderConsent {
 		try {
 			const target = captureProviderConsentTarget(input),
 				ack = acknowledgement(acknowledgementInput);
-			if (
-				target.training !== "no-train" ||
-				!ack.trainingOffAcknowledged ||
-				(target.provider === "slack" && !ack.providerNamed)
-			)
-				throw refused();
+			assertConsentable(target, ack);
 			this.#save(peer, target, ack, proof, false);
+		} catch {
+			throw refused();
+		}
+	}
+	/**
+	 * Stores what a signed approval showed, in the transaction that spends that approval. Only the
+	 * issuer that has just proved the approval calls this: no other proof is asked for here.
+	 */
+	approve(
+		scope: WorkScope,
+		peer: NativeDevicePeer,
+		choice: ProviderChoice,
+		input: ProviderConsentTarget,
+		acknowledgementInput: ProviderConsentAcknowledgement,
+	): void {
+		try {
+			const target = captureProviderConsentTarget(input),
+				ack = acknowledgement(acknowledgementInput);
+			if (choice === "provider-consent") assertConsentable(target, ack);
+			else {
+				const owner = requirePeer.call(
+					this.#authorizer,
+					this.#sql(scope),
+					peer,
+					"admin",
+				).ownerUserId;
+				if (!this.maySelfDraft(scope, owner, target)) throw refused();
+			}
+			this.#keep(scope, peer, choice, target, ack, false, () => undefined);
 		} catch {
 			throw refused();
 		}
@@ -244,28 +384,177 @@ export class NativeProviderConsent {
 			throw refused();
 		}
 	}
-	#saved(sql: SqlTransaction, target: ProviderConsentTarget): Saved {
+	#end(
+		sql: SqlTransaction,
+		peer: NativeDevicePeer,
+		choice: ProviderChoice,
+		accountId: string,
+		instanceId?: string,
+	): boolean {
+		const at = this.#now();
+		const { table, end } = CHOICES[choice];
+		const held = sql.get<{ instance: string }>(
+			`SELECT instance_id AS instance FROM ${table} WHERE account_id=? AND instance_id=coalesce(?,instance_id)`,
+			[accountId, instanceId ?? null],
+		);
+		const grant = requirePeer.call(this.#authorizer, sql, peer, "admin");
+		if (!held) return false;
+		verifyAudit.call(this.#audit, sql);
+		currentGrant.call(this.#authorizer, sql, grant);
+		this.#record(sql, grant, at, end, accountId, held.instance);
+		// The audit event stays the newest for this choice, so the old row is worthless if it returns.
+		sql.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=?`, [
+			accountId,
+			held.instance,
+		]);
+		requirePeer.call(this.#authorizer, sql, peer, "admin");
+		this.#live();
+		return true;
+	}
+	/** Ends all this provider may do for the account. A row that no longer reads goes as well. */
+	withdraw(
+		scope: WorkScope,
+		peer: NativeDevicePeer,
+		accountId: string,
+		instanceId: string,
+	): PolicyTightening {
+		const sql = this.#sql(scope);
+		return Object.freeze({
+			consentWithdrawn: this.#end(sql, peer, "provider-consent", accountId, instanceId),
+			autoDraftStopped: this.#end(sql, peer, "auto-draft", accountId, instanceId),
+		});
+	}
+	stopAutoDraft(scope: WorkScope, peer: NativeDevicePeer, accountId: string): PolicyTightening {
+		return Object.freeze({
+			consentWithdrawn: false,
+			autoDraftStopped: this.#end(this.#sql(scope), peer, "auto-draft", accountId),
+		});
+	}
+	#latest(
+		sql: SqlTransaction,
+		choice: ProviderChoice,
+		accountId: string,
+		instanceId: string,
+	): ChoiceEvent | undefined {
+		verifyAudit.call(this.#audit, sql);
+		const { set, end, about } = CHOICES[choice];
+		const named = choice === "auto-draft" ? accountId : instanceId;
+		return lookupAudit
+			.call(this.#audit, sql, named)
+			.get<ChoiceEvent>(
+				`SELECT seq,mac,actor_id AS actor,action,at FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND ${about} ORDER BY seq DESC LIMIT 1`,
+				[
+					set,
+					end,
+					choice === "auto-draft"
+						? accountId
+						: canonicalize({ account: accountId, instance: instanceId }),
+				],
+			);
+	}
+	/** Moves with every change of this choice, so an approval can tell that it was overtaken. */
+	version(scope: WorkScope, choice: ProviderChoice, accountId: string, instanceId: string): number {
+		return this.#latest(this.#sql(scope), choice, accountId, instanceId)?.seq ?? 0;
+	}
+	/** The chain's newest event for a choice must be the one that this row was stored with. */
+	#assertLatest(sql: SqlTransaction, choice: ProviderChoice, saved: Saved): void {
+		const latest = this.#latest(sql, choice, saved.target.accountId, saved.target.instanceId);
+		if (
+			!latest ||
+			latest.seq !== saved.auditSeq ||
+			latest.mac !== saved.auditMac ||
+			latest.actor !== saved.deviceId ||
+			latest.action !== CHOICES[choice].set ||
+			latest.at !== saved.at
+		)
+			throw refused();
+	}
+	/** A choice ends with its account's next change, its device's rights or a new epoch. */
+	#assertStanding(
+		sql: SqlTransaction,
+		ownerId: string,
+		saved: Saved,
+		account: AccountRecord,
+	): void {
+		if (saved.accountGeneration !== account.generation) throw refused();
+		const original = requireDevice.call(this.#authorizer, sql, saved.deviceId, "admin");
+		if (
+			original.epoch !== saved.epoch ||
+			original.ownerUserId !== saved.ownerId ||
+			ownerId !== saved.ownerId
+		)
+			throw refused();
+		currentGrant.call(this.#authorizer, sql, original);
+	}
+	#consent(
+		sql: SqlTransaction,
+		ownerId: string,
+		target: ProviderConsentTarget,
+		account: AccountRecord,
+	): Saved {
 		const saved = openProviderConsentRecord(
 			this.#key,
 			sql.get(ROW, [target.accountId, target.instanceId]),
 			target,
 			this.#now(),
 		);
-		verifyAudit.call(this.#audit, sql);
-		const latest = sql.get<{ seq: number; mac: string; actor: string; action: string; at: number }>(
-			`SELECT seq,mac,actor_id AS actor,action,at FROM main.audit_events NOT INDEXED WHERE action IN ${ACTIONS} AND refs=? ORDER BY seq DESC LIMIT 1`,
-			[canonicalize({ account: target.accountId, instance: target.instanceId })],
-		);
-		if (
-			!latest ||
-			latest.seq !== saved.auditSeq ||
-			latest.mac !== saved.auditMac ||
-			latest.actor !== saved.deviceId ||
-			latest.action !== "provider_consent.set" ||
-			latest.at !== saved.at
-		)
-			throw refused();
+		this.#assertLatest(sql, "provider-consent", saved);
+		assertConsentable(target, saved.acknowledgement);
+		this.#assertStanding(sql, ownerId, saved, account);
 		return saved;
+	}
+	/** Whether a consent covers exactly this provider now; one that can't be read covers nothing. */
+	covers(scope: WorkScope, ownerId: string, input: ProviderConsentTarget): boolean {
+		try {
+			const target = captureProviderConsentTarget(input),
+				sql = this.#sql(scope);
+			this.#consent(sql, ownerId, target, this.#account(sql, ownerId, target));
+			return true;
+		} catch {
+			return false;
+		}
+	}
+	/** Whether this provider could draft by itself now; a cloud one needs its consent first. */
+	maySelfDraft(scope: WorkScope, ownerId: string, input: ProviderConsentTarget): boolean {
+		try {
+			const target = captureProviderConsentTarget(input);
+			return (
+				draftsAlone(target) &&
+				(target.destination === "local" || this.covers(scope, ownerId, target))
+			);
+		} catch {
+			return false;
+		}
+	}
+	/**
+	 * The one provider that drafts for this account by itself now, as the owner approved it, or
+	 * undefined for none. Whoever drafts still compares it with the instance it is about to use.
+	 */
+	autoDraft(
+		scope: WorkScope,
+		ownerId: string,
+		accountId: string,
+	): ProviderConsentTarget | undefined {
+		try {
+			const sql = this.#sql(scope);
+			const row = sql.get(AUTO_DRAFT_ROW, [accountId]);
+			if (row === undefined) return undefined;
+			const saved = readProviderConsentRecord(this.#key, row, this.#now(), "auto-draft"),
+				{ target } = saved;
+			if (target.accountId !== accountId || !draftsAlone(target)) throw refused();
+			this.#assertLatest(sql, "auto-draft", saved);
+			const account = this.#account(sql, ownerId, target);
+			this.#assertStanding(sql, ownerId, saved, account);
+			// A consent given again later is a new choice: it doesn't bring the old drafting back.
+			if (
+				target.destination !== "local" &&
+				this.#consent(sql, ownerId, target, account).auditSeq > saved.auditSeq
+			)
+				throw refused();
+			return target;
+		} catch {
+			return undefined;
+		}
 	}
 	#current(
 		scope: WorkScope,
@@ -276,25 +565,11 @@ export class NativeProviderConsent {
 		const sql = this.#sql(scope),
 			caller = requirePeer.call(this.#authorizer, sql, peer, "draft");
 		const account = this.#account(sql, caller.ownerUserId, target);
+		const leads = classification.resolution.destination;
 		let consent: string | null = null;
-		if (providerRouteNeedsConsent(target, classification.resolution.destination)) {
-			const saved = this.#saved(sql, target);
-			if (saved.accountGeneration !== account.generation) throw refused();
-			if (
-				!saved.acknowledgement.trainingOffAcknowledged ||
-				(target.provider === "slack" && !saved.acknowledgement.providerNamed)
-			)
-				throw refused();
-			const original = requireDevice.call(this.#authorizer, sql, saved.deviceId, "admin");
-			if (
-				original.epoch !== saved.epoch ||
-				original.ownerUserId !== saved.ownerId ||
-				caller.ownerUserId !== saved.ownerId
-			)
-				throw refused();
-			currentGrant.call(this.#authorizer, sql, original);
-			consent = canonicalize(saved);
-		}
+		if (contentDestination(target, leads) !== target.destination) throw refused();
+		if (providerRouteNeedsConsent(target, leads))
+			consent = canonicalize(this.#consent(sql, caller.ownerUserId, target, account));
 		currentGrant.call(this.#authorizer, sql, caller);
 		this.#live();
 		return canonicalize({

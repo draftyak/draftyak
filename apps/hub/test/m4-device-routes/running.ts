@@ -1,7 +1,8 @@
 import type { EventFrame as Frame } from "@draftyak/protocol/device-api";
 import { vi } from "vitest";
 import WebSocket from "ws";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { NativeOutboxFooterPolicy } from "../../src/api/device/outbox-context.ts";
+import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { SessionFixture } from "../lifecycle/session-helpers.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
@@ -29,10 +30,23 @@ export async function closeRunning(): Promise<void> {
 	for (const close of opened.splice(0).reverse()) await close();
 }
 
-/** The product listener over a prepared folder, with the session it opened for itself. */
-export async function runHub(
-	fixture: SessionFixture,
-): Promise<{ readonly port: number; readonly session: HubSession }> {
+export interface RunningHub {
+	readonly port: number;
+	readonly session: HubSession;
+}
+export interface RunningHubOptions extends Partial<HubSessionOptions> {
+	/** Without one the hub refuses every request to send. */
+	readonly footerPolicy?: NativeOutboxFooterPolicy;
+}
+/**
+ * The product listener over a prepared folder, with the session it opened for itself. With a version
+ * it opens its control channel too.
+ */
+export async function openRunningHub(
+	fixture: Pick<SessionFixture, "folder" | "key">,
+	{ footerPolicy, ...parts }: RunningHubOptions = {},
+	version?: string,
+): Promise<RunningHub & { close(): Promise<void> }> {
 	const actual = HubSessions.openHubSession;
 	let session: HubSession | undefined;
 	const opening = vi.spyOn(HubSessions, "openHubSession").mockImplementation(async (options) => {
@@ -41,15 +55,28 @@ export async function runHub(
 	});
 	try {
 		const context = await openNativeDeviceApi(
-			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
-			Object.freeze({ testUpstreams: false, runtimeMode: "service" as const }),
+			{ folder: fixture.folder, nativeBinding, masterKey: fixture.key(), ...parts },
+			Object.freeze({
+				testUpstreams: false,
+				runtimeMode: "service" as const,
+				...(footerPolicy && { footerPolicy }),
+				...(version === undefined ? {} : { version }),
+			}),
 		);
-		opened.push(() => context.close());
 		if (!session) throw new Error("The context opened no session");
-		return { port: context.endpoint.port, session };
+		return { port: context.endpoint.port, session, close: () => context.close() };
 	} finally {
 		opening.mockRestore();
 	}
+}
+/** The same hub, closed by `closeRunning`. */
+export async function runHub(
+	fixture: Pick<SessionFixture, "folder" | "key">,
+	options?: RunningHubOptions,
+): Promise<RunningHub> {
+	const { close, ...hub } = await openRunningHub(fixture, options);
+	opened.push(close);
+	return hub;
 }
 
 /** One TLS connection that has not sent anything yet. */

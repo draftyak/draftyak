@@ -18,6 +18,12 @@ import {
 	NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS,
 	type NativeAiInstanceApiRouteDescriptor,
 } from "./ai-instance-routes.ts";
+import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
+import {
+	dispatchNativeDeviceCapabilities,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
+	type NativeDeviceCapabilitiesRouteDescriptor,
+} from "./device-capabilities-routes.ts";
 import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
@@ -39,6 +45,11 @@ import {
 	type NativeMailApiRouteDescriptor,
 } from "./mail-routes.ts";
 import { createNativeOutboxApiRoutes } from "./outbox-routes.ts";
+import {
+	createNativePolicyApiRoutes,
+	NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	type NativePolicyApiRouteDescriptor,
+} from "./policy-routes.ts";
 import type { NativeSchedulingSources } from "./scheduling-outbox.ts";
 import {
 	createNativeSchedulingApiRoutes,
@@ -100,7 +111,9 @@ export type NativeApiRouteDescriptor =
 	| NativeAiInstanceApiRouteDescriptor
 	| NativeInstanceStateApiRouteDescriptor
 	| GmailFlowApiRouteDescriptor
-	| NativeDraftApiRouteDescriptor;
+	| NativeDraftApiRouteDescriptor
+	| NativePolicyApiRouteDescriptor
+	| NativeDeviceCapabilitiesRouteDescriptor;
 
 const encoder = new TextEncoder();
 const ERROR_STATUS = Object.freeze({
@@ -184,16 +197,20 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 	NATIVE_INSTANCE_STATE_API_ROUTE_DESCRIPTOR,
 	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS,
 	...NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
+	...NATIVE_POLICY_API_ROUTE_DESCRIPTORS,
+	NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR,
 ]);
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable, without the
- * hub's mode what a module shows of an AI instance, and without the instances their list.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, without a
+ * footer policy every request to send a draft, without the hub's mode what a module shows of an AI
+ * instance, and without the instances their list.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
+	footerPolicy?: NativeOutboxFooterPolicy,
 	mode?: HubMode,
 	instances?: Pick<AiInstanceReads, "list">,
 ): NativeApiRouter {
@@ -204,8 +221,9 @@ export function createNativeApiRouter(
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
 	const providers = createNativeAiInstanceApiRoutes(session, instances);
 	const instanceState = createNativeInstanceStateApiRoute(session, mode);
-	const drafts = createNativeDraftApiRoutes(session);
+	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
+	const policy = createNativePolicyApiRoutes(session);
 	return Object.freeze({
 		dispatch(
 			peer: NativeDevicePeer,
@@ -238,6 +256,10 @@ export function createNativeApiRouter(
 			const draftResponse =
 				drafts.dispatch(peer, method, path, body) ?? outbox.dispatch(peer, method, path, body);
 			if (draftResponse !== undefined) return draftResponse;
+			const policyResponse = policy.dispatch(peer, method, path, body);
+			if (policyResponse !== undefined) return policyResponse;
+			const rights = dispatchNativeDeviceCapabilities(session, peer, method, path, body);
+			if (rights !== undefined) return rights;
 			const route = ROUTES.find((entry) => entry.method === method && entry.path === path);
 			if (route === undefined) return errorResponse("NOT_FOUND");
 			try {

@@ -25,9 +25,11 @@ export async function changeListeners(
 	);
 }
 
-/** A loopback port that another program holds until it's released. */
-export async function heldPort(): Promise<{ port: number; release(): Promise<void> }> {
-	const server = createServer().listen(0, "127.0.0.1");
+/** A port that another program holds at this address, or with `0.0.0.0` at every one. */
+export async function heldPort(
+	address = "127.0.0.1",
+): Promise<{ port: number; release(): Promise<void> }> {
+	const server = createServer().listen(0, address);
 	await once(server, "listening");
 	return {
 		port: (server.address() as AddressInfo).port,

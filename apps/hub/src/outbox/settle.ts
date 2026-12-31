@@ -109,29 +109,43 @@ export function settleNativeOutboxAttempt(
 /**
  * After a restart, ends every item that is still being sent the way its attempt ended. Call it once
  * the ticket ledger is open, which ends the attempts it finds under way, and before the first claim.
- * Returns how many items ended. At an item that it can't end it stops with a `SendSettlementError`.
+ * Returns how many items ended. At an item that it can't end it stops with a `SendSettlementError`,
+ * or calls `aside` for it and goes on. Such an item stays as it is, so it is never sent again. One
+ * whose attempt is still under way is among them.
  */
-export function settleNativeOutboxSends(target: unknown): number {
+export function settleNativeOutboxSends(target: unknown, aside?: () => void): number {
+	const left = new Set<string>();
 	let after = "",
 		settled = 0;
 	for (;;) {
-		const page = writeNativeOutboxTarget(target, (tx, scope) =>
-			tx
-				.all<{ id: string }>(
-					"SELECT id FROM main.outbox WHERE state='SENDING' AND id>? ORDER BY id LIMIT ?",
-					[after, PAGE],
-				)
-				.map(({ id }) => {
-					try {
-						return settleNativeOutboxTarget(target, tx, scope, id, true);
-					} catch {
-						throw new SendSettlementError(Ulid.parse(id));
-					}
-				}),
-		);
-		settled += page.filter(({ changed }) => changed).length;
-		const last = page.at(-1);
-		if (!last || page.length < PAGE) return settled;
-		after = last.item.id;
+		let stuck: string | undefined;
+		try {
+			const page = writeNativeOutboxTarget(target, (tx, scope) =>
+				tx
+					.all<{ id: string }>(
+						"SELECT id FROM main.outbox WHERE state='SENDING' AND id>? ORDER BY id LIMIT ?",
+						[after, PAGE],
+					)
+					.map(({ id }) => {
+						if (left.has(id)) return { id, changed: false };
+						try {
+							const { changed } = settleNativeOutboxTarget(target, tx, scope, id, true);
+							return { id, changed };
+						} catch {
+							stuck = id;
+							throw new SendSettlementError(Ulid.parse(id));
+						}
+					}),
+			);
+			settled += page.filter(({ changed }) => changed).length;
+			const last = page.at(-1);
+			if (!last || page.length < PAGE) return settled;
+			after = last.id;
+		} catch (error) {
+			if (!aside || stuck === undefined) throw error;
+			// The refusal undid its whole page, which is written again without this item.
+			left.add(stuck);
+			aside();
+		}
 	}
 }
