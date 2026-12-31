@@ -220,6 +220,12 @@ const MISSING: Readonly<Record<MissingReview, string>> = {
 	unchecked: "The hub's answer doesn't fit this proposal, so it can't be checked here.",
 };
 
+/** The trusted window opens only what waits for its first approval. */
+const ELSEWHERE: Readonly<Partial<Record<OutboxItem["state"], string>>> = {
+	PENDING_APPROVAL: "The trusted window shows all of it.",
+	NEEDS_REAPPROVAL: "Its text is in the reply that it came from.",
+};
+
 function MissingDetails({
 	missing,
 	headingId,
@@ -229,11 +235,11 @@ function MissingDetails({
 	readonly missing: MissingReview | undefined;
 	readonly headingId: string;
 	readonly onRetry: (() => void) | undefined;
-	/** The app hands the message to its own window only, so this page can't get it on another try. */
-	readonly elsewhere: boolean;
+	/** Where the app shows the message, because this page can't get it on another try there. */
+	readonly elsewhere: string | undefined;
 }): ReactElement {
-	if (elsewhere && missing === "failed")
-		return <p>This page can't show the message. The trusted window shows all of it.</p>;
+	if (elsewhere !== undefined && missing === "failed")
+		return <p>This page can't show the message. {elsewhere}</p>;
 	return (
 		<>
 			<p>{missing === undefined ? "Proposal details unavailable" : MISSING[missing]}</p>
@@ -297,7 +303,7 @@ function Proposal({
 					missing={missing}
 					headingId={headingId}
 					onRetry={onRetryReview && (() => onRetryReview(item.id))}
-					elsewhere={approvals?.canOpen() === true}
+					elsewhere={approvals?.canOpen() ? ELSEWHERE[item.state] : undefined}
 				/>
 			) : (
 				<section aria-label="Frozen proposal snapshot">
