@@ -157,6 +157,7 @@ const workWrite = WorkDatabase.prototype.write,
 	workSql = WorkDatabase.prototype.sql;
 const derive = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append,
+	lookupAudit = AuditChain.prototype.lookup,
 	verifyScope = AuditChain.prototype.verifyScope;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const accountGet = NativeAccounts.prototype.getInTransaction;
@@ -230,7 +231,9 @@ export class NativeAccountProviders {
 	}
 	#newest(db: SqlReader, accountId: string): AuditEntry | undefined {
 		verifyScope.call(this.#audit, db);
-		return db.get<AuditEntry>(NEWEST, [accountId]);
+		return lookupAudit
+			.call(this.#audit, db, accountId, [CHOSEN, CLEARED])
+			.get<AuditEntry>(NEWEST, [accountId]);
 	}
 	/** The choice as the hub signed it, unless it changed since or an older one was put back. */
 	#stored(db: SqlReader, ownerUserId: string, accountId: string): Row | undefined {

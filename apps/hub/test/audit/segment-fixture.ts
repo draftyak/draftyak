@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3-multiple-ciphers";
 import { vi } from "vitest";
@@ -12,7 +12,7 @@ import {
 	type SqlTransaction,
 	storeProof,
 } from "../../src/store/store.ts";
-import { nativeBinding } from "../store/helpers.ts";
+import { nativeBinding, overwrite } from "../store/helpers.ts";
 
 export interface AuditRow {
 	seq: number;
@@ -60,7 +60,10 @@ export function editLog(db: Database.Database, work: (run: Run) => void): void {
 		for (const { sql } of triggers) db.exec(sql);
 	})();
 }
-/** The store's file as it would be after the change, with the same schema version. */
+const REFUSAL = "RAISE(ABORT,";
+/** Stands in for it during a change. It is as long, so that the file needs no other pages. */
+const NO_REFUSAL = "/*allowed*/(";
+/** The store's file as it would be after the change, with the same schema and no more pages. */
 export function changedFile(
 	{ store, filename, key }: { store: HubStore; filename: string; key: MasterKey },
 	change: (run: Run) => void,
@@ -68,13 +71,29 @@ export function changedFile(
 	store.checkpoint();
 	const copy = path.join(path.dirname(filename), "copy.db");
 	copyFileSync(filename, copy);
-	const db = openOutside(copy, key),
-		schema = db.pragma("schema_version", { simple: true });
-	editLog(db, change);
-	// Lifting the triggers has changed it. SQLite sets it only in this mode.
-	db.unsafeMode().pragma(`schema_version = ${schema}`);
+	// SQLite lets a program write into the schema only in this mode.
+	const db = openOutside(copy, key).unsafeMode();
+	const rewrite = (from: string, to: string): void => {
+		db.pragma("writable_schema = ON");
+		db.prepare("UPDATE sqlite_schema SET sql=replace(sql,?,?) WHERE type='trigger'").run(from, to);
+		db.pragma("writable_schema = RESET");
+	};
+	rewrite(REFUSAL, NO_REFUSAL);
+	db.transaction(() => change((sql, bindings = []) => db.prepare(sql).run(...bindings)))();
+	rewrite(NO_REFUSAL, REFUSAL);
 	db.close();
 	return readFileSync(copy);
+}
+/**
+ * Overwrites the store's file, and returns what its files' times were. A test in which `statSync`
+ * goes on giving these hides the change from the store, as a write through a memory map does.
+ */
+export function overwritten(filename: string, bytes: Uint8Array): Map<unknown, unknown> {
+	const before = new Map<unknown, unknown>(
+		[filename, `${filename}-wal`].map((file) => [file, statSync(file, { bigint: true })]),
+	);
+	overwrite(filename, bytes);
+	return before;
 }
 /** Collects the seq of every audit row a chain check reads, until the mocks are restored. */
 export function watchChainReads(): number[] {

@@ -3,7 +3,8 @@ import type { AccountProviderResult, AccountRouting } from "../../src/ai/account
 import type { EgressPolicy } from "../../src/plugins/broker/network/index.ts";
 import type { ProviderInstance } from "../../src/policy/instances.ts";
 import type { ProviderConsentTarget } from "../../src/policy/provider-values.ts";
-import { watchChainReads } from "../audit/segment-fixture.ts";
+import { dropPages } from "../../src/store/store.ts";
+import { changedFile, overwritten, watchRenewed } from "../audit/segment-fixture.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { PolicyFixture } from "../m4-policy-approvals/policy-fixture.ts";
@@ -11,6 +12,14 @@ import type { PolicyFixture } from "../m4-policy-approvals/policy-fixture.ts";
 requireLoopbackNetworkGuard();
 /** Endpoints that a test moves to another place, as a changed name record would, or to none. */
 const moved = vi.hoisted(() => new Map<string, "local" | "local-network" | "cloud" | null>());
+/** What the store sees of its files once this is set: how they were before a change. */
+const times = vi.hoisted(() => ({ kept: undefined as Map<unknown, unknown> | undefined }));
+vi.mock("node:fs", async (load) => {
+	const actual = await load<typeof import("node:fs")>();
+	const statSync = (...args: Parameters<typeof actual.statSync>): unknown =>
+		times.kept?.get(args[0]) ?? actual.statSync(...args);
+	return { ...actual, statSync };
+});
 /** Called while an endpoint is looked up, for what happens in the middle of a request. */
 const duringLookup = vi.hoisted(() => vi.fn<() => unknown>());
 vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
@@ -52,6 +61,7 @@ afterEach(async () => {
 	duringLookup.mockReset();
 	await p?.close();
 	p = undefined;
+	times.kept = undefined;
 });
 async function setup(): Promise<PolicyFixture> {
 	p = await policyFixture();
@@ -92,6 +102,11 @@ const rows = (t: PolicyFixture) =>
 	t.f.session.store.read((db) =>
 		db.all<Record<string, string | number>>("SELECT * FROM main.ai_account_providers"),
 	);
+/** The cells of a row, for a statement that puts it back. */
+const cells = (row: Record<string, string | number> = {}): string =>
+	Object.entries(row)
+		.map(([column, value]) => `${column}='${value}'`)
+		.join(",");
 const events = (t: PolicyFixture) =>
 	t.f.session.store
 		.read((db) =>
@@ -454,8 +469,7 @@ describe("the provider an account uses", () => {
 		const [first] = rows(t);
 		await choose(t, account, two);
 		// The earlier genuine row, as a copy of the database from before would bring it back.
-		const cells = Object.entries(first ?? {}).map(([column, value]) => `${column}='${value}'`);
-		tamper(t.f, `UPDATE main.ai_account_providers SET ${cells.join(",")}`);
+		tamper(t.f, `UPDATE main.ai_account_providers SET ${cells(first)}`);
 		expect(rows(t)).toEqual([first]);
 		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
 		expect(await show(t, account)).toMatchObject({ providerId: null, refusal: "unavailable" });
@@ -463,6 +477,33 @@ describe("the provider an account uses", () => {
 		await choose(t, account, two);
 		tamper(t.f, `UPDATE main.ai_account_providers SET instance_id='${one}'`);
 		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
+	});
+
+	it("isn't an earlier one once the entry about the last is gone, even if nothing shows it", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const [one, two] = [t.providers.put(HERE), t.providers.put(HERE)];
+		await choose(t, account, one);
+		const [first] = rows(t);
+		await choose(t, account, two);
+		const [last] = rows(t);
+		// Every check reads the log's last entry again, so that must be another one.
+		t.f.createAccount();
+		const { audit, store } = t.f.session;
+		const { filename, key } = t.f.native;
+		const bytes = changedFile({ store, filename, key }, (run) => {
+			run("DELETE FROM audit_events WHERE seq=?", [last?.audit_seq ?? null]);
+			run(`UPDATE ai_account_providers SET ${cells(first)}`);
+		});
+		const check = (): void => store.read((db) => audit.verify(db));
+		check();
+		times.kept = overwritten(filename, bytes);
+		// SQLite reads the file again once other pages have taken the place of its own in the memory.
+		store.read(dropPages);
+		expect(rows(t)).toEqual([first]);
+		check();
+		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
+		await denied(ask(t, account, two, { revision: 0 }), "UNAVAILABLE");
 	});
 
 	it("comes back from a backup, but not what a device of the time before had allowed", async () => {
@@ -624,7 +665,7 @@ describe("the provider an account uses", () => {
 	});
 });
 
-it("reads the audit log once in each transaction, however many permissions an account has", async () => {
+it("takes neither the whole audit log nor an account's renewed sign-ins to find its choice", async () => {
 	const t = await setup();
 	const account = t.f.createAccount();
 	const instances = [HOSTED, SERVER, NEARBY].map((provider) => t.providers.put(provider));
@@ -632,19 +673,13 @@ it("reads the audit log once in each transaction, however many permissions an ac
 	const [first = "", second = ""] = instances;
 	await t.approve(AUTO, [account, first]);
 	const { revision } = await choose(t, account, first);
-	const log = (): number[] =>
-		t.f.session.store.read((db) =>
-			db.all<{ seq: number }>("SELECT seq FROM main.audit_events ORDER BY seq").map((e) => e.seq),
-		);
-	const reads = watchChainReads();
+	const seen = watchRenewed(t.f.session, { account });
 	expect(lookup(t, account)).toMatchObject(using(first));
-	expect(reads.splice(0)).toEqual(log());
-	// One transaction finds the addresses to look up, the other one answers.
 	expect(await show(t, account)).toMatchObject({ providerId: first, automatic: true });
-	expect(reads.splice(0)).toEqual([...log(), ...log()]);
-	// The entry of the new choice is read in its own transaction as well.
 	await choose(t, account, second, { revision });
-	expect(reads).toEqual([...log(), ...log(), ...log()]);
+	expect(await choose(t, account, null)).toMatchObject({ providerId: null });
+	expect(seen.scans).toEqual([]);
+	expect(seen.renewals()).toEqual([]);
 });
 
 describe("a permission", () => {
