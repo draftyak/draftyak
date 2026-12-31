@@ -39,6 +39,9 @@ interface Kept {
 	usedAt: number;
 }
 
+/** A transaction here writes even when it only reads, so each one takes several slices. */
+const SLICES_AT_ONCE = 16;
+
 const write = WorkDatabase.prototype.write;
 const readStored = NativeRawStore.prototype.read;
 const digest = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
@@ -105,18 +108,28 @@ export function createNativeAttachments(
 		try {
 			for (let next: number | null = 0; next !== null; ) {
 				stop.signal.throwIfAborted();
-				const offset: number = next;
-				const slice = write.call(database, (scope: WorkScope) =>
-					readStored.call(raw, scope, source.account, source.raw, offset),
-				) as RawContentSlice;
-				try {
-					if (slice.totalBytes !== mail.byteLength || slice.sha256 !== source.rawSha256)
-						unavailable();
-					mail.set(slice.bytes, offset);
-				} finally {
-					slice.bytes.fill(0);
-				}
-				next = slice.nextOffset;
+				const from: number = next;
+				next = write.call(database, (scope: WorkScope) => {
+					let offset: number | null = from;
+					for (let read = 0; offset !== null && read < SLICES_AT_ONCE; read++) {
+						const slice: RawContentSlice = readStored.call(
+							raw,
+							scope,
+							source.account,
+							source.raw,
+							offset,
+						);
+						try {
+							if (slice.totalBytes !== mail.byteLength || slice.sha256 !== source.rawSha256)
+								unavailable();
+							mail.set(slice.bytes, offset);
+						} finally {
+							slice.bytes.fill(0);
+						}
+						offset = slice.nextOffset;
+					}
+					return offset;
+				}) as number | null;
 				await yieldTurn();
 			}
 			if (digest(mail) !== source.rawSha256) unavailable();
