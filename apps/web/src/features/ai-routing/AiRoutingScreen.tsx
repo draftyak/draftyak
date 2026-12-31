@@ -256,6 +256,16 @@ function Permission({
 	);
 }
 
+/** For a button that can go away by itself: hands a focus on it over to the heir. */
+function usePassFocusOn(heir: RefObject<HTMLElement | null>) {
+	return useCallback(
+		(button: HTMLButtonElement) => () => {
+			if (document.activeElement === button) heir.current?.focus();
+		},
+		[heir],
+	);
+}
+
 function ProviderRoute({
 	account,
 	provider,
@@ -280,12 +290,7 @@ function ProviderRoute({
 		intents.requestPermission(account.id, provider.id),
 	);
 	const status = useRef<HTMLParagraphElement>(null);
-	const passFocusOn = useCallback(
-		(button: HTMLButtonElement) => () => {
-			if (document.activeElement === button) status.current?.focus();
-		},
-		[],
-	);
+	const passFocusOn = usePassFocusOn(status);
 	/** When the owner allowed it, if that still counts. */
 	const since = permission?.lapsed === null ? permission.since : undefined;
 	/** Set if it doesn't count now but can again, so the owner has to be able to stop it. */
@@ -440,12 +445,7 @@ function ChooseProvider({
 	readonly status: RefObject<HTMLElement | null>;
 }): ReactElement {
 	const [sent, send] = useOwnerAction<null>(() => intents.chooseProvider(account.id, provider.id));
-	const passFocusOn = useCallback(
-		(button: HTMLButtonElement) => () => {
-			if (document.activeElement === button) status.current?.focus();
-		},
-		[status],
-	);
+	const passFocusOn = usePassFocusOn(status);
 	const failed = sent !== null && sent.status !== "pending" && sent.status !== "done";
 	return (
 		<>
@@ -478,22 +478,47 @@ function AccountRoutes({
 	providers,
 	can,
 	intents,
+	list,
 }: Pick<AiRoutingScreenProps, "can" | "providers" | "intents"> & {
 	readonly entry: RoutingAccount;
+	/** The heading of the providers, above the ways to add one. */
+	readonly list: RefObject<HTMLElement | null>;
 }): ReactElement {
 	const id = useId();
+	const passFocusOn = usePassFocusOn(list);
+	const counting = routing?.permissions.filter(({ lapsed }) => lapsed === null) ?? [];
+	const paused = account.status !== "active" && (
+		<p>
+			This account isn't active. Until it is, no provider gets its content and you can't allow one.
+			What you allowed before doesn't come back by itself: you have to allow it again.
+		</p>
+	);
+	// The hub can already name a provider that was added after the list was read.
+	if (providers.length === 0 && counting.length === 0 && !routing?.providerId)
+		return (
+			<section aria-labelledby={id}>
+				<h3 id={id}>{accountTitle(account)}</h3>
+				<p>No AI provider is set up yet, so none gets this account's content.</p>
+				{can.add && (
+					<button type="button" ref={passFocusOn} onClick={() => list.current?.focus()}>
+						Set up an AI provider
+					</button>
+				)}
+				{paused}
+			</section>
+		);
 	if (routing === null)
 		return (
 			<section aria-labelledby={id}>
 				<h3 id={id}>{accountTitle(account)}</h3>
 				<p>
-					DraftYak can't tell which providers may get this account's content.{" "}
-					{can.permissions ? "Try again later." : NOT_IN_THIS_VERSION}
+					{can.permissions
+						? "DraftYak can't tell which providers may get this account's content. Try again later."
+						: "This version of DraftYak doesn't show which providers may get this account's content."}
 				</p>
 			</section>
 		);
 	const { permissions, providerId: chosenId, refusal: missing, automatic } = routing;
-	const counting = permissions.filter(({ lapsed }) => lapsed === null);
 	const chosen = providers.find((known) => known.id === chosenId);
 	return (
 		<section aria-labelledby={id}>
@@ -527,12 +552,7 @@ function AccountRoutes({
 					</>
 				)}
 			</p>
-			{account.status !== "active" && (
-				<p>
-					This account isn't active. Until it is, no provider gets its content and you can't allow
-					one. What you allowed before doesn't come back by itself: you have to allow it again.
-				</p>
-			)}
+			{paused}
 			<ul>
 				{providers.map((provider) => (
 					<ProviderRoute
@@ -560,6 +580,7 @@ export function AiRoutingScreen({
 	intents,
 }: AiRoutingScreenProps): ReactElement {
 	const id = useId();
+	const list = useRef<HTMLHeadingElement>(null);
 	return (
 		<section className="ai-routing" aria-labelledby={id}>
 			<h2 id={id}>Where AI drafting may send your content</h2>
@@ -582,7 +603,13 @@ export function AiRoutingScreen({
 					again.
 				</p>
 			)}
-			<ProviderList providers={providers} removed={removed} can={can} intents={intents} />
+			<ProviderList
+				providers={providers}
+				removed={removed}
+				can={can}
+				intents={intents}
+				heading={list}
+			/>
 			{accounts.map((entry) => (
 				<AccountRoutes
 					key={entry.account.id}
@@ -590,6 +617,7 @@ export function AiRoutingScreen({
 					providers={providers}
 					can={can}
 					intents={intents}
+					list={list}
 				/>
 			))}
 		</section>

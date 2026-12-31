@@ -529,10 +529,12 @@ export function ProviderList({
 	removed,
 	can,
 	intents,
-}: Omit<AiRoutingScreenProps, "accounts">): ReactElement {
+	heading,
+}: Omit<AiRoutingScreenProps, "accounts"> & {
+	readonly heading: RefObject<HTMLHeadingElement | null>;
+}): ReactElement {
 	const id = useId();
 	const [adding, setAdding] = useState<Adding | null>(null);
-	const heading = useRef<HTMLHeadingElement>(null);
 	const status = useRef<HTMLParagraphElement>(null);
 	// A mode that comes later brings its choice.
 	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);

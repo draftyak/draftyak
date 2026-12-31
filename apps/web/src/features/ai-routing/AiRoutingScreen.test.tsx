@@ -164,6 +164,55 @@ describe("where an account's content may go", () => {
 		expect(within(row(LOCAL)).queryByRole("button", { name: /^(?:Allow|Stop)/ })).toBeNull();
 	});
 
+	it.each<[string, RoutingAccount["routing"]]>([
+		["tells", routing()],
+		["doesn't tell", null],
+	])(
+		"is no provider while none is set up, also where the hub %s what the account allows",
+		async (_case, known) => {
+			const accounts = [{ account: account("email"), routing: known }];
+			const none = { accounts, providers: [] };
+			const text = `${MAIL}No AI provider is set up yet, so none gets this account's content.`;
+			const { rerender } = render(<AiRoutingScreen {...props(none)} />);
+			expect(section(MAIL).textContent).toBe(`${text}Set up an AI provider`);
+			const list = screen.getByRole("heading", { name: "AI providers" });
+			await press("Set up an AI provider");
+			expect(document.activeElement).toBe(list);
+			// The button goes away once another device has added the first provider.
+			const elsewhere = button("Add a provider: Messages API");
+			for (const movedOn of [false, true]) {
+				rerender(<AiRoutingScreen {...props(none)} />);
+				(movedOn ? elsewhere : button("Set up an AI provider")).focus();
+				rerender(<AiRoutingScreen {...props({ accounts })} />);
+				expect(section(MAIL).textContent).not.toContain("Set up an AI provider");
+				expect(document.activeElement).toBe(movedOn ? elsewhere : list);
+			}
+			rerender(<AiRoutingScreen {...props({ ...none, can: { ...EVERYTHING, add: false } })} />);
+			expect(section(MAIL).textContent).toBe(text);
+		},
+	);
+
+	it.each<[string, NonNullable<RoutingAccount["routing"]>, string]>([
+		["allows", routing([SINCE]), "may go to: this computer, a provider this page can't show"],
+		["chose", routing([], CLOUD.id), "A provider this page can't show drafts for this account."],
+	])(
+		"isn't called none while the list lacks a provider that the owner %s",
+		(_case, known, text) => {
+			const accounts = [{ account: account("email"), routing: known }];
+			render(<AiRoutingScreen {...props({ accounts, providers: [] })} />);
+			expect(section(MAIL).textContent).toContain(text);
+			expect(section(MAIL).textContent).not.toContain("none gets this account's content");
+		},
+	);
+
+	it("is left open only where the hub gave no answer for the account", () => {
+		const accounts = [{ account: account("email"), routing: null }];
+		render(<AiRoutingScreen {...props({ accounts })} />);
+		expect(section(MAIL).textContent).toBe(
+			`${MAIL}DraftYak can't tell which providers may get this account's content. Try again later.`,
+		);
+	});
+
 	it("names each provider the owner allowed for that account only, and since when", () => {
 		const accounts = [...allowed, { account: account("chat"), routing: routing() }];
 		render(<AiRoutingScreen {...props({ accounts })} />);
@@ -358,12 +407,14 @@ describe("where an account's content may go", () => {
 
 	it("offers no permission for an account that isn't active", () => {
 		const accounts = [{ account: account("email", "paused"), routing: routing() }];
-		render(<AiRoutingScreen {...props({ accounts })} />);
+		const { rerender } = render(<AiRoutingScreen {...props({ accounts })} />);
 		expect(within(row(CLOUD)).queryByRole("button")).toBeNull();
-		expect(section(MAIL).textContent).toContain(
+		const text =
 			"Until it is, no provider gets its content and you can't allow one. " +
-				"What you allowed before doesn't come back by itself: you have to allow it again.",
-		);
+			"What you allowed before doesn't come back by itself: you have to allow it again.";
+		expect(section(MAIL).textContent).toContain(text);
+		rerender(<AiRoutingScreen {...props({ accounts, providers: [] })} />);
+		expect(section(MAIL).textContent).toContain(text);
 	});
 });
 
@@ -1044,10 +1095,9 @@ describe("adding a provider", () => {
 		expect(section("AI providers").textContent).toContain(
 			"Adding a provider: This isn't available in this version of DraftYak.",
 		);
-		expect(section(MAIL).textContent).toContain(
-			"This isn't available in this version of DraftYak.",
+		expect(section(MAIL).textContent).toBe(
+			`${MAIL}This version of DraftYak doesn't show which providers may get this account's content.`,
 		);
-		expect(section(MAIL).textContent).not.toContain("this computer only");
 	});
 
 	it("opens from elsewhere only for a known plugin and mode while the screen is shown", () => {
