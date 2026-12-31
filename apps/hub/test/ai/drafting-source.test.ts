@@ -326,8 +326,8 @@ it(
 			expect(await request(scene, draft, before)).toEqual(refusal("CHOICE_CHANGED"));
 			expect(source.chosenProvider(ulid())).toEqual({ refused: "AI_PROVIDER_ACCOUNT_REFUSED" });
 			state(instance, "disabled");
-			expect(why()).toEqual({ refused: "AI_INSTANCE_NOT_FOUND" });
-			expect(await request(scene, draft)).toEqual(refusal("NOT_ALLOWED"));
+			expect(why()).toEqual({ refused: "AI_PROVIDER_NOT_CHOSEN" });
+			expect(await request(scene, draft)).toEqual(refusal("NOT_CHOSEN"));
 			state(instance, "enabled");
 			expect((await withdraw(scene, instance)).body).toMatchObject({ consentWithdrawn: true });
 			expect(why()).toEqual({ refused: "AI_PROVIDER_NOT_ALLOWED" });

@@ -278,9 +278,9 @@ describe("the provider pool", () => {
 			choice.of.set(account, wanted);
 			return code(pool.provider(account, wanted));
 		};
-		expect(await refusals(newId())).toBe("AI_INSTANCE_NOT_FOUND");
+		expect(await refusals(newId())).toBe("AI_PROVIDER_NOT_CHOSEN");
 		expect(await refusals(f.create(f.user(), hosted({ model: "claude-opus-5-5" })))).toBe(
-			"AI_INSTANCE_NOT_FOUND",
+			"AI_PROVIDER_NOT_CHOSEN",
 		);
 		expect(await refusals(f.create(owner, hosted()))).toBe("AI_INSTANCE_MODEL_MISSING");
 		expect(await refusals(f.create(owner, hosted({ model: "claude-opus-5-5" })))).toBe(
@@ -306,7 +306,7 @@ describe("the provider pool", () => {
 		for (const [refusal, expected] of [
 			["not-chosen", "AI_PROVIDER_NOT_CHOSEN"],
 			["account", "AI_PROVIDER_ACCOUNT_REFUSED"],
-			["provider", "AI_INSTANCE_NOT_FOUND"],
+			["provider", "AI_PROVIDER_NOT_CHOSEN"],
 			["not-allowed", "AI_PROVIDER_NOT_ALLOWED"],
 			["unavailable", "AI_PROVIDER_UNAVAILABLE"],
 		] as const) {

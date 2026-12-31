@@ -58,7 +58,8 @@ export const CHOICE_REFUSALS: Readonly<Record<AccountProviderRefusal, AiProvider
 	Object.freeze({
 		"not-chosen": "AI_PROVIDER_NOT_CHOSEN",
 		account: "AI_PROVIDER_ACCOUNT_REFUSED",
-		provider: "AI_INSTANCE_NOT_FOUND",
+		// Only a new choice helps, whatever the owner allows since.
+		provider: "AI_PROVIDER_NOT_CHOSEN",
 		"not-allowed": "AI_PROVIDER_NOT_ALLOWED",
 		unavailable: "AI_PROVIDER_UNAVAILABLE",
 	});
