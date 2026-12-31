@@ -237,7 +237,7 @@ test("backs up from the Security screen by keyboard and says how far it is", asy
 	await expect(
 		page.getByText(/^This computer hasn't saved a backup of your hub yet/),
 	).toBeVisible();
-	expect(await fitsWidth(page)).toBe(true);
+	expect(await fitsWindow(page)).toBe(true);
 	await accessible(page);
 	const start = page.getByRole("button", { name: "Back up now" });
 	await start.press("Enter");
@@ -251,7 +251,7 @@ test("backs up from the Security screen by keyboard and says how far it is", asy
 		await page.evaluate((next) => window.desktopForTest.changeBackup(next), changes);
 		await expect(page.getByText(text)).toBeVisible();
 		await expect(start).toBeFocused();
-		expect(await fitsWidth(page)).toBe(true);
+		expect(await fitsWindow(page)).toBe(true);
 		await accessible(page);
 	}
 });
