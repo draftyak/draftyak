@@ -2352,6 +2352,14 @@
         },
         "workingHours": {
           "$ref": "#/$defs/draftyak.entities.WorkingHours"
+        },
+        "footer": {
+          "type": "string",
+          "maxLength": 10000,
+          "not": {
+            "pattern": "[\u0000-\t\u000b-\u001f-­-­͏-͏؜-؜ᅟ-ᅠ឴-឵᠎-᠎​-​‎-‏ -‮⁠-⁯ㅤ-ㅤ﻿-﻿ﾠ-ﾠ￰-￻𛲠-𛲣𝅳-𝅺󠀀-󠃿󠇰-󠿿]"
+          },
+          "description": "The plain text under every message that the owner sends, in NFC with LF line ends and no other code point that a display name refuses. Stored or answered settings without it have no footer. Saved settings without it leave the stored footer as it is, and an empty one removes it."
         }
       },
       "required": [
@@ -2359,7 +2367,7 @@
         "workingHours"
       ],
       "additionalProperties": false,
-      "description": "The owner's time zone, which schedules and lookups use, and working hours."
+      "description": "The owner's time zone, which schedules and lookups use, working hours and footer."
     },
     "draftyak.tool-v1.IanaZone": {
       "type": "string",
