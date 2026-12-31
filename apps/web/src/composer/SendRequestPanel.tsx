@@ -273,7 +273,7 @@ export function SendRequestPanel({
 				</button>
 			)}
 			{ended ? null : ownerZone === null ? (
-				<p>Your time zone isn't loaded yet, so you can't choose a time.</p>
+				<p>Your time zone isn't known here, so you can't choose a time. Check your settings.</p>
 			) : (
 				<details>
 					<summary>Choose a time</summary>

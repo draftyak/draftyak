@@ -211,7 +211,7 @@ describe("asking for a send", () => {
 	it("offers no time without the owner's zone, but still a send now", async () => {
 		const h = await shown(undefined, { ownerZone: null });
 		expect(screen.queryByText("Choose a time")).toBeNull();
-		expect(within(panel()).getByText(/^Your time zone isn't loaded yet/)).toBeDefined();
+		expect(within(panel()).getByText(/^Your time zone isn't known here/)).toBeDefined();
 		press(now());
 		await reply(h, { kind: "waiting", item: waits() });
 		expect(news()).toBe(WAITING_NOW);
