@@ -384,7 +384,7 @@ describe("the inbox of the application", () => {
 		[
 			"offers no chosen time while no time zone is saved",
 			false,
-			"Your time zone isn't loaded yet, so you can't choose a time.",
+			"Your time zone isn't known here, so you can't choose a time. Check your settings.",
 		],
 	])("%s", async (_name, saved, words) => {
 		hub.settings = saved;
