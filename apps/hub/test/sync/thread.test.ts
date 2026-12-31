@@ -450,6 +450,16 @@ describe("native current parsed-thread projection", () => {
 		}
 		expect(terminated).toBe(true);
 		expect(observed).toEqual([lastMessage.id]);
+		// What it passed over is still a mail of the thread.
+		const gap = f.database.write((scope) =>
+			model.gap(
+				scope,
+				model.read(scope, f.ref, f.message.threadId),
+				lastMessage.conversationId,
+				lastMessage.id,
+			),
+		);
+		expect(gap).toBe("waiting");
 	});
 
 	it("refuses an oversized provider key before serializing a thread envelope", () => {

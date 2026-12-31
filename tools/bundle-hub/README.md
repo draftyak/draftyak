@@ -55,7 +55,7 @@ bundle.json
 inventory.json
 ```
 
-`inventory.json` has `{ "schemaVersion": 1, "files": [...] }`. Its sorted records cover every staged file except `inventory.json` itself. `runtime-python.inventory.json` uses the same schema with paths relative to `runtime-python/`. For `release-guard`, append a record for `inventory.json` to its files and sort to obtain the full staged `artifacts` list; declare the runtime inventory and copy path when Python is present.
+`inventory.json` has `{ "schemaVersion": 1, "files": [...] }`. Its sorted records cover every staged file except `inventory.json` itself. The release manifest and its signature join a desktop stage later and are never in it: see [`tools/installers`](../installers/README.md). `runtime-python.inventory.json` uses the same schema with paths relative to `runtime-python/`. For `release-guard`, append a record for `inventory.json` to its files and sort to obtain the full staged `artifacts` list; declare the runtime inventory and copy path when Python is present.
 
 `bundle.json` records the release version and target; Node version, signer, archive hash and relative binary/license paths; `hub.entry`; optional `cli.entry` and `cli.main`; native package identity, archive integrity, main entry and eight relative binding paths; and optional Python root and canonical inventory path. It carries no execution or acceptance claim.
 

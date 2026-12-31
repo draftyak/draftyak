@@ -1,10 +1,11 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
 import { AiDraftingScreen, type AiDraftingScreenProps } from "./ai-drafting/AiDraftingScreen.tsx";
 import type { AiModeSlots } from "./ai-modes.ts";
 import { type AiModuleHost, type AiModuleLoader, startAiModule } from "./ai-module.ts";
-import { AiRoutingScreen, type RoutingProvider } from "./ai-routing/AiRoutingScreen.tsx";
+import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
 
 const id = (value: number): string => String(value).padStart(26, "0");
 const MODE = "dytest-mode";
@@ -48,16 +49,7 @@ function slots(mode = MODE): AiModeSlots {
 }
 
 const none = async (): Promise<void> => {};
-const refuse = async () => "refused" as const;
 function screens(mode = MODE) {
-	const provider: RoutingProvider = {
-		id: id(11),
-		name: "DYTEST one",
-		mode,
-		endpoint: "https://models.example.invalid/v1",
-		destination: "cloud",
-		training: "no-train",
-	};
 	const drafts = { id: id(11), name: "DYTEST one", model: "dytest-1", mode };
 	const result = { status: "failed", reason: "UNSUPPORTED", providerText: null } as const;
 	const thread = {
@@ -81,9 +73,11 @@ function screens(mode = MODE) {
 	return (
 		<>
 			<AiRoutingScreen
-				providers={[provider]}
+				providers={[hostedProvider(drafts.id, mode)]}
+				removed={[]}
 				accounts={[]}
-				intents={{ requestPermission: refuse, withdrawPermission: refuse, requestProvider: refuse }}
+				can={EVERYTHING}
+				intents={REFUSING}
 			/>
 			<AiDraftingScreen
 				thread={thread}

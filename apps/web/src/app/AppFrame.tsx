@@ -9,7 +9,7 @@ import {
 } from "react";
 import "./app-frame.css";
 
-export type AppView = "inbox" | "review" | "settings";
+export type AppView = "inbox" | "review" | "settings" | "providers";
 
 export interface AppFrameProps {
 	readonly activeView: AppView;
@@ -26,6 +26,7 @@ const VIEWS = [
 	{ view: "inbox", label: "Inbox" },
 	{ view: "review", label: "Review" },
 	{ view: "settings", label: "Settings" },
+	{ view: "providers", label: "AI providers" },
 ] as const;
 
 export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): ReactElement {
@@ -34,7 +35,7 @@ export function AppFrame({ activeView, onNavigate, children }: AppFrameProps): R
 	const generation = useRef(0);
 	const currentBinding = useRef<NavigationBinding | null>(null);
 	const [navigationError, setNavigationError] = useState(false);
-	const validView = activeView === "inbox" || activeView === "review" || activeView === "settings";
+	const validView = VIEWS.some(({ view }) => view === activeView);
 
 	useLayoutEffect(() => {
 		const binding: NavigationBinding = { activeView, onNavigate };

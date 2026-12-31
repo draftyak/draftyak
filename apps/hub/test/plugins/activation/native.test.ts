@@ -17,7 +17,6 @@ import {
 	openNativePluginActivations,
 } from "../../../src/plugins/activation/native.ts";
 import type { PluginRelease } from "../../../src/plugins/activation/release.ts";
-import { openNativePluginInstaller } from "../../../src/plugins/installer/index.ts";
 import type { PluginHostHandler } from "../../../src/plugins/supervisor/index.ts";
 import {
 	bootstrap,
@@ -32,7 +31,15 @@ import {
 	sessionTransport,
 } from "../../lifecycle/session-helpers.ts";
 import { isAlive, recordingHost, until } from "../supervisor-helpers.ts";
-import { acceptedFacts, ask, plugin, request, settled } from "./helpers.ts";
+import {
+	acceptedFacts,
+	ask,
+	madeReady,
+	plugin,
+	request,
+	settled,
+	signedRelease,
+} from "./helpers.ts";
 
 const release = vi.hoisted(() => ({
 	/** Stands in for the signed release that only the packaged app has. */
@@ -61,18 +68,7 @@ const switchedOff = (): void => {};
 const surfaceReplaced = (): void => {};
 const options: NativePluginActivationsOptions = { host, approvals, switchedOff, surfaceReplaced };
 
-async function signed(session: unknown): Promise<PluginRelease> {
-	const installer = await openNativePluginInstaller(session);
-	return {
-		appVersion: "3.2.1",
-		archive: async () => gmail.bundle.archive,
-		check: async (id, version) => ({
-			installed: await installer.inspect(id, version, gmail.bundle.archive),
-			surfaceDigest: gmail.surfaceDigest,
-		}),
-		assertCurrent: () => {},
-	};
-}
+const signed = (session: unknown): Promise<PluginRelease> => signedRelease(session, gmail);
 
 let hub: SessionFixture;
 const transports: NativeFixture[] = [];
@@ -108,6 +104,7 @@ async function switchOn(
 	transport: NativeFixture,
 	owner: TestDevice,
 ): Promise<void> {
+	await madeReady(service);
 	const candidate = await service.stage(gmail.id, gmail.version);
 	const review = await service.open(owner.peer, request(candidate));
 	await service.prepare(owner.peer, review.id);
@@ -190,6 +187,78 @@ describe("a session's plugin activations", { concurrent: false }, () => {
 			code: "unavailable",
 		});
 		expect(await settled(service.start(gmail.id))).toEqual({ code: "unavailable" });
+	});
+
+	it("make the release's plugins ready by themselves, and again after a switch-off", async () => {
+		const { session, transport, owner } = await open();
+		release.signed = signed;
+		// What it is told can fail; the plugin is offered again all the same.
+		const told = vi.fn(() => {
+			throw new Error("DYTEST not now");
+		});
+		const service = await openNativePluginActivations(session, { ...options, switchedOff: told });
+		const registry = await session.plugins();
+		const waits = () => registry.findCandidate(gmail.id, gmail.version) !== undefined;
+		await madeReady(service);
+		expect(waits()).toBe(true);
+		expect(told).not.toHaveBeenCalled();
+
+		await switchOn(service, transport, owner);
+		await madeReady(service);
+		expect(waits()).toBe(false);
+		service.write((scope) => service.disable(scope, gmail.id, 1));
+		expect(told).toHaveBeenCalledOnce();
+		expect(waits()).toBe(false);
+		await madeReady(service);
+		expect(waits()).toBe(true);
+	});
+
+	it("keep a plugin off while what is told of its switch-off answers with a promise", async () => {
+		const { session, transport, owner } = await open();
+		release.signed = signed;
+		const told = vi.fn((): unknown => Promise.resolve());
+		const service = await openNativePluginActivations(session, {
+			...options,
+			switchedOff: told as () => void,
+		});
+		await switchOn(service, transport, owner);
+		service.write((scope) => service.disable(scope, gmail.id, 1));
+		await madeReady(service);
+		const asked = request(await service.stage(gmail.id, gmail.version));
+		expect(await settled(service.open(owner.peer, asked))).toEqual({ code: "unsettled" });
+		told.mockReturnValue(undefined);
+		expect(await service.open(owner.peer, asked)).toMatchObject({
+			subject: { intent: "re-enable" },
+		});
+	});
+
+	it("let the session close while a plugin is unpacked, and go on at the next start", async () => {
+		const reached = Promise.withResolvers<void>();
+		const released = Promise.withResolvers<void>();
+		release.signed = async (session) => {
+			const { archive, ...rest } = await signed(session);
+			return {
+				...rest,
+				async archive(...wanted) {
+					reached.resolve();
+					await released.promise;
+					return archive(...wanted);
+				},
+			};
+		};
+		const first = await open();
+		await openNativePluginActivations(first.session, options);
+		await reached.promise;
+		await closeSessionTransport(first.transport);
+		const closing = first.session.close();
+		released.resolve();
+		await closing;
+
+		release.signed = signed;
+		const next = await open(first.owner);
+		await madeReady(await openNativePluginActivations(next.session, options));
+		const registry = await next.session.plugins();
+		expect(registry.findCandidate(gmail.id, gmail.version)).toBeDefined();
 	});
 
 	it("keep an installed plugin over a restart, and end its processes with the session", async () => {

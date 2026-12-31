@@ -55,10 +55,10 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 		"/api/v1/login",
 		"/api/v1/session",
 		"/api/v1/ai",
-		"/api/v1/ai/instances",
 		"/api/v1/approvals",
 		"/api/v1/admin",
 		"/api/v1/devices/revoke",
+		"/api/v1/plugins/install",
 		"/api/v1/audit/export",
 		"/api/v1/pairing",
 		"/api/v1/events",
@@ -120,7 +120,72 @@ it("has no mail route but the two lists and one message's body, and none that ch
 			);
 });
 
-it("publishes only the settings, device, audit, mail, account, sign-in, scheduling, AI state, draft and outbox routes, for devices, in its API description", () => {
+it("has no draft or outbox route that approves, sends or cancels", () => {
+	const id = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
+	const draft = `/api/v1/drafts/${id}`;
+	const item = `/api/v1/outbox/${id}`;
+	const reply = `/api/v1/messages/${id}/drafts`;
+	for (const target of [
+		"/api/v1/drafts/",
+		`${draft}/`,
+		`${draft}?conversationId=${id}`,
+		`${draft}/approve`,
+		`${draft}/approvals`,
+		`${draft}/send`,
+		`${draft}/sends`,
+		`${draft}/flags`,
+		`${draft}/restore`,
+		`${draft}/send-requests/`,
+		`${draft}/send-requests?approved=1`,
+		`${draft}/send-requests/${id}`,
+		`${draft}/send-requests/${id}/approve`,
+		`${draft}/discard/`,
+		`${draft}/discard?expectedRev=1`,
+		`${draft}/revisions/`,
+		`${draft}/revisions/1`,
+		"/api/v1/drafts//revisions",
+		"/api/v1/drafts//send-requests",
+		`${reply}/`,
+		`${reply}?mode=reply`,
+		`${reply}/${id}`,
+		"/api/v1/messages//drafts",
+		`/api/v1/conversations/${id}/drafts`,
+		`/api/v1/accounts/${id}/drafts`,
+		"/api/v1/outbox/",
+		`${item}/`,
+		`${item}?accountId=${id}`,
+		`${item}/approve`,
+		`${item}/cancel`,
+		`${item}/claim`,
+		`${item}/reschedule`,
+		`${item}/retry`,
+		`${item}/send`,
+		`${item}/snapshot`,
+		`/api/v1/accounts/${id}/outbox`,
+		"/api/v1/sends",
+	])
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				"NOT_FOUND",
+			);
+	for (const [target, ...methods] of [
+		[`/api/v1/drafts?conversationId=${id}`, "GET"],
+		[draft, "GET"],
+		[`${draft}/revisions`, "GET", "POST"],
+		[`${draft}/revisions?afterRev=1`, "GET"],
+		[reply, "POST"],
+		[`${draft}/discard`, "POST"],
+		[`${draft}/send-requests`, "POST"],
+		[`/api/v1/outbox?accountId=${id}`, "GET"],
+		[item, "GET"],
+	] as const)
+		for (const method of METHODS)
+			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
+				(methods as readonly string[]).includes(method) ? undefined : "INVALID_REQUEST",
+			);
+});
+
+it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, AI instance, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -138,6 +203,7 @@ it("publishes only the settings, device, audit, mail, account, sign-in, scheduli
 		"GET /api/v1/accounts read",
 		"GET /api/v1/accounts/gmail/flow/current admin",
 		"GET /api/v1/accounts/{accountId} read",
+		"GET /api/v1/ai/instances read",
 		"GET /api/v1/ai/instances/{instanceId}/state read",
 		"GET /api/v1/audit admin",
 		"GET /api/v1/conversations read",
@@ -149,6 +215,7 @@ it("publishes only the settings, device, audit, mail, account, sign-in, scheduli
 		"GET /api/v1/messages/{messageId}/body read",
 		"GET /api/v1/outbox read",
 		"GET /api/v1/outbox/{outboxId} read",
+		"GET /api/v1/plugins admin",
 		"GET /api/v1/scheduling/notice read",
 		"GET /api/v1/scheduling/outbox read",
 		"GET /api/v1/settings read",
@@ -156,8 +223,12 @@ it("publishes only the settings, device, audit, mail, account, sign-in, scheduli
 		"POST /api/v1/accounts/gmail/flow/start admin",
 		"POST /api/v1/drafts/{draftId}/discard draft",
 		"POST /api/v1/drafts/{draftId}/revisions draft",
+		"POST /api/v1/drafts/{draftId}/send-requests draft",
 		"POST /api/v1/messages/{messageId}/drafts draft",
+		"POST /api/v1/policy/auto-draft/{accountId}/stop admin",
+		"POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
+		"PUT /api/v1/devices/{deviceId}/capabilities admin",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",
 	]);
@@ -258,7 +329,6 @@ it("has no scheduling route that could approve, reschedule or send", () => {
 		`${item}/cancel/`,
 		`${item}/cancel/now`,
 		`${item}/cancel?force=1`,
-		"/api/v1/outbox",
 	])
 		for (const method of METHODS)
 			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(

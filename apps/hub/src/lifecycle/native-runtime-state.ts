@@ -2,6 +2,8 @@ import type { HubMode, SchedulingStatus } from "@draftyak/protocol/hub-runtime";
 import { Authorizer } from "../authz/authorizer.ts";
 import { AuthzError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import type { SchedulerLoop } from "../outbox/scheduler-loop.ts";
+import type { HoldView } from "../outbox/scheduler-ports.ts";
 import {
 	assertStoreTransaction,
 	HubStore,
@@ -10,9 +12,18 @@ import {
 } from "../store/store.ts";
 import { assertHubSessionAdmission, type HubSession } from "./session.ts";
 
+/** The started send loop, as the scheduling status and pages see it. */
+export interface NativeSchedulerSource {
+	readonly scheduler: Pick<SchedulerLoop, "status">;
+	holds(): readonly HoldView[];
+}
 export interface NativeRuntimeState {
 	status(peer: NativeDevicePeer): SchedulingStatus;
 	pauseSync(peer: NativeDevicePeer, paused: boolean): SchedulingStatus;
+	/** Reports the loop of this session from now on. There is only one. */
+	adoptScheduler(source: NativeSchedulerSource): void;
+	/** What the loop holds back, or undefined while none runs. The caller authorizes the reader. */
+	holds(): readonly HoldView[] | undefined;
 	/** Retires this child; the original session retains its store and master key. */
 	close(): Promise<void>;
 }
@@ -21,6 +32,7 @@ interface Owner {
 	readonly session: HubSession;
 	readonly mode: HubMode;
 	readonly authorizer: Authorizer;
+	source?: NativeSchedulerSource;
 	closed: boolean;
 }
 
@@ -37,17 +49,28 @@ function admitted(owner: Owner): void {
 	assertHubSessionAdmission(owner.session);
 }
 
-function statusIn(owner: Owner, db: SqlReader): SchedulingStatus {
-	admitted(owner);
+/** The adopted loop while it lives, also when the hub's lifecycle pauses it. */
+function living({ source }: Owner): NativeSchedulerSource | undefined {
+	const state = source?.scheduler.status().state;
+	return state === "running" || state === "paused" ? source : undefined;
+}
+
+/** The owner's stored pause switch. Refuses when it can't tell, so that nothing runs then. */
+export function nativeSyncPaused(db: SqlReader): boolean {
 	const row = db.get<{ paused: number | null }>(
 		"SELECT CASE WHEN typeof(sync_paused)='integer' AND sync_paused IN (0,1) THEN sync_paused ELSE NULL END AS paused FROM main.native_runtime_settings WHERE singleton=1",
 	);
 	if (row === undefined || (row.paused !== 0 && row.paused !== 1))
 		throw new AuthzError("UNAVAILABLE");
-	// No loop was constructed or adopted by this owner. Availability is not a startup flag.
-	const scheduler: SchedulingStatus["scheduler"] = "unavailable";
+	return row.paused === 1;
+}
+
+function statusIn(owner: Owner, db: SqlReader): SchedulingStatus {
 	admitted(owner);
-	return Object.freeze({ mode: owner.mode, scheduler, syncPaused: row.paused === 1 });
+	const syncPaused = nativeSyncPaused(db);
+	const scheduler: SchedulingStatus["scheduler"] = living(owner) ? "running" : "unavailable";
+	admitted(owner);
+	return Object.freeze({ mode: owner.mode, scheduler, syncPaused });
 }
 
 function guarded<T>(work: () => T): T {
@@ -59,7 +82,8 @@ function guarded<T>(work: () => T): T {
 }
 
 /**
- * Native hosting construction, with no scheduler resource. Mode is chosen here, not by HTTP.
+ * Native hosting construction. It owns no loop and only reports the one it adopts. Mode is chosen
+ * here, not by HTTP.
  * The delivered migration supplies the durable initial unpaused row; a missing row refuses.
  */
 export function createNativeRuntimeState(session: HubSession, mode: HubMode): NativeRuntimeState {
@@ -115,6 +139,19 @@ export function createNativeRuntimeState(session: HubSession, mode: HubMode): Na
 						admitted(owner);
 						return result;
 					}) as SchedulingStatus;
+				});
+			},
+			adoptScheduler(source: NativeSchedulerSource): void {
+				guarded(() => {
+					admitted(owner);
+					if (owner.source) throw new AuthzError("UNAVAILABLE");
+					owner.source = source;
+				});
+			},
+			holds(): readonly HoldView[] | undefined {
+				return guarded(() => {
+					admitted(owner);
+					return living(owner)?.holds();
 				});
 			},
 			close(): Promise<void> {

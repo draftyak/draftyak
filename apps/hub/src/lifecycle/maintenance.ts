@@ -3,6 +3,7 @@ import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { nextTick, type TimerClock } from "../kernel/clock.ts";
 import { SchedulerLoop } from "../outbox/scheduler-loop.ts";
 import type { HubStore } from "../store/store.ts";
+import { clearRemovedTexts } from "../sync/removed-texts.ts";
 import type { HubLifecycle } from "./state.ts";
 
 export interface MaintenanceOptions {
@@ -44,6 +45,7 @@ const CHALLENGES = [
 	expired("native_admin_challenges"),
 	expired("native_backup_challenges"),
 	expired("pair_confirm_operations"),
+	expired("pending_admin_operations"),
 ];
 // A scan reads the job it names, however old.
 const JOBS = [
@@ -52,7 +54,8 @@ const JOBS = [
 
 /**
  * The unlocked hub's housekeeping, about once a day: a full read of the audit log, and the removal
- * of old pre-upgrade copies, settled or expired challenges, finished jobs and unused file pages.
+ * of old pre-upgrade copies, settled or expired challenges, finished jobs, what deleted texts left
+ * in the search index and unused file pages.
  * Each tick does one short step, and a task that fails is tried again the next day.
  */
 export function startMaintenance({
@@ -79,6 +82,7 @@ export function startMaintenance({
 		task("snapshots", () => ({ count: store.expireSnapshots(), more: false })),
 		task("challenges", (wall) => clear(wall - DAY_MS, CHALLENGES)),
 		task("jobs", (wall) => clear(wall - JOB_KEPT_MS, JOBS)),
+		task("texts", () => store.write((tx) => clearRemovedTexts(tx))),
 		task("space", () => {
 			const count = store.releaseFreePages(MAINTENANCE_PAGES);
 			return { count, more: count === MAINTENANCE_PAGES };

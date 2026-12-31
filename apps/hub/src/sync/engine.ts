@@ -53,7 +53,7 @@ const failJob = JobQueue.prototype.fail;
 const cancelJob = JobQueue.prototype.cancel;
 const current = NativeSyncCursors.prototype.current;
 const activeScan = NativeSyncCursors.prototype.active;
-const retireUnanchored = NativeSyncCursors.prototype.retireUnanchored;
+const retireStranded = NativeSyncCursors.prototype.retireStranded;
 const nextScanMode = NativeSyncCursors.prototype.nextMode;
 const createScan = NativeSyncCursors.prototype.create;
 const checkScan = NativeSyncCursors.prototype.check;
@@ -334,7 +334,7 @@ export class NativeSyncEngine {
 		const value = enqueueInput(options);
 		return this.#work((scope) => {
 			const state = this.#history(scope, ref);
-			retireUnanchored.call(this.#cursors, scope, ref);
+			retireStranded.call(this.#cursors, scope, ref);
 			const existing = activeScan.call(this.#cursors, scope, ref);
 			if (existing && !this.#ended(scope, { ...ref, scanId: existing.scanId }, existing))
 				return existing;

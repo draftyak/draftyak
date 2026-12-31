@@ -1,6 +1,8 @@
 export type {
 	ApiAccountPage,
 	ApiAccountRecord,
+	ApiAiInstance,
+	ApiAiInstanceList,
 	ApiCallOptions,
 	ApiClient,
 	ApiClientErrorCode,
@@ -11,6 +13,7 @@ export type {
 	ApiDraftDiscardResult,
 	ApiDraftRevisionPage,
 	ApiDraftSaveResult,
+	ApiDraftSendResult,
 	ApiMessageBody,
 	ApiMessagePage,
 	ApiOutboxCancelResult,

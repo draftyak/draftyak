@@ -21,9 +21,9 @@ import path from "node:path";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { exportSpki, signStatement } from "@draftyak/protocol/sign";
 import { AuditChain } from "../../../src/audit/chain.ts";
-import { HUB_KEY_ROTATION_MIGRATIONS } from "../../../src/identity/hub-key-rotation/rotation.ts";
 import { newId } from "../../../src/kernel/ids.ts";
 import { MasterKey } from "../../../src/kernel/master-key.ts";
+import { HUB_NAMESPACES } from "../../../src/kernel/namespaces.ts";
 import { HubStore } from "../../../src/store/store.ts";
 import { nativeBinding } from "../../store/helpers.ts";
 
@@ -35,7 +35,7 @@ export function rotationMigrations(dir: string): Record<string, string> {
 	return {
 		audit: path.join(storeMigrations, "audit"),
 		core: path.join(storeMigrations, "core"),
-		hubkeys: HUB_KEY_ROTATION_MIGRATIONS,
+		hubkeys: HUB_NAMESPACES.hubkeys,
 		tamper: path.join(dir, "tamper"),
 	};
 }

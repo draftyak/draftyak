@@ -137,6 +137,7 @@ const assertMasterKey = HubStore.prototype.assertMasterKey,
 	appendAudit = AuditChain.prototype.append,
 	verifyAudit = AuditChain.prototype.verify,
 	verifySegment = AuditChain.prototype.verifySegment,
+	lookupAudit = AuditChain.prototype.lookup,
 	derive = MasterKey.prototype.derive;
 const bindingKeys = ["draftId", "accountId", "conversationId", "channel"] as const;
 // Match the native array resource budget, including history reads that bypass input capture.
@@ -162,6 +163,7 @@ interface FreezeAuthority {
 	assertLive(): void;
 	sign(value: unknown): string;
 	checkMac(value: unknown, mac: string): void;
+	lookup(db: SqlReader, id: string): SqlReader;
 	audit(
 		tx: SqlTransaction,
 		action: DraftLockAction | "draft.clock_skew",
@@ -346,6 +348,7 @@ export class NativeDraftRevisions {
 				},
 				sign: (value: unknown): string => this.#sign("freeze", value),
 				checkMac: (value: unknown, mac: string): void => this.#checkMac("freeze", value, mac),
+				lookup: (db: SqlReader, id: string): SqlReader => apply(lookupAudit, this.#audit, [db, id]),
 				audit: (
 					tx: SqlTransaction,
 					action: DraftLockAction | "draft.clock_skew",
@@ -388,6 +391,19 @@ export class NativeDraftRevisions {
 		if (this.#destroyed) throw revisionUnavailable();
 		assertStoreTransaction(this.#store, tx);
 	}
+	/** The audit event of the draft's creation. */
+	createdInTransaction(tx: SqlTransaction, draftId: string): DraftAuditReceipt | undefined {
+		this.#assertTransaction(tx);
+		return apply(lookupAudit, this.#audit, [tx, draftId]).get<DraftAuditReceipt>(CREATED_LINK_SQL, [
+			canonicalize({ draft: draftId }),
+		]);
+	}
+	/** Whether the audit log names the id as a draft's, whatever has become of its row. */
+	usedInTransaction(tx: SqlTransaction, draftId: string): boolean {
+		this.#assertTransaction(tx);
+		const log = apply(lookupAudit, this.#audit, [tx, draftId]);
+		return log.get(DRAFT_USED_SQL, [draftId]) !== undefined;
+	}
 	sameStore(other: NativeDraftRevisions): boolean {
 		return this.#store === other.#store;
 	}
@@ -427,6 +443,7 @@ export class NativeDraftRevisions {
 			| "outbox.not_found"
 			| "outbox.voided",
 		outboxId: string,
+		by: "hub" | "cli" = "hub",
 	): DraftAuditReceipt {
 		if (
 			![
@@ -443,16 +460,19 @@ export class NativeDraftRevisions {
 				"outbox.not_found",
 				"outbox.voided",
 			].includes(action) ||
-			!Ulid.safeParse(outboxId).success
+			!Ulid.safeParse(outboxId).success ||
+			// The hub's own computer can only withdraw a send.
+			(by !== "hub" && (by !== "cli" || action !== "outbox.cancelled"))
 		)
 			throw revisionUnavailable();
-		return this.#auditInTransaction(tx, action, { outbox: outboxId });
+		return this.#auditInTransaction(tx, action, { outbox: outboxId }, undefined, by);
 	}
 	#auditInTransaction(
 		tx: SqlTransaction,
 		action: string,
 		refs: Record<string, string>,
 		observedAt?: number,
+		by: "hub" | "cli" = "hub",
 	): DraftAuditReceipt {
 		this.#assertTransaction(tx);
 		const at = observedAt ?? this.#now(tx);
@@ -463,7 +483,7 @@ export class NativeDraftRevisions {
 				id: newId(at),
 				at,
 				action,
-				actor: { kind: "hub", id: null },
+				actor: { kind: by, id: null },
 				refs,
 			},
 		]);
@@ -483,11 +503,15 @@ export class NativeDraftRevisions {
 	#linked(
 		db: SqlReader,
 		sql: string,
+		id: string,
 		refs: Record<string, string>,
 		seq: number,
 		mac: string,
 	): void {
-		const latest = db.get<{ seq: number; mac: string }>(sql, [canonicalize(refs)]);
+		const latest = apply(lookupAudit, this.#audit, [db, id]).get<{ seq: number; mac: string }>(
+			sql,
+			[canonicalize(refs)],
+		);
 		if (latest?.seq !== seq || latest.mac !== mac) throw revisionUnavailable();
 		apply(verifySegment, this.#audit, [db, seq]);
 	}
@@ -537,6 +561,7 @@ export class NativeDraftRevisions {
 		this.#linked(
 			tx,
 			LOCK_LINK_SQL,
+			row.id,
 			{ draft: row.draft_id, freeze: row.id, outbox: row.outbox_id },
 			row.audit_seq,
 			data.auditEventMac as string,
@@ -593,6 +618,7 @@ export class NativeDraftRevisions {
 		this.#linked(
 			db,
 			HEADER_LINK_SQL,
+			row.id,
 			{ draft: row.id },
 			row.audit_seq,
 			parsed.auditEventMac as string,
@@ -612,6 +638,7 @@ export class NativeDraftRevisions {
 		header: Header,
 		afterRev = 0,
 		limit = 0,
+		visit?: (revision: DraftRevision) => void,
 	): { latest: DraftRevision; authors: DraftAuthor[]; page: DraftRevision[] } {
 		const bound: DraftBinding = {
 			draftId: header.draft.id,
@@ -666,6 +693,7 @@ export class NativeDraftRevisions {
 				authors.set(canonicalize(revision.author), revision.author);
 				if (authors.size > 100) throw revisionUnavailable();
 				if (index > afterRev && page.length < limit) page.push(revision);
+				visit?.(immutableDraftData(revision));
 			}
 		}
 		if (!latest || index !== header.draft.rev || previous !== header.latestRevisionMac)
@@ -718,6 +746,20 @@ export class NativeDraftRevisions {
 		try {
 			const captured = captureHistoryBinding(bound, afterRev, limit);
 			return this.#view((db) => this.#historyPage(db, captured, afterRev, limit));
+		} catch {
+			throw revisionUnavailable();
+		}
+	}
+	/** Shows every revision in order, in one pass; they are authentic only once this returns. */
+	visitInTransaction(
+		tx: SqlTransaction,
+		bound: DraftBinding,
+		visit: (revision: DraftRevision) => void,
+	): void {
+		try {
+			this.#assertTransaction(tx);
+			const header = this.#header(tx, captureDraftBinding(bound));
+			this.#history(tx, header, 0, 0, visit);
 		} catch {
 			throw revisionUnavailable();
 		}
@@ -813,7 +855,8 @@ export class NativeDraftRevisions {
 				author = DraftAuthor.parse(data.author),
 				at = this.#now(tx);
 			if (content.channel !== bound.channel) throw revisionUnavailable();
-			if (tx.get(DRAFT_USED_SQL, [bound.draftId])) throw revisionUnavailable();
+			const log = apply(lookupAudit, this.#audit, [tx, bound.draftId]);
+			if (log.get(DRAFT_USED_SQL, [bound.draftId])) throw revisionUnavailable();
 			const draft = Draft.parse({
 					id: bound.draftId,
 					accountId: bound.accountId,
@@ -1348,9 +1391,11 @@ export class NativeDraftFreeze {
 			row.outbox_id !== snapshot.outbox
 		)
 			throw revisionUnavailable();
-		const latest = db.get<{ seq: number; mac: string }>(LOCK_LINK_SQL, [
-			canonicalize({ draft: row.draft_id, freeze: row.id, outbox: row.outbox_id }),
-		]);
+		const latest = this.#authority
+			.lookup(db, row.id)
+			.get<{ seq: number; mac: string }>(LOCK_LINK_SQL, [
+				canonicalize({ draft: row.draft_id, freeze: row.id, outbox: row.outbox_id }),
+			]);
 		if (latest?.seq !== row.audit_seq || latest.mac !== data.auditEventMac)
 			throw revisionUnavailable();
 		apply(methods.assertTransaction, this.#revisions, [db, row.audit_seq]);
@@ -1484,7 +1529,8 @@ export class NativeDraftFreeze {
 			)
 				throw revisionUnavailable();
 			matches(current, bound, snapshot);
-			if (tx.get(OUTBOX_USED_SQL, [snapshot.outbox])) throw revisionUnavailable();
+			const log = this.#authority.lookup(tx, snapshot.outbox);
+			if (log.get(OUTBOX_USED_SQL, [snapshot.outbox])) throw revisionUnavailable();
 			const observedAt: number = apply(methods.now, this.#revisions, []),
 				at = Math.max(observedAt, current.draft.updatedAt, current.revision.createdAt),
 				id = newId(at);

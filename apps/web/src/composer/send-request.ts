@@ -30,7 +30,7 @@ export type SendRequest =
 			| { readonly status: "refused"; readonly reason: SendRefusal | null }
 	  ))
 	/** The send is over. The revision is the one on the screen when that became known. */
-	| { readonly status: "over"; readonly item: OutboxItem; readonly rev: number };
+	| { readonly status: "over"; readonly rev: number };
 
 /** Why no send can be asked for at the moment. */
 export type SendBlock =
@@ -66,7 +66,7 @@ export function sendBlock(
 	return changed ? "unsaved" : null;
 }
 
-function isOver(item: OutboxItem): boolean {
+export function isOver(item: OutboxItem): boolean {
 	return item.state !== "PENDING_APPROVAL" && !locksDraft(item);
 }
 
@@ -93,6 +93,8 @@ export function createSendRequests(
 	const known = new Map<string, readonly OutboxItem[]>();
 	/** The send of a draft that waited or went out when the page last looked. */
 	const followed = new Map<string, string>();
+	/** The drafts with a request that got no answer. It can have made a send that only a reading shows. */
+	const unclear = new Set<string>();
 	const subscriptions = new Set<{ readonly notify: () => void }>();
 	const open = new Set<Promise<void>>();
 	const abort = new AbortController();
@@ -150,6 +152,7 @@ export function createSendRequests(
 		open.delete(ended);
 		if (closing !== undefined) return;
 		if (result === undefined) {
+			unclear.add(draft.id);
 			put(draft.id, { request, status: "lost" });
 			// What became of the request can be on the screen already.
 			return follow();
@@ -166,7 +169,7 @@ export function createSendRequests(
 		if (result.kind === "waiting") {
 			const itemId = result.item.id;
 			const reread =
-				overtaken(draft.id, itemId, locks) &&
+				(unclear.delete(draft.id) || overtaken(draft.id, itemId, locks)) &&
 				(await drafts.refetch(abort.signal).then(
 					() => true,
 					() => false,
@@ -234,16 +237,15 @@ export function createSendRequests(
 		if (before?.status === "asking") return;
 		const lost = before?.status === "lost" ? before.request : undefined;
 		const over =
-			live === null
-				? sends.find(
-						(item) =>
-							isOver(item) &&
-							(item.id === followed.get(draft.id) || (lost !== undefined && cameFrom(lost, item))),
-					)
-				: undefined;
-		if (over !== undefined) {
+			live === null &&
+			sends.some(
+				(item) =>
+					isOver(item) &&
+					(item.id === followed.get(draft.id) || (lost !== undefined && cameFrom(lost, item))),
+			);
+		if (over) {
 			followed.delete(draft.id);
-			put(draft.id, { status: "over", item: over, rev: revision.rev });
+			put(draft.id, { status: "over", rev: revision.rev });
 		} else if (lost !== undefined) {
 			if (sendBlock(snapshot, before) !== "lost" || revision.rev !== lost.expectedRev)
 				put(draft.id, undefined);
@@ -272,7 +274,7 @@ export function createSendRequests(
 		closing = Promise.all([...open]).then(() => {});
 		leaveDrafts();
 		abort.abort();
-		for (const map of [last, known, followed]) map.clear();
+		for (const kept of [last, known, followed, unclear]) kept.clear();
 		subscriptions.clear();
 		return closing;
 	}

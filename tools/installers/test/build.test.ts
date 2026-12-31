@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import {
 	cpSync,
 	existsSync,
@@ -5,6 +6,7 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	truncateSync,
 } from "node:fs";
 import path from "node:path";
@@ -12,17 +14,21 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { digest, records } from "../../bundle-hub/src/inventory.ts";
 import { guard } from "../../release-guard/src/guard.ts";
 import type { Invocation, RunOptions } from "../../verify/lib/spawn.ts";
-import {
-	type BuildOptions,
-	buildInstaller,
-	main,
-	NO_APP,
-	type Runner,
-	tauriCli,
-} from "../src/build.ts";
+import { type BuildOptions, buildInstaller, main, NO_APP, tauriCli } from "../src/build.ts";
+import type { Runner } from "../src/commands.ts";
 import { overlay } from "../src/overlay.ts";
-import { INSTALLER_TARGETS, type InstallerTarget } from "../src/targets.ts";
-import { type Json, makeStage, put, readJson, reseal, scratchFolder } from "./helpers/stage.ts";
+import { hostTarget, INSTALLER_TARGETS, type InstallerTarget } from "../src/targets.ts";
+import {
+	hostHasInstaller,
+	type Json,
+	makeStage,
+	put,
+	readJson,
+	reseal,
+	scratchFolder,
+	signStage,
+	testKey,
+} from "./helpers/stage.ts";
 
 // The overlay's folders are in the target's notation, and only Windows has drive letters.
 const targets = INSTALLER_TARGETS.filter(
@@ -38,14 +44,25 @@ const settings: Json = {
 	build: { frontendDist: "../../web/dist" },
 	bundle: { active: false, macOS: { infoPlist: "Info.plist" } },
 };
+const RELEASE_FILES = ["release.manifest.json", "release.signature"];
 const scratch = scratchFolder();
+const publicKey = path.join(scratch, "public.pem");
 const stages = new Map<InstallerTarget, string>();
 let count = 0;
 let folder = "";
 
 beforeAll(async () => {
-	for (const row of targets) stages.set(row, await makeStage(scratch, row));
-});
+	put(scratch, "public.pem", testKey.publicKey.export({ type: "spki", format: "pem" }));
+	for (const row of targets) {
+		const stage = await makeStage(scratch, row);
+		if (row.platform === "darwin") {
+			put(stage, "native/prebuilds/darwin-arm64.node", Buffer.from("cffaedfe01", "hex"));
+			reseal(stage);
+		}
+		await signStage(stage);
+		stages.set(row, stage);
+	}
+}, 120_000);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 beforeEach(() => {
 	folder = path.join(scratch, `case-${++count}`);
@@ -59,6 +76,7 @@ afterEach(() => {
 
 const options = (change: Partial<BuildOptions> = {}): BuildOptions => ({
 	stage: stages.get(change.target ?? target) ?? "",
+	publicKey,
 	out: path.join(folder, "out"),
 	repository: folder,
 	target,
@@ -108,7 +126,8 @@ describe("installers:build", () => {
 	it("refuses with one fixed message while there is no apps/app", async () => {
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		rmSync(path.join(folder, "apps"), { recursive: true });
-		const complete = ["--stage", options().stage, "--out", options().out];
+		const complete = ["--stage", options().stage, "--public-key", publicKey];
+		complete.push("--out", options().out);
 		for (const args of [[], ["--"], complete, ["--", ...complete]]) {
 			expect(await main(args, folder)).toBe(1);
 			expect(error.mock.lastCall).toEqual([`installers: ${NO_APP}`]);
@@ -117,13 +136,22 @@ describe("installers:build", () => {
 		expect(readdirSync(folder)).toEqual([]);
 	});
 
-	it("explains itself, and asks for both folders", async () => {
+	it("explains itself, and asks for the stage, the public key and the folder", async () => {
 		const log = vi.spyOn(console, "log").mockImplementation(() => {});
 		const error = vi.spyOn(console, "error").mockImplementation(() => {});
 		expect(await main(["--help"], folder)).toBe(0);
-		expect(log.mock.lastCall?.[0]).toMatch(/^usage: .*--stage <folder> --out <new folder>/);
-		expect(await main(["--stage", options().stage], folder)).toBe(1);
-		expect(error.mock.lastCall).toEqual(["installers: --stage and --out are required"]);
+		expect(log.mock.lastCall?.[0]).toMatch(
+			/^usage: .*--stage <folder> --public-key <file> --out <new folder>/,
+		);
+		for (const args of [
+			["--stage", options().stage, "--out", options().out],
+			["--stage", "x"],
+		]) {
+			expect(await main(args, folder)).toBe(1);
+			expect(error.mock.lastCall).toEqual([
+				"installers: --stage, --public-key and --out are required",
+			]);
+		}
 		expect(await main(["--target", "x"], folder)).toBe(1);
 		expect(error.mock.lastCall?.[0]).toMatch(/^installers: Unknown option '--target'/);
 	});
@@ -182,6 +210,10 @@ describe("installers:build", () => {
 				version: expect.stringMatching(/^\d+\.\d+\.\d+$/),
 			},
 			inventorySha256: digest(readFileSync(path.join(input.stage, "inventory.json"))),
+			release: RELEASE_FILES.map((name) => {
+				const bytes = readFileSync(path.join(input.stage, name));
+				return { path: name, sha256: digest(bytes), bytes: bytes.length };
+			}),
 		});
 	});
 
@@ -210,28 +242,122 @@ describe("installers:build", () => {
 	});
 
 	it.runIf(targets.some((row) => row.platform === "darwin"))(
-		"signs native files in the copy and records their new bytes before the app is bundled",
+		"has codesign check the finished app, and fails when it refuses one signature",
 		async () => {
 			const mac = targets.find((row) => row.platform === "darwin") ?? target;
-			const native = "native/prebuilds/darwin-arm64.node";
-			const stage = path.join(folder, "stage");
-			cpSync(stages.get(mac) ?? "", stage, { recursive: true });
-			put(stage, native, Buffer.from("cffaedfe00", "hex"));
-			reseal(stage);
 			const { calls, runner } = bundler(mac);
-			const signing: Runner = async (invocation, where) => {
-				const file = invocation.args.at(-1) ?? "";
-				if (invocation.args.includes("--sign"))
-					put(path.dirname(file), path.basename(file), Buffer.from("cffaedfe01", "hex"));
-				return runner(invocation, where);
-			};
-			await buildInstaller(options({ target: mac, stage }), signing);
+			await buildInstaller(options({ target: mac }), runner);
 			expect(
 				calls.map((call) => (call.command === process.execPath ? "app" : call.args[0])),
-			).toEqual(["--force", "app", "--verify", "--verify", "--verify"]);
-			expect(readFileSync(path.join(stage, native)).toString("hex")).toBe("cffaedfe00");
+			).toEqual(["app", "--verify", "--verify", "--verify"]);
+			rmSync(path.join(folder, "out"), { recursive: true });
+			const failing: Runner = async (invocation, where) => {
+				const code = await runner(invocation, where);
+				return invocation.command === "/usr/bin/codesign" ? 1 : code;
+			};
+			await expect(buildInstaller(options({ target: mac }), failing)).rejects.toThrow(
+				"codesign failed with exit code 1",
+			);
+			expect(left()).toEqual([]);
 		},
 	);
+
+	it.each<[string, (stage: string) => void | Promise<void>, string]>([
+		[
+			"was not signed yet",
+			(stage) => {
+				for (const file of RELEASE_FILES) rmSync(path.join(stage, file));
+			},
+			"has no release.manifest.json: the owner has to sign it first",
+		],
+		[
+			"was signed halfway",
+			(stage) => rmSync(path.join(stage, "release.signature")),
+			"a signing of this stage stopped halfway: delete release.manifest.json from it",
+		],
+		[
+			"changed after signing, with an inventory that fits",
+			(stage) => {
+				const kept = path.join(folder, "kept");
+				for (const file of RELEASE_FILES) {
+					put(kept, file, readFileSync(path.join(stage, file)));
+					rmSync(path.join(stage, file));
+				}
+				put(stage, "hub/hub.mjs", "export const hub = 'another';\n");
+				reseal(stage);
+				cpSync(kept, stage, { recursive: true });
+				rmSync(kept, { recursive: true });
+			},
+			"the stage is not the signed one: hub/hub.mjs differs",
+		],
+		[
+			"was signed by another key",
+			async (stage) => {
+				for (const file of RELEASE_FILES) rmSync(path.join(stage, file));
+				await signStage(stage, generateKeyPairSync("ed25519"));
+			},
+			"the signature does not fit",
+		],
+	])("refuses a stage that %s, before anything runs", async (_, change, message) => {
+		const stage = path.join(folder, "stage");
+		cpSync(options().stage, stage, { recursive: true });
+		await change(stage);
+		const { calls, runner } = bundler();
+		await expect(buildInstaller(options({ stage }), runner)).rejects.toThrow(message);
+		expect(calls).toEqual([]);
+		expect(left()).toEqual(["stage"]);
+	});
+
+	it("checks and packs its private copy, whatever happens to the stage meanwhile", async () => {
+		const stage = path.join(folder, "stage");
+		cpSync(options().stage, stage, { recursive: true });
+		const { calls, runner } = bundler();
+		const building = buildInstaller(options({ stage }), runner);
+		// By its first wait the build has made the copy, and has still to check the release.
+		expect(calls).toEqual([]);
+		put(stage, "hub/hub.mjs", "export const hub = 'another';\n");
+		await building;
+		expect(left().sort()).toEqual(["out", "stage"]);
+	});
+
+	it.runIf(hostHasInstaller)("names no local path when the system refuses", async () => {
+		const error = vi.spyOn(console, "error").mockImplementation(() => {});
+		const host = hostTarget();
+		const args = ["--stage", options({ target: host }).stage, "--public-key", publicKey];
+		// No system has names this long, so the last step fails, and its error names both paths.
+		args.push("--out", path.join(folder, "x".repeat(300)));
+		expect(await main(args, folder, bundler(host).runner)).toBe(1);
+		expect(error.mock.lastCall?.[0]).toMatch(/^installers: failed with E[A-Z]+$/);
+		expect(left()).toEqual([]);
+	});
+
+	it("takes the public half of the key only", async () => {
+		const secret = testKey.privateKey.export({ type: "pkcs8", format: "pem" });
+		put(folder, "apps/private.pem", secret);
+		const { calls, runner } = bundler();
+		for (const [file, message] of [
+			["apps/private.pem", "this is a private key"],
+			[CONFIG, "must be an Ed25519 key as PEM"],
+			["apps/missing.pem", "--public-key must be a file with the public half"],
+		] as const)
+			await expect(
+				buildInstaller(options({ publicKey: path.join(folder, file) }), runner),
+			).rejects.toThrow(message);
+		expect(calls).toEqual([]);
+		expect(left()).toEqual([]);
+	});
+
+	it("refuses folders behind a link", async () => {
+		const elsewhere = path.join(folder, "elsewhere");
+		cpSync(options().stage, path.join(elsewhere, "stage"), { recursive: true });
+		const link = path.join(folder, "link");
+		symlinkSync(elsewhere, link, "junction");
+		const { calls, runner } = bundler();
+		for (const change of [{ stage: path.join(link, "stage") }, { out: path.join(link, "out") }])
+			await expect(buildInstaller(options(change), runner)).rejects.toThrow("contains a link");
+		expect(calls).toEqual([]);
+		expect(readdirSync(elsewhere)).toEqual(["stage"]);
+	});
 
 	it("keeps signing, notarizing and redirecting variables away from the bundler", async () => {
 		const dropped = [

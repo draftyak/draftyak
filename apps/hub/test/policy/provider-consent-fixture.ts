@@ -18,6 +18,7 @@ import { type AccountRecord, NativeAccounts } from "../../src/accounts/records.t
 import { AuditChain } from "../../src/audit/chain.ts";
 import { Authorizer } from "../../src/authz/authorizer.ts";
 import { type NativeDevicePeer, NativeDeviceTls } from "../../src/authz/native-peer.ts";
+import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../src/events/log.ts";
 import { DEVICE_MIGRATIONS, DeviceRegistry } from "../../src/identity/devices.ts";
 import { DevicePairingAuthority } from "../../src/identity/devices-pairing.ts";
@@ -25,13 +26,27 @@ import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
 import { JOB_MIGRATIONS, JobQueue } from "../../src/jobs/queue.ts";
+import type { Clock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { NativeProviderConsent, PROVIDER_CONSENT_MIGRATIONS } from "../../src/policy/consent.ts";
 import { HubStore } from "../../src/store/store.ts";
+import type { MetadataAccountRef } from "../../src/sync/account-ref.ts";
+import { CHAT_CONTENT_MIGRATIONS, NativeChatStore } from "../../src/sync/chat-store.ts";
 import { migrations, nativeBinding } from "../store/helpers.ts";
 
+export interface ProviderConsentFixtureOptions {
+	/** A chat account by default. */
+	readonly channel?: "chat" | "email";
+	/** More trusted migration folders, applied after the fixture's own. */
+	readonly migrations?: Readonly<Record<string, string>>;
+}
 export interface ProviderConsentFixture {
+	readonly filename: string;
+	/** Every folder the store was opened with; a second open passes them again. */
+	readonly migrations: Readonly<Record<string, string>>;
+	readonly key: MasterKey;
+	readonly audit: AuditChain;
 	readonly store: HubStore;
 	readonly database: WorkDatabase;
 	readonly events: EventLog;
@@ -41,10 +56,14 @@ export interface ProviderConsentFixture {
 	readonly pins: PinService;
 	readonly authorizer: Authorizer;
 	readonly consent: NativeProviderConsent;
+	readonly chat: NativeChatStore;
+	readonly revisions: NativeDraftRevisions;
 	readonly peer: NativeDevicePeer;
 	readonly pin: string;
 	readonly account: AccountRecord;
+	readonly ref: MetadataAccountRef;
 	readonly clock: { wall: number; monotonic: number };
+	readonly nativeClock: Clock;
 	closePeer(): Promise<void>;
 	close(): Promise<void>;
 }
@@ -56,6 +75,8 @@ interface Owned {
 	identity?: HubIdentity;
 	registry?: DeviceRegistry;
 	consent?: NativeProviderConsent;
+	chat?: NativeChatStore;
+	revisions?: NativeDraftRevisions;
 	closed?: boolean;
 }
 
@@ -94,7 +115,10 @@ function privatePem(der: Buffer): Buffer {
 }
 
 /** A live original TLS peer, genuine bootstrap PIN and encrypted policy resources. */
-export async function providerConsentFixture(): Promise<ProviderConsentFixture> {
+export async function providerConsentFixture({
+	channel = "chat",
+	migrations: further = {},
+}: ProviderConsentFixtureOptions = {}): Promise<ProviderConsentFixture> {
 	const parent = realpathSync(os.tmpdir());
 	const dir = realpathSync(mkdtempSync(path.join(parent, "draftyak-provider-consent-test-")));
 	const root = lstatSync(dir, { bigint: true });
@@ -110,6 +134,9 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 		events: EVENT_MIGRATIONS,
 		accounts: path.resolve(import.meta.dirname, "../../src/accounts/migrations"),
 		providerconsents: PROVIDER_CONSENT_MIGRATIONS,
+		chatcontent: CHAT_CONTENT_MIGRATIONS,
+		revisions: path.resolve(import.meta.dirname, "../../src/drafts/migrations"),
+		...further,
 	});
 	const clock = { wall: Date.now(), monotonic: 50_000 };
 	const nativeClock = { wallMs: () => clock.wall, monotonicMs: () => clock.monotonic };
@@ -187,6 +214,8 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 	const dispose = (resource: Owned): void => {
 		if (resource.closed) return;
 		if (resource.consent) NativeProviderConsent.prototype.destroy.call(resource.consent);
+		if (resource.chat) NativeChatStore.prototype.retire.call(resource.chat);
+		if (resource.revisions) NativeDraftRevisions.prototype.destroy.call(resource.revisions);
 		if (resource.registry) DeviceRegistry.prototype.lock.call(resource.registry);
 		if (resource.pins) PinService.prototype.lock.call(resource.pins);
 		if (resource.identity) HubIdentity.prototype.lock.call(resource.identity);
@@ -292,6 +321,10 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 		const registry = new DeviceRegistry(store, audit, pins, { identity, clock: nativeClock });
 		resource.registry = registry;
 		const accounts = new NativeAccounts(database, events, audit, () => clock.wall);
+		const chat = new NativeChatStore(database, accounts, registry, queue, events, nativeClock);
+		resource.chat = chat;
+		const revisions = new NativeDraftRevisions(store, audit, key, nativeClock);
+		resource.revisions = revisions;
 		const authorizer = new Authorizer(registry);
 		const consent = new NativeProviderConsent(
 			store,
@@ -419,7 +452,9 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 				id: newId(clock.wall),
 				userId: grant.userId,
 				pluginInstanceId: newId(clock.wall),
-				channel: "chat",
+				...(channel === "chat"
+					? { channel, teamId: "T_DYTEST", selfUserId: "U_DYTEST" }
+					: { channel, address: "dytest-owner@example.invalid" }),
 				alias: "dytest-consent",
 				mode: "full",
 				status: "active",
@@ -427,13 +462,22 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 				historyLimitDays: 365,
 				disclosureVersion: 1,
 				createdAt: clock.wall,
-				teamId: "T_DYTEST",
-				selfUserId: "U_DYTEST",
 			}),
 		);
 		const state = registry.currentState();
 		if (!state.bootstrapDone || state.ownerUserId !== account.account.userId) throw unavailable();
+		const ref: MetadataAccountRef = Object.freeze({
+			accountId: account.account.id,
+			generation: account.generation,
+			pluginInstanceId: account.account.pluginInstanceId,
+			ownerEpoch: state.epoch,
+			mode: account.account.mode,
+		});
 		return Object.freeze({
+			filename,
+			migrations: registered,
+			key,
+			audit,
 			store,
 			database,
 			events,
@@ -443,10 +487,14 @@ export async function providerConsentFixture(): Promise<ProviderConsentFixture> 
 			pins,
 			authorizer,
 			consent,
+			chat,
+			revisions,
 			peer: originalPeer,
 			pin,
 			account,
+			ref,
 			clock,
+			nativeClock,
 			closePeer,
 			close,
 		});

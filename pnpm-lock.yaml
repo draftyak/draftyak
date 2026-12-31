@@ -106,6 +106,9 @@ importers:
         specifier: 8.22.0
         version: 8.22.0
     devDependencies:
+      '@draftyak/cli':
+        specifier: workspace:*
+        version: link:../cli
       '@draftyak/egress-recorder':
         specifier: workspace:*
         version: link:../../tools/egress-recorder
@@ -830,6 +833,9 @@ importers:
       '@draftyak/bundle-hub':
         specifier: workspace:*
         version: link:../bundle-hub
+      '@draftyak/native-app-release':
+        specifier: workspace:*
+        version: link:../native-app-release
     devDependencies:
       '@draftyak/release-guard':
         specifier: workspace:*

@@ -179,6 +179,7 @@ export function createPluginHostHandler(options: PluginHostHandlerOptions): Plug
 			},
 			fence,
 		);
+		context.onReport?.(() => stream.progress?.());
 		void context.replyWritten.then(
 			() => stream.start(),
 			() => stream.cancel(),
@@ -191,7 +192,8 @@ export function createPluginHostHandler(options: PluginHostHandlerOptions): Plug
 			caller.context.kind === "channel"
 				? channelFetch(params, caller.context)
 				: providerFetch(params, caller),
-		// The hub has no WebSocket transport yet, so no socket can be opened, used or closed.
+		// The hub has no WebSocket transport yet, so no socket can be opened, used or closed. With one,
+		// PROFILE_HOSTS has to name its hosts too: the owner's plugin list shows them.
 		"host/ws.open": unsupported,
 		"host/ws.send": unsupported,
 		"host/ws.close": unsupported,

@@ -230,7 +230,8 @@ function copyFts5(
 	} else db.prepare(`INSERT INTO main.${table} (${table}) VALUES ('rebuild')`).run();
 }
 
-// Tables and rows, then FTS5 tables, then indexes, views and triggers, so no trigger fires.
+// Tables and rows, views, FTS5 tables, which can have their content from a view, then indexes and
+// triggers, so no trigger fires.
 // Any other virtual table fails: it has no FTS5 configuration table to replay.
 function attachCopy(db: SqliteDatabase, source: string, sourceKey: Buffer): void {
 	db.prepare("ATTACH ? AS source KEY ?").run(source, sourceKey);
@@ -269,8 +270,9 @@ function attachCopy(db: SqliteDatabase, source: string, sourceKey: Buffer): void
 			db.exec(
 				"DELETE FROM main.sqlite_sequence; INSERT INTO main.sqlite_sequence SELECT * FROM source.sqlite_sequence",
 			);
+		for (const { sql } of of("view")) db.exec(sql);
 		for (const table of of("table", "virtual")) copyFts5(db, table, kinds);
-		for (const { sql } of [...of("index"), ...of("view"), ...of("trigger")]) db.exec(sql);
+		for (const { sql } of [...of("index"), ...of("trigger")]) db.exec(sql);
 		for (const version of versions) db.pragma(version);
 	})();
 	if ((db.pragma("main.foreign_key_check") as unknown[]).length > 0)

@@ -197,7 +197,10 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"getOutboxItem",
 		"getOwnerSettings",
 		"getSchedulingNotice",
+		"listAiInstances",
 		"listConversationDrafts",
+		"listPlugins",
+		"narrowDeviceCapabilities",
 		"pageAccounts",
 		"pageAudit",
 		"pageConversations",
@@ -207,9 +210,12 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
+		"requestDraftSend",
 		"saveDraftRevision",
 		"startGmailFlow",
 		"startReplyDraft",
+		"stopAutoDraft",
+		"withdrawProvider",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({
 		code: "NOT_FOUND",
@@ -268,7 +274,13 @@ it("refuses another genuine Session peer and does not reveal foreign-store accou
 	const first = await fixture();
 	const second = await fixture();
 	const router = createNativeApiRouter(first.originalSession);
-	for (const path of ["/api/v1/accounts", "/api/v1/audit", "/api/v1/devices", "/api/v1/settings"]) {
+	for (const path of [
+		"/api/v1/accounts",
+		"/api/v1/audit",
+		"/api/v1/devices",
+		"/api/v1/plugins",
+		"/api/v1/settings",
+	]) {
 		expect(body(router.dispatch(second.device.peer, "GET", path, undefined), 403)).toEqual({
 			code: "FORBIDDEN",
 		});
@@ -440,6 +452,7 @@ it("retires every metadata handle when its actual original Session closes", asyn
 		router.dispatch(value.device.peer, "GET", "/api/v1/accounts", undefined),
 		router.dispatch(value.device.peer, "GET", "/api/v1/audit", undefined),
 		router.dispatch(value.device.peer, "GET", "/api/v1/devices", undefined),
+		router.dispatch(value.device.peer, "GET", "/api/v1/plugins", undefined),
 		router.dispatch(value.device.peer, "GET", "/api/v1/settings", undefined),
 		router.dispatch(value.device.peer, "PUT", "/api/v1/settings", encode(SETTINGS)),
 	]) {

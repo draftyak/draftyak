@@ -336,7 +336,7 @@ async function prepared(
 
 describe("a backup from before an update", () => {
 	beforeEach(() => {
-		laterNamespaces.push("ownersettings");
+		laterNamespaces.push("ownersettings", "hubkeys");
 	});
 	const current = Object.entries(HUB_NAMESPACES)
 		.flatMap(([namespace, folder]) =>
@@ -360,7 +360,9 @@ describe("a backup from before an update", () => {
 			if (!before) throw new Error("Fixture state missing");
 			const missing = current.filter((name) => !before.migrations.includes(name));
 			expect(missing).toEqual(
-				current.filter((name) => /^(?:ownersettings\/|pluginregistry\/(?!0001_))/.test(name)),
+				current.filter((name) =>
+					/^(?:ownersettings\/|hubkeys\/|pluginregistry\/(?!0001_))/.test(name),
+				),
 			);
 			expect(missing.length).toBeGreaterThanOrEqual(2);
 			expect((await fixture.readCopy(OLD_PIN)).state).toEqual({
@@ -503,6 +505,39 @@ describe("prepared native backup authority reset", () => {
 			expect(state.epoch).toBe(before.epoch + 1);
 			expect(state.pinVersion).toBe(before.pinVersion + 1);
 			expect(state.devices).toEqual(before.devices);
+		}),
+	);
+
+	it(
+		"keeps a finished key rotation whole: its row and the identity that it ends in",
+		retained(async () => {
+			const { fixture, token } = await prepared(false, false, false, {
+				keyRotation: "finished",
+			});
+			const { before } = fixture;
+			if (!before) throw new Error("Fixture state missing");
+			expect(before.keyRotations).toMatchObject([{ seq: 1 }]);
+			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
+			const { state, pinAccepted } = await fixture.readCopy(NEW_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state.epoch).toBe(before.epoch + 1);
+			expect(state.keyRotations).toEqual(before.keyRotations);
+			expect(state.identityDigest).toBe(before.identityDigest);
+		}),
+	);
+
+	it(
+		"refuses a backup whose identity does not end its key rotations",
+		retained(async () => {
+			const { fixture, token } = await prepared(false, false, false, {
+				keyRotation: "unfinished",
+			});
+			expect(fixture.before?.keyRotations).toMatchObject([{ seq: 1 }]);
+			await fixedRefusal(fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN)));
+			const { state, pinAccepted } = await fixture.readCopy(OLD_PIN);
+			expect(pinAccepted).toBe(true);
+			expect(state).toEqual(fixture.before);
+			await fixedRefusal(api.resetNativeBackupAuthority(token, NEW_PIN));
 		}),
 	);
 

@@ -133,7 +133,8 @@ it("discovers added command/check files in source and actual compiled closure wi
 	expect({ status: help.status, stdout: help.stdout, stderr: help.stderr }).toEqual({
 		status: 0,
 		stdout: "",
-		stderr: "Usage: draftyak <command>\nCommands:\nalpha\nhelp\n",
+		stderr:
+			"Usage: draftyak <command>\nCommands:\nalpha\ncancel\ndevice\nhelp\nrecovery\nstatus\nEvery other command explains itself with --help.\n",
 	});
 	const doctor = spawnSync(
 		process.execPath,

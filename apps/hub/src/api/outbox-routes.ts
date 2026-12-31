@@ -13,6 +13,7 @@ import { type HubSession, nativeOutboxContext } from "../lifecycle/session.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../outbox/propose.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import {
+	ACCOUNT_KEPT,
 	type OutboxDraftStores,
 	type OwnedOutboxRecord,
 	operateNativeOutbox,
@@ -36,6 +37,7 @@ const accountGet = NativeAccounts.prototype.getInTransaction;
 const get = NativeOutboxProposals.prototype.get;
 const PAGE_TARGET = /^\?accountId=([^&]{26})(?:&before=([^&]{26}))?$/;
 const PAGE = "SELECT id FROM main.outbox WHERE account_id=? AND id<? ORDER BY id DESC LIMIT ?";
+const LISTED = `SELECT 1 FROM main.outbox AS o WHERE o.id=? AND ${ACCOUNT_KEPT}`;
 // Sorts after every ULID.
 const NEWEST = "~";
 const encoder = new TextEncoder();
@@ -105,7 +107,9 @@ export function createNativeOutboxApiRoutes(session: HubSession): NativeDraftApi
 	function item(peer: NativeDevicePeer, id: string): NativeApiResponse {
 		const found = read(peer, ({ proposals, tx, ownerUserId, owned }) =>
 			// Authenticated first, so that an altered row is never taken for another owner's.
-			get.call(proposals, tx, id)?.userId === ownerUserId ? itemOf(owned(id).record) : undefined,
+			get.call(proposals, tx, id)?.userId === ownerUserId && tx.get(LISTED, [id]) !== undefined
+				? itemOf(owned(id).record)
+				: undefined,
 		);
 		return outboxItemResponse(id, found);
 	}

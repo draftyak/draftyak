@@ -14,25 +14,37 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkStage, copyStage, recordSigned } from "../src/stage.ts";
 import { hostTarget, INSTALLER_TARGETS, type InstallerTarget } from "../src/targets.ts";
-import { type Json, makeStage, put, readJson, reseal, scratchFolder } from "./helpers/stage.ts";
+import {
+	type Json,
+	makeStage,
+	put,
+	readJson,
+	reseal,
+	scratchFolder,
+	signStage,
+} from "./helpers/stage.ts";
 
 const LINUX = hostTarget("linux", "x64");
 const MAC = hostTarget("darwin", "arm64");
 const scratch = scratchFolder();
 const made = new Map<InstallerTarget, string>();
+const signed = path.join(scratch, "signed");
 let count = 0;
 const next = (name: string): string => path.join(scratch, `${name}-${++count}`);
 
 beforeAll(async () => {
 	for (const target of INSTALLER_TARGETS) made.set(target, await makeStage(scratch, target));
-});
+	cpSync(made.get(LINUX) ?? "", signed, { recursive: true });
+	await signStage(signed);
+}, 120_000);
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-function fresh(target: InstallerTarget = LINUX): string {
+function copyOf(folder: string): string {
 	const root = next("stage");
-	cpSync(made.get(target) ?? "", root, { recursive: true });
+	cpSync(folder, root, { recursive: true });
 	return root;
 }
+const fresh = (target: InstallerTarget = LINUX): string => copyOf(made.get(target) ?? "");
 
 const remove = (root: string, file: string): void => rmSync(path.join(root, file));
 const move = (root: string, from: string, to: string): void =>
@@ -198,6 +210,40 @@ describe("a stage", () => {
 	});
 });
 
+describe("a stage and its signature", () => {
+	it("has both release files beside the inventory, which does not describe them", () => {
+		const before = checkStage(fresh(), LINUX);
+		expect(before.release).toEqual([]);
+		const stage = checkStage(signed, LINUX, true);
+		expect(stage).toEqual({ ...before, root: signed, release: stage.release });
+		expect(stage.release.map((row) => row.path)).toEqual([
+			"release.manifest.json",
+			"release.signature",
+		]);
+	});
+
+	it.each(["release.manifest.json", "release.signature"])(
+		"says who has to act while %s is missing",
+		(file) => {
+			const root = copyOf(signed);
+			remove(root, file);
+			expect(() => checkStage(root, LINUX, true)).toThrow(
+				`the stage has no ${file}: the owner has to sign it first, as tools/installers/README.md explains`,
+			);
+			expect(() => checkStage(root, LINUX)).toThrow("signed already");
+		},
+	);
+
+	it("stay together: a changed or extra file is refused after signing too", () => {
+		const root = copyOf(signed);
+		put(root, "hub/extra.mjs", "");
+		expect(() => checkStage(root, LINUX, true)).toThrow("missing or unexpected files");
+		remove(root, "hub/extra.mjs");
+		put(root, "hub/hub.mjs", "changed");
+		expect(() => checkStage(root, LINUX, true)).toThrow("inventory mismatch: hub/hub.mjs");
+	});
+});
+
 describe("the private copy", () => {
 	it.each(INSTALLER_TARGETS)("has the $platform stage's bytes in plain files", (target) => {
 		const stage = checkStage(fresh(target), target);
@@ -213,6 +259,16 @@ describe("the private copy", () => {
 			const executable = file === target.node || file === "draftyak.mjs";
 			expect(stat.mode & 0o777n, file).toBe(executable ? 0o755n : 0o644n);
 		}
+	});
+
+	it("keeps the release files of a signed stage", () => {
+		const stage = checkStage(signed, LINUX, true);
+		const copy = copyStage(stage, next("copy"));
+		expect(copy).toEqual({ ...stage, root: copy.root });
+		for (const { path: file } of stage.release)
+			expect(readFileSync(path.join(copy.root, file))).toEqual(
+				readFileSync(path.join(signed, file)),
+			);
 	});
 
 	it("is removed again when the stage changes after its check", () => {

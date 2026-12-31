@@ -5,6 +5,7 @@ export {
 	isPluginInstanceOn,
 	type SwitchedOffInstance,
 } from "./instances.ts";
+export type { PluginRelease, ReleasedPlugin } from "./release.ts";
 export type { PluginReview } from "./review.ts";
 export {
 	openPluginActivations,
@@ -12,3 +13,4 @@ export {
 	type PluginActivationsOptions,
 	type PluginApprovals,
 } from "./service.ts";
+export { stageShippedPlugins } from "./shipped.ts";

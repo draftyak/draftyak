@@ -1,7 +1,11 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TickReason } from "../../src/outbox/scheduler-loop.ts";
-import type { HoldView, PreclaimObservation } from "../../src/outbox/scheduler-ports.ts";
+import type {
+	AccountModes,
+	HoldView,
+	PreclaimObservation,
+} from "../../src/outbox/scheduler-ports.ts";
 import type { OutboxTick } from "../../src/outbox/tick.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ApprovedItem } from "./claim-fixture.ts";
@@ -324,6 +328,51 @@ describe("an account that can't send", () => {
 			expect(draftOf(p, due)).toEqual({ state: "open", locked: false });
 			expect([s.reads, s.sent, s.told, s.errors]).toEqual([[], [], [], []]);
 			expect([s.body.holds(), s.body.nextDue()]).toEqual([[], null]);
+		},
+	);
+});
+
+describe("the mode of an account", () => {
+	it("is what its channel says while the account itself may send", async () => {
+		const p = await setup();
+		const item = await approved(p, "at", "chat");
+		const other = await approved(p, "at", "email");
+		const mode = vi.fn<AccountModes["mode"]>();
+		const { items } = nativeTickPorts(p.f.target, p.f.clock, { chat: { mode } });
+		const until = Math.max(item.notBefore, other.notBefore);
+		const modes = ({ id, binding }: ApprovedItem) => [
+			items.page(binding.accountId, until, null).items.map(({ accountMode }) => accountMode),
+			items.item(id)?.accountMode,
+		];
+		for (const answer of ["full", "read_only", "unavailable"] as const) {
+			mode.mockReturnValue(answer);
+			expect(modes(item)).toEqual([[answer], answer]);
+		}
+		mode.mockImplementation(() => {
+			throw new Error("DYTEST-private");
+		});
+		expect(modes(item)).toEqual([["unavailable"], "unavailable"]);
+		expect(new Set(mode.mock.calls.flat())).toEqual(new Set([item.binding.accountId]));
+		expect(modes(other)).toEqual([["full"], "full"]);
+
+		mode.mockReset().mockReturnValue("full");
+		p.f.replaceAccount(item.binding.accountId, (account) => ({ ...account, status: "paused" }));
+		expect(modes(item)).toEqual([["unavailable"], "unavailable"]);
+		expect(mode).not.toHaveBeenCalled();
+	});
+
+	it.each([undefined, null, "", "Full", "paused", { mode: "full" }])(
+		"is unavailable when its channel answers %o",
+		async (answer) => {
+			const p = await setup();
+			const { id, binding, notBefore } = await approved(p, "at", "chat");
+			const mode = vi.fn().mockReturnValue(answer);
+			const { items } = nativeTickPorts(p.f.target, p.f.clock, { chat: { mode } });
+			expect(items.item(id)?.accountMode).toBe("unavailable");
+			expect(items.page(binding.accountId, notBefore, null).items).toMatchObject([
+				{ accountMode: "unavailable" },
+			]);
+			expect(mode).toHaveBeenCalledWith(binding.accountId);
 		},
 	);
 });

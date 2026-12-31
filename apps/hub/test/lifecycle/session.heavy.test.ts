@@ -100,13 +100,17 @@ const compiledSessionModes = [
 	"missing-ownersettings",
 	"missing-replysources",
 	"missing-contacts",
+	"missing-draftruns",
+	"missing-providerconsents",
+	"missing-hubkeys",
+	"missing-aiinstances",
 	"missing-content",
 	"invalid-content",
 	"missing-rawcontent",
 	"missing-chatcontent",
 ] as const;
 it.each(compiledSessionModes)(
-	"opens and reopens a compiled session using all twenty-nine staged schemas (%s)",
+	"opens and reopens a compiled session using every staged schema (%s)",
 	(mode) => {
 		const hub = path.resolve(import.meta.dirname, "../.."),
 			workspace = path.resolve(hub, "../..");
@@ -130,6 +134,7 @@ it.each(compiledSessionModes)(
 				path.join(import.meta.dirname, "fixtures/compiled-session.mjs"),
 				path.join(stage, "smoke.mjs"),
 			);
+			const folders = new Set<string>();
 			for (const [source, relative] of [
 				["store/migrations/audit/0001_chain.sql", "store/migrations/audit/0001_chain.sql"],
 				["store/migrations/core/0001_identity.sql", "store/migrations/core/0001_identity.sql"],
@@ -209,6 +214,10 @@ it.each(compiledSessionModes)(
 					"identity/pending-admin/migrations/0001_pending_operations.sql",
 				],
 				[
+					"identity/pending-admin/migrations/0002_challenges.sql",
+					"identity/pending-admin/migrations/0002_challenges.sql",
+				],
+				[
 					"recovery/backup-migrations/0001_backup_recovery.sql",
 					"recovery/backup-migrations/0001_backup_recovery.sql",
 				],
@@ -229,6 +238,14 @@ it.each(compiledSessionModes)(
 					"contacts/migrations/0001_known_contacts.sql",
 					"contacts/migrations/0001_known_contacts.sql",
 				],
+				[
+					"ai/run-migrations/0001_native_draft_runs.sql",
+					"ai/run-migrations/0001_native_draft_runs.sql",
+				],
+				[
+					"identity/hub-key-rotation/migrations/0001_rotations.sql",
+					"identity/hub-key-rotation/migrations/0001_rotations.sql",
+				],
 				["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 				["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 				["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -236,13 +253,25 @@ it.each(compiledSessionModes)(
 				["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
 				["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 				["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
+				["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
+				["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
+				["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
 				["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 				[
 					"sync/raw-migrations/0002_account_purge.sql",
 					"sync/raw-migrations/0002_account_purge.sql",
 				],
 				["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
+				["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 				["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
+				[
+					"policy/consent-migrations/0001_native_provider_consents.sql",
+					"consent-migrations/0001_native_provider_consents.sql",
+				],
+				[
+					"policy/consent-migrations/0002_policy_approvals.sql",
+					"consent-migrations/0002_policy_approvals.sql",
+				],
 				[
 					"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 					"credential-migrations/0001_credentials.sql",
@@ -255,9 +284,14 @@ it.each(compiledSessionModes)(
 					"channels/gmail/connection/connection-migrations/0001_connections.sql",
 					"connection-migrations/0001_connections.sql",
 				],
+				[
+					"ai/instances/migrations/0001_ai_instances.sql",
+					"ai/instances/migrations/0001_ai_instances.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
+				folders.add(path.posix.dirname(relative));
 				const target = path.join(stage, relative);
 				mkdirSync(path.dirname(target), { recursive: true });
 				copyFileSync(built, target);
@@ -289,9 +323,9 @@ it.each(compiledSessionModes)(
 			expect(JSON.parse(run.stdout)).toEqual({
 				ok: true,
 				mode,
-				schemas: 29,
-				businessTables: 66,
-				bookkeepingTables: 58,
+				schemas: folders.size,
+				businessTables: 75,
+				bookkeepingTables: 2 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,
 				refused: mode === "positive" ? null : "STORE_UNAVAILABLE",
