@@ -100,6 +100,7 @@ const DUPLICATES: &[(&str, &[&str])] = &[
     ("windows_x86_64_gnullvm", &["0.42.2", "0.52.6"]),
     ("windows_x86_64_msvc", &["0.42.2", "0.52.6"]),
     ("winnow", &["0.5.40", "1.0.4"]),
+    ("zruntime", &["0.2.5", "0.3.0"]),
 ];
 const SKIPS: &[(&str, &str)] = &[
     ("getrandom", "0.2.17"),
@@ -144,6 +145,7 @@ const SKIPS: &[(&str, &str)] = &[
     ("winnow", "0.5.40"),
     ("windows-sys", "0.101.0"),
     ("windows-link", "0.101.0"),
+    ("zruntime", "0.2.5"),
 ];
 const LICENSE_EXCEPTIONS: &[&str] = &[
     "{ name = \"ring\", version = \"=0.17.14\", allow = [\"Apache-2.0\", \"ISC\"] }",
