@@ -464,7 +464,7 @@ describe("ApprovalQueue", () => {
 		);
 		expect([ITEM, OTHER].map((id) => within(line(id)).getByRole("status").textContent)).toEqual([
 			"",
-			"The trusted window opened. You approve or refuse this send there.",
+			"The trusted window opened. You approve this send there. Without your approval it doesn't go out. To withdraw it, change its draft in the inbox and save it.",
 		]);
 	});
 

@@ -259,7 +259,13 @@ export function SendRequestPanel({
 				{why !== undefined && <p>{why}</p>}
 			</div>
 			{approvals !== undefined && live !== null && !ended && (
-				<SendSteps key={live.id} approvals={approvals} item={live} ownerZone={ownerZone} />
+				<SendSteps
+					key={live.id}
+					approvals={approvals}
+					item={live}
+					ownerZone={ownerZone}
+					besideReply
+				/>
 			)}
 			{block === "lost" && (
 				<button type="button" onClick={act(() => requests.tryAgain(draft.id))}>
