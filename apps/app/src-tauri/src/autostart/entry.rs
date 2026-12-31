@@ -22,9 +22,9 @@ pub struct Target {
 
 impl Target {
     /// Refuses a path an entry can't hold, or one that is only valid until the app is moved.
-    fn program(&self) -> Result<&str, Blocked> {
+    fn program(&self, is_full: fn(&str) -> bool) -> Result<&str, Blocked> {
         let program = self.program.to_str().ok_or(Blocked::Path)?;
-        if !self.program.has_root() || program.chars().any(char::is_control) {
+        if !is_full(program) || program.chars().any(char::is_control) {
             return Err(Blocked::Path);
         }
         if program.contains("/AppTranslocation/") {
@@ -50,10 +50,19 @@ impl Target {
     }
 }
 
+// The standard library only knows the paths of the system it was built for.
+fn windows_path(program: &str) -> bool {
+    program.starts_with('\\') || program.get(1..3) == Some(r":\")
+}
+
+fn unix_path(program: &str) -> bool {
+    program.starts_with('/')
+}
+
 /// Windows: the command line of a Run value. The path is quoted, because an unquoted one with a space
 /// could start another program.
 pub fn run_value(target: &Target) -> Result<String, Blocked> {
-    let program = target.program()?;
+    let program = target.program(windows_path)?;
     let program = match program.strip_prefix(r"\\?\") {
         Some(plain) if plain.as_bytes().get(1) == Some(&b':') => plain,
         Some(_) => return Err(Blocked::Path),
@@ -71,7 +80,7 @@ pub fn run_value(target: &Target) -> Result<String, Blocked> {
 
 /// Linux: a desktop entry for the XDG autostart folder.
 pub fn desktop_entry(target: &Target) -> Result<String, Blocked> {
-    let exec: Vec<_> = std::iter::once(target.program()?)
+    let exec: Vec<_> = std::iter::once(target.program(unix_path)?)
         .chain(target.arguments())
         .map(exec_argument)
         .collect();
@@ -121,7 +130,7 @@ pub fn desktop_entry_is_off(content: &str) -> bool {
 /// macOS: a LaunchAgent of this user. The system lists it as DraftYak under Allow in the Background,
 /// where the user can switch it off without this file changing.
 pub fn launch_agent(target: &Target) -> Result<String, Blocked> {
-    let arguments: String = std::iter::once(target.program()?)
+    let arguments: String = std::iter::once(target.program(unix_path)?)
         .chain(target.arguments())
         .map(|argument| format!("<string>{}</string>\n", xml(argument)))
         .collect();

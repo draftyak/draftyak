@@ -250,6 +250,8 @@ fn the_windows_command_quotes_its_path_and_names_the_profile() {
     assert_eq!(longest.len(), 260);
     for refused in [
         "draftyak-desktop.exe",
+        "C:draftyak-desktop.exe",
+        "/usr/bin/draftyak-desktop",
         "C:\\Draft\"Yak\\draftyak-desktop.exe",
         "C:\\Draft\nYak\\draftyak-desktop.exe",
         r"\\?\UNC\server\share\draftyak-desktop.exe",
@@ -272,8 +274,13 @@ fn the_linux_entry_quotes_every_argument() {
         odd.contains(r#"Exec="/opt/a b/\\$x\\`\\"\\\\100%%/draftyak" "--minimized""#),
         "{odd}"
     );
-    let two_lines = target("/opt/a\nExec=evil/draftyak", None);
-    assert_eq!(desktop_entry(&two_lines), Err(Blocked::Path));
+    for refused in [
+        "/opt/a\nExec=evil/draftyak",
+        "draftyak-desktop",
+        r"C:\Program Files\DraftYak\draftyak-desktop.exe",
+    ] {
+        assert_eq!(desktop_entry(&target(refused, None)), Err(Blocked::Path));
+    }
 }
 
 #[test]
