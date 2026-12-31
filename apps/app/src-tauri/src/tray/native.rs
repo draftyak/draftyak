@@ -7,7 +7,7 @@ use std::error::Error;
 use std::sync::{Arc, PoisonError};
 use std::thread;
 
-use tauri::{AppHandle, Manager, Runtime};
+use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
 use super::desk::TrayMenu;
 use super::hub::HubLink;
@@ -100,12 +100,20 @@ pub(crate) fn open_main_then<R: Runtime>(
     })
 }
 
-/// "Pair a device": the PIN and the hub's code in the approval window.
+/// "Pair a device": the PIN and the hub's code in the approval window. While something else keeps
+/// that window, the click brings it to the front.
 #[cfg(any(windows, target_os = "macos", all(test, feature = "desktop-tests")))]
 pub(crate) fn open_pairing<R: Runtime>(app: &AppHandle<R>) {
+    use crate::{approval::desk::PANEL_BUSY, pairing_hub, window_security::TRUSTED_LABEL};
+
     beside(app, |app| {
-        if let Err(code) = crate::pairing_hub::open(app) {
+        if let Err(code) = pairing_hub::open(app) {
             log(code);
+            if code == PANEL_BUSY
+                && let Some(window) = app.get_webview_window(TRUSTED_LABEL)
+            {
+                let _ = raise(&window);
+            }
         }
     });
 }
@@ -130,15 +138,18 @@ fn open_main_now<R: Runtime>(app: &AppHandle<R>) {
     let opening = app.state::<OpeningMain>();
     let _opening = opening.0.lock().unwrap_or_else(PoisonError::into_inner);
     let opened = match app.get_webview_window(MAIN_LABEL) {
-        Some(window) => window
-            .unminimize()
-            .and_then(|()| window.show())
-            .and_then(|()| window.set_focus()),
+        Some(window) => raise(&window),
         None => shell::open_main(app).map(drop),
     };
     if opened.is_err() {
         log(MAIN_WINDOW_UNAVAILABLE);
     }
+}
+
+fn raise<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    window.unminimize()?;
+    window.show()?;
+    window.set_focus()
 }
 
 fn has_tray<R: Runtime>(app: &AppHandle<R>) -> bool {
