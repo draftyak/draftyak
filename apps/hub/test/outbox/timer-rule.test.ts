@@ -19,6 +19,8 @@ import { biomeNegations } from "../../../../reserved-tests.ts";
 const root = path.resolve(import.meta.dirname, "../../../..");
 const rulePath = "security/no-outbox-timers.grit";
 const outboxGlob = "apps/hub/src/outbox/**";
+// Biome reads any of these in a folder on the path to the outbox, and each can narrow the rule.
+const nestedPolicy = ["biome.json", "biome.jsonc", ".gitignore", ".ignore"];
 const MAX_BYTES = 512 * 1024;
 const MESSAGE =
 	"Raw timer in outbox code: wait with clock.after(ms), which refuses anything over 15 s.";
@@ -103,6 +105,16 @@ function biomeBinary(): string {
 	);
 }
 
+function turboBinary(): string {
+	const require = createRequire(path.join(root, "package.json"));
+	const system = process.platform === "win32" ? "windows" : process.platform;
+	const arch = process.arch === "x64" ? "64" : process.arch;
+	const extension = process.platform === "win32" ? ".exe" : "";
+	return createRequire(require.resolve("turbo/package.json")).resolve(
+		`@turbo/${system}-${arch}/bin/turbo${extension}`,
+	);
+}
+
 function diagnosticFile(directory: string, value: unknown): string {
 	if (typeof value !== "string" || value.length === 0) return refuse();
 	const relative = path.isAbsolute(value) ? path.relative(directory, value) : value;
@@ -157,11 +169,32 @@ function admit(
 	return { status, hits };
 }
 
-function lint(files: Files, scope: Scope = "production"): LintResult {
+function temporary<T>(run: (directory: string) => T): T {
 	const parent = realpathSync(os.tmpdir());
 	const directory = realpathSync(mkdtempSync(path.join(parent, "draftyak-timer-rule-")));
 	const identity = lstatSync(directory, { bigint: true });
 	try {
+		return run(directory);
+	} finally {
+		const current = lstatSync(directory, { bigint: true });
+		const relative = path.relative(parent, directory);
+		if (
+			!relative.startsWith("draftyak-timer-rule-") ||
+			relative.includes(path.sep) ||
+			!current.isDirectory() ||
+			current.isSymbolicLink() ||
+			realpathSync(directory) !== directory ||
+			current.dev !== identity.dev ||
+			current.ino !== identity.ino
+		)
+			refuse();
+		rmSync(directory, { recursive: true, force: false });
+		expect(existsSync(directory)).toBe(false);
+	}
+}
+
+function lint(files: Files, scope: Scope = "production"): LintResult {
+	return temporary((directory) => {
 		const config = productionConfig(scope);
 		// A tiny owned Git root preserves production VCS settings without touching a
 		// checkout or invoking Git. Fixture TypeScript is only ever parsed by Biome.
@@ -213,22 +246,50 @@ function lint(files: Files, scope: Scope = "production"): LintResult {
 		);
 		for (const hit of resultData.hits) if (!(hit.file in files)) return refuse();
 		return resultData;
-	} finally {
-		const current = lstatSync(directory, { bigint: true });
-		const relative = path.relative(parent, directory);
-		if (
-			!relative.startsWith("draftyak-timer-rule-") ||
-			relative.includes(path.sep) ||
-			!current.isDirectory() ||
-			current.isSymbolicLink() ||
-			realpathSync(directory) !== directory ||
-			current.dev !== identity.dev ||
-			current.ino !== identity.ino
-		)
-			refuse();
-		rmSync(directory, { recursive: true, force: false });
-		expect(existsSync(directory)).toBe(false);
-	}
+	});
+}
+
+/** What Turbo hashes for the test task of each package below apps, as paths from the root. */
+function testInputs(
+	packages: Readonly<Record<string, unknown>>,
+	files: readonly string[],
+): ReadonlyMap<unknown, ReadonlySet<string>> {
+	return temporary((directory) => {
+		const write = (filename: string, source: string): void => {
+			const target = path.join(directory, filename);
+			mkdirSync(path.dirname(target), { recursive: true });
+			writeFileSync(target, source);
+		};
+		for (const filename of files) write(filename, "# Fixture\n");
+		for (const filename of [".gitignore", "turbo.json"])
+			write(filename, text(path.join(root, filename)));
+		const { packageManager } = object(JSON.parse(text(path.join(root, "package.json"))));
+		write("package.json", JSON.stringify({ name: "fixture", private: true, packageManager }));
+		write("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+		for (const [name, settings] of Object.entries(packages)) {
+			write(`apps/${name}/package.json`, JSON.stringify({ name, scripts: { test: "vitest" } }));
+			write(`apps/${name}/turbo.json`, JSON.stringify(settings));
+		}
+		const result = spawnSync(turboBinary(), ["run", "test", "--dry=json"], {
+			cwd: realpathSync.native(directory),
+			env: { DO_NOT_TRACK: "1", TURBO_TELEMETRY_DISABLED: "1" },
+			encoding: "utf8",
+			windowsHide: true,
+			shell: false,
+			timeout: 30_000,
+			maxBuffer: MAX_BYTES,
+			killSignal: "SIGKILL",
+		});
+		if (result.error || result.signal || result.status !== 0) return refuse();
+		const { tasks } = object(JSON.parse(result.stdout));
+		if (!Array.isArray(tasks)) return refuse();
+		return new Map(
+			tasks.map(object).map(({ taskId, package: name, inputs }) => {
+				const hashed = Object.keys(object(inputs));
+				return [taskId, new Set(hashed.map((file) => path.posix.join(`apps/${name}`, file)))];
+			}),
+		);
+	});
 }
 
 function lines(files: Files, marker: string): string[] {
@@ -338,10 +399,32 @@ it("flags each banned name used as a string or plain template key", { timeout: 4
 it("has no Biome configuration or ignore file on the path to the outbox", () => {
 	for (const directory of ["apps", "apps/hub", "apps/hub/src"]) {
 		const names = readdirSync(path.join(root, directory)).map((name) => name.toLowerCase());
-		expect(names.filter((name) => /^(?:biome\.jsonc?|\.gitignore|\.ignore)$/.test(name))).toEqual(
-			[],
-		);
+		expect(names.filter((name) => nestedPolicy.includes(name))).toEqual([]);
 	}
+});
+
+it("has every external policy file among the inputs of the hub's cached tests", {
+	timeout: 45_000,
+}, () => {
+	const nested = (directory: string): string[] =>
+		nestedPolicy.map((name) => `${directory}/${name}`);
+	const external = [".gitignore", "biome.json", "package.json", rulePath, ...nested("apps")];
+	const own = ["apps/hub", "apps/hub/src", "apps/hub/src/outbox"].flatMap(nested);
+	const hub = object(JSON.parse(text(path.join(root, "apps/hub/turbo.json"))));
+	const { inputs } = object(object(hub.tasks).test);
+	if (!Array.isArray(inputs)) return refuse();
+	// Beside the hub, one package for each of its inputs: the same settings without that one.
+	const without = inputs.map((_, index) => [
+		`without-${index}`,
+		{ ...hub, tasks: { test: { inputs: inputs.toSpliced(index, 1) } } },
+	]);
+	const seen = testInputs({ hub, ...Object.fromEntries(without) }, [...external, ...own]);
+	const missing = (name: unknown, files: readonly string[]): string[] =>
+		files.filter((file) => !seen.get(`${name}#test`)?.has(file));
+	expect(missing("hub", [...external, ...own])).toEqual([]);
+	expect(without.flatMap(([name]) => missing(name, external)).toSorted()).toEqual(
+		external.toSorted(),
+	);
 });
 
 it("keeps an escaped timer spelling in the rule's limitation example", () => {
