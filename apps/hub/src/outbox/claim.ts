@@ -172,7 +172,8 @@ function isStored(
  * Claims one due item for its one send. The request is built, and the send policy asked last,
  * outside any transaction. One write then checks everything again, uses up the approvals, moves
  * the item to SENDING and stores its only ticket, or it changes nothing. The caller holds a claim
- * permit until the attempt's outcome is stored, and voids an item that is refused as "voided".
+ * permit until the attempt's outcome is stored, and voids an item that is refused as "voided" or
+ * "policy".
  */
 export function createSendClaims(options: SendClaimOptions): ClaimPort {
 	const { store, target, verifier, revisions, accounts, vault, attempts, raw, database, policy } =
@@ -348,14 +349,15 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 		const held = hold(request, started);
 		if (held) return held;
 		const stamp = createClaimStamp(started.wall);
-		let rendered: NativeRenderedSend;
+		let rendered: NativeRenderedSend, allowed: boolean;
 		try {
 			rendered = await render(due, stamp);
-			if (!signal.aborted && !(await isAllowed(due.record))) return refusal("state");
+			allowed = signal.aborted || (await isAllowed(due.record));
 		} catch {
 			return refusal("state");
 		}
 		if (signal.aborted) return busy();
+		if (!allowed) return refusal("policy");
 		return write((tx, scope) => {
 			const current = read(tx, request);
 			if ("kind" in current) return current;
@@ -378,7 +380,9 @@ export function createSendClaims(options: SendClaimOptions): ClaimPort {
 			const request = capture(raw);
 			if (signal.aborted) return busy();
 			const result = await claim(request, signal);
-			return result.kind === "refused" && result.reason === "state" && hasAttempt(request.outboxId)
+			return result.kind === "refused" &&
+				(result.reason === "state" || result.reason === "policy") &&
+				hasAttempt(request.outboxId)
 				? refusal("fenced")
 				: result;
 		},

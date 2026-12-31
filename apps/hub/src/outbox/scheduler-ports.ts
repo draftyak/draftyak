@@ -115,8 +115,14 @@ export interface ClaimRequest {
 export type ClaimResult =
 	/** The one send attempt the claim created for this outbox id. */
 	| { readonly kind: "claimed"; readonly attempt: SendAttempt }
-	/** "fenced": the outbox id already has a send attempt, so it is never claimed again. */
-	| { readonly kind: "refused"; readonly reason: "state" | "window" | "voided" | "fenced" }
+	/**
+	 * "fenced": the outbox id already has a send attempt, so it is never claimed again. "policy": the
+	 * send policy doesn't let it go with the approvals that it has.
+	 */
+	| {
+			readonly kind: "refused";
+			readonly reason: "state" | "window" | "voided" | "policy" | "fenced";
+	  }
 	| { readonly kind: "busy"; readonly retryInMs: number };
 
 /**

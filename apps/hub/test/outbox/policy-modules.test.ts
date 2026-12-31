@@ -25,6 +25,7 @@ const { voidNativeOutboxItem } = await import("../../src/outbox/void.ts");
 
 const CLAIMED = { kind: "claimed" },
 	STATE = { kind: "refused", reason: "state" },
+	POLICY = { kind: "refused", reason: "policy" },
 	WINDOW = { kind: "refused", reason: "window" },
 	FENCED = { kind: "refused", reason: "fenced" };
 const recordOf = ({ f: { target } }: PortFixture, id: string) => {
@@ -83,7 +84,7 @@ describe("the modules that a hub can have", () => {
 		modules.remove();
 		const p = await load(start),
 			{ id } = proposal(p.f);
-		expect(await refused(p, () => claimItem(p, early))).toEqual(STATE);
+		expect(await refused(p, () => claimItem(p, early))).toEqual(POLICY);
 		await expect(approveOnce(p.f, id)).rejects.toMatchObject({ code: "POLICY_DENIED" });
 		expect(approvalRows(p.f, id)).toEqual([]);
 		expect(itemRow(p.f, id).state).toBe("PENDING_APPROVAL");
@@ -220,7 +221,7 @@ describe.each(EXTENSION_MODES)("a policy among the modules of the %s set", (mode
 		const answers = [allow(), { kind: "deny", reason: "DYTEST reason" }, allow()];
 		p.answer = () => answers.shift();
 		const item = await approved(p, "now", "email");
-		expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
+		expect(await refused(p, () => claimItem(p, item))).toEqual(POLICY);
 		expect(await claimItem(p, item)).toMatchObject(CLAIMED);
 		expect(await refused(p, () => claimItem(p, item))).toEqual(FENCED);
 		expect(p.asked.map(({ phase }) => phase)).toEqual(["propose", "claim", "claim"]);
