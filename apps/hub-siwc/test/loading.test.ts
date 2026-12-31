@@ -71,6 +71,7 @@ function launch(load?: HubCompositionLoader) {
 		env: { DRAFTYAK_DATA_DIR: f.folder },
 		entryFolder: builtHub(),
 		events: new EventEmitter(),
+		version: "0.4.0",
 		exit,
 		// Windows removes no loaded binding, so this opens the built one instead of a copy.
 		open: (session, ...rest) => openNativeDeviceApi({ ...session, nativeBinding }, ...rest),
