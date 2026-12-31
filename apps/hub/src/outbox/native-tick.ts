@@ -65,12 +65,11 @@ export function nativeTickPorts(
 		expire: (outboxId) => expireNativeOutboxMissed(target, outboxId),
 	};
 	const end: EndItem = ({ outboxId }, reason) =>
-		// The tick says "policy" for a read-only account, which ends its items by itself.
-		reason === "policy"
-			? endGroundlessItem(target, outboxId)
-			: writeNativeOutboxTarget(target, (tx, scope) =>
-					voidNativeOutboxItem(target, tx, scope, outboxId, reason),
-				);
+		// A read-only account cancels its items. If only its channel says so, they end with a reason.
+		(reason === "policy" && endGroundlessItem(target, outboxId)) ||
+		writeNativeOutboxTarget(target, (tx, scope) =>
+			voidNativeOutboxItem(target, tx, scope, outboxId, reason),
+		);
 	return Object.freeze({
 		items: Object.freeze(items),
 		pending: Object.freeze(pending),

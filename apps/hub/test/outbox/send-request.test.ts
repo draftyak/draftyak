@@ -16,6 +16,7 @@ import type { NativeProposalFacts, NativeProposalRecord } from "../../src/outbox
 import type { SendRequestOutcome } from "../../src/outbox/send-request.ts";
 import type { Mailbox, MailboxParts } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { ApprovedPlugins } from "../plugins/activation/approved-plugins.ts";
 import type { Fixture } from "./propose-fixture.ts";
 
 requireLoopbackNetworkGuard();
@@ -31,10 +32,12 @@ const [
 	{ answerSendRequest, requestSendInTransaction },
 	{ sendSnapshotFor },
 	{ APPROVAL_MIGRATIONS, SendApprovalVerifier },
+	{ endNativePluginSends },
 	{ CONTENT_MIGRATIONS },
 	{ CHAT_CONTENT_MIGRATIONS },
 	{ RAW_CONTENT_MIGRATIONS },
 	{ bindingOf, emailContent, mailbox },
+	{ approvedPlugins, PLUGIN_NAMESPACES },
 	{ channelChange, chatRoom, messageChange },
 	{ fixture, native },
 ] = await Promise.all([
@@ -49,10 +52,12 @@ const [
 	import("../../src/outbox/send-request.ts"),
 	import("../../src/outbox/send-snapshot.ts"),
 	import("../../src/outbox/verifier.ts"),
+	import("../../src/outbox/void-triggers.ts"),
 	import("../../src/sync/apply.ts"),
 	import("../../src/sync/chat-store.ts"),
 	import("../../src/sync/raw-store.ts"),
 	import("../drafts/mailbox-fixture.ts"),
+	import("../plugins/activation/approved-plugins.ts"),
 	import("./chat-room-fixture.ts"),
 	import("./propose-fixture.ts"),
 ]);
@@ -90,6 +95,9 @@ let f: Fixture;
 let peer: Fixture["device"]["peer"];
 let box: Mailbox;
 let set: NativeProposalProviderSet;
+let plugins: ApprovedPlugins;
+/** The approved plugin instances that the accounts belong to. */
+const instances = { email: "", chat: "" };
 const opened: { destroy(): void }[] = [];
 beforeAll(async () => {
 	f = await fixture({
@@ -101,12 +109,17 @@ beforeAll(async () => {
 			chatcontent: CHAT_CONTENT_MIGRATIONS,
 			rawcontent: RAW_CONTENT_MIGRATIONS,
 			[REPLY_SOURCE_NAMESPACE]: REPLY_SOURCE_MIGRATIONS,
+			...PLUGIN_NAMESPACES,
 		},
 	});
 	peer = f.device.peer;
+	const { store, audit, registry: devices } = f.native;
+	plugins = await approvedPlugins({ store, audit, devices });
 }, 60_000);
-beforeEach(() => {
+beforeEach(async () => {
 	f.time.wall = START;
+	for (const channel of ["email", "chat"] as const)
+		instances[channel] = await plugins.switchOn(channel);
 	box = openMailbox();
 	set = start(FOOTER);
 });
@@ -114,6 +127,7 @@ afterEach(() => {
 	for (const part of opened.splice(0)) part.destroy();
 });
 afterAll(async () => {
+	await plugins?.close();
 	await f?.close();
 });
 
@@ -122,8 +136,8 @@ function parts(): MailboxParts {
 	const { store, audit, registry: devices, key } = f.native;
 	return { store, audit, devices, key, ownerUserId: owner() };
 }
-function openMailbox(): Mailbox {
-	const made = mailbox(parts());
+function openMailbox(pluginInstanceId = instances.email): Mailbox {
+	const made = mailbox({ ...parts(), pluginInstanceId });
 	opened.push(made);
 	return made;
 }
@@ -251,7 +265,7 @@ async function approve(id: string, flagsAcked: readonly FlagCode[]): Promise<voi
 
 const ROOT = "1700000000.000100";
 function room(more: Partial<ChatConversationChange> = {}) {
-	const chat = chatRoom(parts());
+	const chat = chatRoom({ ...parts(), pluginInstanceId: instances.chat });
 	const channelId = more.channelId ?? "C0DYTEST";
 	chat.apply(channelChange({ channelId, ...more }), messageChange(ROOT, { channelId }));
 	const conversationId = chat.conversation(ROOT);
@@ -596,6 +610,33 @@ describe("a request that can't be sent", () => {
 		change(next);
 		refusedAs(draft, reason);
 		for (const schedule of [NOW, SOON]) refusedAs(asked, reason, schedule);
+		plugins.switchOff("email");
+		refusedAs(draft, reason);
+	});
+	it.each([
+		["email", "chat"],
+		["chat", "email"],
+	] as const)(
+		"is refused while the plugin of its account is off (%s), and no other",
+		async (channel, elsewhere) => {
+			const make = { email: () => mail(), chat: () => room().reply("DYTEST") };
+			const [draft, asked, other] = [make[channel](), make[channel](), make[elsewhere]()];
+			const { id } = waiting(ask(asked));
+			plugins.switchOff(channel);
+			for (const schedule of [NOW, SOON])
+				for (const each of [draft, asked]) refusedAs(each, "UNAVAILABLE", schedule);
+			waiting(ask(other));
+			endNativePluginSends(f.target).switchedOff({ pluginInstanceId: instances[channel] });
+			refusedAs(asked, "UNAVAILABLE");
+			expect(items(draft)).toEqual([]);
+			expect(items(asked)).toEqual([[id, "NEEDS_REAPPROVAL"]]);
+			await plugins.switchOn(channel);
+			for (const each of [draft, asked]) waiting(ask(each));
+		},
+	);
+	it("is refused for an account whose plugin was never approved", () => {
+		const accountId = openMailbox(newId()).account.id;
+		refusedAs(save(box.create(emailContent(), { accountId })), "UNAVAILABLE");
 	});
 	it("is refused without a recipient, and with a hidden one", () => {
 		refusedAs(mail({ to: [] }), "RECIPIENT_MISSING");
@@ -872,6 +913,8 @@ it("replaces an item from before a restore, which nobody can approve any more", 
 		advanceEpochForRestore(registry, tx);
 	});
 	({ peer } = await native.bootstrap(f.native));
+	refusedAs(draft, "UNAVAILABLE");
+	expect(await plugins.switchOn("email")).toBe(instances.email);
 	const next = waiting(ask(draft));
 	expect(next.snapshot.epoch).toBe(old.snapshot.epoch + 1);
 	expect(items(draft)).toEqual([

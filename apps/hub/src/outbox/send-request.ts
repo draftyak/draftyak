@@ -14,6 +14,7 @@ import type { DeviceGrant } from "../identity/devices.ts";
 import type { WorkScope } from "../jobs/database.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
+import { isPluginInstanceOn } from "../plugins/activation/index.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import {
 	NATIVE_OUTBOX_DEFAULT_TTL_MS,
@@ -93,9 +94,14 @@ function waitingItem(
 	return at < record.expiresAt && epoch === grant.epoch && from === hub ? record : undefined;
 }
 
-function accountRefusal({ mode, status }: Account): SendRefusal | undefined {
+function accountRefusal(
+	tx: SqlTransaction,
+	{ mode, status, pluginInstanceId }: Account,
+): SendRefusal | undefined {
 	if (mode !== "full") return "ACCOUNT_READ_ONLY";
-	return status === "active" ? undefined : "ACCOUNT_INACTIVE";
+	if (status !== "active") return "ACCOUNT_INACTIVE";
+	// No refusal names a switched-off plugin yet, and the two above would be untrue.
+	return isPluginInstanceOn(tx, pluginInstanceId) ? undefined : "UNAVAILABLE";
 }
 
 /** The claim reads the bytes under the same account reference and compares the digest again. */
@@ -216,7 +222,7 @@ export function requestSendInTransaction(
 	if (original.draftLocked.call(proposals, tx, draft.id)) return refusal("DRAFT_LOCKED");
 	const at = clock.wallMs();
 	const waiting = waitingItem(operation, draft.id, at);
-	const early = accountRefusal(record.account) ?? contentRefusal(tx, record, revision.content);
+	const early = accountRefusal(tx, record.account) ?? contentRefusal(tx, record, revision.content);
 	if (early !== undefined) return refusal(early);
 	const facts = providers?.facts(tx, bound, current);
 	if (facts === undefined) return refusal(factsRefusal(operation, bound));

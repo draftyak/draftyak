@@ -13,8 +13,10 @@ import type { PortFixture } from "./claim-port-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { proposal } = await import("../identity/challenges-fixture.ts");
-const { itemRow, restart, setWall } = await import("./claim-fixture.ts");
-const { approved, credential, credentialOf, portFixture } = await import("./claim-port-fixture.ts");
+const { approvalRows, itemRow, restart, setWall } = await import("./claim-fixture.ts");
+const { approved, claimItem, credential, credentialOf, portFixture } = await import(
+	"./claim-port-fixture.ts"
+);
 const { advance, finish } = await import("./settle-fixture.ts");
 const { observe } = await import("./scheduler-fixture.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
@@ -49,7 +51,11 @@ interface Scheduler {
 	run(ms: number): Promise<void>;
 }
 /** The hub's own outbox and claim. The provider and the executor are made up. */
-function scheduler(p: PortFixture, port = p.port): Scheduler {
+function scheduler(
+	p: PortFixture,
+	port = p.port,
+	modes?: Parameters<typeof nativeTickPorts>[2],
+): Scheduler {
 	const { f, options } = p;
 	const { clock, time } = f;
 	const sends = { f, vault: options.vault, storage: options.attempts };
@@ -86,7 +92,7 @@ function scheduler(p: PortFixture, port = p.port): Scheduler {
 		clock,
 		gate: { state: () => "running" },
 		channels: { email: hooks, chat: hooks },
-		...nativeTickPorts(f.target, clock),
+		...nativeTickPorts(f.target, clock, modes),
 		executor: {
 			async execute({ claim }, signal) {
 				const result = await port.claim(claim, signal);
@@ -135,6 +141,11 @@ const draftOf = ({ f }: PortFixture, { binding }: ApprovedItem) => {
 };
 const kinds = (body: OutboxTick) =>
 	body.holds().map(({ kind, scope, outboxId }) => [kind, scope, outboxId]);
+/** The channels say that every account of theirs may only read. */
+const readOnly = () => {
+	const mode = vi.fn<AccountModes["mode"]>().mockReturnValue("read_only");
+	return { mode, modes: { email: { mode }, chat: { mode } } };
+};
 /** How often the log says so; it is checked as a whole. */
 const logged = ({ f }: PortFixture, action: string): number =>
 	f.native.store.read((db) => {
@@ -284,6 +295,45 @@ describe("an account that can't send", () => {
 		await s.run(MINUTE);
 		expect([s.checks, s.reads, s.sent]).toEqual([[], [], []]);
 		expect([s.told, s.errors, s.body.holds()]).toEqual([[], [], []]);
+	});
+
+	it.each(["email", "chat"] as const)(
+		"has its item ended for good when only its channel says that it is read-only (%s)",
+		async (channel) => {
+			const p = await setup();
+			const item = await approved(p, "at", channel);
+			const { mode, modes } = readOnly();
+			const s = scheduler(p, p.port, modes);
+			await s.tick();
+			expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "policy"]);
+			expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
+			mode.mockReturnValue("full");
+			expect(approvalRows(p.f, item.id)).toMatchObject([
+				{ consumed_at: null, void_reason: "policy" },
+			]);
+			expect(await claimItem(p, item)).toEqual({ kind: "refused", reason: "state" });
+			await s.run(MINUTE);
+			expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "policy"]);
+			expect(logged(p, "outbox.voided")).toBe(1);
+			expect([s.checks, s.reads, s.sent]).toEqual([[], [], []]);
+			expect([s.told, s.errors, s.body.holds(), s.body.nextDue()]).toEqual([[], [], [], null]);
+		},
+	);
+
+	it("ends an item once, with a reason unless its own record is read-only", async () => {
+		const p = await setup();
+		const [own, other] = [await approved(p, "at", "chat"), await approved(p, "at", "chat")];
+		p.f.replaceAccount(own.binding.accountId, (account) => ({ ...account, mode: "read_only" }));
+		const { items, end } = nativeTickPorts(p.f.target, p.f.clock, readOnly().modes);
+		const due = [own, other].map(({ id }) => items.item(id));
+		expect(due.map((item) => item?.accountMode)).toEqual(["read_only", "read_only"]);
+		for (const ended of [true, false])
+			expect(due.map((item) => item && end(item, "policy"))).toEqual([ended, ended]);
+		expect([own, other].map(({ id }) => stateOf(p, id))).toEqual([
+			["CANCELLED", null],
+			["NEEDS_REAPPROVAL", "policy"],
+		]);
+		for (const action of ["outbox.cancelled", "outbox.voided"]) expect(logged(p, action)).toBe(1);
 	});
 
 	it.each([
@@ -481,6 +531,37 @@ describe("a damaged item", () => {
 			"CANCELLED",
 		]);
 		expect([s.sent, s.errors]).toEqual([[], ["SCHEDULER_STORE"]]);
+	});
+
+	it.each(["approvals", "native_draft_locks", "native_drafts"])(
+		"is held, not ended, when its channel says that its account is read-only (%s)",
+		async (table) => {
+			const p = await setup();
+			const damaged = await approved(p, "at", "email");
+			const { accountId, draftId } = damaged.binding;
+			const [column, id] = table === "native_drafts" ? ["id", draftId] : ["outbox_id", damaged.id];
+			const { changes } = p.f.native.store.write((tx) =>
+				tx.run(`UPDATE main.${table} SET mac=? WHERE ${column}=?`, ["0".repeat(64), id]),
+			);
+			expect(changes).toBe(1);
+			const s = scheduler(p, p.port, readOnly().modes);
+			await s.run(MINUTE);
+			expect(itemRow(p.f, damaged.id).state).toBe("SCHEDULED");
+			expect(kinds(s.body)).toEqual([["data", "item", damaged.id]]);
+			expect(s.told).toMatchObject([{ accountId, kind: "data" }]);
+			expect([logged(p, "outbox.voided"), s.sent, s.errors]).toEqual([0, [], []]);
+		},
+	);
+
+	it("is refused as well when it was read before the damage", async () => {
+		const p = await setup();
+		const damaged = await approved(p, "at", "email");
+		const { items, end } = nativeTickPorts(p.f.target, p.f.clock, readOnly().modes);
+		const due = items.item(damaged.id);
+		if (!due) throw new Error("DYTEST due item missing");
+		put(p, damaged.id, "mac", "0".repeat(64));
+		expect(() => end(due, "policy")).toThrow();
+		expect(itemRow(p.f, damaged.id).state).toBe("SCHEDULED");
 	});
 
 	it("holds up no account when its own can't even be named", async () => {

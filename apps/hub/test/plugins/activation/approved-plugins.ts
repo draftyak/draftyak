@@ -43,7 +43,7 @@ export async function approvedPlugins(hub: {
 }): Promise<ApprovedPlugins> {
 	const { store } = hub,
 		database = new WorkDatabase(store),
-		generationOf = ({ id }: Bundle): number => registry.get(id)?.generation ?? 0,
+		generationOf = ({ id }: Bundle): number => registry.selection(id)?.generation ?? 0,
 		registry = await openPluginRegistry({
 			...hub,
 			database,
