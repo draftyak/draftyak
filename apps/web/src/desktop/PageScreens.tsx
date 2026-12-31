@@ -16,7 +16,13 @@ import { useFocusFallback } from "./focus-fallback.ts";
 import type { HubTrouble } from "./leased-bridge.ts";
 import type { PageController } from "./page-controller.ts";
 import { mayChooseAgain, type PageScreen, type PageState, screenOf } from "./page-state.ts";
-import { CHOICE_HELP, type StatusAction, type StatusText, statusText } from "./page-text.ts";
+import {
+	CHOICE_HELP,
+	LEAVE_HUB,
+	type StatusAction,
+	type StatusText,
+	statusText,
+} from "./page-text.ts";
 import { refusalText } from "./shell-refusals.ts";
 import "./page-screens.css";
 
@@ -162,22 +168,40 @@ function useFocusOnChange(
 type TroubleSource = Pick<SnapshotStore<HubTrouble>, "getSnapshot" | "subscribe">;
 
 /** Says above the application why the hub doesn't answer it. The line is there before its words. */
-function HubNotice({ source }: { readonly source: TroubleSource }): ReactElement {
+function HubNotice({
+	source,
+	page,
+	controller,
+}: {
+	readonly source: TroubleSource;
+	readonly page: PageState;
+	readonly controller: PageController;
+}): ReactElement {
 	const trouble = useSyncExternalStore(source.subscribe, source.getSnapshot);
 	return (
-		<div className="page-notice" role="status">
-			{trouble !== null && (
-				<p>
-					{callFailureText(trouble.code)}
-					{trouble.code !== null && (
-						<>
-							{" "}
-							Code: <code>{trouble.code}</code>
-						</>
-					)}
-				</p>
+		<>
+			<div className="page-notice" role="status">
+				{trouble !== null && (
+					<p>
+						{callFailureText(trouble.code)}
+						{trouble.code !== null && (
+							<>
+								{" "}
+								Code: <code>{trouble.code}</code>
+							</>
+						)}
+					</p>
+				)}
+			</div>
+			{trouble !== null && page.shell?.mode === "connect" && (
+				<div className="page-help page-leave">
+					<p>
+						If that hub is gone or has a new address, let this computer forget it and connect again.
+					</p>
+					<Actions page={page} actions={LEAVE_HUB} controller={controller} />
+				</div>
 			)}
-		</div>
+		</>
 	);
 }
 
@@ -218,7 +242,9 @@ export function PageScreens({
 			{text !== null && (
 				<StatusScreen key={text.title} page={page} text={text} controller={controller} />
 			)}
-			{screen === "application" && <HubNotice source={trouble} />}
+			{screen === "application" && (
+				<HubNotice source={trouble} page={page} controller={controller} />
+			)}
 		</div>
 	);
 }
