@@ -12,3 +12,12 @@
 	font-size: 0.95rem;
 	font-weight: 650;
 }
+
+/* As close together as the rest of the first screen then. */
+@media (max-height: 57rem) and (min-width: 36.26rem) {
+	.restore-offer {
+		gap: 0.2rem;
+		margin-block-start: 0.9rem;
+		padding-block-start: 0.7rem;
+	}
+}
