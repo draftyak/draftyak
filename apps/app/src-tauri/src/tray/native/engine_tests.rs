@@ -13,6 +13,7 @@ use super::icon::{self, OPEN, QUIT, on_menu};
 use super::start;
 use crate::autostart::tests::Folder;
 use crate::autostart::{Autostart, Blocked};
+use crate::own_process::in_own_process;
 use crate::profile::ProfileChoice;
 use crate::quit::native::serve;
 use crate::quit::site::{LABEL, Site};
@@ -134,6 +135,10 @@ fn drive(app: &AppHandle<Wry>, hub: &FakeHub) {
 #[test]
 #[ignore = "shows a tray icon and windows on this desktop for a few seconds"]
 fn the_tray_and_the_quit_window_work_on_the_real_engine() {
+    in_own_process(tray_and_quit);
+}
+
+fn tray_and_quit() {
     let folder = Folder::new();
     let profile = folder.join("profile");
     let mut context: Context<Wry> = tauri::generate_context!();

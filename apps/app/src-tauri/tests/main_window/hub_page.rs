@@ -1,34 +1,24 @@
 use std::{
-    fs,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, mpsc},
+    sync::Arc,
     thread,
-    time::{Duration, Instant},
 };
 
-use draftyak_transport::key_store::testing::TestStore;
+use draftyak_desktop::{
+    device_store::DeviceStore, hub_api::HubApi, shell, transport_adapter::HubClient,
+    trust::HubTrust, window_security::MAIN_LABEL,
+};
+use draftyak_transport::key_store::{HubPairing, testing::TestStore};
+use hub::{Hub, HubKey};
 use serde_json::{Value, json};
-use tauri::{
-    AppHandle, Context, Manager, WebviewWindow, Wry, async_runtime::block_on,
-    utils::config::AppDirectoriesOverride,
-};
+use tauri::{AppHandle, Manager, WebviewWindow, Wry, async_runtime::block_on};
 
-use super::{HubApi, catalogue::HUB_OPERATION_FORBIDDEN};
-use crate::{
-    autostart::tests::Folder,
-    shell,
-    transport_adapter::{
-        HubClient,
-        tests::{
-            PROFILE,
-            hub::{Hub, HubKey},
-            opened, paired,
-        },
-    },
-    window_security::{MAIN_LABEL, prepare_context},
-};
+use super::{Profile, evaluate, until};
 
-const WAIT: Duration = Duration::from_secs(30);
+#[path = "../../../../../crates/draftyak-transport/tests/support/device-hub-peer.rs"]
+mod hub;
+
+const DEVICE: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const READY: &str = r#"{"cursor":"one","type":"ready"}"#;
 const STATUS: &str = r#"{"capabilities":["read"],"confirmed":true,"deviceId":"01JAZ3W3B6Q8M2V0G5T9K4X7RH","epoch":3,"testUpstreams":false}"#;
 const LOADED: &str = "document.readyState === 'complete' && window.dytest === undefined";
@@ -44,41 +34,22 @@ const REQUESTS: &str = r#"(() => {
 				(reason) => { seen[operation] = String(reason); });
 	return true;
 })()"#;
+/// Asks for the events after the cursor that is put in for `AFTER`.
 const EVENTS: &str = r#"(() => {
 	const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
 	const seen = { frames: [] };
 	window.dytest = seen;
 	const channel = transformCallback((message) => { seen.frames.push(message); });
 	const ended = (value) => { seen.ended = String(value); };
-	invoke("hub_events", { after: null, channel: `__CHANNEL__:${channel}` }).then(ended, ended);
+	invoke("hub_events", { after: AFTER, channel: `__CHANNEL__:${channel}` }).then(ended, ended);
 	const fetched = () => { seen.fetched = true; };
 	invoke("plugin:__TAURI_CHANNEL__|fetch", null).then(fetched, fetched);
 	return true;
 })()"#;
 
-fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
-    let by = Instant::now() + WAIT;
-    loop {
-        if let Some(found) = look() {
-            return found;
-        }
-        assert!(Instant::now() < by, "{what} took too long");
-        thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn evaluate(window: &WebviewWindow<Wry>, script: &str) -> Value {
-    let (sender, value) = mpsc::channel();
-    let asked = window.eval_with_callback(script, move |json| {
-        let _ = sender.send(json);
-    });
-    if asked.is_err() {
-        return Value::Null;
-    }
-    let json = value.recv_timeout(Duration::from_secs(5));
-    json.map_or(Value::Null, |json| {
-        serde_json::from_str(&json).unwrap_or(Value::Null)
-    })
+fn listen(window: &WebviewWindow<Wry>, after: &str) {
+    let script = EVENTS.replace("AFTER", after);
+    assert_eq!(evaluate(window, &script), Value::Bool(true));
 }
 
 fn loaded(window: &WebviewWindow<Wry>) {
@@ -103,7 +74,7 @@ fn frames() -> Vec<String> {
         .collect()
 }
 
-fn drive(app: &AppHandle<Wry>, hub: &Hub) {
+fn drive(app: &AppHandle<Wry>, hub: Hub) {
     let main = until("the main window", || app.get_webview_window(MAIN_LABEL));
     loaded(&main);
     assert_eq!(evaluate(&main, REQUESTS), Value::Bool(true));
@@ -112,7 +83,7 @@ fn drive(app: &AppHandle<Wry>, hub: &Hub) {
         (!seen["status"].is_null() && !seen["admin"].is_null()).then_some(seen)
     });
     assert_eq!(seen["status"], STATUS);
-    assert_eq!(seen["admin"], HUB_OPERATION_FORBIDDEN);
+    assert_eq!(seen["admin"], "HUB_OPERATION_FORBIDDEN");
     hub.event("closed");
 
     let expected: Vec<_> = frames()
@@ -120,7 +91,7 @@ fn drive(app: &AppHandle<Wry>, hub: &Hub) {
         .enumerate()
         .map(|(index, message)| json!({ "index": index, "message": message }))
         .collect();
-    assert_eq!(evaluate(&main, EVENTS), Value::Bool(true));
+    listen(&main, "null");
     let seen = until("the frames", || {
         let seen = evaluate(&main, SEEN);
         let received = seen["frames"].as_array().map_or(0, Vec::len);
@@ -136,37 +107,56 @@ fn drive(app: &AppHandle<Wry>, hub: &Hub) {
     evaluate(&main, "location.reload()");
     hub.event("closed");
     loaded(&main);
-    assert_eq!(evaluate(&main, EVENTS), Value::Bool(true));
-    hub.event("stream");
+    listen(&main, "'two'");
+    let ready = json!({ "frames": [{ "index": 0, "message": READY }] });
+    let mut last = Value::Null;
+    until("the new page's stream", || {
+        let seen = evaluate(&main, SEEN);
+        if seen != last {
+            println!("the new page: {seen}");
+            last = seen.clone();
+        }
+        (seen == ready).then_some(())
+    });
+    // Tauri repeats a call whose answer breaks off, and the page that goes can still do that. So
+    // this stream isn't always the next one.
+    while !hub.event("stream")["request"].to_string().contains("two") {}
     main.close().unwrap();
     hub.event("closed");
+    let seen = hub.stop();
+    println!("the hub saw {} connections", seen.accepted);
+    assert_eq!((seen.rejected, seen.unexpected), (0, 0));
+}
+
+async fn opened(records: &TestStore) -> HubTrust {
+    HubTrust::open(DeviceStore::from(records.open("dytest-client").unwrap())).await
+}
+
+/// A device that is paired with a hub that plays `script`.
+async fn paired(script: Value) -> (Hub, Arc<HubClient>) {
+    let (records, key) = (TestStore::new(), HubKey::new());
+    let trust = opened(&records).await;
+    let attempted = trust.begin_pairing(key.pin()).await.unwrap();
+    let hub = key.serve(attempted.transport_spki_hash(), script);
+    let pairing = HubPairing::new(DEVICE, 3, std::slice::from_ref(&hub.address)).unwrap();
+    trust.complete_pairing(attempted, pairing).await.unwrap();
+    (hub, Arc::new(HubClient::new(opened(&records).await)))
 }
 
 /// Tauri's mock runtime reports neither a page load nor a closed window. Only this test shows that
 /// both end the stream.
-#[test]
-#[ignore = "opens a window on this desktop for a few seconds"]
-fn the_page_reaches_the_hub_through_the_real_engine() {
-    let folder = Folder::new();
-    let profile = folder.join("profile");
-    let mut context: Context<Wry> = tauri::generate_context!();
-    let config = context.config_mut();
-    config.identifier = "com.draftyak.test.hub".into();
-    config.app.app_directories_override = Some(AppDirectoriesOverride::Root(profile.clone()));
-    let isolation = prepare_context(&mut context).unwrap();
-    let records = TestStore::new();
+pub fn test() {
+    let profile = Profile::new();
+    let (context, isolation) = profile.context("com.draftyak.test.hub");
     let script = json!([
         { "text": STATUS },
         { "frames": frames() },
         { "frames": [READY] },
+        { "frames": [READY] },
     ]);
-    let (hub, client) = block_on(async {
-        let (hub, _) = paired(&records, PROFILE, &HubKey::new(), script).await;
-        let client = HubClient::new(opened(&records, PROFILE).await);
-        (hub, Arc::new(client))
-    });
-    let own = profile.clone();
-    let app = shell::configure(tauri::Builder::<Wry>::default().any_thread(), isolation)
+    let (hub, client) = block_on(paired(script));
+    let own = profile.0.clone();
+    let app = shell::configure(tauri::Builder::<Wry>::default(), isolation)
         .setup(move |app| {
             assert!(app.path().app_local_data_dir()?.starts_with(&own));
             app.state::<HubApi>().serve(move || Some(client.clone()));
@@ -177,7 +167,7 @@ fn the_page_reaches_the_hub_through_the_real_engine() {
         .unwrap();
     let handle = app.handle().clone();
     let driver = thread::spawn(move || {
-        let driven = catch_unwind(AssertUnwindSafe(|| drive(&handle, &hub)));
+        let driven = catch_unwind(AssertUnwindSafe(|| drive(&handle, hub)));
         if driven.is_err() {
             handle.exit(77);
         }
@@ -185,7 +175,5 @@ fn the_page_reaches_the_hub_through_the_real_engine() {
     });
     app.run_return(|_, _| {});
     assert!(driver.join().unwrap());
-    until("WebView2 to let go of the profile", || {
-        (!profile.exists() || fs::remove_dir_all(&profile).is_ok()).then_some(())
-    });
+    profile.remove();
 }

@@ -83,7 +83,7 @@ impl Restart {
     }
 }
 
-#[cfg(all(test, windows, feature = "native-engine-tests"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "native-engine-tests"))]
 mod native_engine_tests;
 #[cfg(all(test, feature = "desktop-tests"))]
 mod tests;

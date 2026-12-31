@@ -4,6 +4,7 @@ use tauri::{AppHandle, Manager, RunEvent, Wry};
 
 use super::tests::{Scene, accept, ready};
 use super::*;
+use crate::own_process::in_own_process;
 use crate::quit::{native::Screen, site::Site};
 use crate::shutdown::{native::on_event, tests::Quiet};
 use crate::tray::{
@@ -47,30 +48,39 @@ fn ended(end: impl Fn(&Resident, &AppHandle<Wry>) + 'static) -> i32 {
 }
 
 #[test]
+#[ignore = "runs the event loop of this desktop"]
 fn quit_waits_until_the_hub_has_drained() {
-    let code = ended(|resident, _| {
-        resident.quit.end(DRAIN);
-        resident.quit.end(DRAIN);
+    in_own_process(|| {
+        let code = ended(|resident, _| {
+            resident.quit.end(DRAIN);
+            resident.quit.end(DRAIN);
+        });
+        assert_eq!(code, 0);
     });
-    assert_eq!(code, 0);
 }
 
 #[test]
+#[ignore = "runs the event loop of this desktop"]
 fn an_exit_that_nobody_asked_for_drains_the_hub_too() {
-    let code = ended(|_, app| {
-        app.exit(3);
-        // This one comes while the hub drains and must not cut it short.
-        app.exit(4);
+    in_own_process(|| {
+        let code = ended(|_, app| {
+            app.exit(3);
+            // This one comes while the hub drains and must not cut it short.
+            app.exit(4);
+        });
+        assert_eq!(code, 3);
     });
-    assert_eq!(code, 3);
 }
 
 #[test]
+#[ignore = "runs the event loop of this desktop"]
 fn an_exit_that_comes_during_the_drain_waits_for_it() {
     // The end of a session comes like this and can't be held back.
-    let code = ended(|resident, app| {
-        resident.quit.end(DRAIN);
-        app.exit(5);
+    in_own_process(|| {
+        let code = ended(|resident, app| {
+            resident.quit.end(DRAIN);
+            app.exit(5);
+        });
+        assert_eq!(code, 5);
     });
-    assert_eq!(code, 5);
 }
