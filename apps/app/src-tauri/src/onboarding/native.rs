@@ -56,7 +56,7 @@ pub fn start<R: Runtime, S: Send + Sync + 'static>(
         }
         loop {
             match steps.changed().await {
-                // The press that is running keeps the window only until it ends.
+                // A running press or a form that asks for a key keeps the window until it ends.
                 Err(PANEL_BUSY) => {
                     sleep(BUSY_PAUSE).await;
                     continue;
