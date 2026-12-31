@@ -3,10 +3,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { NATIVE_NAME, NATIVE_VERSION } from "../../bundle-hub/src/bundle.ts";
 import { tar } from "../../fetch-node/test/archives.ts";
 import { main } from "../src/cli.ts";
 import * as release from "../src/guard.ts";
 import { hash, inventory, json, object, read } from "../src/integrity.ts";
+import { readStage } from "../src/sbom/fixed-parts.ts";
 import * as schedule from "../src/schedule.ts";
 import { isHostNodeTarget, type NodeTestDeps } from "../src/trusted-node.ts";
 import {
@@ -297,6 +299,16 @@ describe("desktop scope", () => {
 			})),
 			{ check: "notices", reason: "required release input missing: notices" },
 		]);
+	});
+
+	it("stages what the notices generator reads", () => {
+		const { platform, arch } = linux;
+		expect(readStage(fixture(linux).stage)).toMatchObject({
+			version,
+			target: { platform, arch },
+			node: { version: nodeVersion, license: { text: "synthetic Node license" } },
+			native: { name: NATIVE_NAME, version: NATIVE_VERSION },
+		});
 	});
 
 	it("refuses a development snapshot", () => {

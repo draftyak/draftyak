@@ -147,6 +147,36 @@ pnpm --filter @draftyak/release-guard exec vitest run --mode heavy test/schedule
 
 `DRAFTYAK_SCHEDULE_SOURCE_REPO` can select another reviewed source directory within this worktree; the default is `.cache/product`. Missing prerequisites skip only when strict skips are disabled. The test does not download, install, sign or execute the native application.
 
+## Notices and SBOM
+
+`notices:generate` writes the two files that the notices check reads: `THIRD_PARTY_NOTICES` and `bom.cdx.json`, in CycloneDX 1.6. Its code is in `src/sbom/` and shares nothing with the guard, so the check stays independent.
+
+```text
+node tools/release-guard/src/notices-cli.ts --stage <staged-root> --out <directory> [--input <shipped.json>] [--repo <repository-root>]
+```
+
+Run it on the target's own system, after `pnpm install` and `cargo fetch --locked`. `--stage` is the output of `tools/bundle-hub`. The generator works offline and never replaces a file. Exit 0 means both files were written, 1 means something ships that it can't list, and 2 means a usage or input error.
+
+It lists:
+
+- **npm packages:** every version that the workspace folders in the input need in production, by `pnpm-lock.yaml`. It follows workspace links, leaves development dependencies out and takes optional packages that fit the target. Bundlers may drop some of them.
+- **Rust crates:** what `cargo metadata --locked --offline` finds for the program and its target, without build and development dependencies. Cargo also counts features that only tests turn on, so a listed crate may not be linked.
+- **Fixed parts:** Node, with the staged `LICENSE.node`, and the SQLite code inside `better-sqlite3-multiple-ciphers`.
+
+`src/sbom/desktop.json` is the default input and names what the desktop release ships. A named part that is absent is an error, so it fails until `apps/app` is in the repository.
+
+Each component has its exact version, a package URL, its license, a link to its source and the license texts of its installed copy. The run fails unless:
+
+- the declared license is on the list in `src/sbom/licenses.ts`, which holds licenses that only ask for their text to be included;
+- a file at the component's root whose name begins with `LICENSE`, `LICENCE`, `UNLICENSE` or `COPYING` is that license. A notice or third-party file doesn't count, because it may quote someone else's. Key phrases decide this, so a shortened or changed text can pass;
+- none of its texts, copied code's included, has a phrase of a license that asks for more: a GNU public license, the Mozilla, Eclipse or Academic Free License, the CDDL, the Commons Clause, the BSD advertising clause or "shall be used for Good, not Evil". A text of another license is printed, but not named.
+
+Its texts are the files with a word such as "license", "notice", "copying", "third party" or "GPL" in their name, for example `index.js.LICENSE.txt`, and the files in a folder called `licenses`. Source and data files are left out, so a license that only a README, a source header or a JSON file names isn't seen.
+
+`src/sbom/overrides.json` holds the reviewed exceptions. Each names one exact version, which it accepts with all its texts, and the SHA-256 of a reviewed text with LF line endings. A new Node version always needs one, because Node's license file names the GPL for build scripts of ICU. A text that the package doesn't ship is kept in `src/sbom/vendor/`. Take it from the exact upstream version and say where in `reason`. The list of licenses is no approval to use a dependency: for crates, `crates/deny.toml` still decides that.
+
+The files hold no time, random number or local path, so the same inputs give the same bytes. They don't list the Rust standard library, the small helpers that bundlers add or the code that installer builders add.
+
 ## Exact npm publish set
 
 Full scope requires all 18 names below, with these source paths. There are no prefix or plugin-name wildcards. An additional first-party package needs an explicit plan and allowlist update.
@@ -197,4 +227,6 @@ pnpm --filter @draftyak/release-guard test:heavy
 
 Unit tests use synthetic files and tarballs and check traversal and aliases, links, mismatched inventories, private and disallowed packages, lifecycle hooks, version drift and incomplete notices. A fake Node candidate with matching self-declared hashes still fails without independent trust. Failure-order tests verify that bad sources, signatures, archives and candidates cannot reach the probe, and that missing Temporal fails after authentication. Test-only programmatic signature/probe seams are not exposed by JSON or the CLI.
 
-The heavy test runs the production signature and probe path only when the host's official Node 26.12.0 is already cached. It defaults to the standard local fetch-node cache; `DRAFTYAK_TEST_NODE_CACHE` can specify another local version directory. It never downloads missing files and skips when the cache is absent. Passing it verifies the cached official Node, not a real product bundle, native addon or installer.
+`sbom.heavy.test.ts` generates the notices of this repository's real packages and crates. It needs the cached Node and Cargo, and first downloads the crates of `crates/Cargo.lock` that are missing.
+
+The Node heavy test runs the production signature and probe path only when the host's official Node 26.12.0 is already cached. It defaults to the standard local fetch-node cache; `DRAFTYAK_TEST_NODE_CACHE` can specify another local version directory. It never downloads missing files and skips when the cache is absent. Passing it verifies the cached official Node, not a real product bundle, native addon or installer.
