@@ -1198,6 +1198,9 @@ export const clauses: readonly Clause[] = [
 			"value allowlists",
 			hub(
 				"plugins/broker/ai/verification",
+				"binds exact model, instructions and prompt for messages-api-v1",
+				"binds exact model, instructions and prompt for responses-api-v1",
+				"binds exact model, instructions and prompt for chat-completions-v1",
 				"pins Responses stateless streaming and optional effort without widening settings",
 				"pins Messages stream omission, token budget, beta and model-supported fallback",
 			),
@@ -1206,9 +1209,13 @@ export const clauses: readonly Clause[] = [
 			"separately owned verifier seam",
 			hub(
 				"plugins/broker/ai/verification",
-				"binds exact model, instructions and prompt for messages-api-v1",
-				"binds exact model, instructions and prompt for responses-api-v1",
-				"binds exact model, instructions and prompt for chat-completions-v1",
+				"supports a native registration without adding an inferred production profile",
+			),
+			hub(
+				"plugins/broker/ai/unbundled-profile",
+				"may stay unregistered while every bundled registration stays required",
+				"refuses each request under it before routing",
+				"sends no provider key under it until the broker names its credential header",
 			),
 		],
 	),
