@@ -1206,12 +1206,18 @@ describe("sends", () => {
 		expect(hub.body.holds()).toHaveLength(stuck.size);
 	});
 
-	it("end the item when its claim finds a new reply or the window over", async () => {
+	it("end the item when its claim finds a new reply, a policy against it or the window over", async () => {
 		const replied = new TickHub();
 		const asks = replied.add();
 		replied.claim = async () => ({ kind: "refused", reason: "voided" });
 		await replied.tick();
 		expect(asks).toMatchObject({ state: "NEEDS_REAPPROVAL", reason: "new_reply" });
+
+		const barred = new TickHub();
+		const waits = barred.add();
+		barred.claim = async () => ({ kind: "refused", reason: "policy" });
+		await barred.tick();
+		expect(waits).toMatchObject({ state: "NEEDS_REAPPROVAL", reason: "policy" });
 
 		const late = new TickHub();
 		const missed = late.add({ notBefore: START - MINUTE, deliverBy: START + 3 * SECOND });
@@ -1222,7 +1228,7 @@ describe("sends", () => {
 		await late.tick();
 		expect(late.claims).toHaveLength(1);
 		expect(missed).toMatchObject({ state: "NEEDS_REAPPROVAL", reason: "missed" });
-		for (const hub of [replied, late])
+		for (const hub of [replied, barred, late])
 			expect([hub.sent, hub.told, hub.body.holds(), hub.unguarded]).toEqual([[], [], [], []]);
 	});
 
@@ -1274,6 +1280,10 @@ describe("sends", () => {
 		expect(await late(new Error("DYTEST-PRIVATE"))).toEqual([["data"], ...sent]);
 		const over = [[], 1, "NEEDS_REAPPROVAL", "new_reply"];
 		expect(await late({ kind: "refused", reason: "voided" })).toEqual(over);
+		expect(await late({ kind: "refused", reason: "policy" })).toEqual([
+			...over.slice(0, 3),
+			"policy",
+		]);
 		// The answer was about the item as it was before.
 		const change = (hub: TickHub) => {
 			for (const item of hub.items.values()) item.version++;

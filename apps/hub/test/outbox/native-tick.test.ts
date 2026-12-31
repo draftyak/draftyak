@@ -203,7 +203,7 @@ describe("a due item of the hub's own outbox", () => {
 	});
 
 	it.each(EXTENSION_MODES)(
-		"goes only if it is approved and a policy among the modules of the %s set adds nothing",
+		"needs a new approval once it is refused by a policy among the modules of the %s set",
 		async (mode) => {
 			const p = await policyHub(mode);
 			opened.push(p);
@@ -218,15 +218,15 @@ describe("a due item of the hub's own outbox", () => {
 					? { kind: "deny", reason: "DYTEST reason" }
 					: { kind: "require", approvals: 1 };
 			const s = scheduler(p);
+			await s.tick("start");
+			expect(stateOf(p, sent.id)).toEqual(["SENT", null]);
+			expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "policy"]);
+			expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
+			p.answer = () => ({ kind: "require", approvals: 1 });
 			await s.run(MINUTE);
 			expect(s.sent).toEqual([sent.id]);
-			expect(stateOf(p, sent.id)).toEqual(["SENT", null]);
-			setWall(p.f, item.deliverBy + 1);
-			await s.tick();
-			expect(stateOf(p, item.id)[0]).toBe("NEEDS_REAPPROVAL");
-			expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
 			expect(stateOf(p, pending.id)).toEqual(["PENDING_APPROVAL", null]);
-			expect([s.sent, s.errors, s.body.holds()]).toEqual([[sent.id], [], []]);
+			expect([s.told, s.errors, s.body.holds()]).toEqual([[], [], []]);
 		},
 	);
 

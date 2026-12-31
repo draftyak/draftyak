@@ -81,7 +81,10 @@ export interface ExpirySweep {
 	expire(outboxId: string): boolean;
 }
 
-/** Ends the item in one write, so that it needs a new approval. False when it had moved on. */
+/**
+ * Ends the item in one write, so that it needs a new approval. False when it had moved on. "policy"
+ * is said of a read-only account and of an item that the send policy refuses.
+ */
 export type EndItem = (
 	item: DueItem,
 	reason: "new_reply" | "channel_changed" | "policy",
@@ -595,10 +598,11 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 		release(accountId, "account");
 		if (reread(row) === undefined) return true;
 		const reason = answer?.reason;
-		// The claim looks once more, so it can find a new reply or the end of the window.
+		// The claim looks once more, so it can find a new reply or the end of the window. It also asks
+		// the send policy.
 		const over =
-			reason === "voided"
-				? guarded(() => end(item, "new_reply"))
+			reason === "voided" || reason === "policy"
+				? guarded(() => end(item, reason === "policy" ? "policy" : "new_reply"))
 				: reason === "window" && expire(missed, id);
 		if (over) drop(id);
 		else hold(accountId, id, reason === "window" ? "clock" : "data");

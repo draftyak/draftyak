@@ -76,6 +76,7 @@ const CASES = [
 	["chat", "at"],
 ] as const;
 const STATE = { kind: "refused", reason: "state" },
+	POLICY = { kind: "refused", reason: "policy" },
 	WINDOW = { kind: "refused", reason: "window" },
 	FENCED = { kind: "refused", reason: "fenced" },
 	VOIDED = { kind: "refused", reason: "voided" },
@@ -259,7 +260,7 @@ describe("a claim that is refused", () => {
 			const p = await shared(mode),
 				item = await approved(p, "now", "email");
 			p.answer = answer;
-			expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
+			expect(await refused(p, () => claimItem(p, item))).toEqual(POLICY);
 			expectUntouched(p, item);
 			p.answer = allow;
 			expectClaimed(p, item, await claimItem(p, item));
@@ -280,7 +281,9 @@ describe("a claim that is refused", () => {
 				...p.options,
 				policy: { evaluateSendPolicy: async () => decision as never },
 			});
-			expect(await refused(p, () => claimItem(p, item, {}, port))).toEqual(STATE);
+			expect(await refused(p, () => claimItem(p, item, {}, port))).toEqual(
+				decision ? POLICY : STATE,
+			);
 		}
 		expectUntouched(p, item);
 	});
@@ -384,13 +387,17 @@ describe("a claim that is refused", () => {
 		expect(new Set(asked)).toEqual(new Set([plugin]));
 	});
 
-	it("reports the winner's attempt if another claim finished while it waited", async () => {
+	it.each([
+		["lets it go", allow],
+		["refuses it", () => ({ kind: "deny" })],
+	])("reports the winner's attempt if the policy %s after another claim", async (_, answer) => {
 		const p = await shared(),
 			item = await approved(p, "at", "email"),
 			other = createSendClaims({
 				...p.options,
 				policy: { evaluateSendPolicy: async () => ({ kind: "require", approvals: 1, roles: [] }) },
 			});
+		p.answer = answer;
 		let won: unknown;
 		expect(
 			await claimDuring(p, item, async () => {
@@ -431,8 +438,7 @@ describe("a claim that is refused", () => {
 		const p = await shared(),
 			item = await approved(p, "now", "email"),
 			before = new AbortController(),
-			building = new AbortController(),
-			waiting = new AbortController();
+			building = new AbortController();
 		before.abort();
 		expect(await refused(p, () => claimItem(p, item, {}, p.port, before.signal))).toEqual(BUSY);
 		expect(builds.inputs).toEqual([]);
@@ -440,7 +446,13 @@ describe("a claim that is refused", () => {
 		expect(await refused(p, () => claimItem(p, item, {}, p.port, building.signal))).toEqual(BUSY);
 		expect(p.asked).toEqual([]);
 		builds.replace = undefined;
-		expect(await claimDuring(p, item, () => waiting.abort(), p.port, waiting.signal)).toEqual(BUSY);
+		for (const answer of [() => ({ kind: "deny" }), allow]) {
+			const waiting = new AbortController();
+			p.answer = answer;
+			expect(await claimDuring(p, item, () => waiting.abort(), p.port, waiting.signal)).toEqual(
+				BUSY,
+			);
+		}
 		expectUntouched(p, item);
 		expectClaimed(p, item, await claimItem(p, item));
 	});
