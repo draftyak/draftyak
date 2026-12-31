@@ -65,9 +65,10 @@ export function BackupCard({
 		<div className="backup-card">
 			<p>
 				A backup is one encrypted file with what your hub keeps itself, such as accounts, devices,
-				drafts and settings. Your mail and chats aren't in it. A hub that comes back from it fetches
-				them again once you have reconnected your accounts. The keys of your AI providers have to be
-				entered again as well.
+				drafts and settings. Your mail and chats aren't in it: a hub that was restored from a backup
+				fetches them again. For that, turn its plugins on again first, under Plugins, and then sign
+				in again to each account. No messages arrive before that. The keys of your AI providers have
+				to be entered again as well.
 			</p>
 			{state !== null && (
 				<dl>
