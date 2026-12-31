@@ -550,6 +550,8 @@ console.log("absolute paths rejected without manifest probes");
 			["README.md", "spikes/s01/notes/session.md"],
 			["ts", "spikes/s01"],
 		],
+		[["README.md", "docs/roadmap/m2.md"], ["ts"]],
+		[["docs/m2.md", "docs/roadmap/m1.md", "docs/roadmap/m20.md"], ["docs-only"]],
 		[["tools/ci-checks/src/dco.ts", "README.md"], ["ts"]],
 		[
 			[".github/workflows/ci.yml"],
