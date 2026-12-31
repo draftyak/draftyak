@@ -14,14 +14,37 @@ const routing = () => (
 			{
 				id: INSTANCE,
 				name: "DYTEST plan",
+				hosted: true,
 				mode: PLAN_MODE,
 				endpoint: "https://api.openai.com/v1",
 				destination: "cloud-consumer-plan",
+				model: "dytest-1",
 				training: "may-train",
+				state: "enabled",
+				revision: 1,
 			},
 		]}
+		removed={[]}
 		accounts={[]}
-		intents={{ requestPermission: refuse, withdrawPermission: refuse, requestProvider: refuse }}
+		can={{
+			approvalWindow: true,
+			permissions: true,
+			withdraw: true,
+			choose: true,
+			add: true,
+			change: true,
+			remove: true,
+		}}
+		intents={{
+			requestPermission: refuse,
+			withdrawPermission: refuse,
+			chooseProvider: refuse,
+			enterKey: refuse,
+			addProvider: refuse,
+			changeProvider: refuse,
+			removeProvider: refuse,
+			hideRemoved: () => {},
+		}}
 	/>
 );
 
@@ -49,9 +72,9 @@ it("is what the app's own loader brings to its AI screens, once and until the ap
 it("takes only types from the app, so the app's own state stays one copy", () => {
 	const src = path.resolve(import.meta.dirname, "../src");
 	const statements = readdirSync(src).flatMap((name) =>
-		[
-			...readFileSync(path.join(src, name), "utf8").matchAll(/^(?:import|export)\b[^;]*;/gm),
-		].map(([statement]) => statement),
+		[...readFileSync(path.join(src, name), "utf8").matchAll(/^(?:import|export)\b[^;]*;/gm)].map(
+			([statement]) => statement,
+		),
 	);
 	const app = statements.filter((statement) => /apps\/web|@draftyak\/web"/.test(statement));
 	expect(app.length).toBeGreaterThan(0);

@@ -450,8 +450,9 @@ describe("the plan's part of the routing screen", () => {
 		}
 	});
 
-	it("shows on the routing screen, whose add-provider flow the API-key offer opens", async () => {
-		const requestProvider = vi.fn().mockResolvedValue(undefined);
+	it("shows on the routing screen, whose add-provider form the API-key offer opens", async () => {
+		const refuse = async () => "refused" as const;
+		const addProvider = vi.fn(refuse);
 		const { host, adminOpen } = planHost(off("signed-in"), { openAddProvider });
 		const remove = addAiMode(planSlots(host));
 		try {
@@ -462,27 +463,60 @@ describe("the plan's part of the routing screen", () => {
 							{
 								id: INSTANCE,
 								name: "DYTEST plan",
+								hosted: true,
 								mode: PLAN_MODE,
 								endpoint: "https://api.example.invalid/v1/responses",
 								destination: "cloud-consumer-plan",
+								model: "dytest-1",
 								training: "may-train",
+								state: "enabled",
+								revision: 1,
 							},
 						]}
+						removed={[]}
 						accounts={[]}
+						can={{
+							approvalWindow: true,
+							permissions: true,
+							withdraw: true,
+							choose: true,
+							add: true,
+							change: true,
+							remove: true,
+						}}
 						intents={{
-							requestPermission: vi.fn(),
-							withdrawPermission: vi.fn(),
-							requestProvider,
+							requestPermission: refuse,
+							withdrawPermission: refuse,
+							chooseProvider: refuse,
+							enterKey: refuse,
+							addProvider,
+							changeProvider: refuse,
+							removeProvider: refuse,
+							hideRemoved: () => {},
 						}}
 					/>,
 				),
 			);
 			await press(API_KEY);
-			screen.getByRole("heading", { name: "Add a provider: Responses API" });
-			expect(requestProvider).not.toHaveBeenCalled();
-			await press("Continue in the approval window");
-			expect(requestProvider.mock.calls).toEqual([
-				[{ plugin: "ai-responses-api", mode: "api-key" }],
+			screen.getByRole("dialog", { name: "Add a provider: Responses API" });
+			expect(addProvider).not.toHaveBeenCalled();
+			const type = (label: RegExp, value: string) =>
+				fireEvent.change(screen.getByLabelText(label), { target: { value } });
+			type(/^Name, for you/, "DYTEST new");
+			type(/^Model, exactly/, "dytest-2");
+			fireEvent.click(screen.getByRole("radio", { name: /^No\./ }));
+			await press("Add it and open the approval window");
+			expect(addProvider.mock.calls).toEqual([
+				[
+					{
+						name: "DYTEST new",
+						pluginId: "ai-responses-api",
+						profile: "responses-api-v1",
+						model: "dytest-2",
+						training: "no-train",
+						server: null,
+					},
+				],
 			]);
 			expect(adminOpen).not.toHaveBeenCalled();
 		} finally {

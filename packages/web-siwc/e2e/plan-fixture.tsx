@@ -92,7 +92,7 @@ const thread = {
 } as AiDraftingScreenProps["thread"];
 
 function Page() {
-	const [view, setView] = useState<AppView>("settings");
+	const [view, setView] = useState<AppView>("providers");
 	return (
 		<AppFrame activeView={view} onNavigate={setView}>
 			{setup.screen === "routing" ? (
@@ -100,16 +100,36 @@ function Page() {
 					providers={[
 						{
 							...provider,
+							hosted: true,
 							endpoint: "https://api.openai.com/v1",
 							destination: "cloud-consumer-plan",
+							model: "dytest-1",
 							training: "no-train",
+							state: "enabled",
+							revision: 1,
 						},
 					]}
-					accounts={[{ account, allowed: [] }]}
+					removed={[]}
+					accounts={[{ account, routing: null }]}
+					// Only the plan's part has controls before the first provider to add.
+					can={{
+						approvalWindow: setup.browser !== true,
+						permissions: false,
+						withdraw: false,
+						choose: false,
+						add: true,
+						change: false,
+						remove: false,
+					}}
 					intents={{
 						requestPermission: () => done("permission"),
 						withdrawPermission: () => done("withdrawal"),
-						requestProvider: ({ plugin, mode }) => done(`add ${plugin} ${mode}`),
+						chooseProvider: () => done("choice"),
+						enterKey: () => done("key"),
+						addProvider: ({ pluginId }) => done(`add ${pluginId}`),
+						changeProvider: () => done("change"),
+						removeProvider: () => done("removal"),
+						hideRemoved: () => void note("hide"),
 					}}
 				/>
 			) : (
