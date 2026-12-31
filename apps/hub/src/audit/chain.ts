@@ -146,9 +146,9 @@ const sameVersion = (left: StoreProof, right: StoreProof): boolean =>
 /** Takes in the ids that the rows name, and holds the log to the known rows, which it goes on from. */
 const naming =
 	(names: NamedRows, known: Segment | undefined) =>
-	(row: AuditRow, { refs }: AuditEvent): void => {
+	(row: AuditRow, { action, refs }: AuditEvent): void => {
 		if (row.seq === known?.seq && row.mac !== known.mac) throw headFailure();
-		for (const id of Object.values(refs)) names.add(row.seq, id);
+		for (const id of Object.values(refs)) names.add(row.seq, id, action);
 	};
 const guarded = (db: SqlReader): boolean =>
 	db.get<{ guards: number }>(GUARDS_SQL, GUARDS)?.guards === GUARDS.length;
@@ -616,11 +616,11 @@ export class AuditChain {
 		}
 	}
 	/** The places of the rows that name the id and of those not read yet; undefined means all rows. */
-	#places(db: SqlReader, id: string): number[] | undefined {
+	#places(db: SqlReader, id: string, actions?: readonly string[]): number[] | undefined {
 		const proof = storeProof(db),
 			known = this.#known(db, proof);
 		if (!proof || known?.from !== 1 || !this.#unchanged(known, proof)) return undefined;
-		const places = known.names.find(id, known.named);
+		const places = known.names.find(id, known.named, actions);
 		// The answer comes from these rows alone, so each is authenticated again: a change may not show.
 		for (let at = 0; at < places.length; at += AUDIT_LOOKUP_MAX_PLACES)
 			this.#again(db, places.slice(at, at + AUDIT_LOOKUP_MAX_PLACES));
@@ -635,12 +635,15 @@ export class AuditChain {
 	 * rows that name the id, authenticated again each time, and those that no check has read yet. They
 	 * find them by their places in the table: the MACs cover rows, not indexes, so no index is asked.
 	 * A query must need no other rows. Without checked rows to go by it reads the whole log.
+	 *
+	 * A renewed sign-in names its account or provider every hour. A query that only needs rows with
+	 * certain `actions` says so, and none of the others is read for it.
 	 */
-	lookup(db: SqlReader, id: string): SqlReader {
+	lookup(db: SqlReader, id: string, actions?: readonly string[]): SqlReader {
 		const run = <T>(sql: string, read: (sql: string) => T): T => {
 			if (!LOOKUP_SOURCE.test(sql)) return read(sql);
 			try {
-				const places = this.#places(db, id);
+				const places = this.#places(db, id, actions);
 				if (!places) return read(sql);
 				const rows = `FROM (SELECT * FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()}))`;
 				return read(sql.replace(LOOKUP_SOURCE, rows));

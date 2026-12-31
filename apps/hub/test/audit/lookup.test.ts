@@ -57,6 +57,19 @@ function same(db: SqlReader, ids: readonly string[]): void {
 			expect(rows.get(sql, bindings), sql).toEqual(db.get(sql, bindings));
 		}
 }
+/** The queries with this text that run until the mocks are restored. */
+function queriesWith(part: string): string[] {
+	const seen: string[] = [],
+		prepare = Database.prototype.prepare;
+	vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
+		this: Database.Database,
+		sql,
+	) {
+		if (sql.includes(part)) seen.push(sql);
+		return (prepare<unknown[]>).call(this, sql);
+	});
+	return seen;
+}
 /** The plans of the queries on the log that run until the mocks are restored. */
 function plans(): string[] {
 	const seen: string[] = [],
@@ -197,9 +210,7 @@ describe("look-ups of one id in the audit log", () => {
 		).toThrow("undone");
 	});
 	it("read no place because of a row that was undone", () => {
-		const id = newId(),
-			texts: string[] = [],
-			prepare = Database.prototype.prepare;
+		const id = newId();
 		log({ item: id });
 		check();
 		expect(() =>
@@ -211,15 +222,29 @@ describe("look-ups of one id in the audit log", () => {
 		).toThrow("undone");
 		log(other());
 		check();
-		vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
-			this: Database.Database,
-			sql,
-		) {
-			if (sql.includes("refs=?")) texts.push(sql);
-			return (prepare<unknown[]>).call(this, sql);
-		});
+		const texts = queriesWith("refs=?");
 		f.store.read((db) => audit.lookup(db, id).get(LATEST, [canonicalize({ item: id })]));
 		expect(texts).toEqual([expect.stringContaining("WHERE seq IN (1))")]);
+	});
+	it("read no checked row with another action once they are told which ones count", () => {
+		const id = newId(),
+			bindings = [canonicalize({ item: id })];
+		f.store.write((tx) => {
+			for (const action of ["ended", "renewed", "renewed", "changed", "renewed"])
+				append(tx, { item: id }, `item.${action}`);
+		});
+		check();
+		const texts = queriesWith("seq IN (");
+		f.store.write((tx) => {
+			const rows = audit.lookup(tx, id, ["item.changed", "item.ended"]);
+			expect(rows.get(LATEST, bindings)).toEqual({ seq: 4 });
+			expect(audit.lookup(tx, id, ["item.ended"]).get(LATEST, bindings)).toEqual({ seq: 1 });
+			// Nobody has checked yet what this one says.
+			append(tx, { item: id }, "item.renewed");
+			expect(rows.get(LATEST, bindings)).toEqual({ seq: 4 });
+		});
+		const places = texts.map((sql) => /seq IN \(([\d,]+)\)/.exec(sql)?.[1]);
+		expect(places).toEqual(["1,4", "1,4", "1", "1", "1,4", "1,4,6"]);
 	});
 	it("read the whole log while only its last part is checked, and miss no row of it later", () => {
 		const ids = Array.from({ length: 6 }, () => newId()),

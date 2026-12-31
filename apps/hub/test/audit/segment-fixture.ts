@@ -103,9 +103,12 @@ export function watchChainReads(): number[] {
 	});
 	return seqs;
 }
-/** The rows that chain checks read, and the statements that go through the whole audit log. */
-export function watchLog(): { checked: number[]; scans: string[] } {
-	const seen = { checked: [] as number[], scans: [] as string[] },
+/**
+ * The rows that chain checks read, those that look-ups go by, and the statements that go through the
+ * whole audit log.
+ */
+export function watchLog(): { checked: number[]; placed: number[]; scans: string[] } {
+	const seen = { checked: [] as number[], placed: [] as number[], scans: [] as string[] },
 		prepare = Database.prototype.prepare;
 	vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
 		this: Database.Database,
@@ -113,12 +116,14 @@ export function watchLog(): { checked: number[]; scans: string[] } {
 	) {
 		const statement = (prepare<unknown[]>).call(this, sql);
 		if (!sql.includes("main.audit_events") || sql.startsWith("INSERT")) return statement;
+		const places = / WHERE seq IN \(([\d,]+)\)/.exec(sql)?.[1]?.split(",").map(Number) ?? [];
 		const watch =
 			<T>(read: (...bindings: unknown[]) => T, rows: (result: T) => unknown[]) =>
 			(...bindings: unknown[]): T => {
 				const plan = (prepare<unknown[]>).call(this, `EXPLAIN QUERY PLAN ${sql}`).all(...bindings);
 				if (plan.some((step) => (step as { detail: string }).detail.startsWith("SCAN")))
 					seen.scans.push(sql);
+				seen.placed.push(...places);
 				const result = read.apply(statement, bindings);
 				// Only the chain's own row queries qualify the seq column with its table.
 				if (sql.includes("main.audit_events.seq"))
@@ -130,6 +135,32 @@ export function watchLog(): { checked: number[]; scans: string[] } {
 		return statement;
 	});
 	return seen;
+}
+/**
+ * What goes through the log once all of its rows are checked, and by which of the many renewed
+ * sign-ins at its end a look-up goes. They name whom they are for.
+ */
+export function watchRenewed(
+	{ store, audit }: { store: HubStore; audit: AuditChain },
+	named: Readonly<Record<string, string>> = {},
+): { scans: string[]; renewals(): number[] } {
+	const many = 300;
+	store.write((tx) => {
+		for (let row = 0; row < many; row++)
+			audit.append(tx, {
+				id: newId(),
+				at: 1,
+				action: "credential.refreshed",
+				actor: { kind: "hub", id: null },
+				refs: { credential: newId(), ...named },
+			});
+	});
+	const last = store.read((db) => {
+		audit.verify(db);
+		return db.get<AuditHead>("SELECT audit_seq FROM main.audit_meta")?.audit_seq ?? 0;
+	});
+	const { scans, placed } = watchLog();
+	return { scans, renewals: () => placed.filter((seq) => seq > last - many && seq <= last) };
 }
 /** Appends a row whose MAC is made up, under a head tag that verifies. */
 export function appendForgedRow(tx: SqlTransaction, key: Uint8Array): void {

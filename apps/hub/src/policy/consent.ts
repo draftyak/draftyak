@@ -542,7 +542,7 @@ export class NativeProviderConsent {
 		const { set, end, about } = CHOICES[choice];
 		const named = choice === "auto-draft" ? accountId : instanceId;
 		return lookupAudit
-			.call(this.#audit, sql, named)
+			.call(this.#audit, sql, named, [set, end])
 			.get<ChoiceEvent>(
 				`SELECT seq,mac,actor_id AS actor,action,at FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND ${about} ORDER BY seq DESC LIMIT 1`,
 				[

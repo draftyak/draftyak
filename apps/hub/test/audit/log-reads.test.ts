@@ -11,7 +11,7 @@ const [
 	{ NativeProviderConsent, PROVIDER_CONSENT_MIGRATIONS, providerConsentPinScope },
 	{ bootstrap, closeFixture, fixture, owner, PIN },
 	{ bindingOf, emailContent, mailbox },
-	{ watchLog },
+	{ watchRenewed },
 ] = await Promise.all([
 	import("../../src/api/device/draft-context.ts"),
 	import("../../src/kernel/ids.ts"),
@@ -43,27 +43,12 @@ afterEach(async () => {
 	box.destroy();
 	await closeFixture(f);
 });
-/** What goes through the log from here on, once all of its rows are checked. */
-function watched(): ReturnType<typeof watchLog> {
-	f.store.write((tx) => {
-		for (let row = 0; row < 300; row++)
-			f.audit.append(tx, {
-				id: newId(),
-				at: 1,
-				action: "hub.seed",
-				actor: { kind: "hub", id: null },
-				refs: { device: newId() },
-			});
-	});
-	f.store.read((db) => f.audit.verify(db));
-	return watchLog();
-}
 
 describe("the hub's questions to the audit log about one id", () => {
 	it("don't go through all of it for the start of a reply's draft", async () => {
 		const record = await box.receive(),
 			bound = bindingOf(box.answer(record)),
-			seen = watched();
+			seen = watchRenewed(f);
 		expect(f.store.write((tx) => box.replies.answeredIdInTransaction(tx, bound))).toBe(
 			record.messageId,
 		);
@@ -77,7 +62,7 @@ describe("the hub's questions to the audit log about one id", () => {
 			tx.run("DELETE FROM main.native_draft_revisions WHERE draft_id=?", [draft.id]);
 			tx.run("DELETE FROM main.native_drafts WHERE id=?", [draft.id]);
 		});
-		const seen = watched();
+		const seen = watchRenewed(f);
 		expect(find(newId())).toBeUndefined();
 		expect(() => find(draft.id)).toThrow(expect.objectContaining({ code: "UNAVAILABLE" }));
 		expect(seen.scans).toEqual([]);
@@ -110,12 +95,13 @@ describe("the hub's questions to the audit log about one id", () => {
 		try {
 			const scope = providerConsentPinScope("set", target, acknowledged);
 			consent.set(client.peer, target, acknowledged, await f.pins.verify(owner(f), PIN, scope));
-			const seen = watched();
+			const seen = watchRenewed(f, { provider: target.instanceId });
 			await expect(authorize()).resolves.toMatchObject({ resolution: { destination: "cloud" } });
 			expect(seen.scans).toEqual([]);
 			consent.revoke(client.peer, target);
 			await expect(authorize()).rejects.toMatchObject({ code: "PROVIDER_POLICY_REFUSED" });
 			expect(seen.scans).toEqual([]);
+			expect(seen.renewals()).toEqual([]);
 		} finally {
 			consent.destroy();
 		}
