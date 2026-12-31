@@ -72,6 +72,12 @@ importers:
       '@draftyak/fake-commercial':
         specifier: workspace:*
         version: link:../../packages/fake-commercial
+      '@draftyak/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@draftyak/plugin-testkit':
+        specifier: workspace:*
+        version: link:../../packages/plugin-testkit
       '@draftyak/sdk':
         specifier: workspace:*
         version: link:../../packages/sdk
