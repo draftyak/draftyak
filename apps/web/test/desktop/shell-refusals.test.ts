@@ -72,7 +72,7 @@ it("says what helps where another try can't", () => {
 	expect(refusalText("HUB_MODE_DAMAGED")).toMatch(/window of its own, then choose again here/);
 	expect(refusalText("HUB_MODE_NEWER")).toMatch(/Update DraftYak/);
 	expect(refusalText("HUB_ENDING")).toMatch(/Open it again/);
-	expect(refusalText("PANEL_BUSY")).toMatch(/other window/);
+	expect(refusalText("PANEL_BUSY")).toMatch(/other window.*Finish or close that there/);
 });
 
 it("explains any other code in general", () => {

@@ -294,7 +294,7 @@ describe("before the application", () => {
 		shell.refuse("openSetup", "PANEL_BUSY");
 		await press("Open the PIN window");
 		expect(screen.getByRole("alert").textContent).toBe(
-			"DraftYak's other window is still busy with what you did there last. Let it finish, then try again. Code: PANEL_BUSY",
+			"DraftYak's other window is still busy with something else. Finish or close that there, then try again. Code: PANEL_BUSY",
 		);
 		await press("Open the PIN window");
 		expect(screen.queryByRole("alert")).toBeNull();
