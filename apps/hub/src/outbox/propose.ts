@@ -273,7 +273,7 @@ const UNKNOWN_STATE = `SELECT 1 FROM main.outbox WHERE account_id=?
  AND state NOT IN (${listed(OutboxState.options)}) LIMIT 1`;
 /** The last thing that the log says about a send of each of these items. */
 const LAST_SENDS = `SELECT json_extract(refs,'$.outbox') AS id,action,max(seq) AS seq
- FROM main.audit_events WHERE action LIKE 'send.%'
+ FROM main.audit_events NOT INDEXED WHERE action LIKE 'send.%'
  AND json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)) GROUP BY 1`;
 /** After any other of its entries, a send may have gone out. */
 const nothingSent: ReadonlySet<string> = new Set([
