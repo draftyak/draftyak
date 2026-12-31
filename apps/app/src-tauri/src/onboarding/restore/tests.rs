@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
+    approval::secret::is_asked_for,
     autostart::tests::Folder,
     hub_child::HubLaunch,
     onboarding::fixture::{
@@ -244,9 +245,11 @@ async fn a_file_a_code_and_a_new_pin_bring_the_hub_back() {
 
     again(panel.press(press(CHOOSE, &[], &[])).await);
     assert_eq!(shown(&panel), forms[0], "no file was chosen");
+    assert!(!is_asked_for(&panel.form()));
     again(panel.press(press(CHOOSE, &[], &[])).await);
     forms.push(shown(&panel));
     assert_eq!(forms[1]["title"], "Open your backup");
+    assert!(is_asked_for(&panel.form()), "no other form ends this one");
     let fields = forms[1]["blocks"].as_array().unwrap()[1..].iter();
     let fields: Vec<_> = fields
         .map(|field| (field["kind"].clone(), field["digits"].clone()))

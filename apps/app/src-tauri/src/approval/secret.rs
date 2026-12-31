@@ -47,8 +47,8 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// Whether `form` asks for a key, a token or a new PIN. No other form takes the window from it. The
-/// setup of a new hub asks for its first PIN twice and moves its own window on.
+/// Whether `form` asks for a key, a token, a recovery code or a new PIN. No other form takes the
+/// window from it. The setup of a new hub asks for its first PIN twice and moves its own window on.
 pub fn is_asked_for(form: &Form) -> bool {
     form.blocks.iter().any(
         |block| matches!(block, Block::Secret { name, .. } if !["pin", "again"].contains(name)),
