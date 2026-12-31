@@ -48,9 +48,9 @@ export interface RoutingPermission {
 	readonly providerId: string;
 	readonly since: number;
 	/**
-	 * What changed since, if the hub no longer accepts the permission; null while it does. The hub ties
-	 * it to the provider, the account and the approving device exactly as they were. "other" is any
-	 * other reason, such as a clock behind the time of the permission.
+	 * Why the hub doesn't accept the permission now; null while it does. Another address or answer
+	 * about training ends it instead, so "provider" is one that isn't in use or whose address leads
+	 * somewhere else now. "other" is any other reason, such as an address that nobody could look up.
 	 */
 	readonly lapsed: "provider" | "account" | "device" | "other" | null;
 }
@@ -148,16 +148,16 @@ const SENT: Readonly<Record<Account["channel"], string>> = {
 type Lapse = NonNullable<RoutingPermission["lapsed"]>;
 
 const LAPSED: Readonly<Record<Lapse, string>> = {
-	provider: "its name, address or settings have changed since",
+	provider: "its address leads somewhere else now",
 	account: "this account has changed since",
 	device: "the device you used can't allow providers any more",
 	other: "the hub doesn't accept that now",
 };
 
-/** The hub keeps every permission until it is withdrawn; these can count again without the PIN. */
+/** The hub keeps these permissions until they are withdrawn: they can count again without the PIN. */
 const RETURNS: Readonly<Partial<Record<Lapse, string>>> = {
 	provider:
-		"The hub keeps that permission, and it counts again if the provider goes back to what it was.",
+		"The hub keeps that permission, and it counts again once the address leads back to where it did then.",
 	other: "The hub keeps that permission, and it can count again.",
 };
 
@@ -179,7 +179,7 @@ const NO_PROVIDER: Readonly<Record<ChoiceRefusal, string>> = {
 	"not-chosen": "No AI provider drafts for this account.",
 	account: "No AI provider drafts for this account, because it isn't active.",
 	provider:
-		"No AI provider drafts for this account, because the one you chose was changed or removed.",
+		"No AI provider drafts for this account, because the one you chose isn't in use any more, or its address leads somewhere else now.",
 	"not-allowed":
 		"No AI provider drafts for this account, because the one you chose isn't allowed for it now.",
 	unavailable: "The hub can't tell which AI provider drafts for this account.",
@@ -312,7 +312,8 @@ function ProviderRoute({
 	const name = <bdi>{provider.name}</bdi>;
 	const kept = returns !== undefined && permission !== undefined && (
 		<>
-			. You allowed it on <Time at={permission.since} />. {returns}
+			. You allowed it on <Time at={permission.since} />.
+			{provider.state === "enabled" && ` ${returns}`}
 		</>
 	);
 	return (
@@ -590,8 +591,9 @@ export function AiRoutingScreen({
 				By default your content stays on this computer, the one your DraftYak hub runs on. An AI
 				provider anywhere else gets an account's content only after you allow that provider for that
 				account and confirm with your PIN in the approval window. Once the account changes, or the
-				provider's name, address or training answer, that no longer counts. If the provider goes
-				back to what it was, it counts again, unless you stopped it. Stopping needs no PIN.
+				provider's address or your answer about its training, you have to allow it again. If the
+				address only leads somewhere else for a while, your permission waits until it leads back.
+				Stopping needs no PIN.
 			</p>
 			{!can.approvalWindow && (
 				<p>

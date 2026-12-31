@@ -23,6 +23,7 @@ import type {
 } from "./AiRoutingScreen.tsx";
 import {
 	billingMode,
+	isLocal,
 	isSameChoice,
 	mountAddProviderFlow,
 	openAddProvider,
@@ -305,6 +306,10 @@ function ChangeForm({
 				: JSON.stringify(draft);
 	const moves = target !== provider.endpoint;
 	const training = answers[target] ?? null;
+	/** What every account needs once its permission and its choice have ended. */
+	const again = (moves ? isLocal(target) : provider.destination === "local")
+		? "choose it again for each account"
+		: "allow it again with your PIN and choose it again, for each account";
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
 		if (training === null) return;
@@ -336,9 +341,9 @@ function ChangeForm({
 			)}
 			{moves && (
 				<p>
-					A new address deletes the API key that the hub keeps for this provider, if it has one.
-					Your answer about training and your permissions don't count for the new address either:
-					you answer again here, and allow it again for each account.
+					A new address deletes the API key that the hub keeps for this provider, if it has one. It
+					also ends every account's permission and choice for it, and the old address doesn't bring
+					them back. You answer about training again here, and then you {again}.
 				</p>
 			)}
 			<TrainingFields
@@ -346,6 +351,12 @@ function ChangeForm({
 				value={training}
 				change={(answer) => setAnswers({ ...answers, [target]: answer })}
 			/>
+			{!moves && training === "may-train" && provider.training !== "may-train" && (
+				<p>
+					This answer ends every account's permission and choice for this provider. If you can
+					answer no again later, that doesn't bring them back: you then {again}.
+				</p>
+			)}
 			<button type="submit" aria-disabled={pending}>
 				Save
 			</button>

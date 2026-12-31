@@ -1044,12 +1044,40 @@ describe("adding, changing and removing", () => {
 		expect(ready(controller).providers[0]).toMatchObject({ revision: 3, model: "dytest-theirs" });
 	});
 
+	it.each<[string, Partial<ProviderInstance>, Partial<AccountRouting>]>([
+		[
+			"address",
+			{ endpoint: "https://other.example.invalid/v1/messages" },
+			{ providerId: null, refusal: "not-chosen", permissions: [] },
+		],
+		[
+			"answer about training",
+			{ training: "may-train" },
+			{ providerId: null, refusal: "not-chosen", permissions: [] },
+		],
+		["model", { model: "dytest-next" }, { providerId: id(11), refusal: null }],
+	])("shows at once what another %s leaves to the accounts", async (_fact, facts, left) => {
+		const { calls } = hub();
+		calls.changeAiInstance.mockResolvedValue({
+			outcome: "saved",
+			instance: instance(11, { configurationRevision: 2, ...facts }),
+		});
+		const controller = await opened(calls);
+		calls.listAiInstances.mockRejectedValue(new Error("DYTEST"));
+		expect(await ACTIONS.change(controller.intents)).toBe("done");
+		await settle();
+		const { providers, accounts } = ready(controller);
+		expect(providers[0]).toMatchObject({ revision: 2, ...facts });
+		expect(accounts[0]?.routing).toMatchObject(left);
+		expect(allowedBy(controller)).toHaveLength(left.permissions?.length ?? 1);
+	});
+
 	it("removes a provider with its permissions and shows the notices", async () => {
 		const { calls, held } = hub();
 		calls.removeAiInstance.mockResolvedValue({ outcome: "removed", notices: ["DYTEST_NOTICE"] });
 		const controller = await opened(calls);
 		held.instances = [];
-		held.routing = [routing(1, { refusal: "provider" }), routing(2)];
+		held.routing = [routing(1), routing(2)];
 		expect(await controller.intents.removeProvider(id(11))).toBe("done");
 		expect(calls.removeAiInstance).toHaveBeenCalledExactlyOnceWith(id(11), SIGNAL);
 		expect(names(controller)).toEqual([]);

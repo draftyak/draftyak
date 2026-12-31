@@ -70,7 +70,8 @@ export interface NewProvider {
 
 /**
  * Only the parts that are given change. A new address deletes the key the hub holds, and comes with
- * the owner's answer about training there.
+ * the owner's answer about training there. Another address or answer also ends every account's
+ * permission and choice for the provider.
  */
 export interface ProviderChange {
 	/** The revision that the owner saw. The hub refuses a change of an older one. */

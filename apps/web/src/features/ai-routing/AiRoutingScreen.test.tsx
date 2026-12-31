@@ -60,7 +60,7 @@ const STOP = "Stop allowing DYTEST cloud for dytest-mail";
 const CONTINUE = "Continue in the approval window";
 const SINCE: RoutingPermission = { providerId: CLOUD.id, since: 0, lapsed: null };
 const AGAIN =
-	"The hub keeps that permission, and it counts again if the provider goes back to what it was.";
+	"The hub keeps that permission, and it counts again once the address leads back to where it did then.";
 const TIME = displayTime(0);
 const MAIL = "dytest-mail (Gmail, owner@example.invalid)";
 const CHAT = "dytest-chat (Slack, workspace T0DYTEST)";
@@ -225,11 +225,7 @@ describe("where an account's content may go", () => {
 	});
 
 	it.each<[NonNullable<RoutingPermission["lapsed"]>, Partial<RoutingProvider>, string]>([
-		[
-			"provider",
-			{ endpoint: "https://other.example.invalid/" },
-			`its name, address or settings have changed since. ${AGAIN}`,
-		],
+		["provider", { destination: "cloud" }, `its address leads somewhere else now. ${AGAIN}`],
 		["account", {}, "this account has changed since."],
 		["device", {}, "the device you used can't allow providers any more."],
 		[
@@ -398,6 +394,15 @@ describe("where an account's content may go", () => {
 		expect(state(provider)).toMatch(/^Allowed since .*, but the hub sends it nothing now, because/);
 		await press(STOP);
 		expect(made.withdrawPermission).toHaveBeenCalledOnce();
+	});
+
+	it("says what ends a permission, and what only makes it wait", () => {
+		render(<AiRoutingScreen {...props()} />);
+		expect(document.body.textContent).toContain(
+			"Once the account changes, or the provider's address or your answer about its training, " +
+				"you have to allow it again. If the address only leads somewhere else for a while, your " +
+				"permission waits until it leads back.",
+		);
 	});
 
 	it("doesn't claim this computer only when a permission names an unlisted provider", () => {
@@ -642,20 +647,23 @@ describe("allowing a provider", () => {
 });
 
 describe("stopping", () => {
-	it.each<[string, Partial<RoutingProvider>, string]>([
+	it.each<[string, Partial<RoutingProvider>, string, string]>([
 		[
-			"may train now",
-			{ training: "may-train" },
-			"Not allowed, because it may train on your content",
+			"leads into the local network now",
+			{ destination: "local-network" },
+			"Not allowed, because this kind of provider works only on the internet",
+			` ${AGAIN}`,
 		],
 		[
 			"is on this computer now",
 			{ hosted: false, mode: "none", destination: "local" },
 			"Allowed by default, because it runs on this computer",
+			` ${AGAIN}`,
 		],
+		["is being removed", { state: "removing" }, "Not allowed, because it is being removed", ""],
 	])(
-		"withdraws a permission that can count again for a provider that %s",
-		async (_case, facts, text) => {
+		"withdraws a permission that the hub still keeps for a provider that %s",
+		async (_case, facts, text, again) => {
 			const made = intents();
 			const lapsed = [
 				{
@@ -667,7 +675,7 @@ describe("stopping", () => {
 			render(
 				<AiRoutingScreen {...props({ accounts: lapsed, intents: made, providers: [provider] })} />,
 			);
-			expect(state(provider)).toBe(`${text}. You allowed it on ${TIME.text}. ${AGAIN}`);
+			expect(state(provider)).toBe(`${text}. You allowed it on ${TIME.text}.${again}`);
 			expect(screen.queryByRole("button", { name: ALLOW })).toBeNull();
 			expect(described(button(STOP))).toBe(MAIL);
 			await press(STOP);
@@ -1314,9 +1322,6 @@ describe("an existing provider", () => {
 		pick("Server", "other");
 		type("Address", "https://192.168.0.3");
 		expect(answers()).toEqual([false, false]);
-		expect(screen.getByRole("dialog").textContent).toContain(
-			"Your answer about training and your permissions don't count for the new address either",
-		);
 		await press("Save");
 		fireEvent.submit(button("Save"));
 		expect(calls(made)).toBe(0);
@@ -1331,6 +1336,55 @@ describe("an existing provider", () => {
 				allowPlaintextLan: false,
 			},
 		});
+	});
+
+	const AGAIN_WITH_PIN = "allow it again with your PIN and choose it again, for each account.";
+	const AGAIN_HERE = "choose it again for each account.";
+	const said = (): string | null => screen.getByRole("dialog").textContent;
+
+	it("says that a new address ends the permissions, and what every account needs then", async () => {
+		render(<AiRoutingScreen {...only()} />);
+		await press(change);
+		const ends =
+			"It also ends every account's permission and choice for it, and the old address doesn't " +
+			"bring them back. You answer about training again here, and then you ";
+		expect(said()).not.toContain("It also ends");
+		pick("Server", "http://127.0.0.1:8080");
+		expect(said()).toContain(ends + AGAIN_HERE);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.3");
+		expect(said()).toContain(ends + AGAIN_WITH_PIN);
+		type("Address", "https://192.168.0.2");
+		expect(said()).not.toContain("It also ends");
+	});
+
+	it.each<[string, RoutingProvider, string]>([
+		["on another computer", NETWORK, AGAIN_WITH_PIN],
+		["on this computer", LOCAL, AGAIN_HERE],
+	])(
+		"says the same when a provider %s turns out to train on what it gets",
+		async (_case, provider, again) => {
+			render(<AiRoutingScreen {...props({ providers: [provider] })} />);
+			await press(`Change ${provider.name}`);
+			const ends =
+				"This answer ends every account's permission and choice for this provider. If you can " +
+				`answer no again later, that doesn't bring them back: you then ${again}`;
+			expect(said()).not.toContain("This answer ends");
+			answerTraining(MAY);
+			expect(said()).toContain(ends);
+			answerTraining(NO);
+			expect(said()).not.toContain("This answer ends");
+		},
+	);
+
+	it("announces no end when the answer about training was the same before", async () => {
+		const providers: RoutingProvider[] = [{ ...NETWORK, training: "may-train" }];
+		render(<AiRoutingScreen {...only({ providers })} />);
+		await press(change);
+		for (const answer of [NO, MAY]) {
+			answerTraining(answer);
+			expect(said()).not.toContain("This answer ends");
+		}
 	});
 
 	it.each<[RoutingProvider["training"], boolean[]]>([
@@ -1647,7 +1701,10 @@ describe("the provider that drafts", () => {
 	it.each<[NonNullable<RoutingAccount["routing"]>["refusal"], string]>([
 		["not-chosen", "No AI provider drafts for this account."],
 		["account", "No AI provider drafts for this account, because it isn't active."],
-		["provider", "because the one you chose was changed or removed."],
+		[
+			"provider",
+			"because the one you chose isn't in use any more, or its address leads somewhere else now.",
+		],
 		["not-allowed", "because the one you chose isn't allowed for it now."],
 		["unavailable", "The hub can't tell which AI provider drafts for this account."],
 	])("is missing for the reason %s", (refusal, text) => {

@@ -116,7 +116,7 @@ const withRouting = (
 function without(
 	routing: Routing,
 	providerId: string,
-	refusal: "provider" | "not-allowed",
+	refusal: "not-chosen" | "not-allowed",
 ): Routing {
 	return {
 		...routing,
@@ -382,7 +382,11 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 			// The page can have read a later change before this answer came.
 			if (before.configurationRevision >= instance.configurationRevision) return known;
 			const instances = known.instances.map((one) => (one === before ? instance : one));
-			return { ...known, instances };
+			if (before.endpoint === instance.endpoint && before.training === instance.training)
+				return { ...known, instances };
+			// The hub has ended every account's permission and choice together with this change.
+			const ended = (routing: Routing): Routing => without(routing, instance.id, "not-chosen");
+			return { ...withRouting(known, ended), instances };
 		});
 		return instance;
 	}
@@ -430,7 +434,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		const { notices } = answer;
 		show(
 			(known) => ({
-				...withRouting(known, (routing) => without(routing, providerId, "provider")),
+				...withRouting(known, (routing) => without(routing, providerId, "not-chosen")),
 				instances: known.instances.filter(({ id }) => id !== providerId),
 			}),
 			gone && [{ id: providerId, name: gone.name, notices }],

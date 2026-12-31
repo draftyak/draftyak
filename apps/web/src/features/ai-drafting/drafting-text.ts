@@ -91,7 +91,8 @@ export type AskRefusal = keyof typeof ASK_REFUSALS;
 
 const NO_PROVIDER = {
 	"not-chosen": "No AI provider is chosen for this account",
-	provider: "The AI provider that you chose for this account was changed or removed",
+	provider:
+		"The AI provider that you chose for this account isn't in use any more, or its address leads somewhere else now",
 	"not-allowed": "This account's messages may not go to its AI provider",
 	account: "This account is paused, disconnected or signed out",
 } as const;
