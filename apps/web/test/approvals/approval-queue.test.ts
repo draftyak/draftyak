@@ -362,6 +362,24 @@ describe("ApprovalQueue", () => {
 		]);
 	});
 
+	it("leads to the reply for a message that needs a new approval", () => {
+		const { approvals } = approvalsHarness();
+		const again = OutboxItem.parse({
+			...item(),
+			state: "NEEDS_REAPPROVAL",
+			stateReason: "restored",
+		});
+		render(
+			createElement(ApprovalQueue, { items: [again], missing: { [ITEM]: "failed" }, approvals }),
+		);
+		expect(
+			screen.getByText(
+				"This page can't show the message. Its text is in the reply that it came from.",
+			),
+		).toBeDefined();
+		expect(screen.queryByRole("button")).toBeNull();
+	});
+
 	it("distinguishes an empty queue from invalid duplicate item DATA", () => {
 		const rendered = render(createElement(ApprovalQueue, { items: [] }));
 		expect(screen.getByText("No proposals awaiting approval")).toBeDefined();
