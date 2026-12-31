@@ -172,9 +172,13 @@ const addressed = (mail: ParsedMail): ParsedMail =>
 const chooseTargets = (mail: ParsedMail, mode: EmailReplyMode, own: string): EmailReplySelection =>
 	selectEmailReplyTargets(addressed(mail), mode, ownAddresses(mail, own));
 
+/** Only A to Z: the Kelvin sign becomes a "k" in lower case as well, but it's another letter. */
+const asciiLower = (address: string): string =>
+	address.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
 /** The mail with only those in To and Cc whom the owner's own mail went to as well. */
 function sharedWith(mail: ParsedMail, sentTo: ReadonlySet<string>): ParsedMail {
-	const shared = ({ address }: ParsedMailbox): boolean => sentTo.has(address.toLowerCase());
+	const shared = ({ address }: ParsedMailbox): boolean => sentTo.has(asciiLower(address));
 	return { ...mail, to: mail.to.filter(shared), cc: mail.cc.filter(shared) };
 }
 
@@ -247,9 +251,9 @@ export class NativeDraftService {
 		const newest = row && this.#stored(tx, owner, row.id);
 		const mail = newest && this.#mail(scope, newest);
 		if (newest === undefined || mail === undefined) return named;
-		const sentTo = new Set([...sent.to, ...sent.cc].map(({ address }) => address.toLowerCase()));
+		const sentTo = new Set([...sent.to, ...sent.cc].map(({ address }) => asciiLower(address)));
 		const reply = chooseTargets(mail, "reply", ownAddress);
-		return reply.status === "selected" && reply.to.every((to) => sentTo.has(to.toLowerCase()))
+		return reply.status === "selected" && reply.to.every((to) => sentTo.has(asciiLower(to)))
 			? { ...newest, sentTo }
 			: named;
 	}
