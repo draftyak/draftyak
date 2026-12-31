@@ -145,6 +145,8 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 	const stop = new AbortController();
 	const { signal } = stop;
 	const working = new Set<Promise<unknown>>();
+	/** Providers that left the list. A late answer about one of them doesn't bring it back. */
+	const left = new Set<string>();
 	let found: Found | undefined;
 	let removed: readonly RemovedProvider[] = [];
 	let reading = false;
@@ -154,6 +156,10 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 	let epoch = 0;
 	let closing: Promise<void> | undefined;
 	const takesKeys = port.openReview !== undefined && port.takesKeys === true;
+	const routingOf = (accountId: string): Routing | null | undefined =>
+		found?.accounts.find(({ account }) => account.id === accountId)?.routing;
+	const allowedSince = (accountId: string, providerId: string): number | undefined =>
+		routingOf(accountId)?.permissions.find((known) => known.providerId === providerId)?.since;
 
 	function publish(stale: boolean): void {
 		if (found === undefined) {
@@ -175,6 +181,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 
 	/** Replaces every older note, except one that names something the owner has to check. */
 	function note(gone: readonly RemovedProvider[]): void {
+		for (const { id } of gone) left.add(id);
 		const open = removed.filter(
 			({ id, notices }) => notices.length > 0 && gone.every((known) => known.id !== id),
 		);
@@ -327,6 +334,7 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 
 	async function withdrawPermission(accountId: string, providerId: string): Promise<RoutingAnswer> {
 		if (port.withdrawProvider === undefined) return "unavailable";
+		const asked = allowedSince(accountId, providerId);
 		try {
 			await port.withdrawProvider(accountId, providerId, { signal });
 		} catch (error) {
@@ -334,15 +342,18 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 			void fresh();
 			return refusal;
 		}
-		show((known) =>
-			withRouting(known, (routing, id) =>
-				id === accountId ? without(routing, providerId, "not-allowed") : routing,
-			),
-		);
+		// The owner can have allowed it again before this answer came.
+		if (allowedSince(accountId, providerId) !== asked) void fresh();
+		else
+			show((known) =>
+				withRouting(known, (routing, id) =>
+					id === accountId ? without(routing, providerId, "not-allowed") : routing,
+				),
+			);
 		return "done";
 	}
 
-	/** The hub's answer to a new or changed instance, shown at once. */
+	/** The hub's answer to a new or changed instance, shown at once unless the page has a newer one. */
 	async function saved(
 		call: Promise<InstanceAnswer>,
 	): Promise<ProviderInstance | Exclude<ProviderAnswer, "done">> {
@@ -361,20 +372,29 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 		}
 		if (answer.outcome !== "saved") return answer.outcome;
 		const { instance } = answer;
-		show(({ instances, accounts }) => ({
-			accounts,
-			instances: instances.some(({ id }) => id === instance.id)
-				? instances.map((known) => (known.id === instance.id ? instance : known))
-				: [...instances, instance],
-		}));
+		const before = found?.instances.find(({ id }) => id === instance.id);
+		if (before === undefined && left.has(instance.id)) {
+			void fresh();
+			return "changed";
+		}
+		show((known) => {
+			if (before === undefined) return { ...known, instances: [...known.instances, instance] };
+			// The page can have read a later change before this answer came.
+			if (before.configurationRevision >= instance.configurationRevision) return known;
+			const instances = known.instances.map((one) => (one === before ? instance : one));
+			return { ...known, instances };
+		});
 		return instance;
 	}
 
 	async function chooseProvider(accountId: string, instanceId: string): Promise<RoutingAnswer> {
 		if (port.chooseAccountProvider === undefined) return "unavailable";
-		const entry = found?.accounts.find(({ account }) => account.id === accountId);
-		if (!entry?.routing) return "changed";
-		const { revision } = entry.routing;
+		const routing = routingOf(accountId);
+		if (!routing) return "changed";
+		const { revision } = routing;
+		const seen = (): string =>
+			JSON.stringify([routingOf(accountId), found?.instances.find(({ id }) => id === instanceId)]);
+		const asked = seen();
 		let held: AccountRouting;
 		try {
 			const answer = await port.chooseAccountProvider(accountId, instanceId, revision, { signal });
@@ -384,8 +404,11 @@ export function createProvidersController(port: ProviderPort): ProvidersControll
 			void fresh();
 			return refusal;
 		}
-		show((known) => withRouting(known, (routing, id) => (id === accountId ? held : routing)));
-		return held.providerId === instanceId ? "done" : "changed";
+		// What the page has learned about either of them since then can be newer than this answer.
+		if (seen() === asked)
+			show((known) => withRouting(known, (routing, id) => (id === accountId ? held : routing)));
+		else if (!(await fresh())) throw unavailable();
+		return routingOf(accountId)?.providerId === instanceId ? "done" : "changed";
 	}
 
 	async function removeProvider(providerId: string): Promise<RoutingAnswer> {
