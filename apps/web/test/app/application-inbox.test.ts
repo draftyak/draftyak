@@ -615,6 +615,19 @@ describe("leaving a reply with text that isn't saved", () => {
 		expect(field().value).toBe("My reply");
 	});
 
+	it("stays with the text when the host of the application answers", async () => {
+		await open();
+		await openReply();
+		await write("My reply");
+		await view("Settings");
+		expect(question()).not.toBeNull();
+		act(() => application.stay());
+		await settle();
+		expect(question()).toBeNull();
+		expect(shownView()).toBe("Inbox");
+		expect(field().value).toBe("My reply");
+	});
+
 	it("follows the last of several address changes", async () => {
 		await open("#/review");
 		await view("Settings");
