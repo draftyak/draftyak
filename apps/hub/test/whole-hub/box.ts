@@ -178,7 +178,7 @@ export interface Box {
 }
 
 export async function openBox(stage: Stage, options?: GoogleOptions): Promise<Box> {
-	const files = sessionFixture("draftyak-whole-hub-data-");
+	const files = sessionFixture("draftyak-whole-hub-");
 	const google = await openGoogle(options);
 	const masterKey = randomBytes(32).toString("hex");
 	const secret = randomBytes(16);

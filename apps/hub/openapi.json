@@ -6279,8 +6279,8 @@
               },
               "historyLimitDays": {
                 "description": "How many days back the first sync reaches.",
-                "maximum": 365,
-                "minimum": 1,
+                "maximum": 90,
+                "minimum": 7,
                 "type": "integer"
               },
               "mode": {
@@ -6500,33 +6500,6 @@
           }
         },
         "required": ["capabilities"],
-        "type": "object"
-      },
-      "draftyak.native.NarrowedDevice": {
-        "$defs": {
-          "draftyak.entities.DeviceCapability": {
-            "description": "What a paired device may do.",
-            "enum": ["read", "draft", "organize", "approve", "admin"],
-            "type": "string"
-          }
-        },
-        "additionalProperties": false,
-        "properties": {
-          "capabilities": {
-            "items": {
-              "$ref": "#/components/schemas/draftyak.native.NarrowedDevice/$defs/draftyak.entities.DeviceCapability"
-            },
-            "minItems": 1,
-            "type": "array",
-            "uniqueItems": true
-          },
-          "reapproval": {
-            "maximum": 9007199254740991,
-            "minimum": 0,
-            "type": "integer"
-          }
-        },
-        "required": ["capabilities", "reapproval"],
         "type": "object"
       },
       "draftyak.native.MailSearchPage": {
@@ -6870,6 +6843,33 @@
           }
         },
         "required": ["mailboxes", "nextId"],
+        "type": "object"
+      },
+      "draftyak.native.NarrowedDevice": {
+        "$defs": {
+          "draftyak.entities.DeviceCapability": {
+            "description": "What a paired device may do.",
+            "enum": ["read", "draft", "organize", "approve", "admin"],
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "capabilities": {
+            "items": {
+              "$ref": "#/components/schemas/draftyak.native.NarrowedDevice/$defs/draftyak.entities.DeviceCapability"
+            },
+            "minItems": 1,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "reapproval": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["capabilities", "reapproval"],
         "type": "object"
       },
       "draftyak.native.OutboxCancelResult": {

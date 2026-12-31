@@ -44,6 +44,7 @@ import {
 	filledAccount,
 	GOOGLE_CLIENT,
 	HOUR,
+	leaveDeletedText,
 	oneStep,
 	type PurgeFixture,
 	purgeFixture,
@@ -82,6 +83,7 @@ it("ends everything first, then deletes every trace of the account and nothing e
 		kept = await filledAccount(f),
 		{ account, items } = gone,
 		{ accessToken, refreshToken } = f.tokens.get(account.id) ?? {};
+	for (const filled of [gone, kept]) leaveDeletedText(f, filled);
 	life.advance(1_000);
 	expect(life.revealed([...withTails(gone.texts), ...withTails(kept.texts)])).toEqual([
 		...withTails(gone.texts),
@@ -1118,6 +1120,7 @@ it("finishes after the owner's devices were reset", async () => {
 const LEFT: Readonly<Record<string, string>> = {
 	chatcontent_channels: "holds Slack only",
 	chatcontent_checkpoints: "holds Slack only",
+	chatcontent_message_tokens: "holds Slack only",
 	chatcontent_messages: "holds Slack only",
 	chatcontent_threads: "holds Slack only",
 	events: "tells open windows by identifiers what changed, and forgets that by its age",
@@ -1126,9 +1129,11 @@ const LEFT: Readonly<Record<string, string>> = {
 };
 it("knows every table of the hub that can hold a part of an account", async () => {
 	const f = await fixture(),
-		{ account, texts } = await filledAccount(f),
+		filled = await filledAccount(f),
+		{ account, texts } = filled,
 		tables = accountTables(f),
 		used = (): string[] => tables.filter((table) => f.life.count(table) > 0);
+	leaveDeletedText(f, filled);
 	// A new table belongs into filledAccount and into the purge, or up there with a reason.
 	expect(tables).toEqual(expect.arrayContaining(["outbox", "rawcontent_chunks"]));
 	expect(tables.filter((table) => !(table in LEFT) && !used().includes(table))).toEqual([]);

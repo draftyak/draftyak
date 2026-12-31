@@ -80,8 +80,10 @@ it("goes on after a full page", async () => {
 			const [message, raw] = [newId(), newId()];
 			ids.push(message);
 			sql.run(
-				`INSERT INTO main.rawcontent_objects SELECT ?,user_id,account_id,generation,plugin_instance_id,mode,
- owner_epoch,state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256
+				`INSERT INTO main.rawcontent_objects(id,user_id,account_id,generation,plugin_instance_id,mode,owner_epoch,
+ state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256)
+ SELECT ?,user_id,account_id,generation,plugin_instance_id,mode,owner_epoch,
+ state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256
  FROM main.rawcontent_objects WHERE id=?`,
 				[raw, rawRef],
 			);

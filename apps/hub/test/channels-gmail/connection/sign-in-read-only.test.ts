@@ -150,8 +150,8 @@ async function signInAgain(
 }
 
 it("ends what waits to be sent from a mailbox that may only be read from now on", async () => {
-	const { accountId, ids } = manySends(hub.f, 3);
 	const other = await hub.approve("at", { channel: "email" });
+	const { accountId, ids } = manySends(hub.f, 3);
 	connect(accountId);
 	const again = await signInAgain(accountId, "read_only");
 	expect(ids.map((id) => hub.state({ id }).state)).toEqual(Array(3).fill("PENDING_APPROVAL"));

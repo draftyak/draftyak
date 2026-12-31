@@ -246,7 +246,7 @@ export const withTails = (texts: readonly string[]): string[] =>
 export interface FilledAccount {
 	readonly account: EmailAccount;
 	/** Text only this account has, in every place that can hold some. */
-	readonly texts: readonly string[];
+	readonly texts: string[];
 	readonly words: readonly string[];
 	readonly items: Readonly<
 		Record<"pending" | "approved" | "scheduled" | "retrying" | "sending" | "unknown", string>
@@ -331,6 +331,12 @@ export async function filledAccount(f: PurgeFixture): Promise<FilledAccount> {
 			payload: text(),
 			mac,
 		});
+		insert("native_auto_drafts", {
+			account_id: accountId,
+			instance_id: id(),
+			payload: text(),
+			mac,
+		});
 		insert("native_admin_operations", {
 			id: operation,
 			kind: "account.mode-full",
@@ -404,19 +410,6 @@ export async function filledAccount(f: PurgeFixture): Promise<FilledAccount> {
 			proof: id(),
 			message_id: `<${text()}@example.invalid>`,
 		});
-		// A deleted text stays in the search index until its row here is gone.
-		const removed = {
-			seq:
-				(sql.get<{ last: number }>("SELECT max(seq) AS last FROM main.content_parsed_texts")
-					?.last ?? 0) + 1,
-			scope_token: "dytest",
-			subject: text(),
-			addresses: text(),
-			cleaned_body: text(),
-		};
-		insert("content_parsed_removed", { ...removed, account_id: accountId });
-		const { seq: rowid, ...indexed } = removed;
-		insert("content_parsed_fts", { rowid, ...indexed });
 
 		const owned = { account_id: accountId, generation },
 			ran = {
@@ -530,6 +523,28 @@ export async function filledAccount(f: PurgeFixture): Promise<FilledAccount> {
 		});
 	});
 	return { account, texts, words, items };
+}
+/**
+ * Leaves a deleted text of the account in the search index, where it stays until its row is gone.
+ * The next mail of any account clears that, so this comes after the last one.
+ */
+export function leaveDeletedText(f: PurgeFixture, { account, texts }: FilledAccount): void {
+	const parts = [canary(), canary(), canary()];
+	texts.push(...parts);
+	f.life.store.write((sql) => {
+		const last = sql.get<{ seq: number | null }>(
+				"SELECT max(seq) AS seq FROM main.content_parsed_texts",
+			)?.seq,
+			seq = (last ?? 0) + 1;
+		sql.run(
+			"INSERT INTO main.content_parsed_removed(seq,account_id,scope_token,subject,addresses,cleaned_body) VALUES(?,?,'dytest',?,?,?)",
+			[seq, account.id, ...parts],
+		);
+		sql.run(
+			"INSERT INTO main.content_parsed_fts(rowid,scope_token,subject,addresses,cleaned_body) VALUES(?,'dytest',?,?,?)",
+			[seq, ...parts],
+		);
+	});
 }
 
 /** Every table with a column for the account's id, and every one that refers to such a table. */

@@ -97,7 +97,8 @@ describe("an approved reply of the running hub", () => {
 		const schedule = inMinutes(2),
 			approve = (mailbox: ConnectedMailbox) => hub.approve(mailbox, schedule),
 			sent = await approve(able),
-			held = [await approve(unsigned), await approve(restored), await approve(ended)],
+			held = [await approve(unsigned), await approve(restored)],
+			lost = await approve(ended),
 			left = await approve(leaving),
 			refused = await approve(reading);
 		hub.change(reading, { mode: "read_only" });
@@ -109,10 +110,12 @@ describe("an approved reply of the running hub", () => {
 			expect(hub.state(item)).toEqual({ state: "SCHEDULED", reason: null });
 			expect(hub.hold(item)).toBe("account");
 		}
+		// Google's refusal ends the approval, and a new sign-in doesn't bring it back.
+		expect(hub.state(lost)).toEqual({ state: "NEEDS_REAPPROVAL", reason: "credential_lost" });
 		// The scheduler leaves out an account that is being disconnected, so it lists no hold.
 		expect(hub.state(left)).toEqual({ state: "SCHEDULED", reason: null });
 		expect(hub.hold(left)).toBeUndefined();
-		expect(hub.state(refused)).toEqual({ state: "NEEDS_REAPPROVAL", reason: "policy" });
+		expect(hub.state(refused)).toEqual({ state: "CANCELLED", reason: null });
 		expect(hub.google.sends().map(({ address }) => address)).toEqual([able.address]);
 	});
 
