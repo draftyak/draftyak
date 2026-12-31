@@ -113,6 +113,8 @@ const WAITING = waiting(TIME_ELSEWHERE);
 const WAITING_NOW = waiting(AFTER_APPROVAL);
 const WAITING_AT = waiting(`It's planned for ${TIME}.`);
 const WAITING_UNREAD = WAITING_NOW.replace("Nothing has been sent. ", "");
+const waited = (time: string): string =>
+	`When this page last checked, revision 2 waited for your approval in the trusted window of the desktop app. Live updates have stopped, so it isn't clear whether it has been sent since. ${time} To withdraw this request while it still waits, change the reply and save it.`;
 const REJECTED = "Revision 2 wasn't sent, because the request was rejected.";
 const EARLIER = "An earlier send of this reply may have gone out.";
 const TWICE =
@@ -736,6 +738,36 @@ describe("a send that waits", () => {
 		});
 		expect(sends(h)).toEqual([]);
 		expect(body().readOnly).toBe(false);
+	});
+
+	it.each([
+		["to go out now", () => press(now()), AFTER_APPROVAL],
+		["for a chosen time", () => press(later()), `It's planned for ${TIME}.`],
+	] as const)(
+		"is told as the page last saw it while a change can be missed, %s",
+		async (_name, ask, time) => {
+			const h = harness();
+			const { rerender } = render(pane(h));
+			await answered(h, { current: current(2) });
+			choose();
+			ask();
+			await reply(h, { kind: "waiting", item: waits() });
+			expect(news()).toBe(waiting(time));
+			rerender(pane(h, { stale: true }));
+			expect(news()).toBe(waited(time));
+			expect(why(now())).toBe(waited(time));
+			rerender(pane(h, { stale: false }));
+			expect(news()).toBe(waiting(time));
+		},
+	);
+
+	it("is told like that after a reload too, and after an earlier send in doubt", async () => {
+		const h = await shown({ current: current(2), items: [waits()] }, { stale: true });
+		expect(news()).toBe(waited(TIME_ELSEWHERE));
+		event(h);
+		const earlier = proposal(60, "NEEDS_REAPPROVAL", { rev: 1, stateReason: "restored" });
+		await answered(h, { current: current(2), items: [waits(), earlier] });
+		expect(news()).toBe(`${UNSURE} ${waited(TIME_ELSEWHERE)}`);
 	});
 
 	it("doesn't count for another revision or in another state", async () => {

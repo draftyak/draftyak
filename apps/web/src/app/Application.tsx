@@ -58,10 +58,12 @@ export interface ApplicationViewProps {
 	readonly account: AccountsRecord | null;
 	/** Asks first if the open reply has text that isn't saved. */
 	readonly chooseAccount: (accountId: string) => Promise<void>;
+	/** The live updates stopped, and the page hasn't read everything again since. */
+	readonly stale: boolean;
 }
 
 export interface ApplicationProps
-	extends Omit<ApplicationViewProps, "account" | "lastPage" | "listPlace"> {
+	extends Omit<ApplicationViewProps, "account" | "lastPage" | "listPlace" | "stale"> {
 	readonly chosen: Pick<ChosenAccount, "getSnapshot" | "subscribe">;
 	readonly router: AnyRouter;
 	/** Asks like chooseAccount before it leaves the inbox. */
@@ -129,6 +131,10 @@ export function Application({
 }: ApplicationProps): ReactElement {
 	const { view } = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const updatesState = useSyncExternalStore(updates.subscribe, updates.getState);
+	const [stale, setStale] = useState(false);
+	const { status } = updatesState.refresh;
+	// Updates that are back still have to read what was missed, so only a whole refresh ends this.
+	if (stale ? status === "current" : status === "unavailable") setStale(!stale);
 	const unreachable = useSyncExternalStore(hub.subscribe, hub.getReach) === "unreachable";
 	const account = useSyncExternalStore(chosen.subscribe, chosen.getSnapshot);
 	const { accountDirectory } = controller;
@@ -144,8 +150,8 @@ export function Application({
 		setAliases(new Map([...aliases, ...names]));
 	}
 	const viewProps = useMemo(
-		() => ({ controller, mail, lastPage, listPlace, account, chooseAccount }),
-		[controller, mail, lastPage, listPlace, account, chooseAccount],
+		() => ({ controller, mail, lastPage, listPlace, account, chooseAccount, stale }),
+		[controller, mail, lastPage, listPlace, account, chooseAccount, stale],
 	);
 	const content = useRef<HTMLDivElement>(null);
 	const wasUnreachable = useRef(false);

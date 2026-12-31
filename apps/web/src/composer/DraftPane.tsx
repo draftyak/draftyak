@@ -28,6 +28,8 @@ export interface DraftPaneProps {
 	readonly sendRequests?: SendRequests;
 	/** The owner's time zone, null while it isn't known. */
 	readonly ownerZone?: string | null;
+	/** The page may have missed a change since it read the draft. */
+	readonly stale?: boolean;
 	readonly renderInbox: (composer: InboxWorkspaceComposer) => ReactNode;
 }
 
@@ -235,6 +237,7 @@ function composerSlot(
 		sourceBody,
 		sendRequests,
 		ownerZone = null,
+		stale = false,
 	}: Omit<DraftPaneProps, "renderInbox">,
 	snapshot: DraftSnapshot,
 	field: TextField,
@@ -275,6 +278,7 @@ function composerSlot(
 								requests={sendRequests}
 								snapshot={snapshot}
 								ownerZone={ownerZone}
+								stale={stale}
 								onSaveAgain={controller.saveAgain}
 							/>
 						)}
@@ -294,6 +298,7 @@ export function DraftPane({
 	sourceBody,
 	sendRequests,
 	ownerZone,
+	stale,
 	renderInbox,
 }: DraftPaneProps): ReactElement {
 	const snapshot = useSyncExternalStore(
@@ -322,12 +327,12 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone },
+			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, stale },
 			snapshot,
 			field,
 			openOther,
 		);
-	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, snapshot]);
+	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, stale, snapshot]);
 	return (
 		<>
 			{renderInbox(composer)}
