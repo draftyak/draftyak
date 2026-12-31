@@ -940,6 +940,18 @@ CR/LF/U+2028/U+2029 are refused. IDs are at most 100 distinct ULIDs. Reset reaso
 are `cursor_expired`, `epoch_changed`, `resync_required`. Streams start with ready
 or reset; reset ends the stream. Received frames are capped at 65,536 bytes.
 
+An event names a kind and IDs, never a text, a name, an address, a time or a reason. A
+client that gets one reads again what it shows. It doesn't have to know the kind: an
+unknown one counts as a change somewhere, so the client goes on with the stream and its
+cursor and reads again. A hub can therefore send a new kind to every client.
+
+`outbox.held` says that an approved send can't go out for now. Its IDs are `[account]`
+when the hold is on the whole account, and `[account,item]` when it is on one outbox item.
+The hub sends it once for each reason of a hold while the hold lasts, never for each new
+try. The list of planned sends says why a send is held and since when. No event says that
+a hold is over. `heldSend`, in Rust `held_send`, reads the IDs. An event with none, or
+with more than two, is only a change, like one of an unknown kind.
+
 Error bodies hold only `{code}`. `DEVICE_API_ERRORS` fixes the status pairing:
 400 INVALID_REQUEST; 403 FORBIDDEN, PIN_INVALID, SIGNATURE_INVALID, CODE_MISMATCH,
 POLICY_DENIED; 404 NOT_FOUND; 413 TOO_LARGE; 429 PIN_LOCKED; 409
