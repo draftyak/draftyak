@@ -6,6 +6,7 @@ import {
 } from "@draftyak/protocol/device-api";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+	ATTACHMENT_ASKING,
 	ATTACHMENT_IDLE_MS,
 	ATTACHMENT_KEPT_FILES,
 	ATTACHMENT_WAITING,
@@ -270,6 +271,22 @@ describe("while a file is being unpacked", () => {
 		release();
 		expect((await Promise.all(asked)).every((part) => part !== undefined)).toBe(true);
 		expect(worker.asked).toEqual(files.slice(0, -1).map(sha256));
+	});
+
+	it("only so many requests wait for all files, and later ones are answered again", async () => {
+		const [a, b, next] = [fileOf(1000, 15), fileOf(1000, 16), fileOf(1000, 17)];
+		const { messageId } = await receive(box(), a, b, next);
+		const attachments = open();
+		const release = hold();
+		const asked = Array.from({ length: ATTACHMENT_ASKING }, (_, index) =>
+			ask(attachments, messageId, index % 2 === 0 ? a : b),
+		);
+		for (const file of [a, next])
+			await expect(ask(attachments, messageId, file)).rejects.toMatchObject(UNAVAILABLE);
+		release();
+		expect((await Promise.all(asked)).every((part) => part !== undefined)).toBe(true);
+		expect(sha256(await fetched(attachments, messageId, next))).toBe(sha256(next));
+		expect(worker.asked).toEqual([a, b, next].map(sha256));
 	});
 
 	it("nothing is given or kept once the message or the hub is gone", async () => {
