@@ -93,8 +93,6 @@ const noVoids =
 	"a revoked device or a changed policy doesn't end the waiting message yet, no device is told that one has ended, and no command cancels one";
 const noDayRecovery =
 	"the 24-hour recovery of a hub without an approver, with its alerts, isn't there yet";
-const ownRequests =
-	"only an unticketed request comes from a real plugin process; the tests build the changed, swapped, replayed and batch ones themselves";
 const macControls =
 	"the escape suite has no test yet of an inspector opened by another process, nor of the startup files on macOS";
 const mailCrashes = hub(
@@ -112,6 +110,11 @@ const scheduledCrashes = hub(
 	"a scheduled mail goes out at most once when its hub is killed at 'issued'",
 	"a scheduled mail goes out at most once when its hub is killed at 'requested'",
 	"a scheduled mail goes out at most once when its hub is killed at 'stored'",
+);
+const refusedByPolicy = hub(
+	"outbox/native-tick",
+	"needs a new approval once it is refused by a policy among the modules of the free set",
+	"needs a new approval once it is refused by a policy among the modules of the fake-commercial set",
 );
 const endedByCause = hub(
 	"outbox/void-triggers",
@@ -478,23 +481,38 @@ export const clauses: readonly Clause[] = [
 			),
 		],
 	),
-	waiting(
+	proven(
 		"Static outbox timer diagnostics, suppression refusal and external policy cache inputs",
 		"485afe779536",
-		{
-			item: "M2.7b",
-			gap: "no test checks that a change of the rule or of the Biome and ignore files runs the hub's cached tests again",
-		},
-		hub(
-			"outbox/timer-rule",
-			"reports all26 kept raw forms as real errors through the production root scope",
-			"witnesses every kept native suppression form and flags all seven when unsuppressed",
-		),
-		hub(
-			"outbox/suppression-scan",
-			"scans actual production outbox, including its explicit empty installation state",
-			"covers every root .gitignore pattern that can match below the outbox",
-		),
+		[
+			"Static outbox timer diagnostics",
+			hub(
+				"outbox/timer-rule",
+				"reports all26 kept raw forms as real errors through the production root scope",
+			),
+		],
+		[
+			"suppression refusal",
+			hub(
+				"outbox/timer-rule",
+				"witnesses every kept native suppression form and flags all seven when unsuppressed",
+			),
+			hub(
+				"outbox/suppression-scan",
+				"root lint runs the scan, which passes the actual outbox and fails a copy with a planted token",
+				"refuses the literal token anywhere in source bytes: /* beforebiome-ignoreafter */",
+				"refuses a nested Biome configuration or ignore file: biome.json",
+				"enforces the file byte boundary before reading an oversized source",
+				"covers every root .gitignore pattern that can match below the outbox",
+			),
+		],
+		[
+			"external policy cache inputs",
+			hub(
+				"outbox/timer-rule",
+				"has every external policy file among the inputs of the hub's cached tests",
+			),
+		],
 	),
 	proven(
 		"Tick, pre-flight, bounded pre-claim reads, hold-if-reply, missed sweep and limits",
@@ -635,7 +653,8 @@ export const clauses: readonly Clause[] = [
 			"SendPolicy",
 			hub(
 				"outbox/claim",
-				"asks the send policy last, about exactly this message, with no transaction open",
+				"asks the send policy last, about exactly this message, with no transaction open (free)",
+				"asks the send policy last, about exactly this message, with no transaction open (fake-commercial)",
 				"stores nothing if the policy denies",
 				"does not trust the policy service's own decision beyond its two words",
 			),
@@ -880,12 +899,17 @@ export const clauses: readonly Clause[] = [
 		"dedf254789fa",
 		{
 			item: "M2.14",
-			gap: "only the extensions' own tests run with the free and with the commercial set, not the hub's core tests",
+			gap: "approval, claim and scheduler are tested with both sets, but no whole hub, crash test or random history runs with the commercial one, and no test covers a free extension for transport, certificates, push or backup",
 		},
 		hub(
 			"extensions/free",
 			"never decides or grants more than the free floor at propose, claim and retry",
 			"keeps the local chain the record and delivers only to module sinks",
+		),
+		hub(
+			"outbox/policy-modules",
+			"let an approved item go if it has none",
+			"let an approved item go beside every hostile one that has no part in approvals",
 		),
 		hub(
 			"extensions/free-identity.heavy",
@@ -1640,23 +1664,63 @@ export const clauses: readonly Clause[] = [
 			),
 		],
 	),
-	waiting(
+	proven(
 		"Unticketed/mutated/swapped/replayed/batch/method-override requests blocked; hostile-template corpus postponed",
 		"fe30072d995a",
-		{ item: "M2.21", gap: ownRequests },
-		hub(
-			"plugins/broker/host.heavy",
-			"lets a channel plugin read its own account and send only what was approved, once",
-		),
-		hub(
-			"plugins/broker/channel/decision",
-			"denies an unticketed send and disables the plugin on every profile",
-			"refuses method override headers and invalid header lists",
-		),
-		hub(
-			"plugins/broker/host-fetch",
-			"refuses a ticket for other bytes, and burns it for the right ones",
-		),
+		[
+			"Unticketed",
+			hub(
+				"plugins/broker/host.heavy",
+				"lets a channel plugin read its own account and send only what was approved, once",
+			),
+			hub(
+				"plugins/broker/channel/decision",
+				"denies an unticketed send and disables the plugin on every profile",
+			),
+		],
+		[
+			"mutated",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses an approved request that the plugin changed, and uses up its ticket",
+			),
+			hub(
+				"plugins/broker/host-fetch",
+				"refuses a ticket for other bytes, and burns it for the right ones",
+			),
+		],
+		[
+			"swapped",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses the ticket of another approved message, with the bytes of either",
+			),
+		],
+		[
+			"replayed",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"sends a message once, however often its ticket comes back",
+			),
+		],
+		[
+			"batch",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses several sends in one request and a send under another method",
+			),
+		],
+		[
+			"method-override requests blocked",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses several sends in one request and a send under another method",
+			),
+			hub(
+				"plugins/broker/channel/decision",
+				"refuses method override headers and invalid header lists",
+			),
+		],
 	),
 	postponed(
 		"Postponed for pilot: hostile tool outside-lookup/secret-URL/write/ws egress and poisoned discovery refuse/quarantine",
@@ -1689,19 +1753,61 @@ export const clauses: readonly Clause[] = [
 			hub("store/audit", "rejects the wrong HMAC key and arbitrary content metadata"),
 		],
 	),
-	waiting(
+	proven(
 		"Core claim-time SendPolicy holds with and without fake-commercial; hostile module cannot skip approval or reach secrets/core",
 		"edc39cb0467b",
-		{ item: "M2.14", gap: "no test claims a message with the commercial set loaded" },
-		hub(
-			"outbox/claim",
-			"asks the send policy last, about exactly this message, with no transaction open",
-		),
-		hub(
-			"extensions/hostile",
-			"gives a hostile module nothing through constructors, callers or this",
-			"keys every module database before any module code runs and keeps no master key",
-		),
+		[
+			"Core claim-time SendPolicy holds with and without fake-commercial",
+			hub(
+				"outbox/claim",
+				"asks the send policy last, about exactly this message, with no transaction open (free)",
+				"asks the send policy last, about exactly this message, with no transaction open (fake-commercial)",
+				"stores nothing if the policy denies",
+			),
+			hub(
+				"outbox/policy-modules",
+				"stop an approval, and an item approved before they came, by way of fc-rules",
+				"is asked anew each time, and an earlier yes is worth nothing",
+			),
+			refusedByPolicy,
+		],
+		[
+			"hostile module cannot skip approval",
+			hub(
+				"outbox/policy-modules",
+				"stop an approval, and an item approved before they came, by way of policy-allow",
+				"is not even asked if nobody has approved the item",
+				"is not even asked if one of two approvals is missing",
+				"can't make up for an approval that is missing",
+				"can't make up for an approval that is used",
+				"can't make up for an approval that was taken back",
+				"can't make up for an approval from a device that is revoked",
+				"can't make up for a wrong PIN, a wrong signature or a used challenge",
+			),
+			hub("outbox/verifier-policy", "stores nothing if their policy needs no approval"),
+		],
+		[
+			"or reach secrets",
+			hub(
+				"outbox/policy-modules",
+				"is told exactly what the contract names, as frozen data (email)",
+				"is told exactly what the contract names, as frozen data (chat)",
+			),
+			hub(
+				"extensions/hostile",
+				"receives only the frozen contract surface",
+				"keys every module database before any module code runs and keeps no master key",
+			),
+		],
+		[
+			"core",
+			hub("outbox/policy-modules", "can't change the message that goes out"),
+			hub("extensions/free", "surface-probe is captured"),
+			hub(
+				"extensions/hostile",
+				"gives a hostile module nothing through constructors, callers or this",
+			),
+		],
 	),
 	waiting(
 		"Host-channel fuzz, Node internal frames, descriptor reinstatement and output/backpressure bounds",
@@ -1750,13 +1856,32 @@ export const clauses: readonly Clause[] = [
 			"keeps a deleted row in older -wal frames through a PASSIVE checkpoint until HubStore.checkpoint()",
 		),
 	),
-	waiting(
+	proven(
 		"BackupTarget excludes Slack classes across drafts/revisions/outbox/attempts and never receives plugin KV",
 		"2eb8c4b26b37",
-		{
-			item: "M2.12",
-			gap: "no backup goes to a backup target yet, so no test shows that the excluded classes and the plugins' own storage stay out of one",
-		},
+		[
+			"BackupTarget excludes Slack classes across drafts/revisions/outbox/attempts",
+			hub(
+				"recovery/native-backup-artifact.heavy",
+				"hands a registered backup target nothing of a backup with Slack drafts, revisions, outbox items and attempts",
+			),
+			hub(
+				"lifecycle/session",
+				"opens without a backup target, and only the hub's own configuration can allow one",
+			),
+			hub(
+				"extensions/free",
+				"keeps backup refusals frozen as the Slack classes and the renewal window",
+				"backup-refuses-mutated is captured",
+			),
+		],
+		[
+			"never receives plugin KV",
+			hub(
+				"extensions/free",
+				"hands a backup target neither hub state nor plugin KV: only its contract and the registry name one",
+			),
+		],
 	),
 	waiting(
 		"macOS claim/attempt durability and crash/flush behavior",
@@ -1848,15 +1973,52 @@ export const clauses: readonly Clause[] = [
 			),
 		],
 	),
-	waiting(
+	proven(
 		"Malicious plugin sends or alters a send",
 		"f09d0451da57",
-		{ item: "M2.21", gap: ownRequests },
-		hub(
-			"plugins/broker/host.heavy",
-			"lets a channel plugin read its own account and send only what was approved, once",
-			"gives an AI plugin its answer whole or as a stream, never the key, and stops with it",
-		),
+		[
+			"Broker",
+			hub(
+				"plugins/broker/host.heavy",
+				"lets a channel plugin read its own account and send only what was approved, once",
+				"gives an AI plugin its answer whole or as a stream, never the key, and stops with it",
+			),
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses an approved request that the plugin changed, and uses up its ticket",
+				"refuses several sends in one request and a send under another method",
+			),
+		],
+		[
+			"ticket",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"refuses the ticket of another approved message, with the bytes of either",
+				"sends a message once, however often its ticket comes back",
+			),
+			hub("outbox/tickets", "durably burns a found ticket after body mismatch before refusing"),
+		],
+		[
+			"renderers",
+			hub(
+				"plugins/broker/hostile-send.heavy",
+				"sends the approved bytes once for an honest plugin",
+			),
+			hub(
+				"outbox/renderers/native",
+				"recomputes a mutated owned output rather than accepting its earlier projection",
+				"refuses changed actual body bytes against the approved projection",
+			),
+		],
+		[
+			"escape suites",
+			hub(
+				"plugins/supervisor-escape.heavy",
+				"refuses TCP to a loopback listener that a bare process reaches",
+				"refuses local sockets and named pipes",
+				"refuses DNS, resolver queries and UDP, even to test-owned loopback ports",
+			),
+		],
 	),
 	waiting(
 		"Plugin sandbox escape",
@@ -2048,6 +2210,7 @@ export const clauses: readonly Clause[] = [
 			"refuses while the approving device may not approve",
 			"refuses after the epoch moved on",
 		),
+		refusedByPolicy,
 		endedByCause,
 	),
 	proven(
@@ -2293,10 +2456,24 @@ export const clauses: readonly Clause[] = [
 			gap: "the security workflow runs only the approval property: the other suites run among the hub's own tests, and no workflow runs this gate",
 		},
 	),
-	waiting("Plugin contract conformance", "eb8315f1f914", {
-		item: "M2.15–M2.19",
-		gap: "the contracts run against the test kit's own hub, not against this supervisor and broker",
-	}),
+	waiting(
+		"Plugin contract conformance",
+		"eb8315f1f914",
+		{
+			item: "M2.15–M2.19",
+			gap: "the test kit has no runConformance yet, the supervisor names no listener for a channel's lease, and the broker has no rule for the model list of a compatible server",
+		},
+		hub(
+			"plugins/contracts/plugin-contracts.heavy",
+			"asks this hub every case of the kit, or says why not",
+			"needs no more processes and makes no other requests than expected",
+		),
+		hub(
+			"plugins/contracts/kit-rules",
+			"has the kit let the same gmail-v1 requests through as this hub",
+			"has the kit let the same slack-v1 requests through as this hub",
+		),
+	),
 	waiting("Nightly 10k property runs, macOS escapes, fuzz/soak", "7f9f88ab5be3", {
 		item: "M2.21",
 		gap: "no nightly run starts the escape suite on macOS, a longer fuzz run or a soak test",
