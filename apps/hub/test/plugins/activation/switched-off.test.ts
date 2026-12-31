@@ -212,18 +212,41 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 			expect(states(items)).toEqual(after);
 		});
 
-		it("don't keep the plugin off because of a damaged one, which still can't be sent", async () => {
-			const { world, f, mine, states } = await sending();
-			const damaged = await approve(f, "now", mine);
-			const other = await approve(f, "now", mine);
+		const ended = ["CANCELLED", null];
+		const tag = (f: Fixture, id: string, mac: unknown = "0".repeat(64)) =>
 			f.native.store.write((sql) =>
-				sql.run("UPDATE main.outbox SET mac=? WHERE id=?", ["0".repeat(64), damaged.id]),
+				sql.run("UPDATE main.outbox SET mac=? WHERE id=?", [String(mac), id]),
 			);
+
+		it("don't keep the plugin off because of a damaged one, which ends for good", async () => {
+			const { world, f, mine, states } = await sending();
+			const damaged = await approve(f, "at", mine);
+			const other = await approve(f, "now", mine);
+			const { mac } = itemRow(f, damaged.id);
+			tag(f, damaged.id);
 			world.switchOff("disable", gmail, 1);
+			expect(states([damaged, other])).toEqual([ended, quarantined]);
 			await world.switchOn(gmail);
 			expect(world.active(gmail)?.generation).toBe(3);
-			expect(states([damaged, other])).toEqual([["APPROVED", null], quarantined]);
+			// The log says so too, so no earlier copy of its row counts.
+			f.native.store.write((sql) =>
+				sql.run("UPDATE main.outbox SET state='SCHEDULED' WHERE id=?", [damaged.id]),
+			);
+			tag(f, damaged.id, mac);
 			expect(() => claim(f, damaged.input)).toThrow();
+		});
+
+		it("keep the plugin off until a damaged one has ended too", async () => {
+			const { world, f, mine, states } = await sending();
+			const items = [await approve(f, "now", mine), await approve(f, "now", mine)] as const;
+			const [damaged] = items;
+			tag(f, damaged.id);
+			withFault(f, "INSERT ON main.audit_events WHEN NEW.action='outbox.damaged'", () =>
+				world.switchOff("disable", gmail, 1),
+			);
+			expect(states(items)).toEqual([["APPROVED", null], quarantined]);
+			await world.switchOn(gmail);
+			expect(states(items)).toEqual([ended, quarantined]);
 		});
 
 		it("keep the plugin off for as long as they can't be stopped", async () => {
