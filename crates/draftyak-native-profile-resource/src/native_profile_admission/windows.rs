@@ -2,9 +2,10 @@
 //! its parent, without following reparse points, and stays open. Each check compares the open
 //! folders and their permissions with what their names lead to now.
 
-use super::canonical_home::CanonicalHomeFailure;
+use super::canonical_home::{CanonicalHomeFailure, current_canonical_home};
 use super::owner::{
     NativeProfileResourceError as WindowsResourceError, PolicyCheckFailure, check_policy_paths,
+    policy_home_spelling,
 };
 use crate::instance_channel::Address;
 use std::ffi::{OsString, c_void};
@@ -685,12 +686,42 @@ impl WindowsProfileResource {
         match result {
             Ok(()) => Ok(()),
             Err(PolicyCheckFailure::Policy(error)) => Err(error),
-            Err(PolicyCheckFailure::Home(failure)) => {
-                self.home_failure = Some(ManuallyDrop::new(failure));
-                self.phase = Phase::CloseUncertain;
-                Err(WindowsResourceError::CloseUncertain)
-            }
+            Err(PolicyCheckFailure::Home(failure)) => Err(self.keep_home_failure(failure)),
         }
+    }
+
+    fn keep_home_failure(&mut self, failure: CanonicalHomeFailure) -> WindowsResourceError {
+        self.home_failure = Some(ManuallyDrop::new(failure));
+        self.phase = Phase::CloseUncertain;
+        WindowsResourceError::CloseUncertain
+    }
+
+    /// Whether the opened folders lead to a place of the account itself: it owns one of them, or
+    /// its home folder is among them. An account that always has full administrator rights needs
+    /// the second way, because Windows gives its folders to the administrators' group.
+    fn stands_in_own_place(&mut self) -> Result<bool, WindowsResourceError> {
+        if self
+            .anchors
+            .iter()
+            .any(|anchor| anchor.security.owner == self.user)
+        {
+            return Ok(true);
+        }
+        let home = match current_canonical_home() {
+            Ok(home) => home,
+            Err(failure) => return Err(self.keep_home_failure(failure)),
+        };
+        let last = self
+            .anchors
+            .last()
+            .ok_or(WindowsResourceError::Io)?
+            .handle
+            .raw()?;
+        Ok(home
+            .as_ref()
+            .and_then(|home| home.for_windows_user(&self.user))
+            .and_then(policy_home_spelling)
+            .is_some_and(|home| final_path(last).is_ok_and(|last| last.starts_with(home))))
     }
 
     fn verify_native_creation_prefix(
@@ -698,12 +729,7 @@ impl WindowsProfileResource {
         remaining: &[Vec<u16>],
     ) -> Result<(), WindowsResourceError> {
         self.verify_open_anchors()?;
-        if remaining.is_empty()
-            || !self
-                .anchors
-                .iter()
-                .any(|anchor| anchor.security.owner == self.user)
-        {
+        if remaining.is_empty() || !self.stands_in_own_place()? {
             return Err(WindowsResourceError::PermissionDenied);
         }
         let parent = self
