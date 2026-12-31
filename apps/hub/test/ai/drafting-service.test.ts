@@ -1,4 +1,5 @@
 import { setImmediate as turn } from "node:timers/promises";
+import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -9,6 +10,7 @@ import {
 } from "../../src/ai/drafting-service.ts";
 import { type DraftProvider, DraftProviderError } from "../../src/ai/provider.ts";
 import { ON_DEMAND_PROFILES, type ProviderCallOrigin } from "../../src/ai/providers/on-demand.ts";
+import { NativeDraftRuns } from "../../src/ai/runs.ts";
 import { Authorizer } from "../../src/authz/authorizer.ts";
 import {
 	closeNativeDeviceConnections,
@@ -20,8 +22,13 @@ import {
 import type { DraftBinding } from "../../src/drafts/revisions.ts";
 import type { JobLease } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import type { ProviderConsentTarget } from "../../src/policy/consent.ts";
 import { holdsAny } from "../credentials/helpers.ts";
+import {
+	type ProviderConsentFixture,
+	providerConsentFixture,
+} from "../policy/provider-consent-fixture.ts";
 import {
 	canary,
 	type DraftingFixture,
@@ -46,6 +53,17 @@ vi.mock("../../src/authz/native-peer.ts", async (original) => {
 		},
 	};
 });
+/** Whose device asks, once a test says that it isn't the owner's. */
+const stranger = vi.hoisted((): { userId: string | undefined } => ({ userId: undefined }));
+vi.mock("../../src/authz/authorizer.ts", async (original) => {
+	const actual = await original<typeof import("../../src/authz/authorizer.ts")>();
+	const { requirePeerDevice } = actual.Authorizer.prototype;
+	actual.Authorizer.prototype.requirePeerDevice = function (...of) {
+		const grant = requirePeerDevice.apply(this, of);
+		return stranger.userId === undefined ? grant : { ...grant, userId: stranger.userId };
+	};
+	return actual;
+});
 
 const OWNER: ProviderCallOrigin = "owner-draft";
 const OTHERS: readonly ProviderCallOrigin[] = [
@@ -61,6 +79,21 @@ const OTHERS: readonly ProviderCallOrigin[] = [
 
 /** The revision of the account's choice, as long as a test names no other. */
 const CHOICE = 7;
+const MAIL: DraftContent = {
+	channel: "email",
+	to: ["sender@example.invalid"],
+	cc: [],
+	bcc: [],
+	subject: "DYTEST",
+	body: "DYTEST",
+	attachments: [],
+};
+const CHAT: DraftContent = {
+	channel: "chat",
+	body: "DYTEST",
+	threadTs: "100.200",
+	broadcast: false,
+};
 
 let f: DraftingFixture;
 const services: DraftingService[] = [];
@@ -146,6 +179,25 @@ function runOf(answer: Awaited<ReturnType<typeof askFor>>): NonNullable<DraftAsk
 const refused = (refusal: string) => ({ outcome: "refused", refusal, run: null });
 const ended = (service: DraftingService, runId: string): Promise<void> =>
 	until(() => service.read(f.native.peer, runId)?.state !== "RUNNING");
+
+/** A draft that the owner began without a message to reply to. */
+function begun(
+	{ account: { account }, revisions, store }: ProviderConsentFixture,
+	content: DraftContent,
+	conversationId: string | null,
+): DraftBinding {
+	const { channel } = content;
+	const binding = { draftId: newId(), accountId: account.id, conversationId, channel };
+	store.write((tx) =>
+		revisions.createInTransaction(tx, {
+			...binding,
+			author: { kind: "owner", id: account.userId },
+			content,
+			flags: [],
+		}),
+	);
+	return binding;
+}
 
 function setRights(on: DraftingFixture, mask: number): void {
 	on.native.store.write((tx) => tx.run("UPDATE main.devices SET capabilities=?", [mask]));
@@ -238,6 +290,63 @@ describe("an ask", () => {
 		}
 		expect(f.started()).toBe(before);
 		expect(provider.requests).toEqual([]);
+	});
+
+	it("asks no provider for a chat draft, nor for a new mail", async () => {
+		const provider = vi.fn(async () => scripted([]));
+		const service = open(f, provider);
+		for (const draft of [
+			begun(f.native, CHAT, f.conversationId),
+			begun(f.native, MAIL, null),
+			begun(f.native, MAIL, newId()),
+		])
+			expect(await askFor(service, draft)).toEqual({
+				outcome: "incomplete",
+				refusal: null,
+				run: null,
+			});
+		expect(provider).not.toHaveBeenCalled();
+	});
+
+	it("asks no provider while the hub has no mail at all", async () => {
+		const { draftruns } = HUB_NAMESPACES;
+		const native = await providerConsentFixture({ channel: "email", migrations: { draftruns } });
+		try {
+			const { database, nativeClock, queue, store } = native;
+			const runs = new NativeDraftRuns(store, database, queue, nativeClock);
+			const on: DraftingFixture = { ...f, native, runs };
+			const provider = vi.fn(async () => scripted([]));
+			const service = open(on, provider);
+			expect(await askFor(service, begun(native, MAIL, newId()), { on })).toEqual({
+				outcome: "incomplete",
+				refusal: null,
+				run: null,
+			});
+			expect(provider).not.toHaveBeenCalled();
+			await service.close();
+		} finally {
+			await native.close();
+		}
+	});
+
+	it("asks no provider for an account that is paused", async () => {
+		const own = await draftingFixture();
+		try {
+			const provider = vi.fn(async () => scripted([]));
+			const service = open(own, provider);
+			const draft = own.draft();
+			const { accounts, database, ref } = own.native;
+			database.write((scope) => {
+				const { account, generation } =
+					accounts.get(scope, own.ownerId, ref.accountId) ?? expect.unreachable();
+				accounts.replace(scope, { ...account, status: "paused" }, generation);
+			});
+			expect(await askFor(service, draft, { on: own })).toEqual(refused("ACCOUNT_INACTIVE"));
+			expect(provider).not.toHaveBeenCalled();
+			await service.close();
+		} finally {
+			await own.close();
+		}
 	});
 
 	it("starts one run for a draft and names the one that is at work", async () => {
@@ -627,7 +736,8 @@ describe("a run", () => {
 		expect(await service.stop(f.native.peer, newId())).toBeUndefined();
 	});
 
-	it("that a restart cut off ends as interrupted and isn't repeated", async () => {
+	/** Still running by its row, though nothing works on it any more. */
+	const lost = (): string => {
 		const { draftId, accountId } = f.draft();
 		const id = newId();
 		f.native.database.write((scope) => {
@@ -644,12 +754,21 @@ describe("a run", () => {
 			);
 		});
 		expect(f.run(id).state).toBe("RUNNING");
+		return id;
+	};
+
+	it("that a restart cut off ends as interrupted and isn't repeated", async () => {
+		const id = lost();
 		const provider = scripted([]);
 		const service = open(f, provider);
-		expect(service.read(f.native.peer, id)).toMatchObject({
-			state: "FAILED",
-			reason: "INTERRUPTED",
-		});
+		expect(f.run(id)).toMatchObject({ state: "FAILED", reason: "INTERRUPTED" });
+		// One that couldn't be ended doesn't wait for the next start.
+		const later = lost();
+		for (const run of [id, later])
+			expect(service.read(f.native.peer, run)).toMatchObject({
+				state: "FAILED",
+				reason: "INTERRUPTED",
+			});
 		expect(provider.requests).toEqual([]);
 	});
 
@@ -703,6 +822,25 @@ describe("the device", () => {
 			setRights(f, 31);
 		}
 		await service.stop(f.native.peer, run.id);
+	});
+
+	it("gets nothing when it isn't the owner's", async () => {
+		const provider = scripted([silent]);
+		const service = open(f, provider);
+		const binding = f.draft();
+		const { id } = runOf(await askFor(service, binding));
+		await until(() => provider.requests.length === 1);
+		stranger.userId = newId();
+		try {
+			const refusal = { code: "PRINCIPAL_REFUSED" };
+			await expect(askFor(service, binding)).rejects.toMatchObject(refusal);
+			await expect(service.stop(f.native.peer, id)).rejects.toMatchObject(refusal);
+			expect(() => service.read(f.native.peer, id)).toThrow("PRINCIPAL_REFUSED");
+		} finally {
+			stranger.userId = undefined;
+		}
+		expect(service.read(f.native.peer, id)?.state).toBe("RUNNING");
+		await service.stop(f.native.peer, id);
 	});
 
 	it("loses a run together with its right to draft", async () => {
