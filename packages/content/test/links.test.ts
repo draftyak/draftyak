@@ -144,10 +144,28 @@ describe("the numbers of a message's links", () => {
 		["https://example.com/[a]", "]:"],
 		["https://example.com/?q=a", ";"],
 		["https://example.com/a*_~", ""],
+		["https://example.com/a", "'"],
+		["https://example.com/a", "',"],
+		["https://example.com/Trader+Joe's/@1,2", "."],
+		["https://example.com/Murphy's_law", ""],
+		["https://example.com/Joes'+Market/'n'-1", ")"],
 	])("leave the sentence around %s its punctuation %s", (address, tail) => {
 		const { body, linkAddresses } = readText(`See ${address}${tail} now`);
 		expect(linkAddresses).toEqual([address]);
 		expect(body.text).toBe(`See [link 1: example.com]${tail} now`);
+	});
+	it("end a host at an apostrophe, and go on with the next address", () => {
+		const { body, linkAddresses } = readText(
+			"https://example.com's page, 'https://a.example'https://b.example/?x='y",
+		);
+		expect(linkAddresses).toEqual([
+			"https://example.com/",
+			"https://a.example/",
+			"https://b.example/?x=%27y",
+		]);
+		expect(body.text).toBe(
+			"[link 1: example.com]'s page, '[link 2: a.example]'[link 3: b.example]",
+		);
 	});
 	it.each([
 		"[link 1: bank.example]",
