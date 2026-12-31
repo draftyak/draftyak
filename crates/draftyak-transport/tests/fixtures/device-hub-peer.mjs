@@ -169,7 +169,7 @@ function line(value) {
 }
 process.stdin.on("data", (chunk) => {
 	pending = Buffer.concat([pending, chunk]);
-	if (pending.length > 8_388_608) process.exit(1);
+	if (pending.length > 16_777_216) process.exit(1);
 	let end = pending.indexOf(10);
 	while (end >= 0) {
 		const next = pending.subarray(0, end);
