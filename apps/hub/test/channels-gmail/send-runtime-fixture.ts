@@ -9,6 +9,7 @@ import type { Schedule } from "@draftyak/protocol/snapshot";
 import { vi } from "vitest";
 import type { NativeApiRouter } from "../../src/api/router.ts";
 import type { GmailSendChannel } from "../../src/channels/gmail/send-services.ts";
+import type { ChallengeService as Challenges } from "../../src/identity/challenges.ts";
 import type { SendChannelParts, SendPath } from "../../src/lifecycle/send-path.ts";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { HubLifecycle } from "../../src/lifecycle/state.ts";
@@ -85,7 +86,7 @@ const [
 
 export const SECOND = 1_000;
 export const MINUTE = 60_000;
-export const HOUR = 60 * MINUTE;
+export const HOUR: number = 60 * MINUTE;
 const BASE = "/gmail/v1/users/me";
 const SUBJECT = "Re: DYTEST question";
 /** As the desktop app opens it. */
@@ -315,7 +316,7 @@ interface Run {
 	readonly native: NativeFixture;
 }
 interface Approvals {
-	readonly challenges: InstanceType<typeof ChallengeService>;
+	readonly challenges: Challenges;
 	close(): void;
 }
 /** The approval of a send, as the hub's own services check it, with the facts of the whole hub. */
@@ -657,13 +658,17 @@ export class RuntimeHub {
 	}
 	/** Stores a new sign-in, as the connection of a mailbox does. */
 	signIn({ address, account }: ConnectedMailbox): void {
-		const { store, vault } = this.run.parts,
+		const { store, vault, audit } = this.run.parts,
 			database = new WorkDatabase(store),
 			clients = new GmailAccountClients({
 				store,
 				vault,
 				database,
+				audit,
 				events: new EventLog(database, Date.now),
+				withOutbox: () => {
+					throw new Error("DYTEST no outbox");
+				},
 				egressPolicy: { deniedAddresses: [], deniedPorts: [] },
 			});
 		database.write((scope) =>

@@ -416,7 +416,12 @@ describe("a mailbox whose sign-in Google has ended", () => {
 		await refused(accountId, clientsWith({ withOutbox: noOutbox }).refresh);
 		expect(hub.state(item).state).toBe("SCHEDULED");
 		const session = await hub.reopen();
-		const handle = createNativeGmailSignInHandle(session, hub.f.native.key, hub.clock);
+		const handle = createNativeGmailSignInHandle(
+			session,
+			hub.f.native.key,
+			hub.clock,
+			PUBLIC_POLICY,
+		);
 		handle.get().clients.credentials.endLeftSends();
 		expect(hub.state(item)).toEqual(LOST);
 		await handle.close();
