@@ -132,7 +132,7 @@ async function scene(changes: Partial<AiProviderPoolOptions> = {}): Promise<Scen
 					...{ accountId, instanceId, provider, providerName, endpoint, destination, training },
 					profileId: profile,
 				});
-				return { refusal: null, target, configurationRevision };
+				return { refusal: null, target, configurationRevision, revision: 1 };
 			},
 		},
 		instances: f.instances,

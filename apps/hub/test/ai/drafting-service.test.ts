@@ -57,6 +57,9 @@ const OTHERS: readonly ProviderCallOrigin[] = [
 	"auto-draft",
 ];
 
+/** The revision of the account's choice, as long as a test names no other. */
+const CHOICE = 7;
+
 let f: DraftingFixture;
 const services: DraftingService[] = [];
 beforeAll(async () => {
@@ -91,6 +94,7 @@ function open(
 		},
 		chosenProvider: () => ({
 			instanceId: typeof provider === "function" ? newId() : provider.target.instanceId,
+			revision: CHOICE,
 		}),
 		...more,
 	});
@@ -119,16 +123,24 @@ const askFor = (
 		origin = OWNER as ProviderCallOrigin,
 		expectedRev = 1,
 		instruction = "",
+		routingRevision = null as number | null,
 		on = f,
 		current = () => {},
 	} = {},
-) => service.ask(on.native.peer, { draftId, expectedRev, instruction }, origin, current);
+) =>
+	service.ask(
+		on.native.peer,
+		{ draftId, expectedRev, instruction, routingRevision },
+		origin,
+		current,
+	);
 
 function runOf(answer: Awaited<ReturnType<typeof askFor>>): NonNullable<DraftAskAnswer["run"]> {
 	if (typeof answer !== "object" || answer.outcome !== "started" || answer.run === null)
 		throw new Error(`DYTEST no run was started: ${JSON.stringify(answer)}`);
 	return answer.run;
 }
+const refused = (refusal: string) => ({ outcome: "refused", refusal, run: null });
 const ended = (service: DraftingService, runId: string): Promise<void> =>
 	until(() => service.read(f.native.peer, runId)?.state !== "RUNNING");
 
@@ -270,11 +282,11 @@ describe("an ask", () => {
 		["AI_PROVIDER_NOT_CHOSEN", "NOT_CHOSEN"],
 		["AI_PROVIDER_NOT_ALLOWED", "NOT_ALLOWED"],
 		["DYTEST unknown", "UNAVAILABLE"],
-	])("asks no provider when the lookup refuses with %s", async (refused, refusal) => {
+	])("asks no provider when the lookup refuses with %s", async (code, refusal) => {
 		const provider = vi.fn(async () => scripted([]));
-		const service = open(f, provider, { chosenProvider: () => ({ refused }) });
+		const service = open(f, provider, { chosenProvider: () => ({ refused: code }) });
 		const before = f.started();
-		expect(await askFor(service, f.draft())).toEqual({ outcome: "refused", refusal, run: null });
+		expect(await askFor(service, f.draft())).toEqual(refused(refusal));
 		expect(provider).not.toHaveBeenCalled();
 		expect(f.started()).toBe(before);
 	});
@@ -294,9 +306,60 @@ describe("an ask", () => {
 			throw Object.assign(new Error("DYTEST secret text"), { code });
 		});
 		const before = f.started();
-		expect(await askFor(service, f.draft())).toEqual({ outcome: "refused", refusal, run: null });
+		expect(await askFor(service, f.draft())).toEqual(refused(refusal));
 		expect(f.started()).toBe(before);
 	});
+
+	it("starts nothing when the owner saw another choice than the one that counts now", async () => {
+		const provider = scripted([silent, silent]);
+		const lookup = vi.fn(async () => provider);
+		const service = open(f, lookup);
+		const before = f.started();
+		for (const routingRevision of [0, CHOICE - 1, CHOICE + 1])
+			expect(await askFor(service, f.draft(), { routingRevision })).toEqual(
+				refused("CHOICE_CHANGED"),
+			);
+		expect(lookup).not.toHaveBeenCalled();
+		expect(f.started()).toBe(before);
+		for (const routingRevision of [CHOICE, null]) {
+			const { id } = runOf(await askFor(service, f.draft(), { routingRevision }));
+			await service.stop(f.native.peer, id);
+		}
+	});
+
+	it.each([
+		["anew", (instanceId: string) => ({ instanceId, revision: CHOICE + 1 }), "CHOICE_CHANGED"],
+		["none any more", () => ({ refused: "AI_PROVIDER_NOT_CHOSEN" }), "NOT_CHOSEN"],
+	])(
+		"starts nothing when the owner chose %s while the provider opened",
+		async (_, next, refusal) => {
+			const provider = scripted([]);
+			const { instanceId } = provider.target;
+			const before = f.started();
+			for (const opens of [true, false]) {
+				const chosenProvider = vi.fn<DraftingServiceParts["chosenProvider"]>(() => ({
+					instanceId,
+					revision: CHOICE,
+				}));
+				const service = open(
+					f,
+					async () => {
+						await turn();
+						chosenProvider.mockReturnValue(next(instanceId));
+						if (!opens) throw Object.assign(new Error("DYTEST"), { code: "AI_INSTANCE_STALE" });
+						return provider;
+					},
+					{ chosenProvider },
+				);
+				for (const routingRevision of [CHOICE, null]) {
+					chosenProvider.mockReturnValue({ instanceId, revision: CHOICE });
+					expect(await askFor(service, f.draft(), { routingRevision })).toEqual(refused(refusal));
+				}
+			}
+			expect(f.started()).toBe(before);
+			expect(provider.requests).toEqual([]);
+		},
+	);
 
 	it("starts nothing once nobody waits for its answer", async () => {
 		const binding = f.draft();

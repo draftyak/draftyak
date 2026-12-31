@@ -2694,6 +2694,8 @@ export interface components {
 			expectedRev: number;
 			/** @description At most 8000 UTF-8 bytes; empty when the owner says nothing */
 			instruction: string;
+			/** @description The account's routing revision that the owner saw; null when none was shown */
+			routingRevision: number | null;
 		};
 		"draftyak.native.DraftAskAnswer": {
 			/** @enum {string} */
@@ -2708,6 +2710,7 @@ export interface components {
 						| "PLUGIN_OFF"
 						| "CONSENT_MISSING"
 						| "ACCOUNT_INACTIVE"
+						| "CHOICE_CHANGED"
 						| "UNAVAILABLE"
 				  )
 				| null;

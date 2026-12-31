@@ -36,12 +36,17 @@ export interface DraftProviders {
 	provider(accountId: string, instanceId: string): Promise<DraftProvider>;
 	close(): Promise<void>;
 }
-/** The instance that drafts for an account, or the code of the reason why none may. */
+/** The instance that drafts for an account; each choice has another revision. */
+interface DraftProviderChoice {
+	readonly instanceId: string;
+	readonly revision: number;
+}
+/** The choice that counts for an account, or the code of the reason why none does. */
 export type ChosenDraftProvider = (
 	accountId: string,
-) => { readonly instanceId: string } | { readonly refused: string };
+) => DraftProviderChoice | { readonly refused: string };
 
-/** Why no provider may draft for an account now. */
+/** Why no provider may draft for an account now. "CHOICE_CHANGED": the owner saw another choice. */
 export type DraftProviderRefusal =
 	| "NOT_CHOSEN"
 	| "NOT_ALLOWED"
@@ -51,6 +56,7 @@ export type DraftProviderRefusal =
 	| "PLUGIN_OFF"
 	| "CONSENT_MISSING"
 	| "ACCOUNT_INACTIVE"
+	| "CHOICE_CHANGED"
 	| "UNAVAILABLE";
 
 export interface DraftAsk {
@@ -59,6 +65,8 @@ export interface DraftAsk {
 	readonly expectedRev: number;
 	/** What the owner wants the reply to say; may be empty. */
 	readonly instruction: string;
+	/** The revision of the account's routing that the owner sees; null while none is shown. */
+	readonly routingRevision: number | null;
 }
 
 /** What a device sees of a run: no prompt, and of the answer only its notes to the owner. */
@@ -269,6 +277,15 @@ export class DraftingService {
 			: { binding, ownerId, threadId: conversation.threadId };
 	}
 
+	/** The account's provider, unless its choice has another revision than this one. */
+	#chosen(accountId: string, revision: number | null): DraftProviderChoice | DraftAskAnswer {
+		const chosen = this.#parts.chosenProvider(accountId);
+		if ("refused" in chosen) return answer("refused", { refusal: refusalOf(chosen.refused) });
+		return revision === null || revision === chosen.revision
+			? chosen
+			: answer("refused", { refusal: "CHOICE_CHANGED" });
+	}
+
 	#drafting(provider: DraftProvider): NativeDrafting {
 		const known = this.#draftings.get(provider);
 		if (known) return known;
@@ -302,16 +319,19 @@ export class DraftingService {
 		if (examined === undefined || examined === "INVALID_REQUEST" || "outcome" in examined)
 			return examined;
 		const { accountId } = examined.binding;
-		const chosen = this.#parts.chosenProvider(accountId);
-		if ("refused" in chosen) return answer("refused", { refusal: refusalOf(chosen.refused) });
-		let provider: DraftProvider;
+		const chosen = this.#chosen(accountId, ask.routingRevision);
+		if ("outcome" in chosen) return chosen;
+		let provider: DraftProvider | DraftProviderRefusal;
 		try {
 			provider = await this.#parts.providers.provider(accountId, chosen.instanceId);
 		} catch (error) {
-			this.#open();
-			return answer("refused", { refusal: refusalOf(codeOf(error)) });
+			provider = refusalOf(codeOf(error));
 		}
 		this.#open();
+		// While it opened, the owner can have chosen anew: another provider, or this one elsewhere.
+		const now = this.#chosen(accountId, chosen.revision);
+		if ("outcome" in now) return now;
+		if (typeof provider === "string") return answer("refused", { refusal: provider });
 		assertCurrent();
 		// A provider that only the owner may call is never asked for anything else, and neither is one
 		// with an unknown profile.

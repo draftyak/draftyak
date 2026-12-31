@@ -63,6 +63,8 @@ interface CountingChoice {
 	readonly refusal: null;
 	readonly target: ProviderConsentTarget;
 	readonly configurationRevision: number;
+	/** The choice's own, which the owner's devices see as the `revision` of the account's routing. */
+	readonly revision: number;
 }
 /** The one provider to use, or the one reason for none. */
 export type ChosenProvider = CountingChoice | Refused;
@@ -286,7 +288,12 @@ export class NativeAccountProviders {
 			if (!target || jcsSha256(target) !== row.target_sha256 || elsewhere(target))
 				return none("provider");
 			if (!this.#allowed(tx, ownerUserId, target)) return none("not-allowed");
-			return Object.freeze({ refusal: null, target, configurationRevision: instance.revision });
+			return Object.freeze({
+				refusal: null,
+				target,
+				configurationRevision: instance.revision,
+				revision: row.audit_seq,
+			});
 		} catch {
 			return none("unavailable");
 		}

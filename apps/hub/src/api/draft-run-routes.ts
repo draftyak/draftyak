@@ -6,6 +6,7 @@ import { deviceApiError } from "../authz/errors.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { normalizeDraftBody } from "../drafts/normalize.ts";
 import { draftRecord } from "../drafts/revisions.ts";
+import { integer } from "../jobs/values.ts";
 import {
 	DRAFT_ASK_MAX_BYTES,
 	DRAFT_INSTRUCTION_MAX_BYTES,
@@ -46,16 +47,20 @@ function response(value: object | string | undefined): NativeApiResponse {
 function askRequest(body: unknown): DraftAsk | undefined {
 	try {
 		const parsed = parseStrict(captureRequestBytes(body, DRAFT_ASK_MAX_BYTES));
-		const { draftId, expectedRev, instruction } = draftRecord(parsed, [
+		const { draftId, expectedRev, instruction, routingRevision } = draftRecord(parsed, [
 			"draftId",
 			"expectedRev",
 			"instruction",
+			"routingRevision",
 		]);
-		if (typeof expectedRev !== "number" || !Number.isSafeInteger(expectedRev) || expectedRev < 1)
-			return undefined;
 		const text = normalizeDraftBody(instruction as string);
 		boundedText(text, DRAFT_INSTRUCTION_MAX_BYTES);
-		return { draftId: Ulid.parse(draftId), expectedRev, instruction: text };
+		return {
+			draftId: Ulid.parse(draftId),
+			expectedRev: integer(expectedRev, 1),
+			instruction: text,
+			routingRevision: routingRevision === null ? null : integer(routingRevision),
+		};
 	} catch {
 		return undefined;
 	}

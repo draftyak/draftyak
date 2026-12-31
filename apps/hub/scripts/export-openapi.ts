@@ -469,6 +469,7 @@ const DRAFT_REFUSALS = [
 	"PLUGIN_OFF",
 	"CONSENT_MISSING",
 	"ACCOUNT_INACTIVE",
+	"CHOICE_CHANGED",
 	"UNAVAILABLE",
 ];
 function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
@@ -509,6 +510,10 @@ function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unkn
 				description: "At most 8000 UTF-8 bytes; empty when the owner says nothing",
 				type: "string",
 				maxLength: 8000,
+			},
+			routingRevision: {
+				...nullable(whole(0)),
+				description: "The account's routing revision that the owner saw; null when none was shown",
 			},
 		}),
 		"draftyak.native.DraftAskAnswer": closed({

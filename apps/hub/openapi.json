@@ -6721,9 +6721,22 @@
             "description": "At most 8000 UTF-8 bytes; empty when the owner says nothing",
             "maxLength": 8000,
             "type": "string"
+          },
+          "routingRevision": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The account's routing revision that the owner saw; null when none was shown"
           }
         },
-        "required": ["draftId", "expectedRev", "instruction"],
+        "required": ["draftId", "expectedRev", "instruction", "routingRevision"],
         "type": "object"
       },
       "draftyak.native.DraftAskAnswer": {
@@ -6753,6 +6766,7 @@
                   "PLUGIN_OFF",
                   "CONSENT_MISSING",
                   "ACCOUNT_INACTIVE",
+                  "CHOICE_CHANGED",
                   "UNAVAILABLE"
                 ],
                 "type": "string"

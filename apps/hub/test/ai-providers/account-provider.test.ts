@@ -128,6 +128,7 @@ describe("the provider an account uses", () => {
 				training: "no-train",
 			},
 			configurationRevision: 7,
+			revision: shown.revision,
 		});
 		// A new model or setting leaves what the owner chose as it was.
 		t.providers.change(instance, {});

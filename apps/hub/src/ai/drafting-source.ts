@@ -26,7 +26,7 @@ export function openNativeDraftingSources(session: HubSession): NativeDraftingSo
 			nativeAiInstances(session);
 			const chosen = session.store.write((tx) => providers.chosen(tx, ownerUserId, accountId));
 			return chosen.refusal === null
-				? { instanceId: chosen.target.instanceId }
+				? { instanceId: chosen.target.instanceId, revision: chosen.revision }
 				: { refused: CHOICE_REFUSALS[chosen.refusal] };
 		} catch {
 			return UNAVAILABLE;

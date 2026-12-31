@@ -220,10 +220,13 @@ async function allow({ hub, f, account }: Scene, instance: string): Promise<void
 	expect(opened.status).toBe("200");
 	expect(await approve(hub, f.device, opened.body)).toBe("200");
 }
-async function choose({ call, account }: Scene, instanceId: string): Promise<void> {
-	const { body: routing } = await call("GET", `/api/v1/ai/accounts/${account}/routing`);
-	const { revision } = routing;
-	const chosen = await call("PUT", `/api/v1/ai/accounts/${account}/provider`, {
+/** The revision of the account's choice, as the owner's devices see it. */
+async function revisionOf({ call, account }: Scene): Promise<number> {
+	return (await call("GET", `/api/v1/ai/accounts/${account}/routing`)).body.revision;
+}
+async function choose(scene: Scene, instanceId: string): Promise<void> {
+	const revision = await revisionOf(scene);
+	const chosen = await scene.call("PUT", `/api/v1/ai/accounts/${scene.account}/provider`, {
 		instanceId,
 		revision,
 	});
@@ -237,15 +240,23 @@ async function ready(scene: Scene): Promise<string> {
 }
 
 const RUNS = "/api/v1/draft-runs";
-const wanted = (draftId: string | undefined) => ({ draftId, expectedRev: 1, instruction: "" });
-const request = async ({ call }: Scene, draftId: string | undefined) => {
-	const { status, body } = await call("POST", RUNS, wanted(draftId));
+const request = async (
+	{ call }: Scene,
+	draftId: string | undefined,
+	routingRevision: number | null = null,
+) => {
+	const wanted = { draftId, expectedRev: 1, instruction: "", routingRevision };
+	const { status, body } = await call("POST", RUNS, wanted);
 	expect(status).toBe("200");
 	return body;
 };
 /** A draft that a device asks for, up to its end. */
-async function drafted(scene: Scene, draftId: string | undefined): Promise<void> {
-	const { outcome, run } = await request(scene, draftId);
+async function drafted(
+	scene: Scene,
+	draftId: string | undefined,
+	routingRevision?: number,
+): Promise<void> {
+	const { outcome, run } = await request(scene, draftId, routingRevision);
 	expect(outcome).toBe("started");
 	await expect
 		.poll(async () => (await scene.call("GET", `${RUNS}/${run.id}`)).body, SOON)
@@ -308,8 +319,11 @@ it(
 
 			expect(why()).toEqual({ refused: "AI_PROVIDER_NOT_CHOSEN" });
 			expect(await request(scene, draft)).toEqual(refusal("NOT_CHOSEN"));
+			const before = await revisionOf(scene);
 			const instance = await ready(scene);
-			expect(why()).toEqual({ instanceId: instance });
+			const revision = await revisionOf(scene);
+			expect(why()).toEqual({ instanceId: instance, revision });
+			expect(await request(scene, draft, before)).toEqual(refusal("CHOICE_CHANGED"));
 			expect(source.chosenProvider(ulid())).toEqual({ refused: "AI_PROVIDER_ACCOUNT_REFUSED" });
 			state(instance, "disabled");
 			expect(why()).toEqual({ refused: "AI_INSTANCE_NOT_FOUND" });
@@ -328,7 +342,7 @@ it(
 				.toMatchObject({ state: "FAILED", reason: "ROUTE_REFUSED", destination: null });
 			expect(scene.connections()).toBe(0);
 			scene.leads.address = "8.8.8.8";
-			await drafted(scene, draft);
+			await drafted(scene, draft, revision);
 			expect(scene.served.received()).toHaveLength(1);
 		});
 	},

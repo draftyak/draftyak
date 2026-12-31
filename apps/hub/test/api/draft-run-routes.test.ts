@@ -62,15 +62,19 @@ async function call(
 	if (answer === undefined) return undefined;
 	return { status: answer.status, body: JSON.parse(Buffer.from(answer.body).toString()) };
 }
-const ask = { draftId: DRAFT, expectedRev: 3, instruction: "Say\r\nyes" };
+const ask = { draftId: DRAFT, expectedRev: 3, instruction: "Say\r\nyes", routingRevision: 4 };
 
 describe("the draft run routes", () => {
 	it("ask as the owner, with the request's own time limit", async () => {
 		const service = double();
 		const current = vi.fn();
 		expect(await call(service, "POST", BASE, ask, current)).toEqual({ status: 200, body: started });
+		const unseen = { ...ask, routingRevision: null };
+		expect((await call(service, "POST", BASE, unseen))?.status).toBe(200);
+		const instruction = "Say\nyes";
 		expect(service.ask.mock.calls).toEqual([
-			[peer, { ...ask, instruction: "Say\nyes" }, "owner-draft", current],
+			[peer, { ...ask, instruction }, "owner-draft", current],
+			[peer, { ...unseen, instruction }, "owner-draft", undefined],
 		]);
 	});
 
@@ -86,7 +90,7 @@ describe("the draft run routes", () => {
 	it("take an instruction of 8,000 bytes, however it is escaped, and no longer one", async () => {
 		const service = double();
 		const escaped = (count: number): string =>
-			`{"draftId":"${DRAFT}","expectedRev":1,"instruction":"${"\\u0001".repeat(count)}"}`;
+			`{"draftId":"${DRAFT}","expectedRev":1,"instruction":"${"\\u0001".repeat(count)}","routingRevision":${Number.MAX_SAFE_INTEGER}}`;
 		expect(Buffer.byteLength(escaped(8000))).toBeLessThanOrEqual(DRAFT_ASK_MAX_BYTES);
 		expect((await call(service, "POST", BASE, escaped(8000)))?.status).toBe(200);
 		expect(await call(service, "POST", BASE, escaped(8001))).toEqual(invalid);
@@ -101,12 +105,20 @@ describe("the draft run routes", () => {
 		["POST", BASE, undefined],
 		["POST", BASE, "{"],
 		["POST", BASE, { ...ask, extra: 1 }],
-		["POST", BASE, { draftId: DRAFT, expectedRev: 1 }],
+		["POST", BASE, { ...ask, instruction: undefined }],
+		["POST", BASE, { ...ask, routingRevision: undefined }],
 		["POST", BASE, { ...ask, draftId: "not-an-id" }],
 		["POST", BASE, { ...ask, expectedRev: 0 }],
 		["POST", BASE, { ...ask, expectedRev: "1" }],
 		["POST", BASE, { ...ask, instruction: null }],
-		["POST", BASE, `{"draftId":"${DRAFT}","expectedRev":1,"instruction":"\\ud800"}`],
+		["POST", BASE, { ...ask, routingRevision: -1 }],
+		["POST", BASE, { ...ask, routingRevision: 1.5 }],
+		["POST", BASE, { ...ask, routingRevision: "4" }],
+		[
+			"POST",
+			BASE,
+			`{"draftId":"${DRAFT}","expectedRev":1,"instruction":"\\ud800","routingRevision":4}`,
+		],
 		["POST", `${BASE}?draftId=${DRAFT}`, ask],
 		["GET", `${BASE}/${RUN}`, {}],
 		["GET", `${BASE}/${RUN}?x=1`, undefined],

@@ -81,7 +81,7 @@ it("drafts on after a device's connection has ended, stops when asked and ends w
 					);
 				},
 			},
-			chosenProvider: () => ({ instanceId: provider.target.instanceId }),
+			chosenProvider: () => ({ instanceId: provider.target.instanceId, revision: 1 }),
 			network: NETWORK,
 		}),
 	);
@@ -108,6 +108,7 @@ it("drafts on after a device's connection has ended, stops when asked and ends w
 			draftId,
 			expectedRev,
 			instruction: "",
+			routingRevision: null,
 		});
 		expect(answer).toMatchObject({ outcome: "started", run: { draftId, state: "RUNNING" } });
 		await expect.poll(() => provider.requests.length, SOON).toBe(count);

@@ -101,7 +101,7 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 			"POST",
 			"/api/v1/draft-runs",
 			[],
-			`{"draftId":"${ID}","expectedRev":1,"instruction":""}`,
+			`{"draftId":"${ID}","expectedRev":1,"instruction":"","routingRevision":null}`,
 		),
 	stopDraftRun: (port) =>
 		http(port, "POST", `/api/v1/draft-runs/${ID}/stop`, ["Content-Length: 0"]),
