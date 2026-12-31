@@ -641,6 +641,15 @@
 	},
 	{
 		"contract": "product-api",
+		"id": "requestDraftSend",
+		"method": "POST",
+		"path": "/api/v1/drafts/{draftId}/send-requests",
+		"capability": "draft",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "product-api",
 		"id": "pageOutboxItems",
 		"method": "GET",
 		"path": "/api/v1/outbox",
