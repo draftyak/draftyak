@@ -62,6 +62,15 @@ describe("the application's build", () => {
 		expect(page).toContain('<meta name="referrer" content="no-referrer"');
 	});
 
+	it("leaves the optional module out of the entry, in one chunk that the page loads later", () => {
+		const entry = chunks(outputs).find(({ isEntry }) => isEntry);
+		expect(entry?.moduleIds.map(file)).toContain("src/app/compositions.ts");
+		const lazy = chunks(outputs).filter(({ isDynamicEntry }) => isDynamicEntry);
+		expect(lazy).toHaveLength(1);
+		expect(entry?.dynamicImports).toEqual(lazy.map(({ fileName }) => fileName));
+		expect(entry?.imports).not.toContain(lazy[0]?.fileName);
+	});
+
 	it("needs no Node module and leaves no import to the browser", () => {
 		for (const chunk of chunks(outputs)) {
 			const used = Object.entries(chunk.modules).filter(([, { renderedLength }]) => renderedLength);

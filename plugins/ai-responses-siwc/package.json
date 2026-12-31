@@ -1,0 +1,26 @@
+{
+  "name": "@draftyak/ai-responses-siwc",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/siwc/*.ts"
+  },
+  "scripts": {
+    "typecheck": "node ../../spikes/kit/run.ts --typecheck",
+    "test": "node ../../spikes/kit/run.ts",
+    "test:heavy": "node ../../spikes/kit/run.ts --heavy",
+    "test:live": "node ../../spikes/kit/run.ts --live"
+  },
+  "dependencies": {
+    "@draftyak/ai-responses-api": "workspace:*",
+    "@draftyak/protocol": "workspace:*",
+    "@draftyak/sdk": "workspace:*",
+    "openai": "7.36.0"
+  },
+  "devDependencies": {
+    "@draftyak/fakes": "workspace:*",
+    "@draftyak/hub": "workspace:*",
+    "fast-check": "4.10.2"
+  }
+}

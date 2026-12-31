@@ -1,0 +1,30 @@
+{
+  "format": "draftyak.vectors.siwc-l2.v1",
+  "description": "The sign-in's fixed values: the issuer and its host, the authorization path, the API origin, host and resource, the scopes and the plan scope, the registration client, the agent name, the loopback callback, the attempt window and the URL cap.",
+  "values": {
+    "issuer": "https://auth.openai.com",
+    "issuerHost": "auth.openai.com",
+    "authorizationPath": "/api/accounts/authorize",
+    "apiOrigin": "https://api.openai.com",
+    "apiHost": "api.openai.com",
+    "resource": "https://api.openai.com/v1",
+    "scopes": [
+      "openid",
+      "profile",
+      "email",
+      "offline_access",
+      "resource.invoke",
+      "chatgpt.tokens.use.direct"
+    ],
+    "planScope": "chatgpt.tokens.use.direct",
+    "registrationClientId": "dynamic_agent_client",
+    "agentNameHint": "DraftYak",
+    "callback": {
+      "host": "127.0.0.1",
+      "port": 1455,
+      "path": "/auth/callback"
+    },
+    "windowMs": 600000,
+    "authorizationUrlMax": 8192
+  }
+}

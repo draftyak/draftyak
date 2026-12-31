@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://draftyak.com/packages/protocol-siwc/spec/schemas/siwc-l2-v1.schema.json",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/draftyak.siwc-l2.SiwcAuthorization"
+    },
+    {
+      "$ref": "#/$defs/draftyak.siwc-l2.SiwcL2Error"
+    }
+  ],
+  "title": "DraftYak Sign in with ChatGPT L2 v1",
+  "description": "The answers of the hub's sign-in call: the authorization and the closed error form. The route, its byte caps and its admission are in the route vector, vectors/siwc-l2/routes.json.",
+  "$defs": {
+    "draftyak.siwc-l2.SiwcAuthorization": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 26,
+          "maxLength": 26,
+          "pattern": "^[0-7][0-9A-HJKMNP-TV-Z]{25}$(?![\\s\\S])",
+          "description": "A ULID: 26 upper-case Crockford base32 characters."
+        },
+        "authorizationUrl": {
+          "type": "string",
+          "description": "The issuer's authorization endpoint with the hub's query.",
+          "pattern": "^https://auth\\.openai\\.com/api/accounts/authorize\\?(?:[A-Za-z0-9._~!$&'()*+,;=:@/?-]|%[0-9A-Fa-f]{2})+$(?![\\s\\S])",
+          "maxLength": 8192
+        },
+        "expiresAt": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "description": "An instant as UTC milliseconds since the epoch, a safe integer."
+        },
+        "remainingMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 600000
+        }
+      },
+      "required": ["id", "authorizationUrl", "expiresAt", "remainingMs"],
+      "additionalProperties": false
+    },
+    "draftyak.siwc-l2.SiwcL2Error": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
+            "PORT_IN_USE",
+            "UNAVAILABLE"
+          ]
+        }
+      },
+      "required": ["code"],
+      "additionalProperties": false
+    }
+  }
+}

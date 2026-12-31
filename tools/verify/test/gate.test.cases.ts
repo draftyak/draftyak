@@ -15,7 +15,7 @@ import path from "node:path";
 import { expect } from "vitest";
 import { biomeNegations, reservedWord } from "../../../reserved-tests.ts";
 import { gateCli, NODE_LINE, NODE_VERSION, startCheckLines, USAGE } from "../gate.ts";
-import type { PinnedFile } from "../lib/allowed.ts";
+import { PINNED_FILES, type PinnedFile } from "../lib/allowed.ts";
 import {
 	GATE_FAILED,
 	HELPERS,
@@ -9728,8 +9728,13 @@ describe("the gate's own lines", () => {
 });
 
 describe("the repository's own tree", () => {
-	it("passes the gate, with no reserved or allowed-root file opened", async () => {
-		const spy = readerSpy(ownRepo, (rel) => reservedWord.test(rel));
+	it("passes the gate, and opens reserved files only in the packages that a pinned file leads to", async () => {
+		// The packages that the pinned files connect, and the protocol package that these use.
+		const led = [...PINNED_FILES.map(({ root }) => root), `packages/protocol-${w}/`];
+		const spy = readerSpy(
+			ownRepo,
+			(rel) => reservedWord.test(rel) && !led.some((root) => rel.startsWith(root)),
+		);
 		const result = await runGate({ root: ownRepo, fs: spy.fs });
 		// Counts only: no path or reserved word reaches a failure message.
 		expect(result.lines.map((line) => line.replace(/\d+/g, "<n>"))).toEqual([

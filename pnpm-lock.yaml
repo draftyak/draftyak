@@ -56,6 +56,9 @@ importers:
       '@draftyak/extensions':
         specifier: workspace:*
         version: link:../../packages/extensions
+      '@draftyak/hub-siwc':
+        specifier: workspace:*
+        version: link:../hub-siwc
       '@draftyak/mime':
         specifier: workspace:*
         version: link:../../packages/mime
@@ -109,6 +112,19 @@ importers:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
 
+  apps/hub-siwc:
+    dependencies:
+      '@draftyak/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+    devDependencies:
+      '@draftyak/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@draftyak/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+
   apps/web:
     dependencies:
       '@draftyak/client':
@@ -120,6 +136,9 @@ importers:
       '@draftyak/protocol':
         specifier: workspace:*
         version: link:../../packages/protocol
+      '@draftyak/web-siwc':
+        specifier: workspace:*
+        version: link:../../packages/web-siwc
       '@tanstack/react-query':
         specifier: 5.107.1
         version: 5.107.1(@types/react@19.3.0)(react@19.3.1)
@@ -273,6 +292,15 @@ importers:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
 
+  packages/fakes-siwc:
+    dependencies:
+      '@draftyak/fakes':
+        specifier: workspace:*
+        version: link:../fakes
+      hono:
+        specifier: 4.13.13
+        version: 4.13.13
+
   packages/gmail-mutations:
     dependencies:
       '@draftyak/protocol':
@@ -365,6 +393,15 @@ importers:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
 
+  packages/protocol-siwc:
+    dependencies:
+      '@draftyak/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
+
   packages/sdk:
     dependencies:
       '@draftyak/protocol':
@@ -383,6 +420,34 @@ importers:
       tsdown:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
+
+  packages/web-siwc:
+    dependencies:
+      '@draftyak/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@testing-library/dom':
+        specifier: 10.4.2
+        version: 10.4.2
+      '@testing-library/react':
+        specifier: 16.3.3
+        version: 16.3.3(@testing-library/dom@10.4.2)(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.0)
+      jsdom:
+        specifier: 31.0.0
+        version: 31.0.0
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
 
   plugins/ai-chat-completions:
     dependencies:
@@ -464,6 +529,31 @@ importers:
       tsdown:
         specifier: 0.23.1
         version: 0.23.1(typescript@7.0.2)
+
+  plugins/ai-responses-siwc:
+    dependencies:
+      '@draftyak/ai-responses-api':
+        specifier: workspace:*
+        version: link:../ai-responses-api
+      '@draftyak/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@draftyak/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
+      openai:
+        specifier: 7.36.0
+        version: 7.36.0(undici@8.12.4)(ws@8.22.0)(zod@4.6.7)
+    devDependencies:
+      '@draftyak/fakes':
+        specifier: workspace:*
+        version: link:../../packages/fakes
+      '@draftyak/hub':
+        specifier: workspace:*
+        version: link:../../apps/hub
+      fast-check:
+        specifier: 4.10.2
+        version: 4.10.2
 
   plugins/channel-gmail:
     dependencies:

@@ -1,0 +1,36 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/package.json",
+        "$TURBO_ROOT$/apps/hub/src/**",
+        "$TURBO_ROOT$/apps/hub/test/**",
+        "$TURBO_ROOT$/packages/fakes-siwc/src/**",
+        "$TURBO_ROOT$/packages/protocol-siwc/spec/**",
+        "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/draftyak.plugin.json",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/package.json",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/test/siwc/helpers.ts"
+      ]
+    },
+    "test:heavy": {
+      "dependsOn": ["^build", "@draftyak/hub#build"]
+    },
+    "typecheck": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/hub/package.json",
+        "$TURBO_ROOT$/apps/hub/src/**",
+        "$TURBO_ROOT$/apps/hub/test/**",
+        "$TURBO_ROOT$/packages/fakes-siwc/src/**",
+        "$TURBO_ROOT$/packages/protocol-siwc/spec/**",
+        "$TURBO_ROOT$/packages/protocol-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/src/**",
+        "$TURBO_ROOT$/plugins/ai-responses-siwc/test/siwc/helpers.ts"
+      ]
+    }
+  }
+}

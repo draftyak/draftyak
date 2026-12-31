@@ -3,6 +3,8 @@ import { expect, it, vi } from "vitest";
 // The entry's modules load here, outside the test's time limit.
 import "../src/app/mount-application.tsx";
 
+const load = vi.hoisted(() => vi.fn(() => Promise.reject(new Error("DYTEST module"))));
+vi.mock("../src/app/compositions.ts", () => ({ loadComposition: load }));
 vi.hoisted(() => {
 	globalThis.EventTarget = Object.getPrototypeOf(AbortSignal.prototype).constructor;
 	window.scrollTo = () => {};
@@ -31,6 +33,7 @@ it("ships a page without a hub, whatever its address, storage or messages say", 
 		const main = within(screen.getByRole("main"));
 		expect(main.getByRole("alert").textContent).toMatch(/^The hub can't be reached\./);
 		expect(network).not.toHaveBeenCalled();
+		expect(load).toHaveBeenCalledExactlyOnceWith();
 
 		act(() => pagehide(true));
 		expect(element.childElementCount).toBe(1);
