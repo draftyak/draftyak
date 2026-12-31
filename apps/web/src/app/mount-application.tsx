@@ -10,7 +10,7 @@ import {
 	type OpenReview,
 	type SendApprovals,
 } from "../approvals/send-approvals.ts";
-import { createDraftController } from "../composer/draft-controller.ts";
+import { createDraftController, type UnsavedText } from "../composer/draft-controller.ts";
 import { createSendRequests } from "../composer/send-request.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
 import { createConversationsController } from "../inbox/conversations-controller.ts";
@@ -65,8 +65,10 @@ export interface MountedApplication {
 	updatesGaveUp(): boolean;
 	/** Tries live updates again, as the owner can too. For a host that sees its hub come back. */
 	retryUpdates(): void;
-	/** Closes an open question and keeps the text it asks about. For a host that hides all of this. */
+	/** Closes every open question and keeps what it asks about. For a host that hides all of this. */
 	stay(): void;
+	/** What the owner typed and nobody saved yet, for a host that hides all of this. */
+	unsavedTexts(): readonly UnsavedText[];
 	/** Ends everything once, starts no request afterwards and waits for the open ones. */
 	close(): Promise<void>;
 }
@@ -175,6 +177,13 @@ export function mountApplication(
 		return undefined;
 	}
 
+	/** Every question here is a dialog, and Escape always gives the answer that changes nothing. */
+	function stay(): void {
+		drafts.stay();
+		for (const question of element.querySelectorAll("dialog[open]"))
+			question.dispatchEvent(new Event("cancel", { cancelable: true }));
+	}
+
 	async function navigate(view: AppView): Promise<void> {
 		const { view: shown } = controller.getSnapshot();
 		if (view === shown || ((await askToLeave()) ?? true)) await router.navigate(view);
@@ -277,7 +286,8 @@ export function mountApplication(
 	return Object.freeze({
 		updatesGaveUp: () => session.getState().connection.status === "unavailable",
 		retryUpdates: session.retry,
-		stay: drafts.stay,
+		stay,
+		unsavedTexts: drafts.unsavedTexts,
 		close,
 	});
 }

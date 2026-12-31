@@ -5,6 +5,10 @@ export function wordsByCode(reasons: Reasons): ReadonlyMap<string, string> {
 }
 
 const UNTOUCHED = "Your messages and drafts stay where they are.";
+/** The app puts no backup in the place of a hub's files, so its owner has to move these away first. */
+const makeRoom = (aim: string): string =>
+	`To ${aim}, quit DraftYak and move its folder named draftyak to another place. It is in your user folder: under AppData\\Local on Windows, under Library/Application Support on a Mac and under .local/share on Ubuntu. Then open DraftYak again and go on from its first screen.`;
+export const FROM_BACKUP: string = `${makeRoom("bring your hub back from a backup")} Once the backup is being brought back, the hub in the moved folder can't be opened any more.`;
 
 /** Every known reason why no hub is there, in the owner's words, with what helps. */
 const REASONS: Reasons = [
@@ -14,7 +18,7 @@ const REASONS: Reasons = [
 	],
 	[
 		["APP_FILES_CHANGED"],
-		`DraftYak's own files are being replaced, or some of them are missing. Once they are complete, DraftYak closes and opens again by itself. If this stays, install DraftYak again. ${UNTOUCHED}`,
+		`DraftYak's own files are being replaced, or some of them are missing. Once they are complete, DraftYak closes and opens again by itself, but not while a reply isn't saved or its other window is open. If this stays, quit DraftYak and open it again. If that doesn't help, install DraftYak again. ${UNTOUCHED}`,
 	],
 	[
 		["SIDECAR_START_FAILED"],
@@ -106,7 +110,7 @@ const REASONS: Reasons = [
 			"STORE_MISSING",
 			"UNLOCK_REFUSED",
 		],
-		"The key for the hub's database is missing on this computer or doesn't fit it. That can happen after the password store was reset or the data came from another computer. Nothing was changed. Bring your hub back from a backup.",
+		`The key for the hub's database is missing on this computer or doesn't fit it. That can happen after the password store was reset or the data came from another computer. Nothing was changed. ${FROM_BACKUP}`,
 	],
 	[
 		["STORE_WRITE_FAILED", "STORE_ALREADY_EXISTS", "STORE_INVALID_INPUT"],
@@ -114,19 +118,19 @@ const REASONS: Reasons = [
 	],
 	[
 		["HUB_STATE_INCOMPLETE"],
-		"The hub's database is missing, although other files of it are there. Nothing was changed. Put the whole folder back from a backup, then try again.",
+		`The hub's database is missing, although other files of it are there. Nothing was changed. If you have a copy of the whole folder, put that back and try again. ${FROM_BACKUP}`,
 	],
 	[
 		["FIRST_RUN_INTERRUPTED"],
-		"The very first start of this hub was cut off, or its database is damaged. Nothing was changed. If you already used this hub, bring it back from a backup.",
+		`The very first start of this hub was cut off, or its database is damaged. Nothing was changed. ${makeRoom("start with a new hub, or bring yours back from a backup")}`,
 	],
 	[
 		["AUDIT_UNAVAILABLE"],
-		"The hub's log of what was approved and changed is damaged or can't be read, so the hub didn't start. Try again. If it stays like this, bring your hub back from a backup.",
+		`The hub's log of what was approved and changed is damaged or can't be read, so the hub didn't start. Try again. If it stays like this, a backup helps. ${FROM_BACKUP}`,
 	],
 	[
 		["IDENTITY_ROTATION_UNAVAILABLE"],
-		"What the hub keeps about a change of its own key doesn't fit together, so the hub didn't start. Try again. If it stays like this, bring your hub back from a backup.",
+		`What the hub keeps about a change of its own key doesn't fit together, so the hub didn't start. Try again. If it stays like this, a backup helps. ${FROM_BACKUP}`,
 	],
 	[
 		["RECOVERY_CODE_REFUSED"],

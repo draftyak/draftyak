@@ -133,6 +133,8 @@ export type DraftSnapshot = {
 export interface DraftController {
 	getSnapshot(): DraftSnapshot;
 	subscribe(notify: () => void): () => void;
+	/** Every text that isn't saved, also the one that a field shows. */
+	unsavedTexts(): readonly UnsavedText[];
 	/** Shows this conversation's draft. Unsaved text of another draft stays with that draft. */
 	open(accountId: string | null, conversationId: string | null): void;
 	refetch(signal: AbortSignal): Promise<void>;
@@ -945,6 +947,7 @@ export function createDraftController(client: DraftsClient): DraftController {
 	return Object.freeze({
 		getSnapshot: (): DraftSnapshot => snapshot,
 		subscribe,
+		unsavedTexts: () => [...texts.values()],
 		open,
 		refetch,
 		retry(): void {

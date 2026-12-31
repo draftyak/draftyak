@@ -218,6 +218,17 @@ test("works from the keyboard in a narrow window", async ({ view }) => {
 	expect(asked.filter((command) => command !== "shell_state")).toEqual(["shell_watch"]);
 });
 
+for (const [width, height] of [
+	[1200, 820],
+	[1008, 670],
+] as const)
+	test(`shows the question with its button in ${width} by ${height} pixels`, async ({ view }) => {
+		await view.setViewportSize({ width, height });
+		await expect(hub(view)).toBeEnabled();
+		await expect(view.getByRole("heading", { level: 1 })).toBeInViewport({ ratio: 1 });
+		await expect(save(view)).toBeInViewport({ ratio: 1 });
+	});
+
 test("meets the automated accessibility rules before and after the choice", async ({ view }) => {
 	const violations = async () =>
 		(await new AxeBuilder({ page: view }).analyze()).violations.map(({ id }) => id);

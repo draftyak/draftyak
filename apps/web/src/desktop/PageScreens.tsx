@@ -26,6 +26,7 @@ import {
 	statusText,
 } from "./page-text.ts";
 import { refusalText } from "./shell-refusals.ts";
+import { type UnsavedSource, UnsavedTexts } from "./UnsavedTexts.tsx";
 import "./page-screens.css";
 
 /** Where the hub runs. Each showing starts anew, so an earlier choice never looks saved. */
@@ -94,10 +95,12 @@ function StatusScreen({
 	page,
 	text: { title, paragraphs, problem, actions = [] },
 	controller,
+	unsaved,
 }: {
 	readonly page: PageState;
 	readonly text: StatusText;
 	readonly controller: PageController;
+	readonly unsaved: UnsavedSource;
 }): ReactElement {
 	const titleId = useId();
 	const heading = useRef<HTMLHeadingElement>(null);
@@ -141,6 +144,7 @@ function StatusScreen({
 							Choose again where your hub runs
 						</button>
 					)}
+					{problem && <UnsavedTexts source={unsaved} />}
 				</div>
 			</main>
 		</SetupFrame>
@@ -211,9 +215,11 @@ function HubNotice({
 export function PageScreens({
 	controller,
 	trouble,
+	unsaved,
 }: {
 	readonly controller: PageController;
 	readonly trouble: TroubleSource;
+	readonly unsaved: UnsavedSource;
 }): ReactElement {
 	const page = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 	const container = useRef<HTMLDivElement>(null);
@@ -251,7 +257,13 @@ export function PageScreens({
 				/>
 			)}
 			{text !== null && (
-				<StatusScreen key={text.title} page={page} text={text} controller={controller} />
+				<StatusScreen
+					key={text.title}
+					page={page}
+					text={text}
+					controller={controller}
+					unsaved={unsaved}
+				/>
 			)}
 			{screen === "application" && (
 				<HubNotice source={trouble} page={page} controller={controller} />

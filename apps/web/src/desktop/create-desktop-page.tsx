@@ -3,6 +3,7 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { type MountedApplication, mountApplication } from "../app/mount-application.tsx";
+import type { UnsavedText } from "../composer/draft-controller.ts";
 import { createSnapshotStore } from "../platform/snapshot-store.ts";
 import type { BackupPort } from "../recovery/backup-port.ts";
 import type { DesktopBridge, DesktopShell, ShellMode } from "./desktop-bridge.ts";
@@ -42,6 +43,7 @@ interface OpenApplication {
 }
 
 const ASK_LOST_HUB_MS = 30_000;
+const NO_TEXTS: readonly UnsavedText[] = [];
 
 /** The desktop app's page: the screens up to a confirmed computer, then the application. */
 export function createDesktopPage(
@@ -50,6 +52,8 @@ export function createDesktopPage(
 ): DesktopPage {
 	const bridge = given ?? createUnavailableBridge();
 	const trouble = createSnapshotStore<HubTrouble>(null);
+	/** What the hidden application holds and no hub has. */
+	const unsaved = createSnapshotStore(NO_TEXTS);
 	const document = root.ownerDocument;
 	const screens = root.appendChild(document.createElement("div"));
 	const view = createRoot(screens);
@@ -140,8 +144,10 @@ export function createDesktopPage(
 		if (mode !== open?.mode) leave();
 		if (mode === null || shown !== "application") {
 			hide();
+			unsaved.publish(open?.application.unsavedTexts() ?? NO_TEXTS);
 			return;
 		}
+		unsaved.publish(NO_TEXTS);
 		if (open === undefined) open = enter(mode, controller.refresh);
 		else if (open.element.hidden) show(open);
 		else return;
@@ -160,7 +166,7 @@ export function createDesktopPage(
 	if (controller !== undefined) {
 		view.render(
 			<StrictMode>
-				<PageScreens controller={controller} trouble={trouble} />
+				<PageScreens controller={controller} trouble={trouble} unsaved={unsaved} />
 			</StrictMode>,
 		);
 		stopFollowing = controller.subscribe(() => follow(controller));

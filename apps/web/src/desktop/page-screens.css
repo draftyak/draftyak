@@ -28,6 +28,32 @@
 	color: #9b4c36;
 }
 
+.page-unsaved,
+.page-unsaved label {
+	display: grid;
+	gap: 0.6rem;
+	inline-size: 100%;
+	min-inline-size: 0;
+	overflow-wrap: anywhere;
+}
+
+.page-unsaved h2 {
+	margin: 0;
+	font-size: 1rem;
+}
+
+.page-unsaved p {
+	margin: 0;
+	font-size: 0.95rem;
+}
+
+.page-unsaved textarea {
+	box-sizing: border-box;
+	font: inherit;
+	inline-size: 100%;
+	resize: vertical;
+}
+
 .page-help {
 	display: grid;
 	justify-items: start;

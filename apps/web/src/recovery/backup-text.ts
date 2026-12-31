@@ -19,7 +19,7 @@ const REASONS: Reasons = [
 	],
 	[
 		["BACKUP_NAME_TAKEN"],
-		"There is a file with that name already, and DraftYak doesn't replace it, so nothing was saved. Choose another name.",
+		"There is a file with that name already, and DraftYak doesn't replace it, so nothing was saved. The backup needs another name.",
 	],
 	[
 		["BACKUP_NO_SPACE"],
@@ -27,7 +27,7 @@ const REASONS: Reasons = [
 	],
 	[
 		["BACKUP_NOT_WRITABLE"],
-		"DraftYak can't write a file there, so nothing was saved. Choose another folder.",
+		"DraftYak can't write a file there, so nothing was saved. The backup needs another folder.",
 	],
 	[
 		["BACKUP_NOT_MADE"],

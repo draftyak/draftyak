@@ -755,7 +755,7 @@ describe("the owner's next step for a send", () => {
 		expect(news()).toBe(WAITING_NOW);
 		event(h);
 		await answered(h, { current: current(2), items: [approved] });
-		expect(step()).toBe("This send is approved.");
+		expect(step()).toBe("This send is approved. You can take it back for a moment.");
 		expect(steps()).toEqual(["Take back"]);
 		expect(document.activeElement?.textContent).toBe("Send this reply");
 	});

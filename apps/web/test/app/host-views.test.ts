@@ -67,6 +67,7 @@ async function mountWithMail(): Promise<ExtendedApplication> {
 	const accounts = [1, 2].map((value) => ({
 		account: { ...mailbox, id: id(value), alias: `dytest-${value}` },
 		generation: 1,
+		signInNeeded: null,
 	}));
 	let host: ExtendedApplication | undefined;
 	await mount({

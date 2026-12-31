@@ -262,7 +262,7 @@ test("backs up from the Security screen by keyboard and says how far it is", asy
 	for (const [changes, text] of [
 		[{ step: "approving" }, /^Confirm the backup with your PIN/],
 		[{ step: "making" }, /^Your hub makes the backup/],
-		[{ step: "waiting", code: "BACKUP_NAME_TAKEN" }, /Choose another name[.]/],
+		[{ step: "waiting", code: "BACKUP_NAME_TAKEN" }, /needs another name[.]/],
 		[{ step: "saving", code: null, percent: 40, silent: true }, /DraftYak keeps asking[.]$/],
 		[{ step: "idle", percent: null, silent: false, code: "BACKUP_SAVED" }, /^The backup is saved/],
 	] as const) {
@@ -272,6 +272,38 @@ test("backs up from the Security screen by keyboard and says how far it is", asy
 		expect(await fitsWindow(page)).toBe(true);
 		await accessible(page);
 	}
+});
+
+test("shows the link that skips to the content only to the keyboard", async ({ page }) => {
+	await open(page, READY);
+	const link = page.getByRole("link", { name: "Skip to content" });
+	const shown = () =>
+		link.evaluate((element) => {
+			const { x, y, width, height } = element.getBoundingClientRect();
+			return document.elementFromPoint(x + width / 2, y + height / 2) === element;
+		});
+	expect(await shown()).toBe(false);
+	await link.focus();
+	expect(await shown()).toBe(true);
+	await accessible(page);
+	await page.keyboard.press("Enter");
+	await expect(page.getByRole("main", { name: "Workspace" })).toBeFocused();
+	expect(await shown()).toBe(false);
+});
+
+test("draws no frame around what only the page itself focuses", async ({ page }) => {
+	await open(page, { hub: "opening" });
+	await change(page, { hub: "ready", device: "unconfirmed" });
+	await expect(title(page)).toBeFocused();
+	await expect(title(page)).toHaveCSS("outline-style", "none");
+	await pressTab(page);
+	const pin = page.getByRole("button", { name: "Open the PIN window" });
+	await expect(pin).toBeFocused();
+	await expect(pin).toHaveCSS("outline-style", "solid");
+	await change(page, { device: "confirmed" });
+	const main = page.getByRole("main", { name: "Workspace" });
+	await expect(main).toBeFocused();
+	await expect(main).toHaveCSS("outline-style", "none");
 });
 
 test("names what the hub doesn't offer instead of an empty list", async ({ page }) => {
@@ -348,26 +380,34 @@ test("goes on where the owner was once the hub here has started again", async ({
 	await expect(page.locator("#root main")).toHaveCount(1);
 });
 
-test("lets a hub that failed be started again while a reply isn't saved", async ({ page }) => {
-	await open(page, READY);
-	const reply = await writeReply(page, "DYTEST typed reply");
-	await view(page, "Settings").press("Enter");
-	const question = page.getByRole("dialog");
-	await expect(question).toBeVisible();
-	await setConnected(page, false);
-	await next(page, { hub: "failed", code: "HUB_ENDED_TOO_OFTEN" }, "Your hub didn't start");
-	await expect(question).toBeHidden();
-	await pressTab(page);
-	await expect(page.getByRole("button", { name: "Try again" })).toBeFocused();
-	await page.keyboard.press("Enter");
-	await expect(page.getByText("DraftYak tried again.")).toBeVisible();
-	await setConnected(page, true);
-	await change(page, { hub: "ready", code: null });
-	await expect(view(page, "Settings")).toBeFocused();
-	await expect(view(page, "Inbox")).toHaveAttribute("aria-current", "page");
-	await expect(question).toBeHidden();
-	await expect(reply).toHaveValue("DYTEST typed reply");
-});
+for (const [asked, name] of [
+	["whether to leave a reply", "Settings"],
+	["whether to discard a draft", "Discard draft"],
+] as const)
+	test(`lets a hub that failed be started again when it is asked ${asked}`, async ({ page }) => {
+		await open(page, READY);
+		const reply = await writeReply(page, "DYTEST typed reply");
+		const asks = page.getByRole("button", { name, exact: true });
+		await asks.press("Enter");
+		const question = page.getByRole("dialog");
+		await expect(question).toBeVisible();
+		await setConnected(page, false);
+		await next(page, { hub: "failed", code: "HUB_ENDED_TOO_OFTEN" }, "Your hub didn't start");
+		await expect(question).toBeHidden();
+		const kept = page.getByLabel("Your unsaved text for Re: DYTEST subject 71");
+		await expect(kept).toHaveValue("DYTEST typed reply");
+		await pressTab(page);
+		await expect(page.getByRole("button", { name: "Try again" })).toBeFocused();
+		await page.keyboard.press("Enter");
+		await expect(page.getByText("DraftYak tried again.")).toBeVisible();
+		await setConnected(page, true);
+		await change(page, { hub: "ready", code: null });
+		await expect(asks).toBeFocused();
+		await expect(kept).toHaveCount(0);
+		await expect(view(page, "Inbox")).toHaveAttribute("aria-current", "page");
+		await expect(question).toBeHidden();
+		await expect(reply).toHaveValue("DYTEST typed reply");
+	});
 
 test("ends the application with this computer's access and opens a new one later", async ({
 	page,
@@ -597,6 +637,8 @@ test("approves from the review list and takes the send back there", async ({ pag
 	await button(queue, OPEN).press("Enter");
 	await expect(queue).toContainText("The trusted window opened.");
 	expect(await reviews(page)).toEqual([{ kind: "send", ids: [SEND] }]);
+	await expect(queue).toContainText("The trusted window shows all of it.");
+	await expect(button(page, "Try again")).toHaveCount(0);
 	await accessible(page);
 	await put(page, "APPROVED");
 	const moving = page.getByRole("region", { name: "On their way" });

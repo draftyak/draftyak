@@ -7,6 +7,7 @@ import {
 	type MessagePage,
 } from "@draftyak/protocol/inbox-api";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createReviewReaders } from "../../src/approvals/review-client.ts";
 import type {
 	DesktopOperation,
 	DesktopReply,
@@ -335,6 +336,18 @@ describe("the typed client over the desktop platform", () => {
 			{ operation: "pageScheduledSends", id: null, before: null, body: null },
 			{ operation: "pageScheduledSends", id: ulid(4), before: null, body: null },
 			{ operation: "cancelOutboxItem", id: ulid(4), before: null, body: null },
+		]);
+		await platform.close();
+	});
+
+	it("asks for the scheduling status that the review list shows", async () => {
+		const bridge = fakeBridge(() => reply(scheduling));
+		const platform = createDesktopPlatform(bridge);
+		const baseUrl = new URL(DESKTOP_API_ORIGIN);
+		const { readScheduling } = createReviewReaders({ platform, baseUrl });
+		await expect(readScheduling(signal())).resolves.toEqual(scheduling);
+		expect(bridge.calls.map(({ call }) => call)).toEqual([
+			{ operation: "scheduling", id: null, before: null, body: null },
 		]);
 		await platform.close();
 	});

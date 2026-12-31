@@ -25,6 +25,10 @@
 	outline-offset: 0.25rem;
 }
 
+.setup-screen [tabindex="-1"]:focus {
+	outline: none;
+}
+
 .setup-screen__hidden {
 	position: absolute;
 	inline-size: 1px;
@@ -346,6 +350,34 @@
 
 	.setup-screen__modes {
 		grid-template-columns: 1fr;
+	}
+}
+
+/* On a small laptop the question and its button show without scrolling. */
+@media (max-height: 50rem) and (min-width: 36.26rem) {
+	.setup-screen__header {
+		padding-block: 1rem;
+	}
+
+	.setup-screen__main {
+		padding-block: 0.6rem 1.2rem;
+	}
+
+	.setup-screen__welcome {
+		margin-block-end: 1.2rem;
+	}
+
+	.setup-screen h1 {
+		margin-block: 0.6rem;
+		font-size: 2.2rem;
+	}
+
+	.setup-screen__mode-top {
+		margin-block-end: 0.8rem;
+	}
+
+	.setup-screen__note {
+		margin-block-start: 0.8rem;
 	}
 }
 

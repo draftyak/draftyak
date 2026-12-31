@@ -224,11 +224,16 @@ function MissingDetails({
 	missing,
 	headingId,
 	onRetry,
+	elsewhere,
 }: {
 	readonly missing: MissingReview | undefined;
 	readonly headingId: string;
 	readonly onRetry: (() => void) | undefined;
+	/** The app hands the message to its own window only, so this page can't get it on another try. */
+	readonly elsewhere: boolean;
 }): ReactElement {
+	if (elsewhere && missing === "failed")
+		return <p>This page can't show the message. The trusted window shows all of it.</p>;
 	return (
 		<>
 			<p>{missing === undefined ? "Proposal details unavailable" : MISSING[missing]}</p>
@@ -292,6 +297,7 @@ function Proposal({
 					missing={missing}
 					headingId={headingId}
 					onRetry={onRetryReview && (() => onRetryReview(item.id))}
+					elsewhere={approvals?.canOpen() === true}
 				/>
 			) : (
 				<section aria-label="Frozen proposal snapshot">

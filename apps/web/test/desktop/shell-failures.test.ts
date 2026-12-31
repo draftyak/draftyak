@@ -16,7 +16,10 @@ it.each([
 	["OPEN_REFUSED", /database couldn't be opened/],
 	["HUB_STORE_UNAVAILABLE", /database couldn't be opened/],
 	["NATIVE_BINDING_MISSING", /Install DraftYak again/],
-	["APP_FILES_CHANGED", /being replaced.*opens again by itself.*install DraftYak again/],
+	[
+		"APP_FILES_CHANGED",
+		/being replaced.*opens again by itself, but not while a reply isn't saved.*quit DraftYak and open it again.*install DraftYak again/,
+	],
 	["SIDECAR_START_FAILED", /security program/],
 	["LAUNCH_FLAGS", /environment variable/],
 	["HUB_FOLDER_UNREADABLE", /disk isn't full/],
@@ -28,8 +31,11 @@ it.each([
 	["PAIR_PAYLOAD_INVALID", /couldn't connect itself/],
 	["PAIR_WINDOW_CLOSED", /couldn't connect itself.*Try again/],
 	["HUB_PAIRING_NEEDS_RESTART", /Try again: DraftYak then closes, opens again/],
-	["HUB_STATE_INCOMPLETE", /database is missing/],
-	["FIRST_RUN_INTERRUPTED", /first start/],
+	["HUB_STATE_INCOMPLETE", /database is missing.*copy of the whole folder/],
+	[
+		"FIRST_RUN_INTERRUPTED",
+		/first start.*To start with a new hub, or bring yours back from a backup/,
+	],
 	["AUDIT_UNAVAILABLE", /log of what was approved.*from a backup/],
 	["IDENTITY_ROTATION_UNAVAILABLE", /change of its own key.*from a backup/],
 	["RECOVERY_CODE_REFUSED", /doesn't change that.*offers a new hub/],
@@ -41,6 +47,26 @@ it.each([
 	const text = failureText(code);
 	expect(text).toMatch(words);
 	expect(text).not.toContain(code);
+});
+
+it("advises a backup only with the way that makes room for it", () => {
+	for (const code of [
+		"HUB_MASTER_KEY_DAMAGED",
+		"HUB_MASTER_KEY_MISSING",
+		"STORE_CORRUPT",
+		"STORE_INVALID_KEY",
+		"STORE_MISSING",
+		"UNLOCK_REFUSED",
+		"HUB_STATE_INCOMPLETE",
+		"FIRST_RUN_INTERRUPTED",
+		"AUDIT_UNAVAILABLE",
+		"IDENTITY_ROTATION_UNAVAILABLE",
+	])
+		expect(failureText(code), code).toMatch(
+			/from a backup, quit DraftYak and move its folder named draftyak to another place[.].*first screen[.]/,
+		);
+	// The backup takes the place of the key, also when it isn't finished.
+	expect(failureText("AUDIT_UNAVAILABLE")).toMatch(/moved folder can't be opened any more[.]$/);
 });
 
 it("explains every other code in general and never repeats it as if it said more", () => {

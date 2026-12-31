@@ -1,5 +1,5 @@
 import { DesktopShellError } from "./desktop-bridge.ts";
-import { knownFailure, type Reasons, wordsByCode } from "./shell-failures.ts";
+import { FROM_BACKUP, knownFailure, type Reasons, wordsByCode } from "./shell-failures.ts";
 
 /** Why the native app didn't do what the owner asked for, where no failure of the hub is behind it. */
 const REASONS: Reasons = [
@@ -36,7 +36,7 @@ const REASONS: Reasons = [
 	],
 	[
 		["RESTORE_FOLDER_NOT_EMPTY"],
-		"This computer already has the files of a hub, and a backup never replaces them. Nothing was changed.",
+		`This computer already has the files of a hub, and a backup never replaces them. Nothing was changed. To go on with that hub, choose "On this computer". ${FROM_BACKUP}`,
 	],
 	[
 		["STORE_UNAVAILABLE", "STORE_WRITE_FAILED"],
