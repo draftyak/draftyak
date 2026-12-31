@@ -13,6 +13,8 @@ use crate::PlatformError;
 type MayEnd = Box<dyn Fn() -> bool + Send + Sync>;
 
 static MAY_END: OnceLock<MayEnd> = OnceLock::new();
+/// "Q@:@" as C reads it.
+static SIGNATURE: [u8; 5] = [b'Q', b'@', b':', b'@', 0];
 
 extern "C-unwind" fn should_terminate(
     _delegate: &AnyObject,
@@ -60,7 +62,7 @@ pub fn on_terminate(
                 ) -> NSApplicationTerminateReply,
                 Imp,
             >(method),
-            c"Q@:@".as_ptr(),
+            SIGNATURE.as_ptr().cast(),
         )
     };
     if !added.as_bool() {

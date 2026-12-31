@@ -146,6 +146,7 @@ mod tests {
     fn this_computer_has_a_name() {
         let found = computer_name().is_some_and(|name| !name.trim().is_empty());
         // Nobody has to name a Mac.
-        assert!(found || cfg!(target_os = "macos"));
+        let nameless = cfg!(target_os = "macos");
+        assert!(found || nameless);
     }
 }

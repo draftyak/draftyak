@@ -142,7 +142,7 @@ fn a_copied_text_is_one_code_or_one_link_with_nothing_around_it_but_spaces() {
         for copied in [
             code.to_owned(),
             format!("draftyak://pair#{code}"),
-            format!("\r\n\t draftyak://pair#{code} \u{a0}\r\n"),
+            ["\r\n\t draftyak://pair#", code, " \u{a0}\r\n"].concat(),
         ] {
             assert!(copied.len() <= LONGEST_COPY);
             let link = PairingLink::from_copy(&copied).expect("a usable copy");
