@@ -673,11 +673,13 @@ export class NativeParsedStore {
 					[state.ref.accountId, state.ref.generation],
 				);
 				if (!total || total.count + (old ? 0 : 1) > MAX_PARSED_ACCOUNT_RECORDS) refuse();
-				const others = (total.bytes ?? 0) - (old?.bytes ?? 0),
-					room = Math.min(MAX_PARSED_JSON_BYTES, MAX_PARSED_ACCOUNT_BYTES - others);
-				if (Buffer.byteLength(plain) > room) refuse();
-				// Without room for its addresses a mail is still readable, but its links can't be opened.
-				const json = Buffer.byteLength(full) > room ? plain : full;
+				const left = MAX_PARSED_ACCOUNT_BYTES - (total.bytes ?? 0) + (old?.bytes ?? 0),
+					fits = (json: string, room: number): boolean =>
+						Buffer.byteLength(json) <= Math.min(MAX_PARSED_JSON_BYTES, room);
+				if (!fits(plain, left)) refuse();
+				// Without its addresses a mail is still readable, but its links can't be opened. The last
+				// quarter of an account's room takes mail only, so addresses can't use all of it up.
+				const json = fits(full, left - MAX_PARSED_ACCOUNT_BYTES / 4) ? full : plain;
 				original.complete.call(this.#jobs, scope, state.lease);
 				const header = searchedHeader(mail);
 				const params = [

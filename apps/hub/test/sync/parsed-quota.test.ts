@@ -278,4 +278,27 @@ describe("native parsed account quota storage boundaries", () => {
 			leaseUntil: null,
 		});
 	});
+
+	it("stores link addresses up to three quarters of the room, and mail alone after that", async () => {
+		const { f, blob, mail, templateId, candidateId, jsonBytes } = await prepared();
+		const linkAddresses = ["https://a.example.invalid/"],
+			border = (3 * MAX_PARSED_ACCOUNT_BYTES) / 4,
+			// They become one more member of the stored object.
+			linkedBytes = jsonBytes + Buffer.byteLength(JSON.stringify({ linkAddresses })) - 1;
+		const [first] = seedByteOccupancy(f, templateId, border - jsonBytes - linkedBytes + 1);
+		if (!first) throw new Error("Synthetic quota storage row unavailable");
+		const commit = (): number => {
+			const { source } = capture(f, candidateId, blob);
+			f.database.write((scope) => f.model.commit(scope, source, { ...mail, linkAddresses }));
+			return totals(f).bytes;
+		};
+		expect(commit()).toBe(border + 1 - linkedBytes + jsonBytes);
+		f.store.write((sql) =>
+			sql.run(
+				"UPDATE main.content_parsed_messages SET parsed_json=substr(parsed_json,1,length(parsed_json)-2)||'\"' WHERE message_id=?",
+				[first],
+			),
+		);
+		expect(commit()).toBe(border);
+	});
 });
