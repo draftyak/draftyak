@@ -209,6 +209,29 @@ fn a_name_that_is_already_in_use_is_refused() {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
+fn an_answer_is_read_even_when_the_other_end_has_closed() {
+    let profile = Profile::hold();
+    let mut endpoint = Endpoint::open(&profile.address().0).expect("listen for other starts");
+    let mut further = profile.second_start().0.connect().expect("connect");
+    let deadline = Instant::now() + ANSWER_WITHIN;
+    let mut running = endpoint.next().expect("accept the connection");
+    running
+        .write_all(&[TAKEN], deadline)
+        .expect("send the answer");
+    drop(running);
+    let mut answer = [REFUSED];
+    further
+        .read_exact(&mut answer, deadline)
+        .expect("read the answer");
+    assert_eq!(answer, [TAKEN]);
+    let error = further
+        .read_exact(&mut answer, deadline)
+        .expect_err("nothing comes after the answer");
+    assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
 fn a_left_over_socket_is_replaced_but_nothing_else_is() {
     use std::os::unix::fs::PermissionsExt;
 

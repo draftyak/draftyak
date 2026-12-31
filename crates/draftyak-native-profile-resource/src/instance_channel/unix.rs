@@ -61,7 +61,13 @@ pub(super) struct Connection(UnixStream);
 impl Connection {
     pub(super) fn read_exact(&mut self, mut bytes: &mut [u8], deadline: Instant) -> io::Result<()> {
         while !bytes.is_empty() {
-            self.0.set_read_timeout(Some(left(deadline)?))?;
+            match self.0.set_read_timeout(Some(left(deadline)?)) {
+                // macOS refuses a time limit once the other end has closed. What it sent before can
+                // still be read then, and no read waits any more.
+                Err(error)
+                    if cfg!(target_os = "macos") && error.raw_os_error() == Some(libc::EINVAL) => {}
+                set => set?,
+            }
             match self.0.read(bytes) {
                 Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
                 Ok(count) => bytes = &mut bytes[count..],
