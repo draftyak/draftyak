@@ -36,7 +36,7 @@ function deviceState({ capabilities, confirmedEpoch, keyClass, revoked }: Device
 	if (capabilities.length > 0) return "Confirmed.";
 	return confirmedEpoch === null
 		? "Not confirmed yet. It has no access."
-		: "The hub's epoch changed, so it has no access until it is confirmed again.";
+		: "It was confirmed before the hub came back from a backup. It has no access until it is paired again.";
 }
 
 function DeviceRow({

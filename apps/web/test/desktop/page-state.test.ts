@@ -157,7 +157,7 @@ describe("what the page shows", () => {
 		[shell("hub", "ready", "none"), /isn't connected to its hub/, ["forget"]],
 		[shell("hub", "ready", "unconfirmed"), /Set your PIN/, ["openSetup"]],
 		[shell("connect", "off", "none"), /Connect to your hub/, ["openPairing"]],
-		[shell("connect", "off", "unconfirmed"), /has to confirm/, ["openPairing"]],
+		[shell("connect", "off", "unconfirmed"), /has to confirm/, ["openPairing", "forget"]],
 		[shell("hub", "off", "confirmed"), /isn't running/, ["retry"]],
 	])("offers for %j what helps there", (state, title, commands) => {
 		const text = statusText(read(state));

@@ -157,8 +157,9 @@ const UNCONFIRMED: StatusText = {
 	paragraphs: [
 		"Your hub knows this computer but doesn't trust it yet. Confirm it on a device that your hub already trusts. The connection window shows what to compare.",
 		OWN_WINDOW,
+		"If your hub came back from a backup, it can't confirm a computer that was connected before. Let this app forget the old hub, then connect again.",
 	],
-	actions: [PAIRING],
+	actions: [PAIRING, FORGET],
 };
 const LOCKED: StatusText = {
 	title: "This computer's password store is locked",
