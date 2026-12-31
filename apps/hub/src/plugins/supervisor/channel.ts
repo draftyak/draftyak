@@ -11,6 +11,7 @@ import {
 	parseHostResult,
 } from "@draftyak/protocol/host-channel";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
+import { SEND_TICKET_META, type SendTicket } from "@draftyak/protocol/send-ticket";
 import type { TimerClock } from "../../kernel/clock.ts";
 import { PluginSupervisorError, refusalCode } from "./errors.ts";
 import {
@@ -224,12 +225,16 @@ export class Endpoint {
 		method: string,
 		params: Record<string, unknown>,
 		onProgress?: ProgressListener,
+		sendTicket?: SendTicket,
 	): { readonly id: string; readonly outcome: Promise<RpcOutcome> } {
 		if (this.#closed.signal.aborted) throw new PluginSupervisorError("PLUGIN_EXITED");
 		const id = `h${++this.#counter}`;
 		const token = onProgress === undefined ? undefined : `progress-${id}`;
-		const meta =
-			token === undefined ? MCP_REQUEST_META : { ...MCP_REQUEST_META, progressToken: token };
+		const meta = {
+			...MCP_REQUEST_META,
+			...(token === undefined ? {} : { progressToken: token }),
+			...(sendTicket === undefined ? {} : { [SEND_TICKET_META]: sendTicket }),
+		};
 		let line: string;
 		try {
 			line = encodeFrame({ jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } }, false);

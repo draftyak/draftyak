@@ -1,6 +1,7 @@
 import type { HostMethod } from "@draftyak/protocol/host-channel";
 import { jsonCopy } from "@draftyak/protocol/host-channel";
 import { JcsError } from "@draftyak/protocol/jcs";
+import { SendTicket } from "@draftyak/protocol/send-ticket";
 import type { TimerClock } from "../../kernel/clock.ts";
 import {
 	Endpoint,
@@ -77,6 +78,8 @@ export interface CallToolOptions {
 	/** Opaque native invocation that host requests made during this call are attributed to. */
 	readonly invocation?: unknown;
 	readonly onProgress?: ProgressListener;
+	/** The ticket of an approved send, which only this instance's channel_send may carry. */
+	readonly sendTicket?: SendTicket;
 }
 
 export interface SupervisedCallResult {
@@ -125,6 +128,7 @@ interface CallEntry {
 	readonly args: Record<string, unknown>;
 	readonly invocation: unknown;
 	readonly onProgress: ProgressListener | undefined;
+	readonly sendTicket: SendTicket | undefined;
 	readonly timeoutMs: number;
 	readonly controller: AbortController;
 	readonly resolve: (value: unknown, run: SupervisedRun) => void;
@@ -317,7 +321,7 @@ export class Instance {
 				: inertRecord(
 						rawOptions,
 						[],
-						["signal", "timeoutMs", "invocation", "onProgress"],
+						["signal", "timeoutMs", "invocation", "onProgress", "sendTicket"],
 						"REQUEST_INVALID",
 					);
 		if (typeof name !== "string" || !TOOL_NAME.test(name)) throw failure("TOOL_UNKNOWN");
@@ -341,6 +345,7 @@ export class Instance {
 		const onProgress: unknown = options.onProgress;
 		if (onProgress !== undefined && typeof onProgress !== "function")
 			throw failure("REQUEST_INVALID");
+		const sendTicket = this.#ticketFor(name, options.sendTicket);
 		const copied = copyArguments(args);
 		if (signal?.aborted) throw failure("CALL_CANCELLED");
 		if (this.#admitted >= MAX_ADMITTED_CALLS) throw failure("CALL_LIMIT");
@@ -350,6 +355,7 @@ export class Instance {
 			args: copied,
 			invocation: options.invocation,
 			onProgress: onProgress as ProgressListener | undefined,
+			sendTicket,
 			timeoutMs,
 			controller: new AbortController(),
 			resolve: (value, run) => resolve(complete(value, run)),
@@ -375,6 +381,19 @@ export class Instance {
 		if (this.#phase === "idle") this.#start();
 		else this.#pump();
 		return promise;
+	}
+
+	#ticketFor(name: string, raw: unknown): SendTicket | undefined {
+		if (raw === undefined) return undefined;
+		const ticket = SendTicket.safeParse(jsonCopy(raw));
+		if (
+			name !== "channel_send" ||
+			this.core.snapshot.kind !== "channel" ||
+			!ticket.success ||
+			ticket.data.instanceId !== this.id
+		)
+			throw failure("REQUEST_INVALID");
+		return ticket.data;
 	}
 
 	#admissionRun(): number {
@@ -461,6 +480,7 @@ export class Instance {
 					"tools/call",
 					{ name: entry.name, arguments: entry.args },
 					entry.onProgress,
+					entry.sendTicket,
 				);
 			} catch (error) {
 				this.#inFlight = undefined;
