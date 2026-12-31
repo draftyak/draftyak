@@ -869,12 +869,15 @@ describe("when nothing is started", () => {
 		expect(off(askButton())).toBe(false);
 	});
 
-	it("clears up a lost request once a newer suggestion is on the screen", async () => {
+	it.each([
+		["CLIENT_UNAVAILABLE", "it isn't clear whether it started a suggestion", true],
+		["UNAVAILABLE", "Your hub can't suggest replies at the moment.", false],
+	] as const)("clears up %s once a newer suggestion is here", async (code, text, reread) => {
 		const h = await shown({ current: suggested(2, OTHER_RUN) });
 		press(askButton());
-		await fail(h, "ask", new ApiClientError("CLIENT_UNAVAILABLE"));
-		await answered(h, { current: suggested(2, OTHER_RUN) });
-		expect(problem()).toContain("it isn't clear whether it started a suggestion");
+		await fail(h, "ask", new ApiClientError(code));
+		if (reread) await answered(h, { current: suggested(2, OTHER_RUN) });
+		expect(problem()).toContain(text);
 		expect(news()).toBe("");
 		event(h);
 		await answered(h, { current: suggested() });

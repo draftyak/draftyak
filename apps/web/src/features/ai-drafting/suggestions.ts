@@ -121,7 +121,7 @@ const REREAD: ReadonlySet<string> = new Set([
 	"RUN_GONE",
 ]);
 /** After these a suggestion can still come. */
-const UNCLEAR: ReadonlySet<string> = new Set(["LOST", "RUN_GONE"]);
+const UNCLEAR: ReadonlySet<string> = new Set(["LOST", "RUN_GONE", "UNAVAILABLE"]);
 
 function tooLong(instruction: string): boolean {
 	const normalized = instruction.replace(/\r\n?/g, "\n").normalize("NFC");
