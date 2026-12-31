@@ -43,6 +43,12 @@
 	overflow-wrap: anywhere;
 }
 
+.page-leave {
+	max-inline-size: 90rem;
+	margin: 0 auto;
+	padding: 0.5rem clamp(0.75rem, 2vw, 2rem) 0;
+}
+
 .setup-screen .page-screen__link {
 	padding: 0;
 	border: 0;

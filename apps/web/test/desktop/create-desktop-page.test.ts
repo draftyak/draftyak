@@ -470,6 +470,31 @@ describe("the application", () => {
 		expect(notice()).toBe("");
 	});
 
+	it("offers to forget a hub on another computer, only while it doesn't answer", async () => {
+		await open(shellState({ mode: "connect", hub: "off", device: "confirmed" }));
+		const leave = () => screen.queryByRole("button", { name: "Forget this hub" });
+		expect(leave()).toBeNull();
+		const { answer } = bridge;
+		bridge.answer = failWith("HUB_UNREACHABLE");
+		await press("This hub");
+		expect(screen.getByText(/^If that hub is gone or has a new address/)).toBeTruthy();
+		await press("Forget this hub");
+		expect(shell.asked).toContain("forget");
+		expect(screen.getByText("The window that asks you first is open. Go on there.")).toBeTruthy();
+		expect(inApplication()).toBe(true);
+		bridge.answer = answer;
+		await press("Try again");
+		expect(leave()).toBeNull();
+	});
+
+	it("never offers that on the computer with the hub", async () => {
+		await open(READY);
+		bridge.answer = failWith("HUB_UNREACHABLE");
+		await press("This hub");
+		expect(notice()).toMatch(/Code: HUB_UNREACHABLE$/);
+		expect(screen.queryByRole("button", { name: "Forget this hub" })).toBeNull();
+	});
+
 	it("connects live updates again by itself once a lost hub answers", async () => {
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
 		async function wait(ms: number): Promise<void> {

@@ -43,6 +43,10 @@ const seeHelp = (command: StatusCommand): StatusAction =>
 	openWindow(command, "See what helps", "window that helps");
 /** For a damaged file with the last choice, which only a window of the app itself removes. */
 export const CHOICE_HELP: readonly StatusAction[] = [seeHelp("openSetup")];
+/** For a hub on another computer that doesn't answer: nobody here can tell whether it is gone. */
+export const LEAVE_HUB: readonly StatusAction[] = [
+	openWindow("forget", "Forget this hub", "window that asks you first"),
+];
 const UNLOCK_STORE = "If this computer asks for its password store, unlock it there first.";
 const OWN_WINDOW =
 	"It opens in a window of its own that only the DraftYak app can show. This page never sees what you enter there.";
