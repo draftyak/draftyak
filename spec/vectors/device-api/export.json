@@ -3321,7 +3321,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": true
     },
@@ -3337,7 +3338,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3353,7 +3355,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3382,7 +3385,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": true
     },
@@ -3411,7 +3415,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3440,7 +3445,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3464,7 +3470,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
       },
       "valid": true
     },
@@ -3488,7 +3495,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "channel": "chat"
       },
       "valid": false
     },
@@ -3512,7 +3520,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
       },
       "valid": false
     },
@@ -3527,7 +3536,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": true
     },
@@ -3542,7 +3552,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3557,7 +3568,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3586,35 +3598,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
-      },
-      "valid": false
-    },
-    {
-      "id": "export-status-for-no-device",
-      "action": "export-status",
-      "status": {
-        "state": "ready",
-        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
-        "messages": 1200,
-        "bodies": 300,
-        "files": [
-          {
-            "file": "mbox",
-            "byteLength": 1048676,
-            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-          },
-          {
-            "file": "metadata",
-            "byteLength": 524295,
-            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-          }
-        ],
-        "remainingMs": 600000
-      },
-      "context": {
-        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3642,7 +3627,217 @@
         "remainingMs": 600000
       },
       "context": {
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-no-device",
+      "action": "export-status",
+      "status": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "channel": "email"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-no-channel",
+      "action": "export-status",
+      "status": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-mail-files-of-a-chat-account",
+      "action": "export-status",
+      "status": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1200,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-the-chat-file-of-a-mail-account",
+      "action": "export-status",
+      "status": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1200,
+        "files": [
+          {
+            "file": "messages",
+            "byteLength": 524295,
+            "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-a-mail-account-with-every-body",
+      "action": "export-status",
+      "status": {
+        "state": "ready",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1200,
+        "files": [
+          {
+            "file": "mbox",
+            "byteLength": 1048676,
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          {
+            "file": "metadata",
+            "byteLength": 524295,
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          }
+        ],
+        "remainingMs": 600000
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-for-a-chat-account-in-preparation",
+      "action": "export-status",
+      "status": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 1200
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-for-a-chat-account-in-preparation-without-a-body",
+      "action": "export-status",
+      "status": {
+        "state": "preparing",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "messages": 1200,
+        "bodies": 300
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
+      },
+      "valid": false
+    },
+    {
+      "id": "export-status-for-a-chat-account-that-failed",
+      "action": "export-status",
+      "status": {
+        "state": "failed",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "reason": "limit"
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "chat"
+      },
+      "valid": true
+    },
+    {
+      "id": "export-status-for-an-unknown-channel",
+      "action": "export-status",
+      "status": {
+        "state": "failed",
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "reason": "limit"
+      },
+      "context": {
+        "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "sms"
       },
       "valid": false
     },
@@ -3672,6 +3867,7 @@
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
         "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email",
         "hub": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
       },
       "valid": false
@@ -3700,7 +3896,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": false
     },
@@ -3729,7 +3926,8 @@
       },
       "context": {
         "operation": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
-        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+        "channel": "email"
       },
       "valid": false
     },

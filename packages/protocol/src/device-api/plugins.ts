@@ -150,7 +150,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 
 /**
  * Whether `answer` holds exactly the package that the review of a plugin's install or upgrade
- * stands for. Only from such an answer does a window show what the plugin may do.
+ * stands for. Only from such an answer does a window show what the plugin may do. Whether the
+ * manifest keeps its own contract isn't checked.
  */
 export function checkPluginPackage(answer: unknown, review: unknown): boolean {
 	try {

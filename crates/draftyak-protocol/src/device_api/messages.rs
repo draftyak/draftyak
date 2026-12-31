@@ -32,15 +32,28 @@ fn name(host: &str) -> bool {
         })
 }
 
+/// A path segment that a URL parser resolves: `.` or `..`, each dot also as `%2e`.
+fn is_dots(segment: &str) -> bool {
+    matches!(
+        segment.to_ascii_lowercase().replace("%2e", ".").as_str(),
+        "." | ".."
+    )
+}
+
 /// The URL standard's form of an `http` or `https` address. After the host only visible ASCII
-/// stands, without the signs that no address may hold; the hub writes those as escapes.
+/// stands, without the signs that no address may hold; the hub writes those as escapes. The
+/// standard itself escapes an apostrophe in a query.
 fn link_address(text: &str) -> bool {
     text.len() <= LINK_ADDRESS_MAX
-        && host_and_path(text).is_some_and(|(host, path)| {
+        && host_and_path(text).is_some_and(|(host, rest)| {
+            let before = rest.split_once('#').map_or(rest, |(before, _)| before);
+            let (path, query) = before.split_once('?').unwrap_or((before, ""));
             (addresses::ipv4(host) || addresses::ipv6(host) || name(host))
-                && path
+                && rest
                     .bytes()
                     .all(|b| b.is_ascii_graphic() && !b"\"<>\\^`{|}".contains(&b))
+                && !path.split('/').any(is_dots)
+                && !query.contains('\'')
         })
 }
 

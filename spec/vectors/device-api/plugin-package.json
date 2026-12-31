@@ -2496,6 +2496,43 @@
       "valid": true
     },
     {
+      "id": "plugin-package-for-manifest-that-breaks-its-own-contract",
+      "action": "plugin-package",
+      "answer": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImR5dGVzdCI6MSwiZWdyZXNzIjp7InJ1bGVzIjpbeyJjbGFzcyI6InNlbmQiLCJob3N0IjoiY2hhdC5leGFtcGxlLmNvbSIsIm1heEJ5dGVzIjozMjc2OCwibWV0aG9kIjoiUE9TVCIsInBhdGhUZW1wbGF0ZSI6Ii92MS9jaGFubmVscy97Y2hhdC5jaGFubmVsSWR9L21lc3NhZ2VzIiwicXVlcnkiOnsicmVwbHkiOiJjaGF0LnRocmVhZFRzIn0sInRpbWVvdXRNcyI6MTAwMDB9XX0sImlkIjoiQGV4YW1wbGUvY2hhdCIsImlzb2xhdGlvbiI6InN0YW5kYXJkIiwia2luZCI6ImNoYW5uZWwiLCJsaWNlbnNlIjoiQXBhY2hlLTIuMCIsInBlcm1pc3Npb25zIjp7fSwicnVudGltZSI6Im5vZGUiLCJzZGsiOiIxLjAuMCIsInNlbmQiOnsiY29uc3RhbnRzIjp7Im1zZ3R5cGUiOiJtLnRleHQifSwicmVuZGVyIjoianNvbi10ZW1wbGF0ZSIsInRlbXBsYXRlIjp7ImJvZHkiOnsiZm9vdGVyIjp7ImJpbmQiOiJib2R5LmZvb3RlciJ9LCJ0ZXh0Ijp7ImJpbmQiOiJib2R5LnRleHQifSwidHlwZSI6eyJjb25zdCI6Im1zZ3R5cGUifX0sImhlYWRlcnMiOnsiY29udGVudC10eXBlIjoiYXBwbGljYXRpb24vanNvbiJ9LCJwYXRoIjpbInYxIiwiY2hhbm5lbHMiLHsiYmluZCI6ImNoYXQuY2hhbm5lbElkIn0sIm1lc3NhZ2VzIl0sInF1ZXJ5Ijp7InJlcGx5Ijp7ImJpbmQiOiJjaGF0LnRocmVhZFRzIn19LCJydWxlIjowfX0sInZlcnNpb24iOiIxLjIuMyJ9",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9"
+      },
+      "review": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "kind": "plugin.install",
+        "digest": "854787cce8c5c1e635d4242216f9f31457e3afe61b77893341aaf3d7c3e4e1e8",
+        "subject": {
+          "v": 1,
+          "intent": "install",
+          "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "pluginId": "@example/chat",
+          "ownerUserId": "01JAZ3W3B6Q8M2V0G5T9K4X7RH",
+          "epoch": 1,
+          "from": null,
+          "to": {
+            "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+            "version": "1.2.3",
+            "registryGeneration": 1,
+            "appVersion": "1.0.0",
+            "inventoryDigest": "e155cd41acd37c0faaa3e4513237c97807124940a150e071864fb43800f84654",
+            "manifestDigest": "f005b104e2e01b18c1910602f86eaf852d266745cf629cc03431db299169615f",
+            "egressDigest": "fe8b1298d6e6b55d99507ff78c54d8942d0ecd2ce1b3b4f84dcad70aed32bce9",
+            "sendDigest": "9d8f4825d579bbce02f9779cdc4c7af9d7b2306c9a2e23b4c7ba8c5dc1f850f8",
+            "surfaceDigest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+          }
+        },
+        "expiresAt": 1792342920000,
+        "remainingMs": 120000
+      },
+      "valid": true
+    },
+    {
       "id": "plugin-package-for-manifest-of-another-plugin",
       "action": "plugin-package",
       "answer": {

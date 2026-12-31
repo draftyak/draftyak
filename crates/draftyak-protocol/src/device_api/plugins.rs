@@ -158,7 +158,8 @@ fn opened(text: &str, sha256: &Value) -> Option<Value> {
 }
 
 /// The package that the review of a plugin's install or upgrade stands for, if `answer` holds
-/// exactly that. Only from this does a window show what the plugin may do.
+/// exactly that. Only from this does a window show what the plugin may do. Whether the manifest
+/// keeps its own contract isn't checked.
 pub fn plugin_package(answer: &Value, review: &Value) -> Option<PluginPackage> {
     if !package(answer)
         || !check_schema("OperationReview", review)

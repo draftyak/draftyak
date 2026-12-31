@@ -107,14 +107,14 @@ fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
         let status = json!({"state":"ready","id":ID,"device":DEVICE,"remainingMs":1000,
             "messages":1200,"bodies":300,"files":files.iter().map(|(file, bytes)| json!({"file":file,
                 "byteLength":bytes.len(),"sha256":"a".repeat(64)})).collect::<Vec<_>>()});
-        assert!(export::check_export_status(
-            &status,
-            &json!({"operation":ID,"device":DEVICE})
-        ));
-        assert!(!export::check_export_status(
-            &status,
-            &json!({"operation":ID,"device":ID})
-        ));
+        for (device, channel, valid) in [
+            (DEVICE, "email", true),
+            (DEVICE, "chat", false),
+            (ID, "email", false),
+        ] {
+            let context = json!({"operation":ID,"device":device,"channel":channel});
+            assert_eq!(export::check_export_status(&status, &context), valid);
+        }
         let ask = |file: &str, bytes: &[u8], offset: usize| {
             let request = json!({"id":ID,"file":file,"offset":offset});
             assert!(api::check_route_request("export-part", Some(&request)));

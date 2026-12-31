@@ -97,12 +97,24 @@ pub(super) fn part(value: &Value) -> bool {
     export_part(value).is_some()
 }
 
-/// Whether `status` is the export of this operation, made for this device.
+/// Whether a strict status can be that of an account of this channel.
+fn of_channel(status: &Value, channel: &str) -> bool {
+    let holds = |kinds| status["state"] != "ready" || files(&status["files"], kinds);
+    match channel {
+        "email" => holds(MAIL_FILES),
+        "chat" => holds(CHAT_FILES) && status["bodies"].as_u64() == status["messages"].as_u64(),
+        _ => false,
+    }
+}
+
+/// Whether `status` is the export of this operation, made for this device, and of an account of
+/// the channel that the operation's record names.
 pub fn check_export_status(status: &Value, context: &Value) -> bool {
     self::status(status)
-        && shape(context, &["operation", "device"])
+        && shape(context, &["operation", "device", "channel"])
         && status["id"] == context["operation"]
         && status["device"] == context["device"]
+        && of_channel(status, text(context, "channel"))
 }
 
 /// Whether `part` is exactly what `request` asked of the ready export `status`, which was checked

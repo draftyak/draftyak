@@ -238,7 +238,11 @@ describe("backup delivery over the device API", () => {
 describe("export delivery over the device API", () => {
 	const PART = api.EXPORT_PART_BYTES;
 	const LARGEST = api.EXPORT_FILE_MAX_BYTES;
-	const owner = { operation: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
+	const owner = {
+		operation: SNAPSHOT_IDS.op,
+		device: SNAPSHOT_IDS.device,
+		channel: "email" as const,
+	};
 	const binding = { id: owner.operation, device: owner.device };
 	const counts = { messages: 1_200, bodies: 300 };
 	const preparing: api.ExportStatus = { state: "preparing", ...binding, ...counts };
@@ -272,15 +276,19 @@ describe("export delivery over the device API", () => {
 		offset,
 		data: bytes.subarray(offset, offset + PART).toString("base64url"),
 	});
-	it("binds every state to the operation and to the device that signed it", () => {
+	it("binds every state to the operation, its account's channel and the device that signed it", () => {
+		const chat = chatStatusOf(randomBytes(10)),
+			ofChat = { ...owner, channel: "chat" as const };
+		expect(api.checkExportStatus(chat, ofChat)).toBe(true);
+		expect(api.checkExportStatus(chat, owner)).toBe(false);
 		for (const status of [
 			preparing,
 			statusOf(randomBytes(10), randomBytes(20)),
-			chatStatusOf(randomBytes(10)),
 			...["recipient", "limit", "cancelled", "unavailable"].map(failed),
 		]) {
 			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
 			expect(api.checkExportStatus(status, owner)).toBe(true);
+			expect(api.checkExportStatus(status, ofChat)).toBe(status.state === "failed");
 			for (const change of [
 				{ device: SNAPSHOT_IDS.candidate },
 				{ operation: SNAPSHOT_IDS.candidate },

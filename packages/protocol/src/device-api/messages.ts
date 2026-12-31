@@ -9,14 +9,17 @@ export const MESSAGE_LINKS_MAX = 512;
 export const LINK_ADDRESS_MAX = 4_096;
 
 // The URL standard's form of an http or https address. After the host only visible ASCII stands,
-// without the signs that no address may hold; the hub writes those as escapes.
+// without the signs that no address may hold; the hub writes those as escapes. The standard itself
+// escapes an apostrophe in a query.
 const LINK_ADDRESS =
-	/^(https?):\/\/([a-z0-9._-]+|\[[0-9a-f:]+\])(?::([1-9][0-9]{0,4}))?\/(?:[!#-;=?-Z_a-z~]|\[|\])*$/;
+	/^(https?):\/\/([a-z0-9._-]+|\[[0-9a-f:]+\])(?::([1-9][0-9]{0,4}))?(\/(?:[!$-;=@-Z_a-z~]|\[|\])*)(?:\?(?:[!$-&(-;=?-Z_a-z~]|\[|\])*)?(?:#(?:[!#-;=?-Z_a-z~]|\[|\])*)?$/;
+// A path segment that a URL parser resolves: `.` or `..`, each dot also as `%2e`.
+const DOTS = /^(?:\.|%2e){1,2}$/i;
 // An IPv6 address, or a name that a URL parser reads as an IPv4 one: its last label is a number.
 const IP_HOST = /^\[|(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\.?$/;
 const isLabel = (label: string): boolean => label.length >= 1 && label.length <= 63;
 function isLinkAddress(text: string): boolean {
-	const [, scheme, host = "", port] = LINK_ADDRESS.exec(text) ?? [];
+	const [, scheme, host = "", port, path = ""] = LINK_ADDRESS.exec(text) ?? [];
 	const name = host.endsWith(".") ? host.slice(0, -1) : host;
 	return (
 		scheme !== undefined &&
@@ -24,7 +27,8 @@ function isLinkAddress(text: string): boolean {
 		Number(port ?? 1) <= 65_535 &&
 		(IP_HOST.test(host)
 			? isExactAddress(`${host}:1`)
-			: name.length <= 253 && name.split(".").every(isLabel))
+			: name.length <= 253 && name.split(".").every(isLabel)) &&
+		!path.split("/").some((segment) => DOTS.test(segment))
 	);
 }
 const LinkNumber = z.int().min(1).max(MESSAGE_LINKS_MAX).meta({
@@ -56,7 +60,7 @@ export const MessageLink: z.ZodType<MessageLink> = z
 			.meta({
 				description:
 					"An http or https address as the URL standard writes it. JSON Schema can't state " +
-					"every rule for its host and port.",
+					"every rule for its host, port and path.",
 			}),
 	})
 	.meta({ id: "draftyak.device-api.MessageLink" });

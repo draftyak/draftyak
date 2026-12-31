@@ -606,8 +606,9 @@ ExportStatus is one of:
 
 `device` is the device that signed. No event tells it of a new state, so it asks
 again. Before it asks for a part, a device requires
-`checkExportStatus(status,{operation,device})`: the operation it signed and its
-own id. It also takes only the files that belong to the record's `channel`.
+`checkExportStatus(status,{operation,device,channel})`: the operation it signed, its
+own id and the record's `channel`. So the export of a mail account never has the
+file of a chat account, nor the other way round.
 
 ExportPartRequest is `{id,file,offset}` and ExportPart `{id,file,offset,data}`,
 with that file's bytes from that offset in unpadded canonical base64url. The parts
@@ -829,11 +830,14 @@ the numbers can change, which is one reason to compare the host.
 URL standard writes it: a host in lower case, which is an IP address as a listener
 has it (an IPv6 one in brackets) or a DNS name of labels with letters, digits, `-`
 and `_`, with or without a final dot; a port only if it isn't the scheme's own; and
-then `/` and whatever follows, in visible ASCII. A name doesn't end in a number,
-because URL parsers read such a name as an IPv4 address. User information is refused,
-so is every other scheme. The signs ``"<>\^`{|}``, which that standard leaves in a
-query or a fragment, are written as escapes. A link that has no such form is shown but
-can't be opened.
+then `/` and whatever follows, in visible ASCII. A label has 1 to 63 characters, and
+the name at most 253 without its final dot. A name doesn't end in a number, because
+URL parsers read such a name as an IPv4 address. No segment of the path is `.` or
+`..`, with `%2e` or `%2E` counted as a dot, because URL parsers resolve such a segment
+and open another page. An apostrophe in the query is written as `%27`. User
+information is refused, so is every other scheme. The signs ``"<>\^`{|}``, which that
+standard leaves in a query or a fragment, are written as escapes. A link that has no
+such form is shown but can't be opened.
 
 `NOT_FOUND` is the one answer for a message that the hub doesn't have or this device
 may not read, a number without a link, and a link whose address the hub doesn't
@@ -886,23 +890,33 @@ the plugin's [manifest](plugin-manifest-v1.md) exactly as its package declares i
 most 262,144 bytes. `inventory`, at most 393,216 bytes, is a PluginInventory
 `{name,version,integrity,entry,files}`: the package's npm name and version, `sha512-`
 with the base64 of its archive's SHA-512, the file that the hub starts, and 1 to 1,024
-of `{path,bytes,sha256}`. The files stand in the order of their paths, each once, and
-`entry` is one of them.
+of `{path,bytes,sha256}`. The files stand in the order of their paths, compared by code
+unit, each once, and `entry` is one of them.
 
 The app believes an answer only if `checkPluginPackage(answer,review)` holds with the
 review that it shows. The answer has the review's id. Each document is canonical, and
 the SHA-256 of its bytes is the review's `manifestDigest` or `inventoryDigest`. The
 manifest has the review's `pluginId` as its `id` and the version of `to`. Its `egress`
 has the `egressDigest`, and its `send` the `sendDigest`, which is null exactly if the
-manifest has no `send`. The inventory has the version of `to` as well.
+manifest has no `send`. The inventory has the version of `to` as well. The check doesn't
+cover the manifest's own contract. The app checks that itself: an unknown member or
+value, or a hidden character, counts as something it can't show.
 
-The window shows only what it reads from these two documents: the package with its
-version and SHA-512, and everything that
+What the plugin is and may do, the window reads only from these two documents: the
+package with its version and SHA-512, and what
 [Plugin manifest v1](plugin-manifest-v1.md#pins-and-install-review) lists for an install.
-That holds for an upgrade and for switching a plugin on again too. A profile in `egress`
-stands for fixed hosts, so the app names them itself. If the manifest holds anything the
-app can't show, such as a profile it doesn't know, it says so and never asks for the
-PIN. The tools that the plugin has reported stay a hash, the `surfaceDigest`.
+From the review it also shows what changes: whether the plugin is installed, gets another
+version or is switched on again, and, unless `from` is null, the version and state so
+far. So the person sees that a plugin was in quarantine, or that it goes back to an older
+version. All of this holds for an upgrade and for switching a plugin on again too.
+
+Two points of that list are in neither document nor in the review: the provenance and
+the spawn command. For a plugin that comes with the app, the window says so and shows
+`entry`, the file that the hub starts. For any other plugin these two points count as
+something the app can't show. A profile in `egress` stands for fixed hosts, so the app
+names them itself. If there is anything the app can't show, such as a profile it doesn't
+know, it says so and never asks for the PIN. The tools that the plugin has reported stay
+a hash, the `surfaceDigest`.
 
 `NOT_FOUND` is the one answer for an operation that the hub doesn't know, that has
 ended, that another device created or that is of another kind. The hub answers with

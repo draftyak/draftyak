@@ -125,12 +125,28 @@ export const ExportCancelled: z.ZodType<ExportCancelled> = z
 	.strictObject({ id: Ulid })
 	.meta({ id: "draftyak.device-api.ExportCancelled" });
 
-const ExportContext = z.strictObject({ operation: Ulid, device: Ulid });
-/** Whether `status` is the export of this operation, made for this device. */
-export function checkExportStatus(
-	status: unknown,
-	context: { readonly operation: string; readonly device: string },
-): boolean {
+interface ExportContext {
+	readonly operation: string;
+	readonly device: string;
+	readonly channel: "email" | "chat";
+}
+const ExportContext: z.ZodType<ExportContext> = z.strictObject({
+	operation: Ulid,
+	device: Ulid,
+	channel: z.enum(["email", "chat"]),
+});
+function isOfChannel(status: ExportStatus, channel: ExportContext["channel"]): boolean {
+	if (status.state === "failed") return true;
+	if (channel === "chat" && status.bodies !== status.messages) return false;
+	return (
+		status.state === "preparing" || (status.files[0].file === "messages") === (channel === "chat")
+	);
+}
+/**
+ * Whether `status` is the export of this operation, made for this device, and of an account of the
+ * channel that the operation's record names.
+ */
+export function checkExportStatus(status: unknown, context: ExportContext): boolean {
 	try {
 		const answer = ExportStatus.safeParse(status),
 			expected = ExportContext.safeParse(context);
@@ -138,7 +154,8 @@ export function checkExportStatus(
 			answer.success &&
 			expected.success &&
 			answer.data.id === expected.data.operation &&
-			answer.data.device === expected.data.device
+			answer.data.device === expected.data.device &&
+			isOfChannel(answer.data, expected.data.channel)
 		);
 	} catch {
 		return false;
