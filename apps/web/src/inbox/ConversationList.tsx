@@ -1,5 +1,9 @@
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
-import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import {
+	defaultRangeExtractor,
+	observeElementOffset,
+	useVirtualizer,
+} from "@tanstack/react-virtual";
 import {
 	type KeyboardEvent,
 	type ReactElement,
@@ -42,6 +46,11 @@ function readRows(data: ConversationListData): readonly Conversation[] | undefin
 	} catch {
 		return undefined;
 	}
+}
+
+/** An element that isn't shown has no height and says 0, wherever it was scrolled to. */
+function isHidden(element: Element | null): boolean {
+	return element?.clientHeight === 0;
 }
 
 /** How many places the rows on screen moved. A row that moved on its own doesn't count. */
@@ -121,6 +130,11 @@ export function ConversationList({
 		initialOffset,
 		overscan: 2,
 		directDomUpdates: false,
+		observeElementOffset: (list, report) =>
+			observeElementOffset(list, (offset, isScrolling) => {
+				const known = isHidden(list.scrollElement) ? list.scrollOffset : null;
+				report(known ?? offset, isScrolling);
+			}),
 		rangeExtractor(range) {
 			const result = new Set(defaultRangeExtractor(range));
 			for (const id of [focusedId, focusTarget]) {
@@ -140,6 +154,7 @@ export function ConversationList({
 		const before = lastRows.current;
 		const scrollTop = lastScrollTop.current;
 		const element = viewport.current;
+		if (isHidden(element)) return;
 		if (element !== null && scrollTop > 0 && before !== undefined && rows !== undefined) {
 			const shift = shiftOnScreen(before, rows, scrollTop, element.clientHeight);
 			if (shift) element.scrollTop = scrollTop + shift * ROW_HEIGHT;

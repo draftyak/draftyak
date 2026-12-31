@@ -1,5 +1,5 @@
 import { Conversation } from "@draftyak/protocol/entities/conversation";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createElement, type ReactElement } from "react";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ConversationList, type ConversationListProps } from "../../src/inbox/ConversationList.tsx";
@@ -948,6 +948,24 @@ describe("virtual conversation presentation", () => {
 		expect(viewport.scrollTop).toBe(8 * 320);
 		rerender(list(row(11), ...tenRows()));
 		expect(viewport.scrollTop).toBe(9 * 320);
+	});
+
+	it("stays where it was while it is hidden, also right after it was scrolled", async () => {
+		const { viewport, rerender } = scrollable(tenRows());
+		fireEvent.scroll(viewport, { target: { scrollTop: 5 * 320 + 100 } });
+		expect(screen.queryByText("Conversation 5", { exact: true })).not.toBeNull();
+		Object.defineProperties(viewport, {
+			clientHeight: { configurable: true, value: 0 },
+			scrollTop: { configurable: true, get: () => 0, set: () => {} },
+		});
+		// The list reads its place once more, a moment after it was scrolled.
+		await act(() => new Promise<void>((done) => setTimeout(done, 200)));
+		expect(screen.queryByText("Conversation 5", { exact: true })).not.toBeNull();
+		rerender(list(row(11), ...tenRows()));
+		Reflect.deleteProperty(viewport, "clientHeight");
+		Reflect.deleteProperty(viewport, "scrollTop");
+		rerender(list(row(12), row(11), ...tenRows()));
+		expect(viewport.scrollTop).toBe(7 * 320 + 100);
 	});
 
 	it("comes back to the rows that were on screen when it left, wherever they are now", () => {
