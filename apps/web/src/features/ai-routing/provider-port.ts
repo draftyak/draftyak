@@ -68,7 +68,10 @@ export interface NewProvider {
 	readonly server: ProviderServer | null;
 }
 
-/** Only the parts that are given change. A new server deletes the key the hub holds. */
+/**
+ * Only the parts that are given change. A new address deletes the key the hub holds, and comes with
+ * the owner's answer about training there.
+ */
 export interface ProviderChange {
 	/** The revision that the owner saw. The hub refuses a change of an older one. */
 	readonly configurationRevision: number;

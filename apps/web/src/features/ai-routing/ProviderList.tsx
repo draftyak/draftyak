@@ -39,7 +39,7 @@ import {
 	type ServerProblem,
 	TrainingFields,
 } from "./ProviderFields.tsx";
-import type { NewProvider, ProviderChange, ProviderServer } from "./provider-port.ts";
+import type { NewProvider, ProviderChange } from "./provider-port.ts";
 import {
 	NOT_IN_THIS_VERSION,
 	Panel,
@@ -272,10 +272,6 @@ function AddProvider({
 	);
 }
 
-/** Another answer format alone can leave a server where it is. */
-const isAt = ({ endpoint }: ProviderServer, provider: RoutingProvider): boolean =>
-	endpoint === provider.endpoint;
-
 function ChangeForm({
 	provider,
 	news,
@@ -293,20 +289,31 @@ function ChangeForm({
 }): ReactElement {
 	const radios = useId();
 	const [model, setModel] = useState(provider.model ?? "");
-	const [training, setTraining] = useState(provider.training);
+	/** The answers about training by address. None of them counts for another address. */
+	const [answers, setAnswers] = useState<Readonly<Record<string, TrainingPosture>>>({
+		[provider.endpoint]: provider.training,
+	});
 	const { read, fields, draft } = useServer({ ...FIRST_SERVER, origin: "" }, can);
 	const pending = sent?.status === "pending";
 	const asked = !provider.hosted && draft.origin !== "" ? readServer(draft, can) : null;
-	// An address that is still being typed counts as a new one.
-	const moves = asked !== null && !("server" in asked && isAt(asked.server, provider));
+	// What isn't an address yet counts as a new one.
+	const target =
+		asked === null
+			? provider.endpoint
+			: "server" in asked
+				? asked.server.endpoint
+				: JSON.stringify(draft);
+	const moves = target !== provider.endpoint;
+	const training = answers[target] ?? null;
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
+		if (training === null) return;
 		const server = asked === null ? null : read();
 		if (asked !== null && server === null) return;
 		const change: ProviderChange = {
 			configurationRevision: provider.revision,
 			...(model === provider.model ? {} : { model }),
-			...(training === provider.training ? {} : { training }),
+			...(training === provider.training && !moves ? {} : { training }),
 			...(server === null ? {} : { server }),
 		};
 		if (Object.keys(change).length === 1) close();
@@ -322,7 +329,6 @@ function ChangeForm({
 				</p>
 			)}
 			<ModelField value={model} change={setModel} />
-			<TrainingFields name={radios} value={training} change={setTraining} />
 			{provider.hosted ? (
 				<p>Its address is fixed. To use another one, add another provider.</p>
 			) : (
@@ -331,10 +337,15 @@ function ChangeForm({
 			{moves && (
 				<p>
 					A new address deletes the API key that the hub keeps for this provider, if it has one.
-					Your permissions don't count for the new address either: you allow it again for each
-					account.
+					Your answer about training and your permissions don't count for the new address either:
+					you answer again here, and allow it again for each account.
 				</p>
 			)}
+			<TrainingFields
+				name={radios}
+				value={training}
+				change={(answer) => setAnswers({ ...answers, [target]: answer })}
+			/>
 			<button type="submit" aria-disabled={pending}>
 				Save
 			</button>
@@ -427,7 +438,8 @@ function ProviderRow({
 		if (sent?.status !== "pending") setSent(null);
 	};
 	const save = async (change: ProviderChange): Promise<void> => {
-		const moves = change.server !== undefined && !isAt(change.server, provider);
+		// Another answer format alone can leave a server where it is.
+		const moves = change.server !== undefined && change.server.endpoint !== provider.endpoint;
 		if (isSaved(await send({ change, moves })))
 			setOpened((now) => (now?.panel === "change" ? null : now));
 	};

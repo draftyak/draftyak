@@ -1280,7 +1280,9 @@ describe("an existing provider", () => {
 		pick("Server", "other");
 		expect(screen.getByRole("dialog").textContent).toContain(warning);
 		type("Address", "http://192.168.0.3");
+		answerTraining(MAY);
 		await press("Save");
+		expect(alerts()).toEqual([expect.stringMatching(/unencrypted connection/)]);
 		expect(calls(made)).toBe(0);
 		type("Address", "https://192.168.0.3");
 		answerTraining(MAY);
@@ -1298,6 +1300,74 @@ describe("an existing provider", () => {
 		expect(section("AI providers").textContent).toContain(needed);
 		await press("Enter the key for DYTEST network");
 		expect(section("AI providers").textContent).not.toContain("Saved.");
+	});
+
+	/** Whether "No" and "It may" are chosen. */
+	const answers = (): boolean[] =>
+		screen.getAllByRole<HTMLInputElement>("radio").map(({ checked }) => checked);
+
+	it("asks about training again for a new address, and sends the same answer with it", async () => {
+		const made = intents();
+		render(<AiRoutingScreen {...only({ intents: made })} />);
+		await press(change);
+		expect(answers()).toEqual([true, false]);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.3");
+		expect(answers()).toEqual([false, false]);
+		expect(screen.getByRole("dialog").textContent).toContain(
+			"Your answer about training and your permissions don't count for the new address either",
+		);
+		await press("Save");
+		fireEvent.submit(button("Save"));
+		expect(calls(made)).toBe(0);
+		answerTraining(NO);
+		await press("Save");
+		expect(made.changeProvider).toHaveBeenCalledExactlyOnceWith(NETWORK.id, {
+			configurationRevision: 7,
+			training: "no-train",
+			server: {
+				endpoint: "https://192.168.0.3/v1/chat/completions",
+				format: "json_schema",
+				allowPlaintextLan: false,
+			},
+		});
+	});
+
+	it.each<[RoutingProvider["training"], boolean[]]>([
+		["no-train", [true, false]],
+		["may-train", [false, true]],
+	])("brings the answer %s back with the old address", async (training, old) => {
+		const made = intents();
+		const providers = [{ ...NETWORK, training }];
+		render(<AiRoutingScreen {...only({ intents: made, providers })} />);
+		await press(change);
+		pick("Server", "http://127.0.0.1:8080");
+		expect(answers()).toEqual([false, false]);
+		pick("Server", "");
+		expect(answers()).toEqual(old);
+		pick("Server", "other");
+		expect(answers()).toEqual([false, false]);
+		type("Address", "https://192.168.0.2");
+		expect(answers()).toEqual(old);
+		pick("Server", "");
+		await press("Save");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(calls(made)).toBe(0);
+	});
+
+	it("counts an answer about training for no other address", async () => {
+		render(<AiRoutingScreen {...only()} />);
+		await press(change);
+		pick("Server", "http://127.0.0.1:8080");
+		answerTraining(NO);
+		pick("Answer format", "json_object");
+		expect(answers()).toEqual([true, false]);
+		pick("Server", "http://127.0.0.1:1234");
+		expect(answers()).toEqual([false, false]);
+		pick("Server", "other");
+		answerTraining(NO);
+		type("Address", "https://192.168.0.3");
+		expect(answers()).toEqual([false, false]);
 	});
 
 	it("neither warns nor asks for the key when only the answer format changes", async () => {
