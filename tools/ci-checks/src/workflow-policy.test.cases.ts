@@ -2186,6 +2186,7 @@ describe("workflow policy", () => {
 		],
 		["Rust checks replacement", "verify.ts --profile rust", "verify.ts --profile default"],
 		["Rust checks online", "          CARGO_NET_OFFLINE: 'true'\n", ""],
+		["Rust checks without a screen", "xvfb-run --auto-servernum node tools", "node tools"],
 		[
 			"unlocked Rust download",
 			"cargo fetch --locked --manifest-path",
@@ -4515,7 +4516,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				"pnpm build",
 				"cargo-deny 0.20.2, checked against its published SHA-256",
 				"Download the locked Rust dependencies",
-				"Install the libraries the desktop app builds against",
+				"Install the libraries the desktop app builds against, and a screen for its tests",
 				"desktop-app",
 				"native",
 				"actions/cache/save",
@@ -6663,7 +6664,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		// The shell's expansions in them are refused there by the rule for any expansion.
 		for (const command of [
 			'dir="$RUNNER_TEMP/cargo-deny"\n          echo "$dir"',
-			'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
+			'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" xvfb-run --auto-servernum node tools/verify/verify.ts --profile rust',
 			'echo "x=1" >> "$GITHUB_OUTPUT"',
 			"printf '### x\\n' >> \"$GITHUB_STEP_SUMMARY\"",
 			'node -e \'require("node:fs").appendFileSync(process.env.GITHUB_OUTPUT, "x=1\\n")\'',

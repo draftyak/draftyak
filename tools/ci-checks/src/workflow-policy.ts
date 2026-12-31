@@ -2648,13 +2648,13 @@ const rustChecks: readonly YamlMap[] = [
 	{ if: cratesSelected, run: "cargo fetch --locked --manifest-path crates/Cargo.toml" },
 	{
 		if: cratesSelected,
-		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev",
+		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth",
 	},
 	{
 		id: "desktop-app",
 		if: cratesSelected,
 		env: { CARGO_NET_OFFLINE: "true" },
-		run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
+		run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" xvfb-run --auto-servernum node tools/verify/verify.ts --profile rust',
 	},
 ];
 ciCommands.full = [...(ciCommands.full ?? []), cargoDenyDownload, ...rustChecks];
