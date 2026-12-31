@@ -12,6 +12,7 @@ import type { SidecarOutput } from "../kernel/sidecar-output.ts";
 import { createSendClaims, type SendIssuer } from "../outbox/claim.ts";
 import { type ChannelSender, createSendExecutor, SendExecutorError } from "../outbox/executor.ts";
 import { createNativeCredentialRefresh } from "../outbox/executor-credentials.ts";
+import { createHoldNotice } from "../outbox/hold-notice.ts";
 import {
 	createNativeHttpSendTransport,
 	type NativeHttpSendTransport,
@@ -343,6 +344,7 @@ export function createSendPath(options: SendPathOptions): SendPath {
 				...nativeTickPorts(target, clock, modes),
 				executor: sends,
 				wake: () => loop?.wake(),
+				onHold: createHoldNotice({ database, audit, events, ownerUserId, now }),
 				onError(code) {
 					named = true;
 					say(code);

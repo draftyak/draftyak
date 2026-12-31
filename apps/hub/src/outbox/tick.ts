@@ -120,7 +120,10 @@ export interface OutboxTickOptions {
 	readonly executor: SendPort;
 	/** Wakes the loop when a send ends after its tick, so that the account's next item can go. */
 	readonly wake: () => void;
-	/** Once for each reason of a hold while it lasts, for the alert and the audit row. */
+	/**
+	 * Once for each reason of a hold while it lasts, for the alert and the audit row. When it throws,
+	 * that counts as a failure of the store, and it is called again.
+	 */
 	readonly onHold?: (hold: HoldView) => void;
 	/** When the store fails outside the sends, and again only after an hour without a failure. */
 	readonly onError?: (code: SchedulerLoopError) => void;
@@ -322,7 +325,9 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 			sinceWall: held?.view.sinceWall ?? noted().wall,
 		});
 		episodes.set(key, { view, told });
-		if (!told.has(kind) && open() && notified(() => onHold?.(view))) told.add(kind);
+		if (told.has(kind) || !open()) return;
+		if (notified(() => onHold?.(view))) told.add(kind);
+		else fault();
 	}
 	function release(accountId: string, kind: "account" | "clock" | "data" | "preflight"): void {
 		episodes.delete(accountKey(accountId, kind));
