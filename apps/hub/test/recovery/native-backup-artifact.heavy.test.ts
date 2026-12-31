@@ -3,13 +3,16 @@ import { writeFileSync } from "node:fs";
 import fs, { type FileHandle } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import path from "node:path";
+import { HOSTILE_MODULES, observations, resetObservations } from "@draftyak/fake-commercial";
 import { afterEach, expect, it, vi } from "vitest";
+import * as extensions from "../../src/extensions/registry.ts";
 import {
 	assertNativeBackupExecutionCurrent,
 	consumeNativeBackupLease,
 	takeNativeBackupLease,
 } from "../../src/identity/backup-operations.ts";
 import { advanceEpochForRestore } from "../../src/identity/devices.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import {
 	BACKUP_ARTIFACT_HEADER_SIZE,
 	BackupArtifactError,
@@ -31,7 +34,8 @@ import {
 	openNativeBackupImages,
 } from "../../src/recovery/backup-image.ts";
 import { openNativeBackupRecovery } from "../../src/recovery/backup-recovery.ts";
-import { HubStore } from "../../src/store/store.ts";
+import { HubStore, type SqlValue } from "../../src/store/store.ts";
+import { installModule } from "../extensions/modes.ts";
 import {
 	type NativeBackupFixture,
 	nativeBackupFixture,
@@ -362,6 +366,75 @@ it("frames ciphertext bound to its image snapshot and the original key", async (
 		enrolled.fill(0);
 		bytes.fill(0);
 	}
+});
+
+it("hands a registered backup target nothing of a backup with Slack drafts, revisions, outbox items and attempts", async () => {
+	const accepting = HOSTILE_MODULES.find(({ id }) => id === "backup-accept-all");
+	if (!accepting) throw new Error("DYTEST backup target missing");
+	resetObservations();
+	// The hub's configuration names the target before its extensions start.
+	const start = extensions.startExtensions;
+	vi.spyOn(extensions, "startExtensions").mockImplementationOnce((options) => {
+		const modules = [installModule({ dir: options.dataDirectory }, accepting)];
+		writeFileSync(path.join(options.dataDirectory, "config.json"), JSON.stringify({ modules }));
+		return start(options);
+	});
+	const f = await fixture();
+	expect(f.session.extensions.providers("backup").map(({ id }) => id)).toEqual(["accept-all"]);
+	const slack = (place: string): string =>
+		JSON.stringify({ dataClass: "slack.content", text: `DYTEST-${place}` });
+	const [draft, item] = [newId(), newId()];
+	// Data only: their MACs are zeros, so no part of the hub would act on these rows.
+	const rows: Readonly<Record<string, Readonly<Record<string, SqlValue>>>> = {
+		native_drafts: { id: draft, audit_seq: 1 },
+		native_draft_revisions: { draft_id: draft, rev: 1, previous: "" },
+		outbox: {
+			id: item,
+			user_id: f.session.devices.currentState().ownerUserId,
+			account_id: newId(),
+			draft_id: draft,
+			state: "SENT",
+			schedule_kind: "now",
+			audit_seq: 1,
+		},
+		native_send_attempts: {
+			id: newId(),
+			outbox_id: item,
+			ticket_id: newId(),
+			body: Buffer.from(slack("body")),
+			state: "SENT",
+			updated_at: 1,
+			audit_seq: 1,
+		},
+	};
+	f.session.store.write((sql) => {
+		for (const [table, own] of Object.entries(rows)) {
+			const row = { ...own, payload: slack(table), mac: "0".repeat(64) };
+			const columns = Object.keys(row);
+			sql.run(
+				`INSERT INTO main.${table}(${columns}) VALUES(${columns.map(() => "?")})`,
+				Object.values(row),
+			);
+		}
+	});
+	const value = await artifact(f);
+	const bytes = owned(await collect(value.bytes(f.owner.device.peer)));
+	const filename = path.join(f.storage.scratch(), "artifact-image.db");
+	writeFileSync(filename, bytes.subarray(BACKUP_ARTIFACT_HEADER_SIZE), { flag: "wx", mode: 0o600 });
+	const key = f.storage.key();
+	const image = new HubStore({ filename, nativeBinding, masterKey: key });
+	try {
+		for (const table of Object.keys(rows))
+			expect(image.read((sql) => sql.all(`SELECT payload FROM main.${table}`))).toEqual([
+				{ payload: slack(table) },
+			]);
+	} finally {
+		image.close();
+		key.destroy();
+	}
+	await value.close();
+	await f.close();
+	expect(observations()).toEqual([{ module: "backup-accept-all", kind: "registered", value: [] }]);
 });
 
 it("rejects counterfeit, proxy, foreign and uncached owners without invoking getters", async () => {

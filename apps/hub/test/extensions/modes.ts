@@ -10,7 +10,7 @@ export const EXTENSION_MODES = ["free", "fake-commercial"] as const;
 export type ExtensionMode = (typeof EXTENSION_MODES)[number];
 
 /** Copies a catalog module and its migrations into the fixture's module layout and pins them. */
-export function installModule(f: Fixture, module: FakeModule): ModuleEntry {
+export function installModule(f: Pick<Fixture, "dir">, module: FakeModule): ModuleEntry {
 	const folder = path.join(f.dir, "modules", module.id);
 	rmSync(folder, { recursive: true, force: true });
 	mkdirSync(folder, { recursive: true });

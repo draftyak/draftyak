@@ -1,8 +1,12 @@
-import { statSync, writeFileSync } from "node:fs";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExtensionError } from "../../src/extensions/errors.ts";
-import { type ExtensionLogEntry, MODULE_TIMEOUT_MS } from "../../src/extensions/registry.ts";
+import {
+	captureNativeBackupTarget,
+	type ExtensionLogEntry,
+	MODULE_TIMEOUT_MS,
+} from "../../src/extensions/registry.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { admitDataFolder, type DataFolder } from "../../src/kernel/data-directory.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -364,6 +368,26 @@ describe("extensions", () => {
 		expect(() => sink?.append({} as never)).toThrow(ExtensionError);
 		const reopened = await f.open();
 		expect(reopened.extensions.modules).toEqual([{ id: "probe", version: "1.0.0" }]);
+	});
+
+	it("opens without a backup target, and only the hub's own configuration can allow one", async () => {
+		const first = await f.open();
+		expect(first.extensions.providers("backup")).toEqual([]);
+		expect(() => captureNativeBackupTarget(first.extensions, "cloud")).toThrow(
+			"Backup target unavailable",
+		);
+		await first.close();
+		configureModule(
+			f,
+			"probe",
+			`registry.backup({ id: "cloud", refuses: [], async put() {}, async list() { return []; }, async *get() {}, async delete() {} });`,
+		);
+		expect((await refusal(f.open())).code).toBe("EXTENSIONS_UNAVAILABLE");
+		const config = path.join(f.folder, "config.json");
+		const document = readFileSync(config, "utf8");
+		writeFileSync(config, document.replace('["auditSink"]', '["auditSink","backup"]'));
+		const allowed = await f.open();
+		expect(allowed.extensions.providers("backup").map(({ id }) => id)).toEqual(["cloud"]);
 	});
 
 	it("bounds module loading with the session's clock", async () => {
