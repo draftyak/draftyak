@@ -291,6 +291,21 @@ test("shows the link that skips to the content only to the keyboard", async ({ p
 	expect(await shown()).toBe(false);
 });
 
+test("frames the content that the link has led to until the focus goes on", async ({ page }) => {
+	await open(page, READY);
+	const main = page.getByRole("main", { name: "Workspace" });
+	await page.getByRole("link", { name: "Skip to content" }).press("Enter");
+	await expect(main).toBeFocused();
+	await expect(main).toHaveCSS("outline-style", "solid");
+	await accessible(page);
+	await pressTab(page);
+	const next = main.locator(":focus");
+	await expect(next).toHaveCount(1);
+	await expect(main).toHaveCSS("outline-style", "none");
+	await main.focus();
+	await expect(main).toHaveCSS("outline-style", "none");
+});
+
 test("draws no frame around what only the page itself focuses", async ({ page }) => {
 	await open(page, { hub: "opening" });
 	await change(page, { hub: "ready", device: "unconfirmed" });
