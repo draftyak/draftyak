@@ -98,16 +98,20 @@ function TimeLeft({ approvals, item }: Pick<SendStepsProps, "approvals" | "item"
 }
 
 /** What a send that isn't over needs from the owner, or what became of the owner's approval. */
-function stateText({ state, notBefore }: OutboxItem, ownerZone: string | null): ReactNode {
+function stateText(
+	{ state, notBefore }: OutboxItem,
+	ownerZone: string | null,
+	refused: boolean,
+): ReactNode {
 	switch (state) {
 		case "APPROVED":
-			return "This send is approved.";
+			return `This send is approved.${refused ? "" : " You can take it back for a moment."}`;
 		case "SCHEDULED":
 			return (
 				<>
 					This send is approved and goes out at{" "}
-					<ScheduledTimestamp value={displayTime(notBefore, ownerZone ?? "UTC").value} />. Until
-					then you can take it back.
+					<ScheduledTimestamp value={displayTime(notBefore, ownerZone ?? "UTC").value} />.
+					{!refused && " Until then you can take it back."}
 				</>
 			);
 		case "SENDING":
@@ -140,9 +144,10 @@ export function SendSteps({
 	const windowOpened = opened?.status === "opened" || opened?.status === "explained";
 	const taken = revocable && takingBack?.outboxId === item.id ? takingBack.status : undefined;
 	const settled = taken !== undefined && !TRY_AGAIN.includes(taken);
+	const refused = taken === "forbidden" || taken === "missing";
 	const description = describedBy === undefined ? stateId : `${describedBy} ${stateId}`;
 
-	let news = stateText(item, ownerZone);
+	let news = stateText(item, ownerZone, refused);
 	let problem: ReactNode;
 	if (opened !== undefined && OPENED_WELL.includes(opened.status)) news = OPENING[opened.status];
 	else if (opened !== undefined)
@@ -169,7 +174,9 @@ export function SendSteps({
 					{windowOpened && !besideReply && ` ${WITHDRAWAL}`}
 				</p>
 				{problem !== undefined && <p role="alert">{problem}</p>}
-				{state === "APPROVED" && !settled && <TimeLeft approvals={approvals} item={item} />}
+				{state === "APPROVED" && !settled && !refused && (
+					<TimeLeft approvals={approvals} item={item} />
+				)}
 			</div>
 			{waits && !approvals.canOpen() && (
 				<p>

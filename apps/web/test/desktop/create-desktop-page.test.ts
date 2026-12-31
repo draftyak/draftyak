@@ -372,6 +372,16 @@ describe("the application", () => {
 		expect(window.location.href).toBe(address);
 	});
 
+	it("doesn't blame an old hub in the review list", async () => {
+		await open(READY);
+		await press(ACCOUNT);
+		await press("Review");
+		expect(operations()).toContain("scheduling");
+		expect(screen.getByText("No scheduled sends for this account.")).toBeTruthy();
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(document.body.textContent).not.toContain("update your hub");
+	});
+
 	it("opens for a hub on another computer, where none runs here", async () => {
 		await open(shellState({ mode: "connect", hub: "off", device: "unconfirmed" }));
 		expect(inApplication()).toBe(false);
@@ -464,6 +474,26 @@ describe("the application", () => {
 		expect(title()).toBe("Starting your hub");
 		await change({ hub: "ready" });
 		expect(field()?.value).toBe("DYTEST typed");
+	});
+
+	it("shows text that isn't saved while no hub starts, so that it can be copied", async () => {
+		await open(READY);
+		await writeReply("DYTEST typed");
+		const shown = () =>
+			screen.queryByLabelText<HTMLTextAreaElement>("Your unsaved text for Re: DYTEST subject 71");
+		await change({ hub: "waiting" });
+		expect(shown()).toBeNull();
+		await change({ hub: "failed", code: "APP_FILES_CHANGED" });
+		expect(shown()).toMatchObject({ value: "DYTEST typed", readOnly: true });
+		await change({ hub: "ready", code: null });
+		expect(shown()).toBeNull();
+		expect(field()?.value).toBe("DYTEST typed");
+		await change({ hub: "failed", code: "HUB_UNAVAILABLE" });
+		expect(shown()?.value).toBe("DYTEST typed");
+		await change({ hub: "ready", device: "changed" });
+		expect(shown()).toBeNull();
+		await change({ hub: "failed", device: "confirmed" });
+		expect(shown()).toBeNull();
 	});
 
 	it("shows the inbox once a hub that never answered has started again", async () => {

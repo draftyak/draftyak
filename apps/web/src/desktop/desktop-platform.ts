@@ -127,6 +127,7 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
 	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
 	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
+	["GET /device/v1/scheduling", "scheduling"],
 ]);
 const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/conversations\?accountId=([^&]+)(?:&before=(.+))?$/, "pageConversations"],

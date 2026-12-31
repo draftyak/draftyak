@@ -643,6 +643,11 @@ describe("accounts", () => {
 			"This account has no messages yet: those of the last 30 days and new ones appear here by themselves.",
 		],
 		[
+			"empty read-only",
+			{ mode: "read_only" },
+			"This account has no messages yet: those of the last 30 days and new ones appear here by themselves. If your hub came back from a backup, reconnect this account first.",
+		],
+		[
 			"empty one-day",
 			{ historyLimitDays: 1 },
 			"This account has no messages yet: those of the last day and new ones appear here by themselves.",

@@ -288,7 +288,7 @@ describe("devices", () => {
 		expect(fact("Private keys", row(/desktop-6/))).toContain("Test keys");
 		expect(
 			screen.getAllByRole("button", { name: /^Review / }).map((each) => each.textContent),
-		).toEqual(["Review dytest-new-laptop", "Review dytest-desktop-4"]);
+		).toEqual(["Review dytest-new-laptop"]);
 	});
 
 	it("marks this device outside the names, which each device chooses", async () => {

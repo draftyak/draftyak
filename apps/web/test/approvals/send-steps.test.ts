@@ -175,7 +175,7 @@ describe("an approved send", () => {
 		vi.setSystemTime(APPROVED_AT + 3_600_000);
 		const update = show(waits);
 		update(approved);
-		expect(news()).toBe("This send is approved.");
+		expect(news()).toBe("This send is approved. You can take it back for a moment.");
 		expect(left()).toBe("10 more seconds");
 		wait(1100);
 		expect(left()).toBe("9 more seconds");
@@ -258,7 +258,19 @@ describe("an approved send", () => {
 		await press("Take back");
 		expect(problem()).toBe(text);
 		expect(news()).toBe("This send is approved.");
+		expect(left()).toBeUndefined();
 		expect(off("Take back")).toBe(settled);
+	});
+
+	it("doesn't go on promising to take a planned send back after a refusal", async () => {
+		harness.cancelOutboxItem.mockRejectedValue(new ApiClientError("FORBIDDEN"));
+		const notBefore = Date.UTC(2027, 0, 1, 16);
+		show(proposal(70, "SCHEDULED", { notBefore, deliverBy: notBefore + 3_600_000 }));
+		await press("Take back");
+		expect(problem()).toMatch(/doesn't let this computer take a send back/);
+		expect(news()).toBe(
+			"This send is approved and goes out at 2027-01-01T10:00-06:00 (America/Chicago).",
+		);
 	});
 
 	it("can be tried again when nobody knows what became of it", async () => {

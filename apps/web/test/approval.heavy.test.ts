@@ -456,11 +456,9 @@ it("forgets the PIN when it goes out of sight, and an entry only with its form",
 const pinField = () => page.getByLabel("PIN", { exact: true });
 const title = () => page.getByRole("heading", { level: 1 });
 const warning = () => page.getByRole("alert").filter({ hasText: "This took the place of" });
+const pinBlock = { kind: "secret", name: "pin", label: "PIN", digits: true, max: 8 };
 /** The sample form with nothing to fill in but the PIN. */
-function pinForm(name: string): State {
-	const pin = { kind: "secret", name: "pin", label: "PIN", digits: true, max: 8 };
-	return again(states.form, { title: name, blocks: [pin] });
-}
+const pinForm = (name: string) => again(states.form, { title: name, blocks: [pinBlock] });
 
 it("gives a form that took another one's place nothing that was typed for that one", async () => {
 	const before = pinForm("Pair a device");
@@ -510,6 +508,10 @@ it("takes no click and no tick in the first second in another form's place", asy
 	// Entries stay with their own form, also when the next one has the same title.
 	expect(await entered()).toEqual(["", ""]);
 	await page.clock.fastForward(1_000);
+	// The second of the form before doesn't count for the next one.
+	await update(replacing(replacing(states.form), { title: "Forget it all" }));
+	await browserExpect(title()).toHaveText("Forget it all");
+	await page.clock.fastForward(1_000);
 	for (const control of [box, forget, button("Go on"), pinField()]) {
 		await browserExpect(control).toBeDisabled();
 		await control.click({ force: true });
@@ -530,6 +532,19 @@ it("takes no click and no tick in the first second in another form's place", asy
 	await forget.click();
 	await browserExpect.poll(() => asked.length).toBe(1);
 	expect(asked[0]?.body).toMatchObject({ action: "forget" });
+});
+
+it("shows the top of a form in another one's place, even with a problem further down", async () => {
+	const lines = Array.from({ length: 40 }, (_, line) => ({ kind: "text", text: `Line ${line}` }));
+	const problem = "Your PIN has changed.";
+	const before = again(states.form, { blocks: [...lines, pinBlock], problem });
+	await open(before);
+	await browserExpect(page.getByText(problem)).toBeInViewport();
+	await browserExpect(title()).not.toBeInViewport();
+	await update(replacing(before));
+	await browserExpect(warning()).toBeInViewport();
+	await browserExpect(title()).toBeInViewport();
+	await browserExpect(page.getByText(problem)).not.toBeInViewport();
 });
 
 it("says that it took another form's place until a press of its own", async () => {

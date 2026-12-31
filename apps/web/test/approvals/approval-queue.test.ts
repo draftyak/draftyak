@@ -349,6 +349,19 @@ describe("ApprovalQueue", () => {
 		expect(retry.mock.calls).toEqual([[ITEM], [ITEM]]);
 	});
 
+	it("leads to the trusted window for a message that the app shows only there", () => {
+		const { approvals } = approvalsHarness();
+		const missing = { [ITEM]: "failed" } as const;
+		const onRetryReview = vi.fn();
+		render(createElement(ApprovalQueue, { items: [item()], missing, onRetryReview, approvals }));
+		expect(
+			screen.getByText("This page can't show the message. The trusted window shows all of it."),
+		).toBeDefined();
+		expect(screen.getAllByRole("button").map((each) => each.textContent)).toEqual([
+			"Open the trusted window",
+		]);
+	});
+
 	it("distinguishes an empty queue from invalid duplicate item DATA", () => {
 		const rendered = render(createElement(ApprovalQueue, { items: [] }));
 		expect(screen.getByText("No proposals awaiting approval")).toBeDefined();

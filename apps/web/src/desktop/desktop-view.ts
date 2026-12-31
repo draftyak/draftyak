@@ -31,7 +31,8 @@ export function sameAccess(left: DeviceStatus, right: DeviceStatus): boolean {
 }
 
 export function deviceReview(device: DeviceRecord): DesktopReview | null {
-	return device.revoked || device.keyClass === "dev" || device.capabilities.length > 0
+	// One from before a restore has to be paired again first. The hub then knows it as a new device.
+	return device.revoked || device.keyClass === "dev" || device.confirmedEpoch !== null
 		? null
 		: { kind: "pair-confirm", ids: [device.id], preset: "desktop" };
 }

@@ -87,6 +87,9 @@ it("says what helps where another try can't", () => {
 	expect(refusalText("HUB_MODE_NEWER")).toMatch(/Update DraftYak/);
 	expect(refusalText("HUB_ENDING")).toMatch(/Open it again/);
 	expect(refusalText("PANEL_BUSY")).toMatch(/other window.*Finish or close that there/);
+	expect(refusalText("RESTORE_FOLDER_NOT_EMPTY")).toMatch(
+		/never replaces them.*go on with that hub, choose "On this computer".*move its folder named draftyak.*first screen.*can't be opened any more/,
+	);
 });
 
 it("explains any other code in general", () => {

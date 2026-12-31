@@ -236,9 +236,7 @@ describe("the backup card", () => {
 		expect(port.asked).toContain("choose");
 		expect(names()).toEqual([BACK_UP, STOP]);
 		await change(port, { step: "waiting", code: "BACKUP_NAME_TAKEN" });
-		expect(alerted()).toMatch(
-			/doesn't replace it.*Choose another name[.] Code: BACKUP_NAME_TAKEN$/,
-		);
+		expect(alerted()).toMatch(/doesn't replace it.*needs another name[.] Code: BACKUP_NAME_TAKEN$/);
 	});
 
 	it("stops a backup without a word of alarm", async () => {
