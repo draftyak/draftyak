@@ -161,13 +161,17 @@ pub fn run(around: &dyn Around, operation: &str, device: &str, name: &str) -> Re
             Err(why) => why,
         };
         hub.goes_on()?;
-        around.tell(Step::Waiting(why));
-        let again = around.again(file.remaining);
-        hub.goes_on()?;
-        if !again {
-            return Err(Refusal::Gone);
+        loop {
+            around.tell(Step::Waiting(why));
+            let again = around.again(file.remaining.max(LOOK));
+            hub.goes_on()?;
+            // The hub's hour stands still while its computer sleeps, so only the hub can say that
+            // it is over.
+            file = hub.file(Refusal::Gone)?;
+            if again {
+                break;
+            }
         }
-        file = hub.file(Refusal::Gone)?;
     };
     let mut digest = Sha256::new();
     let mut saved = 0;
