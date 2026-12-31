@@ -128,7 +128,7 @@ it("leaves an item alone that got its approval in the last millisecond", async (
 	expect(expireNativeOutboxPending(f.target, won.id)).toBe(false);
 });
 
-it("gives the draft back for a new proposal and leaves nothing to a restore", async () => {
+it("gives the draft back for a new proposal, which alone is left to a restore", async () => {
 	const f = await setup(),
 		p = proposal(f, { requiredApprovals: 2 });
 	await approveOnce(f, p.id);
@@ -151,8 +151,10 @@ it("gives the draft back for a new proposal and leaves nothing to a restore", as
 			resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx),
 			resetNativeApprovalStorageForRestoreInTransaction(restore, tx),
 		]),
-	).toEqual([0, 0, 1]);
+	).toEqual([0, 1, 1]);
 	expect(old()).toEqual(before);
+	expect(stored(f, id)).toMatchObject({ state: "NEEDS_REAPPROVAL", stateReason: "restored" });
+	expect(approvalRows(f, id)).toMatchObject([{ consumed_at: null, void_reason: "restored" }]);
 });
 
 it("changes nothing for an unknown item or one that is no longer waiting for approval", async () => {

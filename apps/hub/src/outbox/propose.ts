@@ -162,6 +162,13 @@ const terminal = new Set<OutboxState>([
 	"SUPERSEDED",
 	"EXPIRED",
 ]);
+/** What a restore ends, because the original hub may have sent it since the backup was made. */
+const endedByRestore = new Set<OutboxState>([
+	"PENDING_APPROVAL",
+	"APPROVED",
+	"SCHEDULED",
+	"SENDING",
+]);
 /** Why an open item may be stopped from outside. Every other reason has a path of its own. */
 export const NATIVE_OUTBOX_VOID_REASONS = [
 	"new_reply",
@@ -680,9 +687,7 @@ export class NativeOutboxProposals {
 				expiredAt < before.expiresAt
 			)
 				refused();
-		} else if (before.state !== "APPROVED" && before.state !== "SCHEDULED" && !sending) {
-			refused();
-		}
+		} else if (!endedByRestore.has(before.state)) refused();
 		const current = apply(revision.currentInTransaction, this.#revisions, [tx, before.binding]);
 		if (
 			current.lockId !== before.lockId ||
@@ -785,7 +790,7 @@ export class NativeOutboxProposals {
 					const outboxId = id(row.id);
 					if (outboxId <= after) refused();
 					const loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
-					if (["APPROVED", "SCHEDULED", "SENDING"].includes(loaded.record.state)) {
+					if (endedByRestore.has(loaded.record.state)) {
 						this.#restoreOne(tx, loaded);
 						changed = integer(changed + 1, 1);
 					}

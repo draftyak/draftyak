@@ -342,16 +342,17 @@ describe("proposal restore in the original native write", () => {
 		["chat", "slack.content"],
 		["email", "gmail.content"],
 	] as const) {
-		test(`reduces approved and scheduled ${channel} DATA with freeze release and fixed invalidations`, async () => {
+		test(`reduces waiting, approved and scheduled ${channel} DATA with freeze release and fixed invalidations`, async () => {
 			const f = await fixture();
 			const items = f.store.write((tx) => [
+				f.seed(tx, "PENDING_APPROVAL", channel),
 				f.seed(tx, "APPROVED", channel),
 				f.seed(tx, "SCHEDULED", channel),
 			]);
 			f.wall += 1_000;
 			expect(
 				f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
-			).toBe(2);
+			).toBe(3);
 			for (const item of items) {
 				const saved = f.target.write((tx) => f.target.get(tx, item.id));
 				expect(saved).toEqual({
@@ -419,7 +420,6 @@ describe("proposal restore in the original native write", () => {
 	test("preserves every nonselected proposal state and its settled history byte for byte", async () => {
 		const f = await fixture();
 		const states: State[] = [
-			"PENDING_APPROVAL",
 			"RETRY_WAIT",
 			"UNKNOWN",
 			"SENT",
