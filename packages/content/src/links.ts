@@ -16,7 +16,7 @@ export interface LinkTarget {
 }
 
 const ADDRESS = /^https?:\/\/([a-z0-9._-]+|\[[0-9a-f:]+\])(?::[1-9]\d*)?\/[!-~]*$/;
-/** Signs that the URL standard leaves in a query or a fragment, and that could end an argument. */
+/** Signs that could end an argument. The URL standard leaves some of them in a query or a fragment. */
 const UNSAFE = /["<>\\^`{|}]/g;
 const OCTET = "(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)";
 /** No 0.0.0.0/8, multicast or reserved address. */
@@ -36,17 +36,16 @@ function reachable(host: string): boolean {
 
 /** Undefined for anything but an http or https link: such a link isn't even shown. */
 export function linkTarget(value: string): LinkTarget | undefined {
-	let url: URL;
-	try {
-		url = new URL(value.replace(INVISIBLE, "").trim());
-	} catch {
-		return undefined;
-	}
+	const exact = URL.parse(value);
+	// An address that is only one without its invisible signs opens nowhere, but its host is shown.
+	const url = exact ?? URL.parse(value.replace(INVISIBLE, "").trim());
+	if (url === null) return undefined;
 	const { hostname: host, href, password, protocol, username } = url;
 	if ((protocol !== "http:" && protocol !== "https:") || !/^[!-~]+$/.test(host)) return undefined;
 	const address = href.replace(UNSAFE, encodeURIComponent);
 	// A name before the host exists to deceive, or is a password: such a link is never opened.
 	const opens =
+		exact !== null &&
 		!username &&
 		!password &&
 		address.length <= MAX_LINK_ADDRESS &&
