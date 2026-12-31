@@ -206,6 +206,12 @@ describe("before the application", () => {
 			"openSetup",
 			"The PIN window is open. Go on there.",
 		],
+		[
+			{ hub: "ready", device: "unconfirmed" },
+			"Use a hub on another computer",
+			"forget",
+			"The window that asks you first is open. Go on there.",
+		],
 		[{ hub: "ready" }, "See what helps", "forget", "The window that helps is open. Go on there."],
 		[
 			{ mode: "connect", hub: "off" },
@@ -227,7 +233,7 @@ describe("before the application", () => {
 		],
 		[{ hub: "ready", device: "locked" }, "Try again", "retry", "DraftYak tried again."],
 	] satisfies readonly (readonly [Partial<ShellState>, string, string, string])[])(
-		"with %j opens one window for a double click and keeps the focus on the button",
+		"with %j opens one window for a double click on %j and keeps the focus there",
 		async (changes, name, command, done) => {
 			await open(shellState(changes));
 			const button = screen.getByRole("button", { name });

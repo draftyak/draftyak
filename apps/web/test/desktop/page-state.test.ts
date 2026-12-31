@@ -155,7 +155,7 @@ describe("what the page shows", () => {
 		[shell("hub", "ready", "changed"), /doesn't belong to its hub/, ["forget"]],
 		[shell("connect", "off", "changed"), /doesn't belong to that hub/, ["forget"]],
 		[shell("hub", "ready", "none"), /isn't connected to its hub/, ["forget"]],
-		[shell("hub", "ready", "unconfirmed"), /Set your PIN/, ["openSetup"]],
+		[shell("hub", "ready", "unconfirmed"), /Set your PIN/, ["openSetup", "forget"]],
 		[shell("connect", "off", "none"), /Connect to your hub/, ["openPairing"]],
 		[shell("connect", "off", "unconfirmed"), /has to confirm/, ["openPairing", "forget"]],
 		[shell("hub", "off", "confirmed"), /isn't running/, ["retry"]],

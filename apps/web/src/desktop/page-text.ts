@@ -111,7 +111,10 @@ const TEXTS: Readonly<Record<StatusScreen, Text>> = {
 			"Your hub is running. What is left is your PIN: nothing goes out before you approve it, and you approve with the PIN. Until it is set, you see nothing here.",
 			OWN_WINDOW,
 		],
-		actions: [openWindow("openSetup", "Open the PIN window", "PIN window")],
+		actions: [
+			openWindow("openSetup", "Open the PIN window", "PIN window"),
+			openWindow("forget", "Use a hub on another computer", "window that asks you first"),
+		],
 	},
 	apart: {
 		title: "This computer isn't connected to its hub",
