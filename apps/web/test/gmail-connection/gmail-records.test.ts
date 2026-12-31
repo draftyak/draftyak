@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import type { components } from "@draftyak/client";
 import { AccountMode, AccountStatus } from "@draftyak/protocol/entities/common";
+import { PluginErrorCode } from "@draftyak/protocol/errors";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import {
 	AccountPage,
@@ -13,16 +14,26 @@ import {
 	GMAIL_HISTORY_DAYS,
 	GmailFlowStart,
 	GmailFlowStatus,
+	MailboxPage,
+	mailState,
 } from "../../src/gmail-connection/gmail-records.ts";
 import {
 	ACCOUNT_STATES,
 	CLEANUPS,
+	MAIL_STATES,
 	MODE_MEANINGS,
 	PHASES,
 	REASONS,
 	REPLACED_CLEANUPS,
 } from "../../src/gmail-connection/gmail-texts.ts";
-import { accountPage, gmailFlow, id, mailbox } from "../desktop/desktop-fixtures.ts";
+import {
+	accountPage,
+	gmailFlow,
+	id,
+	mailbox,
+	mailboxPage,
+	mailRecord,
+} from "../desktop/desktop-fixtures.ts";
 
 type Published = components["schemas"];
 type Fixed<Value> = { readonly [Key in keyof Value]: Fixed<Value[Key]> };
@@ -74,6 +85,9 @@ describe("the hub's lists and the words for them", () => {
 
 it("types accounts and sign-ins as the hub's API description does", () => {
 	expectTypeOf<Published["draftyak.native.AccountPage"]>().toExtend<AccountPage>();
+	expectTypeOf<Fixed<MailboxPage>>().toEqualTypeOf<
+		Fixed<Published["draftyak.native.MailboxPage"]>
+	>();
 	expectTypeOf<Fixed<GmailFlowStatus>>().toEqualTypeOf<
 		Fixed<Published["draftyak.native.GmailFlowStatus"]>
 	>();
@@ -105,6 +119,58 @@ describe("account pages", () => {
 		["more than the hub reports", { ...accountPage([]), token: "DYTEST-token" }],
 	])("refuses %s", (_name, page) => {
 		expect(AccountPage.safeParse(page).success).toBe(false);
+	});
+});
+
+describe("how current a mailbox is", () => {
+	const NOW = 1_750_000_000_000;
+	const MINUTE = 60_000;
+
+	it("accepts what the hub reports, and a next position at the last mailbox", () => {
+		const page = mailboxPage(
+			[
+				mailRecord(50, { syncedAt: NOW }),
+				mailRecord(51, { syncedAt: null, stopCode: "AUTH_REVOKED", generation: 3 }),
+			],
+			id(51),
+		);
+		expect(MailboxPage.parse(page)).toEqual(page);
+	});
+
+	it.each<[string, unknown]>([
+		["the same mailbox twice", mailboxPage([mailRecord(50), mailRecord(50)])],
+		["a next position that skips", mailboxPage([mailRecord(50)], id(51))],
+		["a next position without mailboxes", mailboxPage([], id(50))],
+		["more than fifty", mailboxPage(Array.from({ length: 51 }, (_, at) => mailRecord(at)))],
+		["an unknown reason", mailboxPage([mailRecord(50, { stopCode: "DYTEST" as "TRANSIENT" })])],
+		["a time before all times", mailboxPage([mailRecord(50, { syncedAt: -1 })])],
+		["more than the hub reports", { ...mailboxPage([]), token: "DYTEST-token" }],
+	])("refuses %s", (_name, page) => {
+		expect(MailboxPage.safeParse(page).success).toBe(false);
+	});
+
+	it("calls a mailbox current only while the hub still asks and had everything just now", () => {
+		const at = (syncedAt: number | null) => mailState(mailRecord(50, { syncedAt }), NOW);
+		expect([NOW, NOW - 5 * MINUTE, NOW + 5 * MINUTE].map(at)).toEqual(Array(3).fill("current"));
+		expect(at(NOW - 5 * MINUTE - 1)).toBe("behind");
+		expect(at(NOW + 5 * MINUTE + 1)).toBe("unclear");
+		expect(at(null)).toBe("first");
+		expect(mailState(undefined, NOW)).toBe("unknown");
+		for (const stopCode of PluginErrorCode.options)
+			for (const syncedAt of [NOW, null])
+				expect(mailState(mailRecord(50, { stopCode, syncedAt }), NOW)).toMatch(
+					/^(?:refused|too-much|stopped)$/,
+				);
+	});
+
+	it("has its own words for every state, and none that promises mail but for a current one", () => {
+		const words = Object.entries(MAIL_STATES);
+		expect(new Set(words.map(([, text]) => text)).size).toBe(words.length);
+		expect(MAIL_STATES.current).toBe(ACCOUNT_STATES.active);
+		for (const [state, text] of words) {
+			expect(text).toMatch(/^(?:Connected|Not up to date).*[.]$/s);
+			if (state !== "current") expect(text).toMatch(/up to date/);
+		}
 	});
 });
 

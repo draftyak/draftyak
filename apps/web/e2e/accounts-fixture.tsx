@@ -6,7 +6,11 @@ import { DesktopScreens } from "../src/desktop/DesktopScreens.tsx";
 import type { DesktopBridge, DesktopCall, DesktopReply } from "../src/desktop/desktop-bridge.ts";
 import { createDesktopController } from "../src/desktop/desktop-controller.ts";
 import { createDesktopPlatform } from "../src/desktop/desktop-platform.ts";
-import type { AccountPage, GmailFlowStatus } from "../src/gmail-connection/gmail-records.ts";
+import type {
+	AccountPage,
+	GmailFlowStatus,
+	MailboxPage,
+} from "../src/gmail-connection/gmail-records.ts";
 import { createEventSession } from "../src/platform/event-session.ts";
 import "./fixture.css";
 
@@ -94,6 +98,17 @@ function start(body: Uint8Array | null): GmailFlowStatus {
 	};
 }
 
+/** The first mailbox has stood still for long, and no other was ever up to date. */
+function mailboxes(): MailboxPage {
+	const records = page.accounts.map(({ account, generation }, at) => ({
+		accountId: account.id,
+		generation,
+		syncedAt: at === 0 ? Date.UTC(2026, 0, 2, 9) : null,
+		stopCode: null,
+	}));
+	return { mailboxes: records, nextId: null };
+}
+
 /** The hub lists a new mailbox as soon as it is connected. */
 function connect({ accountId, alias, address, mode }: GmailFlowStatus): void {
 	const [known] = page.accounts;
@@ -110,6 +125,8 @@ function answer({ operation, body }: DesktopCall): DesktopReply {
 			return reply({ epoch: 1, devices: [], nextId: null });
 		case "pageAccounts":
 			return reply(page);
+		case "pageMailboxes":
+			return reply(mailboxes());
 		case "startGmailFlow":
 			flow = start(body);
 			break;

@@ -9,6 +9,7 @@ import {
 	GMAIL_FLOW_REASONS,
 	type GmailFlowStatus,
 	isRunning,
+	type MailboxRecord,
 } from "../../src/gmail-connection/gmail-records.ts";
 import {
 	ACCOUNT_STATES,
@@ -28,6 +29,8 @@ import {
 	gmailFlow,
 	id,
 	mailbox,
+	mailboxPage,
+	mailRecord,
 	reply,
 	status,
 	without,
@@ -133,6 +136,71 @@ describe("the list of accounts", () => {
 		expect(offered).toEqual(
 			state === "disconnecting" ? [] : ["Sign in again to dytest-50", "Disconnect dytest-50"],
 		);
+	});
+
+	const LONG_AGO = Date.UTC(2026, 0, 2, 9);
+	it.each<[string, Partial<MailboxRecord>, string]>([
+		["has stood still", {}, "The hub catches up by itself as soon as it can."],
+		["never was", { syncedAt: null }, "has not finished fetching its mail for the first time."],
+		[
+			"lost its sign-in",
+			{ stopCode: "AUTH_REVOKED" },
+			"Google refuses its sign-in. Sign in again.",
+		],
+		["holds too much", { stopCode: "UNSUPPORTED" }, "add it again with fewer days."],
+		["has stopped", { stopCode: "INVALID_INPUT" }, "Sign in again to start it anew."],
+	])("says that a mailbox that %s is not up to date, and since when", async (...given) => {
+		const [, changes, words] = given;
+		await open(({ answers }) => {
+			answers.pageMailboxes = mailboxPage([mailRecord(50, { syncedAt: LONG_AGO, ...changes })]);
+		});
+		const shown = row("dytest-50").textContent;
+		expect(shown).toContain("Not up to date");
+		expect(shown).toContain(words);
+		expect(shown).not.toContain("Connected");
+		expect(shown).toContain(
+			changes.syncedAt === null
+				? "Last up to dateNot yet"
+				: "Last up to date2026-01-02 09:00:00 UTC",
+		);
+	});
+
+	it("calls a mailbox connected while the hub keeps it up to date, with the time", async () => {
+		const syncedAt = Date.now() - 4 * 60_000;
+		await open(({ answers }) => {
+			answers.pageMailboxes = mailboxPage([mailRecord(50, { syncedAt })]);
+		});
+		const shown = row("dytest-50");
+		expect(shown.querySelector("p")?.textContent).toBe("Connected.");
+		expect(shown.textContent).toContain("Last up to date");
+		expect(shown.querySelector(`time[datetime="${new Date(syncedAt).toISOString()}"]`)).not.toBe(
+			null,
+		);
+	});
+
+	it.each<[string, unknown]>([
+		["nothing", undefined],
+		["that it is locked", 503],
+		["what fails the checks", { ...mailboxPage([]), token: "DYTEST-token" }],
+		["nothing of this mailbox", mailboxPage([])],
+		["how it was before the last sign-in", mailboxPage([mailRecord(50, { generation: 2 })])],
+	])("promises no mail when the hub answers %s", async (_name, answer) => {
+		await open(({ answers }) => {
+			answers.pageMailboxes = answer;
+		});
+		const shown = row("dytest-50");
+		expect(shown.querySelector("p")?.textContent).toBe(
+			"Connected. The hub did not say whether its mail is up to date.",
+		);
+		expect(shown.textContent).not.toContain("Last up to date");
+	});
+
+	it("promises no mail when the hub's clock is far ahead of this device's", async () => {
+		await open(({ answers }) => {
+			answers.pageMailboxes = mailboxPage([mailRecord(50, { syncedAt: Date.now() + 3_600_000 })]);
+		});
+		expect(row("dytest-50").textContent).toContain("clock");
+		expect(row("dytest-50").textContent).not.toContain("Connected.dytest");
 	});
 
 	it("says what a read-only account cannot do and offers nothing of it", async () => {

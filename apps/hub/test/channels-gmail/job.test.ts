@@ -133,6 +133,33 @@ describe("polling", () => {
 		expect(box.messages()).toHaveLength(2);
 	});
 
+	it.each(["AUTH_EXPIRED", "PERMISSION_DENIED", "INVALID_INPUT", "UNSUPPORTED"] as const)(
+		"goes on after %s with growing pauses, also when the hub is started again",
+		async (code) => {
+			const { box, untilCall } = await setup();
+			box.answers.push(refusal(code), reply(page("gi1.c.one", [mail(1)], true)), refusal(code));
+			expect([await untilCall(0), await untilCall(HOUR_MS)]).toEqual([0, 30_000]);
+			expect(await untilCall(0)).toBe(0);
+			box.answers.push(reply(page("gh1.p.100", [mail(2)])));
+			await box.restart();
+			expect(await untilCall(HOUR_MS)).toBe(60_000);
+			const paged = box.calls.map(({ request }) => "cursor" in request);
+			expect(paged).toEqual([false, false, true, true]);
+			expect(box.messages()).toHaveLength(2);
+			const waits: number[] = [];
+			for (let attempt = 1; attempt <= 9; attempt++) {
+				box.answers.push(refusal(code));
+				waits.push((await untilCall(HOUR_MS)) / 1_000);
+				await box.restart();
+			}
+			expect(waits).toEqual([30, 30, 60, 120, 240, 480, 900, 900, 900]);
+			box.answers.push(reply(page("gh1.p.101", [mail(3)])));
+			expect(await untilCall(HOUR_MS)).toBe(60_000);
+			expect(box.messages()).toHaveLength(3);
+			expect(box.state()).toMatchObject({ historyId: "101", stopCode: null });
+		},
+	);
+
 	it("stops on revoked access, says why, and goes on when it is resumed", async () => {
 		const { box, polling, untilCall } = await setup();
 		box.answers.push(reply(page("gh1.p.100", [mail(1)])), refusal("AUTH_REVOKED"));
@@ -227,6 +254,92 @@ describe("polling", () => {
 		// It was no success, so the next failure is the second one.
 		expect(await untilCall(HOUR_MS)).toBe(60_000);
 		expect(box.state()).toMatchObject({ historyId: "100", stopCode: null });
+	});
+
+	describe("after a start with a clock that is hours ahead", () => {
+		const AHEAD_MS = 5 * HOUR_MS;
+		/** A mailbox in the middle of a pass, on a computer that was off for the night. */
+		async function ahead(...pages: ReturnType<typeof reply>[]) {
+			const h = await setup();
+			h.box.answers.push(...pages);
+			for (let left = pages.length; left > 0; left--) await h.untilCall(HOUR_MS);
+			h.box.clock.advance(9 * HOUR_MS);
+			await h.box.restart();
+			const { clock } = h.box;
+			clock.setWall(clock.wall + AHEAD_MS);
+			return { ...h, setRight: () => clock.setWall(clock.wall - AHEAD_MS) };
+		}
+		const quiet = () => reply(page("gh1.p.100"));
+
+		it.each([
+			["after a poll", quiet, false],
+			["after a poll and a restart", quiet, true],
+			["after a failed poll", () => refusal("TRANSIENT"), false],
+			["after a failed poll and a restart", () => refusal("TRANSIENT"), true],
+		])("goes on %s once it is set right", async (_name, first, again) => {
+			const { box, setRight, step, untilCall } = await ahead(quiet(), quiet());
+			box.answers.push(first());
+			expect(await untilCall(0)).toBe(0);
+			await step();
+			box.clock.advance(5_000);
+			setRight();
+			if (again) await box.restart();
+			box.answers.push(reply(page("gh1.p.101", [mail(1)])));
+			expect(await untilCall(HOUR_MS)).toBeLessThanOrEqual(30_000);
+			expect(box.messages()).toHaveLength(1);
+		});
+
+		it("still waits as long as Google asked, also after a restart", async () => {
+			const { box, setRight, untilCall } = await ahead(quiet(), quiet());
+			box.answers.push(refusal("RATE_LIMITED", HOUR_MS));
+			expect(await untilCall(0)).toBe(0);
+			setRight();
+			await box.restart();
+			box.answers.push(quiet());
+			expect(await untilCall(HOUR_MS)).toBe(HOUR_MS);
+		});
+
+		it("goes on when it is set right while the first poll runs", async () => {
+			const { box, setRight, untilCall } = await ahead(quiet(), quiet());
+			box.answers.push(() => {
+				setRight();
+				return refusal("TRANSIENT");
+			});
+			expect(await untilCall(0)).toBe(0);
+			await box.restart();
+			box.answers.push(reply(page("gh1.p.101", [mail(1)])));
+			expect(await untilCall(HOUR_MS)).toBe(30_000);
+			expect(box.messages()).toHaveLength(1);
+		});
+
+		it("goes on with a listing that stored a page before it is set right", async () => {
+			const { box, setRight, untilCall } = await ahead(reply(page("gi1.w.one", [mail(1)], true)));
+			box.answers.push(reply(page("gi1.w.two", [mail(2)], true)));
+			expect(await untilCall(0)).toBe(0);
+			setRight();
+			box.answers.push(reply(page("gh1.p.100", [mail(3)])));
+			expect(await untilCall(HOUR_MS)).toBe(0);
+			expect(box.calls.at(-1)?.request).toMatchObject({ mode: "initial", cursor: "gi1.w.two" });
+			expect(box.messages()).toHaveLength(3);
+		});
+
+		it("goes on with a page during which the hub was killed before it is set right", async () => {
+			const { box, setRight, step, untilCall } = await ahead(
+				reply(page("gi1.w.one", [mail(1)], true)),
+			);
+			const lost = held();
+			box.answers.push(lost.answer);
+			const running = step();
+			await settle();
+			await box.restart();
+			lost.end(refusal("TRANSIENT"));
+			await running;
+			setRight();
+			box.answers.push(reply(page("gh1.p.100", [mail(2)])));
+			expect(await untilCall(HOUR_MS)).toBeLessThanOrEqual(30_000);
+			expect(box.calls.at(-1)?.request).toMatchObject({ mode: "initial", cursor: "gi1.w.one" });
+			expect(box.messages()).toHaveLength(2);
+		});
 	});
 
 	it("does nothing for an account that is no longer connected", async () => {

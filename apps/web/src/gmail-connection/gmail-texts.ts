@@ -1,6 +1,11 @@
 import type { Account } from "@draftyak/protocol/entities/account";
 import type { DesktopErrorCode } from "../desktop/desktop-platform.ts";
-import type { GmailFlowCleanup, GmailFlowPhase, GmailFlowReason } from "./gmail-records.ts";
+import type {
+	GmailFlowCleanup,
+	GmailFlowPhase,
+	GmailFlowReason,
+	MailState,
+} from "./gmail-records.ts";
 import type { GmailSignInAction } from "./sign-in-state.ts";
 
 export const MODES: Readonly<Record<Account["mode"], string>> = {
@@ -19,6 +24,26 @@ export const ACCOUNT_STATES: Readonly<Record<Account["status"], string>> = {
 	paused: "Paused. The hub fetches nothing for it until the cause is gone.",
 	credential_lost: "Signed out. The hub has no permission for it any more.",
 	disconnecting: "Being disconnected. The hub is deleting what it keeps of it.",
+};
+
+const LASTING =
+	"If that takes hours, check the internet connection, your Google app and whether sync is paused.";
+/** What is said of an active mailbox instead, as its mail may still be out of date. */
+export const MAIL_STATES: Readonly<Record<MailState, string>> = {
+	current: ACCOUNT_STATES.active,
+	first: `Not up to date yet. The hub has not finished fetching its mail for the first time. ${LASTING}`,
+	behind: `Not up to date. The hub catches up by itself as soon as it can. ${LASTING}`,
+	refused:
+		"Not up to date. The hub no longer fetches its mail, because Google refuses its sign-in. " +
+		"Sign in again.",
+	"too-much":
+		"Not up to date. The hub no longer fetches its mail, because the days you chose hold too much. " +
+		"Disconnect it and add it again with fewer days.",
+	stopped: "Not up to date. The hub no longer fetches its mail. Sign in again to start it anew.",
+	unclear:
+		"Connected. Whether its mail is up to date cannot be said, because the hub's clock and this " +
+		"device's clock differ.",
+	unknown: "Connected. The hub did not say whether its mail is up to date.",
 };
 
 /** null: not answered yet. Google tells the hub nothing about it, so only the owner knows. */

@@ -24,14 +24,15 @@ const DEFAULT_MAX_ATTEMPTS = 8;
 const DEFAULT_MAX_BACKOFF_MS = 15 * 60_000;
 const INVALID_INPUT = "Invalid Gmail poll retry input";
 
+// Of Google's refusals only a sign-in that has ended is final. Any other can pass by itself.
 const retryable: Readonly<Record<PluginErrorResult["code"], boolean>> = Object.freeze({
-	AUTH_EXPIRED: false,
+	AUTH_EXPIRED: true,
 	AUTH_REVOKED: false,
 	RATE_LIMITED: true,
 	QUOTA_EXCEEDED: true,
 	CURSOR_EXPIRED: false,
 	NOT_FOUND: false,
-	PERMISSION_DENIED: false,
+	PERMISSION_DENIED: true,
 	TRANSIENT: true,
 	INVALID_INPUT: false,
 	UNSUPPORTED: false,

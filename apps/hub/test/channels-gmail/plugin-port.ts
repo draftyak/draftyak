@@ -57,6 +57,8 @@ export class PluginChannel implements GmailChannelPort {
 	readonly unlisted: Set<string> = new Set();
 	/** Changes the mailbox after a read, while the plugin is still at work. */
 	onRead: ((path: string) => void) | undefined;
+	/** Answers a read in place of the mailbox, or refuses it as the hub does. */
+	inPlace: ((path: string) => Response | HostError | undefined) | undefined;
 	revoked = false;
 	readonly #now: () => number;
 	#process = 1;
@@ -100,15 +102,20 @@ export class PluginChannel implements GmailChannelPort {
 			units += cost(url);
 			const path = url.pathname.slice(API.length);
 			this.reads.push(path);
-			const response = await this.fake.fetch(url, {
-				method: request.method,
-				headers: [
-					...request.headers.map(([name, value]) => [name, value] as [string, string]),
-					["authorization", `Bearer ${TOKEN}`],
-				],
-			});
+			const other = this.inPlace?.(path);
+			if (other instanceof HostError) throw other;
+			const response =
+				other ??
+				(await this.fake.fetch(url, {
+					method: request.method,
+					headers: [
+						...request.headers.map(([name, value]) => [name, value] as [string, string]),
+						["authorization", `Bearer ${TOKEN}`],
+					],
+				}));
 			this.onRead?.(path);
-			const headers: [string, string][] = [["content-type", "application/json"]];
+			const type = other?.headers.get("content-type") ?? "application/json";
+			const headers: [string, string][] = [["content-type", type]];
 			if (save && request.saveAs && response.status === 200) {
 				const saved = await writeJsonMember(
 					createJsonMemberDecoder("raw"),

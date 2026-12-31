@@ -50,12 +50,17 @@ const STALE_MS = 5_000;
 const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
 
+type Waiting = Extract<GmailPollingSnapshot, { readonly phase: "waiting" }>;
+
 function due(
 	{ revision }: { readonly revision: number },
-	nextDueMs: number,
+	fromMs: number,
+	waitMs = 0,
 	attempt = 0,
 ): GmailPollingSnapshot {
-	return restoreGmailPollingState({ version: 1, revision, attempt, phase: "waiting", nextDueMs });
+	const nextDueMs = fromMs + waitMs;
+	const state = { version: 1, revision, attempt, phase: "waiting", nextDueMs, fromMs };
+	return restoreGmailPollingState(state);
 }
 
 /** A stored wait, and its end by the clock that nobody can set back. */
@@ -136,11 +141,8 @@ export class GmailPolling implements GmailAccountTask {
 			if (!snapshot) {
 				snapshot = due({ revision: 0 }, now);
 				this.#swap(sql, account, snapshot);
-			} else if (
-				snapshot.phase === "waiting" &&
-				this.#over(account, snapshot.revision, snapshot.nextDueMs - now)
-			) {
-				snapshot = due({ revision: snapshot.revision + 1 }, now, snapshot.attempt);
+			} else if (snapshot.phase === "waiting" && this.#over(account, snapshot, now)) {
+				snapshot = due({ revision: snapshot.revision + 1 }, now, 0, snapshot.attempt);
 				this.#swap(sql, account, snapshot);
 			}
 			const transition = advanceGmailPolling(snapshot, { kind: "tick", nowMs: now });
@@ -154,20 +156,23 @@ export class GmailPolling implements GmailAccountTask {
 	}
 
 	/** Whether a wait has ended before its due time, because the clock was set back since. */
-	#over({ accountId, generation }: MetadataAccountRef, revision: number, leftMs: number): boolean {
+	#over({ accountId, generation }: MetadataAccountRef, stored: Waiting, nowMs: number): boolean {
+		const { revision, nextDueMs, fromMs = nowMs } = stored;
 		// No provider may ask for a longer wait.
-		if (leftMs > JOB_MAX_RETRY_MS) return true;
+		if (nextDueMs - nowMs > JOB_MAX_RETRY_MS) return true;
 		const now = this.#services.clock.monotonicMs();
 		const wait = this.#waits.get(accountId);
 		if (wait?.generation === generation && wait.revision === revision)
-			return leftMs > 0 && now >= wait.endsAt;
-		this.#waits.set(accountId, { generation, revision, endsAt: now + leftMs });
+			return nextDueMs > nowMs && now >= wait.endsAt;
+		// A wait that began later than now is from before the clock was set back. It starts over.
+		const endsAt = now + nextDueMs - Math.max(nowMs, fromMs);
+		this.#waits.set(accountId, { generation, revision, endsAt });
 		return false;
 	}
 
 	#finish(
 		account: MetadataAccountRef,
-		{ runRevision, attempt }: GmailPollingRun,
+		{ runRevision, attempt, startedAtMs }: GmailPollingRun,
 		outcome: GmailPollingCompletionOutcome,
 	): GmailTaskStep {
 		const nowMs = integer(this.#services.clock.wallMs());
@@ -184,13 +189,14 @@ export class GmailPolling implements GmailAccountTask {
 				});
 				if (transition.kind !== "update") return;
 				let next = transition.nextSnapshot;
+				if (next.phase === "waiting") next = { ...next, fromMs: Math.max(startedAtMs, nowMs) };
 				if (next.phase === "stopped" && next.reason === "policy-stop" && outcome.kind === "error") {
 					const { error } = outcome;
 					const first = { nowMs, attempt: 1, cancelled: false };
 					if (planGmailPollRetry(error, first).kind === "retry") {
 						const wait = Math.max(COOL_DOWN_MS, error.retryAfterMs ?? 0);
 						// Counted as a failed attempt, or resuming would cut this pause short.
-						next = due(next, nowMs + wait, 1);
+						next = due(next, nowMs, wait, 1);
 					} else setGmailSyncStop(sql, key, error.code);
 				}
 				this.#swap(sql, account, next);

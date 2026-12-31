@@ -1,6 +1,10 @@
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import type { AccountPage, GmailFlowStatus } from "../gmail-connection/gmail-records.ts";
+import type {
+	AccountPage,
+	GmailFlowStatus,
+	MailboxRecord,
+} from "../gmail-connection/gmail-records.ts";
 import type { OwnerSettingsState } from "../settings/settings-state.ts";
 import type { DesktopReview } from "./desktop-bridge.ts";
 import {
@@ -18,6 +22,8 @@ interface AccountsView {
 	readonly screen: "accounts";
 	readonly page: AccountPage;
 	readonly flow: GmailFlowStatus | null;
+	/** How current their mail is; null when the hub did not answer for it. */
+	readonly mailboxes: readonly MailboxRecord[] | null;
 }
 
 export type DesktopView =

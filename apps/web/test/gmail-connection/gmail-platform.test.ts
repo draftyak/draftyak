@@ -15,6 +15,8 @@ import {
 	gmailFlow,
 	id,
 	mailbox,
+	mailboxPage,
+	mailRecord,
 	reply,
 } from "../desktop/desktop-fixtures.ts";
 
@@ -34,8 +36,10 @@ describe("accounts and Gmail sign-ins over the desktop platform", () => {
 	it("names operations and ids, and sends only the choices of a start", async () => {
 		const page = accountPage([mailbox(50)], id(50));
 		const known = gmailFlow({ reconnect: true, accountId: id(50), mode: "read_only" });
+		const mail = mailboxPage([mailRecord(50), mailRecord(51, { syncedAt: null })], id(51));
 		const answers: Partial<Record<DesktopOperation, readonly unknown[]>> = {
 			pageAccounts: [page],
+			pageMailboxes: [mail],
 			getGmailFlow: [gmailFlow()],
 			startGmailFlow: [known, gmailFlow()],
 			cancelGmailFlow: [cancelled],
@@ -44,6 +48,7 @@ describe("accounts and Gmail sign-ins over the desktop platform", () => {
 		const bridge = fakeBridge(({ operation }) => reply(left.get(operation)?.pop()));
 		const platform = createDesktopPlatform(bridge);
 		await expect(platform.pageAccounts(id(49), signal())).resolves.toEqual(page);
+		await expect(platform.pageMailboxes(id(49), signal())).resolves.toEqual(mail);
 		await expect(platform.gmailFlow(signal())).resolves.toEqual(gmailFlow());
 		await expect(platform.startGmailFlow(fresh, signal())).resolves.toEqual(gmailFlow());
 		await expect(platform.startGmailFlow(again, signal())).resolves.toEqual(known);
@@ -56,6 +61,7 @@ describe("accounts and Gmail sign-ins over the desktop platform", () => {
 			]),
 		).toEqual([
 			["pageAccounts", id(49), null],
+			["pageMailboxes", id(49), null],
 			["getGmailFlow", null, null],
 			["startGmailFlow", null, fresh],
 			["startGmailFlow", null, again],
@@ -74,6 +80,7 @@ describe("accounts and Gmail sign-ins over the desktop platform", () => {
 
 	const asks: readonly [string, (platform: DesktopPlatform) => Promise<unknown>][] = [
 		["the accounts", (platform) => platform.pageAccounts(null, signal())],
+		["how current their mail is", (platform) => platform.pageMailboxes(null, signal())],
 		["the sign-in", (platform) => platform.gmailFlow(signal())],
 		["a start", (platform) => platform.startGmailFlow(fresh, signal())],
 		["a cancellation", (platform) => platform.cancelGmailFlow(id(60), signal())],
@@ -138,6 +145,7 @@ describe("accounts and Gmail sign-ins over the desktop platform", () => {
 			expect(await code(platform.startGmailFlow(start, signal()))).toBe("INVALID_REQUEST");
 		expect(await code(platform.cancelGmailFlow("../status", signal()))).toBe("INVALID_REQUEST");
 		expect(await code(platform.pageAccounts("dytest", signal()))).toBe("INVALID_REQUEST");
+		expect(await code(platform.pageMailboxes("dytest", signal()))).toBe("INVALID_REQUEST");
 		const review = { kind: "account.connect", ids: ["dytest"] } as const;
 		expect(await code(platform.openReview(review, signal()))).toBe("INVALID_REQUEST");
 		expect(bridge.calls).toEqual([]);

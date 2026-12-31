@@ -1,4 +1,5 @@
 import type { GmailBudget } from "@draftyak/fakes";
+import { HostError } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GmailPolling } from "../../src/channels/gmail/job.ts";
 import {
@@ -233,6 +234,48 @@ describe("a mailbox behind the real plugin", () => {
 		const read = channel.reads.filter((path) => path.startsWith("messages/m"));
 		// Only the reads that were refused had to be made again.
 		expect(read.length - 100).toBeLessThanOrEqual(4);
+	});
+
+	const reasoned = { error: { code: 403, errors: [{ reason: "accessNotConfigured" }] } };
+	const html = { status: 403, headers: { "content-type": "text/html" } };
+	it.each([
+		["a refusal of the owner's Google app", () => Response.json(reasoned, { status: 403 })],
+		["a web page that came in its place", () => new Response("<html>DYTEST</html>", html)],
+		["a refusal of the hub's own", () => new HostError("DENIED")],
+	])("reads everything although each read got %s at first", async (_what, refuse) => {
+		const { box, channel, add, ids } = await setup();
+		for (const id of ["one", "two"]) add(id, DAY_MS);
+		const polling = new GmailPolling(box.services);
+		const { signal } = new AbortController();
+		const refused = new Set<string>();
+		channel.inPlace = (path) => {
+			if (refused.has(path)) return undefined;
+			refused.add(path);
+			return refuse();
+		};
+		const until = async (count: number): Promise<number> => {
+			const before = box.clock.wallMs();
+			for (let turn = 0; turn < 200 && ids().length < count; turn++) {
+				const { waitMs, worked } = await polling.step(box.ref(), signal);
+				if (worked) continue;
+				box.clock.advance(waitMs);
+				await settle();
+			}
+			expect(ids()).toHaveLength(count);
+			return box.clock.wallMs() - before;
+		};
+		expect(await until(2)).toBeLessThan(10 * 60_000);
+		add("late", 0);
+		expect(await until(3)).toBeLessThan(5 * 60_000);
+		expect([...refused].toSorted()).toEqual([
+			"history",
+			"messages",
+			"messages/late",
+			"messages/one",
+			"messages/two",
+			"profile",
+		]);
+		expect(box.state().stopCode).toBeNull();
 	});
 
 	it("leaves out mail that was deleted before it was read", async () => {

@@ -349,13 +349,13 @@ describe("an unfinished pass", () => {
 		const polling = new GmailPolling(box.services);
 		box.bodyAnswers.push(refusal("AUTH_EXPIRED"), refusal("AUTH_EXPIRED"));
 		expect(await check()).toEqual({ worked: false, waitMs: 30_000 });
-		box.answers.push(refusal("AUTH_EXPIRED"));
+		box.answers.push(refusal("AUTH_REVOKED"));
 		for (let quarter = 0; quarter < 96; quarter++) {
 			await polling.step(box.ref(), stop.signal);
 			await check();
 			box.clock.advance(900_000);
 		}
-		expect(box.state().stopCode).toBe("AUTH_EXPIRED");
+		expect(box.state().stopCode).toBe("AUTH_REVOKED");
 		expect(box.bodyCalls).toHaveLength(1);
 		expect(journal()).toMatchObject({ completedAt: null });
 	});

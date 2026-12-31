@@ -140,13 +140,19 @@ describe("Gmail polling retry DATA", () => {
 		});
 	});
 
+	it("takes no refusal of Google for the end of a sign-in", () => {
+		for (const code of ["AUTH_EXPIRED", "PERMISSION_DENIED"] as const)
+			for (const attempt of [1, 2, 7, 8])
+				expect(planGmailPollRetry({ code }, { ...initial, attempt })).toEqual(
+					planGmailPollRetry(transient, { ...initial, attempt }),
+				);
+	});
+
 	it("does not mistake other error codes for polling limits", () => {
 		const codes: ErrorData["code"][] = [
-			"AUTH_EXPIRED",
 			"AUTH_REVOKED",
 			"CURSOR_EXPIRED",
 			"NOT_FOUND",
-			"PERMISSION_DENIED",
 			"INVALID_INPUT",
 			"UNSUPPORTED",
 			"SEND_REJECTED",
@@ -276,7 +282,7 @@ describe("Gmail polling retry DATA", () => {
 		const options = Object.freeze({ maxAttempts: 8, maxBackoffMs: 900_000 });
 		const result = planGmailPollRetry(error, state, options);
 		expect(Object.isFrozen(result)).toBe(true);
-		expect(Object.isFrozen(planGmailPollRetry({ code: "AUTH_EXPIRED" }, state))).toBe(true);
+		expect(Object.isFrozen(planGmailPollRetry({ code: "AUTH_REVOKED" }, state))).toBe(true);
 		const restoredError: ErrorData = JSON.parse(JSON.stringify(error));
 		const restoredState: State = JSON.parse(JSON.stringify(state));
 		expect(planGmailPollRetry(restoredError, restoredState, { ...options })).toEqual(result);

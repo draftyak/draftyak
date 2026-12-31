@@ -262,6 +262,63 @@ describe("a page that cannot be accepted", () => {
 	});
 });
 
+describe("a clock that was ahead by more than the chosen days", () => {
+	const AHEAD_MS = 8 * DAY_MS;
+
+	it.each([
+		["with mail", [mail(5)]],
+		["without any mail", []],
+	])("keeps nothing back that arrives in a mailbox %s", async (_name, had) => {
+		const { box, step, caughtUp } = await setup({ historyLimitDays: 7 });
+		await caughtUp(had);
+		box.clock.setWall(NOW + AHEAD_MS);
+		const past = mail(3, { internalDate: NOW - 7 * DAY_MS - 1 });
+		box.answers.push(reply(page("gh1.p.110", [mail(1), mail(2), past])));
+		expect(await step()).toEqual(DONE(3));
+		const wanted = [mail(1), mail(2), ...had].map(({ providerId }) => providerId);
+		expect(
+			box
+				.messages()
+				.map(({ providerId }) => providerId)
+				.toSorted(),
+		).toEqual(wanted);
+	});
+
+	it("lists once more what a listing left out, after all changes that wait", async () => {
+		const { box, step, caughtUp } = await setup({ historyLimitDays: 7 });
+		box.clock.setWall(NOW + AHEAD_MS);
+		await caughtUp();
+		box.clock.setWall(NOW);
+		box.answers.push(
+			reply(page("gh1.p.110", [mail(1)])),
+			reply(page("gh1.p.110")),
+			reply(page("gh1.p.110", [mail(1), mail(2)])),
+			reply(page("gh1.p.110")),
+		);
+		expect(await step()).toEqual(DONE(1));
+		expect(await step()).toEqual({ kind: "rescan" });
+		expect(await step()).toEqual(DONE(2));
+		expect(await step()).toEqual(DONE(0));
+		expect(box.calls.map(({ request }) => request)).toEqual([
+			{ mode: "delta", cursor: "gh1.p.100" },
+			{ mode: "delta", cursor: "gh1.p.110" },
+			{ mode: "resync", since: NOW - 7 * DAY_MS },
+			{ mode: "delta", cursor: "gh1.p.110" },
+		]);
+		expect(box.messages()).toHaveLength(2);
+	});
+
+	it("lists nothing more while the clock is behind the mail", async () => {
+		const { box, step, caughtUp } = await setup({ historyLimitDays: 7 });
+		await caughtUp([mail(1)]);
+		for (const wall of [NOW - 3 * DAY_MS, NOW]) {
+			box.clock.setWall(wall);
+			box.answers.push(reply(page("gh1.p.100")));
+			expect(await step()).toEqual(DONE(0));
+		}
+	});
+});
+
 describe("an expired position", () => {
 	it("rescans from the configured limit, once per pass, and starts over if that expires too", async () => {
 		const { box, step, caughtUp, scans } = await setup({ historyLimitDays: 10 });

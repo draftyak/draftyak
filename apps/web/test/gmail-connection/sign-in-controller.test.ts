@@ -10,12 +10,15 @@ import {
 	gmailFlow,
 	id,
 	mailbox,
+	mailboxPage,
+	mailRecord,
 	reply,
 	status,
 	without,
 } from "../desktop/desktop-fixtures.ts";
 
 const START = { mode: "full", disclosureVersion: 1, historyLimitDays: 30 } as const;
+const READING = ["status", "getGmailFlow", "pageAccounts", "pageMailboxes"];
 const cancelled = gmailFlow({ phase: "failed", reason: "cancelled" });
 const review = gmailFlow({ phase: "review", address: "dytest@example.invalid" });
 
@@ -46,11 +49,11 @@ afterEach(async () => {
 });
 
 describe("reading accounts and the sign-in", () => {
-	it("asks for this device's newest sign-in, then for the page of accounts", async () => {
+	it("asks for the newest sign-in, then for the accounts and how current their mail is", async () => {
 		const { input, shown } = await accounts(({ answers }) => {
 			answers.getGmailFlow = gmailFlow();
 		});
-		expect(input.asked()).toEqual(["status", "getGmailFlow", "pageAccounts"]);
+		expect(input.asked()).toEqual(READING);
 		expect(shown).toMatchObject({
 			status: "ready",
 			view: { screen: "accounts", page: accountPage([mailbox(50)]), flow: gmailFlow() },
@@ -63,11 +66,11 @@ describe("reading accounts and the sign-in", () => {
 			answers.status = without("admin");
 			answers.getGmailFlow = gmailFlow();
 		});
-		expect(input.asked()).toEqual(["status", "pageAccounts"]);
+		expect(input.asked()).toEqual(["status", "pageAccounts", "pageMailboxes"]);
 		expect(shown.view).toMatchObject({ flow: null });
 		shown.startSignIn(START);
 		await refetch(input);
-		expect(input.asked()).toEqual(["status", "pageAccounts"]);
+		expect(input.asked()).toEqual(["status", "pageAccounts", "pageMailboxes"]);
 	});
 
 	it.each([
@@ -103,6 +106,85 @@ describe("reading accounts and the sign-in", () => {
 		expect(asked.map(({ call }) => call.id)).toEqual([null, id(50)]);
 	});
 
+	it("asks how current the mail is until it knows so for every account shown", async () => {
+		const numbers = Array.from({ length: 100 }, (_, at) => 100 + at);
+		const { input, shown } = await accounts(({ bridge }) => {
+			const answer = bridge.answer;
+			bridge.answer = (call, signal) => {
+				const after = call.id === null ? 99 : Number(call.id);
+				if (call.operation === "pageAccounts")
+					return reply(
+						after === 99
+							? accountPage(
+									numbers.map((number) => mailbox(number)),
+									id(199),
+								)
+							: accountPage([mailbox(200)]),
+					);
+				if (call.operation !== "pageMailboxes") return answer(call, signal);
+				const next = Array.from({ length: Math.min(50, 200 - after) }, (_, at) => after + 1 + at);
+				return reply(
+					mailboxPage(
+						next.map((number) => mailRecord(number)),
+						after < 150 ? id(after + 50) : null,
+					),
+				);
+			};
+		});
+		const mailboxes = (): readonly { readonly accountId: string }[] | null => {
+			const { view } = input.controller.getSnapshot();
+			return view?.screen === "accounts" ? view.mailboxes : null;
+		};
+		expect(mailboxes()?.map(({ accountId }) => accountId)).toEqual(numbers.map(id));
+		shown.nextPage();
+		await settled(input);
+		expect(mailboxes()?.map(({ accountId }) => accountId)).toEqual([id(200)]);
+		const asked = input.bridge.calls.filter(({ call }) => call.operation === "pageMailboxes");
+		expect(asked.map(({ call }) => call.id)).toEqual([null, id(149), id(199)]);
+	});
+
+	it.each([
+		["no answer", undefined],
+		["a locked hub", 503],
+		["an answer outside its contract", { mailboxes: [], nextId: id(50) }],
+	])("shows the accounts also after %s about their mail", async (_name, answer) => {
+		const { shown } = await accounts(({ answers }) => {
+			answers.pageMailboxes = answer;
+		});
+		expect(shown).toMatchObject({
+			status: "ready",
+			view: { page: accountPage([mailbox(50)]), mailboxes: null },
+		});
+	});
+
+	it("comes to an end with a hub whose list never does", async () => {
+		const { input } = await accounts(({ answers }) => {
+			answers.pageAccounts = accountPage([mailbox(50), mailbox(51), mailbox(52)]);
+			answers.pageMailboxes = mailboxPage([mailRecord(50)], id(50));
+		});
+		expect(input.asked().filter((operation) => operation === "pageMailboxes")).toHaveLength(3);
+	});
+
+	it("reads an open page again every five minutes, so that none shows an old state", async () => {
+		vi.useFakeTimers();
+		const { input } = await accounts();
+		input.asked();
+		const syncedAt = Date.now() - 3_600_000;
+		input.answers.pageMailboxes = mailboxPage([mailRecord(50, { syncedAt })]);
+		await vi.advanceTimersByTimeAsync(299_000);
+		expect(input.asked()).toEqual([]);
+		for (const pause of [1_000, 300_000]) {
+			await vi.advanceTimersByTimeAsync(pause);
+			expect(input.asked()).toEqual(READING);
+		}
+		expect(input.controller.getSnapshot().view).toMatchObject({ mailboxes: [{ syncedAt }] });
+		input.controller.show("audit");
+		await settled(input);
+		input.asked();
+		await vi.advanceTimersByTimeAsync(600_000);
+		expect(input.asked()).toEqual([]);
+	});
+
 	it("reads once more for one accounts event", async () => {
 		const { input } = await accounts();
 		vi.useFakeTimers();
@@ -122,7 +204,7 @@ describe("reading accounts and the sign-in", () => {
 			ids: [id(61)],
 		});
 		await vi.advanceTimersByTimeAsync(5000);
-		expect(input.asked()).toEqual(["status", "getGmailFlow", "pageAccounts"]);
+		expect(input.asked()).toEqual(READING);
 		expect(input.controller.getSnapshot().view).toMatchObject({ flow: cancelled });
 		await session.close();
 	});
@@ -138,7 +220,7 @@ describe("reading accounts and the sign-in", () => {
 		for (const flow of [review, ending, ended, { ...ended, cleanup: "revoked" }]) {
 			input.answers.getGmailFlow = flow;
 			await vi.advanceTimersByTimeAsync(2000);
-			expect(input.asked()).toEqual(["status", "getGmailFlow", "pageAccounts"]);
+			expect(input.asked()).toEqual(READING);
 			expect(input.controller.getSnapshot()).toMatchObject({ status: "ready", view: { flow } });
 		}
 		await vi.advanceTimersByTimeAsync(60_000);
@@ -249,13 +331,8 @@ describe("starting and cancelling a sign-in", () => {
 		await vi.waitFor(() =>
 			expect(input.controller.getSnapshot().view).toMatchObject({ flow: { phase: "ready" } }),
 		);
-		expect(input.asked()).toEqual([
-			"status",
-			"startGmailFlow",
-			"status",
-			"getGmailFlow",
-			"pageAccounts",
-		]);
+		await settled(input);
+		expect(input.asked()).toEqual(["status", "startGmailFlow", ...READING]);
 		expect(input.controller.getSnapshot().signIn).toEqual({
 			sending: null,
 			refusal: null,
@@ -345,11 +422,7 @@ describe("starting and cancelling a sign-in", () => {
 		const refused = await settled(input);
 		expect(refused.signIn).toMatchObject({ refusal: { action: "start", code }, started: null });
 		await vi.waitFor(() =>
-			expect(input.bridge.calls.slice(-3).map(({ call }) => call.operation)).toEqual([
-				"status",
-				"getGmailFlow",
-				"pageAccounts",
-			]),
+			expect(input.bridge.calls.slice(-4).map(({ call }) => call.operation)).toEqual(READING),
 		);
 		input.controller.getSnapshot().reload();
 		expect((await settled(input)).signIn.refusal).toBeNull();
@@ -534,7 +607,7 @@ describe("starting and cancelling a sign-in", () => {
 		});
 		release();
 		await vi.advanceTimersByTimeAsync(0);
-		expect(input.asked()).toEqual(["status", "status", "getGmailFlow", "pageAccounts"]);
+		expect(input.asked()).toEqual(["status", ...READING]);
 	});
 
 	it("aborts a call that took too long when it closes, and joins it", async () => {

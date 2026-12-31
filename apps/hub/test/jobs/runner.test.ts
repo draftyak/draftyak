@@ -673,6 +673,10 @@ describe("waiting", () => {
 		const h = await harness();
 		h.add(100);
 		h.add(110, { accountId: OTHER });
+		h.database.write((scope) =>
+			h.queue.fail(scope, h.queue.claim(scope, OTHER) as JobLease, 1_000),
+		);
+		h.clock.advance(1_000);
 		const run = (job: Job, signal: AbortSignal): Promise<JobAnswer> => {
 			// The other account's job isn't due any more when its turn comes.
 			if (job.id === testId(100)) h.clock.wall -= 10;

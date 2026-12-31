@@ -29,7 +29,12 @@ import type {
 	PluginList,
 	PluginRecord,
 } from "../../src/desktop/desktop-records.ts";
-import type { AccountPage, GmailFlowStatus } from "../../src/gmail-connection/gmail-records.ts";
+import type {
+	AccountPage,
+	GmailFlowStatus,
+	MailboxPage,
+	MailboxRecord,
+} from "../../src/gmail-connection/gmail-records.ts";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 export const digest = (value: number): string => value.toString(16).padStart(64, "0");
@@ -206,6 +211,16 @@ export function accountPage(
 ): AccountPage {
 	return { accounts: accounts.map((account) => ({ account, generation: 1 })), nextId };
 }
+/** What the hub says of a mailbox's mail: that it is up to date, unless a test changes it. */
+export function mailRecord(value: number, changes: Partial<MailboxRecord> = {}): MailboxRecord {
+	return { accountId: id(value), generation: 1, syncedAt: Date.now(), stopCode: null, ...changes };
+}
+export function mailboxPage(
+	mailboxes: readonly MailboxRecord[],
+	nextId: string | null = null,
+): MailboxPage {
+	return { mailboxes, nextId };
+}
 /** A new mailbox's sign-in that has just started. */
 export function gmailFlow(changes: Partial<GmailFlowStatus> = {}): GmailFlowStatus {
 	return {
@@ -311,6 +326,7 @@ export function desktopFixture(): DesktopFixture {
 		scheduling,
 		pageDevices: devicePage([device(1), device(2)]),
 		pageAccounts: accountPage([mailbox(50)]),
+		pageMailboxes: mailboxPage([mailRecord(50)]),
 		getGmailFlow: 404,
 		listPlugins: pluginList(plugin()),
 		pageAudit: auditPage([auditEvent(9)]),

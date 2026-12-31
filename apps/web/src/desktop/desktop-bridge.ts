@@ -12,6 +12,8 @@ export type DesktopOperation =
 	| "getMessageBody"
 	| "searchMail"
 	| "pageAccounts"
+	/** How current the mail of each Gmail mailbox is. */
+	| "pageMailboxes"
 	| "getAccount"
 	| "getSchedulingNotice"
 	| "acknowledgeSchedulingNotice"

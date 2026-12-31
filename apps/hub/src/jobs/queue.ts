@@ -65,6 +65,10 @@ interface LeaseState {
 	readonly monotonicUntil: number;
 	active: boolean;
 }
+interface Time {
+	readonly wall: number;
+	readonly monotonic: number;
+}
 const leases = new WeakMap<object, LeaseState>();
 const appendEvent = EventLog.prototype.append;
 const KINDS = new Set<string>(JOB_KINDS);
@@ -92,9 +96,13 @@ const ROW = `SELECT
 // claim()'s own conditions, for every account at once. Both read only pending rows by index.
 const OPEN =
 	"state='PENDING' AND attempts<max_attempts AND kind NOT IN (SELECT value FROM json_each(?)) AND id NOT IN (SELECT value FROM json_each(?))";
-const DUE = `${ROW} WHERE seq IN (SELECT min(seq) FROM main.jobs AS due WHERE ${OPEN} AND next_at<=? AND NOT EXISTS(SELECT 1 FROM main.jobs AS running WHERE running.account_id=due.account_id AND running.state='RUNNING') GROUP BY account_id) ORDER BY next_at,seq LIMIT ?`;
-const LATER = `${ROW} WHERE ${OPEN} AND next_at>? ORDER BY next_at,seq LIMIT 1`;
+// What nothing has put off is due at once, also when the clock was set back to before its creation.
+const READY = "(next_at<=? OR next_at=created_at)";
+const DUE = `${ROW} WHERE seq IN (SELECT min(seq) FROM main.jobs AS due WHERE ${OPEN} AND ${READY} AND NOT EXISTS(SELECT 1 FROM main.jobs AS running WHERE running.account_id=due.account_id AND running.state='RUNNING') GROUP BY account_id) ORDER BY next_at,seq LIMIT ?`;
+const LATER = `${ROW} WHERE ${OPEN} AND next_at>? AND next_at<>created_at ORDER BY next_at,seq LIMIT 1`;
 const LEASED = `${ROW} WHERE state='RUNNING' ORDER BY lease_until,seq`;
+// Leases that end later than one made now would.
+const AHEAD = `SELECT token FROM (${ROW} WHERE state='RUNNING' AND lease_until>?) WHERE valid=1`;
 
 function row(raw: Row): Row {
 	try {
@@ -138,6 +146,8 @@ export class JobQueue {
 	readonly #events: EventLog;
 	readonly #clock: Clock;
 	readonly #handles = new Set<LeaseState>();
+	/** By token: leases from before the clock was set back, and when each was first seen. */
+	#ahead: ReadonlyMap<string, number> = new Map();
 	constructor(database: WorkDatabase, events: EventLog, clock: JobClock) {
 		this.#database = database;
 		this.#events = events;
@@ -148,7 +158,7 @@ export class JobQueue {
 		if (this.#database !== expected) throw new WorkError("scope");
 	}
 
-	#time(): { wall: number; monotonic: number } {
+	#time(): Time {
 		const wall = integer(this.#clock.wallMs());
 		const monotonic = this.#clock.monotonicMs();
 		if (!Number.isFinite(monotonic) || monotonic < 0 || monotonic > Number.MAX_SAFE_INTEGER)
@@ -176,7 +186,7 @@ export class JobQueue {
 		state.active = false;
 		this.#handles.delete(state);
 	}
-	#capacity(time: { wall: number; monotonic: number }): void {
+	#capacity(time: Time): void {
 		for (const state of this.#handles) {
 			if (time.wall >= (state.job.leaseUntil ?? 0) || time.monotonic >= state.monotonicUntil)
 				this.#retire(state);
@@ -277,31 +287,47 @@ export class JobQueue {
 			nextAt: times.length === 0 ? null : Math.min(...times),
 		});
 	}
-	#recover(scope: WorkScope, wall: number, accountId: string | null): number {
+	/** Leases from before the clock was set back, once seen for so long that no holder can use them. */
+	#outlived(sql: SqlTransaction, { wall, monotonic }: Time): readonly string[] {
+		const seen = sql
+			.all<{ token: string }>(AHEAD, [wall + JOB_LEASE_MS])
+			.map(
+				({ token }) => [token, Math.min(this.#ahead.get(token) ?? monotonic, monotonic)] as const,
+			);
+		this.#ahead = new Map(seen);
+		return seen.filter(([, at]) => monotonic - at >= JOB_LEASE_MS).map(([token]) => token);
+	}
+	#recover(scope: WorkScope, time: Time, accountId: string | null): number {
 		const sql = this.#database.sql(scope);
-		const expired = sql.all<Row>(
-			`${ROW} WHERE state='RUNNING' AND lease_until<=? AND (? IS NULL OR account_id=?) ORDER BY lease_until,seq LIMIT ?`,
-			[wall, accountId, accountId, JOB_RECOVERY_BATCH],
+		const outlived = JSON.stringify(this.#outlived(sql, time));
+		const ended = sql.all<Row>(
+			`${ROW} WHERE state='RUNNING' AND (lease_until<=? OR token IN (SELECT value FROM json_each(?))) AND (? IS NULL OR account_id=?) ORDER BY lease_until,seq LIMIT ?`,
+			[time.wall, outlived, accountId, accountId, JOB_RECOVERY_BATCH],
 		);
-		for (const raw of expired) {
+		for (const raw of ended) {
 			const job = row(raw);
-			const state = job.attempts >= job.maxAttempts ? "FAILED" : "PENDING";
+			const failed = job.attempts >= job.maxAttempts;
+			const state = failed ? "FAILED" : "PENDING";
+			const nextAt = failed ? time.wall : job.createdAt;
 			if (
 				sql.run(
-					"UPDATE main.jobs SET state=?,next_at=?,token=NULL,lease_until=NULL WHERE id=? AND state='RUNNING' AND token=? AND lease_until<=?",
-					[state, wall, job.id, job.token, wall],
+					"UPDATE main.jobs SET state=?,next_at=?,token=NULL,lease_until=NULL WHERE id=? AND state='RUNNING' AND token=?",
+					[state, nextAt, job.id, job.token],
 				).changes !== 1
 			)
 				throw new WorkError("lease");
 			for (const handle of this.#handles) if (handle.job.id === job.id) this.#retire(handle);
-			this.#event(scope, { ...job, state, leaseUntil: null, nextAt: wall });
+			this.#event(scope, { ...job, state, leaseUntil: null, nextAt });
 		}
-		return expired.length;
+		return ended.length;
 	}
-	/** Restart never implies expiry. A backward wall jump conservatively delays recovery. */
+	/**
+	 * Restart never implies expiry. Once the clock was set back, a lease ends by the monotonic clock,
+	 * a full one after this queue has first seen it.
+	 */
 	recover(scope: WorkScope, accountId?: string): number {
 		return this.#mutate(scope, () =>
-			this.#recover(scope, this.#time().wall, accountId === undefined ? null : id(accountId)),
+			this.#recover(scope, this.#time(), accountId === undefined ? null : id(accountId)),
 		);
 	}
 	claim(scope: WorkScope, accountId: string, exactJobId?: string): JobLease | undefined {
@@ -311,9 +337,9 @@ export class JobQueue {
 			const sql = this.#database.sql(scope),
 				time = this.#time();
 			this.#capacity(time);
-			this.#recover(scope, time.wall, account);
+			this.#recover(scope, time, account);
 			const candidate = sql.get<Row>(
-				`${ROW} WHERE account_id=? AND state='PENDING' AND attempts<max_attempts AND next_at<=? AND (? IS NULL OR id=?) AND NOT EXISTS(SELECT 1 FROM main.jobs AS running WHERE running.account_id=? AND running.state='RUNNING') ORDER BY seq LIMIT 1`,
+				`${ROW} WHERE account_id=? AND state='PENDING' AND attempts<max_attempts AND ${READY} AND (? IS NULL OR id=?) AND NOT EXISTS(SELECT 1 FROM main.jobs AS running WHERE running.account_id=? AND running.state='RUNNING') ORDER BY seq LIMIT 1`,
 				[account, time.wall, exact, exact, account],
 			);
 			if (!candidate) return undefined;
@@ -351,7 +377,7 @@ export class JobQueue {
 			const delay = integer(retryAfterMs, 0, JOB_MAX_RETRY_MS);
 			const { sql, value, wall } = this.#consume(scope, lease);
 			const state = value.attempts >= value.maxAttempts ? "FAILED" : "PENDING";
-			const nextAt = integer(wall + delay);
+			const nextAt = state === "PENDING" && delay === 0 ? value.createdAt : integer(wall + delay);
 			if (
 				sql.run(
 					"UPDATE main.jobs SET state=?,next_at=?,token=NULL,lease_until=NULL WHERE id=? AND state='RUNNING' AND token=?",

@@ -80,6 +80,14 @@ function held(answer: StandInAnswer) {
 	return { answer: wait, give: resolve, signals };
 }
 
+/** Google refuses the hub, which has learned meanwhile that the sign-in has ended. */
+const ended =
+	(signOut: () => void): StandInAnswer =>
+	(call) => {
+		signOut();
+		return refused("PERMISSION_DENIED")(call);
+	};
+
 /** A real hub folder and its channel services. The clock and the plugin's processes are made up. */
 async function harness() {
 	const hub = await mailHub();
@@ -188,6 +196,14 @@ async function harness() {
 			all<{ code: string | null }>("SELECT stop_code AS code FROM main.gmail_sync_state").map(
 				({ code }) => code,
 			),
+		/** Changes with every poll, also with one that finds no sign-in to ask with. */
+		polls: () => all<{ revision: number }>("SELECT revision FROM main.gmail_poll_journal"),
+		signOut: ({ id }: { readonly id: string }): void =>
+			void store.write((db) =>
+				db.run("UPDATE main.gmail_credentials SET invalid_at=1,delete_at=2 WHERE account_id=?", [
+					id,
+				]),
+			),
 		pause: (paused: boolean): void =>
 			void store.write((db) =>
 				db.run("UPDATE main.native_runtime_settings SET sync_paused=? WHERE singleton=1", [
@@ -239,7 +255,7 @@ describe("a connected mailbox", () => {
 
 	it("is polled at once when its plugin saw a change, but not once polling has stopped", async () => {
 		const h = await harness();
-		h.connect();
+		const account = h.connect();
 		h.gmail.pages.push(page("gh1.p.100", [h.mail(1)]), page("gh1.p.101", [h.mail(2)]));
 		h.start();
 		await h.until(() => expect(h.texts()).toEqual(names(1)));
@@ -250,12 +266,13 @@ describe("a connected mailbox", () => {
 		await saw();
 		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
 		expect(h.asked()).toHaveLength(2);
-		h.gmail.pages.push(refused("PERMISSION_DENIED"));
+		h.gmail.pages.push(ended(() => h.signOut(account)));
 		await saw();
-		expect([h.asked().length, h.stops()]).toEqual([3, ["PERMISSION_DENIED"]]);
+		expect([h.asked().length, h.stops()]).toEqual([3, ["AUTH_REVOKED"]]);
+		const polls = h.polls();
 		await saw();
 		await h.pass(20 * MINUTE);
-		expect([h.asked().length, h.stops()]).toEqual([3, ["PERMISSION_DENIED"]]);
+		expect([h.asked().length, h.stops(), h.polls()]).toEqual([3, ["AUTH_REVOKED"], polls]);
 	});
 
 	it("asks for a page that failed again, and loses nothing", async () => {
@@ -380,12 +397,12 @@ describe("a connected mailbox", () => {
 
 	it("says once that polling has stopped", async () => {
 		const h = await harness();
-		h.connect();
-		h.gmail.pages.push(refused("PERMISSION_DENIED"));
+		const account = h.connect();
+		h.gmail.pages.push(ended(() => h.signOut(account)));
 		const told = h.told();
 		h.start();
 		await h.pass(5 * MINUTE);
-		expect([h.asked().length, h.stops()]).toEqual([1, ["PERMISSION_DENIED"]]);
+		expect([h.asked().length, h.stops()]).toEqual([1, ["AUTH_REVOKED"]]);
 		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_STOPPED"]);
 		expect(h.told()).toBe(told + 1);
 	});
@@ -420,6 +437,29 @@ describe("a connected mailbox", () => {
 		await h.gmail.end();
 		await hours(7);
 		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_BEHIND", "CHANNEL_MAILBOX_BEHIND"]);
+	});
+
+	it("goes on after hours of refusals, and says meanwhile that it is behind", async () => {
+		const h = await harness();
+		h.connect();
+		let refusing = true;
+		const answer: StandInAnswer = (call) =>
+			(refusing ? refused("PERMISSION_DENIED") : page("gh1.p.100", [h.mail(1)]))(call);
+		h.gmail.pages.push(...Array.from({ length: 80 }, () => answer));
+		h.start();
+		await h.idle();
+		const told = h.told();
+		for (let step = 0; step < 7 * 20; step++) {
+			h.clock.advance(3 * MINUTE);
+			await h.idle();
+		}
+		expect([h.stops(), h.troubles, h.told()]).toEqual([[], ["CHANNEL_MAILBOX_BEHIND"], told + 1]);
+		expect(h.asked().length).toBeGreaterThan(20);
+		expect(h.asked().length).toBeLessThan(60);
+		refusing = false;
+		await h.pass(16 * MINUTE);
+		await h.until(() => expect(h.texts()).toEqual(names(1)));
+		expect([h.stops(), h.told()]).toEqual([[null], told + 2]);
 	});
 
 	it("leaves no rows of its finished rounds behind", async () => {
@@ -462,7 +502,7 @@ describe("the mailboxes of a hub", () => {
 			...Array.from(
 				{ length: 6 },
 				(): StandInAnswer => (call) => {
-					if (call.accountId === bad.id) return refused("PERMISSION_DENIED")(call);
+					if (call.accountId === bad.id) return ended(() => h.signOut(bad))(call);
 					next++;
 					return page(`gh1.p.${next}`, [h.mail(next)])(call);
 				},
@@ -473,7 +513,7 @@ describe("the mailboxes of a hub", () => {
 		await h.until(() => expect(h.texts()).toEqual(names(1, 2, 3, 4, 5)));
 		expect(h.asked(bad.id)).toEqual(["initial"]);
 		expect(h.asked(good.id)).toHaveLength(5);
-		expect(h.stops().toSorted()).toEqual(["PERMISSION_DENIED", null]);
+		expect(h.stops().toSorted()).toEqual(["AUTH_REVOKED", null]);
 		expect(h.troubles).toEqual(["CHANNEL_MAILBOX_STOPPED"]);
 	});
 
@@ -527,10 +567,13 @@ describe("the mailboxes of a hub", () => {
 	it("go on after a stop once one is signed in again", async () => {
 		const h = await harness();
 		const account = h.connect();
-		h.gmail.pages.push(refused("PERMISSION_DENIED"), page("gh1.p.100", [h.mail(1)]));
+		h.gmail.pages.push(
+			ended(() => h.signOut(account)),
+			page("gh1.p.100", [h.mail(1)]),
+		);
 		const services = h.start();
 		await h.pass(20 * MINUTE);
-		expect([h.asked().length, h.stops()]).toEqual([1, ["PERMISSION_DENIED"]]);
+		expect([h.asked().length, h.stops()]).toEqual([1, ["AUTH_REVOKED"]]);
 		const settled = services.watch();
 		h.change(account, {}, true);
 		settled();

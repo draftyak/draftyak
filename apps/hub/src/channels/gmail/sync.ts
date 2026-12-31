@@ -1,7 +1,7 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
 import { JOB_MAX_ATTEMPTS, type JobLease } from "../../jobs/queue.ts";
 import { newId } from "../../kernel/ids.ts";
-import type { SqlTransaction } from "../../store/store.ts";
+import type { SqlReader, SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import {
 	NativeSyncCursors,
@@ -10,7 +10,7 @@ import {
 	type SyncScanRef,
 } from "../../sync/cursors.ts";
 import { NativeSyncEngine, type PreparedSyncPage } from "../../sync/engine.ts";
-import { recordGmailRescan } from "../../sync/gmail-rescan.ts";
+import { readGmailRescan, recordGmailRescan } from "../../sync/gmail-rescan.ts";
 import { checkedSyncPage, NativeSyncPages } from "../../sync/pages.ts";
 import {
 	advanceGmailSyncState,
@@ -63,6 +63,7 @@ const recordPage = NativeSyncPages.prototype.record;
 
 const CALL_DEADLINE_MS = 120_000;
 const BUSY_MS = 1_000;
+const DAY_MS = 86_400_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
 const QUIET_ATTEMPTS = 15;
 /** What the plugin reads at most for a page of a listing, and for a page of changes. */
@@ -76,6 +77,15 @@ const STALE: GmailSyncStep = Object.freeze({ kind: "stale" });
 const CANCELLED: GmailSyncStep = Object.freeze({ kind: "cancelled" });
 const TRANSIENT: GmailChannelError = Object.freeze({ code: "TRANSIENT" });
 const TOO_LONG: GmailChannelError = Object.freeze({ code: "UNSUPPORTED" });
+/** The codes that say something about the mailbox. Any other one counts as a passing failure. */
+const MEANT: ReadonlySet<GmailChannelError["code"]> = new Set([
+	"AUTH_EXPIRED",
+	"AUTH_REVOKED",
+	"PERMISSION_DENIED",
+	"QUOTA_EXCEEDED",
+	"RATE_LIMITED",
+	"TRANSIENT",
+]);
 const wait = (waitMs: number): GmailSyncStep => Object.freeze({ kind: "wait", waitMs });
 const paged = (more: boolean, changes: number): GmailSyncStep =>
 	Object.freeze({ kind: "page", more, changes });
@@ -89,7 +99,33 @@ const pageUnits = ({ last, scan: { cursor, requestMode } }: OpenScan): number =>
 	return last !== undefined && last === cursor && gmailPageOpen(last) ? 1 : GMAIL_CHANGES_UNITS;
 };
 
-/** Mail from before the scan's days isn't taken in; what is stored of it still gets its labels. */
+/** When the newest stored mail came, by Google's clock; null while there is none. */
+const newestMail = (sql: SqlReader, { accountId, generation }: MetadataAccountRef): number | null =>
+	sql.get<{ at: number | null }>(
+		"SELECT max(internal_date) AS at FROM main.content_messages WHERE account_id=? AND generation=?",
+		[accountId, generation],
+	)?.at ?? null;
+
+/** The last complete listing of this connection. */
+const lastListing = (sql: SqlReader, { accountId, generation }: MetadataAccountRef) => {
+	const listing = readGmailRescan(sql, accountId);
+	return listing?.generation === generation ? listing : undefined;
+};
+
+/**
+ * The oldest date a page may bring mail of. Changes also bring what came after all mail the hub has,
+ * because this computer's clock can be ahead by more than the chosen days.
+ */
+function oldest(sql: SqlReader, ref: MetadataAccountRef, scan: SyncScan): number {
+	const since = scan.since ?? 0;
+	if (scan.requestMode !== "delta") return since;
+	const newest = newestMail(sql, ref);
+	// A copy without mail still reaches back to where the last listing began.
+	const known = newest === null ? lastListing(sql, ref)?.since : newest - DAY_MS;
+	return Math.min(since, known ?? since);
+}
+
+/** Older mail isn't taken in; what is stored of it still gets its labels. */
 function limited(page: SyncPage, since: number): SyncPage {
 	const changes = page.changes.map((change) => {
 		if (change.kind !== "email.message" || change.internalDate >= since) return change;
@@ -171,8 +207,8 @@ export class GmailSync {
 		if (reply.kind === "result") return this.#store(scanRef, open, prepared, lease, reply.value);
 		const { code } = reply.error;
 		if (code === "CURSOR_EXPIRED") return this.#rescan(scanRef, scan, lease);
-		// Listed mail can be deleted before it is read. The next listing leaves it out.
-		return this.#failed(scanRef, scan, lease, code === "NOT_FOUND" ? TRANSIENT : reply.error);
+		// Listed mail can be deleted before it is read, for one. The next listing leaves it out.
+		return this.#failed(scanRef, scan, lease, MEANT.has(code) ? reply.error : TRANSIENT);
 	}
 
 	#store(
@@ -207,6 +243,7 @@ export class GmailSync {
 			!page.more &&
 			page.changes.length === 0 &&
 			page.cursor === request.cursor;
+		if (quiet && this.#cutShort(ref)) return this.#rescan(ref, scan, lease);
 		if (quiet && lease.job.attempts < QUIET_ATTEMPTS) {
 			if (!this.#handBack(ref, scan, lease)) return STALE;
 			transact(database, (_scope, sql) => advance(sql));
@@ -214,7 +251,7 @@ export class GmailSync {
 		}
 		try {
 			const step = transact(database, (scope, sql) => {
-				const stored = limited(page, scan.since ?? 0);
+				const stored = limited(page, oldest(sql, ref, scan));
 				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, stored);
 				advance(sql);
 				if (!page.more)
@@ -231,6 +268,17 @@ export class GmailSync {
 		} catch {
 			return this.#failed(ref, scan, lease, TRANSIENT);
 		}
+	}
+
+	/** Whether the clock was ahead by more than a day at the last listing, which then left days out. */
+	#cutShort(ref: SyncScanRef): boolean {
+		const { clock, database } = this.#services;
+		return transact(database, (_scope, sql) => {
+			const now = clock.wallMs();
+			const { scannedAt = 0 } = lastListing(sql, ref) ?? {};
+			// Mail from later than now means that the clock is behind at this moment.
+			return scannedAt - now > DAY_MS && (newestMail(sql, ref) ?? 0) <= now;
+		});
 	}
 
 	/**

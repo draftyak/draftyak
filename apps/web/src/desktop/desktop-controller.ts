@@ -1,11 +1,13 @@
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
 import {
+	type AccountPage,
 	answersStart,
 	blocksStart,
 	type GmailFlowStart,
 	type GmailFlowStatus,
 	hasLeft,
 	isRunning,
+	type MailboxRecord,
 } from "../gmail-connection/gmail-records.ts";
 import { type GmailSignInState, holdsUp, NO_SIGN_IN } from "../gmail-connection/sign-in-state.ts";
 import {
@@ -113,6 +115,8 @@ const FIRST_PAGE: Positions = Object.freeze([null]);
 const PAGE_LIMIT = 100;
 /** Not every step of a sign-in leads to an event, so a running one is read again this often. */
 const FOLLOW_MS = 2000;
+/** The hub tells only after hours that a mailbox stands still, so open accounts are read again. */
+const REREAD_MS = 300_000;
 /** The hub and the native app end every step sooner, so the page waits no longer for one. */
 const PATIENCE_MS = 60_000;
 const FAILURES: Readonly<Record<DesktopErrorCode, DesktopFailure>> = Object.freeze({
@@ -286,7 +290,8 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 		if (active !== run) return "replaced";
 		if (state.view?.screen === "accounts") changing = holdsUp(state.view.flow, state.signIn);
 		else if (state.failure !== "UNAVAILABLE" && state.failure !== "UNREACHABLE") changing = false;
-		if (changing && state.screen === "accounts") following = setTimeout(begin, FOLLOW_MS);
+		if (state.screen === "accounts" && (changing || !failed))
+			following = setTimeout(begin, changing ? FOLLOW_MS : REREAD_MS);
 		return failed ? "failed" : "ready";
 	}
 
@@ -318,12 +323,31 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 		if (screen === "accounts") {
 			// The accounts come last, so they hold every mailbox that this sign-in may have connected.
 			const flow = access.capabilities.includes("admin") ? await hub.gmailFlow(signal) : null;
-			return { screen, page: await hub.pageAccounts(position, signal), flow };
+			const page = await hub.pageAccounts(position, signal);
+			const mailboxes = await mailboxesOf(page, position, signal).catch(() => null);
+			return { screen, page, flow, mailboxes };
 		}
 		if (screen === "plugins") return { screen, list: await hub.listPlugins(signal) };
 		if (screen === "audit") return { screen, page: await hub.pageAudit(position, signal) };
 		await settings.refetch(signal);
 		return settingsView();
+	}
+
+	/** Both lists go by the account's id, but this one comes in smaller pages. */
+	async function mailboxesOf(
+		{ accounts }: AccountPage,
+		afterId: string | null,
+		signal: AbortSignal,
+	): Promise<readonly MailboxRecord[]> {
+		const last = accounts.at(-1)?.account.id ?? "";
+		const found: MailboxRecord[] = [];
+		let from = afterId;
+		do {
+			const { mailboxes, nextId } = await hub.pageMailboxes(from, signal);
+			found.push(...mailboxes);
+			from = nextId;
+		} while (from !== null && from < last && found.length < accounts.length);
+		return found;
 	}
 
 	function openReview(rowId: string): void {

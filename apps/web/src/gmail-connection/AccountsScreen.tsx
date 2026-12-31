@@ -3,10 +3,17 @@ import { type ReactElement, useRef, useState } from "react";
 import { Fact, ignoreSecondPress, ReviewAction } from "../desktop/DesktopParts.tsx";
 import type { DesktopSnapshot } from "../desktop/desktop-controller.ts";
 import { displayTime } from "../inbox/presentation.ts";
-import { type AccountPage, type GmailFlowStatus, isRunning } from "./gmail-records.ts";
+import {
+	type AccountPage,
+	type GmailFlowStatus,
+	isRunning,
+	type MailboxRecord,
+	mailState,
+} from "./gmail-records.ts";
 import {
 	ACCOUNT_STATES,
 	type GoogleAppState,
+	MAIL_STATES,
 	MODE_MEANINGS,
 	MODES,
 	REFUSALS,
@@ -66,6 +73,7 @@ export interface AccountsScreenProps {
 	readonly snapshot: DesktopSnapshot;
 	readonly page: AccountPage;
 	readonly flow: GmailFlowStatus | null;
+	readonly mailboxes: readonly MailboxRecord[] | null;
 	readonly form: SignInForm;
 }
 
@@ -96,23 +104,34 @@ function SignInAgain({
 	);
 }
 
+/** An active mailbox need not be up to date, so its row says how its mail stands. */
+function standing(account: Account, mailbox: MailboxRecord | undefined): string {
+	return account.channel === "email" && account.status === "active"
+		? MAIL_STATES[mailState(mailbox, Date.now())]
+		: ACCOUNT_STATES[account.status];
+}
+
 function AccountRow({
 	account,
+	mailbox,
 	snapshot,
 	children,
 }: {
 	readonly account: Account;
+	/** Undefined when the hub did not say how current its mail is. */
+	readonly mailbox: MailboxRecord | undefined;
 	readonly snapshot: DesktopSnapshot;
 	readonly children: ReactElement | null;
 }): ReactElement {
 	const added = displayTime(account.createdAt);
 	const deadline = account.deletionDeadline === null ? null : displayTime(account.deletionDeadline);
+	const synced = displayTime(mailbox?.syncedAt ?? null);
 	return (
 		<li>
 			<h3>
 				<bdi>{account.alias}</bdi>
 			</h3>
-			<p>{ACCOUNT_STATES[account.status]}</p>
+			<p>{standing(account, mailbox)}</p>
 			<dl>
 				{account.channel === "email" ? (
 					<Fact term="Mailbox">
@@ -121,6 +140,15 @@ function AccountRow({
 				) : (
 					<Fact term="Chat workspace">
 						{account.teamId ? <code>{account.teamId}</code> : "Not known"}
+					</Fact>
+				)}
+				{mailbox !== undefined && (
+					<Fact term="Last up to date">
+						{synced.dateTime === null ? (
+							"Not yet"
+						) : (
+							<time dateTime={synced.dateTime}>{synced.text}</time>
+						)}
 					</Fact>
 				)}
 				<Fact term="Access">
@@ -154,7 +182,13 @@ function isNews(flow: GmailFlowStatus, followed: boolean, closed: string | null)
 	return flow.cleanup === "pending" || flow.cleanup === "unconfirmed";
 }
 
-export function AccountsScreen({ snapshot, page, flow, form }: AccountsScreenProps): ReactElement {
+export function AccountsScreen({
+	snapshot,
+	page,
+	flow,
+	mailboxes,
+	form,
+}: AccountsScreenProps): ReactElement {
 	const { access, signIn } = snapshot;
 	const { closed, draft, setDraft } = form;
 	const opened = useRef(false);
@@ -219,8 +253,15 @@ export function AccountsScreen({ snapshot, page, flow, form }: AccountsScreenPro
 				<p>No accounts on this page.</p>
 			) : (
 				<ul className="desktop-screens__rows">
-					{accounts.map((account) => (
-						<AccountRow key={account.id} account={account} snapshot={snapshot}>
+					{page.accounts.map(({ account, generation }) => (
+						<AccountRow
+							key={account.id}
+							account={account}
+							mailbox={mailboxes?.find(
+								(each) => each.accountId === account.id && each.generation === generation,
+							)}
+							snapshot={snapshot}
+						>
 							{mayChange ? (
 								<SignInAgain
 									account={account}

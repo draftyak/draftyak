@@ -197,6 +197,8 @@ const SCREENS: readonly (readonly [name: string, reach: (page: Page) => Promise<
 		async (page) => {
 			await button(page, "Accounts").click();
 			await expect(step(page, "dytest-archive")).toBeVisible();
+			await expect(page.getByText("Not up to date. The hub catches up by itself")).toBeVisible();
+			await expect(page.getByText("2026-01-02 09:00:00 UTC", { exact: true })).toBeVisible();
 		},
 	],
 	[

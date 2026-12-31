@@ -87,7 +87,15 @@ function ScreenContent({
 		case "devices":
 			return <DevicesScreen snapshot={snapshot} page={view.page} />;
 		case "accounts":
-			return <AccountsScreen snapshot={snapshot} page={view.page} flow={view.flow} form={form} />;
+			return (
+				<AccountsScreen
+					snapshot={snapshot}
+					page={view.page}
+					flow={view.flow}
+					mailboxes={view.mailboxes}
+					form={form}
+				/>
+			);
 		case "plugins":
 			return <PluginsScreen snapshot={snapshot} list={view.list} />;
 		case "security":

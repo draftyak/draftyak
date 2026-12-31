@@ -265,7 +265,7 @@ class GmailPluginProcesses implements GmailPluginChannel {
 		return signal.aborted ? reply : this.#judged(account, found.signIn, reply, signal);
 	}
 
-	/** Most refusals end the sync until its owner acts, so none counts before the hub looked again. */
+	/** A sign-in that ended stops the sync until its owner acts, so the hub looks for itself first. */
 	async #judged(
 		account: MetadataAccountRef,
 		signIn: GmailSignIn,

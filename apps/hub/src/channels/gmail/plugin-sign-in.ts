@@ -23,7 +23,7 @@ export interface GmailSignInsOptions {
 	>;
 }
 
-/** Google's refusals, each of which ends the sync of a mailbox until its owner does something. */
+/** Google's refusals that may mean that the sign-in has ended. */
 export const GMAIL_REFUSALS: ReadonlySet<Code> = new Set([
 	"AUTH_EXPIRED",
 	"AUTH_REVOKED",

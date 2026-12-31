@@ -153,7 +153,7 @@ describe("Gmail polling completion DATA", () => {
 	});
 
 	it("maps permanent errors to policy-stop without a retry", () => {
-		for (const code of ["UNSUPPORTED", "AUTH_EXPIRED", "SEND_UNCERTAIN"] as const) {
+		for (const code of ["UNSUPPORTED", "AUTH_REVOKED", "SEND_UNCERTAIN"] as const) {
 			const snapshot = running();
 			const transition = completeGmailPolling(snapshot, report(snapshot, error(code)));
 			expect(transition).not.toHaveProperty("completionCode");

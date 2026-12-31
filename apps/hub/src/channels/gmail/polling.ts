@@ -16,7 +16,12 @@ export type GmailPollingStopReason = "cancelled" | "deadline" | "policy-stop";
 export type GmailPollingSnapshot = Readonly<
 	PollingBase &
 		(
-			| { readonly phase: "waiting"; readonly nextDueMs: number }
+			| {
+					readonly phase: "waiting";
+					readonly nextDueMs: number;
+					/** When the wait began, which shows a clock that was set back since. */
+					readonly fromMs?: number;
+			  }
 			| {
 					readonly phase: "running" | "uncertain";
 					readonly active: GmailPollingRun;
@@ -116,7 +121,7 @@ function snapshot(value: unknown): GmailPollingSnapshot {
 	const input = record(value);
 	const phase = input.phase;
 	const common = ["version", "revision", "attempt", "phase"];
-	if (phase === "waiting") keys(input, [...common, "nextDueMs"], ["deliverByMs"]);
+	if (phase === "waiting") keys(input, [...common, "nextDueMs"], ["deliverByMs", "fromMs"]);
 	else if (phase === "running" || phase === "uncertain") {
 		keys(input, [...common, "active"], ["deliverByMs", "stopReason"]);
 	} else if (phase === "stopped") keys(input, [...common, "reason"], ["deliverByMs"]);
@@ -136,7 +141,10 @@ function snapshot(value: unknown): GmailPollingSnapshot {
 	if (phase === "waiting") {
 		const nextDueMs = integer(input.nextDueMs);
 		if (deliverByMs !== undefined && nextDueMs >= deliverByMs) fail();
-		return Object.freeze({ ...parsed, phase, nextDueMs });
+		if (!Object.hasOwn(input, "fromMs")) return Object.freeze({ ...parsed, phase, nextDueMs });
+		const fromMs = integer(input.fromMs);
+		if (fromMs > nextDueMs) fail();
+		return Object.freeze({ ...parsed, phase, nextDueMs, fromMs });
 	}
 	if (phase === "stopped") {
 		const reason = stopReason(input.reason);

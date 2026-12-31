@@ -15,6 +15,7 @@ import {
 	answersStart,
 	GmailFlowStart,
 	GmailFlowStatus,
+	MailboxPage,
 } from "../gmail-connection/gmail-records.ts";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
 import type {
@@ -69,6 +70,7 @@ export interface DesktopHub {
 	listPlugins(signal: AbortSignal): Promise<PluginList>;
 	pageAudit(beforeId: string | null, signal: AbortSignal): Promise<AuditPage>;
 	pageAccounts(afterId: string | null, signal: AbortSignal): Promise<AccountPage>;
+	pageMailboxes(afterId: string | null, signal: AbortSignal): Promise<MailboxPage>;
 	/** This device's newest sign-in, also once it ended; null when it has none. */
 	gmailFlow(signal: AbortSignal): Promise<GmailFlowStatus | null>;
 	startGmailFlow(start: GmailFlowStart, signal: AbortSignal): Promise<GmailFlowStatus>;
@@ -96,6 +98,7 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	getMessageBody: INBOX_RESPONSE_BYTES,
 	searchMail: INBOX_RESPONSE_BYTES,
 	pageAccounts: 1_048_576,
+	pageMailboxes: 16_384,
 	getAccount: 1_048_576,
 	getSchedulingNotice: 4096,
 	acknowledgeSchedulingNotice: 4096,
@@ -302,6 +305,8 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 			read("pageAudit", beforeId, AuditPage, signal),
 		pageAccounts: (afterId: string | null, signal: AbortSignal) =>
 			read("pageAccounts", afterId, AccountPage, signal),
+		pageMailboxes: (afterId: string | null, signal: AbortSignal) =>
+			read("pageMailboxes", afterId, MailboxPage, signal),
 		gmailFlow: (signal: AbortSignal) =>
 			read("getGmailFlow", null, GmailFlowStatus, signal).catch((error: unknown) => {
 				if (error instanceof DesktopPlatformError && error.code === "NOT_FOUND") return null;

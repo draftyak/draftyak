@@ -1,5 +1,6 @@
 import { Account } from "@draftyak/protocol/entities/account";
 import { AccountMode, EmailAddress } from "@draftyak/protocol/entities/common";
+import { PluginErrorCode } from "@draftyak/protocol/errors";
 import { Alias, Ulid, UtcMs } from "@draftyak/protocol/scalars";
 import * as z from "zod";
 
@@ -60,6 +61,69 @@ export const AccountPage: z.ZodType<AccountPage> = z
 	})
 	// The next position is the last id shown, so a page can neither repeat nor skip.
 	.refine(({ accounts, nextId }) => nextId === null || nextId === accounts.at(-1)?.account.id);
+
+/** How current the hub's copy of a connected mailbox is. */
+export interface MailboxRecord {
+	readonly accountId: string;
+	readonly generation: number;
+	/** When the hub last had everything that the mailbox holds; null until the first time. */
+	readonly syncedAt: number | null;
+	/** Why the hub no longer asks for mail; null while it does. */
+	readonly stopCode: PluginErrorCode | null;
+}
+export interface MailboxPage {
+	readonly mailboxes: readonly MailboxRecord[];
+	readonly nextId: string | null;
+}
+export const MailboxPage: z.ZodType<MailboxPage> = z
+	.strictObject({
+		mailboxes: z
+			.array(
+				z.strictObject({
+					accountId: Ulid,
+					generation: z.int().min(1),
+					syncedAt: UtcMs.nullable(),
+					stopCode: PluginErrorCode.nullable(),
+				}),
+			)
+			.max(50)
+			.refine((rows) => new Set(rows.map(({ accountId }) => accountId)).size === rows.length),
+		nextId: Ulid.nullable(),
+	})
+	.refine(({ mailboxes, nextId }) => nextId === null || nextId === mailboxes.at(-1)?.accountId);
+
+export type MailState =
+	| "current"
+	| "first"
+	| "behind"
+	| "refused"
+	| "too-much"
+	| "stopped"
+	| "unclear"
+	| "unknown";
+/** The hub asks every half minute, and two devices' clocks are never quite the same. */
+const CURRENT_MS = 300_000;
+
+/** What a page can say about the mail of a connected mailbox at this moment. */
+export function mailState(mailbox: MailboxRecord | undefined, now: number): MailState {
+	if (mailbox === undefined) return "unknown";
+	const { stopCode, syncedAt } = mailbox;
+	switch (stopCode) {
+		case null:
+			break;
+		case "AUTH_EXPIRED":
+		case "AUTH_REVOKED":
+		case "PERMISSION_DENIED":
+			return "refused";
+		case "UNSUPPORTED":
+			return "too-much";
+		default:
+			return "stopped";
+	}
+	if (syncedAt === null) return "first";
+	if (syncedAt - now > CURRENT_MS) return "unclear";
+	return now - syncedAt > CURRENT_MS ? "behind" : "current";
+}
 
 /** One sign-in as the hub reports it. It holds no code, secret or token. */
 export interface GmailFlowStatus {
