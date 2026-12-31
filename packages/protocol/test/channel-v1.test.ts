@@ -355,7 +355,7 @@ describe("selected Slack sync work", () => {
 		continuation,
 	});
 
-	it("keeps the exact legacy public aliases and their three-field result", () => {
+	it("keeps the exact legacy public aliases and their result", () => {
 		expectTypeOf<SyncRequest>().toEqualTypeOf<
 			| { readonly mode: "initial" | "resync"; readonly since: number; readonly cursor?: string }
 			| { readonly mode: "delta"; readonly cursor: string }
@@ -364,6 +364,7 @@ describe("selected Slack sync work", () => {
 			readonly changes: readonly PluginChange[];
 			readonly cursor: string;
 			readonly more: boolean;
+			readonly labels?: readonly { readonly id: string; readonly name: string }[];
 		}>();
 		for (const input of [
 			{ mode: "initial", since: 1 },

@@ -318,7 +318,11 @@ describe("export delivery over the device API", () => {
 			[PART + 1, PART - 1],
 			[2 * PART + 77, PART + 5],
 		] as const) {
-			const bytes = { mbox: randomBytes(mail), metadata: randomBytes(lines) },
+			const bytes: Record<api.ExportFileKind, Buffer> = {
+					mbox: randomBytes(mail),
+					metadata: randomBytes(lines),
+					messages: Buffer.alloc(0),
+				},
 				status = statusOf(bytes.mbox, bytes.metadata);
 			const ask = (file: api.ExportFileKind, offset: number): Buffer => {
 				const request = { id: status.id, file, offset };
