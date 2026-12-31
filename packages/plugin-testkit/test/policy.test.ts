@@ -300,6 +300,7 @@ it.each([
 	["POST", "https://gmail.googleapis.com/gmail/v1/users/me/profile"],
 	["HEAD", "https://gmail.googleapis.com/gmail/v1/users/me/profile"],
 	["GET", "https://other.example/gmail/v1/users/me/profile"],
+	["GET", "https://gmail.googleapis.com/gmail/v1/users/other/profile"],
 	["GET", "https://gmail.googleapis.com/gmail/v1/users/me/profile/extra"],
 	["GET", "https://gmail.googleapis.com/gmail/v1/users/me/profileExtra"],
 	["GET", "https://gmail.googleapis.com/gmail/v1/users/me/profile?access_token=DYTEST"],
@@ -321,4 +322,44 @@ it.each([
 	);
 	expect(hub.host.denials.at(-1)?.reason).toBe("OFF_RULE");
 	expect(fake.recorder.takeRequests()).toEqual([]);
+});
+
+it.each([
+	["slack-v1", "https://slack.com/api/users.conversations?limit=1", "200"],
+	["slack-v1", "https://slack.com/api/conversations.list", "OFF_RULE"],
+	["slack-v1", "https://slack.com/api/users.list", "OFF_RULE"],
+	["slack-v1", "https://slack.com/api/users.conversations?Token=DYTEST", "OFF_RULE"],
+	["gmail-v1", "https://gmail.googleapis.com/gmail/v1/users/me/messages?q=token", "200"],
+	[
+		"gmail-v1",
+		"https://gmail.googleapis.com/gmail/v1/users/me/messages?Access_Token=DYTEST",
+		"OFF_RULE",
+	],
+	[
+		"gmail-readonly-v1",
+		"https://www.googleapis.com/gmail/v1/users/me/messages?key=DYTEST",
+		"OFF_RULE",
+	],
+	[
+		"gmail-v1",
+		"https://gmail.googleapis.com/gmail/v1/users/me/labels?oauth_token=DYTEST",
+		"OFF_RULE",
+	],
+	["gmail-v1", "https://gmail.googleapis.com/gmail/v1/users/me/messages/a%20b", "200"],
+	["gmail-v1", "https://gmail.googleapis.com/gmail/v1/users/me/messages/a%2520b", "OFF_RULE"],
+	["gmail-v1", "https://gmail.googleapis.com/gmail/v1/users/me/messages/Send", "OFF_RULE"],
+] as const)("answers a %s read of %s with %s, as the hub does", async (profile, url, expected) => {
+	const fake = createFake(
+		{ fetch: () => Response.json({ ok: true }) },
+		{ host: new URL(url).hostname },
+	);
+	const hub = track(
+		createMockHub({ mode: "in-memory", plugin: profiled(profile), upstreams: [fake] }),
+	);
+	const answer = await hub.host.request("host/fetch", { method: "GET", url, headers: [] }).then(
+		({ status }) => String(status),
+		() => hub.host.denials.at(-1)?.reason,
+	);
+	expect(answer).toBe(expected);
+	expect(fake.recorder.takeRequests()).toHaveLength(expected === "200" ? 1 : 0);
 });

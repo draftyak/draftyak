@@ -14,7 +14,9 @@ export {
 } from "./mock-socket-upstream.ts";
 export { bindProcessPlugin, type ProcessPluginFiles } from "./process.ts";
 export type {
+	ChannelHubUnderTest,
 	Denial,
+	HubUnderTest,
 	MockAccount,
 	MockCallOptions,
 	MockHost,

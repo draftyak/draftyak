@@ -55,12 +55,16 @@ function profileRule(
 	if (!("profile" in manifest.egress)) return;
 	const profile = manifest.egress.profile;
 	const path = url.pathname;
+	// As in the hub: a provider may decode a segment twice.
+	if (path.includes("%25")) return;
 	let classification: "read" | "organize" | "send" | undefined;
 	if (
 		profile.startsWith("gmail-") &&
 		["gmail.googleapis.com", "www.googleapis.com"].includes(url.hostname)
 	) {
-		const profileRead = /^\/gmail\/v1\/users\/[^/]+\/profile$/.test(path) && url.search === "";
+		// As in the hub: the path of a send is never one of a read.
+		if (method === "GET" && /\/messages\/send$/i.test(path)) return;
+		const profileRead = path === "/gmail/v1/users/me/profile" && url.search === "";
 		if (
 			method === "GET" &&
 			(profileRead ||
@@ -90,10 +94,9 @@ function profileRule(
 			[
 				"conversations.history",
 				"conversations.replies",
-				"conversations.list",
+				"users.conversations",
 				"conversations.info",
 				"conversations.members",
-				"users.list",
 				"users.info",
 				"auth.test",
 				"apps.connections.open",
@@ -103,8 +106,15 @@ function profileRule(
 		if (method === "POST" && name === "chat.postMessage") classification = "send";
 	}
 	if (!classification) return;
-	// Fixed provider profiles still reject system parameters; other query values are provider data.
-	if ([...url.searchParams.keys()].some((name) => name.startsWith("$"))) return;
+	// Fixed provider profiles still reject system parameters and credentials; other query values are
+	// provider data.
+	const credentials = profile === "slack-v1" ? ["token"] : ["access_token", "key", "oauth_token"];
+	if (
+		[...url.searchParams.keys()].some(
+			(name) => name.startsWith("$") || credentials.includes(name.toLowerCase()),
+		)
+	)
+		return;
 	return {
 		class: classification,
 		method,

@@ -8,7 +8,7 @@ import {
 } from "@draftyak/protocol/ai-provider-v1";
 import { checkPluginSurface, checkToolResult } from "@draftyak/protocol/extension";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { createPluginServer } from "@draftyak/sdk";
+import { createPluginServer, type HostChannel } from "@draftyak/sdk";
 import { parseJSONRPCMessage, type Transport } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { createMockHub } from "../mock-hub.ts";
@@ -16,7 +16,7 @@ import {
 	copyCompatibleHttpInputs,
 	copyMessagesHttpInputs,
 	copyResponsesHttpInputs,
-	type MockHub,
+	type HubUnderTest,
 	type MockHubOptions,
 	type MockPlugin,
 } from "../types.ts";
@@ -40,6 +40,8 @@ export interface AiProviderContractOptions {
 	readonly mode?: MockHubOptions["mode"];
 	/** A fresh set for each check; no state is shared between registered tests. */
 	readonly fixtures: () => AiProviderFixtures | Promise<AiProviderFixtures>;
+	/** Another hub to hold the cases against; the kit's own by default. Called once per check. */
+	readonly createHub?: (options: MockHubOptions) => HubUnderTest | Promise<HubUnderTest>;
 }
 
 export type AiProviderFailureCode =
@@ -69,9 +71,14 @@ const fail = (code: AiProviderFailureCode): AiProviderCheckResult => ({ status: 
 
 async function run(
 	options: AiProviderContractOptions,
-	check: (hub: MockHub, fixtures: AiProviderFixtures) => Promise<AiProviderCheckResult>,
+	check: (
+		hub: HubUnderTest,
+		fixtures: AiProviderFixtures,
+		/** The host side of the kit's own hub; another hub keeps its own to itself. */
+		host?: HostChannel,
+	) => Promise<AiProviderCheckResult>,
 ): Promise<AiProviderCheckResult> {
-	let hub: MockHub | undefined;
+	let hub: HubUnderTest | undefined;
 	let result = fail("AI_FIXTURES_INVALID");
 	let failure: AiProviderFailureCode = "AI_FIXTURES_INVALID";
 	try {
@@ -99,16 +106,23 @@ async function run(
 		const expected = DraftOutcome.safeParse(fixtures.expected);
 		if (!request.success || !expected.success || expected.data.kind !== "draft") return result;
 		failure = "AI_HUB_UNAVAILABLE";
-		hub = createMockHub({
+		const hubOptions: MockHubOptions = {
 			mode: options.mode ?? "process",
 			plugin: options.plugin,
 			upstreams: fixtures.upstreams,
 			...(bindings === undefined ? {} : { responsesHttp: bindings }),
 			...(compatibleBindings === undefined ? {} : { compatibleHttp: compatibleBindings }),
 			...(messagesBindings === undefined ? {} : { messagesHttp: messagesBindings }),
-		});
+		};
+		let host: HostChannel | undefined;
+		if (options.createHub) hub = await options.createHub(hubOptions);
+		else {
+			const own = createMockHub(hubOptions);
+			hub = own;
+			host = own.host;
+		}
 		failure = "AI_CHECK_FAILED";
-		result = await check(hub, fixtures);
+		result = await check(hub, fixtures, host);
 	} catch {
 		result = fail(failure);
 	} finally {
@@ -202,7 +216,7 @@ export async function checkAiProviderOutput(
 export async function checkAiProviderProgress(
 	options: AiProviderContractOptions,
 ): Promise<AiProviderCheckResult> {
-	return run(options, async (hub, fixtures) => {
+	return run(options, async (hub, fixtures, host) => {
 		if (
 			!Array.isArray(fixtures.progress) ||
 			fixtures.progress.length === 0 ||
@@ -252,7 +266,7 @@ export async function checkAiProviderProgress(
 				? pass
 				: fail("AI_PROGRESS_INVALID");
 		};
-		if (options.mode !== "in-memory") {
+		if (host === undefined || options.mode !== "in-memory") {
 			await hub.discover();
 			start();
 			const result = await hub.call(
@@ -279,7 +293,7 @@ export async function checkAiProviderProgress(
 				transport.onclose?.();
 			},
 		};
-		const handle = serveStdio(createPluginServer(options.plugin.entry, hub.host), {
+		const handle = serveStdio(createPluginServer(options.plugin.entry, host), {
 			legacy: "reject",
 			transport,
 		});
@@ -310,17 +324,21 @@ export async function checkAiProviderProgress(
 	});
 }
 
+export const aiProviderChecks: Readonly<
+	Record<string, (options: AiProviderContractOptions) => Promise<AiProviderCheckResult>>
+> = Object.freeze({
+	surface: checkAiProviderSurface,
+	models: checkAiProviderModels,
+	probe: checkAiProviderProbe,
+	output: checkAiProviderOutput,
+	progress: checkAiProviderProgress,
+});
+
 /** Await at test-file scope so registration completes before Vitest collects the suite. */
 export async function aiProviderContract(options: AiProviderContractOptions): Promise<void> {
 	const { describe, expect, it } = await import("vitest");
 	describe("provider contract", () => {
-		for (const check of [
-			checkAiProviderSurface,
-			checkAiProviderModels,
-			checkAiProviderProbe,
-			checkAiProviderOutput,
-			checkAiProviderProgress,
-		]) {
+		for (const check of Object.values(aiProviderChecks)) {
 			it(check.name, async () => {
 				expect(await check(options)).toEqual(pass);
 			});

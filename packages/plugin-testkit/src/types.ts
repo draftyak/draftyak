@@ -88,6 +88,35 @@ export interface MockHub {
 	): Promise<Record<string, unknown>>;
 	close(): Promise<void>;
 }
+/** What the contract cases need from the hub that runs the plugin; `MockHub` is one. */
+export interface HubUnderTest {
+	readonly manifest: PluginManifestV1;
+	discover(): Promise<Record<string, unknown>>;
+	listTools(): Promise<Record<string, unknown>>;
+	call(
+		name: string,
+		args: Record<string, unknown>,
+		meta?: Record<string, unknown>,
+		options?: Pick<MockCallOptions, "onProgress">,
+	): Promise<Record<string, unknown>>;
+	/** A case may call it more than once; `host` can still be read afterwards. */
+	close(): Promise<void>;
+}
+/** What the channel cases need besides: an approved send, and what the hub refused. */
+export interface ChannelHubUnderTest extends HubUnderTest {
+	readonly host: {
+		/** False when the record of what the hub refused or sent has a gap. */
+		readonly auditComplete: boolean;
+		/** The refused requests; a send with no ticket, an unknown or a used one says TICKET_UNKNOWN. */
+		readonly denials: readonly { readonly reason: string }[];
+		/** True once the hub disabled the plugin. */
+		readonly disabled: boolean;
+		mintTicket(rendered: RenderedRequest): SendTicket;
+		/** True while the ticket is unused. */
+		hasTicket(ticketId: string): boolean;
+		putBlob(bytes: Uint8Array): { readonly ref: string };
+	};
+}
 export interface MockProcessObservation {
 	readonly started: boolean;
 	readonly inputEndRequested: boolean;
