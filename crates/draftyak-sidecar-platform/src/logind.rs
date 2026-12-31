@@ -16,7 +16,7 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// Only how often a listener's thread looks up; a signal is handled as it arrives.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(60);
 
-fn failure(error: dbus::Error) -> PlatformError {
+pub(crate) fn failure(error: dbus::Error) -> PlatformError {
     match error.name() {
         Some(
             "org.freedesktop.DBus.Error.AccessDenied"

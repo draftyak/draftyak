@@ -1,7 +1,7 @@
 use draftyak_sidecar_platform::PlatformError;
 use draftyak_sidecar_platform::power::{KeepAwake, on_resume};
 
-use super::{PowerFailure, PowerLayer};
+use super::{KeptAwake, PowerFailure, PowerLayer};
 
 // Every user of the computer can read both in the system's power tools.
 const WHO: &str = "DraftYak";
@@ -17,11 +17,12 @@ fn failure(error: PlatformError) -> PowerFailure {
 }
 
 impl PowerLayer for SystemPower {
-    fn hold(&mut self) -> Result<Box<dyn Send>, PowerFailure> {
-        match KeepAwake::acquire(WHO, WHY) {
-            Ok(held) => Ok(Box::new(held)),
-            Err(error) => Err(failure(error)),
-        }
+    fn hold(&mut self) -> Result<KeptAwake, PowerFailure> {
+        let held = KeepAwake::acquire(WHO, WHY).map_err(failure)?;
+        Ok(KeptAwake {
+            confirmed: held.is_confirmed(),
+            guard: Box::new(held),
+        })
     }
 
     fn listen(&mut self, resumed: Box<dyn Fn() + Send + Sync>) -> Result<(), PowerFailure> {

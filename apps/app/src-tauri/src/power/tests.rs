@@ -1,9 +1,10 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::rule::{Ended, HoldRule, LONGEST_HOLD, Moment, Step};
-use super::{Power, PowerFailure, PowerLayer, PowerReport};
+use super::{KeptAwake, Power, PowerFailure, PowerLayer, PowerReport};
 
 const WAIT: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(200);
@@ -120,6 +121,23 @@ fn a_hold_the_system_did_not_give_is_asked_for_again_by_the_next_frame() {
 }
 
 #[test]
+fn an_unconfirmed_hold_goes_on_and_is_asked_for_again_by_the_next_frame() {
+    let mut rule = HoldRule::default();
+    let now = at(0, 0);
+    let frame = |rule: &mut HoldRule| rule.keep_awake(1, Some(MINUTE), now);
+    assert_eq!(frame(&mut rule), Step::Hold);
+    rule.unconfirmed();
+    assert_eq!(rule.left(now), Some(Duration::from_millis(MINUTE)));
+    assert_eq!(frame(&mut rule), Step::Hold);
+    assert_eq!(frame(&mut rule), Step::Nothing, "confirmed this time");
+    rule.unconfirmed();
+    assert_eq!(
+        rule.keep_awake(1, None, now),
+        Step::Release(Ended::NotNeeded)
+    );
+}
+
+#[test]
 fn quitting_ends_the_hold_and_later_frames_cannot_start_one() {
     let mut rule = HoldRule::default();
     let now = at(0, 0);
@@ -133,12 +151,13 @@ fn quitting_ends_the_hold_and_later_frames_cannot_start_one() {
 
 type Wake = Box<dyn Fn() + Send + Sync>;
 
-/// A system that writes down each hold's start and end, and can refuse.
+/// A system that writes down each hold's start and end, and can refuse or leave it unconfirmed.
 #[derive(Default)]
 struct Fake {
     calls: Arc<Mutex<Vec<&'static str>>>,
     wake: Arc<Mutex<Option<Wake>>>,
     refuse: Arc<Mutex<Option<PowerFailure>>>,
+    unconfirmed: Arc<AtomicBool>,
     deaf: bool,
 }
 
@@ -151,12 +170,15 @@ impl Drop for Held {
 }
 
 impl PowerLayer for Fake {
-    fn hold(&mut self) -> Result<Box<dyn Send>, PowerFailure> {
+    fn hold(&mut self) -> Result<KeptAwake, PowerFailure> {
         if let Some(failure) = *self.refuse.lock().unwrap() {
             return Err(failure);
         }
         self.calls.lock().unwrap().push("hold");
-        Ok(Box::new(Held(self.calls.clone())))
+        Ok(KeptAwake {
+            guard: Box::new(Held(self.calls.clone())),
+            confirmed: !self.unconfirmed.load(Ordering::SeqCst),
+        })
     }
 
     fn listen(&mut self, resumed: Wake) -> Result<(), PowerFailure> {
@@ -248,6 +270,40 @@ fn a_refusal_is_reported_and_the_next_frame_tries_again() {
     *refuse.lock().unwrap() = None;
     power.keep_awake(1, soon(60_000));
     assert_eq!(next(), PowerReport::Held);
+}
+
+#[test]
+fn an_unconfirmed_hold_is_kept_and_said_until_the_next_frame_confirms_it() {
+    let fake = Fake::default();
+    let (calls, unconfirmed) = (fake.calls.clone(), fake.unconfirmed.clone());
+    let refuse = fake.refuse.clone();
+    let (power, reports) = start(fake);
+    let next = || reports.recv_timeout(WAIT).unwrap();
+    let calls = || calls.lock().unwrap().join(" ");
+
+    unconfirmed.store(true, Ordering::SeqCst);
+    power.keep_awake(1, soon(60_000));
+    let report = next();
+    assert_eq!(report, PowerReport::Unconfirmed);
+    assert_eq!(report.failure_code(), Some("KEEP_AWAKE_UNCONFIRMED"));
+    assert_eq!(calls(), "hold", "it may still help, so it stays");
+
+    unconfirmed.store(false, Ordering::SeqCst);
+    power.keep_awake(1, soon(120_000));
+    assert_eq!(next(), PowerReport::Held);
+    assert_eq!(calls(), "hold hold release", "the new one comes first");
+    power.keep_awake(1, None);
+    assert_eq!(next(), PowerReport::Ended(Ended::NotNeeded));
+    assert_eq!(calls(), "hold hold release release");
+
+    unconfirmed.store(true, Ordering::SeqCst);
+    power.keep_awake(1, soon(60_000));
+    assert_eq!(next(), PowerReport::Unconfirmed);
+    *refuse.lock().unwrap() = Some(PowerFailure::Unavailable);
+    power.keep_awake(1, soon(120_000));
+    assert_eq!(next(), PowerReport::NotHeld(PowerFailure::Unavailable));
+    assert_eq!(calls().matches("hold").count(), 3);
+    assert_eq!(calls().matches("release").count(), 3, "nothing stays held");
 }
 
 #[test]
