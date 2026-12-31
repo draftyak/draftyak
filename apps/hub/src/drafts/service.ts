@@ -71,7 +71,7 @@ interface Stored {
 	readonly ownAddress: string;
 	/**
 	 * Set when this mail is answered in place of the owner's own: those whom that one went to.
-	 * Nobody else gets the reply.
+	 * A new reply goes to nobody else.
 	 */
 	readonly sentTo?: ReadonlySet<string>;
 }
@@ -159,9 +159,13 @@ function ownAddresses({ from, replyTo, to, cc }: ParsedMail, own: string): reado
 	return [...new Set([own, ...spelled])];
 }
 
+/** More than one Reply-To, or one without an address: a reply to such a mail can't get its flags. */
+const unclear = ({ replyTo, replyToHeaderCount }: ParsedMail): boolean =>
+	replyToHeaderCount !== (replyTo.length > 0 ? 1 : 0);
+
 /** The owner's own mail is followed up to whom it went, never to the owner. */
 const addressed = (mail: ParsedMail): ParsedMail =>
-	mail.direction === "inbound"
+	mail.direction === "inbound" || unclear(mail)
 		? mail
 		: { ...mail, replyTo: mail.to, replyToHeaderCount: mail.to.length > 0 ? 1 : 0 };
 
@@ -230,11 +234,13 @@ export class NativeDraftService {
 	/**
 	 * A reply to the owner's own mail answers the thread's newest received mail, if that leads to
 	 * nobody but those whom the owner's mail went to: anybody can write into a thread, in any name.
-	 * Otherwise it follows up on the owner's mail.
+	 * Otherwise it follows up on the owner's mail, also when such a follow-up has been begun.
 	 */
 	#answering(scope: WorkScope, tx: SqlTransaction, owner: Owner, named: Stored): Stored {
 		const sent = this.#mail(scope, named);
 		if (sent?.direction !== "outbound") return named;
+		const begun = this.#open(tx, named);
+		if (begun !== undefined && !untouched(begun)) return named;
 		const { account, conversationId, ownAddress } = named;
 		const { accountId, generation } = account;
 		const row = tx.get<{ id: string }>(NEWEST_RECEIVED, [conversationId, accountId, generation]);

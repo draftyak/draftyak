@@ -13,7 +13,7 @@ const [
 	{ createNativeProposalProviders },
 	{ purgeOwnMail, saveVerifiedSend },
 	{ bootstrap, closeFixture, fixture, owner },
-	{ bindingOf, mailbox },
+	{ bindingOf, emailContent, mailbox },
 ] = await Promise.all([
 	import("../../src/drafts/service.ts"),
 	import("../../src/kernel/ids.ts"),
@@ -305,18 +305,21 @@ describe("a thread with the owner's own mail", () => {
 
 	it("leaves strangers out of a reply to all, but not when their mail is chosen itself", async () => {
 		open();
-		const own = await receive("own", 1000, { ...SENT, headers: ["Cc: second@example.invalid"] });
+		const own = await receive("own", 1000, {
+			...SENT,
+			headers: ["Cc: second@example.invalid, fifth@example.invalid"],
+		});
 		const newest = await receive("answer", 2000, {
 			to: `${OWNER}, Second@example.invalid, third@example.invalid`,
-			headers: ["Cc: fourth@example.invalid"],
+			headers: ["Cc: fourth@example.invalid, Fifth@example.invalid"],
 		});
 		const current = started(own.messageId, "reply-all");
 		expect(answered(current)).toBe(newest.messageId);
 		const to = ["sender@example.invalid", "Second@example.invalid"];
-		expect(current.revision.content).toMatchObject({ to, cc: [] });
+		expect(current.revision.content).toMatchObject({ to, cc: ["Fifth@example.invalid"] });
 		expect(started(newest.messageId, "reply-all").revision.content).toMatchObject({
 			to: [...to, "third@example.invalid"],
-			cc: ["fourth@example.invalid"],
+			cc: ["fourth@example.invalid", "Fifth@example.invalid"],
 		});
 	});
 
@@ -331,6 +334,58 @@ describe("a thread with the owner's own mail", () => {
 			expect(box.read(junk)?.mail).toEqual(junk.mail);
 		}
 		expect(answered(started(own.messageId))).toBe(answer.messageId);
+	});
+
+	it("finds a follow-up with text in it again after somebody has answered", async () => {
+		open();
+		const { messageId } = await receive("own", 1000, SENT);
+		const begun = started(messageId);
+		const answer = await receive("answer", 2000);
+		expect(answered(started(messageId))).toBe(answer.messageId);
+		const { draft, revision } = box.append(begun, emailContent({ body: "DYTEST half written" }));
+		for (const mode of MODES)
+			expect(reply(messageId, mode)).toEqual({
+				outcome: "existing",
+				messageId,
+				current: { draft, revision },
+			});
+	});
+
+	it("finds a written reply to the answer, although an empty follow-up is open", async () => {
+		open();
+		const { messageId } = await receive("own", 1000, SENT);
+		started(messageId);
+		const toAnswer = started((await receive("answer", 2000)).messageId);
+		const { draft, revision } = box.append(toAnswer, emailContent({ body: "DYTEST half written" }));
+		for (const mode of MODES)
+			expect(reply(messageId, mode)).toEqual({
+				outcome: "existing",
+				messageId,
+				current: { draft, revision },
+			});
+	});
+
+	it("answers somebody in Cc, although an empty follow-up to all is open", async () => {
+		open();
+		const headers = [`Cc: ${STRANGER}`];
+		const { messageId } = await receive("own", 1000, { ...SENT, to: OWNER, headers });
+		expect(reply(messageId)).toEqual({ outcome: "refused", messageId, reason: "NO_RECIPIENTS" });
+		const { content } = started(messageId, "reply-all").revision;
+		expect(content).toMatchObject({ to: [], cc: ["sender@example.invalid"] });
+		const answer = await receive("answer", 2000);
+		expect(answered(started(messageId))).toBe(answer.messageId);
+	});
+
+	it.each([
+		["two Reply-To lines", ["Reply-To: a@example.invalid", "Reply-To: b@example.invalid"]],
+		["an empty Reply-To", ["Reply-To: "]],
+	])("isn't followed up when it has %s, but a recipient is answered", async (_name, headers) => {
+		open();
+		const { messageId } = await receive("own", 1000, { ...SENT, headers });
+		const reason = "AMBIGUOUS_REPLY_TO";
+		expect(reply(messageId)).toEqual({ outcome: "refused", messageId, reason });
+		const answer = await receive("answer", 2000);
+		expect(answered(started(messageId))).toBe(answer.messageId);
 	});
 
 	it("is followed up to whom the owner's mail went, as long as nobody else has written", async () => {
