@@ -38,7 +38,7 @@ function described(
 				security: { nativeOnly: true, capability: "admin" },
 			},
 			description,
-			...(cursor === undefined ? {} : { parameter: { name: cursor, in: "query" } }),
+			...(cursor === undefined ? {} : { parameters: [{ name: cursor, in: "query" as const }] }),
 		},
 	];
 }
