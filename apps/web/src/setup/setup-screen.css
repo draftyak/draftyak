@@ -10,7 +10,7 @@
 	overflow-wrap: anywhere;
 }
 
-.setup-screen :is(h1, h2, p) {
+.setup-screen :where(h1, h2, p) {
 	margin: 0;
 }
 
@@ -353,8 +353,8 @@
 	}
 }
 
-/* On a small laptop the question and its button show without scrolling. */
-@media (max-height: 50rem) and (min-width: 36.26rem) {
+/* Where the page is taller than the window, it moves closer together. */
+@media (max-height: 57rem) and (min-width: 36.26rem) {
 	.setup-screen__header {
 		padding-block: 1rem;
 	}
