@@ -790,6 +790,24 @@ describe("parsed untrusted HTML storage DATA", () => {
 		expect(rowCount(f)).toBe(0);
 	});
 
+	it.each([
+		[41, true],
+		[513, false],
+	])("takes the link number %i of a short text: %s", async (index, taken) => {
+		const { f, mail, source } = await prepared();
+		passes(f, source);
+		// The links before it were cut off with the quoted text.
+		const links = [{ index, host: "a.example" }];
+		const input: ParsedMail = {
+			...mail,
+			body: { ...mail.body, text: `[link ${index}: a.example]`, links },
+		};
+		const commit = () => f.database.write((scope) => f.model.commit(scope, source, input));
+		if (taken) expect(commit().mail.body.links).toEqual(links);
+		else expect(commit).toThrow(NativeParsedError);
+		expect(rowCount(f)).toBe(taken ? 1 : 0);
+	});
+
 	it("persists a real refused HTML body's metadata without restoring raw HTML", async () => {
 		const { f, bytes, blob, mail, messageId } = await preparedInput(
 			"x".repeat(1_048_577),
