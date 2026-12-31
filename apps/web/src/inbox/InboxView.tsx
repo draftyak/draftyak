@@ -90,14 +90,10 @@ function accountNote(
 			return `This account is disconnected: reconnect it by ${displayTime(account.deletionDeadline).text}, or its messages are deleted here.`;
 		case "disconnecting":
 			return "This account is being removed together with its messages.";
-		case "active": {
-			if (!empty) return undefined;
-			const next = `This account has no messages yet: those of the last ${days === 1 ? "day" : `${days} days`} and new ones appear here by themselves.`;
-			// This is also how a restore leaves an account, which has no sign-in any more then.
-			return account.mode === "read_only"
-				? `${next} If your hub came back from a backup, reconnect this account first.`
-				: next;
-		}
+		case "active":
+			return empty
+				? `This account has no messages yet: those of the last ${days === 1 ? "day" : `${days} days`} and new ones appear here by themselves.`
+				: undefined;
 	}
 }
 
