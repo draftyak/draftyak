@@ -11,7 +11,7 @@ import { createHubLifecycle } from "../../../src/lifecycle/state.ts";
 import type { HubStore } from "../../../src/store/store.ts";
 import { SOCKET_WAIT } from "../../channels-gmail/connection/google-fixture.ts";
 import { mailboxSetup } from "../../channels-gmail/mailbox-setup.ts";
-import { page, StandInGmail } from "../../channels-gmail/plugin-stand-in.ts";
+import { page, refused, StandInGmail } from "../../channels-gmail/plugin-stand-in.ts";
 import {
 	nativeBinding,
 	type SessionFixture,
@@ -32,6 +32,8 @@ vi.mock("@draftyak/content", async (original) => {
 });
 
 const MISSING = { path: `/api/v1/messages/${newId()}/body`, status: 404 };
+const GONE = { status: 404, body: { code: "NOT_FOUND" } };
+const LATER = { status: 503, body: { code: "UNAVAILABLE" } };
 const soon = (): number => performance.now() + 60_000;
 const socket = (destroyed = false) =>
 	Object.assign(new EventEmitter(), { destroyed }) as unknown as TLSSocket;
@@ -98,6 +100,27 @@ describe("a device that opens a message", () => {
 		await fixture.remove();
 	});
 
+	/** Starts the hub again on what is stored, for a paired device. */
+	async function start(confirmed: Awaited<ReturnType<typeof prepareRouteDevices>>["confirmed"]) {
+		const lifecycle = createHubLifecycle({ clock: systemClock });
+		const context = await lifecycle.unlock(() =>
+			openNativeDeviceApi(
+				{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
+				Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" }),
+			),
+		);
+		const { port, hid } = context.endpoint;
+		const get = async (id: string) => {
+			const device = await openFakeDevice({ port, hid }, confirmed);
+			const { status, body } = await exchange(
+				device,
+				request(port, "GET", `/api/v1/messages/${id}/body`),
+			);
+			return { status, body: JSON.parse(body.toString()) };
+		};
+		return { lifecycle, context, get };
+	}
+
 	/** A hub whose one Gmail message has no text yet, and a paired device. */
 	async function setup() {
 		const { confirmed } = await prepareRouteDevices(fixture);
@@ -108,13 +131,7 @@ describe("a device that opens a message", () => {
 		mailboxes.close();
 		await session.close();
 
-		const lifecycle = createHubLifecycle({ clock: systemClock });
-		const context = await lifecycle.unlock(() =>
-			openNativeDeviceApi(
-				{ folder: fixture.folder, nativeBinding, masterKey: fixture.key() },
-				Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" }),
-			),
-		);
+		const { lifecycle, context, get } = await start(confirmed);
 		const gmail = new StandInGmail();
 		const old = emailMessage("DYTEST-m1", { internalDate: Date.now() - 10 * 86_400_000 });
 		gmail.pages.push(page("gh1.p.100", [old]));
@@ -135,24 +152,41 @@ describe("a device that opens a message", () => {
 				expect.unreachable(),
 			SOCKET_WAIT,
 		);
-		const { port, hid } = context.endpoint;
-		const get = async (id = message.id) => {
-			const device = await openFakeDevice({ port, hid }, confirmed);
-			const { status, body } = await exchange(
-				device,
-				request(port, "GET", `/api/v1/messages/${id}/body`),
-			);
-			return { status, body: JSON.parse(body.toString()) };
+		return {
+			lifecycle,
+			gmail,
+			store,
+			message,
+			get: (id = message.id) => get(id),
+			again: () => start(confirmed),
 		};
-		return { lifecycle, gmail, store, get, message };
 	}
 
 	it("gets a text that the hub fetches meanwhile, and an unknown one as before", async () => {
 		const { lifecycle, get, message } = await setup();
-		expect(await get(newId())).toEqual({ status: 404, body: { code: "NOT_FOUND" } });
+		expect(await get(newId())).toEqual(GONE);
 		const answer = await get();
 		expect(answer).toMatchObject({ status: 200, body: { messageId: message.id } });
 		expect(JSON.stringify(answer.body)).toContain("DYTEST text of DYTEST-m1");
+		expect(await lifecycle.stop("shutdown")).toMatchObject({ outstanding: 0, failures: 0 });
+	});
+
+	it("is told to ask again later while nobody can fetch the text", async () => {
+		const { lifecycle, gmail, get, again, message } = await setup();
+		gmail.texts.push(refused("PERMISSION_DENIED"));
+		// The second time the hub still waits after the failure, so it doesn't ask Gmail.
+		expect([await get(), await get()]).toEqual([LATER, LATER]);
+		expect(gmail.texts).toEqual([]);
+		expect(await lifecycle.stop("shutdown")).toMatchObject({ outstanding: 0, failures: 0 });
+		const idle = await again();
+		expect([await idle.get(message.id), await idle.get(newId())]).toEqual([LATER, GONE]);
+		await idle.lifecycle.stop("shutdown");
+	});
+
+	it("is told that a message is gone once Gmail has said so", async () => {
+		const { lifecycle, gmail, get } = await setup();
+		gmail.texts.push(refused("NOT_FOUND"));
+		expect([await get(), await get()]).toEqual([GONE, GONE]);
 		expect(await lifecycle.stop("shutdown")).toMatchObject({ outstanding: 0, failures: 0 });
 	});
 

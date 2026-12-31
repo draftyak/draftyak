@@ -1,8 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { rmSync, statSync } from "node:fs";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AUDIT_STEP_ROWS, AuditChain } from "../../src/audit/chain.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { RECLAIM_MAX_PAGES } from "../../src/store/store.ts";
+import { watchChainReads } from "../audit/segment-fixture.ts";
 import { fixture, nativeBinding } from "./helpers.ts";
 
 let f: Awaited<ReturnType<typeof fixture>>;
@@ -61,6 +64,39 @@ it("shrinks the file in bounded passes and leaves the kept rows alone", () => {
 	expect(image.includes(`${needle}-2-`)).toBe(true);
 	expect(image.includes(`${needle}-3-`)).toBe(false);
 	expect(image.includes(`${needle}-599-`)).toBe(false);
+});
+
+it("lets the daily read of the audit log go on in between", () => {
+	const key = f.key.derive("audit"),
+		audit = new AuditChain(key),
+		total = AUDIT_STEP_ROWS * 2 + 20;
+	f.store.write((tx) => {
+		for (let row = 0; row < total; row++)
+			audit.append(tx, {
+				id: newId(),
+				at: 1_800_000_000_000,
+				action: "hub.seed",
+				actor: { kind: "hub", id: null },
+				refs: { device: newId() },
+			});
+	});
+	fill("DYTEST-audit");
+	const step = () => f.store.read((db) => audit.verifyStep(db));
+	try {
+		expect(step()).toEqual({ rows: AUDIT_STEP_ROWS, more: true });
+		expect(f.store.reclaim(64).reclaimed).toBe(64);
+		expect(step()).toEqual({ rows: AUDIT_STEP_ROWS, more: true });
+		expect(f.store.reclaim(64).reclaimed).toBe(64);
+		expect(step()).toEqual({ rows: 20, more: false });
+		expect(f.store.reclaim(64).reclaimed).toBe(64);
+		const reads = watchChainReads();
+		f.store.read((db) => audit.verify(db));
+		expect(reads).toEqual([total]);
+	} finally {
+		vi.restoreAllMocks();
+		audit.destroy();
+		key.fill(0);
+	}
 });
 
 it("refuses bad limits, a store in use or in an upgrade, and a closed store", async () => {

@@ -70,7 +70,7 @@ import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
-import { fetchMissingText } from "./missing-text.ts";
+import { fetchMissingText, finalAnswer } from "./missing-text.ts";
 import {
 	captureNativeOutboxFooterPolicy,
 	createNativeOutboxReadContext,
@@ -547,7 +547,9 @@ function dispatchApi(
 			const { status } = first;
 			const fetched = fetchMissingText(owner.services, { path, status }, socket, deadline);
 			// After the wait the device's rights and the text are read anew.
-			return fetched ? fetched.then(() => publish(answer())) : publish(first);
+			return fetched
+				? fetched.then(() => publish(finalAnswer(answer())))
+				: publish(finalAnswer(first));
 		}),
 	);
 }

@@ -86,11 +86,14 @@ export class NativeMailIngestor {
 			throw error;
 		}
 	}
-	/** Stores the mail and, if the provider says that the owner sent it, whom it went to. */
+	/**
+	 * Stores the mail and, if the provider says that the owner sent it, whom it went to. The HTML
+	 * stays in the raw bytes alone: here it would take the room that the texts of other mail need.
+	 */
 	#commit(
 		account: MetadataAccountRef,
 		source: NativeParsedSource,
-		mail: ParsedMail,
+		{ untrustedHtml: _html, ...mail }: ParsedMail,
 	): NativeParsedRecord {
 		return this.#write((scope) => {
 			const record = commit.call(this.#parsed, scope, source, mail);

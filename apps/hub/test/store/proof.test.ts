@@ -97,14 +97,17 @@ describe("proof of an unchanged file", () => {
 		}
 		expect(sizes.size).toBeGreaterThan(1);
 	});
-	it("stays when the store gives unused pages back, which hides no earlier change", () => {
+	it.each([
+		["releaseFreePages", () => f.store.releaseFreePages(5)],
+		["reclaim", () => f.store.reclaim(5).reclaimed],
+	])("stays when %s gives unused pages back, which hides no earlier change", (_, giveBack) => {
 		insert(50, 2000);
 		f.store.write((tx) => tx.run("DELETE FROM test_rows"));
 		const { foreign } = prove();
-		expect(f.store.releaseFreePages(5)).toBe(5);
+		expect(giveBack()).toBe(5);
 		expect(prove().foreign).toBe(foreign);
 		touch(f.filename);
-		expect(f.store.releaseFreePages(5)).toBe(5);
+		expect(giveBack()).toBe(5);
 		expect(prove().foreign).toBe(foreign + 1);
 	});
 	it("stays when another connection only reads", () => {

@@ -36,14 +36,19 @@ const BEGUN = `SELECT id FROM main.rawcontent_objects
 const EXPIRED = `SELECT id FROM main.rawcontent_objects
  WHERE user_id=? AND state='staged' AND (expires_at<=? OR created_at>?)
  ORDER BY expires_at,id LIMIT ?`;
+// A damaged draft or link keeps every object that its text shows, and doesn't stop the search.
+const DAMAGED = `WITH damaged AS MATERIALIZED (
+ SELECT payload FROM main.native_draft_revisions WHERE NOT json_valid(payload)
+ UNION ALL SELECT payload FROM main.native_reply_sources WHERE NOT json_valid(payload))`;
 // Everything that can refer to stored bytes has to be listed here. A parsed row repeats the
 // reference of its message, and an eviction names bytes that are already on their way out.
-const UNREFERENCED = `SELECT o.id,o.expires_at AS expiresAt,CASE
+const UNREFERENCED = `${DAMAGED} SELECT o.id,o.expires_at AS expiresAt,CASE
  WHEN EXISTS(SELECT 1 FROM main.content_messages AS m WHERE m.account_id=o.account_id AND m.raw_ref=o.id) THEN 0
  WHEN EXISTS(SELECT 1 FROM main.gmail_bodies AS b WHERE b.raw_ref=o.id) THEN 0
  WHEN o.id IN (SELECT ref_id FROM main.jobs WHERE state IN ('PENDING','RUNNING')) THEN 0
- WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(r.payload) AS v WHERE length(v.atom)=26) THEN 0
- WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(s.payload) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(CASE WHEN json_valid(r.payload) THEN r.payload END) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(CASE WHEN json_valid(s.payload) THEN s.payload END) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN EXISTS(SELECT 1 FROM damaged AS d WHERE instr(d.payload,o.id)>0) THEN 0
  ELSE 1 END AS unreferenced
  FROM main.rawcontent_objects AS o
  WHERE o.user_id=? AND o.state='committed' AND o.expires_at<=? AND (o.expires_at,o.id)>(?,?)
@@ -307,6 +312,25 @@ export class NativeRawStore {
 		state.endsAt = Math.min(state.lastsUntil, now + state.ttlMs);
 		this.#open.set(state.blobId, state.endsAt);
 	}
+	#free(sql: SqlTransaction, accountId: string): boolean {
+		return (
+			sql.all(
+				"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') LIMIT 5",
+			).length < 4 &&
+			sql.all(
+				"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') AND account_id=? LIMIT 3",
+				[accountId],
+			).length < 2
+		);
+	}
+	/** Whether the account may begin one more object now, or too many are still on their way. */
+	hasRoom(scope: WorkScope, input: MetadataAccountRef): boolean {
+		return this.#work(scope, (sql) => {
+			const ref = reference(input);
+			this.#account(scope, sql, ref);
+			return this.#free(sql, ref.accountId);
+		});
+	}
 	begin(
 		scope: WorkScope,
 		input: MetadataAccountRef,
@@ -333,16 +357,7 @@ export class NativeRawStore {
 			);
 			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - RAW_CONTENT_STAGING_MS);
 			const startsAt = monotonic(this.#clock.monotonicMs());
-			if (
-				sql.all(
-					"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') LIMIT 5",
-				).length >= 4 ||
-				sql.all(
-					"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') AND account_id=? LIMIT 3",
-					[ref.accountId],
-				).length >= 2
-			)
-				refuse();
+			if (!this.#free(sql, ref.accountId)) refuse();
 			const blobId = newId(createdAt);
 			sql.run(
 				`INSERT INTO main.rawcontent_objects

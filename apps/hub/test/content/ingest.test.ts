@@ -184,6 +184,19 @@ describe("native account-fenced mail ingestion", () => {
 		expect(parser.calls).toBe(1);
 	});
 
+	it("stores the text of HTML mail, and its HTML only within the raw bytes", async () => {
+		const f = current();
+		const html = "<p>DYTEST visible</p>";
+		const written = new TextDecoder().decode(mail(html)).replace("text/plain", "text/html");
+		const blob = await f.project(new TextEncoder().encode(written));
+		const record = await start(f, f.lease(f.message.id), blob);
+		expect(record.mail.body.text).toContain("DYTEST visible");
+		expect(JSON.stringify(record)).not.toContain("<p>");
+		expect(f.database.write((scope) => f.parsed.read(scope, f.ref, f.message.id))).toEqual(record);
+		const { bytes } = f.database.write((scope) => f.raw.read(scope, f.ref, blob));
+		expect(new TextDecoder().decode(bytes)).toContain(html);
+	});
+
 	it.each([
 		["fail", { dmarc: "fail", reason: "dmarc-fail" }, [{ code: "DMARC_FAIL", severity: "ack" }]],
 		["pass", { dmarc: "pass", reason: "verified", verifiedSender: "sender@example.test" }, []],

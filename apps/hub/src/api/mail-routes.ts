@@ -107,7 +107,13 @@ function errorResponse(code: NativeApiErrorCode): NativeApiResponse {
 	return Object.freeze({ status: statuses[code], body: encoder.encode(`{"code":"${code}"}`) });
 }
 
-function response(value: object | undefined): NativeApiResponse {
+/** The answer for a stored message without its text, which its channel may still fetch. */
+export const TEXT_MISSING: NativeApiResponse = errorResponse("NOT_FOUND");
+/** What a device gets instead once nobody could fetch the text. */
+export const TEXT_LATER: NativeApiResponse = errorResponse("UNAVAILABLE");
+
+function response(value: object | null | undefined): NativeApiResponse {
+	if (value === null) return TEXT_MISSING;
 	if (value === undefined) return errorResponse("NOT_FOUND");
 	const body = encoder.encode(canonicalize(value));
 	return body.byteLength > INBOX_RESPONSE_BYTES
@@ -130,7 +136,7 @@ function searchRequest(body: unknown): { accountId: string; query: string; befor
 /** Mail reads for the paired owner device; they share the router's original Session. */
 export function createNativeMailApiRoutes(session: HubSession): NativeMailApiRoutes {
 	const reads = createNativeMailReads(session);
-	function answered(read: () => object | undefined): NativeApiResponse {
+	function answered(read: () => object | null | undefined): NativeApiResponse {
 		try {
 			return response(read());
 		} catch (error) {

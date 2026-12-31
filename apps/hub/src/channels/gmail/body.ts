@@ -107,6 +107,7 @@ interface Request {
 const current = NativeSyncCursors.prototype.current;
 const readParsed = NativeParsedStore.prototype.read;
 const beginRaw = NativeRawStore.prototype.begin;
+const hasRoom = NativeRawStore.prototype.hasRoom;
 const expireStaging = NativeRawStore.prototype.expireStaging;
 const ingestMail = NativeMailIngestor.prototype.ingest;
 const enqueueJob = JobQueue.prototype.enqueue;
@@ -127,6 +128,15 @@ const FULL_RECORDS = MAX_PARSED_ACCOUNT_RECORDS - ROOM_BATCH;
 const FULL_BYTES = MAX_PARSED_ACCOUNT_BYTES - MAX_PARSED_JSON_BYTES;
 const BODY = `SELECT message_id AS messageId,generation,raw_ref AS rawRef,accessed_at AS accessedAt,
  eviction_id AS evictionId,unfinished FROM main.gmail_bodies`;
+// What open replies answer, and whether one of them waits for its approval or its send. Neither is
+// possible without the text of that mail.
+const ANSWERED = `WITH answered(id,waiting) AS MATERIALIZED (
+ SELECT CASE WHEN json_valid(s.payload) THEN json_extract(s.payload,'$.source.messageId') END,
+  max(EXISTS(SELECT 1 FROM main.outbox o WHERE o.draft_id=d.id
+   AND o.state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','SENDING','RETRY_WAIT','UNKNOWN')))
+ FROM main.native_drafts d CROSS JOIN main.native_reply_sources s ON s.draft_id=d.id
+ WHERE CASE WHEN json_valid(d.payload) THEN json_extract(d.payload,'$.draft.state')='open' END
+ GROUP BY 1)`;
 
 const WORKED: GmailTaskStep = Object.freeze({ worked: true, waitMs: 0 });
 const idle = (waitMs: number): GmailTaskStep => Object.freeze({ worked: false, waitMs });
@@ -335,6 +345,8 @@ export class GmailBodies implements GmailAccountTask {
 			return this.#ingest(account, messageId, lease, cached.rawRef, wanted, signal);
 		}
 		if (stored) return unavailable("missing");
+		const held = await this.#awaitRoom(account, signal);
+		if (held) return held;
 		let saved: string | undefined;
 		let refused = false;
 		const read = await readGmailMessage(services, account, messageId, {
@@ -385,6 +397,33 @@ export class GmailBodies implements GmailAccountTask {
 				return CANCELLED;
 			default:
 				return unavailable(read.kind);
+		}
+	}
+
+	/**
+	 * Clears bytes that are on their way out until one more message may be saved. Gmail isn't asked
+	 * without that room: each refused download would cost some of its quota.
+	 */
+	async #awaitRoom(
+		account: MetadataAccountRef,
+		signal: AbortSignal,
+	): Promise<GmailBodyFetch | undefined> {
+		const { raw, services } = this.#options;
+		for (;;) {
+			if (signal.aborted) return CANCELLED;
+			let cleared: boolean | undefined;
+			try {
+				cleared = transact(services.database, (scope) => {
+					if (hasRoom.call(raw, scope, account)) return undefined;
+					const { deletedChunks, deletedObjects } = expireStaging.call(raw, scope);
+					return deletedChunks > 0 || deletedObjects > 0;
+				});
+			} catch {
+				return unavailable("stale");
+			}
+			if (cleared === undefined) return undefined;
+			if (!cleared) return wait(BUSY_MS);
+			await yieldTurn();
 		}
 	}
 
@@ -531,7 +570,10 @@ export class GmailBodies implements GmailAccountTask {
 		sql.run("UPDATE main.gmail_bodies SET unfinished=0 WHERE message_id=?", [messageId]);
 	}
 
-	/** Evicts the longest unopened bodies until the account's store is no longer almost full. */
+	/**
+	 * Evicts the longest unopened bodies until the account's store is no longer almost full. Mail
+	 * that an open reply answers goes last while a body is kept anyway, and never before its send.
+	 */
 	#makeRoom(account: MetadataAccountRef, keep: string): boolean {
 		const { services } = this.#options;
 		return transact(services.database, (scope, sql) => {
@@ -542,20 +584,23 @@ export class GmailBodies implements GmailAccountTask {
 				[account.accountId, account.generation],
 			);
 			let { records, bytes } = used ?? refuse();
-			const oldest = sql.all<BodyRow & { readonly parsedBytes: number }>(
-				`SELECT b.message_id AS messageId,b.generation,b.raw_ref AS rawRef,b.accessed_at AS accessedAt,
- b.eviction_id AS evictionId,b.unfinished,length(CAST(p.parsed_json AS BLOB)) AS parsedBytes FROM main.gmail_bodies b
- JOIN main.content_parsed_messages p ON p.message_id=b.message_id
- WHERE b.account_id=? AND b.eviction_id IS NULL AND b.message_id<>?
- ORDER BY b.accessed_at,b.message_id LIMIT ?`,
-				[account.accountId, keep, ROOM_BATCH],
+			const oldest = sql.all<BodyRow>(
+				`${ANSWERED} ${BODY} b LEFT JOIN answered a ON a.id=b.message_id
+ WHERE account_id=? AND eviction_id IS NULL AND message_id<>? AND a.waiting IS NOT 1
+ AND EXISTS(SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=b.message_id)
+ ORDER BY a.id IS NOT NULL AND accessed_at>?,accessed_at,message_id LIMIT ?`,
+				[account.accountId, keep, integer(services.clock.wallMs()) - this.#keepMs, ROOM_BATCH],
 			);
 			let made = false;
-			for (const { parsedBytes, ...row } of oldest) {
+			for (const row of oldest) {
 				if (records < FULL_RECORDS && bytes < FULL_BYTES) break;
+				const parsed = sql.get<{ bytes: number }>(
+					"SELECT length(CAST(parsed_json AS BLOB)) AS bytes FROM main.content_parsed_messages WHERE message_id=?",
+					[row.messageId],
+				);
 				made = this.#start(sql, account, row);
 				records--;
-				bytes -= parsedBytes;
+				bytes -= parsed?.bytes ?? 0;
 			}
 			return made;
 		});
@@ -606,7 +651,8 @@ export class GmailBodies implements GmailAccountTask {
 			if (cleaned.deletedChunks > 0 || cleaned.deletedObjects > 0) return true;
 			const now = integer(services.clock.wallMs());
 			const due = sql.get<BodyRow>(
-				`${BODY} WHERE account_id=? AND eviction_id IS NULL AND accessed_at<=?
+				`${ANSWERED} ${BODY} b WHERE account_id=? AND eviction_id IS NULL AND accessed_at<=?
+ AND NOT EXISTS(SELECT 1 FROM answered a WHERE a.id=b.message_id)
  ORDER BY accessed_at,message_id LIMIT 1`,
 				[accountId, now - this.#keepMs],
 			);

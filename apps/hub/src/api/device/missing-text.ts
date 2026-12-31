@@ -1,6 +1,7 @@
 import type { TLSSocket } from "node:tls";
 import type { ChannelServices } from "../../lifecycle/channel-services.ts";
-import { requestedMessageBody } from "../mail-routes.ts";
+import { requestedMessageBody, TEXT_LATER, TEXT_MISSING } from "../mail-routes.ts";
+import type { NativeHttpResponse } from "../native-http.ts";
 
 /** What stays of a request's time to answer it once its text was waited for. */
 const ANSWER_MS = 1_000;
@@ -28,3 +29,7 @@ export function fetchMissingText(
 	const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(left)]);
 	return services.open(messageId, signal).finally(() => socket.off("close", leave));
 }
+
+/** A stored message whose text can't be fetched now isn't gone, so the device may ask again. */
+export const finalAnswer = (given: NativeHttpResponse): NativeHttpResponse =>
+	given === TEXT_MISSING ? TEXT_LATER : given;

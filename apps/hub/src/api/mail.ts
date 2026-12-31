@@ -88,7 +88,8 @@ export interface NativeMailReads {
 		conversationId: string,
 		before: string | null,
 	): MessagePage | undefined;
-	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | undefined;
+	/** Null for a message that is stored while its text isn't. */
+	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | null | undefined;
 	/** The query and what it finds are the owner's alone: no error, log or event may hold them. */
 	searchMail(
 		peer: NativeDevicePeer,
@@ -192,6 +193,7 @@ const FOUND = `SELECT ${FACTS},p.subject AS subject,p.addresses AS addresses,p.c
  FROM ${BY_ID}`;
 const HEAD = `SELECT ${METADATA},m.head_json AS json FROM ${MAILBOX}
  WHERE ${RECEIVED} AND ${HEAD_ONLY} AND m.id=?`;
+const WITHOUT_TEXT = `SELECT 1 FROM ${MAILBOX} WHERE ${RECEIVED} AND p.message_id IS NULL AND m.id=?`;
 // A first listing that is done waits for what comes next, and everything later only adds to it.
 const LISTED_ONCE = `SELECT request_mode='delta' OR status='waiting' AS done FROM main.sync_scans
  WHERE account_id=? AND user_id=? AND generation=? ORDER BY id DESC LIMIT 1`;
@@ -572,7 +574,7 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 					);
 				});
 			},
-			getMessageBody(peer, messageId): MessageBody | undefined {
+			getMessageBody(peer, messageId): MessageBody | null | undefined {
 				const selected = requestId(messageId);
 				return answer(peer, (sql, owner) => {
 					const found = located(
@@ -581,8 +583,10 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 						"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?",
 						selected,
 					);
-					const mail = found && stored(sql, found.box, selected);
-					return mail && Object.freeze(MessageBody.parse(body(found.box, mail)));
+					if (found === undefined) return undefined;
+					const mail = stored(sql, found.box, selected);
+					if (mail !== undefined) return Object.freeze(MessageBody.parse(body(found.box, mail)));
+					return sql.get(WITHOUT_TEXT, [...scope(found.box), selected]) ? null : undefined;
 				});
 			},
 			searchMail(peer, accountId, query, before): MailSearchPage | undefined {

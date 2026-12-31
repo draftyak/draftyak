@@ -725,6 +725,34 @@ describe("stored bytes that nothing refers to", () => {
 			expect(rawRows(hub.session)).toEqual(NOTHING);
 		});
 
+		it("beside a damaged draft and a damaged link, which still keep what they name", async () => {
+			const [drafted, answered] = [
+				await commit(Buffer.from("DYTEST drafted")),
+				await commit(Buffer.from("DYTEST answered")),
+			];
+			for (let count = 0; count < 2; count++) await commit(Buffer.from("DYTEST lost"));
+			const draft = newId(),
+				mac = "0".repeat(64);
+			hub.session.store.write((sql) => {
+				sql.run("INSERT INTO main.native_drafts(id,payload,audit_seq,mac) VALUES(?,'{}',1,?)", [
+					draft,
+					mac,
+				]);
+				sql.run(
+					"INSERT INTO main.native_draft_revisions(draft_id,rev,payload,previous,mac) VALUES(?,1,?,'',?)",
+					[draft, `{"attachments":[{"blobId":"${drafted.ref}"`, mac],
+				);
+				sql.run(
+					"INSERT INTO main.native_reply_sources(draft_id,initial_rev,payload,mac) VALUES(?,1,?,?)",
+					[draft, `{"source":{"raw":{"ref":"${answered.ref}"}`, mac],
+				);
+			});
+			age(DAY + 60_000);
+			expect(search()).toEqual({ deletedChunks: 2, deletedObjects: 2, more: true });
+			expect(search()).toEqual({ deletedChunks: 0, deletedObjects: 0, more: false });
+			expect(stored()).toEqual([drafted.ref, answered.ref].toSorted());
+		});
+
 		it("by their real age, however far the wall clock jumps", async () => {
 			const blob = await commit(Buffer.from("DYTEST just stored"));
 			hub.time.wall += 365 * DAY;

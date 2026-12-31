@@ -451,18 +451,14 @@ export class HubStore {
 	reclaim(maxPages: number = 1_024): StoreReclaim {
 		if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > RECLAIM_MAX_PAGES)
 			throw new RangeError("Database reclaim page limit is invalid");
-		if (this.#closed || this.#busy || this.#upgrade)
-			throw new Error("Database is unavailable or already in use");
-		this.#busy = true;
-		try {
+		// A write like every other, so that no later look takes it for a foreign change.
+		return this.#scope(true, () => {
 			const free = (): number => this.#db.pragma("main.freelist_count", { simple: true }) as number;
 			const before = free();
 			if (before > 0) this.#db.pragma(`main.incremental_vacuum(${maxPages})`);
 			const remaining = free();
 			return Object.freeze({ reclaimed: before - remaining, remaining });
-		} finally {
-			this.#busy = false;
-		}
+		});
 	}
 	/** Removes pre-migration snapshots older than the retention period; returns the count. */
 	expireSnapshots(): number {

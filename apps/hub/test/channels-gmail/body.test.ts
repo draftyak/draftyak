@@ -5,13 +5,19 @@ import { type GmailBodies, GmailBodyEviction } from "../../src/channels/gmail/bo
 import { readGmailMessage } from "../../src/channels/gmail/body-read.ts";
 import { GmailSync } from "../../src/channels/gmail/sync.ts";
 import type { GmailBodyCall, GmailChannelReply } from "../../src/channels/gmail/sync-binding.ts";
+import { NativeReplySourceStore } from "../../src/drafts/reply-source.ts";
+import { NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { COMMITTED_BODY_EVICTION_JOURNAL_SQL } from "../../src/sync/committed-body-eviction.ts";
+import { MAX_PARSED_ACCOUNT_BYTES } from "../../src/sync/parsed.ts";
+import { RAW_CONTENT_STAGING_MS } from "../../src/sync/raw-store.ts";
+import { emailContent } from "../drafts/mailbox-fixture.ts";
 import { settle } from "../kernel/fake-clock.ts";
 import type { NativeApplyFixture } from "../sync/apply-fixture.ts";
 import { rawMail } from "./plugin-port.ts";
 import {
 	body,
+	bodyStores,
 	DAY_MS,
 	gmailBodies,
 	held,
@@ -68,6 +74,58 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 		box.rows("SELECT rowid FROM content_parsed_fts WHERE content_parsed_fts MATCH ?", [
 			`"${text}"`,
 		]);
+	/** Gives a message a parsed body of this JSON. One must have been read before. */
+	const fill = (messageId: string, json = LARGEST) => {
+		const { seq: _seq, ...row } =
+			box.rows<Record<string, string | number>>("SELECT * FROM content_parsed_messages")[0] ?? {};
+		const copy = { ...row, parsed_json: json, message_id: messageId };
+		box.f.store.write((sql) =>
+			sql.run(
+				`INSERT INTO content_parsed_messages(${Object.keys(copy)}) VALUES(${Object.keys(copy).fill("?")})
+ ON CONFLICT(message_id) DO UPDATE SET parsed_json=excluded.parsed_json`,
+				Object.values(copy),
+			),
+		);
+	};
+	/** Fetches a message that nobody has opened. */
+	const ahead = (provider: number) =>
+		bodies.fetch(box.ref(), id(provider), { lane: "background", signal: stop.signal });
+	/** Begins a reply to a message that was read. */
+	const replyTo = (messageId: string) => {
+		const { f, clock, ref } = box;
+		const { audit, key } = f.native;
+		const revisions = new NativeDraftRevisions(f.store, audit, key, clock);
+		const { parsed } = bodyStores(box);
+		const replies = new NativeReplySourceStore(f.database, f.store, revisions, parsed, key);
+		const [message] = box.rows<{ conversationId: string }>(
+			"SELECT conversation_id AS conversationId FROM content_messages WHERE id=?",
+			[messageId],
+		);
+		const bound = {
+			draftId: newId(),
+			accountId: f.account.id,
+			conversationId: message?.conversationId ?? null,
+			channel: "email" as const,
+		};
+		const author = { kind: "owner" as const, id: f.account.userId };
+		const draft = { ...bound, author, content: emailContent(), flags: [] };
+		f.database.write((scope) => replies.create(scope, draft, { account: ref(), messageId }));
+		return {
+			draftId: bound.draftId,
+			send: (state: string) =>
+				f.store.write((sql) =>
+					sql.run(
+						`INSERT INTO outbox(id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac)
+ VALUES(?,?,?,?,?,'at','{}',1,?)`,
+						[newId(), f.account.userId, f.account.id, bound.draftId, state, "0".repeat(64)],
+					),
+				),
+			discard: () =>
+				f.store.write((sql) => revisions.discardInTransaction(sql, { ...bound, expectedRev: 1 })),
+		};
+	};
+	const kept = () =>
+		box.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies").map(({ id }) => id);
 	/** What is left of the messages whose text was removed. */
 	const heads = () =>
 		box.rows(
@@ -87,6 +145,10 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 		sweep,
 		count,
 		search,
+		fill,
+		ahead,
+		replyTo,
+		kept,
 		get bodies() {
 			return bodies;
 		},
@@ -97,6 +159,8 @@ async function setup(options: { keepDays?: number; changes?: ReturnType<typeof m
 	};
 }
 
+/** Sixteen parsed bodies of this size are all that an account may hold. */
+const LARGEST = "0".repeat(4_194_304);
 const answer = (provider: number, text = `DYTEST text ${provider}`) =>
 	body(mail(provider), rawMail(`m${provider}`, text));
 
@@ -539,6 +603,21 @@ describe("eviction", () => {
 		]);
 	});
 
+	it("has room for ninety days with forty newsletters each", async () => {
+		const t = await setup();
+		const offer = `<tr><td style="padding:0 24px;font:14px Arial,Helvetica,sans-serif;color:#333">\
+<a href="https://news.draftyak.example/c?utm_source=mail&amp;utm_medium=email" style="color:#1a73e8">\
+DYTEST offer</a> until Sunday</td></tr>\r\n`;
+		const html = `<table>${offer.repeat(60_000 / offer.length)}</table>`;
+		const raw = Buffer.from(rawMail("m1", html)).toString().replace("text/plain", "text/html");
+		t.box.bodyAnswers.push(body(mail(1), Buffer.from(raw)));
+		expect((await t.open(t.id(1))).kind).toBe("ready");
+		const [stored] = t.box.rows<{ bytes: number }>(
+			"SELECT length(CAST(parsed_json AS BLOB)) AS bytes FROM content_parsed_messages",
+		);
+		expect((stored?.bytes ?? Infinity) * 40 * 90).toBeLessThan(MAX_PARSED_ACCOUNT_BYTES);
+	});
+
 	it("keeps bodies for as long as it is configured to, and fetches them again after that", async () => {
 		const t = await setup({ keepDays: 7 });
 		t.box.bodyAnswers.push(answer(1), answer(1, "DYTEST fresh"));
@@ -549,6 +628,45 @@ describe("eviction", () => {
 		const again = await t.open(t.id(1));
 		expect(JSON.stringify(again)).toContain("DYTEST fresh");
 		expect(t.box.bodyCalls).toHaveLength(2);
+	});
+
+	it("keeps the mail that a reply answers until the reply is no longer open", async () => {
+		const t = await setup({ keepDays: 7 });
+		t.box.bodyAnswers.push(answer(1), answer(2));
+		await t.open(t.id(1));
+		await t.open(t.id(2));
+		const reply = t.replyTo(t.id(1));
+		t.box.clock.advance(7 * DAY_MS);
+		expect(await t.sweep()).toBe(1);
+		expect(t.kept()).toEqual([t.id(1)]);
+		expect((await t.bodies.open(t.box.ref(), t.id(1))).kind).toBe("ready");
+		t.box.clock.advance(8 * DAY_MS);
+		expect(await t.sweep()).toBe(0);
+		reply.discard();
+		t.box.clock.advance(3_600_000);
+		expect(await t.sweep()).toBe(1);
+		expect(t.count("content_parsed_messages")).toBe(0);
+		expect(t.box.bodyCalls).toHaveLength(2);
+	});
+
+	it("goes on beside a reply whose stored link is damaged", async () => {
+		const t = await setup({ keepDays: 7 });
+		t.box.bodyAnswers.push(answer(1), answer(2));
+		await t.open(t.id(1));
+		await t.open(t.id(2));
+		const { draftId } = t.replyTo(t.id(1));
+		t.replyTo(t.id(2));
+		const damaged = `{"source":{"messageId":"${t.id(1)}"`;
+		t.box.f.store.write((sql) => {
+			sql.run("DELETE FROM native_reply_sources WHERE draft_id=?", [draftId]);
+			sql.run(
+				"INSERT INTO native_reply_sources(draft_id,initial_rev,payload,mac) VALUES(?,1,?,?)",
+				[draftId, damaged, "0".repeat(64)],
+			);
+		});
+		t.box.clock.advance(7 * DAY_MS);
+		expect(await t.sweep()).toBe(1);
+		expect(t.kept()).toEqual([t.id(2)]);
 	});
 
 	it("takes a large body away in bounded steps that a restart and an opening both survive", async () => {
@@ -578,51 +696,95 @@ describe("eviction", () => {
 		await t.open(second);
 		t.box.clock.advance(3_600_000);
 		await t.open(first);
-		// Sixteen parsed bodies of the largest size are all that an account may hold.
-		const large = "0".repeat(4_194_304);
-		const { seq: _seq, ...row } =
-			t.box.rows<Record<string, string | number>>("SELECT * FROM content_parsed_messages")[0] ?? {};
-		const copies = others.map(({ providerId }) => ({
-			...row,
-			parsed_json: large,
-			message_id: t.id(Number(providerId.slice("DYTEST-m".length))),
-		}));
-		t.box.f.store.write((sql) => {
-			for (const copy of copies)
-				sql.run(
-					`INSERT INTO content_parsed_messages(${Object.keys(copy)}) VALUES(${Object.keys(copy).fill("?")})`,
-					Object.values(copy),
-				);
-		});
-		const fill = (messageId: string, json: string) =>
-			t.box.f.store.write((sql) =>
-				sql.run("UPDATE content_parsed_messages SET parsed_json=? WHERE message_id=?", [
-					json,
-					messageId,
-				]),
-			);
-		fill(first, large.slice(100));
-		fill(second, large);
-		const { signal } = new AbortController();
-		const ahead = () => t.bodies.fetch(t.box.ref(), third, { lane: "background", signal });
-		const kept = () =>
-			t.box
-				.rows<{ id: string }>("SELECT message_id AS id FROM gmail_bodies ORDER BY 1")
-				.map(({ id }) => id);
+		for (const [n] of others.entries()) t.fill(t.id(n + 4));
+		t.fill(first, LARGEST.slice(100));
+		t.fill(second);
 		t.box.clock.advance(1);
-		expect(await ahead()).toEqual({ kind: "wait", waitMs: 0 });
-		expect((await ahead()).kind).toBe("ready");
-		expect(kept()).toEqual([first, third].toSorted());
-		fill(third, large.slice(50));
+		expect(await t.ahead(3)).toEqual({ kind: "wait", waitMs: 0 });
+		expect((await t.ahead(3)).kind).toBe("ready");
+		expect(t.kept().toSorted()).toEqual([first, third].toSorted());
+		t.fill(third, LARGEST.slice(50));
 		t.box.clock.advance(3_600_000);
 		const result = t.bodies.open(t.box.ref(), second);
 		await t.step();
 		await t.step();
 		expect((await result).kind).toBe("ready");
-		expect(kept()).toEqual([second, third].toSorted());
+		expect(t.kept().toSorted()).toEqual([second, third].toSorted());
 		expect(t.box.bodyCalls).toHaveLength(4);
 		expect(t.count("content_parsed_messages")).toBe(16);
 	}, 120_000);
+
+	it("gives the mail of an open reply away last in a full store, and never before its send", async () => {
+		const read = [1, 2, 3, 4, 5, 6, 7, 8];
+		const others = Array.from({ length: 13 }, (_, n) => n + 9);
+		const t = await setup({ changes: [...read, ...others].map((n) => mail(n)) });
+		t.box.bodyAnswers.push(...read.map((n) => answer(n)));
+		for (const n of [1, 2, 3]) {
+			await t.open(t.id(n));
+			t.box.clock.advance(1);
+		}
+		t.replyTo(t.id(1)).send("SCHEDULED");
+		t.replyTo(t.id(2));
+		t.fill(t.id(1), LARGEST.slice(100));
+		for (const n of [2, 3, ...others]) t.fill(t.id(n));
+		/** Fetches one more message into the full store, and tells what is there afterwards. */
+		const add = async (provider: number) => {
+			const first = await t.ahead(provider);
+			const last = first.kind === "wait" ? await t.ahead(provider) : first;
+			return [last.kind, t.kept().toSorted()];
+		};
+		const ids = (...providers: number[]) => providers.map((n) => t.id(n)).toSorted();
+		expect(await add(4)).toEqual(["ready", ids(1, 2, 4)]);
+		t.fill(t.id(4));
+		// Nobody has opened these for ninety days. One of them waits for its send.
+		const old = ids(1, 2);
+		t.box.f.store.write((sql) =>
+			sql.run("UPDATE gmail_bodies SET accessed_at=accessed_at-? WHERE message_id IN (?,?)", [
+				90 * DAY_MS,
+				...old,
+			]),
+		);
+		expect(await add(5)).toEqual(["ready", ids(1, 4, 5)]);
+		t.replyTo(t.id(5)).send("PENDING_APPROVAL");
+		t.fill(t.id(5));
+		expect(await add(6)).toEqual(["ready", ids(1, 5, 6)]);
+		t.replyTo(t.id(6));
+		t.fill(t.id(6));
+		expect(await add(7)).toEqual(["ready", ids(1, 5, 7)]);
+		t.replyTo(t.id(7)).send("RETRY_WAIT");
+		t.fill(t.id(7));
+		expect(await add(8)).toEqual(["unavailable", ids(1, 5, 7, 8)]);
+	}, 120_000);
+
+	it("clears what it left of large bodies before the next message, not an hour later", async () => {
+		const others = Array.from({ length: 14 }, (_, n) => mail(n + 5));
+		const t = await setup({ changes: [mail(1), mail(2), mail(3), mail(4), ...others] });
+		expect(await t.sweep()).toBe(0);
+		// More than one step removes, so each of these is still on its way out afterwards.
+		const large = rawMail("large", "DYTEST large\r\n".repeat(400_000));
+		t.box.bodyAnswers.push(body(mail(1), large), body(mail(2), large), answer(3), answer(4));
+		for (const n of [1, 2]) expect((await t.open(t.id(n))).kind).toBe("ready");
+		for (const n of [1, 2, ...others.keys().map((index) => index + 5)]) t.fill(t.id(n));
+		const leaving = () =>
+			t.box.rows("SELECT id FROM rawcontent_objects WHERE state='discarding'").length;
+		expect(await t.ahead(3)).toEqual({ kind: "wait", waitMs: 0 });
+		expect([(await t.ahead(3)).kind, leaving()]).toEqual(["ready", 2]);
+		expect([(await t.ahead(4)).kind, leaving()]).toEqual(["ready", 1]);
+		expect(t.box.bodyCalls).toHaveLength(4);
+	}, 120_000);
+
+	it("asks nothing of Gmail while the answer couldn't be saved", async () => {
+		const t = await setup();
+		const { raw } = bodyStores(t.box);
+		// What an ended process leaves of two downloads. It expires after a minute.
+		for (let n = 0; n < 2; n++) t.box.f.database.write((scope) => raw.begin(scope, t.box.ref()));
+		expect(await t.ahead(1)).toEqual({ kind: "wait", waitMs: 1_000 });
+		expect(t.box.bodyCalls).toEqual([]);
+		t.box.clock.advance(RAW_CONTENT_STAGING_MS);
+		t.box.bodyAnswers.push(answer(1));
+		expect((await t.ahead(1)).kind).toBe("ready");
+		expect(t.count("rawcontent_objects")).toBe(2);
+	});
 
 	it("clears the bytes of messages that are gone", async () => {
 		const t = await setup();
