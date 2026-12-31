@@ -183,6 +183,9 @@ describe("the numbers of a message's links", () => {
 		expect(readText(text, { maxChars: 15 }).body.text).toBe("See");
 		expect(readText(`> ${text}`, { quotedHistoryChars: 15 }).body.text).toBe("> See");
 		expect(readText(text, { maxChars: 23 }).body.text).toBe("See [link: example.com]");
+		const ipv6 = "See https://user@[::1]/ now";
+		expect(readText(ipv6, { maxChars: 12 }).body.text).toBe("See");
+		expect(readText(ipv6, { maxChars: 17 }).body.text).toBe("See [link: [::1]]");
 	});
 });
 
