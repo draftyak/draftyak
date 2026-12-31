@@ -1,5 +1,6 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { ALLOWED_CRATES } from "../lib/allowed.ts";
 import type { Step, StepContext } from "../lib/registry.ts";
 
 const exe = process.platform === "win32" ? ".exe" : "";
@@ -92,6 +93,13 @@ async function outsideWorkspace(
 		: `not members of the crates/ workspace, so nothing builds or tests them: ${strays.join(", ")}`;
 }
 
+// The reserved crates among these manifests, by name. The reserved proof runs clippy and their tests; cargo
+// would print their names here.
+const leftToProof = (manifests: readonly string[]): string[] =>
+	ALLOWED_CRATES.filter(({ root }) => manifests.includes(`${root}Cargo.toml`)).map(({ root }) =>
+		path.posix.basename(root),
+	);
+
 // pnpm verify skips it without cargo; verify:m1 and CI's rust profile need cargo, and the rust
 // profile, which only CI runs, also needs cargo-deny.
 export const step: Step = {
@@ -143,11 +151,17 @@ export const step: Step = {
 			},
 			{ label: "cargo", command: cargo, args: ["test", "--workspace", "--locked"] },
 		);
+		const reserved = leftToProof(manifests);
+		if (reserved.length > 0) {
+			console.log(`rust: reserved crates left to the reserved proof: ${reserved.length}`);
+		}
+		const exclusions = reserved.flatMap((name) => ["--exclude", name]);
 		const cwd = path.join(ctx.root, "crates");
 		for (const { label, command, args } of commands) {
 			const shown = `${label} ${args.join(" ")}`;
 			console.log(`rust: crates: ${shown}`);
-			const code = await ctx.run(command, args, { cwd });
+			const full = args.flatMap((arg) => (arg === "--workspace" ? [arg, ...exclusions] : [arg]));
+			const code = await ctx.run(command, full, { cwd });
 			if (code !== 0) {
 				return { status: "failed", reason: `${shown} failed in crates (exit code ${code})` };
 			}
