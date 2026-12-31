@@ -43,7 +43,10 @@ const HUB: Partial<Record<DesktopOperation, unknown>> = {
 	scheduling,
 	pageDevices: devicePage([device(1), device(2)]),
 	getOwnerSettings: settings,
-	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
+	pageAccounts: {
+		accounts: [{ account: mailbox, generation: 1, signInNeeded: null }],
+		nextId: null,
+	},
 	...mail,
 };
 /** The inbox's button for that account. Without the styles nothing parts the two words. */
@@ -504,7 +507,9 @@ describe("the application", () => {
 		await open(READY);
 		const stream = bridge.streams[0];
 		answers.pageAccounts = {
-			accounts: [{ account: { ...mailbox, alias: "other-hub" }, generation: 1 }],
+			accounts: [
+				{ account: { ...mailbox, alias: "other-hub" }, generation: 1, signInNeeded: null },
+			],
 			nextId: null,
 		};
 		await change({ mode: "connect" });
