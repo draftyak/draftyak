@@ -129,6 +129,11 @@ interface AuditEntry {
 	readonly seq: number;
 	readonly mac: string;
 }
+/** What the audit log says last about an account's choice. */
+interface LastChoice extends AuditEntry {
+	readonly action: string;
+	readonly instance: string;
+}
 type Leads = ReadonlyMap<string, ProviderEndpointDestination>;
 
 const CHOSEN = "ai_account_provider.chosen";
@@ -148,7 +153,7 @@ const ROW = `SELECT ${[
 	text("audit_mac", 64),
 	text("mac", 64),
 ].join(",")} FROM main.ai_account_providers WHERE account_id=?`;
-const NEWEST = `SELECT seq,mac FROM main.audit_events NOT INDEXED WHERE action IN('${CHOSEN}','${CLEARED}') AND json_extract(refs,'$.account')=? ORDER BY seq DESC LIMIT 1`;
+const NEWEST = `SELECT seq,mac,action,json_extract(refs,'$.instance') AS instance FROM main.audit_events NOT INDEXED WHERE action IN('${CHOSEN}','${CLEARED}') AND json_extract(refs,'$.account')=? ORDER BY seq DESC LIMIT 1`;
 
 const storeRead = HubStore.prototype.read,
 	storeWrite = HubStore.prototype.write,
@@ -229,11 +234,11 @@ export class NativeAccountProviders {
 			key.fill(0);
 		}
 	}
-	#newest(db: SqlReader, accountId: string): AuditEntry | undefined {
+	#newest(db: SqlReader, accountId: string): LastChoice | undefined {
 		verifyScope.call(this.#audit, db);
 		return lookupAudit
 			.call(this.#audit, db, accountId, [CHOSEN, CLEARED])
-			.get<AuditEntry>(NEWEST, [accountId]);
+			.get<LastChoice>(NEWEST, [accountId]);
 	}
 	/** The choice as the hub signed it, unless it changed since or an older one was put back. */
 	#stored(db: SqlReader, ownerUserId: string, accountId: string): Row | undefined {
@@ -368,15 +373,12 @@ export class NativeAccountProviders {
 		const { ownerUserId } = grant;
 		const actor: AuditActor = { kind: "device", id: grant.deviceId };
 		if (!accountGet.call(this.#accounts, tx, ownerUserId, accountId)) refuse("NOT_FOUND");
-		if ((this.#newest(tx, accountId)?.seq ?? 0) !== revision) return "stale";
+		const newest = this.#newest(tx, accountId);
+		if ((newest?.seq ?? 0) !== revision) return "stale";
 		// An account that isn't active can lose its provider, but not get one.
 		if (instanceId === null) {
-			const held = tx.get<{ instance: string }>(
-				"SELECT instance_id AS instance FROM main.ai_account_providers WHERE account_id=?",
-				[accountId],
-			);
-			if (!held) return "chosen";
-			this.#record(tx, actor, CLEARED, accountId, held.instance);
+			// Even if its row is gone at the moment, or names something else.
+			if (newest?.action === CHOSEN) this.#record(tx, actor, CLEARED, accountId, newest.instance);
 			tx.run("DELETE FROM main.ai_account_providers WHERE account_id=?", [accountId]);
 			return "chosen";
 		}

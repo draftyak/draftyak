@@ -506,6 +506,43 @@ describe("the provider an account uses", () => {
 		await denied(ask(t, account, two, { revision: 0 }), "UNAVAILABLE");
 	});
 
+	it("can be taken back while its row is gone, and doesn't count when that comes back", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const instance = t.providers.put(HERE);
+		await choose(t, account, instance);
+		const [row] = rows(t);
+		const { revision } = await show(t, account);
+		tamper(t.f, "DELETE FROM main.ai_account_providers");
+		const cleared = await choose(t, account, null, { revision });
+		expect(cleared).toMatchObject({ providerId: null, refusal: "not-chosen" });
+		const ended = { action: "ai_account_provider.cleared", refs: { account, instance } };
+		expect(events(t).slice(1)).toMatchObject([ended]);
+		const values = Object.values(row ?? {}).map((value) => `'${value}'`);
+		tamper(t.f, `INSERT INTO main.ai_account_providers VALUES(${values.join(",")})`);
+		expect(rows(t)).toEqual([row]);
+		expect(lookup(t, account)).toEqual({ refusal: "unavailable" });
+		// Nothing is left to take back, so this only removes the row.
+		expect(await choose(t, account, null)).toEqual(cleared);
+		expect(rows(t)).toEqual([]);
+		expect(events(t).slice(1)).toMatchObject([ended]);
+	});
+
+	it("can be taken back even if its row names no provider at all", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const instance = t.providers.put(HERE);
+		await choose(t, account, instance);
+		tamper(t.f, `UPDATE main.ai_account_providers SET instance_id='${"!".repeat(26)}'`);
+		expect(await show(t, account)).toMatchObject({ providerId: null, refusal: "unavailable" });
+		expect(await choose(t, account, null)).toMatchObject({ refusal: "not-chosen" });
+		expect(rows(t)).toEqual([]);
+		expect(events(t).at(-1)).toMatchObject({
+			action: "ai_account_provider.cleared",
+			refs: { account, instance },
+		});
+	});
+
 	it("comes back from a backup, but not what a device of the time before had allowed", async () => {
 		const t = await setup();
 		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
