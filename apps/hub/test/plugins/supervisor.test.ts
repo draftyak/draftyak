@@ -22,6 +22,7 @@ import {
 	PLUGIN_NODE_MINIMUM_VERSION,
 } from "@draftyak/protocol/plugin-argv";
 import * as pluginStdio from "@draftyak/protocol/plugin-stdio";
+import { SEND_TICKET_META, type SendTicket } from "@draftyak/protocol/send-ticket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as artifacts from "../../src/artifacts/index.ts";
 import { Activation } from "../../src/plugins/supervisor/activation.ts";
@@ -825,6 +826,56 @@ describe("calls", () => {
 			{ onProgress: (update) => others.push(update) },
 		);
 		expect(others).toEqual([]);
+	});
+
+	it("hands an approved send's ticket to its own channel_send and to no other call", async () => {
+		const line = { tools: ["run", "channel_send"] };
+		const { handle, activation } = await setup({ line, generation: { kind: "channel" } });
+		await pidOf(handle);
+		const ticket: SendTicket = {
+			id: ulid(),
+			outboxId: ulid(),
+			instanceId: handle.instanceId,
+			method: "POST",
+			url: "https://slack.com/api/chat.postMessage",
+			headersSha256: "a".repeat(64),
+			contentType: "application/json",
+			bodySha256: "b".repeat(64),
+			exp: 1_800_000_000_000,
+		};
+		const metaOf = async (options: Parameters<SupervisedProcess["callTool"]>[2]) =>
+			((await handle.callTool("channel_send", { do: "meta" }, options)) as { meta: object }).meta;
+		const plain = await metaOf({});
+		expect(plain).not.toHaveProperty([SEND_TICKET_META]);
+		expect(await metaOf({ sendTicket: ticket })).toEqual({ ...plain, [SEND_TICKET_META]: ticket });
+		expect(await metaOf({ sendTicket: ticket, onProgress: () => {} })).toEqual({
+			...plain,
+			progressToken: expect.any(String),
+			[SEND_TICKET_META]: ticket,
+		});
+
+		const refused = [
+			handle.callTool("run", {}, { sendTicket: ticket }),
+			handle.callTool("channel_send", {}, { sendTicket: { ...ticket, extra: 1 } as SendTicket }),
+			handle.callTool("channel_send", {}, { sendTicket: { ...ticket, bodySha256: "b" } }),
+			handle.callTool("channel_send", {}, { sendTicket: { ...ticket, exp: 1n } as never }),
+			handle.callTool("channel_send", {}, { sendTicket: null as never }),
+			activation.instance(ulid()).callTool("channel_send", {}, { sendTicket: ticket }),
+		];
+		for (const call of refused) expect(await code(call)).toBe("REQUEST_INVALID");
+		expect((await counts(handle)).calls).toEqual([
+			"run",
+			"channel_send",
+			"channel_send",
+			"channel_send",
+			"run",
+		]);
+
+		const provider = await setup({ line });
+		const own = { ...ticket, instanceId: provider.handle.instanceId };
+		expect(await code(provider.handle.callTool("channel_send", {}, { sendTicket: own }))).toBe(
+			"REQUEST_INVALID",
+		);
 	});
 
 	it("runs calls one at a time and attributes host requests to the call in flight", async () => {
