@@ -757,7 +757,7 @@ describe("a problem of one item or account", () => {
 		again.loop.start();
 		await again.run(50 * SECOND);
 		await again.loop.stop();
-		expect(calls).toBe(2);
+		expect([calls, again.errors]).toEqual([2, ["SCHEDULER_STORE"]]);
 	});
 });
 
