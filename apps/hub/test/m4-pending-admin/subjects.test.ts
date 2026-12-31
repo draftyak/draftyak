@@ -19,9 +19,17 @@ it("takes one builder for each kind that the hub doesn't review itself", () => {
 		expect(subjects.has(kind)).toBe(!refused.includes(kind));
 	}
 	expect(refused).toEqual([
+		"plugin.install",
+		"plugin.upgrade",
 		"account.connect",
 		"account.disconnect",
 		"account.mode-full",
+		"policy.routing-loosen",
+		"policy.auto-draft-enable",
+		"access.bind-address-add",
+		"access.advertised-addresses-set",
+		"security.device-capabilities",
+		"security.pin-change",
 		"data.backup",
 	]);
 	const other = vi.fn(subject);

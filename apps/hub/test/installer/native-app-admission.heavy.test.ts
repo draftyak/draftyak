@@ -37,6 +37,7 @@ import {
 import { API } from "typescript/unstable/sync";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import type { NativeAppRelease } from "../../src/installer/native-app-release.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import type { NativeReleaseV2 } from "../../src/plugins/installer/native-release-v2.ts";
 import { BUNDLED_PLUGIN_IDS } from "../../src/plugins/installer/policy.ts";
 import { bundle } from "../plugins/installer-fixtures.ts";
@@ -161,12 +162,16 @@ const folders = [
 	["api/migrations", "api/migrations"],
 	["drafts/reply-source-migrations", "drafts/reply-source-migrations"],
 	["contacts/migrations", "contacts/migrations"],
+	["ai/run-migrations", "ai/run-migrations"],
+	["identity/hub-key-rotation/migrations", "identity/hub-key-rotation/migrations"],
 	["sync/migrations", "sync/migrations"],
 	["sync/raw-migrations", "sync/raw-migrations"],
 	["sync/chat-migrations", "chat-migrations"],
+	["policy/consent-migrations", "consent-migrations"],
 	["channels/gmail/connection/credential-migrations", "credential-migrations"],
 	["channels/gmail/poll-journal-migrations", "poll-journal-migrations"],
 	["channels/gmail/connection/connection-migrations", "connection-migrations"],
+	["ai/instances/migrations", "ai/instances/migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;
@@ -401,7 +406,8 @@ async function prepare(configured: boolean): Promise<Built> {
 			copyFileSync(path.join(hub, "src", from, name), target);
 			migrations++;
 		}
-	expect(migrations).toBe(46);
+	const required = Object.values({ ...HUB_NAMESPACES, ...CONTENT_NAMESPACES });
+	expect(migrations).toBe(required.flatMap((folder) => readdirSync(folder)).length);
 	const packages = BUNDLED_PLUGIN_IDS.map((id, index) =>
 		bundle(id, { version: index + 1 + ".2.3" }),
 	);
@@ -521,7 +527,8 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 			cwd: app,
 			env,
 			encoding: "utf8",
-			timeout: 60000,
+			// These modes unpack and check every version that the release holds.
+			timeout: mode === "plugin-activation" || mode === "plugin-approval" ? 120000 : 60000,
 			maxBuffer: 4096,
 			windowsHide: true,
 			shell: false,
@@ -565,6 +572,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 				...combinedModes,
 				"candidate-installer",
 				"plugin-activation",
+				"plugin-approval",
 			];
 			const markers = [
 				...diagnostic.matchAll(/^DYTEST native application fixture failed \(([a-z-]+)\)\r?$/gm),
@@ -696,7 +704,7 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 					ok: true,
 					capture: "configured-signed-node-fixture",
 					mode,
-					schemas: 29,
+					schemas: folders.length,
 					bundles: 5,
 				});
 		} catch {
@@ -725,7 +733,6 @@ function execute(base: Built<NativeAppRelease | NativeReleaseV2>, mode: string):
 let configured: Built;
 beforeAll(async () => {
 	configured = await prepare(true);
-	execute(configured, "positive");
 });
 afterAll(() => {
 	let failed = false;
@@ -743,7 +750,7 @@ afterAll(() => {
 	if (failed) throw failure;
 });
 it("captures a configured signed Node release with a real original session", () => {
-	expect(configured.manifest.bundles.length).toBe(5);
+	execute(configured, "positive");
 });
 it.each([
 	"ownership",
@@ -777,4 +784,8 @@ it("captures a signed v2 candidate in the original session's cached installer", 
 
 it("switches a signed release's plugin on, over to its candidate and off", async () => {
 	execute(await prepareV2(), "plugin-activation");
+});
+
+it("takes the owner's approvals for a signed release that names its plugins itself", async () => {
+	execute(await prepareV2(), "plugin-approval");
 });

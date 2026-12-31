@@ -634,6 +634,41 @@ describe("native encrypted send-ticket transaction kernel", () => {
 		next.storage.destroy();
 		next.ledger.destroy();
 	});
+	it("leaves a damaged attempt of an earlier run alone and still ends the others", async () => {
+		const f = await fixture(),
+			damaged = f.make(),
+			sending = f.make();
+		const ticket = f.insert(damaged),
+			st = f.insert(sending);
+		f.ledger.beginDispatch(f.ledger.redeem(f.request(st, sending)));
+		expect(f.ledger.damaged).toBe(false);
+		f.store.write((tx) =>
+			tx.run("UPDATE native_send_attempts SET body=x'00' WHERE outbox_id=?", [damaged.outboxId]),
+		);
+		const next = f.reopen();
+		expect(next.ledger.damaged).toBe(true);
+		expect(next.ledger.getAttempt(sending.outboxId)?.state).toBe("UNKNOWN");
+		expect(() => next.ledger.getAttempt(damaged.outboxId)).toThrow("Send ticket unavailable");
+		expect(() => next.ledger.redeem(f.request(ticket, damaged))).toThrow("Send ticket unavailable");
+		const second = new SendTicketLedger(next.store, f.audit, next.vault, f.key, f.clock);
+		expect(second.damaged).toBe(true);
+		for (const part of [second, next.storage, next.ledger]) part.destroy();
+	});
+	it("doesn't open while it can't read an earlier run's attempts or its clock is behind them", async () => {
+		const f = await fixture();
+		f.insert();
+		const find = vi.spyOn(SendTicketStorage.prototype, "find").mockImplementation(() => {
+			throw new Error("DYTEST disk");
+		});
+		expect(() => f.reopen()).toThrow("Send ticket unavailable");
+		find.mockRestore();
+		f.time.wall--;
+		expect(() => f.reopen()).toThrow("Send ticket unavailable");
+		f.time.wall++;
+		const { ledger, storage } = f.reopen();
+		expect(ledger.damaged).toBe(false);
+		for (const part of [storage, ledger]) part.destroy();
+	});
 	it("retains real IO outcomes after credential revocation and ticket expiry without creating fresh authority", async () => {
 		const f = await fixture(),
 			input = f.make(),

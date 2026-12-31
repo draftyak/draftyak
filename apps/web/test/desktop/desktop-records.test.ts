@@ -17,6 +17,7 @@ import type * as z from "zod";
 import {
 	AuditPage,
 	BUILT_IN_PLUGIN_IDS,
+	type BuiltInPluginId,
 	DESKTOP_CAPABILITIES,
 	DesktopReviewRequest,
 	DevicePage,
@@ -24,6 +25,7 @@ import {
 	EventCursor,
 	EventFrameReply,
 	PluginList,
+	type PluginRecord,
 	SchedulingReply,
 } from "../../src/desktop/desktop-records.ts";
 import { publishAiModes } from "../../src/features/ai-mode-store.ts";
@@ -43,6 +45,12 @@ import {
 
 type Published = components["schemas"];
 type Fixed<Value> = { readonly [Key in keyof Value]: Fixed<Value[Key]> };
+/** The hub lists its own plugins; the app also reads one that came with its optional module. */
+type HubPlugins = {
+	readonly plugins: readonly (Omit<PluginRecord, "pluginId"> & {
+		readonly pluginId: BuiltInPluginId;
+	})[];
+};
 
 function agree(local: z.ZodType, contract: z.ZodType, values: readonly unknown[]): void {
 	for (const value of values) {
@@ -123,6 +131,8 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "plugin.upgrade", ids: [id(40), id(42)] },
 			{ kind: "ai.credential-connect", ids: [id(11)] },
 			{ kind: "ai.credential-disconnect", ids: [id(11)] },
+			{ kind: "tool.secret-set", ids: [id(11)] },
+			{ kind: "policy.routing-loosen", ids: [id(1), id(11)] },
 		];
 		for (const review of reviews) {
 			expect(DesktopReviewRequest.safeParse(review).data).toEqual(review);
@@ -139,6 +149,9 @@ describe("browser copies of the device API contracts", () => {
 			{ kind: "ai.credential-connect", ids: [id(11), id(12)] },
 			{ kind: "ai.credential-connect", ids: [id(11)], preset: "desktop" },
 			{ kind: "ai.credential-disconnect", ids: ["DYTEST-instance"] },
+			{ kind: "tool.secret-set", ids: [id(11)], secret: "DYTEST-secret" },
+			{ kind: "policy.routing-loosen", ids: [id(11)] },
+			{ kind: "policy.routing-loosen", ids: [id(11), id(11)] },
 			{ kind: "security.key-rotate", ids: [] },
 			{ kind: "approval.send.v1", ids: [id(2)] },
 		])
@@ -146,8 +159,10 @@ describe("browser copies of the device API contracts", () => {
 	});
 });
 
-it("types both lists as the hub's API description does", () => {
+it("types the lists as the hub's API description does", () => {
 	expectTypeOf<Fixed<DevicePage>>().toEqualTypeOf<Fixed<Published["draftyak.native.DevicePage"]>>();
+	expectTypeOf<Fixed<HubPlugins>>().toEqualTypeOf<Fixed<Published["draftyak.native.PluginList"]>>();
+	expectTypeOf<HubPlugins>().toExtend<PluginList>();
 	expectTypeOf<Fixed<AuditPage>>().toEqualTypeOf<Fixed<Published["draftyak.native.AuditPage"]>>();
 });
 

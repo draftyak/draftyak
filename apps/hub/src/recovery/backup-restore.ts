@@ -15,6 +15,7 @@ import { NativeDraftRevisions } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
 import { advanceEpochForRestore, DeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
+import { openRotatedIdentity } from "../identity/hub-key-rotation/rotation.ts";
 import { installPinForRestore, type PinInitialization, PinService } from "../identity/pin.ts";
 import { WorkDatabase } from "../jobs/database.ts";
 import { fields } from "../jobs/values.ts";
@@ -124,7 +125,6 @@ const checkpointStore = HubStore.prototype.checkpoint;
 const closeStore = HubStore.prototype.close;
 const verifyAudit = AuditChain.prototype.verifyWhole;
 const destroyAudit = AuditChain.prototype.destroy;
-const loadExistingIdentity = HubIdentity.loadExisting;
 const lockIdentity = HubIdentity.prototype.lock;
 const preparePin = PinService.prototype.prepareInitialization;
 const discardPin = PinService.prototype.discard;
@@ -939,10 +939,8 @@ async function resetPreparedAuthority(item: PreparedRestore, pin: string): Promi
 		audit = new AuditChain(auditKey);
 		item.services.audit = audit;
 		auditKey.fill(0);
-		identity = (await invokeOriginal(loadExistingIdentity, HubIdentity, [
-			store,
-			key,
-		])) as HubIdentity;
+		// Refuses an identity that doesn't end its rotations: a restored hub could never open.
+		identity = await openRotatedIdentity(store, key, audit);
 		await assertPreparedImage(item);
 		pins = new PinService(store, audit);
 		devices = new DeviceRegistry(store, audit, pins, { identity });

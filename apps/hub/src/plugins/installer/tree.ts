@@ -9,6 +9,7 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	realpathSync,
 	renameSync,
 	rmdirSync,
@@ -23,6 +24,7 @@ const WINDOWS = process.platform === "win32";
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 // On Windows any open handle under a folder, such as a scanner's, blocks renaming that folder.
 const RENAME_RETRY_MS = [10, 20, 40, 80, 160, 320, 640, 1280];
+const SET_ASIDE = /^\.damaged-[0-9a-f]{32}$/;
 
 /**
  * One install's staging folder, with every directory (parents first) and file it created, each with
@@ -255,20 +257,14 @@ function recheck(tree: Tree): void {
 		if (!unchanged(last, lstatSync(name, { bigint: true }))) refuse();
 }
 
-/**
- * Renames the verified tree to its final name, never over an existing one, rechecking the whole
- * tree before each attempt; POSIX flushes the root.
- */
-export async function place(tree: Tree, destination: string, active: () => void): Promise<void> {
-	const top = recorded(tree.directories, tree.top);
+/** Renames, never over an existing name, with `check` right before each attempt. */
+async function move(from: string, to: string, check: () => void): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
-		active();
-		rootDirectory(tree.root, tree.rootStat);
-		recheck(tree);
-		absent(destination);
+		check();
+		absent(to);
 		try {
-			renameSync(tree.top, destination);
-			break;
+			renameSync(from, to);
+			return;
 		} catch (error) {
 			const wait = RENAME_RETRY_MS[attempt];
 			const code = (error as NodeJS.ErrnoException).code ?? "";
@@ -277,6 +273,66 @@ export async function place(tree: Tree, destination: string, active: () => void)
 			await delay(wait);
 		}
 	}
+}
+
+/**
+ * Moves whatever has a final name to a random one beside it, if there is anything. It can hold what
+ * nobody wrote here, so it is neither read nor followed.
+ */
+export async function setAside(
+	root: string,
+	rootStat: BigIntStats,
+	destination: string,
+	unused: () => void,
+): Promise<void> {
+	if (lstatSync(destination, { throwIfNoEntry: false }) === undefined) return;
+	await move(destination, path.join(root, `.damaged-${randomBytes(16).toString("hex")}`), () => {
+		rootDirectory(root, rootStat);
+		unused();
+	});
+}
+
+/** Removes an entry with all that is in it. Of a link only the link itself goes. */
+async function remove(name: string): Promise<void> {
+	await turn();
+	if (!lstatSync(name).isDirectory()) {
+		unlinkSync(name);
+		return;
+	}
+	const stat = directory(name);
+	// POSIX lets nothing be removed from a sealed folder.
+	if (!WINDOWS) withDirectory(name, stat, (fd) => fchmodSync(fd, 0o700));
+	for (const child of readdirSync(name)) await remove(path.join(name, child));
+	rmdirSync(name);
+}
+
+/**
+ * Removes the folders that `setAside` left in the root, but no file or link with such a name.
+ * `writing` runs before each one, and refuses by throwing. What can't be removed stays.
+ */
+export async function removeSetAside(root: string, writing: () => void): Promise<void> {
+	for (const name of readdirSync(root).filter((name) => SET_ASIDE.test(name)))
+		try {
+			const folder = path.join(root, name);
+			if (!lstatSync(folder).isDirectory()) continue;
+			writing();
+			await remove(folder);
+		} catch {
+			/* The next start tries it again. */
+		}
+}
+
+/**
+ * Renames the verified tree to its final name, rechecking the whole tree before each attempt; POSIX
+ * flushes the root.
+ */
+export async function place(tree: Tree, destination: string, active: () => void): Promise<void> {
+	const top = recorded(tree.directories, tree.top);
+	await move(tree.top, destination, () => {
+		active();
+		rootDirectory(tree.root, tree.rootStat);
+		recheck(tree);
+	});
 	directory(destination, top);
 	if (!WINDOWS) withDirectory(tree.root, tree.rootStat, fsyncSync);
 }

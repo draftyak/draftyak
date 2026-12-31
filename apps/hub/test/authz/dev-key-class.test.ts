@@ -334,6 +334,14 @@ describe("a stored device row", () => {
 		expect([attempt(revokeApprover), attempt(recover)]).toEqual(["granted", "APPROVER_EXISTS"]);
 	});
 
+	it("lists a dev key after the devices that can approve", async () => {
+		const approver = idOf(await bootstrap(f)),
+			waiting = idOf(await stored(null)),
+			dev = idOf(await stored("dev", { confirmed: true })),
+			{ devices } = f.store.read((db) => f.registry.list(db));
+		expect(devices.map(({ deviceId }) => deviceId)).toEqual([approver, dev, waiting]);
+	});
+
 	it("still revokes a dev key by an approver, in recovery and by the CLI", async () => {
 		const approver = idOf(await bootstrap(f)),
 			signed = await stored("dev", { confirmed: true }),

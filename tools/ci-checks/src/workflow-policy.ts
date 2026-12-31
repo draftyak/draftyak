@@ -343,6 +343,8 @@ const nonDocs = "needs.changes.outputs.docs-only != 'true'";
 const nativeSelected = "needs.changes.outputs.native-transport == 'true'";
 // The Windows job's package tests build the crates too, once crates/ is there.
 const windowsRust = `hashFiles('crates/Cargo.toml') != '' || ${nativeSelected}`;
+const cratesSelected = "contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')";
+const rustSelected = `${nativeSelected} || ${cratesSelected}`;
 const readyRun = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
 // The Windows test partitions, with each one's time budget in minutes.
 const windowsTestJobs: ReadonlyMap<string, number> = new Map([
@@ -353,7 +355,8 @@ const windowsTestJobs: ReadonlyMap<string, number> = new Map([
 ]);
 const hubCrashSelected =
 	"(contains(fromJSON(needs.changes.outputs.areas), 'heavy:...{./apps/hub}') || contains(fromJSON(needs.changes.outputs.areas), 'heavy:./apps/hub'))";
-const windowsIf = `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${nativeSelected} || ${hubCrashSelected})))`;
+const windowsIf = `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${rustSelected} || ${hubCrashSelected})))`;
+const reservedWindowsIf = `${nonDocs} && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) || (github.event_name != 'pull_request' && (${nativeSelected} || ${hubCrashSelected})))`;
 const hubCrashTest: YamlMap = {
 	id: "store-crash",
 	if: hubCrashSelected,
@@ -380,6 +383,11 @@ const hubSupervisorTest: YamlMap = {
 		"  --exclude '**/*dynamic-agent*' --exclude '**/*dynamic_agent*'",
 		"",
 	].join("\n"),
+};
+const desktopAppTest: YamlMap = {
+	id: "desktop-app",
+	if: cratesSelected,
+	run: "node tools/verify/verify.ts --profile desktop-app",
 };
 const hubCrashRequired: YamlMap = {
 	if: `${nonDocs} && ${readyRun} && ${hubCrashSelected}`,
@@ -428,7 +436,7 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 	windows: { needs: "changes", if: windowsIf },
 	macos: {
 		needs: "changes",
-		if: `${nonDocs} && ${readyRun} && (${nativeSelected} || ${hubCrashSelected})`,
+		if: `${nonDocs} && ${readyRun} && (${rustSelected} || ${hubCrashSelected})`,
 	},
 	"windows-tests": {
 		needs: ["changes", "windows"],
@@ -447,9 +455,9 @@ const ciControls: Readonly<Record<string, YamlMap>> = {
 		if: windowsTestsIf(),
 	},
 	// The reserved suites' opted-in proofs, each in a log of its own and on its hosted runner;
-	// reserved-windows wherever windows runs.
+	// reserved-windows wherever windows runs, but not for the app's crates alone.
 	reserved: { needs: "changes", if: nonDocs, "runs-on": "ubuntu-24.04" },
-	"reserved-windows": { needs: "changes", if: windowsIf, "runs-on": "windows-2025" },
+	"reserved-windows": { needs: "changes", if: reservedWindowsIf, "runs-on": "windows-2025" },
 	// The reserved heavy suites' opted-in proof, one shard per package holding a heavy inventory row,
 	// on ready runs.
 	"reserved-heavy": {
@@ -2685,7 +2693,6 @@ const spikesCommands: Readonly<Record<string, readonly YamlMap[]>> = {
 	],
 };
 
-const cratesSelected = "contains(fromJSON(needs.changes.outputs.areas), 'rust:crates')";
 // A cargo-deny bump changes the version and its published SHA-256 here and in ci.yml together.
 const cargoDenyDownload: YamlMap = {
 	if: `${cratesSelected} || contains(fromJSON(needs.changes.outputs.areas), 'workflows')`,
@@ -2712,6 +2719,7 @@ const rustChecks: readonly YamlMap[] = [
 		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev",
 	},
 	{
+		id: "desktop-app",
 		if: cratesSelected,
 		env: { CARGO_NET_OFFLINE: "true" },
 		run: 'DRAFTYAK_CARGO_DENY="$RUNNER_TEMP/cargo-deny/cargo-deny" node tools/verify/verify.ts --profile rust',
@@ -2746,12 +2754,13 @@ for (const [job, platform] of Object.entries(nativePlatforms)) {
 					{ run: install },
 					hubCrashTest,
 					hubSupervisorTest,
+					desktopAppTest,
 					execute,
 				]
 			: [
 					platformCheck,
 					...(ciCommands[job] ?? []),
-					...(job === "windows" ? [hubCrashTest, hubSupervisorTest] : []),
+					...(job === "windows" ? [hubCrashTest, hubSupervisorTest, desktopAppTest] : []),
 					execute,
 				];
 }
@@ -2839,7 +2848,7 @@ const heldSteps = (
 				sourceCapture,
 				...listed("windows", 0, 1),
 				{ ...rustSetup({}), if: windowsRust },
-				{ ...rustCache({ workspaces: "crates" }), if: nativeSelected },
+				{ ...rustCache({ workspaces: "crates" }), if: rustSelected },
 				...listed("windows", 1, 2),
 				ciPnpm,
 				turbo,
@@ -2856,8 +2865,8 @@ const heldSteps = (
 				sourceCapture,
 				...listed("macos", 0, 2),
 				ciPnpm,
-				{ ...rustSetup({}), if: nativeSelected },
-				{ ...rustCache({ workspaces: "crates" }), if: nativeSelected },
+				{ ...rustSetup({}), if: rustSelected },
+				{ ...rustCache({ workspaces: "crates" }), if: rustSelected },
 				...listed("macos", 2),
 			],
 			reserved: [sourceCapture, ...listed("reserved", 0, 2), ciPnpm, ...listed("reserved", 2)],
@@ -3057,7 +3066,10 @@ const ciOutputs = (job: string): YamlMap | undefined =>
 					...(job === "spikes" ? { completed: `\${{ steps.collect.outputs.completed }}` } : {}),
 					...(job === "heavy" ? { completed: `\${{ steps.complete.outputs.completed }}` } : {}),
 					...(job in nativePlatforms
-						? { "native-transport": `\${{ steps.native.outputs.native-transport }}` }
+						? {
+								"native-transport": `\${{ steps.native.outputs.native-transport }}`,
+								"desktop-app": `\${{ steps.desktop-app.outcome }}`,
+							}
 						: {}),
 				};
 // Each ci.yml job's runner, as reviewed.
@@ -4107,7 +4119,7 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 						? { if: "needs.changes.outputs.rust != ''" }
 						: job === "windows" || windowsTestJobs.has(job)
 							? { if: windowsRust }
-							: { if: nativeSelected }),
+							: { if: rustSelected }),
 					with: { toolchain: rustToolchain, components: "clippy, rustfmt" },
 				};
 				if (rustSteps.length !== 1 || !isDeepStrictEqual(rustSteps[0], expectedRust))
@@ -4119,12 +4131,12 @@ export function checkWorkflow(file: string, source: string, rustToolchain: strin
 					if (rustAt < 0 || installAt < 0 || rustAt >= installAt)
 						report(["jobs", job, "steps"], "must preserve Windows test Rust setup before install");
 				}
-				if (job === "macos") {
+				if (job === "macos" || job === "windows") {
 					const caches = asList(definition.steps)
 						.map(asMap)
 						.filter((step) => actionOf(step) === "Swatinem/rust-cache");
-					if (caches.length !== 1 || caches[0]?.if !== nativeSelected)
-						report(["jobs", job, "steps"], "must preserve the selected native Mac Rust cache");
+					if (caches.length !== 1 || caches[0]?.if !== rustSelected)
+						report(["jobs", job, "steps"], "must preserve the selected native Rust cache");
 				}
 				for (const step of asList(definition.steps).map(asMap)) {
 					const ordinaryCondition = Object.hasOwn(asMap(step.env), "SPIKES")

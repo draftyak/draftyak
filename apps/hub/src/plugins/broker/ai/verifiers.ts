@@ -10,6 +10,8 @@ import { responsesMetadataEndpoint } from "./responses-metadata.ts";
 import { compatibleSchema, messagesSchema, responsesSchema } from "./schemas.ts";
 import { refuse } from "./types.ts";
 
+export const MESSAGES_ENDPOINT = "https://api.anthropic.com/v1/messages";
+export const RESPONSES_ENDPOINT = "https://api.openai.com/v1/responses";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 const FALLBACK_MODELS = new Set([
 	"claude-fable-5-1",
@@ -38,10 +40,7 @@ function messages(input: AiVerifierInput): void {
 	const { draft, settings, endpoint } = input.binding;
 	if (
 		settings.kind !== "messages" ||
-		![
-			"https://api.anthropic.com/v1/messages",
-			"https://api.anthropic.com/v1/messages?beta=true",
-		].includes(endpoint)
+		![MESSAGES_ENDPOINT, `${MESSAGES_ENDPOINT}?beta=true`].includes(endpoint)
 	)
 		refuse();
 	if (settings.fallback && !FALLBACK_MODELS.has(draft.model)) refuse();
@@ -77,7 +76,7 @@ function messages(input: AiVerifierInput): void {
 
 function responses(input: AiVerifierInput): void {
 	const { draft, settings, endpoint } = input.binding;
-	if (settings.kind !== "responses" || endpoint !== "https://api.openai.com/v1/responses") refuse();
+	if (settings.kind !== "responses" || endpoint !== RESPONSES_ENDPOINT) refuse();
 	headers(
 		input,
 		{ "content-type": "application/json", authorization: "Bearer brokered" },
@@ -173,11 +172,17 @@ function compatibleMetadata(input: AiMetadataVerifierInput): void {
 }
 
 export const builtinRegistrations: readonly AiProfileRegistration[] = Object.freeze([
-	Object.freeze({ profile: "messages-api-v1", verify: messages, verifyMetadata: messagesMetadata }),
+	Object.freeze({
+		profile: "messages-api-v1",
+		verify: messages,
+		verifyMetadata: messagesMetadata,
+		endpoint: MESSAGES_ENDPOINT,
+	}),
 	Object.freeze({
 		profile: "responses-api-v1",
 		verify: responses,
 		verifyMetadata: responsesMetadata,
+		endpoint: RESPONSES_ENDPOINT,
 	}),
 	Object.freeze({
 		profile: "chat-completions-v1",

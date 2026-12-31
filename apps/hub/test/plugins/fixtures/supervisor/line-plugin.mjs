@@ -184,6 +184,24 @@ export function start(options = {}) {
 			const notification = await nextNotification();
 			reply(id, { notification, answer: answer ? await answer : null });
 		},
+		// Sends args.fetch, then a report for each ws.message: over the host channel for "host/progress",
+		// else over MCP with the message's own members. Logs after each, and answers at "answer".
+		draft: async (id, args, meta) => {
+			void hostRequest("host/fetch", args.fetch);
+			for (;;) {
+				const { method, params } = await nextNotification();
+				if (method !== "host/ws.message") continue;
+				if (params.data === "answer") return reply(id, { done: true });
+				if (params.data === "host/progress") void hostRequest("host/progress", { token: "draft", progress: 1 });
+				else
+					send({
+						jsonrpc: "2.0",
+						method: "notifications/progress",
+						params: { progressToken: meta.progressToken, progress: 1, ...JSON.parse(params.data) },
+					});
+				void hostRequest("host/log", { level: "info", message: "reported" });
+			}
+		},
 		// Steps in order: { request: { method, params } } awaits its answer, { notification: true }
 		// awaits the next host notification. Replies with every outcome.
 		"host-steps": async (id, args) => {

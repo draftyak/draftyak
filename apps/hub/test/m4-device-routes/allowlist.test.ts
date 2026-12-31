@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DEVICE_API_CAPABILITIES, routeAllows } from "@draftyak/protocol/device-api";
 import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
 import { hubRuntimeRouteAllows } from "@draftyak/protocol/hub-runtime";
@@ -27,7 +28,7 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|draft|message|outbox|instance)Id\}/, ID);
+	row.path.replace(/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g, ID);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -52,14 +53,14 @@ it("lists every route of the device listener with its right, confirmation and st
 		"admin POST /device/v1/admin admin confirmed served",
 		"sync-pause POST /device/v1/sync/pause organize confirmed served",
 		"events GET /device/v1/events read confirmed served",
-		"device-revocation POST /device/v1/devices/revoke approve confirmed reserved",
-		"recovery-status GET /device/v1/recovery read confirmed reserved",
-		"recovery-cancel POST /device/v1/recovery/cancel approve confirmed reserved",
-		"listener-status GET /device/v1/listeners admin confirmed reserved",
-		"listener-removal POST /device/v1/listeners/remove admin confirmed reserved",
-		"backup-file GET /device/v1/operations/<id>/backup admin confirmed reserved",
-		"backup-part POST /device/v1/backup/parts admin confirmed reserved",
-		"operation-secret POST /device/v1/operations/<id>/secret admin confirmed reserved",
+		"device-revocation POST /device/v1/devices/revoke approve confirmed served",
+		"recovery-status GET /device/v1/recovery read confirmed served",
+		"recovery-cancel POST /device/v1/recovery/cancel approve confirmed served",
+		"listener-status GET /device/v1/listeners admin confirmed served",
+		"listener-removal POST /device/v1/listeners/remove admin confirmed served",
+		"backup-file GET /device/v1/operations/<id>/backup admin confirmed served",
+		"backup-part POST /device/v1/backup/parts admin confirmed served",
+		"operation-secret POST /device/v1/operations/<id>/secret admin confirmed served",
 		"export-status GET /device/v1/operations/<id>/export admin confirmed reserved",
 		"export-part POST /device/v1/export/parts admin confirmed reserved",
 		"export-cancel POST /device/v1/export/cancel admin confirmed reserved",
@@ -73,6 +74,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"getOwnerSettings GET /api/v1/settings read confirmed served",
 		"putOwnerSettings PUT /api/v1/settings admin confirmed served",
 		"pageDevices GET /api/v1/devices admin confirmed served",
+		"listPlugins GET /api/v1/plugins admin confirmed served",
 		"pageAudit GET /api/v1/audit admin confirmed served",
 		"pageConversations GET /api/v1/conversations read confirmed served",
 		"pageMessages GET /api/v1/conversations/{conversationId}/messages read confirmed served",
@@ -83,18 +85,23 @@ it("lists every route of the device listener with its right, confirmation and st
 		"acknowledgeSchedulingNotice PUT /api/v1/scheduling/notice admin confirmed served",
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
+		"listAiInstances GET /api/v1/ai/instances read confirmed served",
 		"getAiInstanceState GET /api/v1/ai/instances/{instanceId}/state read confirmed served",
 		"startGmailFlow POST /api/v1/accounts/gmail/flow/start admin confirmed reserved",
 		"getGmailFlow GET /api/v1/accounts/gmail/flow/current admin confirmed reserved",
 		"cancelGmailFlow POST /api/v1/accounts/gmail/flow/cancel admin confirmed reserved",
-		"listConversationDrafts GET /api/v1/drafts read confirmed reserved",
-		"getCurrentDraft GET /api/v1/drafts/{draftId} read confirmed reserved",
-		"pageDraftRevisions GET /api/v1/drafts/{draftId}/revisions read confirmed reserved",
-		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed reserved",
-		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed reserved",
-		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed reserved",
-		"pageOutboxItems GET /api/v1/outbox read confirmed reserved",
-		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed reserved",
+		"listConversationDrafts GET /api/v1/drafts read confirmed served",
+		"getCurrentDraft GET /api/v1/drafts/{draftId} read confirmed served",
+		"pageDraftRevisions GET /api/v1/drafts/{draftId}/revisions read confirmed served",
+		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed served",
+		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed served",
+		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed served",
+		"requestDraftSend POST /api/v1/drafts/{draftId}/send-requests draft confirmed served",
+		"pageOutboxItems GET /api/v1/outbox read confirmed served",
+		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed served",
+		"withdrawProvider POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin confirmed served",
+		"stopAutoDraft POST /api/v1/policy/auto-draft/{accountId}/stop admin confirmed served",
+		"narrowDeviceCapabilities PUT /api/v1/devices/{deviceId}/capabilities admin confirmed served",
 		"operation-authorization GET /device/v1/ai/<id>/authorization admin confirmed served",
 	]);
 	expect([DEVICE_ROUTE_ALLOWLIST, ...DEVICE_ROUTE_ALLOWLIST].every(Object.isFrozen)).toBe(true);
@@ -138,12 +145,14 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	pageConversations: ["read"],
 	pageMessages: ["read"],
 	getMessageBody: ["read"],
+	listPlugins: ["admin"],
 	pageAccounts: ["read"],
 	getAccount: ["read"],
 	getSchedulingNotice: ["read"],
 	acknowledgeSchedulingNotice: ["admin"],
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
+	listAiInstances: ["read"],
 	getAiInstanceState: ["read"],
 	startGmailFlow: ["admin"],
 	getGmailFlow: ["admin"],
@@ -154,8 +163,12 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	saveDraftRevision: ["draft"],
 	startReplyDraft: ["draft"],
 	discardDraft: ["draft"],
+	requestDraftSend: ["draft"],
 	pageOutboxItems: ["read"],
 	getOutboxItem: ["read"],
+	withdrawProvider: ["admin"],
+	stopAutoDraft: ["admin"],
+	narrowDeviceCapabilities: ["admin"],
 	"operation-authorization": ["admin"],
 };
 /** The rule in words, kept apart from the tables it checks. */
@@ -266,6 +279,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"getSchedulingNotice",
 		"pageScheduledSends",
 		"cancelOutboxItem",
+		"listAiInstances",
 		"getAiInstanceState",
 		"listConversationDrafts",
 		"getCurrentDraft",
@@ -273,6 +287,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"saveDraftRevision",
 		"startReplyDraft",
 		"discardDraft",
+		"requestDraftSend",
 		"pageOutboxItems",
 		"getOutboxItem",
 	];
@@ -336,6 +351,8 @@ it("matches whole paths in origin form only", () => {
 		`/device/v1/outbox/${ID}/snapshot/`,
 		`/device/v1/outbox/${ID}/${ID}/snapshot`,
 		"/device/v1/outbox/<id>/snapshot/more",
+		"/api/v1/ai/instances?state=enabled",
+		`/api/v1/ai/instances/${ID}`,
 	])
 		expect(decideDeviceRequest(desktop, "GET", target), target).toBe("NOT_FOUND");
 	for (const target of ["//device/v1/status", "https://127.0.0.1/device/v1/status", "*", "", null])
@@ -349,7 +366,7 @@ it("matches whole paths in origin form only", () => {
 it("lets a query through to the paged lists only", () => {
 	const asked = (peer: PeerFacts, row: DeviceRouteRow) =>
 		decideDeviceRequest(peer, row.method, `${at(row)}?afterId=${ID}`);
-	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) !== "NOT_FOUND");
+	const paged = DEVICE_ROUTE_ALLOWLIST.filter((row) => asked(desktop, row) === undefined);
 	expect(paged.map((row) => row.id)).toEqual([
 		"pageDevices",
 		"pageAudit",
@@ -357,13 +374,41 @@ it("lets a query through to the paged lists only", () => {
 		"pageMessages",
 		"pageAccounts",
 		"pageScheduledSends",
+		"listConversationDrafts",
+		"pageDraftRevisions",
+		"pageOutboxItems",
 	]);
+	// A save has the path of the revision list, which only a GET may ask with a query.
+	for (const row of DEVICE_ROUTE_ALLOWLIST.filter((row) => !paged.includes(row)))
+		expect(asked(desktop, row), row.id).toBe(
+			row.id === "saveDraftRevision" ? "INVALID_REQUEST" : "NOT_FOUND",
+		);
 	for (const row of paged) {
-		expect(asked(desktop, row), row.id).toBeUndefined();
 		expect(asked(desktop, { ...row, method: "POST" }), row.id).toBe("INVALID_REQUEST");
 		for (const peer of [unknown, revoked, pending, { ...desktop, epoch: 3 }])
 			expect(asked(peer, row), row.id).toBe("FORBIDDEN");
 	}
+});
+
+it("lets a query through to every served route that is described with one", () => {
+	const { paths } = JSON.parse(
+		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
+	) as {
+		paths: Record<
+			string,
+			Record<string, { operationId: string; parameters?: readonly { in: string }[] }>
+		>;
+	};
+	const described = Object.values(paths)
+		.flatMap((operations) => Object.values(operations))
+		.filter(({ parameters }) => parameters?.some((parameter) => parameter.in === "query"))
+		.map(({ operationId }) => operationId);
+	const through = (row: DeviceRouteRow) =>
+		decideDeviceRequest(desktop, row.method, `${at(row)}?afterId=${ID}`) === undefined;
+	const served = DEVICE_ROUTE_ALLOWLIST.filter((row) => row.state === "served");
+	expect(served.filter(through).map((row) => row.id)).toEqual(
+		served.filter((row) => described.includes(row.id)).map((row) => row.id),
+	);
 });
 
 it("opens mail to the devices that may read an account and to nobody else", () => {
@@ -398,6 +443,46 @@ it("opens mail to the devices that may read an account and to nobody else", () =
 				if (decideDeviceRequest(peer, "GET", target) !== decideDeviceRequest(peer, "GET", account))
 					wrong.push([target, peer]);
 	expect(wrong.slice(0, 3)).toEqual([]);
+});
+
+it("opens drafts and sends to the devices that may read or change them and to nobody else", () => {
+	const draft = `/api/v1/drafts/${ID}`;
+	const reads = [
+		`/api/v1/drafts?conversationId=${ID}`,
+		draft,
+		`${draft}/revisions`,
+		`${draft}/revisions?afterRev=3`,
+		`/api/v1/outbox?accountId=${ID}`,
+		`/api/v1/outbox?accountId=${ID}&before=${ID}`,
+		`/api/v1/outbox/${ID}`,
+	];
+	const changes = [
+		`${draft}/revisions`,
+		`/api/v1/messages/${ID}/drafts`,
+		`${draft}/discard`,
+		`${draft}/send-requests`,
+	];
+	const having = (...capabilities: DeviceCapability[]): PeerFacts => ({ ...desktop, capabilities });
+	const { mobile, cli } = CONFIRMATION_PRESETS;
+	const refused = [
+		unknown,
+		pending,
+		revoked,
+		{ ...having(...mobile), revoked: true },
+		{ ...having(...mobile), role: "browser" },
+		{ ...desktop, epoch: 3 },
+	];
+	for (const [method, targets, right] of [
+		["GET", reads, "read"],
+		["POST", changes, "draft"],
+	] as const)
+		for (const target of targets) {
+			for (const peer of [desktop, having(...mobile), having(...cli), having(right)])
+				expect(decideDeviceRequest(peer, method, target), target).toBeUndefined();
+			const without = CAPABILITIES.filter((capability) => capability !== right);
+			for (const peer of [...refused, having(...without)])
+				expect(decideDeviceRequest(peer, method, target), target).toBe("FORBIDDEN");
+		}
 });
 
 it("names the missing capability when a kind's own right is absent", () => {

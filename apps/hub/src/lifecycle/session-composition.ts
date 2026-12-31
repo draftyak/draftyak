@@ -19,6 +19,7 @@ import type {
 	HubComposition,
 	HubCompositionContext,
 	HubReviewPorts,
+	HubStateAsk,
 } from "../kernel/composition.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import type { AiProfileRegistry } from "../plugins/broker/ai/profile-registry.ts";
@@ -39,6 +40,8 @@ export interface HubSessionComposition extends Omit<HubComposed, "close"> {
 
 export interface ComposedModule {
 	readonly services: HubSessionComposition;
+	/** The module's own kinds, to which nothing is added any more. */
+	readonly credentialKinds: CredentialKindRegistry;
 	/** Never rejects, and closes once however often it is called. */
 	close(): Promise<void>;
 }
@@ -54,6 +57,9 @@ interface SessionParts {
 }
 
 const refused = (): TypeError => new TypeError("Composed module refused");
+/** How the module refuses to show an instance that it doesn't know. */
+const unknownInstance = (): Error =>
+	Object.assign(new Error("Unknown AI instance"), { code: "NOT_FOUND" });
 const closeKinds = CredentialKindRegistry.prototype.close;
 
 /**
@@ -120,6 +126,7 @@ export async function composeModule(
 		closeComposed = method("close");
 		const closeCall = method("closeCall");
 		const openWindow = whileOpen(method("approvalWindow"));
+		const readState = method("readState");
 		const registry = dataMember(composed, "registry", "config");
 		if (registry === null || typeof registry !== "object") throw refused();
 		const services: HubSessionComposition = Object.freeze({
@@ -141,7 +148,10 @@ export async function composeModule(
 					),
 				});
 			},
-			readState: whileOpen(method("readState")),
+			readState: whileOpen((ask: HubStateAsk) => {
+				if (!lookup(ask.instance)) throw unknownInstance();
+				return readState(ask);
+			}),
 			vault,
 			adminOps,
 			lifecycle: Object.freeze({
@@ -151,7 +161,7 @@ export async function composeModule(
 					whileOpen(lifecycle.destinationData)(instance, pluginEgress),
 			}),
 		});
-		return Object.freeze({ services, close });
+		return Object.freeze({ services, credentialKinds: composition.credentialKinds, close });
 	} catch {
 		await close();
 		throw refused();

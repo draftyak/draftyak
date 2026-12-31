@@ -2,7 +2,8 @@ import { Buffer } from "node:buffer";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
-import { type NativeParsedRecord, NativeParsedStore } from "./parsed.ts";
+import { OUTSIDE_TRASH_AND_SPAM } from "./listing.ts";
+import { type NativeParsedRecord, NativeParsedStore, TEXT_FAILED } from "./parsed.ts";
 
 export const MAX_THREAD_PROJECTION_BYTES = 4_194_304;
 export const MAX_THREAD_PROJECTION_ROWS = 100;
@@ -20,6 +21,9 @@ export interface NativeThreadProjection {
 	};
 }
 
+/** "waiting": a text is missing that can still come. "unreadable": one is missing for good. */
+export type NativeThreadGap = "waiting" | "unreadable";
+
 export class NativeThreadError extends Error {
 	readonly code = "THREAD_UNAVAILABLE";
 	constructor() {
@@ -33,6 +37,11 @@ const abort = WorkDatabase.prototype.abort;
 const checkpointFor = NativeMetadataStore.prototype.checkpoint;
 const parsedForThread = NativeParsedStore.prototype.forThread;
 const REF_FIELDS = ["accountId", "generation", "pluginInstanceId", "ownerEpoch", "mode"];
+const GAP = `SELECT max(${TEXT_FAILED}) AS failed FROM main.content_conversations c
+ JOIN main.content_messages m
+ ON m.conversation_id=c.id AND m.account_id=c.account_id AND m.generation=c.generation
+ WHERE c.id=? AND c.account_id=? AND c.generation=? AND c.provider_id=?
+ AND m.id NOT IN (SELECT value FROM json_each(?)) AND (m.id=? OR ${OUTSIDE_TRASH_AND_SPAM})`;
 
 function reference(input: MetadataAccountRef): MetadataAccountRef {
 	const value = fields(input, REF_FIELDS);
@@ -57,12 +66,14 @@ export class NativeThreadReader {
 		this.#parsed = parsed;
 	}
 
+	/** Leaves out mail in the trash or marked as spam, except for the message that is being answered. */
 	read(
 		scope: WorkScope,
 		input: MetadataAccountRef,
 		thread: string,
 		afterId: string | null = null,
 		limit: number = MAX_THREAD_PROJECTION_ROWS,
+		answeredId: string | null = null,
 	): NativeThreadProjection {
 		try {
 			sqlFor.call(this.#database, scope);
@@ -79,6 +90,7 @@ export class NativeThreadReader {
 			const threadId = thread;
 			const maximum = integer(limit, 1, MAX_THREAD_PROJECTION_ROWS);
 			let cursor = afterId === null ? null : id(afterId);
+			const answered = answeredId === null ? null : id(answeredId);
 			const before = checkpointFor.call(this.#metadata, scope, account);
 			const coverage: NativeThreadProjection["coverage"] = Object.freeze({
 				state: "unknown",
@@ -104,7 +116,15 @@ export class NativeThreadReader {
 			while (messages.length < maximum && scanned < MAX_THREAD_PROJECTION_SCANS) {
 				// Decode one bounded stored record at a time. A page does not first
 				// materialize an arbitrarily large collection of parsed bodies.
-				const page = parsedForThread.call(this.#parsed, scope, account, threadId, cursor, 1);
+				const page = parsedForThread.call(
+					this.#parsed,
+					scope,
+					account,
+					threadId,
+					cursor,
+					1,
+					answered,
+				);
 				if (page.scanned === 0) {
 					if (page.records.length !== 0 || page.nextAfterId !== null) throw new NativeThreadError();
 					break;
@@ -158,5 +178,30 @@ export class NativeThreadReader {
 			}
 			throw new NativeThreadError();
 		}
+	}
+
+	/**
+	 * Whether the conversation has stored mail that its complete projection leaves out for want of a
+	 * text. Mail in the trash or marked as spam doesn't count, except for the message being answered.
+	 */
+	gap(
+		scope: WorkScope,
+		{ account, threadId, messages }: NativeThreadProjection,
+		conversationId: string,
+		answeredId: string,
+	): NativeThreadGap | null {
+		const shown = JSON.stringify(messages.map(({ messageId }) => messageId));
+		const failed = sqlFor
+			.call(this.#database, scope)
+			.get<{ failed: number | null }>(GAP, [
+				conversationId,
+				account.accountId,
+				account.generation,
+				threadId,
+				shown,
+				answeredId,
+			])?.failed;
+		if (failed === undefined || failed === null) return null;
+		return failed === 1 ? "unreadable" : "waiting";
 	}
 }

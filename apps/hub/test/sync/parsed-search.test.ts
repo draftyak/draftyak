@@ -9,12 +9,11 @@ import {
 	MAX_PARSED_JSON_BYTES,
 	MAX_PARSED_SEARCH_BYTES,
 	NativeParsedError,
-	PARSED_SEARCH_SCAN_LIMIT,
 } from "../../src/sync/parsed.ts";
 import { emailMessage, fixture, type NativeParsedFixture } from "./parsed-fixture.ts";
 
-// UNAPPLIED declarations: these require the proposed real FTS migration/writer.
-// The existing fixture uses real native storage, jobs, Raw admission and scopes.
+// The fixture uses real native storage, jobs, Raw admission and scopes. What a search finds and
+// in which order is tested with whole mailboxes in search.test.ts.
 // Generated mail is unverified DATA, never a provider or reply authority.
 let current: NativeParsedFixture | undefined;
 beforeEach(async () => {
@@ -50,6 +49,8 @@ const CACHE_COLUMNS = [
 	"parsed_json",
 	"parsed_digest",
 	"scope_token",
+	"subject",
+	"addresses",
 	"cleaned_body",
 	"association",
 ] as const;
@@ -59,9 +60,10 @@ async function stored(
 	body: string,
 	providerId = `DYTEST-search-${newId()}`,
 	transform: (mail: ParsedMail) => ParsedMail = (mail) => mail,
+	internalDate = emailMessage().internalDate,
 ) {
 	const f = owned();
-	f.apply([emailMessage(providerId)]);
+	f.apply([{ ...emailMessage(providerId), internalDate }]);
 	let messageId: string | undefined,
 		after: string | null = null;
 	for (;;) {
@@ -106,8 +108,8 @@ function largeData(mail: ParsedMail, size = 2_200_000): ParsedMail {
 	return result;
 }
 
-describe("proposed native cleaned-body literal search DATA", () => {
-	it("queries the real cleaned-body FTS index and returns only current unverified records", async () => {
+describe("native parsed search DATA", () => {
+	it("queries the real FTS index and returns only current unverified records", async () => {
 		const record = await stored("alpha bravo"),
 			f = owned();
 		const page = f.database.write((scope) => f.model.search(scope, f.ref(), "alpha bravo"));
@@ -116,25 +118,12 @@ describe("proposed native cleaned-body literal search DATA", () => {
 		expect(page.records[0]?.association).toBe("unverified");
 		expect(Object.isFrozen(page.records[0]?.mail.body)).toBe(true);
 		expect(
-			f.database.write((scope) => f.model.search(scope, f.ref(), "header-only-needle")).records,
-		).toEqual([]);
+			f.database.write((scope) => f.model.search(scope, f.ref(), "header-only-needle bravo"))
+				.records,
+		).toEqual([record]);
 		expect(Buffer.byteLength(JSON.stringify(page), "utf8")).toBeLessThanOrEqual(
 			MAX_PARSED_SEARCH_BYTES,
 		);
-	});
-
-	it("quotes operators and column syntax as a literal phrase instead of search authority", async () => {
-		await stored("alpha");
-		const phrase = await stored("alpha OR beta"),
-			f = owned();
-		expect(
-			f.database.write((scope) => f.model.search(scope, f.ref(), "alpha OR beta")).records,
-		).toEqual([phrase]);
-		expect(
-			f.database.write((scope) =>
-				f.model.search(scope, f.ref(), 'alpha" OR scope_token : * OR "beta'),
-			).records,
-		).toEqual([]);
 	});
 
 	it.each(["", "\ud800", "e\u0301", "x".repeat(257), "alpha\u0000", "!?"])(
@@ -168,9 +157,18 @@ describe("proposed native cleaned-body literal search DATA", () => {
 			expect(() =>
 				f.database.write((scope) => f.model.search(scope, f.ref(), query, null, count)),
 			).toThrow(NativeParsedError);
-		expect(() =>
-			f.database.write((scope) => f.model.search(scope, f.ref(), query, "not-an-id")),
-		).toThrow(NativeParsedError);
+		const { messageId } = record,
+			at = emailMessage().internalDate;
+		for (const cursor of [
+			"",
+			"not-a-cursor",
+			messageId,
+			`0${at}.${messageId}`,
+			`${2 ** 53}.${messageId}`,
+		])
+			expect(() =>
+				f.database.write((scope) => f.model.search(scope, f.ref(), query, cursor)),
+			).toThrow(NativeParsedError);
 	});
 
 	it("rechecks the original account tuple and rejects a genuine foreign database scope", async () => {
@@ -197,17 +195,36 @@ describe("proposed native cleaned-body literal search DATA", () => {
 		}
 	});
 
-	it("advances at most 100 examined nonmatches and then reaches the remaining real row", async () => {
-		for (let i = 0; i < 101; i++) await stored("noise");
+	it("follows a mail that is parsed again and one that is deleted", async () => {
 		const f = owned(),
-			first = f.database.write((scope) => f.model.search(scope, f.ref(), "absent"));
-		expect(PARSED_SEARCH_SCAN_LIMIT).toBe(100);
-		expect(first).toMatchObject({ records: [], scanned: 100 });
-		expect(first.nextAfterId).not.toBeNull();
-		const second = f.database.write((scope) =>
-			f.model.search(scope, f.ref(), "absent", first.nextAfterId),
-		);
-		expect(second).toMatchObject({ records: [], scanned: 1, nextAfterId: null });
+			providerId = "DYTEST-search-again",
+			version = (word: string) =>
+				stored(`${word}body`, providerId, (mail) => ({
+					...mail,
+					subject: `${word}subject`,
+					from: [{ address: `${word}@example.invalid`, name: `${word}name` }],
+				})),
+			find = (word: string) =>
+				["body", "subject", "name", "@example"].map(
+					(part) =>
+						f.database.write((scope) => f.model.search(scope, f.ref(), word + part)).records,
+				),
+			intact = () =>
+				f.store.write((sql) =>
+					sql.run(
+						"INSERT INTO main.content_parsed_fts(content_parsed_fts,rank) VALUES('integrity-check',1)",
+					),
+				);
+		const old = await version("old");
+		expect(find("old")).toEqual([[old], [old], [old], [old]]);
+		const again = await version("new");
+		expect(again.messageId).toBe(old.messageId);
+		expect(find("old")).toEqual([[], [], [], []]);
+		expect(find("new")).toEqual([[again], [again], [again], [again]]);
+		intact();
+		f.apply([{ kind: "email.deleted", providerId }]);
+		expect(find("new")).toEqual([[], [], [], []]);
+		intact();
 	});
 
 	it("revalidates a genuinely old extraction and advances its stale matching candidate", async () => {
@@ -229,11 +246,16 @@ describe("proposed native cleaned-body literal search DATA", () => {
 				CACHE_COLUMNS.map((column) => saved[column]),
 			),
 		);
-		const page = f.database.write((scope) => f.model.search(scope, f.ref(), "alpha", null, 1));
-		expect(page).toMatchObject({ records: [], scanned: 1, nextAfterId: record.messageId });
+		const older = await stored("alpha", undefined, undefined, emailMessage().internalDate - 1),
+			page = f.database.write((scope) => f.model.search(scope, f.ref(), "alpha", null, 1));
+		expect(page).toMatchObject({
+			records: [],
+			scanned: 1,
+			nextBefore: `${emailMessage().internalDate + 1}.${record.messageId}`,
+		});
 		expect(
-			f.database.write((scope) => f.model.search(scope, f.ref(), "alpha", page.nextAfterId)),
-		).toMatchObject({ records: [], scanned: 0, nextAfterId: null });
+			f.database.write((scope) => f.model.search(scope, f.ref(), "alpha", page.nextBefore)),
+		).toMatchObject({ records: [older], scanned: 1, nextBefore: null });
 	});
 
 	it("refuses a real FTS hit whose stored cleaned-body projection disagrees with revalidated mail", async () => {
@@ -254,18 +276,19 @@ describe("proposed native cleaned-body literal search DATA", () => {
 		const records = [
 			await stored("budgetneedle", undefined, largeData),
 			await stored("budgetneedle", undefined, largeData),
-		].sort((a, b) => a.messageId.localeCompare(b.messageId));
+		].sort((a, b) => b.messageId.localeCompare(a.messageId));
 		const f = owned(),
 			first = f.database.write((scope) => f.model.search(scope, f.ref(), "budgetneedle"));
 		expect(first.records.map((record) => record.messageId)).toEqual([records[0]?.messageId]);
-		expect(first.nextAfterId).toBe(records[0]?.messageId);
+		expect(first.nextBefore).toBe(`${emailMessage().internalDate}.${records[0]?.messageId}`);
 		expect(Buffer.byteLength(JSON.stringify(first), "utf8")).toBeLessThanOrEqual(
 			MAX_PARSED_SEARCH_BYTES,
 		);
 		const second = f.database.write((scope) =>
-			f.model.search(scope, f.ref(), "budgetneedle", first.nextAfterId),
+			f.model.search(scope, f.ref(), "budgetneedle", first.nextBefore),
 		);
 		expect(second.records.map((record) => record.messageId)).toEqual([records[1]?.messageId]);
+		expect(second.nextBefore).toBeNull();
 		expect(Buffer.byteLength(JSON.stringify(second), "utf8")).toBeLessThanOrEqual(
 			MAX_PARSED_SEARCH_BYTES,
 		);

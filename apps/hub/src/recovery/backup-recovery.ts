@@ -3,7 +3,11 @@ import { assertNativeBackupRecoveryOwner, nativeBackupRecovery } from "../lifecy
 import { HubStore, type SqlReader } from "../store/store.ts";
 import { createRecoveryBinding, verifyRecoveryBinding } from "./backup-bindings.ts";
 import { captureRecoveryCapsule } from "./backup-capsule.ts";
-import { RecoveryCapsuleFileWrite, readRecoveryCapsuleFile } from "./backup-file.ts";
+import {
+	RecoveryCapsuleFileWrite,
+	readRecoveryCapsuleFile,
+	removeUnfinishedRecoveryCapsule,
+} from "./backup-file.ts";
 import { openRecoveryBytes } from "./recovery-code.ts";
 
 class RecoveryError extends Error {
@@ -17,6 +21,10 @@ export interface NativeBackupRecovery {
 	enroll(code: unknown): Promise<void>;
 	adopt(code: unknown): Promise<void>;
 	readCapsule(): Promise<Buffer>;
+	/** Whether this hub has a recovery code whose capsule is still whole. */
+	enrolled(): boolean;
+	/** Before a first enrollment only: removes a capsule file that a crash left unfinished. */
+	clearUnfinished(): void;
 	lock(): void;
 	close(): Promise<void>;
 }
@@ -261,6 +269,27 @@ export function createNativeBackupRecoveryHandle(
 		enroll,
 		adopt,
 		readCapsule: (): Promise<Buffer> => operation(async () => verified()),
+		enrolled(): boolean {
+			active();
+			try {
+				verified().fill(0);
+				return true;
+			} catch {
+				active();
+				return false;
+			}
+		},
+		clearUnfinished(): void {
+			active();
+			if (busy) throw new RecoveryError();
+			absent();
+			try {
+				removeUnfinishedRecoveryCapsule(folder);
+			} catch {
+				throw new RecoveryError();
+			}
+			active();
+		},
 		lock: beginClose,
 		close,
 	});

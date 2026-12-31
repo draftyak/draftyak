@@ -71,8 +71,15 @@ const REASONS: Readonly<Record<StateReason, string>> = {
 	credential_lost: "Credential unavailable",
 	plugin_quarantined: "Plugin quarantined",
 	policy: "Policy changed",
-	restored: "Restored data",
-	not_found: "Proposal not found",
+	restored: "The hub was restored from a backup",
+	not_found: "The hub couldn't confirm whether it was sent",
+};
+const LOOK_FIRST =
+	"Look among your sent messages before you send it again, so that it doesn't go out twice.";
+/** Nobody knows whether these went out already. The others surely didn't. */
+const MAY_BE_OUT: Readonly<Partial<Record<StateReason, string>>> = {
+	restored: `The hub that you used before may have sent it or may still send it. ${LOOK_FIRST}`,
+	not_found: `It may already have gone out. ${LOOK_FIRST}`,
 };
 
 function readItems(input: readonly OutboxItem[]): readonly OutboxItem[] | undefined {
@@ -271,7 +278,7 @@ function Proposal({
 			{item.state === "NEEDS_REAPPROVAL" && (
 				<>
 					<p>{REASONS[item.stateReason]}</p>
-					<p>It needs a new approval before it can go out.</p>
+					<p>{MAY_BE_OUT[item.stateReason] ?? "It needs a new approval before it can go out."}</p>
 				</>
 			)}
 			{review === undefined ? (

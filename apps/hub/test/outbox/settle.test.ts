@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NativeGmailSendReceiptData } from "../../src/outbox/gmail-receipt.ts";
 import type { NativeSlackSendReceiptData } from "../../src/outbox/slack-receipt.ts";
 import type { SendAttemptState, StoredAttempt } from "../../src/outbox/ticket-storage.ts";
@@ -1142,6 +1142,32 @@ describe("after a restart", () => {
 		alter(mac);
 		expect(settleNativeOutboxSends(f.target)).toBe(2);
 		expect(sent()).toEqual(ids);
+	});
+
+	it("goes on past the items that can't end when it may leave them", async () => {
+		const s = await setup(),
+			{ f } = s,
+			ids: string[] = [],
+			aside = vi.fn(),
+			alter = (sql: string, id: unknown) =>
+				f.native.store.write((tx) => tx.run(sql, ["0".repeat(26), String(id)]));
+		while (ids.length < 11) ids.push((await send(s, "SENT")).id);
+		ids.sort();
+		const [unnamed, waiting] = [ids[2], ids[5]],
+			damaged = String(ids[10]);
+		alter("UPDATE main.outbox SET account_id=? WHERE id=?", damaged);
+		alter("UPDATE main.outbox SET id=? WHERE id=?", unnamed);
+		resignAttempt(s, String(waiting), "SENDING");
+		expect(settleNativeOutboxSends(f.target, aside)).toBe(8);
+		expect(aside).toHaveBeenCalledTimes(3);
+		const left = f.native.store.read((db) =>
+			db.all<{ id: string }>("SELECT id FROM main.outbox WHERE state='SENDING'"),
+		);
+		expect(new Set(left.map(({ id }) => id))).toEqual(new Set(["0".repeat(26), waiting, damaged]));
+		// A write that fails for every item isn't the fault of one.
+		f.target.destroy();
+		expect(() => settleNativeOutboxSends(f.target, aside)).toThrow(stale);
+		expect(aside).toHaveBeenCalledTimes(3);
 	});
 });
 

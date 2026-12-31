@@ -6,10 +6,15 @@ import type { EventLog } from "../../src/events/log.ts";
 import type { ExtensionHost } from "../../src/extensions/registry.ts";
 import type { DeviceRegistry } from "../../src/identity/devices.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
+import type { HubKeyRotation } from "../../src/identity/hub-key-rotation/rotation.ts";
 import type { PinService } from "../../src/identity/pin.ts";
 import type { WorkDatabase } from "../../src/jobs/database.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
-import { assertHubSessionAdmission, HubSessionError } from "../../src/lifecycle/session.ts";
+import {
+	assertHubSessionAdmission,
+	HubSessionError,
+	nativeHubKeyRotation,
+} from "../../src/lifecycle/session.ts";
 import type { HubStore } from "../../src/store/store.ts";
 import { noteModule } from "./composition-helpers.ts";
 import {
@@ -28,6 +33,7 @@ const seen = vi.hoisted(() => ({
 	chains: [] as { chain: AuditChain; key: Uint8Array }[],
 	pins: [] as PinService[],
 	identities: [] as HubIdentity[],
+	rotations: [] as HubKeyRotation[],
 	devices: [] as DeviceRegistry[],
 	deviceRevocation: [] as boolean[],
 	hosts: [] as ExtensionHost[],
@@ -36,6 +42,7 @@ const seen = vi.hoisted(() => ({
 }));
 const faults = vi.hoisted(() => ({
 	identityProvider: false,
+	rotation: false,
 	onClose: undefined as (() => void) | undefined,
 }));
 vi.mock("../../src/extensions/free/identity.ts", async (importOriginal) => {
@@ -138,6 +145,22 @@ vi.mock("../../src/identity/hub-key.ts", async (importOriginal) => {
 	};
 	return { ...actual };
 });
+vi.mock("../../src/identity/hub-key-rotation/rotation.ts", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("../../src/identity/hub-key-rotation/rotation.ts")>();
+	class RecordedRotation extends actual.HubKeyRotation {
+		constructor(...args: ConstructorParameters<typeof actual.HubKeyRotation>) {
+			if (faults.rotation) throw new Error("DYTEST-PRIVATE-ROTATION");
+			super(...args);
+			seen.rotations.push(this);
+		}
+		lock(): void {
+			seen.steps.push("rotation.lock");
+			super.lock();
+		}
+	}
+	return { ...actual, HubKeyRotation: RecordedRotation };
+});
 vi.mock("../../src/audit/chain.ts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../src/audit/chain.ts")>();
 	class RecordedChain extends actual.AuditChain {
@@ -175,6 +198,7 @@ let f: SessionFixture;
 beforeEach(() => {
 	f = sessionFixture();
 	faults.identityProvider = false;
+	faults.rotation = false;
 	faults.onClose = undefined;
 	for (const list of Object.values(seen)) list.length = 0;
 });
@@ -264,13 +288,14 @@ it("makes one audit chain and one PIN service per open and erases the audit subk
 	expect(seen.chains[0]?.chain).toBe(session.audit);
 	expect(seen.pins[0]).toBe(session.pins);
 	expect(seen.identities[0]).toBe(session.identity);
+	expect(seen.rotations).toEqual([nativeHubKeyRotation(session)]);
 	expect(seen.devices).toEqual([session.devices]);
 	expect(seen.chains[0]?.key).toEqual(ERASED);
 	session.store.read((db) => session.audit.verify(db));
 	expect(seen.steps).toEqual([]);
 });
 
-it("closes the extensions, PIN service, identity, audit key and store, then erases the key", async () => {
+it("closes the extensions, PIN service, key rotation, identity, audit key and store, then erases the key", async () => {
 	const session = await f.open();
 	await session.close();
 	await session.close();
@@ -279,6 +304,7 @@ it("closes the extensions, PIN service, identity, audit key and store, then eras
 		"extensions.close",
 		"devices.lock",
 		"pins.lock",
+		"rotation.lock",
 		"identity.lock",
 		"audit.destroy",
 		"store.close",
@@ -299,6 +325,7 @@ it("closes a composed module between the locked services and the audit key", asy
 		"extensions.close",
 		"devices.lock",
 		"pins.lock",
+		"rotation.lock",
 		"identity.lock",
 		"module.close",
 		"module.closed",
@@ -316,6 +343,7 @@ it("locks every service a failed open made, in the same order", async () => {
 	expect(seen.steps).toEqual([
 		"devices.lock",
 		"pins.lock",
+		"rotation.lock",
 		"identity.lock",
 		"audit.destroy",
 		"store.close",
@@ -346,6 +374,27 @@ it("destroys the audit key when the identity cannot load", async () => {
 	}
 });
 
+it("locks the identity and makes no device authority when its rotations are refused", async () => {
+	faults.rotation = true;
+	const key = f.key();
+	const error = await refusal(f.open({ masterKey: key }));
+	expect(error).toMatchObject({
+		code: "IDENTITY_ROTATION_UNAVAILABLE",
+		message: "IDENTITY_ROTATION_UNAVAILABLE",
+	});
+	expect(error.cause).toBeUndefined();
+	expect([seen.devices.length, seen.hosts.length]).toEqual([0, 0]);
+	expect(seen.steps).toEqual([
+		"pins.lock",
+		"identity.lock",
+		"audit.destroy",
+		"store.close",
+		"key.destroy",
+	]);
+	expectErased(key);
+	expect(() => seen.identities[0]?.tlsPrivateKey()).toThrow("Hub is locked");
+});
+
 it("retires the started extensions and device authority if identity selection fails", async () => {
 	configureModule(f, "provider-selection");
 	faults.identityProvider = true;
@@ -363,6 +412,7 @@ it("retires the started extensions and device authority if identity selection fa
 		"extensions.close",
 		"devices.lock",
 		"pins.lock",
+		"rotation.lock",
 		"identity.lock",
 		"audit.destroy",
 		"store.close",

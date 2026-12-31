@@ -2,9 +2,14 @@ import { AuthzError } from "../../authz/errors.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import type { HubSession } from "../../lifecycle/session.ts";
+import {
+	createDeviceCapabilities,
+	type NativeDeviceCapabilities,
+} from "../device-capabilities/index.ts";
 import { createDeviceRecovery, type NativeDeviceRecovery } from "../device-recovery/index.ts";
 import { RecoveryRows } from "../device-recovery/rows.ts";
 import { createDeviceRevocation, type NativeDeviceRevocation } from "../device-revocation/index.ts";
+import type { NativePairingWindowsHandle } from "../pairing-windows.ts";
 import {
 	type AuthorityLifetime,
 	createDeviceConfirmation,
@@ -16,6 +21,7 @@ import {
 export interface NativeDeviceAuthority {
 	readonly confirmation: NativeDeviceConfirmation;
 	readonly revocation: NativeDeviceRevocation;
+	readonly capabilities: NativeDeviceCapabilities;
 	readonly recovery: NativeDeviceRecovery;
 }
 
@@ -34,6 +40,8 @@ export interface NativeDeviceAuthorityParts {
 	readonly codeOf: PairingCodeSource;
 	/** The authenticated recovery file; the caller erases the bytes. */
 	readonly capsule: () => Promise<Buffer>;
+	/** Holds the session's one pairing window, for whoever opens it. */
+	readonly windows: () => NativePairingWindowsHandle;
 }
 
 export function createNativeDeviceAuthorityHandle(
@@ -71,12 +79,22 @@ export function createNativeDeviceAuthorityHandle(
 	const get = (): NativeDeviceAuthority => {
 		const { store, audit } = lifetime.active();
 		if (facade) return facade;
-		const { masterKey, clock, codeOf, capsule } = parts;
+		const { masterKey, clock, codeOf, capsule, windows } = parts;
 		const rows = new RecoveryRows(store, audit, masterKey);
-		const recovery = createDeviceRecovery(lifetime, { store, clock, rows, capsule, codeOf });
+		const recovery = createDeviceRecovery(lifetime, {
+			store,
+			clock,
+			rows,
+			capsule,
+			codeOf,
+			windows,
+			revokeAfter: (first, device) => revocation.revokeAfter(first, device),
+		});
+		const revocation = createDeviceRevocation(lifetime, { store, masterKey, clock, recovery });
 		facade = Object.freeze({
 			confirmation: createDeviceConfirmation(lifetime, { store, clock, codeOf }),
-			revocation: createDeviceRevocation(lifetime, { store, masterKey, clock, recovery }),
+			revocation: revocation.facade,
+			capabilities: createDeviceCapabilities(lifetime, { store, masterKey, clock }),
 			recovery: recovery.facade,
 		});
 		return facade;

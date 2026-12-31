@@ -107,8 +107,9 @@ pub(super) fn open(service: &str, account: &str) -> Result<Arc<dyn RecordStore>,
 const REGISTRY: &str = "registry+https://github.com/rust-lang/crates.io-index";
 const UNIX_STORE_CRATE: &str = "zbus-secret-service-keyring-store";
 // The Secret Service and D-Bus crates behind the Unix store, each with every crate that may depend
-// on it. A new route to one of them adds a dependent to a row here or to draftyak-transport.
-const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
+// on it. A new route to one of them adds a dependent to a row here or to draftyak-transport. A crate
+// that is locked twice has a row for each version.
+const STORE_GRAPH: [(&str, &str, &[&str]); 9] = [
     (
         "secret-service",
         "6.0.0",
@@ -116,7 +117,7 @@ const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
     ),
     (
         "zbus",
-        "6.9.0",
+        "6.10.0",
         &["secret-service", "zbus-secret-service-keyring-store"],
     ),
     (
@@ -124,11 +125,12 @@ const STORE_GRAPH: [(&str, &str, &[&str]); 8] = [
         "2.0.0",
         &["draftyak-transport"],
     ),
-    ("zbus_macros", "6.9.0", &["zbus"]),
-    ("zbus_utils", "6.2.0", &["zbus", "zbus_macros"]),
+    ("zbus_macros", "6.10.0", &["zbus"]),
+    ("zbus_utils", "6.2.1", &["zbus", "zbus_macros"]),
     ("zcheapstr", "1.4.0", &["zbus"]),
     ("zocket", "0.2.1", &["zbus", "zruntime"]),
-    ("zruntime", "0.2.5", &["secret-service", "zbus"]),
+    ("zruntime", "0.2.5", &["secret-service"]),
+    ("zruntime", "0.3.0", &["zbus"]),
 ];
 // The other crates that only the Unix store brings to the transport, for any target. A new one is
 // refused until it is listed here, even when the desktop app already has it.
@@ -167,8 +169,8 @@ const STORE_ONLY: [&str; 33] = [
     "wasm-bindgen-shared",
     "winnow",
 ];
-// Further versions of crates that others need too. zbus asks for them on Windows, where nothing
-// uses it, so no target builds them.
+// Further versions of crates that others need too. zbus and zruntime ask for them on Windows, where
+// nothing uses either, so no target builds them.
 const STORE_ONLY_VERSIONS: [(&str, &str); 2] =
     [("windows-link", "0.101.0"), ("windows-sys", "0.101.0")];
 const ADVISORIES: [&str; 4] = [
@@ -887,32 +889,40 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
         ]),
         MEMBERS_CHANGED,
     );
-    let dependents = |name: &str| -> Vec<&str> {
-        graph
+    let dependents = |wanted: &dyn Fn(&Node) -> bool| -> Vec<&str> {
+        let mut found: Vec<_> = graph
             .iter()
-            .filter(|(_, edges)| edges.iter().any(|(edge, _)| *edge == name))
+            .filter(|(_, edges)| edges.iter().any(wanted))
             .map(|((dependent, _), _)| *dependent)
-            .collect()
+            .collect();
+        found.dedup();
+        found
     };
-    require(dependents("draftyak-transport").is_empty(), ROUTES);
+    require(
+        dependents(&|(name, _)| *name == "draftyak-transport").is_empty(),
+        ROUTES,
+    );
     for (name, version, recorded) in STORE_GRAPH {
         let locked: Vec<_> = packages.iter().filter(|p| p.name == name).collect();
-        let [package] = locked[..] else {
-            require(
-                false,
-                if locked.is_empty() {
-                    LEFT_LOCK
-                } else {
-                    VERSION_OR_SOURCE
-                },
-            );
+        if locked.is_empty() {
+            require(false, LEFT_LOCK);
             continue;
-        };
+        }
+        let rows = STORE_GRAPH.iter().filter(|(row, ..)| *row == name);
+        let same = locked
+            .iter()
+            .map(|p| p.version)
+            .eq(rows.map(|(_, version, _)| *version));
         require(
-            package.version == version && package.source == Some(REGISTRY),
+            same && locked.iter().all(|p| p.source == Some(REGISTRY)),
             VERSION_OR_SOURCE,
         );
-        require(dependents(name) == recorded, ROUTES);
+        if same {
+            require(
+                dependents(&|node| *node == (name, version)) == recorded,
+                ROUTES,
+            );
+        }
     }
     let others: Vec<Node> = roots.into_iter().filter(|(name, _)| *name != APP).collect();
     let needed = needed_without(&graph, &others, None);
@@ -958,11 +968,17 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
 }
 
 fn edit_package(lock: &str, name: &str, edit: impl Fn(&str) -> String) -> String {
-    let start = format!("name = \"{name}\"\n");
-    assert_eq!(lock.matches(&start).count(), 1, "{name} is locked once");
+    edit_block(lock, &format!("name = \"{name}\"\n"), edit)
+}
+fn edit_version(lock: &str, name: &str, version: &str, edit: impl Fn(&str) -> String) -> String {
+    let start = format!("name = \"{name}\"\nversion = \"{version}\"\n");
+    edit_block(lock, &start, edit)
+}
+fn edit_block(lock: &str, start: &str, edit: impl Fn(&str) -> String) -> String {
+    assert_eq!(lock.matches(start).count(), 1, "{start} is locked once");
     lock.split("[[package]]\n")
         .map(|block| {
-            if block.starts_with(&start) {
+            if block.starts_with(start) {
                 edit(block)
             } else {
                 block.to_owned()
@@ -1027,17 +1043,28 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
         })
     };
     for (name, version, _) in STORE_GRAPH {
+        let twice = STORE_GRAPH.iter().filter(|(row, ..)| *row == name).count() > 1;
         let removed = without_package(LOCK, name, version);
-        assert!(check(&removed).contains(&LEFT_LOCK), "{name}");
-        let bumped = edit_package(LOCK, name, |block| {
+        let gone = if twice { VERSION_OR_SOURCE } else { LEFT_LOCK };
+        assert!(check(&removed).contains(&gone), "{name}");
+        let bumped = edit_version(LOCK, name, version, |block| {
             block.replacen(&format!("\"{version}\""), "\"99.0.0\"", 1)
-        });
+        })
+        .replace(
+            &format!(" \"{name} {version}\",\n"),
+            &format!(" \"{name} 99.0.0\",\n"),
+        );
         assert_eq!(check(&bumped), [VERSION_OR_SOURCE], "{name}");
-        let moved = edit_package(LOCK, name, |block| {
+        let moved = edit_version(LOCK, name, version, |block| {
             block.replacen(REGISTRY, "registry+https://example.invalid/index", 1)
         });
         assert_eq!(check(&moved), [VERSION_OR_SOURCE], "{name}");
-        assert_eq!(check(&widened(name)), [ROUTES], "{name}");
+        let edge = if twice {
+            format!("{name} {version}")
+        } else {
+            name.to_owned()
+        };
+        assert_eq!(check(&widened(&edge)), [ROUTES], "{name}");
     }
     assert_eq!(check(&widened("draftyak-transport")), [ROUTES]);
     let packages = lock_packages(LOCK).unwrap();
@@ -1087,7 +1114,7 @@ fn native_store_scope_fails_when_the_affected_graph_changes() {
     assert_eq!(check(&added), [UNRECORDED]);
     let duplicated = format!(
         "{}\n[[package]]\nname = \"zbus\"\nversion = \"5.19.0\"\nsource = \"{REGISTRY}\"\n",
-        LOCK.replace(" \"zbus\",\n", " \"zbus 6.9.0\",\n")
+        LOCK.replace(" \"zbus\",\n", " \"zbus 6.10.0\",\n")
     );
     assert_eq!(check(&duplicated), [VERSION_OR_SOURCE]);
     let narrowed = edit_package(LOCK, "secret-service", |block| {
@@ -1153,7 +1180,7 @@ fn native_store_scope_fails_when_the_audit_policy_or_store_target_changes() {
             ADVISORY_POLICY,
         ),
         (
-            POLICY.replacen(ignore, &format!("{ignore}    {{ crate = \"zbus@6.9.0\" }},\n"), 1),
+            POLICY.replacen(ignore, &format!("{ignore}    {{ crate = \"zbus@6.10.0\" }},\n"), 1),
             ADVISORY_POLICY,
         ),
         (

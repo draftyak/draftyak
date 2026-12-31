@@ -1,8 +1,7 @@
-import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ProposalError } from "../../src/outbox/propose.ts";
+import { withFault } from "../outbox/claim-fixture.ts";
 import type { ExpiryFixture } from "../outbox/scheduler-expiry-fixture.ts";
 import {
 	advanceTo,
@@ -17,10 +16,11 @@ import {
 } from "./scheduling-fixture.ts";
 
 const signal = () => new AbortController().signal;
+const lost = { kind: "refused", reason: "state" };
 
 /** An approved item, its claim request, and the clock inside the approved window. */
-async function due(f: ExpiryFixture) {
-	const item = await f.approve("at");
+async function due(f: ExpiryFixture, kind: "now" | "at" = "at") {
+	const item = await f.approve(kind);
 	const request = claimRequest(f, item.id);
 	advanceTo(f, Math.max(f.base.time.wall, request.window.notBefore + 1_000));
 	return { item, request };
@@ -35,75 +35,91 @@ describe("a cancellation racing a claim", () => {
 
 	afterAll(() => f?.close());
 
-	it("sends nothing when the cancellation comes first", async () => {
-		const { base, target, revisions } = f.expiry;
-		const { item, request } = await due(f.expiry);
-		expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(true);
-		const before = stored(f.expiry);
-		await expect(claimPort(f.expiry).claim(request, signal())).resolves.toEqual({
-			kind: "refused",
-			reason: "state",
-		});
-		expect(stored(f.expiry)).toEqual(before);
-		expect(attempts(f.expiry, item.id)).toEqual([]);
-		expect(revisions.current(item.binding).lockId).toBeNull();
-	});
+	it.each(["now", "at"] as const)(
+		"claims nothing of an item for %s when the cancellation comes first",
+		async (kind) => {
+			const { base, target, revisions } = f.expiry;
+			const { item, request } = await due(f.expiry, kind);
+			expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(true);
+			const before = stored(f.expiry);
+			await expect(claimPort(f.expiry).claim(request, signal())).resolves.toEqual(lost);
+			expect(stored(f.expiry)).toEqual(before);
+			expect(attempts(f.expiry, item.id)).toEqual([]);
+			expect(revisions.current(item.binding).lockId).toBeNull();
+		},
+	);
 
-	it("reports the send as started when the claim comes first", async () => {
-		const { base, target, revisions } = f.expiry;
-		const { item, request } = await due(f.expiry);
-		await expect(claimPort(f.expiry).claim(request, signal())).resolves.toMatchObject({
-			kind: "claimed",
-			attempt: { outboxId: item.id, state: "ISSUED" },
-		});
-		const before = stored(f.expiry);
-		for (const peer of [base.device.peer, f.cli.peer])
-			expect(target.cancel(peer, item.id)).toMatchObject({
-				cancelled: false,
-				record: { id: item.id, state: "SENDING" },
+	it.each(["now", "at"] as const)(
+		"reports the send of an item for %s as started when the claim comes first",
+		async (kind) => {
+			const { base, target, revisions } = f.expiry;
+			const { item, request } = await due(f.expiry, kind);
+			await expect(claimPort(f.expiry).claim(request, signal())).resolves.toMatchObject({
+				kind: "claimed",
+				attempt: { outboxId: item.id, state: "ISSUED" },
 			});
-		expect(stored(f.expiry)).toEqual(before);
-		expect(attempts(f.expiry, item.id)).toEqual(["ISSUED"]);
-		expect(revisions.current(item.binding).lockId).not.toBeNull();
-	});
+			const before = stored(f.expiry);
+			for (const peer of [base.device.peer, f.cli.peer])
+				expect(target.cancel(peer, item.id)).toMatchObject({
+					cancelled: false,
+					record: { id: item.id, state: "SENDING" },
+				});
+			expect(stored(f.expiry)).toEqual(before);
+			expect(attempts(f.expiry, item.id)).toEqual(["ISSUED"]);
+			expect(revisions.current(item.binding).lockId).not.toBeNull();
+		},
+	);
 
-	it("wins against a claim that is still reading from the provider", async () => {
+	it("wins against a claim that waits for the send policy", async () => {
 		const { base, target } = f.expiry;
 		const { item, request } = await due(f.expiry);
-		let finish = () => {};
-		const read = new Promise<void>((resolve) => {
-			finish = resolve;
-		});
-		const claim = claimPort(f.expiry, { read: () => read }).claim(request, signal());
+		const [asked, answered] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+		const read = () => {
+			asked.resolve();
+			return answered.promise;
+		};
+		const claim = claimPort(f.expiry, { read }).claim(request, signal());
+		await asked.promise;
 		expect(target.cancel(f.cli.peer, item.id)?.cancelled).toBe(true);
-		finish();
-		await expect(claim).resolves.toEqual({ kind: "refused", reason: "state" });
-		expect(attempts(f.expiry, item.id)).toEqual([]);
+		const before = stored(f.expiry);
+		answered.resolve();
+		await expect(claim).resolves.toEqual(lost);
+		expect(stored(f.expiry)).toEqual(before);
 		expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(false);
 	});
 
 	it("gives every item exactly one winner across interleavings", async () => {
 		const { base, target } = f.expiry;
 		const items = [];
-		for (let index = 0; index < 6; index++) items.push(await f.expiry.approve("at"));
+		for (let index = 0; index < 8; index++) items.push(await f.expiry.approve("at"));
 		const requests = items.map(({ id }) => claimRequest(f.expiry, id));
 		advanceTo(f.expiry, Math.max(...requests.map(({ window }) => window.notBefore)) + 1_000);
 		const turns = async (count: number) => {
-			for (let turn = 0; turn < count; turn++) await Promise.resolve();
+			for (let passed = 0; passed < count; passed++) await turn();
 		};
 		const outcomes = await Promise.all(
 			requests.map(async (request, index) => {
 				const peer = index % 2 === 0 ? base.device.peer : f.cli.peer;
+				const asked = Promise.withResolvers<void>();
+				const read = () => {
+					asked.resolve();
+					return turns(4);
+				};
+				const cancelled = async () => {
+					await asked.promise;
+					await turns(index);
+					return target.cancel(peer, request.outboxId);
+				};
 				const [claim, cancel] = await Promise.all([
-					claimPort(f.expiry, { read: () => turns(index * 2) }).claim(request, signal()),
-					turns(10 - index * 2).then(() => target.cancel(peer, request.outboxId)),
+					claimPort(f.expiry, { read }).claim(request, signal()),
+					cancelled(),
 				]);
 				return { id: request.outboxId, claimed: claim.kind === "claimed", cancel };
 			}),
 		);
 		for (const { id, claimed, cancel } of outcomes) {
 			expect(cancel?.cancelled).toBe(!claimed);
-			expect(attempts(f.expiry, id).length).toBe(claimed ? 1 : 0);
+			expect(attempts(f.expiry, id)).toEqual(claimed ? ["ISSUED"] : []);
 			expect(f.expiry.read(id)?.state).toBe(claimed ? "SENDING" : "CANCELLED");
 		}
 		expect(new Set(outcomes.map(({ claimed }) => claimed)).size).toBe(2);
@@ -131,7 +147,7 @@ describe("a cancellation racing a claim", () => {
 				throw new Error("DYTEST claim stopped");
 			},
 		});
-		await expect(crashing.claim(request, signal())).rejects.toThrow();
+		await expect(crashing.claim(request, signal())).resolves.toEqual(lost);
 		expect(stored(f.expiry)).toEqual(before);
 		expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(true);
 		expect(attempts(f.expiry, item.id)).toEqual([]);
@@ -160,46 +176,40 @@ describe("a cancellation racing a claim", () => {
 	});
 });
 
-const CANCEL_FAULT = `CREATE TABLE dytest_cancel_fault (
-  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
-  enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
-) STRICT;
-INSERT INTO dytest_cancel_fault(singleton,enabled) VALUES(1,0);
-CREATE TRIGGER dytest_cancel_abort AFTER UPDATE ON outbox
-WHEN NEW.state='CANCELLED' AND (SELECT enabled FROM dytest_cancel_fault WHERE singleton=1)=1
-BEGIN
-  SELECT RAISE(ABORT,'DYTEST_CANCEL_FAULT');
-END;
-`;
-
 describe("a cancellation across failures and restarts", () => {
-	it("leaves the item ready to send when it fails halfway", async () => {
-		const directory = mkdtempSync(path.join(os.tmpdir(), "draftyak-cancel-fault-"));
-		const migration = path.join(directory, "0001_cancel_fault.sql");
-		writeFileSync(migration, CANCEL_FAULT, { encoding: "utf8", flag: "wx", mode: 0o600 });
-		const f = await desktopFixture({ cancelfault: directory });
+	it("leaves the item ready to send when any of its steps fails", async () => {
+		const f = await desktopFixture();
 		try {
 			const { base, target, revisions } = f;
 			const { item, request } = await due(f);
-			const fault = (enabled: 0 | 1) =>
-				base.native.store.write((tx) =>
-					tx.run("UPDATE main.dytest_cancel_fault SET enabled=? WHERE singleton=1", [enabled]),
-				);
-			fault(1);
 			const lock = revisions.current(item.binding).lockId;
 			const before = stored(f);
-			expect(() => target.cancel(base.device.peer, item.id)).toThrow(ProposalError);
-			expect(stored(f)).toEqual(before);
+			for (const [table, event, action] of [
+				["audit_events", "INSERT", "approval.lapsed"],
+				["approvals", "UPDATE"],
+				["audit_events", "INSERT", "draft.freeze_released"],
+				["native_draft_locks", "UPDATE"],
+				["audit_events", "INSERT", "draft.unlocked"],
+				["native_drafts", "UPDATE"],
+				["audit_events", "INSERT", "outbox.cancelled"],
+				["outbox", "UPDATE"],
+				["events", "INSERT"],
+			] as const)
+				withFault(
+					base,
+					`${event} ON ${table}${action ? ` WHEN NEW.action='${action}'` : ""}`,
+					() => {
+						expect(() => target.cancel(base.device.peer, item.id), table).toThrow(ProposalError);
+						expect(stored(f), table).toEqual(before);
+					},
+				);
 			expect(revisions.current(item.binding).lockId).toBe(lock);
-			fault(0);
 			await expect(claimPort(f).claim(request, signal())).resolves.toMatchObject({
 				kind: "claimed",
 			});
 			expect(target.cancel(base.device.peer, item.id)?.cancelled).toBe(false);
 		} finally {
 			await f.close();
-			unlinkSync(migration);
-			rmdirSync(directory);
 		}
 	});
 
@@ -209,10 +219,7 @@ describe("a cancellation across failures and restarts", () => {
 			const { item, request } = await due(f);
 			f.target.cancel(f.base.device.peer, item.id);
 			await f.reopen();
-			await expect(claimPort(f).claim(request, signal())).resolves.toEqual({
-				kind: "refused",
-				reason: "state",
-			});
+			await expect(claimPort(f).claim(request, signal())).resolves.toEqual(lost);
 			expect(f.read(item.id)?.state).toBe("CANCELLED");
 			expect(attempts(f, item.id)).toEqual([]);
 			expect(sendAudits(f)).toBe(0);

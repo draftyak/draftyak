@@ -15,6 +15,8 @@ import {
 	startAiModule,
 } from "../features/ai-module.ts";
 import { openAddProvider } from "../features/ai-routing/add-provider.ts";
+import type { ProviderCalls } from "../features/ai-routing/provider-port.ts";
+import { createProvidersController } from "../features/ai-routing/providers-controller.ts";
 import { createConversationsController } from "../inbox/conversations-controller.ts";
 import { createEventSession } from "../platform/event-session.ts";
 import { createHubConnection } from "../platform/hub-connection.ts";
@@ -35,6 +37,8 @@ export interface MountApplicationOptions {
 	readonly baseUrl: URL;
 	/** Imports the optional module. The application neither waits for it nor needs it. */
 	readonly load?: AiModuleLoader;
+	/** The hub's calls about AI providers that the host has besides the client's. */
+	readonly providerCalls?: Partial<Omit<ProviderCalls, "openReview">>;
 }
 
 export interface MountedApplication {
@@ -63,7 +67,7 @@ function desktopParts(
 /** Joins the client, the controllers, the live updates and the views of one page. */
 export function mountApplication(
 	element: HTMLElement,
-	{ platform, baseUrl, load }: MountApplicationOptions,
+	{ platform, baseUrl, load, providerCalls }: MountApplicationOptions,
 ): MountedApplication {
 	const hub = createHubConnection(platform);
 	const client = createApiClient({ transport: hub.platform, baseUrl });
@@ -77,7 +81,14 @@ export function mountApplication(
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
 		}),
 	});
-	const parts = [mail.conversations, mail.conversation, drafts, mail.review];
+	const providers = createProvidersController({
+		...client,
+		...providerCalls,
+		...("openReview" in platform && {
+			openReview: (review, signal) => platform.openReview(review, signal),
+		}),
+	});
+	const parts = [mail.conversations, mail.conversation, drafts, mail.review, providers];
 	const guard = createAddressGuard({
 		ask: askForAddress,
 		shown: () => ({
@@ -204,6 +215,7 @@ export function mountApplication(
 		<StrictMode>
 			<Application
 				controller={controller}
+				providers={providers}
 				mail={mail}
 				chosen={chosen}
 				chooseAccount={chooseAccount}

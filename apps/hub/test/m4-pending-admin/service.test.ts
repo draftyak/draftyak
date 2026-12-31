@@ -236,7 +236,15 @@ describe("what the device channel refuses", () => {
 		const f = await setup();
 		const service = f.create();
 		const before = f.auditLog();
-		const kinds = ADMIN_KINDS.filter((kind) => kind !== "account.mode-full");
+		const executed = [
+			"account.mode-full",
+			"data.backup",
+			"security.device-capabilities",
+			"security.pin-change",
+			"access.bind-address-add",
+			"access.advertised-addresses-set",
+		];
+		const kinds = ADMIN_KINDS.filter((kind) => !executed.includes(kind));
 		expect(kinds).toEqual(expect.arrayContaining(["plugin.install", "data.export"]));
 		const unavailable = refused("KIND_UNAVAILABLE", "INVALID_REQUEST");
 		const idCount: Readonly<Record<string, number>> = {
@@ -248,15 +256,11 @@ describe("what the device channel refuses", () => {
 			"account.disconnect": 1,
 			"tool.secret-set": 1,
 			"data.export": 1,
-			"security.device-capabilities": 1,
 			"ai.credential-connect": 1,
 			"ai.credential-disconnect": 1,
 		};
 		const wanted: Readonly<Record<string, object>> = {
-			"access.bind-address-add": { address: "127.0.0.2:8443" },
-			"access.advertised-addresses-set": { addresses: ["hub.example.invalid:8443"] },
 			"data.export": { recipient: `age1${"q".repeat(58)}` },
-			"security.device-capabilities": { capabilities: ["read"] },
 		};
 		for (const kind of kinds)
 			expect(

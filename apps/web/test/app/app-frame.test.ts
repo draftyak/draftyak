@@ -7,6 +7,7 @@ const VIEWS = [
 	["inbox", "Inbox"],
 	["review", "Review"],
 	["settings", "Settings"],
+	["providers", "AI providers"],
 ] as const;
 const CHILD = "DYTEST controlled child content";
 const FAILURE = "Navigation unavailable. Try again.";
@@ -27,7 +28,7 @@ function navigation(): HTMLElement {
 }
 function selected(label: string): void {
 	const buttons = within(navigation()).getAllByRole("button");
-	expect(buttons).toHaveLength(3);
+	expect(buttons).toHaveLength(VIEWS.length);
 	for (const button of buttons)
 		expect(button.getAttribute("aria-current")).toBe(button.textContent === label ? "page" : null);
 }
@@ -81,7 +82,7 @@ describe("AppFrame", () => {
 				within(navigation())
 					.getAllByRole("button")
 					.map((button) => button.textContent),
-			).toEqual(["Inbox", "Review", "Settings"]);
+			).toEqual(["Inbox", "Review", "Settings", "AI providers"]);
 			selected(label);
 			expect(
 				within(screen.getByRole("main", { name: "Workspace" })).getByText(CHILD),
@@ -90,7 +91,7 @@ describe("AppFrame", () => {
 		},
 	);
 
-	it("emits exactly the three literal navigation intents and keeps void results controlled", () => {
+	it("emits exactly one literal navigation intent per view and keeps void results controlled", () => {
 		const input = props();
 		render(view(input));
 		for (const [index, [target, label]] of VIEWS.entries()) {
@@ -99,7 +100,7 @@ describe("AppFrame", () => {
 			selected("Inbox");
 			expect(screen.getByText(CHILD)).toBeDefined();
 		}
-		expect(input.onNavigate).toHaveBeenCalledTimes(3);
+		expect(input.onNavigate).toHaveBeenCalledTimes(VIEWS.length);
 	});
 
 	it("changes current-view metadata only on parent props, without emitting another intent", () => {
@@ -353,7 +354,7 @@ describe("AppFrame", () => {
 				expect(input.onNavigate).toHaveBeenNthCalledWith(++call, target);
 			}
 		}
-		expect(input.onNavigate).toHaveBeenCalledTimes(6);
+		expect(input.onNavigate).toHaveBeenCalledTimes(2 * VIEWS.length);
 		selected("Inbox");
 	});
 

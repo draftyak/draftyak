@@ -5,6 +5,7 @@ import type { PendingAdminService } from "../../src/identity/pending-admin/servi
 import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import type { NativeFixture } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import type { RunningHub } from "../m4-device-routes/running.ts";
 import type { FakeDeviceConnection } from "../support/fake-device/harness.ts";
 import type { FakeDeviceIdentity } from "../support/fake-device/index.ts";
 
@@ -19,7 +20,7 @@ const [
 	{ createPendingAdminService },
 	{ EventLog },
 	{ WorkDatabase },
-	{ openNativeDeviceApi },
+	{ openRunningHub },
 ] = await Promise.all([
 	import("@draftyak/protocol/pairing"),
 	import("../authz/native-fixture.ts"),
@@ -30,7 +31,7 @@ const [
 	import("../../src/identity/pending-admin/service.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
-	import("../../src/api/device/context.ts"),
+	import("../m4-device-routes/running.ts"),
 ]);
 
 export const PIN: string = native.PIN;
@@ -60,7 +61,7 @@ export interface DeviceHub {
 	/** Closes the hub and opens it again on the same data folder; every connection is new. */
 	restart(options?: Partial<HubSessionOptions>): Promise<void>;
 	/** Runs the hub's real device API on the same data folder while the work runs. */
-	serve(work: () => Promise<void>): Promise<void>;
+	serve(work: (running: RunningHub) => Promise<void>, version?: string): Promise<void>;
 	connect(device?: FakeDeviceIdentity): Promise<FakeDeviceConnection>;
 	/** A real window, claim and reveal, up to the point where only a confirmation is missing. */
 	pair(opener?: PairedDevice): Promise<PairedDevice>;
@@ -161,21 +162,13 @@ export async function deviceHub(options: Partial<HubSessionOptions> = {}): Promi
 			return owner;
 		},
 		restart: (next = options) => restart(next),
-		async serve(work) {
+		async serve(work, version) {
 			await shut();
-			const api = await openNativeDeviceApi(
-				{
-					folder: files.folder,
-					nativeBinding: sessions.nativeBinding,
-					masterKey: files.key(),
-					...options,
-				},
-				Object.freeze({ testUpstreams: false }),
-			);
+			const running = await openRunningHub(files, options, version);
 			try {
-				await work();
+				await work(running);
 			} finally {
-				await api.close();
+				await running.close();
 			}
 			await restart(options);
 		},
