@@ -1,4 +1,5 @@
 import type { SyncPage } from "@draftyak/protocol/channel-v1";
+import { MAX_CHANGES } from "@draftyak/protocol/normalized-change";
 import { JOB_MAX_ATTEMPTS, type JobLease } from "../../jobs/queue.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { SqlReader, SqlTransaction } from "../../store/store.ts";
@@ -40,13 +41,19 @@ export type GmailSyncStep =
 	| { readonly kind: "stale" }
 	| { readonly kind: "cancelled" };
 
+interface LastPage {
+	readonly cursor: string;
+	/** How many changes came since a read last brought any. A page without one counts as some. */
+	readonly idle: number;
+}
+
 interface OpenScan {
 	readonly scan: SyncScan;
 	readonly key: GmailSyncPosition;
 	/** The mailbox position the last complete pass reached. */
 	readonly reached: string | null;
 	/** Where the last page of this run ended, if the pass goes on from there. */
-	readonly last: string | undefined;
+	readonly last: LastPage | undefined;
 }
 
 const current = NativeSyncCursors.prototype.current;
@@ -66,6 +73,8 @@ const BUSY_MS = 1_000;
 const DAY_MS = 86_400_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
 const QUIET_ATTEMPTS = 15;
+// Twenty pages in a row without a change count as much as the most that one read brings.
+const EMPTY_PAGE = MAX_CHANGES / 20;
 /** What the plugin reads at most for a page of a listing, and for a page of changes. */
 export const GMAIL_LISTING_UNITS: number =
 	GMAIL_READ_UNITS.profile + 8 * GMAIL_READ_UNITS.list + 55 * GMAIL_READ_UNITS.metadata;
@@ -77,6 +86,7 @@ const STALE: GmailSyncStep = Object.freeze({ kind: "stale" });
 const CANCELLED: GmailSyncStep = Object.freeze({ kind: "cancelled" });
 const TRANSIENT: GmailChannelError = Object.freeze({ code: "TRANSIENT" });
 const TOO_LONG: GmailChannelError = Object.freeze({ code: "UNSUPPORTED" });
+const FAILED: GmailSyncStep = Object.freeze({ kind: "failed", error: TRANSIENT });
 /** The codes that say something about the mailbox. Any other one counts as a passing failure. */
 const MEANT: ReadonlySet<GmailChannelError["code"]> = new Set([
 	"AUTH_EXPIRED",
@@ -96,7 +106,7 @@ const paged = (more: boolean, changes: number): GmailSyncStep =>
  */
 const pageUnits = ({ last, scan: { cursor, requestMode } }: OpenScan): number => {
 	if (requestMode !== "delta") return GMAIL_LISTING_UNITS;
-	return last !== undefined && last === cursor && gmailPageOpen(last) ? 1 : GMAIL_CHANGES_UNITS;
+	return last?.cursor === cursor && gmailPageOpen(last.cursor) ? 1 : GMAIL_CHANGES_UNITS;
 };
 
 /** When the newest stored mail came, by Google's clock; null while there is none. */
@@ -142,7 +152,7 @@ function limited(page: SyncPage, since: number): SyncPage {
  */
 export class GmailSync {
 	readonly #services: GmailSyncServices;
-	readonly #last = new Map<string, string>();
+	readonly #last = new Map<string, LastPage>();
 	constructor(services: GmailSyncServices) {
 		this.#services = services;
 	}
@@ -204,7 +214,7 @@ export class GmailSync {
 			this.#handBack(scanRef, scan, lease);
 			return CANCELLED;
 		}
-		if (reply.kind === "result") return this.#store(scanRef, open, prepared, lease, reply.value);
+		if (reply.kind === "result") return this.#store(scanRef, open, prepared, lease, reply);
 		const { code } = reply.error;
 		if (code === "CURSOR_EXPIRED") return this.#rescan(scanRef, scan, lease);
 		// Listed mail can be deleted before it is read, for one. The next listing leaves it out.
@@ -216,13 +226,13 @@ export class GmailSync {
 		open: OpenScan,
 		{ scan, request }: PreparedSyncPage,
 		lease: JobLease,
-		untrusted: unknown,
+		reply: { readonly value: unknown; readonly units?: number },
 	): GmailSyncStep {
 		const { clock, database, pages } = this.#services;
 		let page: SyncPage;
 		let position: string | null;
 		try {
-			page = checkedSyncPage(untrusted);
+			page = checkedSyncPage(reply.value);
 			position = gmailPagePosition(page, request, open.reached);
 		} catch (error) {
 			return error instanceof GmailPageError && error.code === "HISTORY_REGRESSED"
@@ -250,7 +260,7 @@ export class GmailSync {
 			return paged(false, 0);
 		}
 		try {
-			const step = transact(database, (scope, sql) => {
+			return transact(database, (scope, sql) => {
 				const stored = limited(page, oldest(sql, ref, scan));
 				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, stored);
 				advance(sql);
@@ -261,10 +271,9 @@ export class GmailSync {
 						scan,
 						now: clock.wallMs(),
 					});
+				if (page.more && this.#rests(ref, open.last, page, reply.units)) return FAILED;
 				return paged(page.more, recorded.observationCount);
 			});
-			if (page.more) this.#last.set(ref.accountId, page.cursor);
-			return step;
 		} catch {
 			return this.#failed(ref, scan, lease, TRANSIENT);
 		}
@@ -279,6 +288,20 @@ export class GmailSync {
 			// Mail from later than now means that the clock is behind at this moment.
 			return scannedAt - now > DAY_MS && (newestMail(sql, ref) ?? 0) <= now;
 		});
+	}
+
+	/** Whether the next page has to wait, because the plugin has one more each time without news. */
+	#rests(
+		{ accountId }: SyncScanRef,
+		last: LastPage | undefined,
+		{ changes, cursor }: SyncPage,
+		units: number | undefined,
+	): boolean {
+		const read = units !== 0 && changes.length > 0;
+		const idle = read ? 0 : (last?.idle ?? 0) + (changes.length || EMPTY_PAGE);
+		const rests = idle > MAX_CHANGES;
+		this.#last.set(accountId, { cursor, idle: rests ? 0 : idle });
+		return rests;
 	}
 
 	/**
@@ -304,7 +327,7 @@ export class GmailSync {
 			}
 			// A rescan that expires as well starts over, but only at the pace of a failed poll.
 			cancelScan.call(engine, ref, scan.version);
-			return Object.freeze({ kind: "failed", error: TRANSIENT });
+			return FAILED;
 		} catch {
 			return STALE;
 		}

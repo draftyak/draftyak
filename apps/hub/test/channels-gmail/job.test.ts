@@ -160,6 +160,35 @@ describe("polling", () => {
 		},
 	);
 
+	it("rests when page after page is given out without a read, or without a change", async () => {
+		const { box, untilCall } = await setup();
+		box.answers.push(reply(page("gh1.p.100")));
+		await untilCall(0);
+		/** The wait before each of the pages that has one. */
+		const waits = async (pages: readonly (readonly [changes: number, units: number])[]) => {
+			const found: [page: number, waitMs: number][] = [];
+			for (const [n, [changes, units]] of pages.entries()) {
+				const mails = Array.from({ length: changes }, (_, id) => mail(id + 1));
+				box.answers.push(reply(page(`DYTEST-${box.calls.length}`, mails, true), units));
+				const waited = await untilCall(HOUR_MS);
+				if (waited > 0) found.push([n, waited]);
+			}
+			return found;
+		};
+		// The rest of a long page of changes comes at once, and the plugin has it without a read.
+		const long = [7, 142] as const;
+		expect(await waits([long, [493, 0], long, [493, 0], [7, 0], [1, 0], [1, 0]])).toEqual([
+			[0, 30_000],
+			[6, 30_000],
+		]);
+		expect(await waits([long, ...Array.from({ length: 22 }, () => [0, 2] as const)])).toEqual([
+			[22, 60_000],
+		]);
+		box.answers.push(reply(page("gh1.p.200")), reply(page("gh1.p.201")));
+		expect([await untilCall(HOUR_MS), await untilCall(HOUR_MS)]).toEqual([0, 30_000]);
+		expect(box.state()).toMatchObject({ historyId: "201", stopCode: null });
+	});
+
 	it("stops on revoked access, says why, and goes on when it is resumed", async () => {
 		const { box, polling, untilCall } = await setup();
 		box.answers.push(reply(page("gh1.p.100", [mail(1)])), refusal("AUTH_REVOKED"));
