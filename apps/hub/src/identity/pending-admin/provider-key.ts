@@ -88,7 +88,7 @@ export function createProviderKeyApprovals(parts: ProviderKeyApprovalParts): Pro
 			...{ v: 1, intent, instanceId: id, configurationRevision },
 			...{ pluginId, providerName, endpoint, profile },
 		});
-		// Such as a server without encryption, which may get no key.
+		// The contract has rules of its own for what an owner can review.
 		return subject.success ? subject.data : refuse("STALE");
 	};
 	const target = (

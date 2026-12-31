@@ -16,8 +16,9 @@ export interface KeyedAiInstance {
 /** The keys that owners enter themselves. None of them comes back out of here. */
 export interface AiInstanceKeys {
 	/**
-	 * Refuses an instance that takes no key: one that is being removed, one whose plugin the hub
-	 * doesn't have for its profile, and one that signs in by a way of its own.
+	 * Refuses an instance that takes no key: one that is being removed, one that would get it
+	 * unencrypted, one whose plugin the hub doesn't have for its profile, and one that signs in by a
+	 * way of its own.
 	 */
 	find(db: SqlReader, ownerUserId: string, id: string): KeyedAiInstance;
 	/** Makes `key`, in visible ASCII, the instance's only one, in the caller's transaction. */
@@ -57,6 +58,7 @@ export function createAiInstanceKeys(parts: AiInstanceKeyParts): AiInstanceKeys 
 			if (instance.state === "removing") return refuse("AI_INSTANCE_STALE");
 			if (!serves(instance.pluginId, instance.profile) || signsIn(instance.profile))
 				return refuse("AI_INSTANCE_PROFILE_REFUSED");
+			if (!instance.endpoint.startsWith("https:")) return refuse("AI_INSTANCE_ENDPOINT_REFUSED");
 			const intent = db.get(LIVE, [instance.id]) === undefined ? "set" : "replace";
 			return Object.freeze({ instance, intent });
 		});

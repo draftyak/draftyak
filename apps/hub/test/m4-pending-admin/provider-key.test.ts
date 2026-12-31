@@ -339,6 +339,31 @@ describe("who may give a key to which provider", () => {
 		expect(count(f, "pending_admin_operations")).toBe(opened);
 		expect(credentials(f)).toEqual([]);
 	});
+
+	it("isn't one without encryption either for a part of the hub that needs no approval", async () => {
+		const f = await setup();
+		const owner = native.owner(f.native);
+		const { store } = f.session;
+		const { keys } = nativeAiInstances(f.session);
+		const unencrypted = expect.objectContaining({ code: "AI_INSTANCE_ENDPOINT_REFUSED" });
+		const lan = {
+			endpoint: "http://192.168.1.20:8080/v1/chat/completions",
+			allowPlaintextLan: true,
+		};
+		for (const id of [add(f, local()), add(f, local(lan))]) {
+			// Nothing stores this key, so it's put past the part that refuses it.
+			const vault = new CredentialVault(store, f.session.audit, f.key, f.clock);
+			store.write((tx) =>
+				vault.createInTransaction(tx, provider(id), { kind: "provider-key", key: KEY }),
+			);
+			vault.destroy();
+			expect(() => store.read((db) => keys.find(db, owner, id))).toThrow(unencrypted);
+			const set = () =>
+				store.write((tx) => keys.set(tx, owner, id, Buffer.from(OTHER), { kind: "cli", id: null }));
+			expect(set).toThrow(unencrypted);
+			expect(await keyOf(f, id)).toBe(KEY);
+		}
+	});
 });
 
 const removing = (f: ServiceFixture, id: string) => {
