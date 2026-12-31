@@ -422,38 +422,11 @@ jobs:
           const cache = path.join(process.env.DRAFTYAK_CACHE_DIR, 'node', bundled);
           appendFileSync(process.env.GITHUB_OUTPUT, `cache=${cache}\n`);
           NODE
-      - name: Plan browser prerequisites
-        id: browser-setup
-        env:
-          SPIKES: ${{ needs.changes.outputs.spikes }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/draftyak-playwright
-        run: node tools/ci-checks/src/browser-setup.ts plan
-      - name: Cache Playwright browsers
-        id: browser-cache
-        if: steps.browser-setup.outputs.required == 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.browser-setup.outputs.path }}
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-      - name: Install browser prerequisites
-        if: steps.browser-setup.outputs.required == 'true'
-        env:
-          SPIKES: ${{ needs.changes.outputs.spikes }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-setup.outputs.path }}
-        run: node tools/ci-checks/src/browser-setup.ts install
-      - name: Save the selected browsers
-        id: browser-save
-        if: github.ref == 'refs/heads/main' && steps.browser-setup.outputs.required == 'true' && steps.browser-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.browser-setup.outputs.path }}
-          key: ${{ steps.browser-cache.outputs.cache-primary-key }}
       - name: test:heavy for ordinary product suites
         id: heavy-test
         env:
           HEAVY: ${{ needs.changes.outputs.ordinary-heavy }}
           SMOKE: ${{ needs.changes.outputs.template-smoke == 'true' || github.ref == 'refs/heads/main' || github.base_ref == 'main' }}
-          PLAYWRIGHT_BROWSERS_PATH: ${{ steps.browser-setup.outputs.path }}
           DRAFTYAK_TEST_NODE_CACHE: ${{ steps.offline-node.outputs.cache }}
           DRAFTYAK_CACHE_DIR: ${{ runner.temp }}/draftyak-node-scratch
         run: |

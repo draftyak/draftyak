@@ -1107,24 +1107,16 @@ const commandTableRows = (ci: string): (readonly [string, string, string])[] =>
 		}),
 	);
 
-// ci.yml's heavy job's browser steps, each as its text: the one whose output names the cache's path,
-// the cache, and the install that uses what it restores.
-const heavyBrowserSteps = (ci: string): string[] => {
-	const heavyAt = ci.indexOf("\n  heavy:\n");
+// The browser steps of ci.yml's spike shards, each as its text: the one whose output names the
+// cache's path, the cache, the install that uses what it restores, and the save.
+const shardBrowserSteps = (ci: string): string[] => {
+	const shardAt = ci.indexOf("\n  spike-run:\n");
 	const stepAt = (marker: string): number =>
-		ci.lastIndexOf("      - ", ci.indexOf(marker, heavyAt));
+		ci.lastIndexOf("      - ", ci.indexOf(marker, shardAt));
 	return ci
 		.slice(stepAt("        id: browser-setup\n"), stepAt("        id: heavy-test\n"))
 		.split(/(?=^ {6}- )/m);
 };
-// A step of no job's pins whose output names a browser cache's path: the checkout's root.
-const unpinnedSetup = [
-	"      - id: browser-setup",
-	"        run: |",
-	'          echo "required=true" >> "$GITHUB_OUTPUT"',
-	'          echo "path=." >> "$GITHUB_OUTPUT"',
-	"",
-].join("\n");
 
 // Workflows holding one step or job form the policy doesn't read, each with the line that refuses it.
 const unreadForms = (gate: string): (readonly [string, string, string])[] => {
@@ -3658,32 +3650,26 @@ describe("selected browser provisioning contract", () => {
 			"name: Install browser prerequisites\n        if: steps.browser-setup.outputs.required == 'true'",
 			"name: Install browser prerequisites\n        if: steps.browser-cache.outputs.cache-hit != 'true'",
 		],
-	])("rejects %s in each heavy job", (_, before, after) => {
+	])("rejects %s in a spike's shard", (_, before, after) => {
 		const source = read(file).replaceAll("\r\n", "\n");
-		for (const job of ["spike-run", "heavy"]) {
-			const mutated = ciJobChange(source, job, before, after);
-			expect(checkWorkflow(file, mutated, toolchain).join("\n"), job).toContain("must preserve");
-		}
+		const mutated = ciJobChange(source, "spike-run", before, after);
+		expect(checkWorkflow(file, mutated, toolchain).join("\n")).toContain("must preserve");
 	});
-	it("requires each browser cache between its plan and install", () => {
+	it("requires the browser cache once, between its plan and install", () => {
 		const source = read(file).replaceAll("\r\n", "\n");
-		for (const job of ["spike-run", "heavy"]) {
-			const block = ciJobSource(source, job);
-			const start = block.indexOf("      - name: Cache Playwright browsers\n");
-			const end = block.indexOf("      - name: Install browser prerequisites\n", start);
-			expect(start).toBeGreaterThan(0);
-			expect(end).toBeGreaterThan(start);
-			const cache = block.slice(start, end);
-			const without = block.slice(0, start) + block.slice(end);
-			// Move the whole action after browser installation, while keeping valid YAML.
-			const heavyStart = without.indexOf("      - name: test:heavy");
-			expect(heavyStart).toBeGreaterThan(0);
-			const reordered = without.slice(0, heavyStart) + cache + without.slice(heavyStart);
-			expect(reordered).not.toBe(block);
-			expect(
-				checkWorkflow(file, source.replace(block, reordered), toolchain).join("\n"),
-				job,
-			).toContain("must preserve the selected browser cache");
+		const [plan = "", cache = "", install = "", save = ""] = shardBrowserSteps(source);
+		expect(cache).toContain("        id: browser-cache\n");
+		for (const steps of [
+			plan + install + save,
+			cache + plan + install + save,
+			plan + install + cache + save,
+			plan + cache + cache + install + save,
+		]) {
+			const changed = source.replace(plan + cache + install + save, steps);
+			expect(changed).not.toBe(source);
+			expect(checkWorkflow(file, changed, toolchain).join("\n"), steps).toContain(
+				"must preserve the selected browser cache between its plan and install",
+			);
 		}
 	});
 });
@@ -4504,13 +4490,6 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		const unitProof = "Opt-in reserved unit suites and their execution proof";
 		const platform = "Require the selected native platform";
 		const rust = ["dtolnay/rust-toolchain", "Swatinem/rust-cache"];
-		const prepare = [
-			"offline-node",
-			"browser-setup",
-			"actions/cache/restore",
-			"Install browser prerequisites",
-			"actions/cache/save",
-		];
 		expect(
 			Object.fromEntries(Object.entries(jobs).map(([id, { steps }]) => [id, steps.map(label)])),
 		).toEqual({
@@ -4549,7 +4528,11 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				...rust,
 				"install",
 				"pnpm build",
-				...prepare,
+				"offline-node",
+				"browser-setup",
+				"actions/cache/restore",
+				"Install browser prerequisites",
+				"actions/cache/save",
 				"heavy-test",
 				"receipt",
 				"actions/upload-artifact",
@@ -4570,7 +4553,7 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 				...rust,
 				"install",
 				"pnpm build",
-				...prepare,
+				"offline-node",
 				"heavy-test",
 				"complete",
 				"actions/cache/save",
@@ -5433,61 +5416,20 @@ describe("the reserved gate and the pre-install check in workflows", () => {
 		expect(reviewed(named).join("\n")).toContain(census);
 	});
 
-	it("reads the browser cache, exactly as pinned, as a reviewed step of ci.yml's full job alone, beside the heavy job's steps that name its path and use it", () => {
-		const [setup = "", cache = "", install = ""] = heavyBrowserSteps(ci);
-		expect(cache).toContain("        id: browser-cache\n");
-		const build = "      - run: pnpm build\n";
-		const kept = inJob(ci, "full", build, build + setup + cache + install);
-		expect(beside(ciFile, kept)).toBe("");
-		// Its full job's list holds no browser steps, which later full jobs' lists take at their merges.
-		expect(problems(ciFile, kept)).toContain(heldLine("full"));
-		const misplaced = "must preserve the selected browser cache between its";
-		// Only the step the heavy job pins names the cache's path, so the cache needs it and the
-		// install after it, in its job too.
-		for (const steps of [
-			cache,
-			setup + cache,
-			cache + install,
-			unpinnedSetup + cache + install,
-			setup.replace("needs.changes.outputs.spikes", "matrix.spike") + cache + install,
-			setup + cache + install.replace("needs.changes.outputs.spikes", "matrix.spike"),
-			install + setup + cache,
-			setup + setup + cache + install,
-			cache + setup + install,
-			setup + cache + cache + install,
-		]) {
-			const found = problems(ciFile, inJob(ci, "full", build, build + steps));
-			expect([steps, found.includes(misplaced)]).toEqual([steps, true]);
-		}
-		// An unpinned step, before the pre-install check, naming the path of a cache restored between
-		// the check and the install.
-		const early = inJob(
-			inJob(ci, "full", preinstallStep, unpinnedSetup + preinstallStep),
-			"full",
-			installStep,
-			cache + installStep,
-		);
-		expect(problems(ciFile, early)).toContain(misplaced);
-		// The heavy job's own steps too, before the install rather than after it.
-		const beforeInstall = inJob(
-			ci,
-			"full",
-			preinstallStep,
-			setup + cache + install + preinstallStep,
-		);
-		expect(problems(ciFile, beforeInstall)).toContain(misplaced);
+	it("reads the browser cache, exactly as pinned, as a reviewed step of a spike's shard alone, and refuses its browser steps in every other job", () => {
 		const refused = (id: string) =>
 			`${id}'s actions/cache/restore may restore or download only into its reviewed paths`;
-		const changed = inJob(
-			ci,
-			"full",
-			build,
-			build + setup + cache.replace("runner.arch", "runner.name") + install,
-		);
-		expect(problems(ciFile, changed)).toContain(refused("full"));
-		const preinstallLine = "        run: node tools/verify/preinstall.ts\n";
-		const elsewhere = inJob(ci, "windows", preinstallLine, preinstallLine + cache);
-		expect(problems(ciFile, elsewhere)).toContain(refused("windows"));
+		const changed = inJob(ci, "spike-run", "runner.arch", "runner.name");
+		expect(problems(ciFile, changed)).toContain(refused("spike-run"));
+		const steps = shardBrowserSteps(ci).join("");
+		for (const id of ciJobs.filter((job) => job !== "spike-run")) {
+			const found = problems(ciFile, inJob(ci, id, gateStep, gateStep + steps));
+			expect([id, found.includes(heldLine(id)), found.includes(refused(id))]).toEqual([
+				id,
+				true,
+				true,
+			]);
+		}
 	});
 
 	it("refuses a pre-install check whose if can change before its install", () => {
@@ -11995,7 +11937,7 @@ describe("the workflow readers with one rule removed from a copy", () => {
 		);
 	});
 
-	it("reviewed steps, with none listed: the real ci.yml's browser caches are read as unreviewed", async () => {
+	it("reviewed steps, with none listed: the real ci.yml's browser cache is read as unreviewed", async () => {
 		const file = ".github/workflows/ci.yml";
 		const ci = read(file).replaceAll("\r\n", "\n");
 		expect(await found(ci, undefined, file)).toBe("");
@@ -12004,42 +11946,23 @@ describe("the workflow readers with one rule removed from a copy", () => {
 			"false;",
 		] as const;
 		const unreviewed = await found(ci, none, file);
-		for (const id of ["spike-run", "heavy"]) {
-			for (const sub of ["restore", "save"]) {
-				expect(unreviewed, id).toContain(
-					`${id}'s actions/cache/${sub} may restore or download only into its reviewed paths`,
-				);
-			}
+		for (const sub of ["restore", "save"]) {
+			expect(unreviewed).toContain(
+				`spike-run's actions/cache/${sub} may restore or download only into its reviewed paths`,
+			);
 		}
 	});
 
 	it.each([
-		[
-			"read without its place in the job",
-			'for (const job of ["spike-run", "heavy", "full"]) {',
-			'for (const job of ["spike-run", "heavy"]) {',
-			true,
-		],
-		["beside steps the heavy job doesn't pin", 'job !== "full" ||', "true ||", false],
-	] as const)("the full job's browser cache, %s", async (_, from, to, early) => {
+		["before its plan", ["cacheAt <= planAt ||", "false ||"], [1, 0, 2]],
+		["after its install", ["cacheAt >= installAt\n", "false\n"], [0, 2, 1]],
+		["a second time", ["caches.length !== 1 ||\n", "false ||\n"], [0, 1, 1, 2]],
+	] as const)("the browser cache %s", async (_, change, order) => {
 		const file = ".github/workflows/ci.yml";
 		const ci = read(file).replaceAll("\r\n", "\n");
-		const [, cache = "", install = ""] = heavyBrowserSteps(ci);
-		// The first `before` after the full job's start, with `after` in its place.
-		const inFull = (source: string, before: string, after: string): string => {
-			const index = source.indexOf(before, source.indexOf("\n  full:\n"));
-			expect(index).toBeGreaterThan(0);
-			return source.slice(0, index) + after + source.slice(index + before.length);
-		};
-		// An unpinned step naming the cache's path: before the pre-install check, with the cache
-		// restored right before the install, or after the build, with the cache and its install.
-		const check = "      - name: Pre-install script check\n";
-		const installs = "      - run: pnpm install --frozen-lockfile\n";
-		const build = "      - run: pnpm build\n";
-		const source = early
-			? inFull(inFull(ci, check, unpinnedSetup + check), installs, cache + installs)
-			: inFull(ci, build, build + unpinnedSetup + cache + install);
-		await lets(source, [from, to], "must preserve the selected browser cache between its", file);
+		const steps = shardBrowserSteps(ci);
+		const source = ci.replace(steps.slice(0, 3).join(""), order.map((at) => steps[at]).join(""));
+		await lets(source, change, "must preserve the selected browser cache between its", file);
 	});
 
 	const forms = new Map(
