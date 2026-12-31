@@ -16,13 +16,14 @@ const OPERATION: &str = "01JAZ3W3B6Q8M2V0G5T9K4X7RJ";
 const SIGNING_KEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
 const EVERY_RIGHT: [&str; 5] = ["read", "draft", "organize", "approve", "admin"];
 /// Kinds that have a record in the contract and no layout here.
-const WITHOUT_LAYOUT: [&str; 9] = [
+const WITHOUT_LAYOUT: [&str; 10] = [
     "policy.routing-loosen",
     "policy.auto-draft-enable",
     "tool.secret-set",
     "access.bind-address-add",
     "access.advertised-addresses-set",
     "security.pin-change",
+    "security.key-rotate",
     "data.export",
     "ai.credential-connect",
     "ai.credential-disconnect",
