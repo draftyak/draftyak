@@ -24,10 +24,16 @@ pub enum PowerFailure {
     Unavailable,
 }
 
+/// A hold that lasts until `guard` is dropped.
+pub struct KeptAwake {
+    pub guard: Box<dyn Send>,
+    /// `false` when the desktop may still put the computer to sleep.
+    pub confirmed: bool,
+}
+
 /// The system's side of keep-awake and resume.
 pub trait PowerLayer: Send {
-    /// Holds the system awake until the returned value is dropped.
-    fn hold(&mut self) -> Result<Box<dyn Send>, PowerFailure>;
+    fn hold(&mut self) -> Result<KeptAwake, PowerFailure>;
     /// Calls `resumed` once after each wake for the rest of the process.
     fn listen(&mut self, resumed: Box<dyn Fn() + Send + Sync>) -> Result<(), PowerFailure>;
 }
@@ -37,6 +43,8 @@ pub enum PowerReport {
     /// Without a listener the hub still notices a wake by its own clock check, only later.
     NotListening(PowerFailure),
     Held,
+    /// The system holds, but the desktop may still put the computer to sleep.
+    Unconfirmed,
     /// Not fatal: the send's lateness window still covers a computer that slept.
     NotHeld(PowerFailure),
     Ended(Ended),
@@ -47,6 +55,7 @@ impl PowerReport {
     /// The code to log, for the reports that name a failure.
     pub fn failure_code(self) -> Option<&'static str> {
         match self {
+            Self::Unconfirmed => Some("KEEP_AWAKE_UNCONFIRMED"),
             Self::NotHeld(PowerFailure::Refused) => Some("KEEP_AWAKE_REFUSED"),
             Self::NotHeld(PowerFailure::Unavailable) => Some("KEEP_AWAKE_UNAVAILABLE"),
             Self::NotListening(_) => Some("RESUME_LISTENER_UNAVAILABLE"),
@@ -162,11 +171,17 @@ impl<R: Fn(PowerReport)> Holder<R> {
         match step {
             Step::Nothing => {}
             Step::Hold => match self.layer.hold() {
-                Ok(held) => {
-                    self.held = Some(held);
-                    (self.report)(PowerReport::Held);
+                Ok(KeptAwake { guard, confirmed }) => {
+                    self.held = Some(guard);
+                    if confirmed {
+                        (self.report)(PowerReport::Held);
+                    } else {
+                        self.rule.unconfirmed();
+                        (self.report)(PowerReport::Unconfirmed);
+                    }
                 }
                 Err(failure) => {
+                    self.held = None;
                     self.rule.not_held();
                     (self.report)(PowerReport::NotHeld(failure));
                 }

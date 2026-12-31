@@ -1,5 +1,6 @@
 //! When the computer must stay awake. It makes no system call: the caller carries out each step.
 
+use std::mem;
 use std::time::Duration;
 
 /// Five minutes before a send until the end of the longest lateness window. A frame that asks for
@@ -37,6 +38,7 @@ pub struct HoldRule {
     run: u64,
     exited: bool,
     ends: Option<Moment>,
+    unconfirmed: bool,
     quitting: bool,
 }
 
@@ -59,10 +61,16 @@ impl HoldRule {
             wall_ms: now.wall_ms.saturating_add(left.as_millis() as u64),
             running: now.running.saturating_add(left),
         };
+        let again = mem::take(&mut self.unconfirmed);
         match self.ends.replace(ends) {
-            Some(_) => Step::Nothing,
-            None => Step::Hold,
+            Some(_) if !again => Step::Nothing,
+            _ => Step::Hold,
         }
+    }
+
+    /// The hold may not keep the computer awake; the hub's next frame asks again.
+    pub fn unconfirmed(&mut self) {
+        self.unconfirmed = true;
     }
 
     /// The system didn't hold; the hub's next frame asks again.

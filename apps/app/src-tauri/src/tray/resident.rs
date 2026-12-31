@@ -70,7 +70,9 @@ impl Resident {
                 }
                 match report {
                     PowerReport::Held => desk.awake(Awake::Held),
-                    PowerReport::NotHeld(_) => desk.awake(Awake::NotHeld),
+                    PowerReport::Unconfirmed | PowerReport::NotHeld(_) => {
+                        desk.awake(Awake::NotHeld);
+                    }
                     PowerReport::Ended(_) => desk.awake(Awake::NotAsked),
                     PowerReport::Resumed => {
                         woken();

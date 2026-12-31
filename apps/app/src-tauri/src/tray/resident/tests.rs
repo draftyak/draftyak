@@ -3,7 +3,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use super::{Resident, System};
-use crate::power::{PowerFailure, PowerLayer};
+use crate::power::{KeptAwake, PowerFailure, PowerLayer};
 use crate::quit::QuitScreen;
 use crate::quit::flow::Page;
 use crate::tray::hub::{HubEvents, HubState};
@@ -33,7 +33,8 @@ impl QuitScreen for NoScreen {
 struct FakePower {
     did: Sender<&'static str>,
     wake: Sender<Box<dyn Fn() + Send + Sync>>,
-    refuse: bool,
+    /// Whether a hold is confirmed, or why there is none.
+    gives: Result<bool, PowerFailure>,
 }
 
 struct Hold(Sender<&'static str>);
@@ -45,12 +46,13 @@ impl Drop for Hold {
 }
 
 impl PowerLayer for FakePower {
-    fn hold(&mut self) -> Result<Box<dyn Send>, PowerFailure> {
-        if self.refuse {
-            return Err(PowerFailure::Refused);
-        }
+    fn hold(&mut self) -> Result<KeptAwake, PowerFailure> {
+        let confirmed = self.gives?;
         let _ = self.did.send("held");
-        Ok(Box::new(Hold(self.did.clone())))
+        Ok(KeptAwake {
+            guard: Box::new(Hold(self.did.clone())),
+            confirmed,
+        })
     }
 
     fn listen(&mut self, resumed: Box<dyn Fn() + Send + Sync>) -> Result<(), PowerFailure> {
@@ -68,7 +70,7 @@ struct Around {
     woken: Receiver<()>,
 }
 
-fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
+fn resident(hub: Arc<FakeHub>, gives: Result<bool, PowerFailure>) -> Around {
     let (menu, views) = mpsc::channel();
     let (did, power) = mpsc::channel();
     let (sender, wake) = mpsc::channel();
@@ -80,7 +82,7 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
         power: Box::new(FakePower {
             did,
             wake: sender,
-            refuse,
+            gives,
         }),
         autostart: blocked(),
         log,
@@ -105,7 +107,7 @@ fn resident(hub: Arc<FakeHub>, refuse: bool) -> Around {
 #[test]
 fn the_hubs_frames_hold_the_computer_awake_until_that_hub_ends() {
     let hub = FakeHub::new(&answer('a', &[item(0)], 1, 0));
-    let around = resident(hub.clone(), false);
+    let around = resident(hub.clone(), Ok(true));
     let power = || around.power.recv_timeout(WAIT);
     let events: &dyn HubEvents = &around.resident;
     events.keep_awake(1, Some(u64::MAX));
@@ -130,23 +132,28 @@ fn the_hubs_frames_hold_the_computer_awake_until_that_hub_ends() {
 }
 
 #[test]
-fn a_refused_hold_is_logged_shown_and_harmless() {
-    let hub = FakeHub::new(&answer('a', &[item(0)], 1, 0));
-    let around = resident(hub.clone(), true);
-    around.resident.keep_awake(1, Some(u64::MAX));
-    assert_eq!(around.codes.recv_timeout(WAIT), Ok("KEEP_AWAKE_REFUSED"));
-    let status = || around.views.recv_timeout(WAIT).unwrap().status;
-    assert_eq!(status(), "This computer may sleep before a scheduled send");
-    hub.answer(&answer('b', &[], 0, 0));
-    around.resident.changed();
-    let shown = around.views.recv_timeout(WAIT).unwrap();
-    assert_eq!(shown.next, "No scheduled sends", "the app goes on");
+fn a_refused_or_unconfirmed_hold_is_logged_shown_and_harmless() {
+    for (gives, code) in [
+        (Err(PowerFailure::Refused), "KEEP_AWAKE_REFUSED"),
+        (Ok(false), "KEEP_AWAKE_UNCONFIRMED"),
+    ] {
+        let hub = FakeHub::new(&answer('a', &[item(0)], 1, 0));
+        let around = resident(hub.clone(), gives);
+        around.resident.keep_awake(1, Some(u64::MAX));
+        assert_eq!(around.codes.recv_timeout(WAIT), Ok(code));
+        let status = || around.views.recv_timeout(WAIT).unwrap().status;
+        assert_eq!(status(), "This computer may sleep before a scheduled send");
+        hub.answer(&answer('b', &[], 0, 0));
+        around.resident.changed();
+        let shown = around.views.recv_timeout(WAIT).unwrap();
+        assert_eq!(shown.next, "No scheduled sends", "the app goes on");
+    }
 }
 
 #[test]
 fn a_wake_tells_a_running_hub_at_once_and_reads_it_again() {
     let hub = FakeHub::new(&answer('a', &[], 0, 0));
-    let around = resident(hub.clone(), false);
+    let around = resident(hub.clone(), Ok(true));
     let wake = around.wake.recv_timeout(WAIT).unwrap();
     hub.answer(&answer('b', &[item(0)], 1, 0));
     hub.calls.lock().unwrap().clear();
@@ -175,7 +182,7 @@ fn an_app_without_a_tray_still_quits_and_holds() {
         power: Box::new(FakePower {
             did,
             wake: mpsc::channel().0,
-            refuse: false,
+            gives: Ok(true),
         }),
         autostart: blocked(),
         log: log().0,
