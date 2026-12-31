@@ -67,11 +67,11 @@ const at = <Status extends string>(status: Status): { readonly status: Status } 
 const unavailable = (): Error => new Error("Providers unavailable");
 
 /** The choice that such an instance came from. An added plugin's is there as long as the plugin. */
-const choiceFor = ({
-	pluginId,
-	profile,
-}: Pick<ProviderInstance, "pluginId" | "profile">): ProviderChoice | undefined =>
-	providerChoices().find(
+export const choiceFor = (
+	{ pluginId, profile }: Pick<ProviderInstance, "pluginId" | "profile">,
+	...modes: Parameters<typeof providerChoices>
+): ProviderChoice | undefined =>
+	providerChoices(...modes).find(
 		({ plugin, profiles }) => plugin === pluginId && profiles.includes(profile),
 	);
 

@@ -368,6 +368,47 @@ describe("the provider of the account", () => {
 		expect(text()).toContain(unnamed);
 	});
 
+	const own = { pluginId: "ai-chat-completions", profile: "chat-completions-v1" };
+	const PAYS = "Drafts use your own API key, and the AI provider bills that account.";
+	it.each([
+		["a hosted one", { profile: "messages-api-v1" }, true],
+		["the owner's server elsewhere", own, true],
+		[
+			"the owner's server on this computer",
+			{ ...own, endpoint: "http://127.0.0.1:1234/v1" },
+			false,
+		],
+	])("comes with who pays for its suggestions: %s", async (_which, changes, bills) => {
+		const h = await asked([provider(changes)]);
+		expect(text()).not.toContain(PAYS);
+		await reply(h, "route", uses(PROVIDER));
+		expect(text()).toContain(named);
+		expect(text()?.includes(PAYS)).toBe(bills);
+	});
+
+	it("comes with an added mode's own words about that, also when they arrive later", async ({
+		onTestFinished,
+	}) => {
+		const h = await asked([provider({ pluginId: "dytest-ai", profile: "responses-api-v1" })]);
+		await reply(h, "route", uses(PROVIDER));
+		expect(text()).toContain(named);
+		const mode = "dytest-mode";
+		act(() =>
+			onTestFinished(
+				addAiMode({
+					provider: { mode, component: () => null },
+					billing: {
+						mode,
+						label: "DYTEST billing",
+						component: ({ instanceId }) => `DYTEST plan pays for ${instanceId}`,
+					},
+					plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: ["responses-api-v1"] },
+				}),
+			),
+		);
+		expect(text()).toContain(`DYTEST plan pays for ${PROVIDER}`);
+	});
+
 	it("is read again with the reply, and only the newest answer counts", async () => {
 		const h = await asked(both);
 		const older = h.waiting("route");

@@ -12,7 +12,11 @@ import type { ReadyDraft } from "../../composer/draft-controller.ts";
 import { displayTime } from "../../inbox/presentation.ts";
 import { keyedOccurrences } from "../../platform/keyed-occurrences.ts";
 import { DraftFailureHelp } from "../ai-mode-parts.tsx";
+import { aiModes } from "../ai-mode-store.ts";
+import { billingSlotOf } from "../ai-modes.ts";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
+import { billingMode } from "../ai-routing/add-provider.ts";
+import { choiceFor } from "../ai-routing/providers-controller.ts";
 import {
 	askRefusalText,
 	automaticRefusalText,
@@ -103,17 +107,29 @@ function tokensText(tokens: ApiDraftRun["tokens"]): string {
 	return `${tokens.input ?? "an unknown number"} read, ${tokens.output} written`;
 }
 
-/** Who gets what if the owner asks. */
+/** Nothing for a provider without a bill, such as a server on the hub's own computer. */
+function WhoPays({ provider }: { readonly provider: ApiAiInstance }): ReactNode {
+	const modes = useSyncExternalStore(aiModes.subscribe, aiModes.getSnapshot);
+	const choice = choiceFor(provider, modes);
+	const mode = choice === undefined ? "other" : billingMode(choice, provider.endpoint);
+	const Billing = billingSlotOf(mode)?.component;
+	return Billing !== undefined && <Billing key={provider.id} instanceId={provider.id} />;
+}
+
+/** Who gets what if the owner asks, and who pays for it. */
 function WhoGetsWhat({ route }: Pick<SuggestionState, "route">): ReactElement {
 	const missing = noProviderText(route?.refusal ?? null);
 	if (missing !== null) return <p>{missing}</p>;
 	const provider = route?.provider;
 	return (
-		<p>
-			{provider ? <bdi>{provider.name}</bdi> : "The AI provider of this account"}
-			{provider?.destination && `, which runs ${placeText(provider.destination)},`} gets the
-			messages of this conversation and what you write here, but not the text of your reply.
-		</p>
+		<>
+			<p>
+				{provider ? <bdi>{provider.name}</bdi> : "The AI provider of this account"}
+				{provider?.destination && `, which runs ${placeText(provider.destination)},`} gets the
+				messages of this conversation and what you write here, but not the text of your reply.
+			</p>
+			{provider && <WhoPays provider={provider} />}
+		</>
 	);
 }
 
