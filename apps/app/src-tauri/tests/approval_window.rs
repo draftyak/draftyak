@@ -81,6 +81,7 @@ const REFUSED_AT_ONCE: &str = r#"(() => {
 	};
 	const frame = document.getElementById("__tauri_isolation__");
 	return {
+		typed: window.trustedTypes !== undefined,
 		html: attempt(() => { document.createElement("div").innerHTML = "<b>x</b>"; }),
 		script: attempt(() => { document.createElement("script").textContent = "window.ran = 1"; }),
 		address: attempt(() => { document.createElement("script").src = "review.js"; }),
@@ -122,6 +123,33 @@ const START_PROBE: &str = r#"(() => {
 	const later = new Promise((turn) => setTimeout(turn));
 	settle("code", () => later.then(() => Function("return 1")()));
 	settle("own", () => fetch("clock.json"));
+	return true;
+})()"#;
+
+/// Puts markup and scripts made from text into the page, as a hole in it would.
+const SMUGGLE: &str = r#"(() => {
+	const attempt = (action) => {
+		try {
+			action();
+		} catch {
+			// Trusted Types refuse it before it is in the page.
+		}
+	};
+	attempt(() => {
+		const box = document.createElement("div");
+		document.body.append(box);
+		box.innerHTML = '<img src="x" onerror="window.ran = 1">';
+	});
+	for (const [name, value] of [
+		["textContent", "window.ran = 1"],
+		["src", "data:text/javascript,window.ran=1"],
+		["src", "https://untrusted.invalid/x.js"],
+	])
+		attempt(() => {
+			const script = document.createElement("script");
+			script[name] = value;
+			document.body.append(script);
+		});
 	return true;
 })()"#;
 
@@ -273,8 +301,13 @@ fn hostile_text_is_only_text(window: &WebviewWindow<Wry>) -> Checked<()> {
 
 fn the_page_cannot_reach_out(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>) -> Checked<()> {
     let seen = evaluate(window, REFUSED_AT_ONCE)?;
-    for sink in ["html", "script", "address"] {
-        ensure(seen[sink] != "allowed", sink, &seen)?;
+    // WebKit on macOS 15 doesn't know Trusted Types yet. There the content policy alone has to keep
+    // smuggled code from running, which is checked below for every engine.
+    let typed = seen["typed"] == true;
+    if typed || !cfg!(target_os = "macos") {
+        for sink in ["html", "script", "address"] {
+            ensure(seen[sink] != "allowed", sink, &seen)?;
+        }
     }
     ensure(
         seen["frozen"] == true && seen["isolated"] == true,
@@ -302,6 +335,17 @@ fn the_page_cannot_reach_out(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>) 
     for directive in ["connect-src", "img-src"] {
         ensure(has(&probe["violations"], directive), directive, &probe)?;
     }
+    evaluate(window, SMUGGLE)?;
+    if !typed {
+        until(window, "window.probe", "refused scripts", |probe| {
+            let refused = probe["violations"].as_array().into_iter().flatten();
+            let scripts = refused.filter_map(Value::as_str);
+            scripts
+                .filter(|name| name.starts_with("script-src"))
+                .count()
+                >= 2
+        })?;
+    }
     evaluate(
         window,
         r#"window.location.assign("https://untrusted.invalid/"), true"#,
@@ -322,8 +366,8 @@ fn the_page_cannot_reach_out(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>) 
     }
     let page = evaluate(window, PAGE)?;
     ensure(
-        page["probed"] == true && page["ready"] == true,
-        "still there",
+        page["probed"] == true && page["ready"] == true && page["ran"] == false,
+        "still there, and nothing ran",
         &page,
     )?;
     ensure(app.webview_windows().len() == 2, "no new window", &page)
