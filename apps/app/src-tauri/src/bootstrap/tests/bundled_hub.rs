@@ -294,7 +294,7 @@ async fn the_hub_understands_each_call_of_the_page_and_an_open_stream_never_hold
     let pin = DeviceRequest::new("bootstrap", None, Some(br#"{"pin":"602214"}"#));
     app.client.request(&pin.unwrap()).await.unwrap();
 
-    let mut answered = Vec::new();
+    let (mut answered, mut refused) = (Vec::new(), Vec::new());
     for route in PRODUCT_ROUTES {
         let needed = |at: usize| {
             let parameter = route.parameters.get(at);
@@ -304,9 +304,12 @@ async fn the_hub_understands_each_call_of_the_page_and_an_open_stream_never_hold
             DeviceRequest::product(route.id, needed(0), needed(1), body_of(route.id)).unwrap();
         match app.client.request(&request).await {
             Ok(_) => answered.push(route.id),
-            Err(error) => assert_eq!(error.code(), "NOT_FOUND", "{}", route.id),
+            Err(error) if error.code() == "NOT_FOUND" => {}
+            Err(error) => refused.push((route.id, error.code())),
         }
     }
+    // Only a signed release brings plugins, and this hub is not one.
+    assert_eq!(refused, [("listPlugins", "UNAVAILABLE")]);
     for name in ["pageAccounts", "putOwnerSettings"] {
         assert!(answered.contains(&name), "{name}: {answered:?}");
     }
