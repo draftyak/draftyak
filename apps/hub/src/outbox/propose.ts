@@ -271,10 +271,9 @@ const WAITING_ITEMS = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS 
  FROM main.outbox WHERE account_id=? AND ${WAITING} ORDER BY id`;
 const UNKNOWN_STATE = `SELECT 1 FROM main.outbox WHERE account_id=?
  AND state NOT IN (${listed(OutboxState.options)}) LIMIT 1`;
-/** The last thing that the log says about a send of each of these items. */
-const LAST_SENDS = `SELECT json_extract(refs,'$.outbox') AS id,action,max(seq) AS seq
- FROM main.audit_events NOT INDEXED WHERE action LIKE 'send.%'
- AND json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)) GROUP BY 1`;
+/** The last thing that the log says about a send of an item. */
+const LAST_SEND =
+	"SELECT action FROM main.audit_events NOT INDEXED WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? ORDER BY seq DESC LIMIT 1";
 /** After any other of its entries, a send may have gone out. */
 const nothingSent: ReadonlySet<string> = new Set([
 	"send.failed",
@@ -1315,10 +1314,12 @@ export class NativeOutboxProposals {
 			if (waiting.length === 0) return Object.freeze({ cancelled: 0, unknown: 0, damaged: 0 });
 			// Once a send of it began, only a damaged item can still be waiting.
 			const sent = new Set(
-					tx
-						.all<{ id: string; action: string }>(LAST_SENDS, [JSON.stringify(waiting)])
-						.filter(({ action }) => !nothingSent.has(action))
-						.map((row) => row.id),
+					waiting.filter((outboxId) => {
+						const last = auditLookup
+							.call(this.#audit, tx, outboxId)
+							.get<{ action: string }>(LAST_SEND, [outboxId]);
+						return last !== undefined && !nothingSent.has(last.action);
+					}),
 				),
 				stays = (outboxId: string): boolean =>
 					original.withdrawItem.call(this, tx, scope, outboxId, null) !== "withdrawn",
