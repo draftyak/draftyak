@@ -288,6 +288,30 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	await until(() => row()?.state === "NEEDS_REAPPROVAL");
 });
 
+it("turns a plugin on again past a damaged message, which stays as it is", async () => {
+	release.signed = (session) => signedRelease(session, gmail);
+	const { f, hub } = await start({ bundles });
+	const { store } = hub.session;
+	const { activations } = await switchOn(hub, f.device);
+	const mailbox = await mailboxOf(f, hub);
+	const accountId = mailbox.createAccount("full", instanceOf(hub).pluginInstanceId);
+	const damaged = mailbox.propose([], accountId);
+	const other = mailbox.propose([], accountId);
+	store.write((tx) => tx.run("UPDATE main.outbox SET mac=? WHERE id=?", ["0".repeat(64), damaged]));
+	const states = () =>
+		[damaged, other].map((id) =>
+			store.read((db) => db.get("SELECT state FROM main.outbox WHERE id=?", [id])),
+		);
+	const stopped = [{ state: "PENDING_APPROVAL" }, { state: "NEEDS_REAPPROVAL" }];
+
+	activations.write((scope) => activations.disable(scope, gmail.id, 1));
+	expect(states()).toEqual(stopped);
+	const { id: registryId, versionId } = await offered(hub, f.device);
+	await approve(hub, f.device, installing([registryId, versionId]));
+	expect(instanceOf(hub).generation).toBe(3);
+	expect(states()).toEqual(stopped);
+});
+
 it("stops a plugin's messages when a version with another surface is approved", async () => {
 	const newer = { ...plugin(gmail.id, "1.0.1"), surfaceDigest: "e".repeat(64) };
 	release.signed = async (session) => {

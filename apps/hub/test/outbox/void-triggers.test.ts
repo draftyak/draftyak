@@ -255,15 +255,19 @@ const connect = ({ p: { f, options } }: Hub, item: Item): void => {
 	);
 };
 /** One item in this state, in an account of its own that has a credential. */
-async function open(hub: Hub, state: (typeof openStates)[number]): Promise<Item> {
+async function open(
+	hub: Hub,
+	state: (typeof openStates)[number],
+	options: Parameters<typeof proposal>[1] = {},
+): Promise<Item> {
 	const { f } = hub.p;
 	let item: Item;
 	if (state === "PENDING_APPROVAL") {
-		item = proposal(f, { requiredApprovals: 2 });
+		item = proposal(f, { ...options, requiredApprovals: 2 });
 		later(hub);
 		await approveOnce(f, item.id);
 	} else {
-		const given = await approve(f, state === "SCHEDULED" ? "at" : "now");
+		const given = await approve(f, state === "SCHEDULED" ? "at" : "now", options);
 		if (state === "RETRY_WAIT") {
 			claim(f, given.input);
 			// Nothing retries yet, so only a rewritten row can be in this state.
@@ -523,6 +527,21 @@ it("ends the rest although one item is damaged, which no claim accepts then", {
 			else expect(() => pending.expire(item.id), `${table} ${name}`).toThrow();
 			expect(kept(hub, item), `${table} ${name}`).toEqual(before);
 		}
+});
+
+it("leaves a waiting retry alone whose used-up draft lock is damaged, and ends the others", async () => {
+	const hub = await setup(),
+		pluginInstanceId = newId(hub.p.f.time.wall),
+		mine: Parameters<typeof proposal>[1] = {
+			account: (value) => ({ ...value, pluginInstanceId }),
+		},
+		damaged = await open(hub, "RETRY_WAIT", mine),
+		other = await open(hub, "RETRY_WAIT", mine);
+	damage(hub, "native_draft_locks", "outbox_id", damaged.id);
+	const before = kept(hub, damaged);
+	hub.plugins.switchedOff({ pluginInstanceId });
+	expect(kept(hub, damaged)).toEqual(before);
+	expect(stateOf(hub, other.id)).toEqual(voided("plugin_quarantined"));
 });
 
 it("ends an item too that could not be read at first", { timeout: 120_000 }, async () => {
