@@ -397,6 +397,20 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		else states.delete(draftId);
 	}
 
+	/**
+	 * A suggestion that was only saved again is still one, but after a fresh opening only the
+	 * revisions before tell that. The first other text ends the search.
+	 */
+	function lookBack(snapshot: ReadyDraft): void {
+		const { draft, revision, history, older } = snapshot;
+		if (
+			older === "available" &&
+			history.every(({ content }) => content.body === revision.content.body) &&
+			askBlock(snapshot, get(draft.id)) !== "never"
+		)
+			drafts.loadOlder(1);
+	}
+
 	/** Each reading can show a suggestion, also one that another device asked for. */
 	function follow(): void {
 		const snapshot = drafts.getSnapshot();
@@ -406,7 +420,10 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (snapshot.status !== "ready" || draftId === undefined) return;
 		followRoute();
 		const suggested = suggestedRevision(snapshot);
-		if (suggested === undefined) return;
+		if (suggested === undefined) {
+			lookBack(snapshot);
+			return;
+		}
 		const { attempt, written } = get(draftId);
 		const { rev } = suggested;
 		if (attempt?.status === "declined" && UNCLEAR.has(attempt.reason) && rev > attempt.rev)

@@ -549,6 +549,25 @@ describe("a suggested reply", () => {
 		expect(holdsWindow()).toBe(false);
 	});
 
+	it("is still marked as one after the same text was saved again and opened anew", async () => {
+		const mark = "This text is a suggestion. Nobody has changed it yet.";
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		hub.mail.finishRun("A suggested reply");
+		hub.mail.writeDraft(11, "A suggested reply");
+		await event("DYTEST-2");
+		expect(screen.getByText(mark)).toBeTruthy();
+		await press(/^Subject 12Email/, "Conversations");
+		expect(screen.queryByText(mark)).toBeNull();
+		await press(/^Subject 11Email/, "Conversations");
+		expect(screen.getByText(mark)).toBeTruthy();
+		const looks = hub.requests.filter((line) => line.includes("/revisions"));
+		expect(looks).toEqual(Array(2).fill(`GET ${DRAFTS}/${id(411)}/revisions?afterRev=1`));
+		expect(alerts()).toEqual([]);
+	});
+
 	it("never takes the place of text that isn't saved", async () => {
 		await open();
 		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));

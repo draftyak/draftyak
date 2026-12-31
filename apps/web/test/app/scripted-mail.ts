@@ -174,6 +174,10 @@ export function scriptedMail(
 			reply(value, account, 1, `Reply ${value}`, AGENT),
 		]),
 	);
+	/** Of each reply, oldest first. */
+	const revisions = new Map(
+		[...replies.values()].map(({ draft, revision }) => [draft.id, [revision]]),
+	);
 	/** One at a time is enough here. The ids count up from 901. */
 	let run: ApiDraftRun | undefined;
 
@@ -181,9 +185,10 @@ export function scriptedMail(
 		const before = replies.get(value);
 		const account = accountOf.get(value);
 		if (before === undefined || account === undefined) throw new Error("DYTEST unknown reply");
-		const rev = before.draft.rev + 1;
-		replies.set(value, reply(value, account, rev, body, author));
-		return rev;
+		const next = reply(value, account, before.draft.rev + 1, body, author);
+		replies.set(value, next);
+		revisions.get(next.draft.id)?.push(next.revision);
+		return next.draft.rev;
 	}
 
 	function finishRun(body: string): void {
@@ -272,6 +277,14 @@ export function scriptedMail(
 		const found = replies.get(value - 400);
 		if (found === undefined) return undefined;
 		if (reads && rest === "") return found;
+		if (reads && rest === "/revisions") {
+			const after = Number(searchParams.get("afterRev"));
+			return {
+				draftId: found.draft.id,
+				revisions: revisions.get(found.draft.id)?.filter(({ rev }) => rev > after),
+				nextAfterRev: null,
+			};
+		}
 		if (request.method !== "POST" || rest !== "/revisions") return undefined;
 		const { expectedRev, content } = (await request.json()) as DraftSaveRequest;
 		if (expectedRev !== found.draft.rev) return { outcome: "conflict", current: found };

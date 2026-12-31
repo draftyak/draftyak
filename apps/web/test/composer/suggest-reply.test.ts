@@ -1,5 +1,6 @@
 import { type ApiAiInstance, ApiClientError, type ApiDraftRun } from "@draftyak/client";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
+import type { DraftRevision } from "@draftyak/protocol/entities/draft";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +25,7 @@ import {
 	OTHER_DRAFT,
 	proposal,
 	ready,
+	revision,
 } from "./draft-fixtures.ts";
 
 const RUN = id(60);
@@ -120,6 +122,9 @@ const reply = (h: Harness, name: CallName, value: unknown): Promise<void> =>
 	act(() => h.waiting(name).answer(value));
 const fail = (h: Harness, name: CallName, error?: unknown): Promise<void> =>
 	act(() => h.waiting(name).fail(error));
+/** Answers the look at the revision before the oldest loaded one, which is the last of these. */
+const lookedBack = (h: Harness, ...revisions: readonly DraftRevision[]): Promise<void> =>
+	reply(h, "history", { draftId: DRAFT, revisions, nextAfterRev: null });
 const pass = (ms: number): Promise<unknown> => act(() => vi.advanceTimersByTimeAsync(ms));
 const event = (h: Harness): void =>
 	act(() => {
@@ -133,6 +138,9 @@ async function shown(
 	const h = harness(options);
 	const view = render(pane(h));
 	await answered(h, state);
+	const newest = state.current?.revision;
+	if (newest !== undefined && h.names().includes("history"))
+		await lookedBack(h, revision(newest.rev - 1, "DYTEST another text"), newest);
 	return Object.assign(h, { view });
 }
 
@@ -1085,6 +1093,59 @@ describe("the suggested text", () => {
 		expect(marked()).toBe(true);
 	});
 
+	it("is found again behind the same text that was saved since", async () => {
+		const again = (rev: number) => revision(rev, "Suggested text 3");
+		const looks = () => calls(h, "history").map(({ args }) => args);
+		const h = harness();
+		render(pane(h));
+		await answered(h, { current: current(5, "Suggested text 3") });
+		expect(document.body.textContent).not.toContain(MARK);
+		await lookedBack(h, again(4), again(5));
+		await lookedBack(h, suggested().revision, again(4));
+		expect(looks()).toEqual([
+			[DRAFT, 3],
+			[DRAFT, 2],
+		]);
+		expect(marked()).toBe(true);
+		await reply(h, "run", succeeded());
+		expect(facts("About the suggestion in revision 3").Model).toBe("dytest-model");
+		event(h);
+		await answered(h, { current: current(7, "Suggested text 3") });
+		expect(document.body.textContent).not.toContain(MARK);
+		await lookedBack(h, again(6), again(7));
+		await lookedBack(h, again(5), again(6));
+		await lookedBack(h, again(4), again(5));
+		await lookedBack(h, suggested().revision, again(4));
+		expect(marked()).toBe(true);
+	});
+
+	it.each([
+		["the suggestion itself", suggested().revision],
+		["another text of the owner's", revision(3, "Another text")],
+	])("isn't looked for behind %s if the text is another one", async (_what, before) => {
+		const h = harness();
+		render(pane(h));
+		await answered(h, { current: current(4, "My text") });
+		await lookedBack(h, before, revision(4, "My text"));
+		event(h);
+		await answered(h, { current: current(4, "My text") });
+		expect(calls(h, "history")).toHaveLength(1);
+		expect(document.body.textContent).not.toContain(MARK);
+	});
+
+	it("isn't looked for again and again when that fails", async () => {
+		const h = harness();
+		render(pane(h));
+		await answered(h, { current: current(4, "Suggested text 3") });
+		await fail(h, "history");
+		event(h);
+		await answered(h, { current: current(4, "Suggested text 3") });
+		expect(calls(h, "history")).toHaveLength(1);
+		press(button("Show older revisions"));
+		await lookedBack(h, revision(1), revision(2), suggested().revision, revision(4));
+		expect(marked()).toBe(true);
+	});
+
 	it("isn't marked while the owner's own text is in the editor, or after it was sent", async () => {
 		const h = await shown();
 		write(body(), "My text");
@@ -1185,10 +1246,10 @@ describe("when no suggestion can be asked for", () => {
 	it("isn't offered any more once the reply was sent", async () => {
 		const h = await shown();
 		event(h);
-		await answered(h, { current: current(2, undefined, undefined, { state: "sent" }) });
+		await answered(h, { current: current(4, undefined, undefined, { state: "sent" }) });
 		expect(screen.getByText("This draft is sent and accepts no new revisions.")).toBeDefined();
 		expect(screen.queryByRole("region", { name: "Suggest a reply" })).toBeNull();
-		await h.suggestions().ask(DRAFT, 2);
+		await h.suggestions().ask(DRAFT, 4);
 		expect(h.openCalls()).toEqual([]);
 	});
 

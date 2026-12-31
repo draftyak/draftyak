@@ -901,6 +901,19 @@ describe("older revisions", () => {
 		expect(h.openCalls()).toEqual([]);
 	});
 
+	it("loads only as many as it's asked for", async () => {
+		const h = await opened({ current: current(6) });
+		h.controller.loadOlder(1);
+		expect(h.waiting("history").args).toEqual([DRAFT, 4]);
+		await h.waiting("history").answer(page(range(5, 6)));
+		expect(revs(ready(h).history)).toEqual([5]);
+		expect(ready(h).older).toBe("available");
+		h.controller.loadOlder(9);
+		expect(h.waiting("history").args).toEqual([DRAFT, null]);
+		await h.waiting("history").answer(page(range(1, 6)));
+		expect(revs(ready(h).history)).toEqual([5, 4, 3, 2, 1]);
+	});
+
 	it("goes on when the hub sends fewer revisions than asked", async () => {
 		const h = await opened({ current: current(6) });
 		h.controller.loadOlder();
