@@ -94,6 +94,7 @@ interface ChoiceEvent {
 	readonly actor: string;
 	readonly action: string;
 	readonly at: number;
+	readonly instance: string;
 }
 
 /** What no longer fits a permission. After `account` or `device` it never counts again. */
@@ -138,7 +139,7 @@ export function standingAccounts(
 	{ key, set, end }: Readonly<Record<"key" | "set" | "end", string>>,
 	instanceId: string,
 ): readonly string[] {
-	const about = (id: string) => lookupAudit.call(audit, sql, id);
+	const about = (id: string) => lookupAudit.call(audit, sql, id, [set, end]);
 	return about(instanceId)
 		.all<{ account: string; action: string; seq: number }>(NEWEST_FOR, [set, end, instanceId])
 		.filter(
@@ -477,26 +478,26 @@ export class NativeProviderConsent {
 		instanceId?: string,
 	): boolean {
 		const at = this.#now();
-		const { table, end } = CHOICES[choice];
-		const held = sql.get<{ instance: string }>(
-			`SELECT instance_id AS instance FROM ${table} WHERE account_id=? AND instance_id=coalesce(?,instance_id)`,
-			[accountId, instanceId ?? null],
-		);
+		const { table, set, end } = CHOICES[choice];
 		const grant = requirePeer.call(this.#authorizer, sql, peer, "admin");
-		if (!held) return false;
-		verifyAudit.call(this.#audit, sql);
+		const latest = this.#latest(sql, choice, accountId, instanceId);
+		const standing =
+			latest?.action === set && (instanceId === undefined || latest.instance === instanceId);
 		currentGrant.call(this.#authorizer, sql, grant);
-		this.#record(sql, actorOf(grant), at, end, accountId, held.instance);
+		if (standing) this.#record(sql, actorOf(grant), at, end, accountId, latest.instance);
 		// The audit event stays the newest for this choice, so the old row is worthless if it returns.
-		sql.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=?`, [
+		sql.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=coalesce(?,instance_id)`, [
 			accountId,
-			held.instance,
+			instanceId ?? null,
 		]);
 		requirePeer.call(this.#authorizer, sql, peer, "admin");
 		this.#live();
-		return true;
+		return standing;
 	}
-	/** Ends all this provider may do for the account. A row that no longer reads goes as well. */
+	/**
+	 * Ends all this provider may do for the account. The audit log says what that is, so a row that
+	 * isn't there at the moment doesn't count later either. One that no longer reads goes as well.
+	 */
 	withdraw(
 		scope: WorkScope,
 		peer: NativeDevicePeer,
@@ -532,11 +533,12 @@ export class NativeProviderConsent {
 			sql.run(`DELETE FROM ${table} WHERE instance_id=?`, [instanceId]);
 		}
 	}
+	/** The newest audit event about a choice. For drafting by itself that is any provider's. */
 	#latest(
 		sql: SqlTransaction,
 		choice: ProviderChoice,
 		accountId: string,
-		instanceId: string,
+		instanceId = "",
 	): ChoiceEvent | undefined {
 		verifyScope.call(this.#audit, sql);
 		const { set, end, about } = CHOICES[choice];
@@ -544,7 +546,7 @@ export class NativeProviderConsent {
 		return lookupAudit
 			.call(this.#audit, sql, named, [set, end])
 			.get<ChoiceEvent>(
-				`SELECT seq,mac,actor_id AS actor,action,at FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND ${about} ORDER BY seq DESC LIMIT 1`,
+				`SELECT seq,mac,actor_id AS actor,action,at,json_extract(refs,'$.instance') AS instance FROM main.audit_events NOT INDEXED WHERE action IN (?,?) AND ${about} ORDER BY seq DESC LIMIT 1`,
 				[
 					set,
 					end,

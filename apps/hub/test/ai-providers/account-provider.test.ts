@@ -37,7 +37,6 @@ vi.mock("../../src/policy/classification.ts", async (importOriginal) => {
 		},
 	};
 });
-const { watchLog } = await import("../audit/segment-fixture.ts");
 const { tamper } = await import("../m4-pending-admin/fixture.ts");
 const { native } = await import("../m4-pending-admin/service-fixture.ts");
 const { ENDPOINTS, PROVIDER_NAME, policyFixture, serverAt } = await import(
@@ -665,12 +664,12 @@ describe("the provider an account uses", () => {
 		await t.approve(LOOSEN, [other, later]);
 		for (const id of [account, other]) await choose(t, id, instance);
 		await choose(t, other, later);
-		const { audit, store } = t.f.session;
-		store.read((db) => audit.verify(db));
-		// Only a look-up authenticates the entries again, and it never reads the whole log.
-		const { scans } = watchLog();
-		store.write((tx) => t.choices().forget(tx, instance));
+		const { session } = t.f;
+		// Only a look-up authenticates the entries again. It reads neither the whole log nor renewals.
+		const { scans, renewals } = watchRenewed(session, { account, provider: instance });
+		session.store.write((tx) => t.choices().forget(tx, instance));
 		expect(scans).toEqual([]);
+		expect(renewals()).toEqual([]);
 		vi.restoreAllMocks();
 		expect(t.events().slice(-3)).toMatchObject([
 			...[account, other].map((id) => ({
