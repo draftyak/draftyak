@@ -182,15 +182,27 @@ describe("the parts of a file", () => {
 		expect(await ask(attachments, first.messageId, file)).toBeDefined();
 		const gone = await receive(mine, file);
 		const swapped = await receive(mine, file, fileOf(9, 7));
+		const changed = await receive(mine, file);
 		f.session.store.write((tx) => {
 			tx.run("DELETE FROM main.rawcontent_chunks WHERE object_id=?", [gone.raw.ref]);
+			// One other byte, and the store's own checksum of the slice fits it.
+			const slice = tx.get<{ bytes: Uint8Array }>(
+				"SELECT bytes FROM main.rawcontent_chunks WHERE object_id=? AND seq=0",
+				[changed.raw.ref],
+			);
+			const bytes = slice?.bytes.with(0, 88) ?? new Uint8Array();
+			tx.run("UPDATE main.rawcontent_chunks SET bytes=?,sha256=? WHERE object_id=? AND seq=0", [
+				bytes,
+				sha256(bytes),
+				changed.raw.ref,
+			]);
 			// The other mail has the same file in it.
 			const to = [first.raw.ref, swapped.messageId];
 			tx.run("UPDATE main.content_messages SET raw_ref=? WHERE id=?", to);
 			tx.run("UPDATE main.content_parsed_messages SET raw_ref=? WHERE message_id=?", to);
 		});
 		worker.asked.length = 0;
-		for (const { messageId } of [gone, swapped])
+		for (const { messageId } of [gone, swapped, changed])
 			await expect(ask(attachments, messageId, file)).rejects.toMatchObject(UNAVAILABLE);
 		expect(worker.asked).toEqual([]);
 	});
