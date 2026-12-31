@@ -16,6 +16,7 @@ use draftyak_desktop::{
         operation::Asked,
         panel::{Block, Button, Form, Next, Panel, Press, Style, Work},
         send::hub::{Answer, Changes, Failure, Parties, SendHub, SendSource, Signed},
+        time::Clock,
     },
     backup::Snapshot,
     device_store::DeviceStore,
@@ -454,17 +455,22 @@ fn a_panel_opens_the_one_approval_window_and_the_next_one_reuses_it() {
     assert_eq!(app.webview_windows().len(), 2);
     assert_eq!(first.closed.load(Ordering::SeqCst), 1);
     assert_eq!(second.closed.load(Ordering::SeqCst), 0);
-    // A press on the form that was there before reaches neither panel.
-    assert_eq!(
-        from_approval(&window, "panel_press", go(serial)),
-        Err(json!("PANEL_CHANGED"))
-    );
+    // What was meant for the form that was there before reaches neither panel. The second one takes
+    // a press only after the page has had it on show for a second.
+    let press = |serial| from_approval(&window, "panel_press", go(serial));
+    assert_eq!(press(serial), Err(json!("PANEL_CHANGED")));
+    assert_eq!(press(next), Err(json!("PANEL_TOO_SOON")));
+    let shown = Instant::now();
+    let page = app.state::<Desk>().page("/review.json", &Clock::system());
+    let (_, form) = page.unwrap();
+    let form: Value = serde_json::from_slice(&form).unwrap();
+    assert_eq!(form["replaced"], true);
     assert!(first.presses.lock().unwrap().is_empty());
     assert!(second.presses.lock().unwrap().is_empty());
-    assert_eq!(
-        from_approval(&window, "panel_press", go(next)),
-        Ok(Value::Null)
-    );
+    within("the second form takes a press", || {
+        press(next) == Ok(Value::Null)
+    });
+    assert!(shown.elapsed() >= Duration::from_secs(1));
     assert_eq!(*second.presses.lock().unwrap(), ["123456"]);
 }
 

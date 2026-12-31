@@ -411,6 +411,12 @@ fn open(app: &AppHandle<Wry>, read: Result<Review, Refusal>) -> Checked<WebviewW
 }
 
 fn a_press_brings_the_next_form(window: &WebviewWindow<Wry>) -> Checked<()> {
+    until(
+        window,
+        r#"[...document.querySelectorAll("button")].some((x) => x.textContent === "Approve" && !x.disabled)"#,
+        "the review never took a press",
+        |open| open == true,
+    )?;
     evaluate(
         window,
         r#"(() => {
@@ -448,8 +454,12 @@ fn drive(app: &AppHandle<Wry>) -> Checked<()> {
             && page["probed"] == false
     })?;
     ensure(
-        page["messages"] == json!(["Hello"]),
-        "the earlier review is gone",
+        page["messages"] == json!(["Hello"])
+            && has(
+                &page["alerts"],
+                "This took the place of what was open here before. Read it before you go on.",
+            ),
+        "the earlier review is gone, and the page says so",
         &page,
     )?;
     a_press_brings_the_next_form(&window)?;
