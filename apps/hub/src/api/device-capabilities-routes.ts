@@ -29,7 +29,10 @@ const forbidden = Object.freeze({ status: 403, code: "FORBIDDEN" } as const);
 const notFound = Object.freeze({ status: 404, code: "NOT_FOUND" } as const);
 const unavailable = Object.freeze({ status: 503, code: "UNAVAILABLE" } as const);
 
-/** Only takes rights from a device, so it needs no PIN. Giving one takes a signed approval. */
+/**
+ * Only takes rights, and only from a device that can't approve, so it needs no PIN. Giving one takes
+ * a signed approval.
+ */
 export const NATIVE_DEVICE_CAPABILITIES_ROUTE_DESCRIPTOR: NativeDeviceCapabilitiesRouteDescriptor =
 	Object.freeze({
 		operationId: "narrowDeviceCapabilities",

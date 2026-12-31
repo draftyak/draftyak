@@ -87,8 +87,12 @@ export const recorded = ({ session }: DeviceHub): RecordedChange[] =>
 		)
 		.map(({ refs, ...change }) => ({ ...change, refs: JSON.parse(refs) as unknown }));
 
-/** Rights as a stored row only: the hub never makes an admin who can't approve. */
-export function writeRights({ session }: DeviceHub, device: PairedDevice, rights: number): void {
+/** Rights as a stored row only: the hub never takes one from a device that can approve. */
+export function writeRights(
+	{ session }: Pick<DeviceHub, "session">,
+	device: PairedDevice,
+	rights: number,
+): void {
 	session.store.write((tx) => {
 		tx.run("UPDATE main.devices SET capabilities=? WHERE id=?", [rights, device.id]);
 	});

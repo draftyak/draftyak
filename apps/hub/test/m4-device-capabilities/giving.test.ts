@@ -8,7 +8,7 @@ const [
 	{ deviceHub, PIN, WRONG_PIN },
 	{ closeRunning, openStream },
 	{ answered, ask, refused, REVOKE },
-	{ APPROVER, DESKTOP, MOBILE, narrow, recorded, request, sign },
+	{ APPROVER, DESKTOP, MOBILE, narrow, recorded, request, sign, writeRights },
 ] = await Promise.all([
 	import("../m4-confirmation/fixture.ts"),
 	import("../m4-device-routes/running.ts"),
@@ -45,64 +45,64 @@ describe("giving a device rights with the PIN", { concurrent: false }, () => {
 	});
 
 	it("shows the old and the new rights and applies them to a connected device", async () => {
-		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
-		await confirmed();
-		const device = await confirmed();
+		const phone = await confirmed("mobile");
 		const before = hub.events("devices.changed").length;
 		let operation = "";
 		await serve(async (running) => {
 			const { port, session } = running;
-			const settings = () =>
-				ask(port, device.client, "PUT", "/api/v1/settings", { retentionDays: 30 });
-			await narrow(running, hub.owner, device.id, APPROVER);
-			const stream = await openStream(port, device.client);
-			const wrong = await sign(running, hub.owner, device.id, DESKTOP, WRONG_PIN);
+			const resume = () =>
+				ask(port, phone.client, "POST", "/device/v1/sync/pause", { paused: false });
+			await narrow(running, hub.owner, phone.id, ["read", "draft"]);
+			const stream = await openStream(port, phone.client);
+			const wrong = await sign(running, hub.owner, phone.id, MOBILE, WRONG_PIN);
 			const facts =
-				session.store.read((db) => session.devices.facts(db, device.id)) ?? expect.unreachable();
+				session.store.read((db) => session.devices.facts(db, phone.id)) ?? expect.unreachable();
 			expect(wrong.review).toMatchObject({
 				kind: "security.device-capabilities",
 				subject: {
-					device: device.id,
+					device: phone.id,
 					name: facts.name,
 					transportSpkiSha256: facts.spkiSha256,
 					signingKey: facts.approvalKey,
 					pairedAt: facts.pairedAt,
-					current: APPROVER,
-					capabilities: DESKTOP,
+					current: ["read", "draft"],
+					capabilities: MOBILE,
 				},
 			});
 			expect(await wrong.send()).toEqual(refused("403", "PIN_INVALID"));
-			expect(await settings()).toEqual(FORBIDDEN);
-			const right = await sign(running, hub.owner, device.id, DESKTOP);
+			expect(await resume()).toEqual(FORBIDDEN);
+			const right = await sign(running, hub.owner, phone.id, MOBILE);
 			operation = right.id;
 			expect(await right.send()).toEqual(accepted(right));
-			// Admitted at once: only the contents are refused now.
-			expect(await settings()).toEqual(refused("400", "INVALID_REQUEST"));
+			expect(await resume()).toEqual(answered({ paused: false }));
 			expect(stream.socket.readyState).toBe(stream.socket.OPEN);
 			expect((await right.send()).status).toBe("409");
 		});
-		expect(await rights(device)).toEqual(DESKTOP);
+		expect(await rights(phone)).toEqual(MOBILE);
 		const actor = hub.owner.id;
 		expect(recorded(hub)).toEqual([
-			{ action: "device.capabilities_removed.admin", actor, refs: { device: device.id } },
-			{ action: "device.capabilities_added.admin", actor, refs: { device: device.id, operation } },
+			{ action: "device.capabilities_removed.organize", actor, refs: { device: phone.id } },
+			{
+				action: "device.capabilities_added.organize",
+				actor,
+				refs: { device: phone.id, operation },
+			},
 		]);
 		expect(hub.audit().filter((action) => action.startsWith("admin."))).toEqual([]);
-		const changed = { ids: [device.id], dataClass: "hub.state" };
+		const changed = { ids: [phone.id], dataClass: "hub.state" };
 		expect(hub.events("devices.changed").slice(before)).toEqual([changed, changed]);
 	});
 
 	it("gives nothing beyond the confirmation, and never the right to approve", async () => {
-		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
-		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
+		writeRights(hub, device, 0b00001);
 		const cli = await hub.pair();
 		await hub.authority.confirmation.confirmFromCli({ device: cli.id, sas: cli.sas, pin: PIN });
 		const waiting = await hub.pair();
 		const revoked = await confirmed();
 		await hub.authority.revocation.revoke(hub.owner.device.peer, { device: revoked.id, pin: PIN });
 		await serve(async (running) => {
-			for (const { id } of [device, phone]) await narrow(running, hub.owner, id, ["read"]);
+			await narrow(running, hub.owner, phone.id, ["read"]);
 			for (const [{ id }, wanted] of [
 				[device, APPROVER],
 				[device, DESKTOP],
@@ -127,22 +127,20 @@ describe("giving a device rights with the PIN", { concurrent: false }, () => {
 			expect(await allowed.send()).toEqual(accepted(allowed));
 		});
 		expect(await rights(phone)).toEqual(MOBILE);
-		expect(recorded(hub)).toHaveLength(3);
+		expect(recorded(hub)).toHaveLength(2);
 	});
 
 	it("needs another device that is an admin and holds every right it gives", async () => {
-		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
-		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
+		writeRights(hub, device, 0b11011);
 		await serve(async (running) => {
 			await narrow(running, hub.owner, phone.id, ["read"]);
-			await narrow(running, hub.owner, device.id, ["read", "draft", "approve", "admin"]);
 			for (const itself of [device, hub.owner])
 				expect(await request(running, itself, itself.id, DESKTOP)).toEqual(FORBIDDEN);
 			expect(await request(running, device, phone.id, MOBILE)).toEqual(FORBIDDEN);
 			const allowed = await sign(running, device, phone.id, ["read", "draft"]);
 			expect(await allowed.send()).toEqual(accepted(allowed));
-			await narrow(running, hub.owner, device.id, ["read", "draft", "approve"]);
+			writeRights(running, device, 0b01011);
 			for (const asking of [device, phone])
 				expect(await request(running, asking, phone.id, MOBILE)).toEqual(FORBIDDEN);
 		});
