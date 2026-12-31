@@ -615,3 +615,79 @@ async fn native_store_roundtrip() {
     .await
     .expect("native store roundtrip deadline");
 }
+
+/// A copy of this program under another file name stands for an app that was renamed. macOS keeps the
+/// entry from it, but the keys have to go.
+#[cfg(all(target_os = "macos", feature = "native-store", feature = "mock-store"))]
+#[test]
+#[ignore = "explicit isolated native-store wrapper only"]
+fn native_keys_are_gone_once_a_renamed_app_forgot_them() {
+    use draftyak_transport::key_store::testing::NativeTestStore;
+    use std::{
+        env, fs,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    const NAME: &str = "native_keys_are_gone_once_a_renamed_app_forgot_them";
+    const SERVICE: &str = "DRAFTYAK_NATIVE_STORE_TEST_SERVICE";
+    assert!(
+        env::var("DRAFTYAK_NATIVE_STORE_TEST").as_deref() == Ok("macos"),
+        "explicit native store selection is required"
+    );
+    if let Ok(service) = env::var(SERVICE) {
+        let store = NativeTestStore::open_service(&service).unwrap();
+        assert!(store.load_identity().is_ok());
+        store.forget_identity().unwrap();
+        assert!(matches!(store.load_identity(), Err(StoreError::Missing)));
+        return;
+    }
+
+    let mut scope = NativeTestStore::new().expect("isolated native store scope");
+    let service = scope.service().to_owned();
+    // It reads no secret, so macOS asks nobody.
+    let stands = || {
+        let mut security = Command::new("/usr/bin/security");
+        security.args(["find-generic-password", "-s", &service]);
+        security.output().unwrap().status.success()
+    };
+    assert!(!stands());
+    let store = scope.open().unwrap();
+    store.create_identity([0x2a; 32]).unwrap();
+    assert!(stands());
+
+    let copy = env::temp_dir().join(format!("dytest-renamed-app-{}", std::process::id()));
+    fs::copy(env::current_exe().unwrap(), &copy).unwrap();
+    let mut renamed = Command::new(&copy)
+        .args([NAME, "--exact", "--ignored"])
+        .env(SERVICE, &service)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    let ended = loop {
+        match renamed.try_wait().unwrap() {
+            Some(status) => break Some(status),
+            None if started.elapsed() < Duration::from_secs(60) => {
+                thread::sleep(Duration::from_millis(100));
+            }
+            None => {
+                renamed.kill().unwrap();
+                renamed.wait().unwrap();
+                break None;
+            }
+        }
+    };
+    fs::remove_file(&copy).unwrap();
+    assert!(
+        ended.is_some_and(|status| status.success()),
+        "the renamed program couldn't forget the keys"
+    );
+    assert!(matches!(store.load_identity(), Err(StoreError::Missing)));
+    assert!(stands(), "macOS let the renamed program delete the entry");
+    scope.cleanup().unwrap();
+    assert!(!stands());
+}

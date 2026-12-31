@@ -98,7 +98,7 @@ describe("disposable Linux native-store suite", () => {
 		const f = fixture();
 		expect(f.calls).toHaveLength(0);
 		expect(f.suite.cases.map((value) => value.name)).toEqual(linuxCaseNames());
-		expect(new Set(linuxCaseNames()).size).toBe(16);
+		expect(new Set(linuxCaseNames()).size).toBe(19);
 		await f.suite.close();
 		expect(f.calls).toHaveLength(0);
 		await expect(f.suite.cases[0]?.work()).rejects.toThrow("closed");
@@ -118,7 +118,7 @@ describe("disposable Linux native-store suite", () => {
 			expect(command.args).not.toContain("prune");
 		}
 		const containers = f.calls.filter((call) => call.args[2] === "create");
-		expect(containers).toHaveLength(15);
+		expect(containers).toHaveLength(18);
 		const fetch = containers[0]?.args ?? [];
 		expect(fetch).toContain("bridge");
 		expect(fetch.slice(-5)).toEqual([
@@ -165,7 +165,7 @@ describe("disposable Linux native-store suite", () => {
 		}
 		expect(
 			f.calls.filter((call) => call.args[2] === "container" && call.args[3] === "rm"),
-		).toHaveLength(15);
+		).toHaveLength(18);
 		expect(
 			f.calls.filter((call) => call.args[2] === "volume" && call.args[3] === "rm"),
 		).toHaveLength(3);
