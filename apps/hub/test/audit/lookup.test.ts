@@ -236,23 +236,42 @@ describe("look-ups of one id in the audit log", () => {
 			expect(seen).not.toContain("SCAN main.audit_events");
 		});
 	});
-	it("read the whole log for an id that most of it names, and for a reader of the caller's own", () => {
-		const id = newId();
-		log(...Array.from({ length: AUDIT_LOOKUP_MAX_PLACES + 1 }, () => ({ item: id })), other());
+	it("go by the rows of an id that most of the log names, however many there are", () => {
+		const id = newId(),
+			many = AUDIT_LOOKUP_MAX_PLACES + 1;
+		log(...Array.from({ length: many }, () => ({ item: id })), other());
 		check();
-		const seen = plans(),
-			bindings = [canonicalize({ item: id })];
+		f.store.read((db) => same(db, [id, newId()]));
+		const seen = plans();
 		f.store.read((db) => {
-			expect(audit.lookup(db, id).get(LATEST, bindings)).toEqual({
-				seq: AUDIT_LOOKUP_MAX_PLACES + 1,
+			expect(audit.lookup(db, id).get(LATEST, [canonicalize({ item: id })])).toEqual({ seq: many });
+		});
+		expect(seen).toEqual(["SEARCH main.audit_events USING INTEGER PRIMARY KEY (rowid=?)"]);
+	});
+	it("read the whole log while too many rows are unread, and for a reader of the caller's own", () => {
+		const id = newId(),
+			bindings = [canonicalize({ item: id })],
+			scan = ["SCAN main.audit_events"];
+		log({ item: id });
+		check();
+		const seen = plans();
+		f.store.write((tx) => {
+			for (let row = 0; row < AUDIT_LOOKUP_MAX_PLACES; row++) append(tx, other());
+			expect(audit.lookup(tx, id).get(LATEST, bindings)).toEqual({ seq: 1 });
+			expect(seen.splice(0)).not.toEqual(scan);
+			append(tx, { item: id });
+			expect(audit.lookup(tx, id).get(LATEST, bindings)).toEqual({
+				seq: AUDIT_LOOKUP_MAX_PLACES + 2,
 			});
-			expect(seen.splice(0)).toEqual(["SCAN main.audit_events"]);
+			expect(seen.splice(0)).toEqual(scan);
+		});
+		f.store.read((db) => {
 			const own: SqlReader = {
 				get: (sql, values) => db.get(sql, values),
 				all: (sql, values) => db.all(sql, values),
 			};
 			audit.lookup(own, newId()).get(LATEST, bindings);
-			expect(seen).toEqual(["SCAN main.audit_events"]);
+			expect(seen).toEqual(scan);
 		});
 	});
 	it("still find a row that was written past the log, wherever it is", () => {

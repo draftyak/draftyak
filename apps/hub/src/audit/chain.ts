@@ -90,7 +90,7 @@ export const AUDIT_FULL_READ_MS: number = 24 * 60 * 60_000;
 /** Called through this often, verifyStep has always read the log before a check has to. */
 export const AUDIT_STEPS_EVERY_MS: number = 23 * 60 * 60_000;
 export const AUDIT_STEP_ROWS: number = 8 * AUDIT_VERIFY_BATCH_SIZE;
-/** A look-up with more places than this reads the whole log instead. */
+/** A look-up reads so many rows at once, and the whole log if more than that are still unread. */
 export const AUDIT_LOOKUP_MAX_PLACES: number = 1000;
 export const AUDIT_EXPORT_MAX_EVENTS: number = 1000;
 export const AUDIT_EXPORT_MAX_BYTES: number = 2 * 1024 * 1024;
@@ -621,12 +621,13 @@ export class AuditChain {
 			known = this.#known(db, proof);
 		if (!proof || known?.from !== 1 || !this.#unchanged(known, proof)) return undefined;
 		const places = known.names.find(id, known.named);
-		if (places.length > AUDIT_LOOKUP_MAX_PLACES) return undefined;
 		// The answer comes from these rows alone, so each is authenticated again: a change may not show.
-		if (places.length) this.#again(db, places);
-		for (const { seq } of db.all<{ seq: number }>(UNREAD_SQL, [known.seq])) places.push(seq);
-		if (places.length > AUDIT_LOOKUP_MAX_PLACES || !places.every(Number.isSafeInteger))
+		for (let at = 0; at < places.length; at += AUDIT_LOOKUP_MAX_PLACES)
+			this.#again(db, places.slice(at, at + AUDIT_LOOKUP_MAX_PLACES));
+		const unread = db.all<{ seq: number }>(UNREAD_SQL, [known.seq]).map(({ seq }) => seq);
+		if (unread.length > AUDIT_LOOKUP_MAX_PLACES || !unread.every(Number.isSafeInteger))
 			return undefined;
+		places.push(...unread);
 		return places.length ? places : [0];
 	}
 	/**
