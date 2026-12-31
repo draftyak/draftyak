@@ -466,6 +466,23 @@ describe("the application", () => {
 		expect(field()?.value).toBe("DYTEST typed");
 	});
 
+	it("shows the inbox once a hub that never answered has started again", async () => {
+		const { answer } = bridge;
+		bridge.answer = failWith("HUB_UNREACHABLE");
+		await open(READY);
+		const lost = () => screen.queryByRole("heading", { name: "No connection to your hub" });
+		expect(lost()).toBeTruthy();
+		bridge.streams.at(-1)?.end();
+		await change({ hub: "waiting" });
+		bridge.answer = answer;
+		await change({ hub: "ready" });
+		bridge.streams.at(-1)?.send({ type: "ready", cursor: "DYTEST-1" });
+		await settle();
+		expect(lost()).toBeNull();
+		expect(notice()).toBe("");
+		expect(screen.getByRole("button", { name: ACCOUNT })).toBeTruthy();
+	});
+
 	it.each([
 		{ device: "unconfirmed" },
 		{ device: "none" },
