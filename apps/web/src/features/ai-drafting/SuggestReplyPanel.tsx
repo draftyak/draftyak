@@ -133,14 +133,16 @@ function WhoGetsWhat({ route }: Pick<SuggestionState, "route">): ReactElement {
 	);
 }
 
-/** What of a long conversation didn't fit into the request. */
+/** What didn't fit into the request, or isn't for the people that the reply goes to. */
 function leftOutTexts({
 	omittedMessages,
 	truncatedCharacters,
 }: Pick<ApiDraftRun, "omittedMessages" | "truncatedCharacters">): readonly string[] {
 	const texts: string[] = [];
-	if (omittedMessages === 1) texts.push("the oldest message");
-	else if (omittedMessages) texts.push(`the ${omittedMessages} oldest messages`);
+	if (omittedMessages)
+		texts.push(
+			`${omittedMessages === 1 ? "1 message" : `${omittedMessages} messages`} of this conversation: the oldest if it is long, and mail that nobody you answer has sent or got`,
+		);
 	if (truncatedCharacters === 1) texts.push("1 character of a long message");
 	else if (truncatedCharacters) texts.push(`${truncatedCharacters} characters of long messages`);
 	return texts;

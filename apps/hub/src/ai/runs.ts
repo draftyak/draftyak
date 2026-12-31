@@ -37,7 +37,7 @@ export interface DraftUsage {
 export interface DraftNotes {
 	readonly ownerNotes: string;
 	readonly needsOwnerInput: readonly string[];
-	/** The oldest messages of a long thread, left out of the prompt. */
+	/** Left out of the prompt: the oldest of a long thread, and mail that the recipients don't have. */
 	readonly omittedMessages: number;
 	/** Characters cut from the messages that are in it. */
 	readonly truncatedCharacters: number;

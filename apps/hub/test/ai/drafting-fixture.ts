@@ -42,6 +42,7 @@ import {
 
 export const MODEL = "dytest-model:1";
 export const THREAD = "DYTEST-thread";
+export const OWNER = "dytest-owner@example.invalid";
 /** Port 9 answers nobody. A provider that lives in the test never connects to it. */
 export const LOCAL = "http://127.0.0.1:9/v1/chat/completions";
 export const CLOUD = "https://8.8.8.8/v1/chat/completions";
@@ -130,6 +131,9 @@ export class ScriptedProvider implements DraftProvider {
 export interface MailInput {
 	readonly text?: string;
 	readonly subject?: string;
+	readonly from?: string;
+	readonly to?: string;
+	readonly cc?: string;
 	/** The provider's date of the message. */
 	readonly at?: number;
 	readonly threadId?: string;
@@ -242,10 +246,17 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			});
 		const parse = async (
 			messageId: string,
-			{ text = "Is Tuesday fine?", subject = "Room" }: MailInput = {},
+			{
+				text = "Is Tuesday fine?",
+				subject = "Room",
+				from = "Sender <sender@example.invalid>",
+				to = OWNER,
+				cc,
+			}: MailInput = {},
 		): Promise<NativeParsedRecord> => {
+			const people = `From: ${from}\r\nTo: ${to}\r\n${cc === undefined ? "" : `Cc: ${cc}\r\n`}`;
 			const bytes = Buffer.from(
-				`From: Sender <sender@example.invalid>\r\nTo: dytest-owner@example.invalid\r\nSubject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`,
+				`${people}Subject: ${subject}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n${text}`,
 			);
 			const writer = database.write((scope) => raw.begin(scope, ref));
 			const decoder = createJsonMemberDecoder("raw");
@@ -258,7 +269,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 			const blob = await writeJsonMember(decoder, entity(), writer, signal);
 			const mail = await parseMail(bytes, {
 				provider: "generic",
-				ownerAddresses: ["dytest-owner@example.invalid"],
+				ownerAddresses: [OWNER],
 			});
 			const handle = lease(messageId);
 			const source = database.write((scope) => parsed.capture(scope, handle, ref, messageId, blob));
@@ -412,7 +423,7 @@ export async function draftingFixture(): Promise<DraftingFixture> {
 					schedule: { kind: "now" },
 					source: { draft: binding.draftId, rev: revision.rev, authors },
 					email: {
-						from: "dytest-owner@example.invalid",
+						from: OWNER,
 						to,
 						cc,
 						bcc,

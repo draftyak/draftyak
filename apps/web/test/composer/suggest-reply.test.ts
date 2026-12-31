@@ -178,6 +178,8 @@ function facts(name: string): Record<string, string> {
 }
 const LAST = "About the last attempt";
 const PROVIDERS = "Go to your AI providers";
+const LEFT_OUT =
+	"of this conversation: the oldest if it is long, and mail that nobody you answer has sent or got";
 const WRITING = "The suggestion is being written. This can take a few minutes.";
 const IN_EDITOR = "The suggestion is in the editor now, as revision 3. Check it before you use it.";
 
@@ -1329,8 +1331,8 @@ describe("what the model wrote", () => {
 	});
 
 	it.each([
-		[2, 40, "the 2 oldest messages | 40 characters of long messages"],
-		[1, 0, "the oldest message"],
+		[2, 40, `2 messages ${LEFT_OUT} | 40 characters of long messages`],
+		[1, 0, `1 message ${LEFT_OUT}`],
 		[0, 1, "1 character of a long message"],
 	])("tells what of a long conversation it wasn't shown", async (omitted, truncated, text) => {
 		const h = await shown({ current: suggested() });
