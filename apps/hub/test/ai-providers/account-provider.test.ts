@@ -542,6 +542,26 @@ describe("the provider an account uses", () => {
 		});
 	});
 
+	it("is told to the owner's devices with every change, and only then", async () => {
+		const t = await setup();
+		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [instance, server] = [t.providers.put(HERE), t.providers.put(SERVER)];
+		expect(await t.toldBy(() => choose(t, account, instance))).toEqual([account]);
+		expect(await t.toldBy(() => choose(t, other, instance))).toEqual([other]);
+		const nothing = async () => {
+			expect(await ask(t, account, server)).toMatchObject({ outcome: "refused" });
+			const late = await ask(t, account, null, { revision: 0 });
+			expect(late).toMatchObject({ outcome: "stale" });
+		};
+		expect(await t.toldBy(nothing)).toEqual([]);
+		expect(await t.toldBy(() => choose(t, account, null))).toEqual([account]);
+		// There is nothing more to take back.
+		expect(await t.toldBy(() => choose(t, account, null))).toEqual([]);
+		const forget = () => t.f.session.store.write((tx) => t.choices().forget(tx, instance));
+		expect(await t.toldBy(forget)).toEqual([other]);
+		expect(t.told()).toEqual(events(t).map(({ refs }) => refs.account));
+	});
+
 	it("comes back from a backup, but not what a device of the time before had allowed", async () => {
 		const t = await setup();
 		const [account, other] = [t.f.createAccount(), t.f.createAccount()];

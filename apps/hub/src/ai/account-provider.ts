@@ -19,6 +19,7 @@ import { newId } from "../kernel/ids.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { classifyEndpoint } from "../policy/classification.ts";
 import {
+	announceAccountPolicies,
 	contentDestination,
 	NativeProviderConsent,
 	type ProviderConsentStanding,
@@ -180,6 +181,7 @@ export class NativeAccountProviders {
 	readonly #clock: TimerClock;
 	readonly #instances: ProviderInstances;
 	readonly #database: WorkDatabase;
+	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
 	readonly #consent: NativeProviderConsent;
 	readonly #closing = new AbortController();
@@ -192,12 +194,8 @@ export class NativeAccountProviders {
 			assertAuthorizerStore(authorizer, store);
 			const wall = (): number => integer(clock.wallMs());
 			this.#database = new WorkDatabase(store);
-			this.#accounts = new NativeAccounts(
-				this.#database,
-				new EventLog(this.#database, wall),
-				audit,
-				wall,
-			);
+			this.#events = new EventLog(this.#database, wall);
+			this.#accounts = new NativeAccounts(this.#database, this.#events, audit, wall);
 			this.#consent = new NativeProviderConsent(
 				store,
 				this.#database,
@@ -426,7 +424,7 @@ export class NativeAccountProviders {
 			this.#record(tx, actor, CLEARED, account, instanceId);
 		tx.run("DELETE FROM main.ai_account_providers WHERE instance_id=?", [instanceId]);
 	}
-	/** Audits a change by ids only and returns its entry, which the row then names. */
+	/** Audits and announces a change by ids only and returns its entry, which the row then names. */
 	#record(
 		tx: SqlTransaction,
 		actor: AuditActor,
@@ -442,6 +440,7 @@ export class NativeAccountProviders {
 			actor,
 			refs: { account, instance },
 		});
+		announceAccountPolicies(this.#events, tx, account);
 		return (
 			tx.get<AuditEntry>(
 				"SELECT audit_seq AS seq,audit_head AS mac FROM main.audit_meta WHERE singleton=1",

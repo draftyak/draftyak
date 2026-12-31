@@ -89,7 +89,7 @@ export function createDeviceRevocation(
 				let reapproval = 0;
 				if (revoked) {
 					reapproval = endApprovals(deviceId);
-					endDeviceChoicesInTransaction(audit, tx, {
+					endDeviceChoicesInTransaction(audit, events, tx, {
 						deviceId,
 						by: actor.kind === "cli" ? { kind: "cli", id: null } : { kind: "device", id: actor.id },
 						at: clock.wallMs(),

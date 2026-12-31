@@ -100,7 +100,11 @@ async function refused(
 	take: () => unknown,
 	checked: readonly string[] = [],
 ): Promise<void> {
-	const now = () => ({ log: p.f.auditLog().trimEnd().split("\n"), rows: rows() });
+	const now = () => ({
+		log: p.f.auditLog().trimEnd().split("\n"),
+		rows: rows(),
+		told: p.told(),
+	});
 	const before = now();
 	tamper(
 		p.f,
@@ -128,10 +132,11 @@ describe("what a device approved for a provider, once it may no longer administe
 		];
 		await p.approve(AUTO, [account, first], desktop);
 		await p.approve(AUTO, [account, second]);
-		const before = { events: p.events().length, rows: rows() };
+		const before = { events: p.events().length, rows: rows(), told: p.told().length };
 
 		await p.narrow(desktop, APPROVER);
 		expect(p.events().slice(before.events)).toEqual(ends(mine, native.idOf(p.f.device)));
+		expect(p.told().slice(before.told)).toEqual([mine[0], mine[0]]);
 		expect(rows()).toEqual(
 			before.rows.map((table) => table.filter(({ account_id }) => account_id !== mine[0])),
 		);
@@ -236,6 +241,7 @@ describe("what a device approved for a provider, once it may no longer administe
 		await allow(desktop, mine);
 		await allow(p.f.device, others);
 		const before = p.events().length;
+		const told = p.told();
 		const { recovery, revocation } = p.authority();
 		const [device, code] = [native.idOf(desktop), await enrollRecovery(p.f.session)];
 		const revoke = async () => {
@@ -250,6 +256,7 @@ describe("what a device approved for a provider, once it may no longer administe
 		await revoke();
 		const actor = by === "another device" ? native.idOf(p.f.device) : null;
 		expect(p.events().slice(before)).toEqual(ends(mine, actor));
+		expect(p.told()).toEqual([...told, mine[0], mine[0]]);
 		expect([state(mine), state(others)]).toEqual([NEITHER, BOTH]);
 		expect(rows().map((table) => table.map(({ account_id }) => account_id))).toEqual([
 			[others[0]],

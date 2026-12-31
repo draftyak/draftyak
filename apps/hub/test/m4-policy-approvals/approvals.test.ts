@@ -420,6 +420,31 @@ describe("automatic drafting that was approved", () => {
 	});
 });
 
+describe("what the owner's devices are told", () => {
+	it("is every permission given or taken back, and nothing while nothing changes", async () => {
+		const t = await setup();
+		const { peer } = t.f.device;
+		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [cloud, local] = [t.providers.put(), t.providers.put(serverAt("local"))];
+		const withdraw = (id: string) => () => t.policy().withdraw(peer, id, cloud);
+		const stop = (id: string) => () => t.policy().stopAutoDraft(peer, id);
+		expect(await t.toldBy(() => t.approve(LOOSEN, [account, cloud]))).toEqual([account]);
+		expect(await t.toldBy(() => t.approve(AUTO, [account, cloud]))).toEqual([account]);
+		expect(await t.toldBy(() => t.approve(AUTO, [other, local]))).toEqual([other]);
+		// The permission and the drafting that it allowed.
+		expect(await t.toldBy(withdraw(account))).toEqual([account, account]);
+		expect(await t.toldBy(stop(other))).toEqual([other]);
+		for (const again of [withdraw(account), withdraw(other), stop(account), stop(other)])
+			expect(await t.toldBy(again)).toEqual([]);
+		// An approval that something overtook stores nothing.
+		const waiting = await t.challenge(await t.open(LOOSEN, [account, cloud]));
+		t.providers.change(cloud, { name: "DYTEST renamed" });
+		const late = () => expect(t.accept(waiting)).rejects.toMatchObject({ code: "STALE" });
+		expect(await t.toldBy(late)).toEqual([]);
+		expect(t.told()).toEqual(t.events().map(({ refs }) => refs.account));
+	});
+});
+
 describe("the routing rule", () => {
 	it.each(ROUTES)("decides both approvals of %s", async (_what, kind, leads) => {
 		const t = await setup();

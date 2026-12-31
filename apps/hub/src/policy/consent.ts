@@ -9,6 +9,7 @@ import { providerDestination } from "../ai/routing.ts";
 import { AuditChain } from "../audit/chain.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
+import { appendPoliciesChangedInTransaction, EventLog } from "../events/log.ts";
 import type { DeviceGrant } from "../identity/devices.ts";
 import { type PinProof, PinService } from "../identity/pin.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -158,6 +159,7 @@ export function standingAccounts(
  */
 export function endDeviceChoicesInTransaction(
 	audit: AuditChain,
+	events: EventLog,
 	tx: SqlTransaction,
 	ended: { readonly deviceId: string; readonly by: AuditActor; readonly at: number },
 ): void {
@@ -181,8 +183,21 @@ export function endDeviceChoicesInTransaction(
 			const refs = { account, instance };
 			appendAudit.call(audit, tx, { id: newId(at), at, action: end, actor, refs });
 			tx.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=?`, [account, instance]);
+			announceAccountPolicies(events, tx, account);
 		}
 	}
+}
+/** Tells the owner's devices to read again which providers an account uses and allows. */
+export function announceAccountPolicies(
+	events: EventLog,
+	tx: SqlTransaction,
+	accountId: string,
+): void {
+	const owner = tx.get<{ userId: string }>(
+		"SELECT user_id AS userId FROM main.accounts WHERE id=?",
+		[accountId],
+	);
+	if (owner) appendPoliciesChangedInTransaction(events, tx, { ...owner, accountId });
 }
 
 /**
@@ -239,6 +254,7 @@ export class NativeProviderConsent {
 	readonly #database: WorkDatabase;
 	readonly #authorizer: Authorizer;
 	readonly #audit: AuditChain;
+	readonly #events: EventLog;
 	readonly #accounts: NativeAccounts;
 	readonly #pins: PinService;
 	readonly #masterKey: MasterKey;
@@ -271,6 +287,7 @@ export class NativeProviderConsent {
 		this.#database = database;
 		this.#authorizer = authorizer;
 		this.#audit = audit;
+		this.#events = new EventLog(database, () => clock.wallMs());
 		this.#accounts = accounts;
 		this.#pins = pins;
 		this.#masterKey = masterKey;
@@ -311,7 +328,7 @@ export class NativeProviderConsent {
 			throw refused();
 		return record;
 	}
-	/** Appends the one audit event of a change and returns where it stands in the chain. */
+	/** Announces a change, appends its one audit event and returns where that stands in the chain. */
 	#record(
 		sql: SqlTransaction,
 		actor: AuditActor,
@@ -327,6 +344,7 @@ export class NativeProviderConsent {
 			actor,
 			refs: { account: accountId, instance: instanceId },
 		});
+		announceAccountPolicies(this.#events, sql, accountId);
 		const head = sql.get<{ seq: number; mac: string }>(
 			"SELECT audit_seq AS seq,audit_head AS mac FROM main.audit_meta WHERE singleton=1",
 		);

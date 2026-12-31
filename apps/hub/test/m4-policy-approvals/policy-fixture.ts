@@ -167,6 +167,10 @@ export interface PolicyFixture {
 	draftRow(): { instance_id: string; payload: string; mac: string } | undefined;
 	/** The audit events about providers, oldest first. */
 	events(): { action: string; refs: Record<string, string>; actor: string }[];
+	/** The accounts whose providers the owner's devices were told to read again, oldest first. */
+	told(): string[];
+	/** Those that one step adds. */
+	toldBy(step: () => unknown): Promise<string[]>;
 	/** Closes the session and all it served; the data folder stays for the next hub. */
 	retire(): Promise<void>;
 	close(): Promise<void>;
@@ -199,6 +203,15 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 		clock,
 	);
 	const inScope = <T>(work: (scope: WorkScope) => T): T => database.write(work);
+	const told = (): string[] =>
+		session.store
+			.read((db) =>
+				db.all<{ account: string }>(
+					"SELECT account_id AS account FROM main.events WHERE kind='policies.changed' AND user_id=? AND ids=json_array(account_id) ORDER BY seq",
+					[owner],
+				),
+			)
+			.map(({ account }) => account);
 	const open: PolicyFixture["open"] = async (kind, ids, device = f.device) => {
 		const request = { kind, ids: [...ids] } as OperationRequest;
 		await service.locate(device.peer, request);
@@ -306,6 +319,12 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 					),
 				)
 				.map(({ refs, ...event }) => ({ ...event, refs: JSON.parse(refs) })),
+		told,
+		async toldBy(step) {
+			const before = told().length;
+			await step();
+			return told().slice(before);
+		},
 		async retire() {
 			await service.close();
 			consent.destroy();

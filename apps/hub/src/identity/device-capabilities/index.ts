@@ -66,7 +66,7 @@ export function createDeviceCapabilities(
 				change.call(devices, tx, { device, ...by });
 				if (lost.includes("approve")) reapproval = endApprovals(device);
 				if (lost.includes("admin"))
-					endDeviceChoicesInTransaction(audit, tx, {
+					endDeviceChoicesInTransaction(audit, events, tx, {
 						deviceId: device,
 						by: { kind: "device", id: admin.deviceId },
 						at: clock.wallMs(),
