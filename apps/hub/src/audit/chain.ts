@@ -13,6 +13,7 @@ import {
 	type SqlValue,
 	type StoreProof,
 	storeProof,
+	unkept,
 } from "../store/store.ts";
 import { auditHeadTag } from "./head.ts";
 import { NamedRows } from "./named-rows.ts";
@@ -470,13 +471,13 @@ export class AuditChain {
 	 * rows. Without checked rows to go by it reads the whole log.
 	 */
 	lookup(db: SqlReader, id: string): SqlReader {
-		const run = <T>(sql: string, read: (sql: string) => T): T => {
-			if (!LOOKUP_SOURCE.test(sql)) return read(sql);
+		const run = <T>(sql: string, read: (from: SqlReader, sql: string) => T): T => {
+			if (!LOOKUP_SOURCE.test(sql)) return read(db, sql);
 			try {
 				const places = this.#places(db, id);
-				if (!places) return read(sql);
+				if (!places) return read(db, sql);
 				const rows = `FROM (SELECT * FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()}))`;
-				return read(sql.replace(LOOKUP_SOURCE, rows));
+				return read(unkept(db), sql.replace(LOOKUP_SOURCE, rows));
 			} catch (error) {
 				this.#forget(db);
 				throw error;
@@ -484,9 +485,9 @@ export class AuditChain {
 		};
 		return Object.freeze({
 			get: <T>(sql: string, bindings?: readonly SqlValue[]): T | undefined =>
-				run(sql, (text) => db.get<T>(text, bindings)),
+				run(sql, (from, text) => from.get<T>(text, bindings)),
 			all: <T>(sql: string, bindings?: readonly SqlValue[]): T[] =>
-				run(sql, (text) => db.all<T>(text, bindings)),
+				run(sql, (from, text) => from.all<T>(text, bindings)),
 		});
 	}
 	/** A page is released only after its pinned chain and final authenticated head verify. */

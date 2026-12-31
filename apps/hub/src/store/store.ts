@@ -33,6 +33,7 @@ import {
 	snapshotSettings,
 	takePreMigrationSnapshot,
 } from "./snapshots.ts";
+import { type KeptStatement, KeptStatements } from "./statements.ts";
 
 export type SqlValue = string | number | bigint | Uint8Array | null;
 export interface SqlReader {
@@ -113,6 +114,7 @@ interface Scope {
 	readonly prove: () => StoreProof;
 	readonly refresh: () => boolean;
 	readonly committed: (() => void)[];
+	readonly unkept: SqlReader;
 }
 const scopes = new WeakMap<SqlReader, Scope>();
 export const isStoreReader = (reader: SqlReader): boolean => scopes.has(reader);
@@ -129,10 +131,16 @@ export const dropStalePages = (reader: SqlReader): boolean =>
 export const afterCommit = (reader: SqlReader, work: () => void): void => {
 	scopes.get(reader)?.committed.push(work);
 };
+/**
+ * For texts with a value inside: the same reader, but the store doesn't keep their statements. A
+ * reader that no store issued comes back as it is.
+ */
+export const unkept = (reader: SqlReader): SqlReader => scopes.get(reader)?.unkept ?? reader;
 
 export class HubStore {
 	readonly #keyIdentity = createEncryptedKeyIdentity();
 	readonly #db: SqliteDatabase;
+	readonly #statements: KeptStatements;
 	readonly #schema: StoreSchema;
 	readonly #genesisTag: string;
 	readonly #readOwner: object = Object.freeze(Object.create(null));
@@ -173,6 +181,7 @@ export class HubStore {
 			// No read, write or migration can reach the file before its schema is accepted.
 			this.#schema = StoreSchema.accept(db, opening.nativeBinding, this.#migrations);
 			this.#db = db;
+			this.#statements = new KeptStatements(db);
 		} catch (error) {
 			destroyEncryptedKeyIdentity(this.#keyIdentity);
 			if (db) releaseFailedOpen(db);
@@ -222,7 +231,11 @@ export class HubStore {
 			throw new Error("Database is unavailable or already in use");
 		noAsync(work);
 		let active = true;
-		const statement = (sql: string, mutation = false) => {
+		const statement = <R>(
+			sql: string,
+			use: (statement: KeptStatement) => R,
+			{ mutation = false, keep = true } = {},
+		): R => {
 			if (!active) throw new Error("Database callback has ended");
 			const starts = statementStarts(sql);
 			if (
@@ -232,30 +245,37 @@ export class HubStore {
 				namesPragmaFunction(sql)
 			)
 				throw new Error("Transaction control is reserved to the store");
-			const stmt = this.#db.prepare(sql);
-			if (!mutation && !stmt.readonly) throw new Error("Read operation cannot change the database");
-			return stmt;
+			const checked = (stmt: KeptStatement): R => {
+				if (!mutation && !stmt.readonly)
+					throw new Error("Read operation cannot change the database");
+				return use(stmt);
+			};
+			return keep ? this.#statements.use(sql, checked) : checked(this.#db.prepare(sql));
 		};
-		const handle: SqlTransaction = {
+		const reader = (keep: boolean): SqlReader => ({
 			get: <R>(sql: string, bindings: readonly SqlValue[] = []) =>
-				statement(sql).get(...bindings) as R | undefined,
+				statement(sql, (stmt) => stmt.get(...bindings) as R | undefined, { keep }),
 			all: <R>(sql: string, bindings: readonly SqlValue[] = []) =>
-				statement(sql).all(...bindings) as R[],
+				statement(sql, (stmt) => stmt.all(...bindings) as R[], { keep }),
+		});
+		const handle: SqlTransaction = {
+			...reader(true),
 			run: (sql, bindings = []) => {
 				if (!active) throw new Error("Database callback has ended");
 				if (!write || !this.#db.inTransaction)
 					throw new Error("Write requires the current transaction");
-				return statement(sql, true).run(...bindings);
+				return statement(sql, (stmt) => stmt.run(...bindings), { mutation: true });
 			},
 		};
 		Object.freeze(handle);
 		if (write) this.#revision++;
+		const one = <R>(sql: string): R => this.#statements.use(sql, (stmt) => stmt.get() as R);
 		const stamp = (): ReadStamp => ({
 			owner: this.#readOwner,
 			revision: this.#revision,
-			dataVersion: this.#db.pragma("data_version", { simple: true }) as number,
-			totalChanges: (this.#db.prepare("SELECT total_changes() AS n").get() as { n: number }).n,
-			schemaVersion: this.#db.pragma("schema_version", { simple: true }) as number,
+			dataVersion: one<{ data_version: number }>("PRAGMA data_version").data_version,
+			totalChanges: one<{ n: number }>("SELECT total_changes() AS n").n,
+			schemaVersion: one<{ schema_version: number }>("PRAGMA schema_version").schema_version,
 		});
 		bindReadStamp(handle, stamp);
 		const after: (() => void)[] = [];
@@ -266,6 +286,7 @@ export class HubStore {
 			},
 			refresh: () => this.#refresh(),
 			committed: after,
+			unkept: Object.freeze(reader(false)),
 		});
 		this.#busy = true;
 		// A read sees only committed rows, however it ends.
@@ -277,7 +298,9 @@ export class HubStore {
 				live: () => active && !this.#closed && this.#db.inTransaction,
 			});
 		try {
-			if (!write) this.#db.pragma("query_only = ON");
+			// SQLite switches while it compiles this text, so it is compiled for each read. exec() leaves
+			// no statement behind.
+			if (!write) this.#db.exec("PRAGMA query_only = ON");
 			const invoke = () => {
 				const result = work(handle);
 				if (isThenable(result)) throw new Error("Database callbacks must be synchronous");
@@ -299,7 +322,7 @@ export class HubStore {
 			return result;
 		} finally {
 			try {
-				if (!write) this.#db.pragma("query_only = OFF");
+				if (!write) this.#db.exec("PRAGMA query_only = OFF");
 			} finally {
 				transactionOwners.delete(handle);
 				releaseReadStamp(handle);
@@ -354,6 +377,7 @@ export class HubStore {
 					};
 		this.#busy = true;
 		this.#revision++;
+		this.#statements.clear();
 		let initializing = false,
 			started: MigrationPlan | undefined;
 		try {
@@ -446,6 +470,7 @@ export class HubStore {
 		if (this.#busy) throw new Error("Database is in use");
 		this.#closed = true;
 		destroyEncryptedKeyIdentity(this.#keyIdentity);
+		this.#statements.clear();
 		if (this.#nativeClosed) return;
 		try {
 			if (this.#db.open !== false) closeDatabase.call(this.#db);
