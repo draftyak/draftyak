@@ -38,6 +38,7 @@ const ITEMS: ReadonlyMap<string, string | null> = new Map([
 	["getMessageBody", "/messageId"],
 	["getOutboxItem", "/id"],
 	["listConversationDrafts", "/conversationId"],
+	["narrowDeviceCapabilities", null],
 	["pageConversations", "/accountId"],
 	["pageDraftRevisions", "/draftId"],
 	["pageMessages", "/conversationId"],
@@ -45,6 +46,8 @@ const ITEMS: ReadonlyMap<string, string | null> = new Map([
 	["requestDraftSend", null],
 	["saveDraftRevision", "/current/draft/id"],
 	["startReplyDraft", "/messageId"],
+	["stopAutoDraft", null],
+	["withdrawProvider", null],
 ]);
 const desktop: PeerFacts = {
 	role: "device",

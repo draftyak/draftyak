@@ -51,19 +51,33 @@ const VECTORS: [&str; 2] = [
     include_str!("../../../../../spec/vectors/hub-runtime/routes.json"),
 ];
 /// What the hub serves for native code alone. The page has the events by a command of their own.
-const NATIVE: [&str; 12] = [
+const NATIVE: [&str; 16] = [
     "admin",
+    "backup-file",
+    "backup-part",
     "bootstrap",
     "challenge",
     "claim",
+    "device-revocation",
     "events",
     "new-operation",
     "operation-review",
+    "operation-secret",
     "pair-confirmation",
     "pairing-window",
     "reveal",
     "send-approval",
     "send-review",
+];
+/// What the hub serves before the page has a screen for it, so the page can't ask for it yet.
+const UNUSED: [&str; 7] = [
+    "listener-removal",
+    "listener-status",
+    "narrowDeviceCapabilities",
+    "recovery-cancel",
+    "recovery-status",
+    "stopAutoDraft",
+    "withdrawProvider",
 ];
 const CURSOR: &str = "1700000000000.01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 const READY: &str = r#"{"cursor":"one","type":"ready"}"#;
@@ -219,9 +233,11 @@ fn the_page_may_name_whatever_the_hub_serves_except_for_the_native_operations() 
         .filter(|row| row["state"] == "served")
         .map(id)
         .collect();
-    let native = BTreeSet::from(NATIVE.map(str::to_owned));
-    assert!(native.is_subset(&served));
-    let named: Vec<_> = served.difference(&native).map(String::as_str).collect();
+    let names = NATIVE.into_iter().chain(UNUSED).map(str::to_owned);
+    let closed: BTreeSet<_> = names.collect();
+    assert_eq!(closed.len(), NATIVE.len() + UNUSED.len());
+    assert!(closed.is_subset(&served));
+    let named: Vec<_> = served.difference(&closed).map(String::as_str).collect();
     let ours: Vec<_> = OPERATIONS.iter().map(|(name, _)| *name).collect();
     assert_eq!(ours, named);
     for (name, api) in OPERATIONS {
