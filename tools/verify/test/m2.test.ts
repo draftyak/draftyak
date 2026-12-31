@@ -122,15 +122,18 @@ describe("the map of M2's clauses", () => {
 	const ids = (state: Clause["state"]): string[] =>
 		clauses.filter((clause) => clause.state === state).map(({ id }) => id);
 
-	// A test file, together with the shared cases that it registers.
+	// A test file, together with the shared cases that it registers and the list of hostile modules that
+	// it makes titles from.
+	const hostileModules = "packages/fake-commercial/src/index.ts";
 	const sources = new Map<string, string>();
 	function sourceOf(file: string): string {
 		const known = sources.get(file);
 		if (known !== undefined) return known;
 		const own = readFileSync(path.join(repo, file), "utf8");
 		const cases = [...own.matchAll(/from "\.\/([^"]+\.cases\.ts)"/g)];
-		const all = cases.map(([, name]) => sourceOf(`${path.posix.dirname(file)}/${name}`));
-		const source = [own, ...all].join("\n");
+		const others = cases.map(([, name]) => `${path.posix.dirname(file)}/${name}`);
+		if (own.includes('from "@draftyak/fake-commercial"')) others.push(hostileModules);
+		const source = [own, ...others.map(sourceOf)].join("\n");
 		sources.set(file, source);
 		return source;
 	}
