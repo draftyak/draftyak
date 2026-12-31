@@ -104,7 +104,7 @@ export async function portFixture(): Promise<PortFixture> {
 		};
 	return p;
 }
-export const credentialOf = (item: ApprovedItem): CredentialBinding => ({
+export const credentialOf = (item: Pick<ApprovedItem, "binding">): CredentialBinding => ({
 	ownerKind: "account",
 	ownerId: item.binding.accountId,
 	kind: item.binding.channel === "email" ? "gmail-oauth" : "slack-token",

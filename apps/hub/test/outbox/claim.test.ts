@@ -4,6 +4,7 @@ import type { SendIssue } from "../../src/outbox/claim.ts";
 import type { NativeBuiltinSendInput } from "../../src/outbox/renderers/index.ts";
 import type { ClaimRequest } from "../../src/outbox/scheduler-ports.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
+import type { ExtensionMode } from "../extensions/modes.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
@@ -37,6 +38,7 @@ vi.mock("../../src/outbox/renderers/index.ts", async (load) => {
 	};
 });
 const { sha256Hex } = await import("@draftyak/protocol/hash");
+const { EXTENSION_MODES } = await import("../extensions/modes.ts");
 const { native } = await import("../identity/challenges-fixture.ts");
 const { approvalRows, everything, itemRow, resignItem, restart, setWall, tamper } = await import(
 	"./claim-fixture.ts"
@@ -55,6 +57,7 @@ const {
 	renewToken,
 	requestFor,
 } = await import("./claim-port-fixture.ts");
+const { policyHub, REFUSALS } = await import("./extension-sets.ts");
 const { ACCOUNT_B, observe, OUTBOX_1, READ_1 } = await import("./scheduler-fixture.ts");
 const { revokePinScope } = await import("../../src/authz/scopes.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
@@ -78,11 +81,15 @@ const STATE = { kind: "refused", reason: "state" },
 	VOIDED = { kind: "refused", reason: "voided" },
 	BUSY = { kind: "busy", retryInMs: 1_000 };
 const open: Port[] = [];
-let common: Port | undefined;
-/** One hub for every test that leaves it usable. Each item has an account of its own. */
-async function shared(): Promise<Port> {
-	common ??= await portFixture();
-	return common;
+const common = new Map<ExtensionMode | undefined, Port>();
+/**
+ * One hub for every test that leaves it usable, or one for each set of modules. Each item has an
+ * account of its own.
+ */
+async function shared(mode?: ExtensionMode): Promise<Port> {
+	const p = common.get(mode) ?? (await (mode ? policyHub(mode) : portFixture()));
+	common.set(mode, p);
+	return p;
 }
 async function setup(): Promise<Port> {
 	const p = await portFixture();
@@ -93,11 +100,15 @@ afterEach(async () => {
 	builds.inputs.splice(0);
 	builds.replace = undefined;
 	builds.files = 0;
-	common?.asked.splice(0);
-	if (common) Object.assign(common, { answer: allow, during: undefined });
+	for (const p of common.values()) {
+		p.asked.splice(0);
+		Object.assign(p, { answer: allow, during: undefined });
+	}
 	for (const p of open.splice(0)) await p.close();
 });
-afterAll(() => common?.close());
+afterAll(async () => {
+	for (const p of common.values()) await p.close();
+});
 const run = ({ f }: Port, sql: string, ...values: (string | number)[]): unknown =>
 	f.native.store.write((tx) => tx.run(sql, values));
 const recordOf = ({ f }: Port, id: string) => {
@@ -224,40 +235,35 @@ describe.each(CASES)("claiming an approved item (%s, %s)", (channel, kind) => {
 		expect(p.asked).toHaveLength(2);
 	});
 
-	it("asks the send policy last, about exactly this message, with no transaction open", async () => {
-		const p = await shared(),
-			item = await approved(p, kind, channel),
-			{ snapshot, flags, userId, accountId } = recordOf(p, item.id);
-		p.answer = () => {
-			expect(builds.inputs).toHaveLength(2);
-			run(p, "UPDATE main.approval_pins SET failures=0");
-			return { kind: "require", approvals: 1 };
-		};
-		expectClaimed(p, item, await claimItem(p, item));
-		expect(p.asked).toEqual([{ phase: "claim", snapshot, flags, userId, accountId }]);
-	});
+	it.each(EXTENSION_MODES)(
+		"asks the send policy last, about exactly this message, with no transaction open (%s)",
+		async (mode) => {
+			const p = await shared(mode),
+				item = await approved(p, kind, channel),
+				{ snapshot, flags, userId, accountId } = recordOf(p, item.id);
+			p.asked.splice(0);
+			p.answer = () => {
+				expect(builds.inputs).toHaveLength(2);
+				run(p, "UPDATE main.approval_pins SET failures=0");
+				return { kind: "require", approvals: 1 };
+			};
+			expectClaimed(p, item, await claimItem(p, item));
+			expect(p.asked).toEqual([{ phase: "claim", snapshot, flags, userId, accountId }]);
+		},
+	);
 });
 
 describe("a claim that is refused", () => {
-	it.each<[string, () => unknown]>([
-		["denies", () => ({ kind: "deny" })],
-		["asks for more approvals than were given", () => ({ kind: "require", approvals: 2 })],
-		["asks for a role", () => ({ kind: "require", approvals: 1, roles: ["dytest"] })],
-		["allows in words of its own", () => ({ kind: "allow" })],
-		[
-			"throws",
-			() => {
-				throw new Error("DYTEST policy failed");
-			},
-		],
-	])("stores nothing if the policy %s", async (_, answer) => {
-		const p = await shared(),
-			item = await approved(p, "now", "email");
-		p.answer = answer;
-		expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
-		expectUntouched(p, item);
-		p.answer = allow;
-		expectClaimed(p, item, await claimItem(p, item));
+	describe.each(EXTENSION_MODES)("by a policy among the modules of the %s set", (mode) => {
+		it.each(REFUSALS)("stores nothing if the policy %s", async (_, answer) => {
+			const p = await shared(mode),
+				item = await approved(p, "now", "email");
+			p.answer = answer;
+			expect(await refused(p, () => claimItem(p, item))).toEqual(STATE);
+			expectUntouched(p, item);
+			p.answer = allow;
+			expectClaimed(p, item, await claimItem(p, item));
+		});
 	});
 
 	it("does not trust the policy service's own decision beyond its two words", async () => {

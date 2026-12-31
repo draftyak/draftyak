@@ -8,11 +8,13 @@ import type { ApprovedItem } from "./claim-fixture.ts";
 import type { PortFixture } from "./claim-port-fixture.ts";
 
 requireLoopbackNetworkGuard();
+const { EXTENSION_MODES } = await import("../extensions/modes.ts");
 const { proposal } = await import("../identity/challenges-fixture.ts");
 const { itemRow, restart, setWall } = await import("./claim-fixture.ts");
 const { approved, credential, credentialOf, portFixture } = await import("./claim-port-fixture.ts");
 const { advance, finish } = await import("./settle-fixture.ts");
 const { observe } = await import("./scheduler-fixture.ts");
+const { policyHub } = await import("./extension-sets.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
 const { nativeTickPorts } = await import("../../src/outbox/native-tick.ts");
 const { SchedulerLoop } = await import("../../src/outbox/scheduler-loop.ts");
@@ -199,6 +201,34 @@ describe("a due item of the hub's own outbox", () => {
 		expect(stateOf(p, item.id)).toEqual(["NEEDS_REAPPROVAL", "new_reply"]);
 		expect([s.sent, s.told, s.errors, s.body.holds()]).toEqual([[], [], [], []]);
 	});
+
+	it.each(EXTENSION_MODES)(
+		"goes only if it is approved and a policy among the modules of the %s set adds nothing",
+		async (mode) => {
+			const p = await policyHub(mode);
+			opened.push(p);
+			const pending = proposal(p.f);
+			p.f.native.store.write((tx) =>
+				p.options.vault.createInTransaction(tx, credentialOf(pending), credential("email")),
+			);
+			const sent = await approved(p, "at", "email");
+			const item = await approved(p, "at", "email");
+			p.answer = ({ accountId }) =>
+				accountId === item.binding.accountId
+					? { kind: "deny", reason: "DYTEST reason" }
+					: { kind: "require", approvals: 1 };
+			const s = scheduler(p);
+			await s.run(MINUTE);
+			expect(s.sent).toEqual([sent.id]);
+			expect(stateOf(p, sent.id)).toEqual(["SENT", null]);
+			setWall(p.f, item.deliverBy + 1);
+			await s.tick();
+			expect(stateOf(p, item.id)[0]).toBe("NEEDS_REAPPROVAL");
+			expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
+			expect(stateOf(p, pending.id)).toEqual(["PENDING_APPROVAL", null]);
+			expect([s.sent, s.errors, s.body.holds()]).toEqual([[sent.id], [], []]);
+		},
+	);
 
 	it("is held, and its owner told, while its account needs a new token", async () => {
 		const p = await setup();

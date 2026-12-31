@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import type {
 	SendApprovalPolicy,
 	SendApprovalPolicyResult,
@@ -6,9 +6,13 @@ import type {
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
 requireLoopbackNetworkGuard();
+const { EXTENSION_MODES } = await import("../extensions/modes.ts");
 const { fixture, closeFixture, proposal, envelope, issue, counts, native } = await import(
 	"../identity/challenges-fixture.ts"
 );
+const { approvalRows, approveOnce, itemRow } = await import("./claim-fixture.ts");
+const { allow } = await import("./claim-port-fixture.ts");
+const { policyHub, REFUSALS } = await import("./extension-sets.ts");
 const fixtures: Awaited<ReturnType<typeof fixture>>[] = [];
 async function setup(policy?: SendApprovalPolicy) {
 	const f = await fixture(policy);
@@ -91,5 +95,39 @@ describe("native send policy refusal boundary", () => {
 			f.challenges.accept(f.device.peer, challenge.kind, envelope(f, challenge)),
 		).rejects.toMatchObject({ code: "POLICY_DENIED" });
 		expect(counts(f).approvals).toBe(0);
+	});
+});
+
+describe.each(EXTENSION_MODES)("an approval that asks the modules of the %s set", (mode) => {
+	let p: Awaited<ReturnType<typeof policyHub>>;
+	beforeAll(async () => {
+		p = await policyHub(mode);
+	});
+	afterEach(() => {
+		p.asked.splice(0);
+		p.answer = allow;
+	});
+	afterAll(() => p.close());
+
+	it("asks their policy once, about exactly this message", async () => {
+		const { id, record } = proposal(p.f, { flags: [{ code: "AGENT_AUTHORED", severity: "ack" }] }),
+			{ snapshot, flags, userId, accountId } = record,
+			challenge = issue(p.f, id, ["AGENT_AUTHORED"]);
+		await p.f.challenges.accept(p.f.device.peer, challenge.kind, envelope(p.f, challenge));
+		expect(p.asked).toEqual([{ phase: "propose", snapshot, flags, userId, accountId }]);
+	});
+
+	it.each(REFUSALS)("stores nothing if their policy %s", async (_, answer) => {
+		const { id } = proposal(p.f);
+		p.answer = answer;
+		await expect(approveOnce(p.f, id)).rejects.toMatchObject({
+			code: "POLICY_DENIED",
+			message: "POLICY_DENIED",
+		});
+		expect(approvalRows(p.f, id)).toEqual([]);
+		expect(itemRow(p.f, id).state).toBe("PENDING_APPROVAL");
+		p.answer = allow;
+		await approveOnce(p.f, id);
+		expect(itemRow(p.f, id).state).toBe("APPROVED");
 	});
 });
