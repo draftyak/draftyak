@@ -273,16 +273,21 @@ describe("an account that can't send", () => {
 	it("has its item cancelled once it is read-only, even if it may send again", async () => {
 		const p = await setup();
 		const item = await approved(p, "at", "email");
+		const { accountId } = item.binding;
+		setWall(p.f, item.notBefore - MINUTE);
 		const s = scheduler(p);
+		// The sweep of this tick finds nothing, and the next one is five minutes away.
+		await s.tick("start");
 		const mode = (value: "full" | "read_only") =>
-			p.f.replaceAccount(item.binding.accountId, (account) => ({ ...account, mode: value }));
+			p.f.replaceAccount(accountId, (account) => ({ ...account, mode: value }));
 		mode("read_only");
+		setWall(p.f, item.notBefore);
 		await s.tick();
 		expect(stateOf(p, item.id)).toEqual(["CANCELLED", null]);
 		expect(draftOf(p, item)).toEqual({ state: "open", locked: false });
 		mode("full");
 		await s.run(MINUTE);
-		expect([s.checks, s.reads, s.sent]).toEqual([[], [], []]);
+		expect([s.checks, s.reads, s.sent]).toEqual([[accountId], [], []]);
 		expect([s.told, s.errors, s.body.holds()]).toEqual([[], [], []]);
 	});
 
