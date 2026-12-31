@@ -14,15 +14,15 @@ const QUICK: Pace = Pace {
     look: Duration::from_millis(20),
     settle: Duration::from_millis(50),
 };
-pub(super) const NODE: &str = "hub-runtime/node";
+pub(crate) const NODE: &str = "hub-runtime/node";
 pub(super) const HUB: &str = "hub-runtime/hub/hub.mjs";
 pub(super) const LIST: &str = "hub-runtime/inventory.json";
 
 /// An installed app. Each release has longer files than the one before.
-pub(super) struct Installed(Folder);
+pub(crate) struct Installed(Folder);
 
 impl Installed {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let installed = Self(Folder::new());
         fs::create_dir_all(installed.0.join("hub-runtime/hub")).unwrap();
         installed.put(1, [NODE, HUB, LIST, "draftyak"]);
@@ -30,7 +30,7 @@ impl Installed {
     }
 
     /// Puts these files of a release in place, one after the other and with the release's time.
-    pub(super) fn put<const N: usize>(&self, release: usize, files: [&str; N]) {
+    pub(crate) fn put<const N: usize>(&self, release: usize, files: [&str; N]) {
         let built = UNIX_EPOCH + Duration::from_secs(1_790_000_000 + release as u64);
         for file in files {
             let bytes = match file {
@@ -54,7 +54,7 @@ impl Installed {
             .into_bytes()
     }
 
-    pub(super) fn start(&self) -> Arc<Upgrade> {
+    pub(crate) fn start(&self) -> Arc<Upgrade> {
         let files = Files {
             program: self.0.join("draftyak"),
             runtime: self.0.join("hub-runtime"),
@@ -73,11 +73,13 @@ fn watched(upgrade: &Arc<Upgrade>) -> Receiver<()> {
     restarts
 }
 
-/// Asks for the start material and says why there was none.
+/// Asks for the start material and says why there was none. A hub without it gets the same answer.
 fn hub_start(upgrade: &Arc<Upgrade>) -> Result<(), Option<&'static str>> {
     let material = || Ok(StartFrame::new(&[0x5a; 32], &[1; 16], None));
     let given = upgrade.guard(material).start_frame();
-    given.map(drop).map_err(|_| upgrade.refusal())
+    let given = given.map(drop).map_err(|_| upgrade.refusal());
+    assert_eq!(upgrade.check().map_err(Some), given);
+    given
 }
 
 const CHANGED: Result<(), Option<&str>> = Err(Some(APP_FILES_CHANGED));

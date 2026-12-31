@@ -42,6 +42,7 @@ use crate::transport_adapter::HubClient;
 use crate::tray;
 use crate::tray::hub::HubEvents;
 use crate::trust::{HubStanding, HubTrust};
+use crate::upgrade::{Upgrade, desktop::noted};
 
 const UNAVAILABLE: &str = "HUB_HOST_UNAVAILABLE";
 const ASK_AGAIN: Duration = Duration::from_secs(30);
@@ -53,13 +54,13 @@ pub(crate) fn manage<R: Runtime>(
 ) -> Result<(), &'static str> {
     let scope = choice.store_scope().map_err(StoreError::code)?;
     let keeper = onboarding::native::keeper(app, scope.clone());
-    let restores = Arc::new(Restores::new(restore_parts(app, choice)?));
+    let upgrade = noted(app).ok_or(UNAVAILABLE)?;
+    let restores = Arc::new(Restores::new(restore_parts(app, choice, upgrade.clone())?));
     let recovery = for_every_start(keeper.clone(), restores.clone());
     let (material, on_ready) = bootstrap::for_app(app, choice, recovery)?;
     let settled = restores.clone();
     let material = material.settling(move || settled.settle());
     let refusal = material.last_refusal();
-    let upgrade = crate::upgrade::desktop::noted(app).ok_or(UNAVAILABLE)?;
     let material = upgrade.guard(material);
     let (own, holder) = (app.clone(), app.clone());
     let parts = Parts {
@@ -81,6 +82,7 @@ pub(crate) fn manage<R: Runtime>(
 fn restore_parts<R: Runtime>(
     app: &AppHandle<R>,
     choice: &ProfileChoice,
+    upgrade: Arc<Upgrade>,
 ) -> Result<restore::Parts, &'static str> {
     let scope = choice.store_scope().map_err(StoreError::code)?;
     let (holder, own) = (app.clone(), app.clone());
@@ -90,7 +92,10 @@ fn restore_parts<R: Runtime>(
             let store = NativeHubMasterKeyStore::open_profile(&scope).map_err(StoreError::code)?;
             Ok(Box::new(store))
         }),
-        launch: Box::new(move |data| sidecar::desktop::launch_in(&own, data)),
+        launch: Box::new(move |data| {
+            upgrade.check()?;
+            sidecar::desktop::launch_in(&own, data)
+        }),
         secret: Box::new(|| random_bootstrap_secret().map_err(SidecarError::code)),
         policy: Policy::default(),
     })

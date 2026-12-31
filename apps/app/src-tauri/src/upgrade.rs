@@ -174,6 +174,15 @@ impl Upgrade {
         }
     }
 
+    /// The same check for a hub that is started without this material.
+    pub fn check(&self) -> Result<(), &'static str> {
+        if self.may_start() {
+            Ok(())
+        } else {
+            Err(APP_FILES_CHANGED)
+        }
+    }
+
     fn may_start(&self) -> bool {
         let Some(own) = &self.own else {
             return true;
@@ -195,4 +204,4 @@ impl Upgrade {
 
 #[cfg(test)]
 #[path = "upgrade/tests.rs"]
-mod tests;
+pub(crate) mod tests;
