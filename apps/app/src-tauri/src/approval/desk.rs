@@ -27,6 +27,8 @@ pub const PANEL_CLOSED: &str = "PANEL_CLOSED";
 pub const PANEL_CHANGED: &str = "PANEL_CHANGED";
 /// Another press is still running.
 pub const PANEL_BUSY: &str = "PANEL_BUSY";
+/// The form took another one's place, and nobody can have read it yet.
+pub const PANEL_TOO_SOON: &str = "PANEL_TOO_SOON";
 /// The window already shows another matter.
 pub const APPROVAL_WINDOW_BUSY: &str = "APPROVAL_WINDOW_BUSY";
 /// The form doesn't offer the action, or has it switched off.
@@ -37,6 +39,8 @@ pub const PANEL_INPUT_REFUSED: &str = "PANEL_INPUT_REFUSED";
 pub const PANEL_CHECK_REQUIRED: &str = "PANEL_CHECK_REQUIRED";
 
 const SECOND: Duration = Duration::from_secs(1);
+/// So long on show, a form with nothing left to do counts as read.
+const READ: Duration = Duration::from_secs(5);
 
 /// What a new panel must not end.
 #[derive(Clone, Copy)]
@@ -66,9 +70,18 @@ struct Open {
     press: Option<Life>,
     /// Something changed at the hub since the panel was last asked.
     news: bool,
+    /// It took another matter's place, and no press of its own has followed yet. What the owner
+    /// types or clicks may still be meant for the one before.
+    replaced: bool,
+    /// When the page first had the form on show.
+    seen: Option<Instant>,
 }
 
 impl Open {
+    fn was_shown_for(&self, time: Duration) -> bool {
+        self.seen.is_some_and(|since| since.elapsed() >= time)
+    }
+
     /// A panel that is away is closed by whoever has it.
     fn end(self) {
         if let Some(press) = self.press {
@@ -114,6 +127,8 @@ enum Shown<'a> {
     Open {
         serial: u64,
         busy: bool,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        replaced: bool,
         form: &'a Form,
     },
 }
@@ -217,6 +232,7 @@ impl Desk {
 
     fn put(&self, mut panel: Box<dyn Panel>, spare: Spare) -> Result<u64, &'static str> {
         let form = Arc::new(panel.form());
+        let mut replaced = false;
         let mut state = self.lock();
         loop {
             let refusal = state.open.as_ref().and_then(|open| match spare {
@@ -232,6 +248,7 @@ impl Desk {
             let Some(old) = state.open.take() else {
                 break;
             };
+            replaced |= !(old.form.is_over() && old.was_shown_for(READ));
             state.serial += 1;
             drop(state);
             old.end();
@@ -245,6 +262,8 @@ impl Desk {
             panel: Some(panel),
             press: None,
             news: false,
+            replaced,
+            seen: None,
         });
         drop(state);
         self.0.changed.notify_all();
@@ -304,6 +323,9 @@ impl Desk {
         }
         if open.panel.is_none() {
             return Err(PANEL_BUSY);
+        }
+        if open.replaced && !open.was_shown_for(SECOND) {
+            return Err(PANEL_TOO_SOON);
         }
         check(&open.form, &press, clock)?;
         let life = Life::default();
@@ -405,8 +427,14 @@ impl Desk {
             return held.end();
         };
         open.panel = held.panel.take();
-        open.press = None;
+        if open.press.take().is_some() {
+            open.replaced = false;
+        }
         if let Some(form) = form {
+            // News of a finished matter needn't be read before another one takes its place.
+            if !(open.form.is_over() && form.is_over()) {
+                open.seen = None;
+            }
             open.form = Arc::new(form);
             state.serial += 1;
         }
@@ -433,16 +461,19 @@ impl Desk {
 
     fn answer(&self) -> Option<Page> {
         let (serial, open) = {
-            let state = self.lock();
-            let open = state.open.as_ref();
-            let open = open.map(|open| (open.form.clone(), open.press.is_some()));
+            let mut state = self.lock();
+            let open = state.open.as_mut().map(|open| {
+                open.seen.get_or_insert_with(Instant::now);
+                (open.form.clone(), open.press.is_some(), open.replaced)
+            });
             (state.serial, open)
         };
         json(&match &open {
             None => Shown::Empty { serial },
-            Some((form, busy)) => Shown::Open {
+            Some((form, busy, replaced)) => Shown::Open {
                 serial,
                 busy: *busy,
+                replaced: *replaced,
                 form,
             },
         })

@@ -139,6 +139,7 @@ async fn the_browser_test_loads_the_forms_for_secrets() {
         desk.open(panel);
         let form = json!({"review": page("/review.json"), "clock": page("/clock.json")});
         forms.insert(name.to_owned(), form);
+        desk.clear();
     }
     let forms = Value::Object(forms);
     let expected: Value = serde_json::from_str(include_str!("fixtures/secret-forms.json")).unwrap();

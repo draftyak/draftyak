@@ -39,8 +39,9 @@ fn turn() -> MutexGuard<'static, ()> {
 
 /// Puts `panel` in the approval window, brings that to the front and waits until it is there. A press
 /// that is still running keeps its window, and so does a form that asks for a key: then `panel` is
-/// closed and the answer is `PANEL_BUSY`. Not from a synchronous command or an event handler, because
-/// building a window there hangs on Windows, and from async code only through `spawn_blocking`.
+/// closed and the answer is `PANEL_BUSY`. Any other form gives way, and the desk marks the one that
+/// comes. Not from a synchronous command or an event handler, because building a window there hangs
+/// on Windows, and from async code only through `spawn_blocking`.
 pub fn open_panel<R: Runtime>(
     app: &AppHandle<R>,
     panel: Box<dyn Panel>,

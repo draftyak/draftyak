@@ -46,7 +46,7 @@ interface Form {
 	waiting: boolean;
 }
 interface State {
-	review: { serial: number; state: string; busy?: boolean; form?: Form };
+	review: { serial: number; state: string; busy?: boolean; replaced?: boolean; form?: Form };
 	clock: {
 		serial: number;
 		busy: boolean;
@@ -73,6 +73,12 @@ function again(from: State, form: Partial<Form> = {}, clock: Partial<State["cloc
 		review: { ...from.review, serial, form: { ...from.review.form, ...form } },
 		clock: { ...from.clock, ...clock, serial },
 	};
+}
+
+/** The same with the app's mark of a form that took another one's place. */
+function replacing(from: State, form: Partial<Form> = {}): State {
+	const next = again(from, form);
+	return { ...next, review: { ...next.review, replaced: true } };
 }
 
 /** The review of a chat message with another message in it. */
@@ -445,6 +451,106 @@ it("forgets the PIN when it goes out of sight, and an entry only with its form",
 	await update(states.form);
 	await browserExpect(page.getByRole("heading", { level: 1 })).toHaveText("Sample form");
 	expect(await entered()).toEqual(["", ""]);
+});
+
+const pinField = () => page.getByLabel("PIN", { exact: true });
+const title = () => page.getByRole("heading", { level: 1 });
+const warning = () => page.getByRole("alert").filter({ hasText: "This took the place of" });
+/** The sample form with nothing to fill in but the PIN. */
+function pinForm(name: string): State {
+	const pin = { kind: "secret", name: "pin", label: "PIN", digits: true, max: 8 };
+	return again(states.form, { title: name, blocks: [pin] });
+}
+
+it("gives a form that took another one's place nothing that was typed for that one", async () => {
+	const before = pinForm("Pair a device");
+	const next = replacing(before, { title: "Disconnect this account" });
+	await page.clock.install({ time: 0 });
+	await open(before);
+	await page.clock.pauseAt(60_000);
+	// The app loads the page anew for the next form. The page can also come upon it by itself.
+	for (const arrive of [update, open]) {
+		await open(before);
+		await browserExpect(pinField()).toBeFocused();
+		await browserExpect(warning()).toHaveCount(0);
+		await page.keyboard.type("123");
+		await browserExpect(pinField()).toHaveValue("123");
+
+		await arrive(next);
+		await browserExpect(title()).toHaveText("Disconnect this account");
+		await browserExpect(warning()).toHaveCount(1);
+		for (const wait of [0, 1_000, 5_000]) {
+			await page.clock.fastForward(wait);
+			await browserExpect(title()).toBeFocused();
+			await page.keyboard.type("123456");
+			await page.keyboard.press("Enter");
+			await browserExpect(pinField()).toHaveValue("");
+		}
+		expect(asked).toEqual([]);
+	}
+	await pinField().fill("123456");
+	await pinField().press("Enter");
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]?.body).toMatchObject({
+		serial: next.review.serial,
+		action: "go",
+		typed: { pin: "123456" },
+	});
+});
+
+it("takes no click and no tick in the first second in another form's place", async () => {
+	await page.clock.install({ time: 0 });
+	await open(states.form);
+	await page.clock.pauseAt(60_000);
+	const box = page.getByRole("checkbox", { name: /^I have checked it/ });
+	const forget = button("Forget");
+	await fillForm();
+	await update(replacing(states.form));
+	await browserExpect(warning()).toHaveCount(1);
+	// Entries stay with their own form, also when the next one has the same title.
+	expect(await entered()).toEqual(["", ""]);
+	await page.clock.fastForward(1_000);
+	for (const control of [box, forget, button("Go on"), pinField()]) {
+		await browserExpect(control).toBeDisabled();
+		await control.click({ force: true });
+	}
+	await browserExpect(box).not.toBeChecked();
+	await browserExpect(pinField()).not.toBeFocused();
+	await browserExpect(button("Close window")).toBeEnabled();
+	await page.clock.fastForward(500);
+	await box.check();
+	await browserExpect(button("Go on")).toBeEnabled();
+
+	const plain = [{ kind: "text", text: "This computer's keys are deleted." }];
+	await open(replacing(states.form, { title: "Forget hub", blocks: plain }));
+	await browserExpect(warning()).toHaveCount(1);
+	await forget.click({ force: true });
+	await page.clock.fastForward(1_500);
+	expect(asked).toEqual([]);
+	await forget.click();
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]?.body).toMatchObject({ action: "forget" });
+});
+
+it("says that it took another form's place until a press of its own", async () => {
+	const first = replacing(pinForm("Disconnect this account"));
+	await open(first);
+	await pinField().fill("123");
+	const changed = replacing(first);
+	await update(changed);
+	await browserExpect(pinField()).toHaveValue("");
+	await browserExpect(warning()).toHaveCount(1);
+	await browserExpect(title()).toBeFocused();
+
+	await pinField().fill("123456");
+	await pinField().press("Enter");
+	await browserExpect.poll(() => asked.length).toBe(1);
+	expect(asked[0]?.body).toMatchObject({ serial: changed.review.serial });
+	state = again(pinForm("Disconnect this account"), { problem: "That PIN isn't right." });
+	asked[0]?.answer();
+	await browserExpect(page.getByRole("alert")).toHaveText("That PIN isn't right.");
+	await browserExpect(pinField()).toBeFocused();
+	await browserExpect(pinField()).toBeEnabled();
 });
 
 it("takes pasted text for an entry only, and only digits for a PIN", async () => {

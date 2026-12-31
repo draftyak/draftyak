@@ -8,6 +8,9 @@
 	// Keys are copied from another window, so they stay while this one is left for that. Slack's
 	// second token first has to be made there, which takes some minutes.
 	const AWAY_MS = 300_000;
+	// So long a form that took another one's place takes nothing. The app refuses its presses for
+	// almost as long.
+	const UNREAD_MS = 1200;
 	const main = document.querySelector("main");
 	// The number of the form on show: undefined at first, null after a failure.
 	let serial;
@@ -19,6 +22,8 @@
 	let pressing = false;
 	let busy = false;
 	let blocked = false;
+	let unread = false;
+	let untilRead;
 	// The controls of the form on show, by the names that the app gave them.
 	const typed = new Map();
 	const ticks = new Map();
@@ -247,12 +252,13 @@
 	};
 	const arrange = () => {
 		const waits = pressing || busy;
+		const off = waits || unread;
 		const missing = [...ticks.values()].some(
 			({ control, required }) => required && !control.checked,
 		);
-		for (const { control } of [...typed.values(), ...ticks.values()]) control.disabled = waits;
+		for (const { control } of [...typed.values(), ...ticks.values()]) control.disabled = off;
 		for (const { control, enabled, style } of buttons) {
-			control.disabled = waits || !enabled || (style === "main" && (blocked || missing));
+			control.disabled = off || !enabled || (style === "main" && (blocked || missing));
 		}
 		// The form's own way out may not be open while it works.
 		closing.hidden = !waits && buttons.some(({ action }) => /^(?:cancel|close)$/.test(action));
@@ -382,11 +388,11 @@
 		main.setAttribute("aria-busy", "false");
 	};
 
-	const draw = (next) => {
+	const draw = (next, replaced) => {
 		// Entries stay when the same form comes again. Secrets never do.
 		const kept = new Map();
 		let active;
-		if (next && next.title === form?.title) {
+		if (next && !replaced && next.title === form?.title) {
 			for (const [name, { control, secret }] of typed) {
 				if (secret) continue;
 				kept.set(name, control.value);
@@ -398,6 +404,8 @@
 		typed.clear();
 		ticks.clear();
 		buttons = [];
+		clearTimeout(untilRead);
+		unread = Boolean(replaced);
 		state.replaceChildren();
 		timing.replaceChildren();
 		refused.replaceChildren();
@@ -406,20 +414,31 @@
 			main.querySelector("h1").focus();
 			return;
 		}
+		const warning = unread
+			? [problem("This took the place of what was open here before. Read it before you go on.")]
+			: [];
 		// A problem stands right above what has to be done about it.
 		const alert = next.problem ? [problem(next.problem)] : [];
 		const first = next.blocks.findIndex(({ kind }) => /^(?:secret|entry|check)$/.test(kind));
 		const parts = next.blocks.map((block) => blocks[block.kind](block));
 		parts.splice(first < 0 ? parts.length : first, 0, alert);
 		const actions = make("div", "actions", ...next.buttons.map(button), closing);
-		show(heading(next.title), ...parts.flat(), refused, working, actions);
+		show(heading(next.title), ...warning, ...parts.flat(), refused, working, actions);
+		if (unread) {
+			arrange();
+			untilRead = setTimeout(() => {
+				unread = false;
+				arrange();
+			}, UNREAD_MS);
+		}
 		for (const [name, value] of kept) {
 			const again = typed.get(name);
 			if (again && !again.secret) again.control.value = value;
 		}
 		const control = main.querySelector("input");
-		// A message is read from its top, before anything is typed for it.
-		const reading = next.blocks.some(({ kind }) => kind === "review") && !next.problem;
+		// A message is read from its top, before anything is typed for it. So is a form that took
+		// another one's place: the digits that come now may be meant for that one.
+		const reading = unread || (next.blocks.some(({ kind }) => kind === "review") && !next.problem);
 		const focused = typed.get(active)?.control ?? (reading ? undefined : control);
 		(focused ?? main.querySelector("h1")).focus({ preventScroll: alert.length > 0 });
 		for (const element of alert) element.scrollIntoView({ block: "center" });
@@ -429,7 +448,7 @@
 		const answer = await load("review.json");
 		serial = answer.serial;
 		lastClock = "";
-		draw(answer.state === "open" ? answer.form : undefined);
+		draw(answer.state === "open" ? answer.form : undefined, answer.replaced);
 	};
 
 	const schedule = () => {

@@ -406,6 +406,7 @@ fn the_browser_test_loads_what_the_desk_answers() {
             "review": data(&desk, "/review.json", &now), "clock": data(&desk, "/clock.json", &now)
         });
         states.insert(name.into(), state);
+        desk.clear();
     }
     let states = Value::Object(states);
     let expected: Value = serde_json::from_str(include_str!("fixtures/window.json")).unwrap();
