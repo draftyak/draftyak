@@ -1,4 +1,9 @@
-import { isExactAddress } from "@draftyak/protocol/device-api";
+import {
+	isExactAddress,
+	LINK_ADDRESS_MAX,
+	MESSAGE_LINKS_MAX,
+	MessageLink,
+} from "@draftyak/protocol/device-api";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { readHtml } from "../src/html.ts";
@@ -16,7 +21,9 @@ describe("the address of a link", () => {
 		["https:example.com", "https://example.com/"],
 		["https://example.com\\@other.example", "https://example.com/@other.example"],
 		["https://b\u00fccher.example/\u00e4 b", "https://xn--bcher-kva.example/%C3%A4%20b"],
-		["https://ex\u200bample.com/\u202ea", "https://example.com/a"],
+		["https://ex\u200bample.com/\u202ea", "https://example.com/%E2%80%AEa"],
+		["https://example.com/a\u200cb", "https://example.com/a%E2%80%8Cb"],
+		["https://\u0dc1\u0dca\u200d\u0dbb\u0dd3.com/", "https://xn--10cl1a0b660p.com/"],
 		[
 			'https://example.com/a|b?{c}=`d`^#"<>',
 			"https://example.com/a%7Cb?%7Bc%7D=%60d%60%5E#%22%3C%3E",
@@ -40,6 +47,8 @@ describe("the address of a link", () => {
 		["an empty label", "http://a..example/", "a..example"],
 		["a label of 64 characters", `http://${LONG}.example/`, `${LONG}.example`],
 		["a sign that no name holds", "http://a!b.example/", "a!b.example"],
+		["an invisible sign that no name holds", "https://ex\u202eample.com/", "example.com"],
+		["an invisible sign before it", "\u200bhttps://example.com/", "example.com"],
 	])("is missing for a link with %s", (_what, value, host) => {
 		expect(linkTarget(value)).toEqual({ host });
 	});
@@ -73,6 +82,8 @@ describe("the address of a link", () => {
 					const target = linkTarget(`${scheme}${name}${port}/${rest}`);
 					if (target?.address === undefined) return;
 					expect(linkTarget(target.address)).toEqual(target);
+					const answer = { messageId: "0".repeat(26), link: MAX_LINKS, address: target.address };
+					expect(MessageLink.safeParse(answer).success, target.address).toBe(true);
 					expect(target.address).toMatch(/^https?:\/\/[^@/?#"<>\\^`{|}]+\/[!#-;=?-[\]_a-z~]*$/);
 					if (/^\[|^[\d.]+$/.test(target.host))
 						expect(isExactAddress(`${target.host}:1`)).toBe(true);
@@ -84,6 +95,16 @@ describe("the address of a link", () => {
 });
 
 describe("the numbers of a message's links", () => {
+	it("keep to the limits of the device contract", () => {
+		expect([MAX_LINKS, MAX_LINK_ADDRESS]).toEqual([MESSAGE_LINKS_MAX, LINK_ADDRESS_MAX]);
+	});
+	it("tell two pages apart that differ in a sign that can't be seen", () => {
+		const { body, linkAddresses } = readHtml(
+			'<a href="https://a.example/xy">1</a><a href="https://a.example/x\u200cy">2</a>',
+		);
+		expect(linkAddresses).toEqual(["https://a.example/xy", "https://a.example/x%E2%80%8Cy"]);
+		expect(body.links.map(({ index }) => index)).toEqual([1, 2]);
+	});
 	it("count the addresses in the order of the text", () => {
 		const { body, linkAddresses } = readHtml(
 			'<a href="https://b.example/2">https://b.example/1</a> and https://a.example, <a href="https://B.example/1">one</a>',
