@@ -92,6 +92,20 @@ fn command(role: &str) -> ContainedCommand {
     }
 }
 
+/// The same command, but SIGTERM neither ends it nor what it starts.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ignoring_sigterm(command: ContainedCommand) -> ContainedCommand {
+    let mut arguments: Vec<OsString> = vec!["-c".into(), r#"trap '' TERM; exec "$0" "$@""#.into()];
+    arguments.push(command.program.into());
+    arguments.extend(command.arguments);
+    ContainedCommand {
+        program: "/bin/sh".into(),
+        arguments,
+        environment: command.environment,
+        directory: command.directory,
+    }
+}
+
 fn plain_command(role: &str) -> Command {
     let command = command(role);
     let mut plain = Command::new(command.program);
@@ -136,10 +150,25 @@ fn role() {
             leaf.wait().expect("wait for the leaf");
             forever();
         }
-        "app" => {
+        "worker" => {
+            writeln!(meeting, "child").expect("report the child");
+            let mut leaf = plain_command(&format!("leaf:{port}"))
+                .spawn()
+                .expect("start a leaf");
+            thread::spawn(move || leaf.wait());
+            io::stdin()
+                .read_to_end(&mut Vec::new())
+                .expect("wait for the end of the input");
+            thread::sleep(Duration::from_secs(1));
+            writeln!(meeting, "finished").expect("report the end of the work");
+        }
+        "app" | "app-with-worker" => {
             writeln!(meeting, "app").expect("report the owner");
-            let _child =
-                ContainedChild::spawn(&command(&format!("child:{port}"))).expect("start a child");
+            let child = if name == "app" { "child" } else { "worker" };
+            let child = command(&format!("{child}:{port}"));
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let child = ignoring_sigterm(child);
+            let _child = ContainedChild::spawn(&child).expect("start a child");
             forever();
         }
         other => panic!("unknown role {other}"),
@@ -215,10 +244,8 @@ impl Drop for Owner {
     }
 }
 
-#[test]
-fn nothing_outlives_an_owner_that_is_killed() {
-    let meeting = Meeting::open();
-    let owner = plain_command(&meeting.role("app"))
+fn start_owner(meeting: &Meeting, role: &str) -> (Owner, [TcpStream; 2]) {
+    let owner = plain_command(&meeting.role(role))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -226,9 +253,29 @@ fn nothing_outlives_an_owner_that_is_killed() {
         .map(Owner)
         .expect("start an owner");
     assert_eq!(meeting.arrival().0, "app");
-    let streams = meeting.child_and_leaf();
+    (owner, meeting.child_and_leaf())
+}
+
+#[test]
+fn nothing_outlives_an_owner_that_is_killed() {
+    let meeting = Meeting::open();
+    let (owner, streams) = start_owner(&meeting, "app");
     drop(owner);
     assert_gone(streams);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_child_may_finish_its_work_after_its_owner_is_killed() {
+    let meeting = Meeting::open();
+    let (owner, [child, leaf]) = start_owner(&meeting, "app-with-worker");
+    drop(owner);
+    let mut last = String::new();
+    BufReader::new(&child)
+        .read_line(&mut last)
+        .expect("read what the child still says");
+    assert_eq!(last.trim_end(), "finished");
+    assert_gone([child, leaf]);
 }
 
 #[test]

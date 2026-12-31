@@ -28,11 +28,12 @@ pub struct ContainedCommand {
     pub directory: PathBuf,
 }
 
-/// Dropping it ends the child. If this process dies first, the operating system or, on macOS and
-/// Linux, a watcher process ends it.
+/// Dropping it ends the child. If this process dies first, Windows ends the child at once. On macOS
+/// and Linux the child's input ends, and a watcher process ends the child if it hasn't finished
+/// after four seconds.
 ///
-/// On Linux, start it from a thread that outlives the child: the kernel also ends the child when
-/// the thread that started it exits.
+/// On Linux, start it from a thread that outlives the child: the kernel also asks the child to end,
+/// with SIGTERM, when the thread that started it exits.
 #[must_use = "dropping a contained child ends it"]
 pub struct ContainedChild {
     child: Child,

@@ -1,4 +1,4 @@
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::time::Instant;
@@ -11,9 +11,19 @@ use rustix::process::{
 
 use super::{pause, wait_until};
 
-// Waits for the end of its input, which comes when this process closes the pipe or dies, and then
-// ends its own process group. Every command in it is built into the shell.
-const WATCHER: &str = "trap '' HUP INT TERM; read -r line; kill -KILL 0";
+// Reads the child's id and then waits for the end of its input, which comes when this process
+// closes the pipe or dies. From then on the child has four seconds to finish: systemd may kill
+// what is left of an app after five. The trap on EXIT ends the whole process group, also when the
+// shell can't go on. Only `sleep` isn't built into the shell.
+const WATCHER: &str = r#"
+trap '' HUP INT TERM
+trap 'kill -KILL 0' EXIT
+read -r child
+read -r line
+for half in 1 2 3 4 5 6 7 8; do
+    kill -0 "$child" && /bin/sleep 0.5 || break
+done
+"#;
 
 /// A process group led by a small watcher. The child joins the group, so the watcher can end the
 /// child and what it started even when they ignore the end of their own input.
@@ -21,8 +31,8 @@ pub(super) struct Containment {
     watcher: Child,
     pub(super) group: Pid,
     signalled: bool,
-    // The watcher runs until this closes.
-    _lifeline: Option<ChildStdin>,
+    // The watcher ends the group soon after this closes.
+    lifeline: Option<ChildStdin>,
 }
 
 impl Containment {
@@ -38,7 +48,7 @@ impl Containment {
             .spawn()?;
         let mut containment = Self {
             group: Pid::from_child(&watcher),
-            _lifeline: watcher.stdin.take(),
+            lifeline: watcher.stdin.take(),
             watcher,
             signalled: false,
         };
@@ -46,22 +56,29 @@ impl Containment {
         #[cfg(target_os = "linux")]
         end_with_starting_thread(&mut command);
         let started = command.spawn().and_then(|mut child| {
-            match getpgid(Some(Pid::from_child(&child))) {
-                Ok(group) if group == containment.group => Ok(child),
-                // macOS no longer names the group of a child that has already exited.
-                Err(Errno::SRCH) => Ok(child),
-                _ => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    Err(ErrorKind::PermissionDenied.into())
-                }
+            let admitted = containment.admit(&child);
+            if admitted.is_err() {
+                let _ = child.kill();
+                let _ = child.wait();
             }
+            admitted.map(|()| child)
         });
         if started.is_err() {
-            let _ = containment.watcher.kill();
+            let _ = kill_process_group(containment.group, Signal::KILL);
             let _ = containment.watcher.wait();
         }
         started.map(|child| (child, containment))
+    }
+
+    fn admit(&mut self, child: &Child) -> io::Result<()> {
+        match getpgid(Some(Pid::from_child(child))) {
+            Ok(group) if group == self.group => {}
+            // macOS no longer names the group of a child that has already exited.
+            Err(Errno::SRCH) => {}
+            _ => return Err(ErrorKind::PermissionDenied.into()),
+        }
+        let lifeline = self.lifeline.as_mut().ok_or(ErrorKind::BrokenPipe)?;
+        writeln!(lifeline, "{}", child.id())
     }
 
     pub(super) fn check(&mut self) -> io::Result<()> {
@@ -105,7 +122,7 @@ fn nobody_left(signalled: Result<(), Errno>) -> io::Result<bool> {
 fn end_with_starting_thread(command: &mut Command) {
     let parent = rustix::process::getpid();
     let prepare = move || {
-        rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
+        rustix::process::set_parent_process_death_signal(Some(Signal::TERM))?;
         if rustix::process::getppid() == Some(parent) {
             Ok(())
         } else {
