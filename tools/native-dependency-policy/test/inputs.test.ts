@@ -797,6 +797,11 @@ describe.each([
 		199,
 		"124d3ac6264d5d1e4270fb1008a4b34a946b57577f807767724a1fcaf03d2d80",
 	],
+	[
+		["draftyak-native-profile-resource", "draftyak-recovery-capsule", "draftyak-sidecar-platform"],
+		228,
+		"164e5ef71d7034606fedeace3299bcf5cc9018d84bee9f09649f692050c88987",
+	],
 ])("the exact captured workspace that adds %j", (names, bytes, sha256) => {
 	beforeEach(() => selectAdded(names));
 

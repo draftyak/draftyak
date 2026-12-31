@@ -100,11 +100,11 @@ const identity = (row: unknown, name: string, version: string): boolean =>
 /** Input must be the genuine in-process CargoGraphProjection; this pure check cannot establish origin. */
 export function assertProposedMobileGraph(value: unknown): void {
 	const g = object(value, ["version", "digest", "packageCount", "tuplePayload", "ancestorDigests"]);
-	if (g.version !== 1 || g.digest !== GRAPH || g.packageCount !== 535) fail();
+	if (g.version !== 1 || g.digest !== GRAPH || g.packageCount !== 536) fail();
 	const p: GraphTuple = tuple(g.tuplePayload) as GraphTuple;
 	if (!Array.isArray(p) || p.length !== 5 || p[0] !== "graph" || p[1] !== 1) fail();
 	if (!Array.isArray(p[2]) || p[2].length !== 6 || p[2][0] !== true || p[2][1] !== true) fail();
-	if (!Array.isArray(p[3]) || p[3].length !== 535 || !Array.isArray(p[4])) fail();
+	if (!Array.isArray(p[3]) || p[3].length !== 536 || !Array.isArray(p[4])) fail();
 	if (digest("graph", p) !== GRAPH) fail(); // Never accept a caller's claimed digest alone.
 	let packages: number = 0,
 		parents: number = 0;
@@ -145,7 +145,7 @@ export function assertProposedMobileGraph(value: unknown): void {
 		if (
 			!Number.isSafeInteger(a.packageCount) ||
 			(a.packageCount as number) < 1 ||
-			(a.packageCount as number) > 535 ||
+			(a.packageCount as number) > 536 ||
 			!Array.isArray(p) ||
 			p.length !== 6 ||
 			p[0] !== "ancestor" ||
