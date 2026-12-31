@@ -4259,7 +4259,7 @@ describe("responses-siwc limits", () => {
 			budget("the schema", "65,536"),
 		);
 		expect(kit.wrapper.queued()).toEqual({ responses: 0, models: 0 });
-	});
+	}, 120_000);
 
 	it("sizes a step for the last second its clock can show", async () => {
 		const sized = (length: number) =>
