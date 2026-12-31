@@ -10,11 +10,18 @@ import {
 	pairFixture,
 	sendFixture,
 } from "../../scripts/vectors/device-api/cases.ts";
-import { checkChallenge, checkRouteResponseBytes, SendReview } from "../../src/device-api.ts";
+import {
+	checkChallenge,
+	checkHubKeyChain,
+	checkRouteResponseBytes,
+	HUB_KEY_ROTATIONS_MAX,
+	SendReview,
+} from "../../src/device-api.ts";
 import { flagsHash } from "../../src/flags.ts";
 import { jcsSha256 } from "../../src/hash.ts";
 import { canonicalize } from "../../src/jcs.ts";
 import { contentHash, SendSnapshotV1 } from "../../src/snapshot.ts";
+import { chainOf, type HubKey, hubKey } from "../hub-key-fixtures.ts";
 import { startXcheck, type Xcheck } from "./xcheck.ts";
 
 const directory = path.resolve(import.meta.dirname, "../../../../spec/vectors/device-api");
@@ -114,6 +121,29 @@ describe("cross-language device API", () => {
 				receivedHex: overCap.toString("hex"),
 			}),
 		).toEqual({ valid: false });
+	});
+	it("refuses more changes of the hub's key than a hub ever makes in both languages", {
+		tags: ["requires:cargo"],
+	}, async () => {
+		const keys = Array.from({ length: HUB_KEY_ROTATIONS_MAX + 2 }, hubKey);
+		const chain = chainOf(keys);
+		// Both are signed rightly and end at the server's key: only the number differs.
+		for (const [count, valid] of [
+			[2, true],
+			[HUB_KEY_ROTATIONS_MAX + 1, false],
+		] as const) {
+			const rotations = chain.slice(0, count);
+			const context = {
+				hub: (keys[0] as HubKey).hub,
+				epoch: 1,
+				server: (keys[count] as HubKey).hub,
+			};
+			expect(rotations).toHaveLength(count);
+			expect(checkHubKeyChain(rotations, context)).toBe(valid);
+			expect(
+				await checker.run("device-api", { action: "hub-key-chain", rotations, context }),
+			).toEqual({ valid });
+		}
 	});
 	it("compares random review and challenge hashes and binding refusals in both languages", {
 		tags: ["requires:cargo"],

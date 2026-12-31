@@ -6,6 +6,7 @@ import {
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
+	HOST_SAVE_TOTAL_TIMEOUT_MS,
 	type HostErrorCode,
 	type HostFetchParams,
 	type HostNotification,
@@ -183,6 +184,7 @@ export function hostFetch(
 	// Internal per-call binding, not a public fetch option or native authorization.
 	lookupScope?: Readonly<{ lookupPermit?: LookupPermit }>,
 	draft?: DraftCall,
+	saving = false,
 ): HostFetch {
 	const scoped = lookupScope !== undefined;
 	const lookupPermit = lookupScope?.lookupPermit;
@@ -267,12 +269,14 @@ export function hostFetch(
 			// Header latency consumes the same request budget as the streamed body.
 			const expire = (): void => abort("TIMEOUT");
 			const streamed = stream === true ? draft : undefined;
+			const saved = saving && saveAs !== undefined;
 			deadline = streamed
 				? streamed.request(expire, HOST_DRAFT_TOTAL_TIMEOUT_MS)
-				: startDeadline(expire, HOST_REQUEST_TIMEOUT_MS);
+				: startDeadline(expire, saved ? HOST_SAVE_TOTAL_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS);
 			const result = await host.request("host/fetch", params, {
 				signal: AbortSignal.any([signal, requestAbort.signal]),
 				...(streamed ? { draft: streamed } : {}),
+				...(saved ? { saving } : {}),
 			});
 			if (finished || signal.aborted) throw failure ?? new HostError("DENIED");
 			if (typeof saveAs === "object") {

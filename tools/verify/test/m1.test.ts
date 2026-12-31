@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { RESERVED_TESTS } from "../../../reserved-tests.ts";
 import { acquireBenchLock } from "../../../spikes/kit/lock.ts";
+import { ALLOWED_CRATES } from "../lib/allowed.ts";
 import {
 	loadProfiles,
 	loadSteps,
@@ -446,6 +447,37 @@ describe("rust step", () => {
 			cwd: path.join(root, "crates"),
 		};
 		expect(full.calls).toEqual([fmt, check, clippy, tests]);
+	});
+
+	it("leaves a reserved crate to the reserved proof, and its name out of the log", async () => {
+		const dirs = ALLOWED_CRATES.map((crate) => crate.root.slice(0, -1));
+		const names = dirs.map((dir) => path.posix.basename(dir));
+		const root = fakeRoot({
+			...workspace,
+			...Object.fromEntries(dirs.map((dir) => [`${dir}/Cargo.toml`, "[package]\n"])),
+		});
+		const env = { PATH: fakeBin("bin-reserved", ["cargo"]) };
+		const members = answers(root, ["crates/draftyak-protocol", ...dirs]);
+		const { ctx, calls } = context(root, env, members);
+		const { result, output } = await quietly(() => rust.run(ctx));
+		expect(result).toEqual({ status: "passed" });
+		const exclusions = names.flatMap((name) => ["--exclude", name]);
+		expect(exclusions).toHaveLength(2 * ALLOWED_CRATES.length);
+		expect(calls).toEqual(
+			cargoCalls(root).map((call) => ({
+				...call,
+				args: call.args.flatMap((arg) => (arg === "--workspace" ? [arg, ...exclusions] : [arg])),
+			})),
+		);
+		expect(output).toContain(`reserved crates left to the reserved proof: ${names.length}`);
+		const failing = context(root, env, members, { "cargo test": 101 });
+		const failed = await quietly(() => rust.run(failing.ctx));
+		expect(failed.result).toEqual({
+			status: "failed",
+			reason: "cargo test --workspace --locked failed in crates (exit code 101)",
+		});
+		const said = [output, failed.output, JSON.stringify(failed.result)].join("\n");
+		expect(names.filter((name) => said.includes(name))).toEqual([]);
 	});
 
 	it("takes DRAFTYAK_CARGO_DENY over PATH, from the repo root when relative", () => {

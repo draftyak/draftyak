@@ -34,6 +34,7 @@ export const reviewKinds: readonly string[] = [
 	"access.advertised-addresses-set",
 	"security.device-capabilities",
 	"security.pin-change",
+	"security.key-rotate",
 	"data.export",
 	"data.backup",
 	"ai.credential-connect",
@@ -75,7 +76,7 @@ function fixtureKey(scalar: number): string {
 }
 const otherKey = fixtureKey(3);
 // The canonical SPKI form of the point (1, 1), which is not on P-256.
-const offCurveKey = spki(
+export const offCurveKey: string = spki(
 	Buffer.concat([
 		Buffer.from([4]),
 		Buffer.alloc(31),
@@ -100,7 +101,9 @@ export type SubjectName =
 	| "advertised-addresses"
 	| "device"
 	| "pin-change"
+	| "key-rotate"
 	| "export"
+	| "export-chat"
 	| "backup"
 	| "plugin-install"
 	| "plugin-upgrade"
@@ -194,6 +197,14 @@ export function adminSubject(name: SubjectName): ObjectValue {
 			};
 		case "pin-change":
 			return { scope: "pin", ownerUserId: id.author, pinVersion: 1 };
+		case "key-rotate":
+			return {
+				keyUse: "identity",
+				hub: statementBase().hub,
+				newHub: "b".repeat(64),
+				epoch: statementBase().epoch,
+				devices: 2,
+			};
 		case "plugin-install":
 			return {
 				v: 1,
@@ -233,6 +244,16 @@ export function adminSubject(name: SubjectName): ObjectValue {
 				address: "owner@example.test",
 				recipient: ageRecipient,
 			};
+		case "export-chat":
+			return {
+				scope: "export",
+				channel: "chat",
+				account: id.account,
+				alias: "slack-1",
+				teamId: "T0123ABCD",
+				selfUserId: "U0123ABCD",
+				recipient: ageRecipient,
+			};
 		case "backup":
 			return { scope: "backup" };
 	}
@@ -251,6 +272,7 @@ const subjectNames: Readonly<Record<string, SubjectName>> = {
 	"access.advertised-addresses-set": "advertised-addresses",
 	"security.device-capabilities": "device",
 	"security.pin-change": "pin-change",
+	"security.key-rotate": "key-rotate",
 	"data.export": "export",
 };
 export const subjectFor = (kind: string): SubjectName =>
@@ -275,7 +297,7 @@ export function adminFixture(
 	};
 	const statement = { ...statementBase(), op: id.op, kind: statementKind, digest };
 	if (
-		(kind === "plugin.install" || kind === "plugin.upgrade") &&
+		["plugin.install", "plugin.upgrade", "security.key-rotate"].includes(kind) &&
 		subject !== null &&
 		typeof subject === "object" &&
 		!Array.isArray(subject)
@@ -292,7 +314,7 @@ export function adminFixture(
 	};
 }
 const part = (fixture: ObjectValue, name: string): ObjectValue => fixture[name] as ObjectValue;
-function signed(fixture: ObjectValue, change: ObjectValue): ObjectValue {
+export function signed(fixture: ObjectValue, change: ObjectValue): ObjectValue {
 	const copy = clone(fixture);
 	part(copy, "challenge").statement = encoded({
 		...decode(part(copy, "challenge").statement),
@@ -499,6 +521,7 @@ export function adminCases(): ApiCase[] {
 		chat = adminSubject("chat"),
 		device = adminSubject("device"),
 		exported = adminSubject("export"),
+		exportedChat = adminSubject("export-chat"),
 		backup = adminSubject("backup");
 	const subjects: readonly [SubjectName, ObjectValue][] = [
 		["connect-email", adminSubject("connect-email")],
@@ -512,7 +535,9 @@ export function adminCases(): ApiCase[] {
 		["advertised-addresses", adminSubject("advertised-addresses")],
 		["device", device],
 		["pin-change", adminSubject("pin-change")],
+		["key-rotate", adminSubject("key-rotate")],
 		["export", exported],
+		["export-chat", exportedChat],
 		["backup", backup],
 		["plugin-install", adminSubject("plugin-install")],
 		["plugin-upgrade", adminSubject("plugin-upgrade")],
@@ -531,7 +556,9 @@ export function adminCases(): ApiCase[] {
 		"advertised-addresses": "AdminAdvertisedAddressesSubject",
 		device: "AdminDeviceCapabilitiesSubject",
 		"pin-change": "AdminPinChangeSubject",
+		"key-rotate": "AdminKeyRotateSubject",
 		export: "AdminDataExportSubject",
+		"export-chat": "AdminDataExportSubject",
 		backup: "AdminDataBackupSubject",
 		"plugin-install": "AdminPluginInstallSubject",
 		"plugin-upgrade": "AdminPluginUpgradeSubject",
@@ -550,7 +577,9 @@ export function adminCases(): ApiCase[] {
 		"advertised-addresses": "access.advertised-addresses-set",
 		device: "security.device-capabilities",
 		"pin-change": "security.pin-change",
+		"key-rotate": "security.key-rotate",
 		export: "data.export",
+		"export-chat": "data.export",
 		backup: "data.backup",
 		"plugin-install": "plugin.install",
 		"plugin-upgrade": "plugin.upgrade",
@@ -778,6 +807,7 @@ export function adminCases(): ApiCase[] {
 			const fits =
 				subjectFor(kind) === name ||
 				(kind === "account.connect" && name === "connect-chat") ||
+				(kind === "data.export" && name === "export-chat") ||
 				((kind === "account.disconnect" || kind === "account.mode-full") && name === "chat");
 			const fixture = adminFixture(kind, subject);
 			schema(`review-${kind}-${name}`, "OperationReview", fixture.review, fits);
@@ -970,12 +1000,29 @@ export function adminCases(): ApiCase[] {
 		refuse(`export-${label}`, "export", { ...exported, ...change });
 	for (const [label, recipient] of badRecipients)
 		refuse(`export-recipient-${label}`, "export", { ...exported, recipient });
-	refuse("export-chat-account", "export", {
-		...without(exported, "address"),
-		channel: "chat",
-		teamId: "T0123ABCD",
-		selfUserId: "U0123ABCD",
-	});
+	for (const key of Object.keys(exportedChat))
+		refuse(`export-chat-missing-${key}`, "export-chat", without(exportedChat, key));
+	accept("export-chat-no-team", "export-chat", { ...exportedChat, teamId: null });
+	accept("export-chat-team-256", "export-chat", { ...exportedChat, teamId: "T".repeat(256) });
+	for (const [label, change] of [
+		["path", { path: "chat-export" }],
+		["created", { createdAt }],
+		["address", { address: "owner@example.test" }],
+		["scope-backup", { scope: "backup" }],
+		["channel-email", { channel: "email" }],
+		["channel-upper-case", { channel: "Chat" }],
+		["account-lower-case", { account: id.account.toLowerCase() }],
+		["alias-upper-case", { alias: "Slack-1" }],
+		["team-empty", { teamId: "" }],
+		["team-space", { teamId: "T 1" }],
+		["team-257", { teamId: "T".repeat(257) }],
+		["user-null", { selfUserId: null }],
+		["user-space", { selfUserId: "U 1" }],
+		["recipient-null", { recipient: null }],
+		["recipient-upper-case", { recipient: ageRecipient.toUpperCase() }],
+		["recipient-secret-key", { recipient: `AGE-SECRET-KEY-1${"Q".repeat(46)}` }],
+	] as const)
+		refuse(`export-chat-${label}`, "export-chat", { ...exportedChat, ...change });
 	for (const [label, change, valid] of [
 		["recipient", {}, true],
 		...badRecipients.map(
@@ -1118,6 +1165,11 @@ export function adminCases(): ApiCase[] {
 		["alias", "export", exported, "alias", "gmail-2"],
 		["address", "export", exported, "address", "other@example.test"],
 		["recipient", "export", exported, "recipient", `age1${"q".repeat(58)}`],
+		["account", "export-chat", exportedChat, "account", id.author],
+		["alias", "export-chat", exportedChat, "alias", "slack-2"],
+		["team", "export-chat", exportedChat, "teamId", "T0123ABCE"],
+		["user", "export-chat", exportedChat, "selfUserId", "U0123ABCE"],
+		["recipient", "export-chat", exportedChat, "recipient", `age1${"q".repeat(58)}`],
 		[
 			"capabilities",
 			"device",
@@ -1202,7 +1254,7 @@ export function adminCases(): ApiCase[] {
 		);
 	add("response-operation-review-refused-kind", "response", {
 		route: "operation-review",
-		value: part(adminFixture("security.key-rotate", device), "review"),
+		value: part(adminFixture("tool.enable", device), "review"),
 	});
 	add("response-operation-review-refused-export", "response", {
 		route: "operation-review",

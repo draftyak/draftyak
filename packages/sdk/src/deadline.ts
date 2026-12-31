@@ -2,6 +2,7 @@ import {
 	HOST_DRAFT_IDLE_TIMEOUT_MS,
 	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_REQUEST_TIMEOUT_MS,
+	HOST_SAVE_TOTAL_TIMEOUT_MS,
 	type HostFetchParams,
 	type HostMethod,
 } from "@draftyak/protocol/host-channel";
@@ -74,13 +75,21 @@ export class DraftCall {
 	}
 }
 
-/** The longest a host request may ask for. */
-export function requestLimit(draft: DraftCall | undefined): number {
-	if (draft === undefined) return HOST_REQUEST_TIMEOUT_MS;
-	if (!(draft instanceof DraftCall)) throw new TypeError("Draft refused");
+/**
+ * The longest a host request may ask for. The child hears nothing of a saved answer's pieces, so a
+ * saved fetch of a message keeps only its total here; the parent ends one that stands still.
+ */
+export function requestLimit(draft: DraftCall | undefined, saving?: boolean): number {
+	if (saving !== undefined && typeof saving !== "boolean") throw new TypeError("Saving refused");
+	if (draft === undefined) return saving ? HOST_SAVE_TOTAL_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS;
+	if (saving || !(draft instanceof DraftCall)) throw new TypeError("Draft refused");
 	return HOST_DRAFT_TOTAL_TIMEOUT_MS;
 }
 
 export function isStreamedFetch(method: HostMethod, params: unknown): boolean {
 	return method === "host/fetch" && (params as HostFetchParams).stream === true;
+}
+
+export function isSavedFetch(method: HostMethod, params: unknown): boolean {
+	return method === "host/fetch" && (params as HostFetchParams).saveAs !== undefined;
 }

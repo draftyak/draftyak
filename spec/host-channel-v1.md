@@ -19,7 +19,8 @@ One JSON frame is at most 1,048,576 bytes before RS/LF. A child has at most 16
 active host requests, including requests whose streamed body is still active;
 replies use the exact opaque string request ID. A request times out within
 30,000 ms, or sooner when its call's signal is cancelled; only
-[a draft's streamed fetch](#streamed-fetches-of-a-draft) may take longer. Closing
+[a draft's streamed fetch](#streamed-fetches-of-a-draft) and
+[the saved fetch of a message](#saved-fetches-of-a-message) may take longer. Closing
 the channel rejects all pending requests. Late replies to retired IDs are ignored.
 On local cancellation or timeout the child sends the strict child-to-parent
 notification `{"jsonrpc":"2.0","method":"host/cancel","params":{"requestId":"<original ID>"}}`.
@@ -71,6 +72,25 @@ only end the child's own waiting.
 Every other limit stays: the sizes above, a fetch without `stream: true` and any
 other request of a draft, and all requests of every other call, among them streamed
 ones of `ai_probe` and `ai_models_list`.
+
+### Saved fetches of a message
+
+A large message or attachment may need minutes on a slow line. A
+`channel_body_fetch` or `channel_attachment_fetch` call, and each `host/fetch` with
+`saveAs` made during it, ends 30,000 ms after its start or its last progress, and
+600,000 ms after its start whatever its progress. No request field or tool setting
+asks for more. Progress is a piece of the content that the parent received and is
+storing: of the response body with `saveAs: 'blob'`, and of the selected member's
+decoded bytes with the object form. It counts for its own fetch and for the call.
+
+The start of a request, the response headers, an empty piece and the bytes outside
+the selected member are not progress. Nothing counts any more once the call or the
+fetch was cancelled, revoked, timed out or answered. The parent measures both limits
+on its own monotonic clock and decides. The child hears nothing of the pieces, so its
+own timers keep only the 600,000 ms.
+
+Every other limit stays: the sizes of a saved fetch, any other request of such a call,
+and saved fetches of every other call.
 
 ## Methods
 

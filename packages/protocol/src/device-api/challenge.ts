@@ -112,6 +112,9 @@ export function checkChallenge(
 				statement.digest === parsed.data.digest &&
 				((parsed.data.kind !== "plugin.install" && parsed.data.kind !== "plugin.upgrade") ||
 					parsed.data.subject.epoch === statement.epoch) &&
+				(parsed.data.kind !== "security.key-rotate" ||
+					(parsed.data.subject.hub === statement.hub &&
+						parsed.data.subject.epoch === statement.epoch)) &&
 				(parsed.data.kind !== "security.device-capabilities" ||
 					parsed.data.subject.device !== statement.device)
 			);
