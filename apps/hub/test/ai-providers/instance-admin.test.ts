@@ -256,11 +256,16 @@ describe("changing a provider", () => {
 		const { f, admin, add, key, left, audited } = await hub();
 		const [moved, other] = [add(), add()];
 		for (const { id } of [moved, other]) key(id);
-		const server = { ...SERVER, endpoint: "https://other.example.com/v1/chat/completions" };
-		const saved = admin.change(f.device.peer, moved.id, { configurationRevision: 1, server });
-		expect(saved).toEqual({
+		const change = { configurationRevision: 1, server: ELSEWHERE };
+		expect(admin.change(f.device.peer, moved.id, change)).toEqual({
 			outcome: "saved",
-			instance: { ...moved, ...server, configurationRevision: 2, credentialRef: null },
+			instance: {
+				...moved,
+				...ELSEWHERE,
+				training: "may-train",
+				configurationRevision: 2,
+				credentialRef: null,
+			},
 		});
 		expect(left(moved.id)).toEqual(["enabled", 0]);
 		expect(left(other.id)).toEqual(["enabled", 1]);
@@ -270,6 +275,20 @@ describe("changing a provider", () => {
 				actor_id: native.idOf(f.device),
 			})),
 		);
+	});
+
+	it.each<[string, Omit<ProviderChange, "configurationRevision">, AiInstance["training"]]>([
+		["another address", { server: ELSEWHERE }, "may-train"],
+		["one with an answer of its own", { server: ELSEWHERE, training: "no-train" }, "no-train"],
+		["one that trains", { server: ELSEWHERE, training: "may-train" }, "may-train"],
+		["another format", { server: { ...SERVER, format: "json_object" } }, "no-train"],
+		["another model", { model: null }, "no-train"],
+	])("keeps an answer about training with its address only: %s", async (_, changes, training) => {
+		const { f, admin, add, list } = await hub();
+		const { id } = add();
+		const change = { configurationRevision: 1, ...changes };
+		expect(admin.change(f.device.peer, id, change).outcome).toBe("saved");
+		expect(list()).toMatchObject([{ training, configurationRevision: 2 }]);
 	});
 
 	it("ends in one transaction what stood for it as it was, or changes nothing", async () => {

@@ -2604,7 +2604,7 @@ export interface components {
 			refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
 			revision: number;
 		};
-		/** @description What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one. Another address or another answer about training ends every account's choice of the instance and all that it was allowed. */
+		/** @description What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one, and without an answer about training it counts as one that may train. Another address or another answer about training ends every account's choice of the instance and all that it was allowed. */
 		"draftyak.native.AiInstanceChange": {
 			configurationRevision: number;
 			model?: string | null;

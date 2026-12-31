@@ -33,9 +33,9 @@ export interface NewProvider {
 	readonly server: ProviderServer | null;
 }
 /**
- * What is left out stays as it is. Another address deletes the key, which was for the last one.
- * Another address or another answer about training ends every account's choice of the provider and
- * all that it was allowed.
+ * What is left out stays as it is. Another address deletes the key, which was for the last one, and
+ * without an answer about training it counts as one that may train. Another address or another
+ * answer ends every account's choice of the provider and all that it was allowed.
  */
 export interface ProviderChange {
 	/** The revision that the owner looked at. */
@@ -189,6 +189,7 @@ export function createAiInstanceAdmin(
 				const held = records.get(tx, owner, id) ?? refuse("AI_INSTANCE_NOT_FOUND");
 				before = held.configurationRevision;
 				const { endpoint, format, allowPlaintextLan, settings } = held;
+				const moved = server !== undefined && server.endpoint !== endpoint;
 				return records.configure(
 					tx,
 					owner,
@@ -198,7 +199,7 @@ export function createAiInstanceAdmin(
 						...(server ?? { endpoint, format, allowPlaintextLan }),
 						settings,
 						model: model === undefined ? held.model : model,
-						training: training ?? held.training,
+						training: training ?? (moved ? "may-train" : held.training),
 					},
 					actor,
 				);
