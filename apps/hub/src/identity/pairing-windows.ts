@@ -25,7 +25,7 @@ import {
 	nativePeerEndpoint,
 	nativePeerSpki,
 } from "../authz/native-peer.ts";
-import type { EventLog } from "../events/log.ts";
+import { appendDevicesChangedInTransaction, type EventLog } from "../events/log.ts";
 import { newId } from "../kernel/ids.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import type { HubSession } from "../lifecycle/session.ts";
@@ -133,7 +133,6 @@ interface Runtime {
 // candidate-consumer import edge performs no imported-class prototype read during evaluation.
 async function loadRuntime(): Promise<Runtime> {
 	const hub = await import("../index.ts");
-	const { appendDevicesChangedInTransaction } = await import("../events/log.ts");
 	return {
 		assertAdmission: hub.assertHubSessionAdmission,
 		assertKey: hub.HubStore.prototype.assertMasterKey,
