@@ -45,14 +45,30 @@ export const Bytes: z.ZodType<Bytes> = z.union([
 	z.strictObject({ base64: Base64Url.max(Math.ceil((MAX_INLINE_BYTES * 4) / 3)) }),
 ]);
 
-export interface EmailMessageChange {
+/** The header fields that a list of messages shows. */
+export const EMAIL_HEADER_NAMES = ["From", "Reply-To", "To", "Cc", "Bcc", "Subject"] as const;
+export type EmailHeaderName = (typeof EMAIL_HEADER_NAMES)[number];
+/** The most header fields of one message, and the most characters of one value and of all. */
+export const MAX_EMAIL_HEADERS = 16;
+export const MAX_EMAIL_HEADER_VALUE = 2_048;
+export const MAX_EMAIL_HEADER_TEXT = 6_144;
+export interface EmailHeader {
+	readonly name: EmailHeaderName;
+	readonly value: string;
+	/** Set when the plugin cut the value. */
+	readonly truncated?: true;
+}
+interface EmailFacts {
 	readonly kind: "email.message";
 	readonly providerId: string;
 	readonly threadId: string;
 	readonly internalDate: number;
 	readonly labelIds: readonly string[];
 	readonly sizeBytes?: number;
+}
+export interface EmailMessageChange extends EmailFacts {
 	readonly raw?: Bytes;
+	readonly headers?: readonly EmailHeader[];
 }
 export interface EmailDeletedChange {
 	readonly kind: "email.deleted";
@@ -66,16 +82,56 @@ export interface EmailLabelsChange {
 }
 
 const labelIds = z.array(ProviderId).max(256);
-// The hub parses email itself (§3 Apply), so a message is its provider ids and the RFC 5322 bytes,
-// never fields a plugin parsed. Without `raw` the hub fetches it with channel_body_fetch.
-const emailMessage = z.strictObject({
+// One line. A tab may stand in a header field, any other control character ends or breaks one.
+const headerValue = wellFormedText(MAX_EMAIL_HEADER_VALUE)
+	.refine(
+		// biome-ignore lint/suspicious/noControlCharactersInRegex: a header value holds no controls.
+		(value) => !/[\u0000-\u0008\u000a-\u001f\u007f]/.test(value),
+		{ message: "holds a line break or another control character" },
+	)
+	.meta({ not: { pattern: "[\\u0000-\\u0008\\u000a-\\u001f\\u007f]" } });
+export const EmailHeader: z.ZodType<EmailHeader> = z
+	.strictObject({
+		name: z.enum(EMAIL_HEADER_NAMES),
+		value: headerValue,
+		truncated: z.literal(true).optional(),
+	})
+	.meta({
+		id: "draftyak.normalized-change.EmailHeader",
+		description:
+			"A header field of a message as the provider gives it, on one line; a plugin decodes, " +
+			"joins and parses nothing. `truncated` says that the plugin cut the value, so the last " +
+			"address in it can be incomplete.",
+	});
+const emailFacts = {
 	kind: z.literal("email.message"),
 	providerId: ProviderId,
 	threadId: ProviderId,
 	internalDate: UtcMs,
 	labelIds,
 	sizeBytes: z.int().min(0).optional(),
+};
+// The hub parses email itself (§3 Apply), so a message is its provider ids and the RFC 5322 bytes,
+// never fields a plugin parsed. Without `raw` the hub fetches it with channel_body_fetch, and until
+// then it lists the message by its `headers`, which it also parses itself.
+const emailMessage = z.strictObject({
+	...emailFacts,
 	raw: Bytes.optional(),
+	headers: z
+		.array(EmailHeader)
+		.max(MAX_EMAIL_HEADERS)
+		.refine(
+			(headers) =>
+				headers.reduce((sum, { value }) => sum + [...value].length, 0) <= MAX_EMAIL_HEADER_TEXT,
+			{ message: `at most ${MAX_EMAIL_HEADER_TEXT} characters together` },
+		)
+		.optional()
+		.meta({
+			description:
+				"The message's fields of these names, in its own order and as often as it has them. " +
+				`All values together have at most ${MAX_EMAIL_HEADER_TEXT} characters, which JSON ` +
+				"Schema can't state. They mean nothing beside `raw`.",
+		}),
 });
 export const EmailMessageChange: z.ZodType<EmailMessageChange> = emailMessage;
 const emailDeleted = z.strictObject({ kind: z.literal("email.deleted"), providerId: ProviderId });
@@ -201,9 +257,9 @@ export const PluginChange: z.ZodType<PluginChange> = z
 	.meta({ title: "PluginChange" });
 
 // A message with its body, as channel_body_fetch returns it.
-export type MessageBody = (EmailMessageChange & { readonly raw: Bytes }) | ChatMessageChange;
+export type MessageBody = (EmailFacts & { readonly raw: Bytes }) | ChatMessageChange;
 export const MessageBody: z.ZodType<MessageBody> = z.discriminatedUnion("kind", [
-	emailMessage.required({ raw: true }),
+	z.strictObject({ ...emailFacts, raw: Bytes }),
 	chatMessage,
 ]);
 

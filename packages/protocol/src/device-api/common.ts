@@ -61,6 +61,16 @@ export const StatementText: z.ZodString = z
 			DEVICE_STATEMENT_KINDS.some((kind) => decodeDeviceStatement(kind, text) !== undefined),
 		{ message: "canonical typed statement required" },
 	);
+export const SignatureText: z.ZodString = z
+	.string()
+	.length(86)
+	.refine(
+		(text) => {
+			const bytes = fromBase64Url(text);
+			return bytes?.length === 64 && toBase64Url(bytes) === text;
+		},
+		{ message: "64-byte canonical base64url signature required" },
+	);
 export interface DeviceStatus {
 	readonly deviceId: string;
 	readonly epoch: number;
@@ -156,16 +166,7 @@ export interface SignedEnvelope {
 export const SignedEnvelope: z.ZodType<SignedEnvelope> = z
 	.strictObject({
 		statement: StatementText,
-		signature: z
-			.string()
-			.length(86)
-			.refine(
-				(text) => {
-					const bytes = fromBase64Url(text);
-					return bytes?.length === 64 && toBase64Url(bytes) === text;
-				},
-				{ message: "64-byte canonical base64url signature required" },
-			),
+		signature: SignatureText,
 		pin: Pin,
 	})
 	.meta({ id: "draftyak.device-api.SignedEnvelope" });

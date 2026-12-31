@@ -288,6 +288,8 @@ are preserved. No defaults, stripping or schema repair are applied before hashin
 Any declaration/template change changes the relevant pin, even when equivalent
 operationally. Native install/upgrade approval must pin the accepted declarations
 and complete discovered surface independently.
+A device that reviews such a pin gets the declared manifest and the package's file list
+from the `plugin-package` route of the [device API](device-api-v1.md#device-operations).
 Manifest/declaration digests keep the 256-KiB, 16-level inert-JSON bound.
 `surfaceDigest` has a separate one-MiB discovery bound, 65,536 nodes/elements
 and JCS's 64-level ceiling. Member names are limited to 256 UTF-16 code units;
@@ -301,7 +303,9 @@ scopes for each mode, every egress rule/class, data classes, requested permissio
 license and actual native spawn command. It must show template constants and
 literal routing, plus each tool kind's input fields and their data classes, output class/ceiling and
 that it never receives message content. A URL-secret rule is shown as “the address
-you enter later; its host is shown then”. No scripts run during install; native
+you enter later; its host is shown then”. The [device API](device-api-v1.md#device-operations)
+has neither the provenance nor the spawn command, and says what its window shows
+instead. No scripts run during install; native
 inventory verification, owner approval, surface quarantine and account setup
 remain required before execution.
 

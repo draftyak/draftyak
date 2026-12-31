@@ -59,10 +59,18 @@ export interface ChannelDescription {
 export type SyncRequest =
 	| { readonly mode: "initial" | "resync"; readonly since: number; readonly cursor?: string }
 	| { readonly mode: "delta"; readonly cursor: string };
+/** A label that the owner made in the mailbox. */
+export interface ChannelLabel {
+	readonly id: string;
+	readonly name: string;
+}
+export const MAX_LABELS = 5_000;
 export interface SyncPage {
 	readonly changes: readonly PluginChange[];
 	readonly cursor: string;
 	readonly more: boolean;
+	/** All of them, in place of the ones that the hub has; without this member those stay. */
+	readonly labels?: readonly ChannelLabel[];
 }
 
 /** Exact provider boundary DATA; the provider reader validates its timestamp semantics. */
@@ -254,10 +262,26 @@ const deltaSyncRequest = z.strictObject({ mode: z.literal("delta"), cursor: Curs
 export const SyncRequest: z.ZodType<SyncRequest> = z
 	.discriminatedUnion("mode", [initialSyncRequest, deltaSyncRequest])
 	.meta(objectRoot);
+export const ChannelLabel: z.ZodType<ChannelLabel> = z.strictObject({
+	id: ProviderId,
+	name: wellFormedText(256).min(1),
+});
 export const SyncPage: z.ZodType<SyncPage> = z.strictObject({
 	changes: z.array(PluginChange).max(MAX_CHANGES),
 	cursor: Cursor,
 	more: z.boolean(),
+	labels: z
+		.array(ChannelLabel)
+		.max(MAX_LABELS)
+		.refine((labels) => new Set(labels.map(({ id }) => id)).size === labels.length, {
+			message: "each label once",
+		})
+		.optional()
+		.meta({
+			description:
+				"Every label that the owner made in the mailbox, each id once, which JSON Schema can't " +
+				"state. The hub keeps the ones it has when a page has no such member.",
+		}),
 });
 export const SelectedSlackWindow: z.ZodType<SelectedSlackWindow> = z.strictObject({
 	oldest: ProviderId,
