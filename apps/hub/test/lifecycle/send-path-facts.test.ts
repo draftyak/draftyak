@@ -274,21 +274,18 @@ const erased = (): boolean[] =>
 		.map(({ value }) => (value as Buffer).every((byte) => byte === 0));
 
 describe("an approved reply", () => {
-	it("is sent once, by a hub with the footer that was approved", async () => {
+	it("is sent once with the footer that was approved, by a hub that has another one now", async () => {
 		const item = await approvedReply(NOW);
-		const other = await startSending(item, { footer: "DYTEST another footer" });
-		await other.pass(MINUTE);
-		expect(other.path.holds()).toMatchObject([{ outboxId: item.id, kind: "data" }]);
-		expect(other.channel.requests).toEqual([]);
-		expect(other.state()).toEqual({ state: "APPROVED", reason: null });
-		await stop();
-
 		derive.mockClear();
-		const same = await startSending(item, POLICY);
+		const { path, channel, state, pass } = await startSending(item, {
+			footer: "DYTEST another footer",
+		});
 		expect(erased()).toContain(false);
-		await same.pass(MINUTE);
-		expect(same.channel.requests).toEqual([item.id]);
-		expect(same.state()).toEqual({ state: "SENT", reason: null });
+		await pass(MINUTE);
+		expect(path.holds()).toEqual([]);
+		expect(channel.requests).toEqual([item.id]);
+		expect(String(channel.sent[0]?.body)).toContain(`\r\n${POLICY.footer}`);
+		expect(state()).toEqual({ state: "SENT", reason: null });
 		await stop();
 		expect(new Set(erased())).toEqual(new Set([true]));
 

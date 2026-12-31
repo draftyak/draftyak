@@ -124,6 +124,34 @@ describe("native frozen revision data proofs", () => {
 			).toThrow("Draft revision unavailable");
 		},
 	);
+	it.each(["email", "chat"] as const)(
+		"reads the %s snapshot of an active lock, and uses up neither the lock nor its proof",
+		async (channel) => {
+			const f = await fixture(),
+				input = f.make(channel),
+				current = f.create(input),
+				bound = f.bind(input),
+				snapshot = f.snapshot(current),
+				frozen = (outboxId = snapshot.outbox) =>
+					f.store.write((tx) => f.freeze.frozenInTransaction(tx, bound, outboxId));
+			expect(() => frozen()).toThrow("Draft revision unavailable");
+			const proof = f.store.write((tx) => f.freeze.freezeInTransaction(tx, bound, 1, snapshot)),
+				before = storedRows(f),
+				facts = frozen();
+			expect(facts).toMatchObject({
+				outboxId: snapshot.outbox,
+				snapshot,
+				snapshotHash: contentHash(snapshot),
+				revisionContentHash: current.revision.contentSha256,
+				flagsHash: current.flagsHash,
+			});
+			expect(Object.isFrozen(facts.snapshot.body)).toBe(true);
+			expect(() => frozen(newId())).toThrow("Draft revision unavailable");
+			expect(storedRows(f)).toEqual(before);
+			expect(f.store.write((tx) => f.freeze.consumeInTransaction(tx, proof))).toEqual(facts);
+			expect(() => frozen()).toThrow("Draft revision unavailable");
+		},
+	);
 	it("allows at most one live outbox lock and refuses stale rev or altered source binding", async () => {
 		const f = await fixture(),
 			input = f.make(),

@@ -604,48 +604,56 @@ describe("a hub that gets another footer", () => {
 		const items = [await hub.approve("at", { channel: "email" }), await hub.approve("at")],
 			reviewed = new Map(items.map(({ id }) => [id, hub.stored(id).snapshot]));
 		hub.clock.advance(until(Math.max(...items.map(({ notBefore }) => notBefore))));
-		// Whether an item leaves with another footer in place or waits for the reviewed one, it leaves
-		// once, and nothing in it has changed.
-		const sent = [...(await send(footer)), ...(await send(REVIEWED))];
+		const sent = await send(footer);
 		expect(sent.map(({ id }) => id).toSorted()).toEqual([...reviewed.keys()].toSorted());
 		for (const each of sent) {
 			const snapshot = reviewed.get(each.id) ?? expect.unreachable();
 			expect(textOf(each)).toBe(`DYTEST draft body\n${REVIEWED}`);
 			expect(each.body).toEqual(await requestFor(snapshot, each.stamp));
 		}
+		expect(await send(REVIEWED)).toEqual([]);
 	});
 
 	it.each([
-		["a longer one", LONGER, `DYTEST draft body\n${LONGER}`],
-		["none", "", "DYTEST draft body"],
-	])(
-		"asks again for what still waits, which then has the new one (%s)",
-		async (_name, footer, text) => {
+		["a longer one", LONGER, `DYTEST draft body\n${LONGER}`, ["email", "chat"]],
+		["none", "", "DYTEST draft body", ["chat", "email"]],
+	] as const)(
+		"leaves the footer of what waits alone, until it is asked for again (%s)",
+		async (_name, footer, text, [one, other]) => {
 			const { f } = hub,
 				{ peer } = f.device,
-				waiting = [await hub.propose("email"), await hub.propose("chat")],
-				shown = waiting.map((item) => ({ item, challenge: issue(f, item.id) }));
+				opened = await hub.propose(one),
+				unopened = await hub.propose(other),
+				replaced = await hub.propose(one),
+				[open, old] = [issue(f, opened.id), issue(f, replaced.id)];
 			hub.setFooter(footer);
-			const asked: string[] = [];
-			for (const { item, challenge } of shown) {
-				// Neither the approval that was open nor a new one covers the message.
-				await expect(
-					f.challenges.accept(peer, challenge.kind, envelope(f, challenge)),
-				).rejects.toMatchObject({ code: "STALE" });
-				expect(() => issue(f, item.id)).toThrow(expect.objectContaining({ code: "STALE" }));
-				expect(hub.state(item)).toEqual({ state: "PENDING_APPROVAL", reason: null });
+			// Whether its approval was open already or not, the owner approves the text that is shown.
+			await f.challenges.accept(peer, open.kind, envelope(f, open));
+			expect(f.verifier.review(peer, unopened.id).snapshot.body.footer).toBe(REVIEWED);
+			await approveOnce(f, unopened.id);
 
-				const { snapshot } = item.input,
+			const again = (chosen: string): string => {
+				const { snapshot } = replaced.input,
 					id = newId(hub.clock.wall),
-					body = { ...snapshot.body, footer };
-				f.target.propose(peer, { ...item.input, snapshot: { ...snapshot, outbox: id, body } });
-				expect(hub.state(item)).toEqual({ state: "SUPERSEDED", reason: null });
-				await approveOnce(f, id);
-				asked.push(id);
-			}
+					body = { ...snapshot.body, footer: chosen };
+				f.target.propose(peer, { ...replaced.input, snapshot: { ...snapshot, outbox: id, body } });
+				return id;
+			};
+			expect(() => again(REVIEWED)).toThrow(expect.objectContaining({ code: "POLICY_DENIED" }));
+			const next = again(footer);
+			expect(hub.state(replaced)).toEqual({ state: "SUPERSEDED", reason: null });
+			await expect(f.challenges.accept(peer, old.kind, envelope(f, old))).rejects.toMatchObject({
+				code: "STALE",
+			});
+			await approveOnce(f, next);
+
 			const sent = await send(footer);
-			expect(sent.map(({ id }) => id).toSorted()).toEqual(asked.toSorted());
-			expect(sent.map(textOf)).toEqual([text, text]);
+			expect(sent).toHaveLength(3);
+			expect(Object.fromEntries(sent.map((each) => [each.id, textOf(each)]))).toEqual({
+				[opened.id]: `DYTEST draft body\n${REVIEWED}`,
+				[unopened.id]: `DYTEST draft body\n${REVIEWED}`,
+				[next]: text,
+			});
 		},
 	);
 });

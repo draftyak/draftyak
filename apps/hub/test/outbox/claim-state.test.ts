@@ -613,7 +613,7 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 			...providers,
 			facts: (...args) => {
 				const known = providers.facts(...args);
-				return known && { ...known, footer: "DYTEST other" };
+				return known && { ...known, conversationId: newId(f.time.wall) };
 			},
 		});
 		expect(refusal(f, item.input, moved.verifier)).toBe("STALE");
@@ -628,6 +628,8 @@ describe.each(["now", "at"] as const)("claiming an approved send (%s)", (kind) =
 		resignLock(f, item.id, (snapshot) => {
 			(snapshot.body as Record<string, unknown>).footer = footer;
 		});
+		// Another footer of the hub changes nothing about a message that was approved before.
+		f.footerPolicy.footer = "DYTEST other";
 		expect(claimThenUndo(f, item, verifier)).toBe("SENDING");
 		f.native.store.write((tx) => f.freeze.releaseInTransaction(tx, item.binding, item.id));
 		expect(refusal(f, item.input, verifier)).toBe("STALE");
