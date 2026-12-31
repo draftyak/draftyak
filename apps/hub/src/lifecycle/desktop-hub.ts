@@ -3,7 +3,7 @@ import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import {
 	closeFailedNativeDeviceContext,
-	type NativeDeviceContext,
+	type NativeDeviceApiContext,
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
@@ -14,16 +14,25 @@ import {
 	SidecarInputError,
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
+import { HOLD_RETRY_MS } from "../outbox/scheduler-rules.ts";
+import { type ChannelServices, ChannelServicesError } from "./channel-services.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
+import { type SendPath, SendPathError } from "./send-path.ts";
 import { HubSessionError } from "./session.ts";
+import { bindSidecarResumes } from "./sidecar-resume.ts";
 import { bindSidecarShutdown } from "./sidecar-stop.ts";
 import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./state.ts";
 
 /** How long an exit waits for the last line on stderr, which a pipe may take a moment to accept. */
 const STDERR_FLUSH_MS = 500;
 
-const DEVICE_API = Object.freeze({ testUpstreams: false, runtimeMode: "sidecar" } as const);
+const DEVICE_API = Object.freeze({
+	testUpstreams: false,
+	runtimeMode: "sidecar",
+	// The desktop app adds nothing below what the owner wrote.
+	footerPolicy: Object.freeze({ footer: "" }),
+} as const);
 const CODED_ERRORS = [
 	StartupRefusal,
 	SidecarInputError,
@@ -32,7 +41,11 @@ const CODED_ERRORS = [
 	HubSessionError,
 	NativeDeviceContextError,
 	RestoreStartError,
+	SendPathError,
+	ChannelServicesError,
 ] as const;
+/** A new hub waits for its owner, which is no failure. */
+const WAITING: readonly string[] = ["SEND_PATH_NO_OWNER", "CHANNEL_SERVICES_NO_OWNER"];
 const ignore = (): void => {};
 
 export interface DesktopHubOptions extends LaunchInput {
@@ -141,7 +154,9 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	}
 
 	const lifecycle = options.lifecycle ?? createHubLifecycle({ clock });
+	const ended = new AbortController();
 	void input.terminal.then(({ code }) => {
+		ended.abort();
 		if (code !== undefined) fail(code);
 	});
 	void output.lost.then(() => {
@@ -150,12 +165,10 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	for (const signal of ["SIGINT", "SIGTERM"]) events.on(signal, () => cancel.abort());
 	for (const event of ["uncaughtException", "unhandledRejection"])
 		events.on(event, () => fail("UNEXPECTED_ERROR"));
-	// The send scheduler isn't part of this process yet, so nothing reads a resumed frame and
-	// nothing asks the app to stay awake.
 	void bindSidecarShutdown({ input, lifecycle, clock, exit: (code) => void exit(code) });
 
 	let refusal: unknown;
-	async function openDevices(folder: string, binding: string): Promise<NativeDeviceContext> {
+	async function openDevices(folder: string, binding: string): Promise<NativeDeviceApiContext> {
 		// Taken only here: until now the receiver held them all, and it erases them at any stop.
 		const { masterKey, bootstrapSecret, restore } = input.takeInitial();
 		try {
@@ -185,12 +198,58 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 			throw error;
 		}
 	}
+	/**
+	 * Without the sending and the channels' services the hub still shows, drafts and approves. So a
+	 * start is tried until it works: a new hub has no owner yet, and a clock that was set back has to
+	 * catch up first. It ends without a result once the hub stops, or when its clock can't wait.
+	 */
+	async function started<Part>(start: () => Part): Promise<Part> {
+		let told = false;
+		for (;;) {
+			try {
+				// Nothing is written while a backup or another maintenance runs.
+				if (lifecycle.state === "ready") return start();
+			} catch (error) {
+				const code = codeOf(error);
+				if (!told && !stopping() && !WAITING.includes(code)) {
+					say(code);
+					told = true;
+				}
+			}
+			await clock.after(HOLD_RETRY_MS, ended.signal);
+		}
+	}
+	/** Neither one waits for the other. The shutdown cuts at once what would outlast it. */
+	async function startWork(context: NativeDeviceApiContext): Promise<void> {
+		const { keepAwake } = output;
+		const { terminal } = input;
+		const shared = { lifecycle, clock, onError: say };
+		let sending: SendPath | undefined;
+		let services: ChannelServices | undefined;
+		void started(() => context.startSending({ ...shared, keepAwake }))
+			.then((path) => {
+				sending = path;
+				return terminal.then(() => path.drain());
+			})
+			.catch(ignore);
+		void started(() => context.startServices(shared))
+			.then((channels) => {
+				services = channels;
+				return terminal.then(() => channels.close());
+			})
+			.catch(ignore);
+		await bindSidecarResumes(input, () => {
+			sending?.scheduler.resumed();
+			services?.wake();
+		});
+	}
 	try {
 		await input.initialReady;
 		const folder = dataFolder(options.env.DRAFTYAK_DATA_DIR);
 		const binding = nativeBinding(options.entryFolder);
 		const context = await lifecycle.unlock(() => openDevices(folder, binding));
 		await output.ready(context.endpoint);
+		void startWork(context).catch(ignore);
 	} catch (error) {
 		// After a stop the start can't finish; a stop by a fault has already named its code.
 		if (!stopping()) fail(codeOf(refusal ?? error));

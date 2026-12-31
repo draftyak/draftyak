@@ -14,7 +14,13 @@ import { useKeptFocus } from "../approvals/use-kept-focus.ts";
 import { ScheduleTimeField, type ScheduleTimeSelection } from "../scheduling/ScheduleTimeField.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { ReadyDraft } from "./draft-controller.ts";
-import { type SendBlock, type SendRequest, type SendRequests, sendBlock } from "./send-request.ts";
+import {
+	isOver,
+	type SendBlock,
+	type SendRequest,
+	type SendRequests,
+	sendBlock,
+} from "./send-request.ts";
 
 export interface SendRequestPanelProps {
 	readonly requests: SendRequests;
@@ -40,6 +46,8 @@ const REFUSALS: Readonly<Record<SendRefusal, string>> = {
 		"There's a new warning about this reply that you haven't seen. Save the reply again, look at its warnings, then ask again.",
 	MAIL_MISSING:
 		"The message that this reply answers isn't stored at the hub, so the reply can't be sent. Copy your text into a reply to another message.",
+	MAIL_PROCESSING:
+		"The hub is still reading the message that this reply answers. Ask again in a few minutes.",
 	// What isn't about the reply itself can change without the page, so it's told as past.
 	ACCOUNT_READ_ONLY:
 		"When you asked, this account was only allowed to read. You can ask again once sending is allowed for it.",
@@ -97,18 +105,35 @@ const APPROVAL_LOST: Readonly<Record<Exclude<StateReason, "restored" | "not_foun
 };
 const LOOK_FIRST =
 	"Look among your sent messages before you ask again, so that it doesn't go out twice.";
+const EARLIER = "An earlier send of this reply may have gone out.";
+
+function mayBeOut({ state, stateReason }: OutboxItem): boolean {
+	return state === "SENT" || stateReason === "not_found" || stateReason === "restored";
+}
 
 /** How a send ended that waited, was approved, or came from a request without an answer. */
-function overText({ rev, state, stateReason }: OutboxItem): string {
+function overText(
+	{ rev, state, stateReason }: OutboxItem,
+	newest: number,
+	earlier: boolean,
+): string {
 	if (state === "SENT") return `Revision ${rev} was sent.`;
+	// Without a newer revision nobody changed the reply, and the other request can have been sent.
+	if (state === "SUPERSEDED" && rev === newest)
+		return `Another request took the place of the one for revision ${rev}.`;
+	let reason = NOT_SENT[state] ?? "its send ended";
+	let next = "";
 	if (state === "NEEDS_REAPPROVAL") {
 		if (stateReason === "not_found")
 			return `The hub couldn't confirm whether revision ${rev} was sent, so it may have gone out. ${LOOK_FIRST}`;
 		if (stateReason === "restored")
 			return `The hub was restored from a backup, so revision ${rev} needs a new approval. The hub that you used before may have sent it or may still send it. ${LOOK_FIRST}`;
-		return `Revision ${rev} wasn't sent, because ${APPROVAL_LOST[stateReason]}. To send it, ask again and approve it again.`;
+		reason = APPROVAL_LOST[stateReason];
+		next = " To send it, ask again and approve it again.";
 	}
-	return `Revision ${rev} wasn't sent, because ${NOT_SENT[state] ?? "its send ended"}.`;
+	return earlier
+		? `Revision ${rev} wasn't sent this time, because ${reason}. ${EARLIER} ${LOOK_FIRST}`
+		: `Revision ${rev} wasn't sent, because ${reason}.${next}`;
 }
 
 function localTime({ localWallTime, zone }: Omit<ScheduleTimeSelection, "notBefore">): string {
@@ -116,34 +141,54 @@ function localTime({ localWallTime, zone }: Omit<ScheduleTimeSelection, "notBefo
 }
 
 /** The schedule is only known for a request that was made on this page. */
-function waitingText(rev: number, schedule: Schedule | undefined): string {
+function waitingText(
+	rev: number,
+	schedule: Schedule | undefined,
+	earlier: boolean,
+	unread: boolean,
+): string {
+	const before = earlier
+		? `${EARLIER} Look among your sent messages before you approve this one. `
+		: unread
+			? ""
+			: "Nothing has been sent. ";
 	const time =
 		schedule === undefined
 			? "If you chose a time for it, the desktop app shows that time."
 			: schedule.kind === "now"
 				? "It goes out after your approval."
 				: `It's planned for ${localTime(schedule)}.`;
-	return `Nothing has been sent. Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
+	return `${before}Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
 }
 
 /** What became of the last request, or of the send that the page knew about. */
 function statusText(
-	{ draft, revision, waiting }: ReadyDraft,
+	{ draft, revision, waiting, sends, refresh }: ReadyDraft,
 	last: SendRequest | undefined,
 	block: SendBlock | null,
+	refused: boolean,
 ): string {
 	if (draft.state !== "open") return ENDED[draft.state];
+	const earlier = sends.some(mayBeOut);
 	if (waiting !== null && block === "waiting")
 		return waitingText(
 			waiting.rev,
 			last?.status === "waiting" && last.itemId === waiting.id ? last.request.schedule : undefined,
+			earlier,
+			// No reading has shown this send yet, and the last one failed.
+			(refresh === "failed" || refresh === "retrying") &&
+				!sends.some(({ id }) => id === waiting.id),
 		);
-	if (block === "asking") return "Asking the hub. Nothing has been sent.";
+	if (block === "asking") return "Asking the hub.";
 	if (last?.status === "conflict" && last.rev === revision.rev)
 		return `Revision ${revision.rev} (${AUTHORS[revision.author.kind]}) came first, so nothing was asked. Look at it before you ask again.`;
-	if (last?.status === "over" && last.rev === revision.rev && block !== "locked")
-		return overText(last.item);
-	return "";
+	// Another request can have come after the one that the page knew, and then that one tells more.
+	const over =
+		last?.status === "over" && last.rev === revision.rev && block !== "locked"
+			? sends.find(isOver)
+			: undefined;
+	if (over !== undefined) return overText(over, revision.rev, earlier);
+	return earlier && block === null && !refused ? `${EARLIER} ${LOOK_FIRST}` : "";
 }
 
 /** Turns the saved reply into a send that waits for the owner's approval elsewhere. */
@@ -205,7 +250,7 @@ export function SendRequestPanel({
 				</p>
 			)}
 			<div id={`${id}-state`}>
-				<p role="status">{statusText(snapshot, last, block)}</p>
+				<p role="status">{statusText(snapshot, last, block, refusal !== undefined)}</p>
 				{problem !== undefined && <p role="alert">{problem}</p>}
 				{why !== undefined && <p>{why}</p>}
 			</div>
@@ -223,7 +268,7 @@ export function SendRequestPanel({
 				<button
 					type="button"
 					aria-disabled={block !== null || undefined}
-					aria-describedby={block === null ? undefined : `${id}-state`}
+					aria-describedby={`${id}-state`}
 					onClick={(event) => ask({ kind: "now" }, event)}
 				>
 					Ask to send now
@@ -272,7 +317,7 @@ export function SendRequestPanel({
 					<button
 						type="button"
 						aria-disabled={block !== null || chosen === undefined || undefined}
-						aria-describedby={`${id}-time${block === null ? "" : ` ${id}-state`}`}
+						aria-describedby={`${id}-time ${id}-state`}
 						onClick={(event) => {
 							if (chosen !== undefined)
 								ask({ kind: "at", ...chosen, latenessSec, holdIfNewInbound }, event);

@@ -10,12 +10,17 @@ import {
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
 } from "../../src/api/device/context.ts";
-import type { TimerClock } from "../../src/kernel/clock.ts";
+import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import { ChannelServicesError } from "../../src/lifecycle/channel-services.ts";
 import { type DesktopHubOptions, runDesktopHub } from "../../src/lifecycle/desktop-hub.ts";
 import { RestoreStartError } from "../../src/lifecycle/restore-start.ts";
+import { createLifecycleScheduler } from "../../src/lifecycle/scheduler.ts";
+import { SendPathError } from "../../src/lifecycle/send-path.ts";
 import { HubSessionError } from "../../src/lifecycle/session.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
+import type { SchedulerTick } from "../../src/outbox/scheduler-loop.ts";
+import { settle } from "../kernel/fake-clock.ts";
 
 const closeFailed = vi.hoisted(() => vi.fn<(error: unknown) => Promise<void>>());
 vi.mock("../../src/api/device/context.ts", async (importOriginal) => ({
@@ -119,10 +124,37 @@ function manualClock() {
 	return { clock, waits };
 }
 
-const devices = (close: () => Promise<void>): Devices =>
+type StartSending = Devices["startSending"];
+/** A real loop with its own work. Its waits aren't among those of the hub's own clock. */
+const sendingWith =
+	(tick: SchedulerTick): StartSending =>
+	({ lifecycle }) => {
+		const scheduler = createLifecycleScheduler({ lifecycle, clock: systemClock, tick });
+		return {
+			scheduler,
+			holds: () => [],
+			watch: () => () => {},
+			drain: async () => {},
+			close: () => scheduler.stop(),
+		};
+	};
+const startSending = sendingWith(() => MAX_WAIT_MS);
+type StartServices = Devices["startServices"];
+const startServices: StartServices = () => ({
+	wake: () => {},
+	watch: () => () => {},
+	close: async () => {},
+});
+const devices = (
+	close: () => Promise<void>,
+	start: StartSending = startSending,
+	services: StartServices = startServices,
+): Devices =>
 	({
 		endpoint: { address: "127.0.0.1", port: READY.l2Port, hid: HID },
 		close,
+		startSending: start,
+		startServices: services,
 	}) as unknown as Devices;
 
 function launch(overrides: Partial<DesktopHubOptions> = {}) {
@@ -192,8 +224,13 @@ describe("start and stop", () => {
 		expect(options.lifecycle?.state).toBe("ready");
 		expect(options.masterKey.derive("db")).toEqual(new MasterKey(key).derive("db"));
 		expect(bootstrapSecret).toEqual(secret);
-		expect(config).toEqual({ testUpstreams: false, runtimeMode: "sidecar" });
+		expect(config).toEqual({
+			testUpstreams: false,
+			runtimeMode: "sidecar",
+			footerPolicy: { footer: "" },
+		});
 		expect(Object.isFrozen(config)).toBe(true);
+		expect(Object.isFrozen(config.footerPolicy)).toBe(true);
 		hub.stdin.push(null);
 		await ended(hub, 0);
 	});
@@ -213,17 +250,195 @@ describe("start and stop", () => {
 		expect(hub.stdout.text()).toBe("");
 	});
 
-	it("isn't held up by resumed frames that nothing reads", async () => {
-		const hub = launch();
+	it("starts sending after the ready frame and stops it before the devices close", async () => {
+		const { clock } = manualClock();
+		const order: string[] = [];
+		const close = async (): Promise<void> => void order.push("devices closed");
+		const start = vi.fn<StartSending>((options) => {
+			order.push(`started while ${options.lifecycle.state}`);
+			void options.keepAwake?.(1_800_000_000_000);
+			const sending = startSending(options);
+			// A request is under way. The stop waits for it, so nothing else may have to cut it.
+			const running = options.lifecycle.beginClaim();
+			options.lifecycle.addStopStep(() => void order.push("stop steps"));
+			return {
+				...sending,
+				async drain() {
+					order.push("drained");
+					running.release();
+				},
+			};
+		});
+		const hub = launch({ clock, open: async () => devices(close, start) });
 		hub.stdin.push(initial());
-		await announced(hub);
+		await until(() => expect(start).toHaveBeenCalledTimes(1));
+		expect(hub.stdout.frames()).toEqual([READY, { keepAwake: 1_800_000_000_000 }]);
+		hub.stdin.push(shutdown());
+		await ended(hub, 0);
+		expect(order).toEqual(["started while ready", "drained", "stop steps", "devices closed"]);
+	});
+
+	it("writes to stderr what goes wrong while it sends", async () => {
+		const start = vi.fn<StartSending>((options) => {
+			options.onError?.("SEND_NOT_SETTLED");
+			return startSending(options);
+		});
+		const hub = launch({ open: async () => devices(async () => {}, start) });
+		hub.stdin.push(initial());
+		await until(() => expect(start).toHaveBeenCalledTimes(1));
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "SEND_NOT_SETTLED");
+	});
+
+	it("starts sending as soon as it can, and says once that it can't", async () => {
+		const { clock, waits } = manualClock();
+		const lifecycle = createHubLifecycle({ clock });
+		const reasons: string[] = [];
+		const opened = sendingWith(({ reason }) => {
+			reasons.push(reason);
+			return MAX_WAIT_MS;
+		});
+		const refusals = ["SEND_PATH_NO_OWNER", "SEND_PATH_UNAVAILABLE", "SEND_PATH_UNAVAILABLE"];
+		const start = vi.fn<StartSending>((options) => {
+			const code = refusals.shift();
+			if (code) throw new SendPathError(code as SendPathError["code"]);
+			return opened(options);
+		});
+		const next = async (tries: number): Promise<void> => {
+			await until(() => expect(waits).toHaveLength(tries));
+			expect(waits.at(-1)?.ms).toBe(15_000);
+			waits.at(-1)?.fire();
+		};
+		const hub = launch({ clock, lifecycle, open: async () => devices(async () => {}, start) });
+		hub.stdin.push(initial());
+		await next(1);
+		await next(2);
+		await until(() => expect(waits).toHaveLength(3));
+		const lease = await lifecycle.enterMaintenance();
+		await next(3);
+		await until(() => expect(waits).toHaveLength(4));
+		expect(start).toHaveBeenCalledTimes(3);
+		lease.release();
+		await next(4);
+		await until(() => expect(reasons).toEqual(["start"]));
+		expect(start).toHaveBeenCalledTimes(4);
+		hub.stdin.push(frame({ power: "resumed" }));
+		await until(() => expect(reasons).toEqual(["start", "resumed"]));
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "SEND_PATH_UNAVAILABLE");
+	});
+
+	it("goes on without sending when the send path can't open", async () => {
+		const start: StartSending = () => {
+			throw new SendPathError("SEND_PATH_UNAVAILABLE");
+		};
+		const hub = launch({ open: async () => devices(async () => {}, start) });
+		hub.stdin.push(initial());
+		await until(() => expect(hub.stderr.text()).toBe("hub: SEND_PATH_UNAVAILABLE\n"));
+		expect(hub.stdout.frames()).toEqual([READY]);
+		expect(hub.exit).not.toHaveBeenCalled();
+		// Resumed frames that nothing reads don't hold up the shutdown.
 		for (let wake = 0; wake < 3; wake++) {
 			hub.stdin.push(frame({ power: "resumed" }));
 			await new Promise((resolve) => setImmediate(resolve));
 		}
 		expect(hub.stdin.readableLength).toBe(0);
 		hub.stdin.push(shutdown());
-		await ended(hub, 0);
+		await ended(hub, 0, "SEND_PATH_UNAVAILABLE");
+	});
+
+	it("runs the channels' services from the ready frame until the shutdown, which cuts them at once", async () => {
+		const { clock } = manualClock();
+		const lifecycle = createHubLifecycle({ clock });
+		const order: string[] = [];
+		const wake = vi.fn();
+		const start = vi.fn<StartServices>((options) => {
+			order.push(`started while ${options.lifecycle.state}`);
+			options.lifecycle.addStopStep(() => void order.push("stop steps"));
+			options.onError?.("SYNC_STORE");
+			return {
+				wake,
+				watch: () => () => {},
+				close: async () => void order.push("services closed"),
+			};
+		});
+		const close = async (): Promise<void> => void order.push("devices closed");
+		const reasons: string[] = [];
+		const sending = sendingWith(({ reason }) => {
+			reasons.push(reason);
+			return MAX_WAIT_MS;
+		});
+		const hub = launch({ clock, lifecycle, open: async () => devices(close, sending, start) });
+		hub.stdin.push(initial());
+		await until(() => expect(start).toHaveBeenCalledTimes(1));
+		expect(hub.stdout.frames()).toEqual([READY]);
+		await until(() => expect(reasons).toEqual(["start"]));
+		expect(wake).not.toHaveBeenCalled();
+		hub.stdin.push(frame({ power: "resumed" }));
+		await until(() => expect(reasons).toEqual(["start", "resumed"]));
+		expect(wake).toHaveBeenCalledTimes(1);
+
+		// The hub's own stop steps still wait for this send.
+		const claim = lifecycle.beginClaim();
+		hub.stdin.push(shutdown());
+		await until(() => expect(order).toEqual(["started while ready", "services closed"]));
+		claim.release();
+		await ended(hub, 0, "SYNC_STORE");
+		expect(order.slice(2)).toEqual(["stop steps", "devices closed"]);
+	});
+
+	it("tries the services again until there is an owner, whatever becomes of the sending", async () => {
+		const { clock, waits } = manualClock();
+		const wake = vi.fn();
+		const refusals = ["NO_OWNER", "UNAVAILABLE", "UNAVAILABLE"] as const;
+		let tries = 0;
+		const start: StartServices = () => {
+			const refusal = refusals[tries++];
+			if (refusal) throw new ChannelServicesError(`CHANNEL_SERVICES_${refusal}`);
+			return { wake, watch: () => () => {}, close: async () => {} };
+		};
+		const noSending: StartSending = () => {
+			throw new SendPathError("SEND_PATH_NO_OWNER");
+		};
+		const hub = launch({ clock, open: async () => devices(async () => {}, noSending, start) });
+		hub.stdin.push(initial());
+		for (let round = 1; round <= refusals.length; round++) {
+			await until(() => expect(waits).toHaveLength(2 * round));
+			expect(tries).toBe(round);
+			// A resume finds nothing to wake yet, and ends no wait.
+			hub.stdin.push(frame({ power: "resumed" }));
+			await settle(10);
+			for (const { ms, fire } of waits.slice(-2)) {
+				expect(ms).toBe(15_000);
+				fire();
+			}
+		}
+		await until(() => expect(tries).toBe(4));
+		expect(wake).not.toHaveBeenCalled();
+		hub.stdin.push(frame({ power: "resumed" }));
+		await until(() => expect(wake).toHaveBeenCalledTimes(1));
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "CHANNEL_SERVICES_UNAVAILABLE");
+		expect(tries).toBe(4);
+	});
+
+	it("goes on without the services, and still sends", async () => {
+		const reasons: string[] = [];
+		const sending = sendingWith(({ reason }) => {
+			reasons.push(reason);
+			return MAX_WAIT_MS;
+		});
+		const start: StartServices = () => {
+			throw new Error(CANARY);
+		};
+		const hub = launch({ open: async () => devices(async () => {}, sending, start) });
+		hub.stdin.push(initial());
+		await until(() => expect(hub.stderr.text()).toBe("hub: START_FAILED\n"));
+		hub.stdin.push(frame({ power: "resumed" }));
+		await until(() => expect(reasons).toEqual(["start", "resumed"]));
+		expect(hub.exit).not.toHaveBeenCalled();
+		hub.stdin.push(shutdown());
+		await ended(hub, 0, "START_FAILED");
 	});
 
 	it("exits with 1 when a claim is still open after ten seconds", async () => {

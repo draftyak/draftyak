@@ -53,6 +53,39 @@ export function schedule(
 	return { cancel: () => controller.abort() };
 }
 
+export interface IdleTimer extends Timer {
+	/** Starts the time again. */
+	restart(): void;
+}
+
+/**
+ * Runs `fire` once when `ms` have passed since the start or the last restart, unless cancelled or
+ * `signal` aborts first. A restart only notes the time, so it may come with every chunk.
+ */
+export function scheduleIdle(
+	clock: TimerClock,
+	ms: number,
+	signal: AbortSignal,
+	fire: () => void,
+): IdleTimer {
+	let since = reading(clock);
+	let timer: Timer;
+	const arm = (wait: number): void => {
+		timer = schedule(clock, wait, signal, () => {
+			const left = since + ms - reading(clock);
+			if (left > 0) arm(left);
+			else fire();
+		});
+	};
+	arm(ms);
+	return {
+		restart: () => {
+			since = reading(clock);
+		},
+		cancel: () => timer.cancel(),
+	};
+}
+
 /** True when `promise` settles within `ms`; its outcome is otherwise ignored. */
 export async function within(
 	clock: TimerClock,

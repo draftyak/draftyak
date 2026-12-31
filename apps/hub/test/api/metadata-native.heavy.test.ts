@@ -206,6 +206,7 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
+		"requestDraftSend",
 		"saveDraftRevision",
 		"startGmailFlow",
 		"startReplyDraft",

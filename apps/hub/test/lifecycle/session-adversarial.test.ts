@@ -314,6 +314,7 @@ describe("first run", () => {
 				["gmailpoll"],
 				["gmailconnections"],
 				["contacts"],
+				["draftruns"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],

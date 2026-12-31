@@ -117,12 +117,14 @@ describe("the fixed lists of the backup copy", () => {
 		["synced content", "SYNCED_CONTENT", "content", SYNCED_CONTENT],
 	] as const)("name every delivered object of the %s", (_, list, side, known) => {
 		const found = objects(databases[side]);
-		const names = (type: string): string[] =>
-			found.flatMap((row) => (row.type === type && row.sql !== null ? [row.name] : [])).toSorted();
-		const advice = `A hub can't make a backup while recovery/backup-image-copy.ts misses one of its objects. Add new tables, indexes and triggers to ${list} there (a table together with its two _migrations_ tables), and take out what no longer exists.`;
+		const names = (...types: readonly string[]): string[] =>
+			found
+				.flatMap((row) => (types.includes(row.type) && row.sql !== null ? [row.name] : []))
+				.toSorted();
+		const advice = `A hub can't make a backup while recovery/backup-image-copy.ts misses one of its objects. Add new tables, views, indexes and triggers to ${list} there (a table together with its two _migrations_ tables), and take out what no longer exists.`;
 		expect(
 			{
-				tables: names("table"),
+				tables: names("table", "view"),
 				indexes: names("index"),
 				triggers: names("trigger"),
 			},

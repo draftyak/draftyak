@@ -3,15 +3,20 @@ import { types } from "node:util";
 import { AuditEvent } from "@draftyak/protocol/entities/audit";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { type Clock, systemClock } from "../kernel/clock.ts";
+import { type ReadStamp, readStamp, sameReadStamp } from "../store/read-stamp.ts";
 import {
-	afterScope,
+	afterCommit,
+	dropPages,
+	dropStalePages,
 	isStoreReader,
-	type ReadStamp,
-	readStamp,
-	sameReadStamp,
-} from "../store/read-stamp.ts";
-import type { SqlReader, SqlTransaction } from "../store/store.ts";
+	type SqlReader,
+	type SqlTransaction,
+	type SqlValue,
+	type StoreProof,
+	storeProof,
+} from "../store/store.ts";
 import { auditHeadTag } from "./head.ts";
+import { NamedRows } from "./named-rows.ts";
 
 export type AuditInput = AuditEvent;
 interface AuditRow {
@@ -30,22 +35,29 @@ interface Head {
 	audit_head: string;
 	audit_tag: string;
 }
+/** Rows that a check has authenticated, and what the store could prove then. */
 interface Segment {
-	readonly stamp: ReadStamp;
+	readonly proof: StoreProof;
+	/** Whether the triggers were in place. */
+	readonly guarded: boolean;
 	readonly from: number;
 	readonly previous: string;
 	readonly seq: number;
 	readonly mac: string;
 	/** Monotonic time at which the read that these rows belong to began. */
 	readonly readAt: number;
+	/** The ids that the rows name are the first `named` in here. */
+	readonly names: NamedRows;
+	readonly named: number;
 }
 /** A full read in steps: the head it reads up to, and the last row it has read so far. */
 interface Pass {
-	readonly stamp: ReadStamp;
+	readonly proof: StoreProof;
 	readonly readAt: number;
 	readonly head: Head;
 	readonly seq: number;
 	readonly mac: string;
+	readonly names: NamedRows;
 }
 export interface AuditStep {
 	readonly rows: number;
@@ -78,6 +90,8 @@ export const AUDIT_FULL_READ_MS: number = 24 * 60 * 60_000;
 /** Called through this often, verifyStep has always read the log before a check has to. */
 export const AUDIT_STEPS_EVERY_MS: number = 23 * 60 * 60_000;
 export const AUDIT_STEP_ROWS: number = 8 * AUDIT_VERIFY_BATCH_SIZE;
+/** A look-up with more places than this reads the whole log instead. */
+export const AUDIT_LOOKUP_MAX_PLACES: number = 1000;
 export const AUDIT_EXPORT_MAX_EVENTS: number = 1000;
 export const AUDIT_EXPORT_MAX_BYTES: number = 2 * 1024 * 1024;
 const HASH = /^[0-9a-f]{64}$/;
@@ -105,6 +119,15 @@ const BATCH_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq
 const ANCHOR_SQL = `${ROW_SQL} FROM main.audit_events WHERE main.audit_events.seq=?`;
 const POSITION_SQL = "SELECT seq FROM main.audit_events WHERE id=?";
 const SURPLUS_SQL = "SELECT 1 FROM main.audit_events WHERE seq<1 OR seq>? LIMIT 1";
+const UNREAD_SQL = `SELECT seq FROM main.audit_events WHERE seq<1 OR seq>? LIMIT ${AUDIT_LOOKUP_MAX_PLACES + 1}`;
+const LOOKUP_SOURCE = /\bFROM main\.audit_events(?: NOT INDEXED)?(?= WHERE )/;
+// As 0001_chain.sql creates them: no statement of this connection can change or remove a row.
+const GUARDS = ["audit_no_update BEFORE UPDATE", "audit_no_delete BEFORE DELETE"].map(
+	(guard) =>
+		`CREATE TRIGGER ${guard} ON audit_events BEGIN\n  SELECT RAISE(ABORT, 'Audit is append only');\nEND`,
+);
+const GUARDS_SQL =
+	"SELECT COUNT(*) AS guards FROM main.sqlite_schema WHERE type='trigger' AND sql IN (?,?)";
 
 class AuditVerificationError extends Error {}
 const chainFailure = (): Error => new AuditVerificationError("Audit chain verification failed");
@@ -115,13 +138,20 @@ const sameHead = (left: Head, right: Head): boolean =>
 	left.audit_seq === right.audit_seq &&
 	left.audit_head === right.audit_head &&
 	left.audit_tag === right.audit_tag;
-// The store's own writes only append; another connection's commit or a schema change ends reuse.
-const sameFile = (left: ReadStamp, right: ReadStamp): boolean =>
+// Neither a commit of another connection nor another schema.
+const sameVersion = (left: StoreProof, right: StoreProof): boolean =>
 	left.owner === right.owner &&
 	left.dataVersion === right.dataVersion &&
 	left.schemaVersion === right.schemaVersion;
-const sameScope = (left: ReadStamp, right: ReadStamp): boolean =>
-	left.revision === right.revision && sameFile(left, right);
+/** Takes in the ids that the rows name, and holds the log to the known rows, which it goes on from. */
+const naming =
+	(names: NamedRows, known: Segment | undefined) =>
+	(row: AuditRow, { refs }: AuditEvent): void => {
+		if (row.seq === known?.seq && row.mac !== known.mac) throw headFailure();
+		for (const id of Object.values(refs)) names.add(row.seq, id);
+	};
+const guarded = (db: SqlReader): boolean =>
+	db.get<{ guards: number }>(GUARDS_SQL, GUARDS)?.guards === GUARDS.length;
 
 function pageOptions(options: AuditExportOptions): { afterSeq: number; limit: number } {
 	if (
@@ -156,10 +186,12 @@ function validate(input: unknown): AuditEvent {
 
 /**
  * The append-only audit log. Each row's MAC covers the one before it, and the tagged head names the
- * last. The first check of a chain reads every row, and so does the first one a day after the last
- * full read began. The checks in between count the rows, authenticate the head and read only the
- * rows after the last one that is already checked. So a change to an older row, by something that
- * writes through the store's own connection, is found by the next full read and not before it.
+ * last. The first check of a chain reads every row. A later one reads the rows added since, while
+ * nothing shows that the others have changed: only the store's own writes have changed the files,
+ * under the same schema, and the table's triggers refuse every change and removal. Otherwise, after
+ * a failed check and a day after the last full read, a check reads every row again. What the files'
+ * times don't show is left to that daily read, which verifyStep makes in steps before it is due.
+ * Unless another connection has committed, the log also has to go on from the rows checked before.
  */
 export class AuditChain {
 	readonly #key: Buffer;
@@ -168,7 +200,7 @@ export class AuditChain {
 	// One bounded resume position. It retains no reader, database or caller callback.
 	#resume: { stamp: ReadStamp; head: Head; afterSeq: number; previous: string } | undefined;
 	readonly #segments = new WeakMap<SqlReader, Segment>();
-	// The committed rows from the first on that are checked already. A rolled-back write never moves it.
+	// The committed rows that are checked already. A rolled-back write never moves it.
 	#point: Segment | undefined;
 	#pass: Pass | undefined;
 	constructor(key: Uint8Array, clock: Pick<Clock, "monotonicMs"> = systemClock) {
@@ -278,7 +310,12 @@ export class AuditChain {
 		}
 		return { seq, previous };
 	}
-	#count(db: SqlReader, head: Head): void {
+	#count(db: SqlReader, head: Head, known?: Segment): void {
+		// The known rows are all in place, so only one elsewhere can be too many.
+		if (known?.from === 1) {
+			if (db.get(SURPLUS_SQL, [head.audit_seq]) !== undefined) throw headFailure();
+			return;
+		}
 		const count = db.get<{ events: number }>("SELECT COUNT(*) AS events FROM main.audit_events");
 		if (!count || !Number.isSafeInteger(count.events) || count.events !== head.audit_seq)
 			throw headFailure();
@@ -302,7 +339,11 @@ export class AuditChain {
 		const { mac: actual, ...body } = row;
 		if (!equalMac(actual, this.#mac(body))) throw chainFailure();
 	}
-	#first(db: SqlReader, seq: number): Pick<AuditRow, "id" | "previous" | "mac"> {
+	#first(
+		db: SqlReader,
+		seq: number,
+		accept?: (row: AuditRow, event: AuditEvent) => void,
+	): Pick<AuditRow, "id" | "previous" | "mac"> {
 		const row = db.get<AuditRow>(ANCHOR_SQL, [seq]);
 		if (
 			!row ||
@@ -312,9 +353,10 @@ export class AuditChain {
 			!matches(row.mac)
 		)
 			throw chainFailure();
-		this.#event(row);
+		const event = this.#event(row);
 		const { mac, ...body } = row;
 		if (!equalMac(mac, this.#mac(body))) throw chainFailure();
+		accept?.(row, event);
 		return { id: row.id, previous: row.previous, mac };
 	}
 	#verifyPages(db: SqlReader, accept?: (row: AuditRow, event: AuditEvent) => void): Head {
@@ -324,15 +366,6 @@ export class AuditChain {
 		if (final.previous !== head.audit_head || !sameHead(head, this.#head(db))) throw headFailure();
 		this.#count(db, head);
 		return head;
-	}
-	/** Keeps the rows for this scope and, if it reaches back to the first one, for later scopes. */
-	#remember(db: SqlReader, segment: Segment): void {
-		if (!this.#segments.has(db))
-			afterScope(db, () => {
-				const last = this.#segments.get(db);
-				if (last?.from === 1) this.#point = last;
-			});
-		this.#segments.set(db, segment);
 	}
 	/** After a failed check of the store's log, the next one reads every row. */
 	#forget(db: SqlReader): void {
@@ -347,156 +380,157 @@ export class AuditChain {
 		if (this.#destroyed) return new Error("Audit is locked");
 		return error instanceof AuditVerificationError ? error : chainFailure();
 	}
-	/** Whether the last full read of this file began less than `ms` ago. */
-	#recent(stamp: ReadStamp, ms: number): boolean {
-		if (!this.#point || !sameFile(this.#point.stamp, stamp)) return false;
-		const age = this.#clock.monotonicMs() - this.#point.readAt;
-		return age >= 0 && age < ms;
+	/** Keeps the rows for this scope and, unless its write is undone, for later ones. */
+	#remember(db: SqlReader, segment: Segment): void {
+		if (!this.#segments.has(db))
+			afterCommit(db, () => {
+				this.#point = this.#segments.get(db);
+			});
+		this.#segments.set(db, segment);
 	}
-	/** The checked rows a check can start after: this scope's own, or those of earlier scopes. */
-	#known(db: SqlReader, stamp: ReadStamp, head: Head): Segment | undefined {
-		const own = this.#segments.get(db),
-			point = this.#point;
-		if (own && sameScope(own.stamp, stamp) && head.audit_seq >= own.seq) return own;
-		if (!point || head.audit_seq < point.seq || !this.#recent(stamp, AUDIT_FULL_READ_MS))
-			return undefined;
-		try {
-			this.#anchor(db, point.seq, point.mac);
-			return point;
-		} catch {
-			// Not proof of a change yet. The full read that follows decides.
-			return undefined;
+	/** The rows that the log has to go on from: what this scope or else an earlier one has checked. */
+	#known(db: SqlReader, proof: StoreProof | undefined): Segment | undefined {
+		const rows = this.#segments.get(db) ?? this.#point;
+		return rows && proof && sameVersion(rows.proof, proof) ? rows : undefined;
+	}
+	/** Whether nothing shows a change to known rows since they were read, less than `ms` ago. */
+	#unchanged(rows: Segment, proof: StoreProof, ms = AUDIT_FULL_READ_MS): boolean {
+		const age = this.#clock.monotonicMs() - rows.readAt;
+		return rows.guarded && rows.proof.foreign === proof.foreign && age >= 0 && age < ms;
+	}
+	/**
+	 * Authenticates the head and the rows from `fromSeq` on, and that they go on from the known ones.
+	 * Of these it reads only the last again, unless they may have changed or `whole` asks for all.
+	 */
+	#read(db: SqlReader, fromSeq: number | null, whole: boolean): void {
+		const proof = storeProof(db),
+			stamp = proof ?? readStamp(db),
+			head = this.#head(db);
+		if (
+			fromSeq !== null &&
+			(!Number.isSafeInteger(fromSeq) || fromSeq < 1 || fromSeq > head.audit_seq)
+		)
+			throw chainFailure();
+		const known = this.#known(db, proof);
+		if (known && known.seq > head.audit_seq) throw headFailure();
+		const kept = known && proof && !whole && this.#unchanged(known, proof) ? known : undefined,
+			from = Math.min(fromSeq ?? 1, known?.from ?? Number.POSITIVE_INFINITY),
+			readAt = kept ? kept.readAt : this.#clock.monotonicMs(),
+			names = kept ? kept.names : new NamedRows(),
+			accept = naming(names, known);
+		if (kept) names.keep(kept.named);
+		// What nothing shows can only be found on the disk, not in what SQLite has in its memory.
+		else if (known && known.proof.foreign === proof?.foreign) dropPages(db);
+		const span = (end: number): { previous: string; mac: string } => {
+			const first = from === 1 ? { previous: "", mac: "" } : this.#first(db, from, accept);
+			const { previous: mac } = this.#rows(db, from === 1 ? 0 : from, end, first.mac, accept);
+			return { previous: first.previous, mac };
+		};
+		let previous: string;
+		this.#count(db, head, kept);
+		if (kept) {
+			if (kept === this.#point) this.#anchor(db, kept.seq, kept.mac);
+			const tail = this.#rows(db, kept.seq, head.audit_seq, kept.mac, accept);
+			if (tail.previous !== head.audit_head) throw headFailure();
+			previous = kept.previous;
+			if (from < kept.from) {
+				const earlier = span(kept.from - 1);
+				if (earlier.mac !== kept.previous) throw chainFailure();
+				previous = earlier.previous;
+			}
+		} else {
+			const all = span(head.audit_seq);
+			if (all.mac !== head.audit_head) throw headFailure();
+			previous = all.previous;
 		}
-	}
-	#whole(db: SqlReader): void {
-		try {
-			const stamp = readStamp(db),
-				readAt = this.#clock.monotonicMs(),
-				head = this.#verifyPages(db);
-			if (!stamp) return;
-			if (!sameReadStamp(stamp, readStamp(db))) throw chainFailure();
+		if (!sameHead(head, this.#head(db))) throw headFailure();
+		this.#count(db, head, kept);
+		const safe = kept !== undefined || (proof !== undefined && guarded(db));
+		if (stamp && !sameReadStamp(stamp, storeProof(db) ?? readStamp(db))) throw chainFailure();
+		if (proof)
 			this.#remember(db, {
-				stamp,
-				from: 1,
-				previous: "",
+				proof,
+				guarded: safe,
+				from,
+				previous,
 				seq: head.audit_seq,
 				mac: head.audit_head,
 				readAt,
+				names,
+				named: names.size,
 			});
-		} catch (error) {
-			throw this.#refusal(db, error);
-		}
 	}
-	#segment(db: SqlReader, fromSeq: number): void {
+	/** Checks the whole log, or from `fromSeq` on if that isn't null. */
+	#check(db: SqlReader, fromSeq: number | null, whole = false): void {
 		try {
-			const stamp = readStamp(db),
-				head = this.#head(db);
-			if (!Number.isSafeInteger(fromSeq) || fromSeq < 1 || fromSeq > head.audit_seq)
-				throw chainFailure();
-			this.#count(db, head);
-			const known = stamp && this.#known(db, stamp, head),
-				readAt = known ? known.readAt : this.#clock.monotonicMs();
-			let from = fromSeq,
-				previous: string;
-			if (known) {
-				if (this.#rows(db, known.seq, head.audit_seq, known.mac).previous !== head.audit_head)
-					throw headFailure();
-				if (fromSeq < known.from) {
-					const first = this.#first(db, fromSeq);
-					if (this.#rows(db, fromSeq, known.from - 1, first.mac).previous !== known.previous)
-						throw chainFailure();
-					previous = first.previous;
-				} else {
-					from = known.from;
-					previous = known.previous;
-				}
-			} else {
-				const first = fromSeq === 1 ? { previous: "", mac: "" } : this.#first(db, fromSeq),
-					start = fromSeq === 1 ? 0 : fromSeq;
-				if (this.#rows(db, start, head.audit_seq, first.mac).previous !== head.audit_head)
-					throw headFailure();
-				previous = first.previous;
-			}
-			if (!sameHead(head, this.#head(db))) throw headFailure();
-			this.#count(db, head);
-			if (stamp) {
-				if (!sameReadStamp(stamp, readStamp(db))) throw chainFailure();
-				this.#remember(db, {
-					stamp,
-					from,
-					previous,
-					seq: head.audit_seq,
-					mac: head.audit_head,
-					readAt,
-				});
-			}
-		} catch (error) {
-			throw this.#refusal(db, error);
-		}
-	}
-	#check(db: SqlReader): void {
-		try {
-			if (this.#head(db).audit_seq === 0) this.#whole(db);
-			else this.#segment(db, 1);
+			this.#read(db, fromSeq, whole);
+			// After a foreign change that was the log as SQLite had it. The one on the disk has to be
+			// right too, and to go on from it.
+			if (dropStalePages(db)) this.#read(db, fromSeq, true);
 		} catch (error) {
 			throw this.#refusal(db, error);
 		}
 	}
 	/**
-	 * Authenticates the chain: its tagged head, the row count and every row that no earlier check
-	 * has read. It reads all of them the first time, a day after the last full read began, after a
-	 * failed check, after another connection's commit or a schema change, if the last checked row is
-	 * no longer in place, and always for a reader that the store did not issue.
+	 * Authenticates the log: its tagged head, that no row is missing or too many, and every row that
+	 * no earlier check has read. For a reader that the store did not issue, that is always every row.
 	 */
 	verify(db: SqlReader): void {
-		this.#check(db);
+		this.#check(db, null);
 	}
 	/** Reads and authenticates every row, whatever was checked before: for backups and restores. */
 	verifyWhole(db: SqlReader): void {
-		this.#whole(db);
+		this.#check(db, null, true);
 	}
 	/**
-	 * Authenticates the rows from fromSeq through the tag-checked head and the total count, except
-	 * those that this scope or an earlier check has read; rows before fromSeq are left to verify.
+	 * Authenticates every row from fromSeq through the tag-checked head and the total count, except
+	 * those that an earlier check has read; rows before fromSeq are left to verify.
 	 */
 	verifySegment(db: SqlReader, fromSeq: number): void {
-		this.#segment(db, fromSeq);
+		this.#check(db, fromSeq);
 	}
 	/** The same check as verify, for callers that repeat it in one scope. */
 	verifyScope(db: SqlReader): void {
-		this.#check(db);
+		this.#check(db, null);
 	}
 	/**
 	 * One step of a full read that lets other work in between. Call it in reads of their own until
-	 * `more` is false. The first step pins the head; the steps read up to it and on to the rows
-	 * appended meanwhile, and the last one ends in the head as it is then. It has nothing to do
-	 * within an hour of a full read. If another connection writes in between, the next check reads
-	 * every row itself. A failed step counts as a failed check.
+	 * `more` is false. The first step pins the head and makes SQLite read the disk again; the steps
+	 * read up to the head and on to the rows appended meanwhile, and the last one ends in the head as
+	 * it is then. There is nothing to do within an hour of a full read. If something else changes the
+	 * files in between, or has done so past SQLite since the last check, the next check reads every
+	 * row itself. A failed step counts as a failed check.
 	 */
 	verifyStep(db: SqlReader): AuditStep {
 		try {
-			const stamp = readStamp(db);
-			if (!stamp) throw chainFailure();
-			const head = this.#head(db),
-				started = this.#pass;
-			if (
-				started
-					? !sameFile(started.stamp, stamp)
-					: this.#recent(stamp, AUDIT_FULL_READ_MS - AUDIT_STEPS_EVERY_MS)
-			) {
+			const proof = storeProof(db);
+			if (!proof || this.#destroyed) throw chainFailure();
+			const started = this.#pass,
+				known = this.#known(db, proof),
+				last = (started ?? known)?.proof,
+				changed = last && !(sameVersion(last, proof) && last.foreign === proof.foreign),
+				recent =
+					!started &&
+					known?.from === 1 &&
+					this.#unchanged(known, proof, AUDIT_FULL_READ_MS - AUDIT_STEPS_EVERY_MS);
+			if (changed || recent) {
 				this.#pass = undefined;
 				return { rows: 0, more: false };
 			}
+			if (!started) dropPages(db);
+			const head = this.#head(db);
+			if (known && known.seq > head.audit_seq) throw headFailure();
 			const pass = started ?? {
-				stamp,
+				proof,
 				readAt: this.#clock.monotonicMs(),
 				head,
 				seq: 0,
 				mac: "",
+				names: new NamedRows(),
 			};
 			const end = Math.min(pass.seq + AUDIT_STEP_ROWS, pass.head.audit_seq),
 				rows = end - pass.seq,
-				{ previous: mac } = this.#rows(db, pass.seq, end, pass.mac),
+				{ previous: mac } = this.#rows(db, pass.seq, end, pass.mac, naming(pass.names, known)),
 				pinned = end === pass.head.audit_seq,
 				more = end < head.audit_seq;
 			if (pinned && mac !== pass.head.audit_head) throw headFailure();
@@ -504,11 +538,22 @@ export class AuditChain {
 				if (end !== head.audit_seq || mac !== head.audit_head) throw headFailure();
 				this.#count(db, head);
 			}
-			if (!sameReadStamp(stamp, readStamp(db))) throw chainFailure();
+			const safe = guarded(db);
+			if (!sameReadStamp(proof, storeProof(db))) throw chainFailure();
 			if (more) this.#pass = { ...pass, head: pinned ? head : pass.head, seq: end, mac };
 			else {
 				this.#pass = undefined;
-				this.#remember(db, { stamp, from: 1, previous: "", seq: end, mac, readAt: pass.readAt });
+				this.#remember(db, {
+					proof,
+					guarded: safe,
+					from: 1,
+					previous: "",
+					seq: end,
+					mac,
+					readAt: pass.readAt,
+					names: pass.names,
+					named: pass.names.size,
+				});
 			}
 			return { rows, more };
 		} catch (error) {
@@ -557,6 +602,58 @@ export class AuditChain {
 		} catch (error) {
 			throw this.#refusal(db, error);
 		}
+	}
+	/** Authenticates the rows at these places, each by itself. */
+	#again(db: SqlReader, places: readonly number[]): void {
+		const rows = db.all<AuditRow>(
+			`${ROW_SQL} FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()})`,
+		);
+		if (rows.length !== new Set(places).size) throw chainFailure();
+		for (const row of rows) {
+			this.#event(row);
+			const { mac, ...body } = row;
+			if (!equalMac(mac, this.#mac(body))) throw chainFailure();
+		}
+	}
+	/** The places of the rows that name the id and of those not read yet; undefined means all rows. */
+	#places(db: SqlReader, id: string): number[] | undefined {
+		const proof = storeProof(db),
+			known = this.#known(db, proof);
+		if (!proof || known?.from !== 1 || !this.#unchanged(known, proof)) return undefined;
+		const places = known.names.find(id, known.named);
+		if (places.length > AUDIT_LOOKUP_MAX_PLACES) return undefined;
+		// The answer comes from these rows alone, so each is authenticated again: a change may not show.
+		if (places.length) this.#again(db, places);
+		for (const { seq } of db.all<{ seq: number }>(UNREAD_SQL, [known.seq])) places.push(seq);
+		if (places.length > AUDIT_LOOKUP_MAX_PLACES || !places.every(Number.isSafeInteger))
+			return undefined;
+		return places.length ? places : [0];
+	}
+	/**
+	 * A reader for look-ups of one id in the log. Its queries `FROM main.audit_events` read only the
+	 * rows that name the id, authenticated again each time, and those that no check has read yet. They
+	 * find them by their places in the table: the MACs cover rows, not indexes, so no index is asked.
+	 * A query must need no other rows. Without checked rows to go by it reads the whole log.
+	 */
+	lookup(db: SqlReader, id: string): SqlReader {
+		const run = <T>(sql: string, read: (sql: string) => T): T => {
+			if (!LOOKUP_SOURCE.test(sql)) return read(sql);
+			try {
+				const places = this.#places(db, id);
+				if (!places) return read(sql);
+				const rows = `FROM (SELECT * FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()}))`;
+				return read(sql.replace(LOOKUP_SOURCE, rows));
+			} catch (error) {
+				this.#forget(db);
+				throw error;
+			}
+		};
+		return Object.freeze({
+			get: <T>(sql: string, bindings?: readonly SqlValue[]): T | undefined =>
+				run(sql, (text) => db.get<T>(text, bindings)),
+			all: <T>(sql: string, bindings?: readonly SqlValue[]): T[] =>
+				run(sql, (text) => db.all<T>(text, bindings)),
+		});
 	}
 	/** A page is released only after its pinned chain and final authenticated head verify. */
 	exportVerifiedJsonl(db: SqlReader, options: AuditExportOptions = {}): AuditExportPage {

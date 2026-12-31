@@ -102,6 +102,8 @@ describe("the built hub as the desktop app runs it", () => {
 		const second = start({ folder });
 		second.send(initial(key));
 		expect((await second.ready()).hid).toBe(announced.hid);
+		// Nothing is due, so the scheduler that this wakes has nothing to say.
+		second.send(frame({ power: "resumed" }));
 		second.end();
 		await second.stopped(0);
 		const session = await fixture.open({ masterKey: new MasterKey(key) });

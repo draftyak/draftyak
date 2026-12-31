@@ -23,6 +23,7 @@ import {
 	outcome,
 	plugin,
 	removeFixtures,
+	repeatRows,
 	request,
 	settled,
 	type TestPlugin,
@@ -287,6 +288,40 @@ describe("a plugin that this hub can't run any more", { concurrent: false }, () 
 			expect(await ask(activation, newer, { value: 7 })).toEqual({ echo: 7 });
 		},
 	);
+});
+
+describe("a plugin that isn't bundled", { concurrent: false }, () => {
+	it("can't be switched on or run, even with every row of one that is on", async () => {
+		const world = await open();
+		await world.switchOn(gmail);
+		const id = "channel-teams" as typeof gmail.id;
+		const { registryId, versionId } = repeatRows(world.native.store, gmail.id, id);
+		// It has a candidate too, so nothing but its id is missing for a review.
+		world.native.store.write((sql) =>
+			sql.run(
+				"INSERT INTO main.plugin_candidates(id,registry_id,version_id,expected_generation,from_version_id,from_state,created_at) VALUES(?,?,?,1,?,'staged',1)",
+				[newId(), registryId, versionId, versionId],
+			),
+		);
+		const before = world.stored();
+		const answers = async (): Promise<unknown> => {
+			const { service, owner } = world;
+			return [
+				await settled(service.stage(id, gmail.version)),
+				await settled(service.open(owner.peer, request({ registryId, versionId }))),
+				await settled(service.start(id)),
+				...(["disable", "quarantine"] as const).map((how) =>
+					outcome(() => service.write((scope) => service[how](scope, id, 1))),
+				),
+			];
+		};
+		expect(await answers()).toEqual(Array(5).fill({ code: "input" }));
+		await world.restart();
+		expect(await answers()).toEqual(Array(5).fill({ code: "input" }));
+		expect(world.stored()).toEqual(before);
+		expect(world.told).toEqual([]);
+		expect((await world.service.start(gmail.id)).generation).toBe("1");
+	});
 });
 
 describe("asking to switch a plugin on", { concurrent: false }, () => {

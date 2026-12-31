@@ -246,6 +246,7 @@ const auditVerify = AuditChain.prototype.verify;
 const auditVerifyScope = AuditChain.prototype.verifyScope;
 const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
+const auditLookup = AuditChain.prototype.lookup;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
 const workJoin = WorkDatabase.prototype.join;
@@ -632,7 +633,8 @@ export class NativeOutboxProposals {
 	#load(db: SqlReader, outboxId: string): Loaded | undefined {
 		return this.#authenticatedLoad(this.#reader(db), outboxId);
 	}
-	#authenticatedLoad(tx: SqlTransaction, outboxId: string): Loaded | undefined {
+	#authenticatedLoad(db: SqlTransaction, outboxId: string): Loaded | undefined {
+		const tx = auditLookup.call(this.#audit, db, outboxId);
 		const row = tx.get<Row>(`${ROW} WHERE id=?`, [id(outboxId)]);
 		if (!row) return undefined;
 		const { mac, ...signed } = row;
@@ -946,6 +948,7 @@ export class NativeOutboxProposals {
 				current,
 				item.snapshot,
 				item.dataClass,
+				true,
 			);
 		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
 		const after = this.#load(tx, item.id),
@@ -1400,6 +1403,7 @@ export class NativeOutboxProposals {
 		current: NativeRevision,
 		snapshot: CurrentSendSnapshotV1,
 		dataClass: string,
+		proposed: boolean,
 	): number | null {
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const rawFacts = this.#providers.facts(tx, bound, current);
@@ -1409,6 +1413,11 @@ export class NativeOutboxProposals {
 			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
+		// Since the proposal, people may have left the channel, but nobody may have joined it.
+		const members = (count: number): number =>
+			proposed
+				? Math.min(count, integer((facts.chat as NativeProposalFacts["chat"])?.memberCount))
+				: count;
 		const expected =
 			snapshot.kind === "email"
 				? {
@@ -1434,14 +1443,14 @@ export class NativeOutboxProposals {
 						dataClass,
 						footer: snapshot.body.footer,
 						kind: "chat",
-						chat: snapshot.chat,
+						chat: { ...snapshot.chat, memberCount: members(snapshot.chat.memberCount) },
 					};
 		if (canonicalize(facts) !== canonicalize(expected)) refused("POLICY_DENIED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const recomputed = this.#providers.flags(tx, bound, current, snapshot);
 		if (recomputed === undefined) refused("NATIVE_FLAGS_UNAVAILABLE");
 		if (flagsHash(Flags.parse(captureDraftData(recomputed))) !== current.flagsHash)
-			refused("PROPOSAL_STALE");
+			refused("NATIVE_FLAGS_CHANGED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		return inboundWatermark === null ? null : integer(inboundWatermark);
 	}
@@ -1486,10 +1495,12 @@ export class NativeOutboxProposals {
 				!requiredUsers.includes(grant.ownerUserId) ||
 				at < current.draft.updatedAt ||
 				this.#load(tx, snapshot.outbox) ||
-				tx.get(
-					"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
-					[canonicalize({ outbox: snapshot.outbox })],
-				)
+				auditLookup
+					.call(this.#audit, tx, snapshot.outbox)
+					.get(
+						"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
+						[canonicalize({ outbox: snapshot.outbox })],
+					)
 			)
 				refused();
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");
@@ -1500,6 +1511,7 @@ export class NativeOutboxProposals {
 				current,
 				snapshot,
 				dataClass,
+				false,
 			);
 			const latestGrant = authorizer.requirePeerDevice.call(this.#authorizer, tx, peer, "draft");
 			if (
@@ -1659,7 +1671,7 @@ export class NativeOutboxProposals {
 				current.revision.contentSha256 !== item.revisionContentHash
 			)
 				refused();
-			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass);
+			this.#nativeData(tx, item.userId, item.binding, current, item.snapshot, item.dataClass, true);
 			const freshAt = this.#now(),
 				after = this.#load(tx, item.id),
 				authorityAfter = registry.state.call(this.#registry, tx),
