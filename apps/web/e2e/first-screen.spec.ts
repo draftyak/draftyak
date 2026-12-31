@@ -229,6 +229,18 @@ for (const [width, height] of [
 		await expect(save(view)).toBeInViewport({ ratio: 1 });
 	});
 
+test("fits into the window that the app opens", async ({ view }) => {
+	await expect(hub(view)).toBeEnabled();
+	// A title bar and a dock can take some of the 820 pixels.
+	for (const height of [820, 770]) {
+		await view.setViewportSize({ width: 1200, height });
+		expect(await view.evaluate(() => document.documentElement.scrollHeight)).toBe(height);
+	}
+	const panel = await view.getByRole("region", { name: "Where will your hub run?" }).boundingBox();
+	const line = await view.getByText("Your hub keeps your conversations.").boundingBox();
+	expect((line?.y ?? 0) - (panel?.y ?? 0) - (panel?.height ?? 0)).toBeGreaterThan(16);
+});
+
 test("meets the automated accessibility rules before and after the choice", async ({ view }) => {
 	const violations = async () =>
 		(await new AxeBuilder({ page: view }).analyze()).violations.map(({ id }) => id);
