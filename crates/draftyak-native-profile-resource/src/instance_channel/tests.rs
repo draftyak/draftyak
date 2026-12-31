@@ -211,7 +211,8 @@ fn a_name_that_is_already_in_use_is_refused() {
 #[test]
 fn an_answer_is_read_even_when_the_other_end_has_closed() {
     let profile = Profile::hold();
-    let mut endpoint = Endpoint::open(&profile.address().0).expect("listen for other starts");
+    let (mut endpoint, _waker) =
+        Endpoint::open(profile.address().0).expect("listen for other starts");
     let mut further = profile.second_start().0.connect().expect("connect");
     let deadline = Instant::now() + ANSWER_WITHIN;
     let mut running = endpoint.next().expect("accept the connection");
@@ -228,6 +229,35 @@ fn an_answer_is_read_even_when_the_other_end_has_closed() {
         .read_exact(&mut answer, deadline)
         .expect_err("nothing comes after the answer");
     assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_listener_ends_without_its_socket_and_leaves_another_one_alone() {
+    use std::os::unix::net::UnixListener;
+
+    let profile = Profile::hold();
+    let path = profile.root.join("draftyak/app.sock");
+    let end = |listener: InstanceListener| {
+        let (done, ended) = mpsc::channel();
+        thread::spawn(move || {
+            drop(listener);
+            done.send(())
+        });
+        ended.recv_timeout(ANSWER_WITHIN)
+    };
+    let (listener, _messages) = listen(profile.address());
+    fs::remove_file(&path).expect("take the socket away");
+    assert_eq!(end(listener), Ok(()));
+
+    let (listener, _messages) = listen(profile.address());
+    fs::remove_file(&path).expect("take the socket away");
+    let other = UnixListener::bind(&path).expect("put another socket there");
+    other.set_nonblocking(true).expect("look without waiting");
+    assert_eq!(end(listener), Ok(()));
+    let error = other.accept().expect_err("nobody has connected to it");
+    assert_eq!(error.kind(), ErrorKind::WouldBlock);
+    assert!(path.exists());
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+#[allow(unsafe_code)]
 #[path = "instance_channel/unix.rs"]
 mod platform;
 #[cfg(windows)]
@@ -17,7 +18,7 @@ mod platform;
 mod platform;
 
 pub(crate) use platform::Address;
-use platform::{Connection, Endpoint};
+use platform::{Connection, Endpoint, Waker};
 
 pub const MAX_INSTANCE_MESSAGE_BYTES: usize = 2048;
 
@@ -41,7 +42,7 @@ impl InstanceAddress {
         self,
         mut accept: impl FnMut(&[u8]) -> bool + Send + 'static,
     ) -> io::Result<InstanceListener> {
-        let mut endpoint = Endpoint::open(&self.0)?;
+        let (mut endpoint, waker) = Endpoint::open(self.0)?;
         let stopping = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stopping);
         let worker = thread::Builder::new()
@@ -58,7 +59,7 @@ impl InstanceAddress {
                 }
             })?;
         Ok(InstanceListener {
-            address: self.0,
+            waker,
             stopping,
             worker: Some(worker),
         })
@@ -84,7 +85,7 @@ impl InstanceAddress {
 /// Stops listening when dropped, which waits for a message that is being read.
 #[must_use = "dropping the listener stops it"]
 pub struct InstanceListener {
-    address: Address,
+    waker: Waker,
     stopping: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
@@ -102,8 +103,7 @@ impl Drop for InstanceListener {
         self.stop();
         if let Some(worker) = self.worker.take() {
             while !worker.is_finished() {
-                // A connection wakes the worker from its wait for the next one.
-                let _ = self.address.connect();
+                self.waker.wake();
                 thread::sleep(RETRY);
             }
             let _ = worker.join();
