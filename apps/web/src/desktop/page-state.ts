@@ -58,8 +58,9 @@ export function screenOf({ shell, unanswered, choosing }: PageState): PageScreen
 	if (shell === null) return unanswered ? "unreadable" : "reading";
 	const { mode, hub, code, device } = shell;
 	if (mode === null || choosing) return "choose";
-	if (device === "changed" || (device === "locked" && !(hub === "failed" && isAboutHub(code))))
-		return device;
+	// A hub here that failed still needs its owner, also once it has removed this computer.
+	if (device === "changed" && !(mode === "hub" && hub === "failed")) return device;
+	if (device === "locked" && !(hub === "failed" && isAboutHub(code))) return device;
 	// With the hub on another computer none runs here, so "off" is no reason to wait.
 	if (hub !== "ready" && !(hub === "off" && mode === "connect")) return hub;
 	if (device === "confirmed") return "application";

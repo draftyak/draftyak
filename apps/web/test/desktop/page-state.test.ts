@@ -37,7 +37,7 @@ const SCREENS: Readonly<Record<ShellMode, Readonly<Record<ShellHub, readonly Pag
 		opening: ["opening", "opening", "opening", "locked", "changed"],
 		ready: ["apart", "setup", "application", "locked", "changed"],
 		waiting: ["waiting", "waiting", "waiting", "locked", "changed"],
-		failed: ["failed", "failed", "failed", "locked", "changed"],
+		failed: ["failed", "failed", "failed", "locked", "failed"],
 	},
 	connect: {
 		off: ["pairing", "pairing", "application", "locked", "changed"],
@@ -87,13 +87,19 @@ describe("what the page shows", () => {
 				"RECOVERY_CODE_REFUSED",
 			]) {
 				expect(shown("failed", "locked", code)).toBe("failed");
-				expect(shown("failed", "changed", code)).toBe("changed");
 			}
 			for (const code of [null, "STORE_UNAVAILABLE", "STORE_CORRUPT", "HUB_FORGET_UNFINISHED"])
 				expect(shown("failed", "locked", code)).toBe("locked");
 			expect(shown("waiting", "locked", "DATA_DIR_LOCKED")).toBe("locked");
 		},
 	);
+
+	it("tells a removed computer that the hub here failed, whatever the reason", () => {
+		for (const code of ["DATA_DIR_LOCKED", "HUB_ENDED_TOO_OFTEN", "STORE_UNAVAILABLE"]) {
+			expect(screenOf(read(shell("hub", "failed", "changed", code)))).toBe("failed");
+			expect(screenOf(read(shell("connect", "failed", "changed", code)))).toBe("changed");
+		}
+	});
 
 	it("goes from every state straight to every other one", () => {
 		for (const from of states)
@@ -137,6 +143,7 @@ describe("what the page shows", () => {
 	it.each([
 		[shell("hub", "failed", "none", "DATA_DIR_LOCKED"), /didn't start/, ["retry"]],
 		[shell("hub", "failed", "confirmed", "HUB_IDENTITY_MISMATCH"), /start/, ["retry", "forget"]],
+		[shell("hub", "failed", "changed", "HUB_ENDED_TOO_OFTEN"), /didn't start/, ["retry"]],
 		[shell("hub", "failed", "none", "RECOVERY_CODE_REFUSED"), /start/, ["openSetup", "retry"]],
 		[shell("hub", "failed", "none", "STORE_UNAVAILABLE"), /start/, ["retry", "openSetup"]],
 		[shell("hub", "failed", "none", "HUB_STORE_UNAVAILABLE"), /start/, ["retry"]],
