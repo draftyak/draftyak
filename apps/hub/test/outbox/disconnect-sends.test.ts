@@ -12,6 +12,7 @@ requireLoopbackNetworkGuard();
 const { openOutside } = await import("../audit/segment-fixture.ts");
 const { native, proposal } = await import("../identity/challenges-fixture.ts");
 const {
+	approvalRows,
 	approve,
 	approveOnce,
 	claim,
@@ -24,7 +25,9 @@ const {
 	setWall,
 	withFault,
 } = await import("./claim-fixture.ts");
-const { approved, attemptOf, claimItem, portFixture } = await import("./claim-port-fixture.ts");
+const { approved, attemptOf, claimItem, portFixture, restored } = await import(
+	"./claim-port-fixture.ts"
+);
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
 const { endNativeOutboxForDisconnectInTransaction } = await import("../../src/outbox/propose.ts");
@@ -371,6 +374,34 @@ it.each(Object.entries(damages))(
 		f.native.store.read((db) => f.native.audit.verify(db));
 	},
 );
+
+it("restores a backup once every damaged message has ended, and none of them keeps an approval", async () => {
+	const p = await setup(),
+		{ f } = p,
+		items: ApprovedItem[] = [],
+		putBack: (() => void)[] = [];
+	for (const [name, how] of Object.entries(damages)) {
+		const item = await approved(p, "now", "email");
+		items.push(item);
+		putBack.push(remember(p, item));
+		f.native.store.write((tx) => damage(tx, item, how));
+		expect(() => restored(p), name).toThrow();
+		expect(disconnect(p, item), name).toEqual({ cancelled: 1, unknown: 0, damaged: 1 });
+		const ended = itemRow(f, item.id);
+		restored(p);
+		expect(itemRow(f, item.id), name).toEqual(ended);
+		expect(approvalRows(f, item.id), name).toMatchObject([
+			{ consumed_at: null, void_reason: name === "approvals" ? "restored" : "policy" },
+		]);
+	}
+	const settled = everything(f);
+	restored(p);
+	expect(everything(f)).toEqual(settled);
+	restarted(p);
+	for (const item of items) expect((await claimItem(p, item)).kind).toBe("refused");
+	putBack[0]?.();
+	expect(() => restored(p)).toThrow();
+});
 
 it("leaves a message alone that is under way or uncertain, also a damaged one", async () => {
 	const p = await setup(),

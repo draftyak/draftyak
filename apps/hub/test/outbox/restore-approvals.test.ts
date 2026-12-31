@@ -241,6 +241,33 @@ class Fixture {
 		]);
 		return { ...facts, mac };
 	}
+	/** What the hub itself says in the log about an approval or a message, in this order. */
+	log(tx: SqlTransaction, refs: Readonly<Record<string, string>>, actions: readonly string[]) {
+		for (const action of actions)
+			this.audit?.append(tx, {
+				id: id(6000 + ++this.serial),
+				at: NOW + 1,
+				action,
+				actor: { kind: "hub", id: null },
+				refs,
+			});
+	}
+	/** An approval that nobody can verify any more. */
+	damaged(tx: SqlTransaction) {
+		const row = this.seed(tx);
+		tx.run("UPDATE main.approvals SET mac=? WHERE id=?", ["0".repeat(64), row.id]);
+		return {
+			row,
+			own: { approval: row.id, outbox: row.outbox_id },
+			item: { outbox: row.outbox_id },
+		};
+	}
+	end(tx: SqlTransaction, { id: approval }: { readonly id: string }) {
+		tx.run("UPDATE main.approvals SET voided_at=?,void_reason='approver_revoked' WHERE id=?", [
+			NOW + 1,
+			approval,
+		]);
+	}
 	snapshot() {
 		return this.db.read((db) => ({
 			rows: db.all<Record<string, unknown>>("SELECT * FROM main.approvals ORDER BY id"),
@@ -657,6 +684,133 @@ describe("approval storage restore in the original native write", () => {
 			expect(observed).toBe(true);
 			expect(f.snapshot()).toEqual(before);
 		});
+	const damage = ["approval.damaged", "approval.lapsed"];
+	testcase("leaves a damaged approval alone once the log says that it has ended", async () => {
+		const f = await fixture();
+		const live = f.db.write((tx) => {
+			const { row, own } = f.damaged(tx);
+			f.log(tx, own, damage);
+			f.end(tx, row);
+			return f.seed(tx);
+		});
+		const before = f.snapshot();
+		const reset = () =>
+			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx));
+		expect(reset()).toBe(1);
+		const saved = f.snapshot();
+		expect(saved.rows).toEqual([
+			before.rows[0],
+			expect.objectContaining({ id: live.id, void_reason: "restored" }),
+		]);
+		expect(saved.audit.slice(before.audit.length)).toMatchObject([
+			{
+				action: "approval.lapsed",
+				refs: canonicalize({ approval: live.id, outbox: live.outbox_id }),
+			},
+		]);
+		expect(reset()).toBe(0);
+		expect(f.snapshot()).toEqual(saved);
+	});
+	testcase("ends a damaged approval if the log says that of its message", async () => {
+		const f = await fixture();
+		const given = f.db.write((tx) =>
+			["outbox.cancelled", "outbox.unknown"].map((end) => {
+				const { own, item } = f.damaged(tx);
+				f.log(tx, item, ["outbox.damaged", end]);
+				return own;
+			}),
+		);
+		const before = f.snapshot();
+		f.wall = NOW - 10;
+		const reset = () =>
+			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx));
+		expect(reset()).toBe(2);
+		const saved = f.snapshot();
+		// Nothing else of the rows changes, so they stay as unverified as they were.
+		expect(saved.rows).toEqual(
+			before.rows.map((row) => ({ ...row, voided_at: NOW, void_reason: "restored" })),
+		);
+		expect(saved.audit.slice(before.audit.length)).toMatchObject(
+			given.flatMap((own) =>
+				damage.map((action) => ({
+					action,
+					actor_kind: "hub",
+					actor_id: null,
+					refs: canonicalize(own),
+				})),
+			),
+		);
+		expect(saved.events).toEqual(before.events);
+		f.db.read((db) => f.audit?.verify(db));
+		expect(reset()).toBe(0);
+		expect(f.snapshot()).toEqual(saved);
+	});
+	testcase(
+		"refuses a damaged approval that the log doesn't end so, and changes nothing",
+		async () => {
+			const f = await fixture();
+			f.db.write((tx) => f.seed(tx));
+			const before = f.snapshot();
+			type Case = (tx: SqlTransaction, given: ReturnType<Fixture["damaged"]>) => void;
+			const ended = ["outbox.damaged", "outbox.cancelled"];
+			const cases: Readonly<Record<string, Case>> = {
+				"the log says nothing of it": () => {},
+				"the log says only that it was damaged": (tx, { row, own }) => {
+					f.log(tx, own, damage.slice(0, 1));
+					f.end(tx, row);
+				},
+				"the log says only that it ended": (tx, { row, own }) => {
+					f.log(tx, own, damage.slice(1));
+					f.end(tx, row);
+				},
+				"the log says that it was used after that": (tx, { row, own }) => {
+					f.log(tx, own, [...damage, "approval.consumed"]);
+					f.end(tx, row);
+				},
+				"its row still counts": (tx, { own }) => f.log(tx, own, damage),
+				"its row was put back as it was": (tx, { row, own }) => {
+					f.log(tx, own, damage);
+					tx.run("UPDATE main.approvals SET mac=? WHERE id=?", [row.mac, row.id]);
+				},
+				"the log says that of another approval": (tx, { row, item }) => {
+					f.log(tx, { ...item, approval: id(7000) }, damage);
+					f.end(tx, row);
+				},
+				"its message was damaged, but hasn't ended": (tx, { item }) =>
+					f.log(tx, item, ended.slice(0, 1)),
+				"its message ended, but wasn't damaged": (tx, { item }) => f.log(tx, item, ended.slice(1)),
+				"another message ended": (tx) => f.log(tx, { outbox: id(8000) }, ended),
+				"it was used before its message ended": (tx, { own, item }) => {
+					f.log(tx, own, ["approval.consumed"]);
+					f.log(tx, item, ended);
+				},
+				"somebody else wrote the log": (tx, { row, own }) => {
+					for (const action of damage)
+						tx.run(
+							`INSERT INTO main.audit_events
+ SELECT seq+1,?,at,?,'hub',NULL,?,mac,? FROM main.audit_events ORDER BY seq DESC LIMIT 1`,
+							[id(6000 + ++f.serial), action, canonicalize(own), "0".repeat(64)],
+						);
+					tx.run(
+						"UPDATE main.audit_meta SET (audit_seq,audit_head)=(SELECT seq,mac FROM main.audit_events ORDER BY seq DESC LIMIT 1)",
+					);
+					f.end(tx, row);
+				},
+			};
+			for (const [name, change] of Object.entries(cases)) {
+				let ready = false;
+				expect(() =>
+					f.db.write((tx) => {
+						change(tx, f.damaged(tx));
+						ready = true;
+						return api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx);
+					}),
+				).toThrow(api.ApprovalRestoreError);
+				expect(ready, name).toBe(true);
+				expect(f.snapshot(), name).toEqual(before);
+			}
+		},
+	);
 	testcase(
 		"pages beyond 128 original rows and preserves the caller's MasterKey after wrapper destruction",
 		async () => {

@@ -26,19 +26,15 @@ const {
 	restart,
 	withFault,
 } = await import("./claim-fixture.ts");
-const { approved, attemptOf, claimItem, portFixture } = await import("./claim-port-fixture.ts");
+const { approved, attemptOf, claimItem, portFixture, restored } = await import(
+	"./claim-port-fixture.ts"
+);
 const { pairConfirmPinScope } = await import("../../src/authz/scopes.ts");
 const { decideAboutApprover } = await import("../../src/identity/device-revocation/approvals.ts");
 const { insertCandidate } = await import("../../src/identity/devices-rows.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
 const { readNativeOutboxDueItem } = await import("../../src/outbox/due-items.ts");
-const { resetNativeOutboxProposalsForRestoreInTransaction } = await import(
-	"../../src/outbox/propose.ts"
-);
-const { NativeApprovalRestore, resetNativeApprovalStorageForRestoreInTransaction } = await import(
-	"../../src/outbox/restore-approvals.ts"
-);
 
 type Item = Pick<ApprovedItem, "id" | "binding">;
 type Row = Record<string, string | number | null>;
@@ -365,19 +361,6 @@ function restarted(p: PortFixture): void {
 	const { target, verifier } = p.f;
 	Object.assign(p, { port: createSendClaims({ ...p.options, target, verifier }) });
 }
-/** What a restored backup of the hub does first with its messages and their approvals. */
-function restored({ f }: PortFixture): void {
-	const { store, audit, key } = f.native,
-		held = new NativeApprovalRestore(store, audit, key, f.clock);
-	try {
-		store.write((tx) => {
-			resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx);
-			resetNativeApprovalStorageForRestoreInTransaction(held, tx);
-		});
-	} finally {
-		held.destroy();
-	}
-}
 const due = ({ f }: PortFixture, id: string): unknown => {
 	try {
 		return readNativeOutboxDueItem(f.target, id);
@@ -436,6 +419,55 @@ it.each([
 	},
 	120_000,
 );
+
+it("restores a backup once the damaged messages and approvals have ended, and sends none of them", async () => {
+	const { p, other } = await setup(),
+		{ store, audit } = p.f.native,
+		// A row that the log knows by another id can only be left alone.
+		cases = [...Object.entries(messages), ...Object.entries(approvals)].filter(
+			([, how]) => how !== approvals.id,
+		),
+		mine: ApprovedItem[] = [],
+		back: ((tx: SqlTransaction) => void)[] = [];
+	for (const [, how] of cases) {
+		const item = await approved(p, "now", "email");
+		mine.push(item);
+		back.push(remember(p, item));
+		store.write((tx) => how(tx, item, native.idOf(other)));
+	}
+	expect(() => restored(p)).toThrow();
+	expect(revoke(p)).toBe(Object.keys(approvals).length - 1);
+	const ended = mine.map(({ id }) => [itemRow(p.f, id), approvalRows(p.f, id)]),
+		sound = await approved(by(p, other), "now", "email");
+	// The restored hub has backups of its own.
+	for (let times = 0; times < 2; times++) {
+		restored(p);
+		expect(mine.map(({ id }) => [itemRow(p.f, id), approvalRows(p.f, id)])).toEqual(ended);
+		expect(itemRow(p.f, sound.id).state).toBe("NEEDS_REAPPROVAL");
+	}
+	expect(store.read((db) => db.all<Row>("SELECT * FROM main.approvals")).filter(isLive)).toEqual(
+		[],
+	);
+	restarted(p);
+	for (const [index, item] of mine.entries()) {
+		const name = cases[index]?.[0];
+		expect((await claimItem(p, item)).kind, name).toBe("refused");
+		expect(due(p, item.id), name).toBeUndefined();
+		await expect(approveOnce(by(p, other).f, item.id), name).rejects.toThrow();
+		expect(attemptOf(p, item.id), name).toBeUndefined();
+		let whole = false;
+		expect(
+			() =>
+				restored(p, (tx) => {
+					back[index]?.(tx);
+					whole = true;
+				}),
+			name,
+		).toThrow();
+		expect(whole, name).toBe(true);
+	}
+	store.read((db) => audit.verify(db));
+}, 120_000);
 
 it("lets another device approve what still waits, but not once the old approval is put back", async () => {
 	const { p, other } = await setup(),

@@ -257,6 +257,18 @@ class Fixture {
 		return value;
 	}
 
+	/** DATA that nobody can verify any more, and what the log and its row say of its end. */
+	damage(
+		tx: SqlTransaction,
+		{ id }: Pick<NativeProposalRecord, "id">,
+		log: readonly Parameters<NativeDraftRevisions["auditOutboxInTransaction"]>[1][],
+		state: State,
+		change = `mac='${"0".repeat(64)}'`,
+	): void {
+		for (const action of log) this.revisions.auditOutboxInTransaction(tx, action, id);
+		tx.run(`UPDATE main.outbox SET state=?,${change} WHERE id=?`, [state, id]);
+	}
+
 	snapshot(): unknown {
 		return this.store.read((tx) => ({
 			outbox: tx.all("SELECT * FROM main.outbox ORDER BY id"),
@@ -482,6 +494,118 @@ describe("proposal restore in the original native write", () => {
 			f.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx)),
 		).toThrow(ProposalError);
 		expect(f.snapshot()).toEqual(before);
+	});
+
+	const reductions = [
+		expireNativeOutboxPendingForRestoreInTransaction,
+		resetNativeOutboxProposalsForRestoreInTransaction,
+	];
+	test("leaves damaged DATA alone that has ended by the log, and reduces the rest", async () => {
+		const f = await fixture();
+		const { damaged, sound } = f.store.write((tx) => {
+			const damaged = (
+				[
+					["PENDING_APPROVAL", "outbox.cancelled", "CANCELLED", undefined],
+					["APPROVED", "outbox.cancelled", "CANCELLED", `payload='{"DYTEST":"DYTEST-altered"}'`],
+					["SCHEDULED", "outbox.cancelled", "CANCELLED", "payload='DYTEST-altered{'"],
+					["RETRY_WAIT", "outbox.cancelled", "CANCELLED", "audit_seq=audit_seq+1"],
+					["SCHEDULED", "outbox.unknown", "UNKNOWN", `account_id='${identifier(3)}'`],
+					["RETRY_WAIT", "outbox.unknown", "UNKNOWN", "schedule_kind='at'"],
+				] as const
+			).map(([from, end, state, change]) => {
+				const item = f.seed(tx, from);
+				f.damage(tx, item, ["outbox.damaged", end], state, change);
+				return item.id;
+			});
+			return { damaged, sound: [f.seed(tx, "PENDING_APPROVAL"), f.seed(tx, "APPROVED")] };
+		});
+		const stored = () =>
+			f.store.read((db) => ({
+				rows: db.all(
+					"SELECT * FROM main.outbox WHERE id IN (SELECT value FROM json_each(?)) ORDER BY id",
+					[JSON.stringify(damaged)],
+				),
+				log: db.all(
+					"SELECT * FROM main.audit_events WHERE json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)) ORDER BY seq",
+					[JSON.stringify(damaged)],
+				),
+			}));
+		const before = stored();
+		expect(before.rows).toHaveLength(damaged.length);
+		f.wall = NOW + 86_400_000;
+		const restore = () => f.store.write((tx) => reductions.map((reduce) => reduce(f.target, tx)));
+		expect(restore()).toEqual([1, 1]);
+		expect(stored()).toEqual(before);
+		expect(sound.map(({ id }) => f.target.write((tx) => f.target.get(tx, id))?.state)).toEqual([
+			"EXPIRED",
+			"NEEDS_REAPPROVAL",
+		]);
+		const settled = f.snapshot();
+		expect(restore()).toEqual([0, 0]);
+		expect(f.snapshot()).toEqual(settled);
+	});
+
+	test("refuses damaged DATA that hasn't ended by the log and its row, and changes nothing", async () => {
+		const f = await fixture();
+		f.store.write((tx) => f.seed(tx, "APPROVED"));
+		const before = f.snapshot();
+		const ended = ["outbox.damaged", "outbox.cancelled"] as const;
+		type Case = (tx: SqlTransaction, item: NativeProposalRecord) => void;
+		const cases: Readonly<Record<string, Case>> = {
+			"the log says nothing of it": (tx, item) => f.damage(tx, item, [], "CANCELLED"),
+			"the log says only that it was damaged": (tx, item) =>
+				f.damage(tx, item, ["outbox.damaged"], "CANCELLED"),
+			"the log says only that it ended": (tx, item) =>
+				f.damage(tx, item, ["outbox.cancelled"], "CANCELLED"),
+			"the log says that it went on": (tx, item) =>
+				f.damage(tx, item, [...ended, "outbox.approved"], "CANCELLED"),
+			"the log says that of another message": (tx, item) => {
+				f.damage(tx, f.seed(tx, "APPROVED"), ended, "CANCELLED");
+				f.damage(tx, item, [], "CANCELLED");
+			},
+			"its row says that it may have been sent": (tx, item) => f.damage(tx, item, ended, "UNKNOWN"),
+			"the log says that it may have been sent, but not its row": (tx, item) =>
+				f.damage(tx, item, ["outbox.damaged", "outbox.unknown"], "CANCELLED"),
+			"somebody else wrote the log": (tx, item) => {
+				for (const action of ended)
+					tx.run(
+						`INSERT INTO main.audit_events
+ SELECT seq+1,?,at,?,'hub',NULL,?,mac,? FROM main.audit_events ORDER BY seq DESC LIMIT 1`,
+						[identifier(++f.serial), action, canonicalize({ outbox: item.id }), "0".repeat(64)],
+					);
+				tx.run(
+					"UPDATE main.audit_meta SET (audit_seq,audit_head)=(SELECT seq,mac FROM main.audit_events ORDER BY seq DESC LIMIT 1)",
+				);
+				f.damage(tx, item, [], "CANCELLED");
+			},
+			"its row was put back as it was": (tx, item) => {
+				const row = tx.get<{ mac: string }>("SELECT mac FROM main.outbox WHERE id=?", [item.id]);
+				f.damage(tx, item, ended, "APPROVED", `mac='${row?.mac}'`);
+			},
+			...Object.fromEntries(
+				(["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "SENDING", "RETRY_WAIT"] as const).map(
+					(state): [string, Case] => [
+						`its row says ${state}`,
+						(tx, item) => f.damage(tx, item, ended, state),
+					],
+				),
+			),
+		};
+		for (const [name, change] of Object.entries(cases))
+			for (const reduce of reductions) {
+				let ready = false;
+				expect(
+					() =>
+						f.store.write((tx) => {
+							change(tx, f.seed(tx, "APPROVED"));
+							ready = true;
+							return reduce(f.target, tx);
+						}),
+					name,
+				).toThrow(ProposalError);
+				expect(ready, name).toBe(true);
+				expect(f.snapshot(), name).toEqual(before);
+			}
 	});
 
 	test("requires full-prior CAS after the actual clock mutates the loaded row", async () => {
