@@ -273,20 +273,6 @@ export function currentApprovers(db: SqlReader, epoch: number): number {
 	return counter(count) ? count : unavailable();
 }
 
-/** Whether a device other than these two may use this right now. */
-export function heldByAnother(
-	db: SqlReader,
-	epoch: number,
-	right: "approve" | "admin",
-	[one, two]: readonly [string, string],
-): boolean {
-	const found = db.get(
-		"SELECT 1 AS found FROM main.devices AS d WHERE d.revoked_at IS NULL AND d.key_class IS NOT 'dev' AND d.confirmed_epoch=? AND (d.capabilities & ?)<>0 AND d.id NOT IN (?,?) LIMIT 1",
-		[epoch, CAPABILITY_BITS[right], one, two],
-	);
-	return found !== undefined;
-}
-
 /** Whether the hub would have no approver left without this device's right to approve. */
 export function isLastApprover(db: SqlReader, facts: DeviceFacts): boolean {
 	return (

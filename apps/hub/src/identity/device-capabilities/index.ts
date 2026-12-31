@@ -23,8 +23,8 @@ export interface NarrowedDevice {
 export interface NativeDeviceCapabilities {
 	/**
 	 * Leaves another device only the named rights. An admin asks for it without the PIN, because it
-	 * only takes access away. Giving rights is a pending operation that the PIN approves. What would
-	 * leave the asking device as the only one that can approve or administer is refused.
+	 * only takes access away. Giving rights is a pending operation that the PIN approves. A device
+	 * that can approve or administer keeps all its rights until it is revoked.
 	 */
 	narrow(peer: NativeDevicePeer, input: unknown): NarrowedDevice;
 }

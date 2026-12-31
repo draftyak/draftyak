@@ -1,3 +1,4 @@
+import { CONFIRMATION_PRESETS, DeviceCapability } from "@draftyak/protocol/entities/device";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CapabilityChange } from "../../src/identity/devices.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -65,25 +66,26 @@ describe("a change of rights in the device registry", { concurrent: false }, () 
 		for (const to of [APPROVER, ["read"]])
 			expect(await refuses(hub.owner, DESKTOP, to)).toBe("PRINCIPAL_REFUSED");
 		change(phone, MOBILE, ["read"]);
-		change(device, DESKTOP, ["read", "approve", "admin"]);
+		writeRights(hub, device, 0b11001);
 		expect(await refuses(phone, ["read"], ["read", "draft"], { admin: device.id })).toBe(
 			"CAPABILITY_MISSING",
 		);
-		expect(recorded(hub)).toHaveLength(2);
+		expect(recorded(hub)).toHaveLength(1);
 	});
 
 	it("never gives more than the confirmation did, nor the right to approve", async () => {
-		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
-		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		expect(await refuses(phone, MOBILE, APPROVER)).toBe("PRESET_REFUSED");
 		expect(await refuses(phone, MOBILE, [...MOBILE, "admin"])).toBe("PRESET_REFUSED");
 		expect(await refuses(device, DESKTOP, [...MOBILE, "admin"])).toBe("PRESET_REFUSED");
-		change(device, DESKTOP, MOBILE);
+		writeRights(hub, device, 0b00111);
 		expect(await refuses(device, MOBILE, APPROVER)).toBe("PRESET_REFUSED");
 		expect(await refuses(device, MOBILE, DESKTOP)).toBe("PRESET_REFUSED");
+		expect(await refuses(device, MOBILE, [...MOBILE, "admin"])).toBe("PRESET_REFUSED");
+		writeRights(hub, device, 0b01111);
+		change(device, APPROVER, DESKTOP);
 		expect(hub.held(phone)).toEqual(MOBILE);
-		expect(recorded(hub)).toHaveLength(1);
+		expect(recorded(hub).map(({ action }) => action)).toEqual(["device.capabilities_added.admin"]);
 	});
 
 	it("applies only to the rights that were decided about, and counts every change", async () => {
@@ -102,27 +104,28 @@ describe("a change of rights in the device registry", { concurrent: false }, () 
 		]);
 	});
 
-	it("keeps the last approver, as a revocation does", async () => {
-		const [device, other] = [await confirmed(), await confirmed()];
-		writeRights(hub, hub.owner, 0b10111);
-		writeRights(hub, other, 0b10111);
-		const { devices, store } = hub.session;
-		expect(await refuses(device, DESKTOP, MOBILE)).toBe("LAST_APPROVER");
-		expect(
-			await refusal(() => store.write((tx) => devices.revoke(tx, device.id, { kind: "cli" }))),
-		).toBe("LAST_APPROVER");
-		change(device, DESKTOP, APPROVER);
-		expect(hub.held(device)).toEqual(APPROVER);
+	it("takes no right from a device that can approve or administer", async () => {
+		const device = await confirmed();
+		// One more desktop: how many there are makes no difference.
+		await confirmed();
+		const rights = (set: number) => DESKTOP.filter((_, bit) => (set & (1 << bit)) !== 0);
+		for (let held = 1; held <= 0b11111; held++)
+			for (let kept = 1; kept < held; kept++) {
+				if ((kept & held) !== kept) continue;
+				const [from, to] = [rights(held), rights(kept)];
+				writeRights(hub, device, held);
+				if (held <= 0b00111) change(device, from, to);
+				else expect(await refuses(device, from, to), `${from} to ${to}`).toBe("PRESET_REFUSED");
+			}
+		expect(recorded(hub)).toHaveLength(12);
 	});
 
-	it("keeps the last admin beside the asking one", async () => {
-		const [device, other] = [await confirmed(), await confirmed()];
-		writeRights(hub, other, 0b01111);
-		expect(await refuses(device, DESKTOP, APPROVER)).toBe("LAST_APPROVER");
-		expect(await refuses(device, DESKTOP, MOBILE)).toBe("LAST_APPROVER");
-		change(device, DESKTOP, ["read", "approve", "admin"]);
-		writeRights(hub, other, 0b11111);
-		change(device, ["read", "approve", "admin"], ["read"]);
-		expect(hub.held(device)).toEqual(["read"]);
+	it("confirms a device that can approve with every right", () => {
+		const approving = Object.values(CONFIRMATION_PRESETS).filter((preset) =>
+			preset.includes("approve"),
+		);
+		expect(approving).not.toEqual([]);
+		// None of them is ever taken away, so the last device that can approve also administers the hub.
+		for (const preset of approving) expect(preset).toEqual(DeviceCapability.options);
 	});
 });
