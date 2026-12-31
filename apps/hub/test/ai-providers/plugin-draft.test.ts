@@ -60,8 +60,9 @@ const DRAFT = {
 };
 
 interface Script {
-	/** The status of the provider's answer, which comes in one piece and an end. */
+	/** The status of the provider's answer, which comes in one piece or more and an end. */
 	readonly status?: number;
+	readonly pieces?: number;
 	/** How the plugin takes what the hub hands it of that answer. */
 	readonly take?: (notification: HostNotification) => Promise<void>;
 	/** What the plugin answers, and whether it waits for the answer's end first. */
@@ -73,6 +74,8 @@ interface Script {
 	readonly failure?: string;
 	/** A server that its owner named, at each check in the next of these places. */
 	readonly server?: { readonly key: boolean; readonly places: readonly string[] };
+	/** Throws once the draft may go no further. */
+	readonly assertCurrent?: () => void;
 }
 interface Scene {
 	readonly provider: PluginDraftProvider;
@@ -85,16 +88,20 @@ interface Scene {
 	readonly stream: ReturnType<typeof vi.fn<ProviderHttpBroker["stream"]>>;
 	/** The broker counts a sign of work for the provider's answer. */
 	readonly progress: ReturnType<typeof vi.fn<() => void>>;
+	/** Looks up where the provider's address leads. */
+	readonly authorize: ReturnType<typeof vi.fn<DraftProviderCall["authorize"]>>;
 }
 /** A provider over a scripted plugin and broker. No process runs and nothing is sent. */
 function scene({
 	status = 200,
+	pieces = 1,
 	take = async () => {},
 	outcome = DRAFT,
 	early = false,
 	working,
 	failure,
 	server,
+	assertCurrent = () => {},
 }: Script = {}): Scene {
 	const plugin = server ? "ai-chat-completions" : "ai-responses-api";
 	const endpoint = server ? SERVER : ENDPOINT;
@@ -115,8 +122,8 @@ function scene({
 			return {
 				response: Promise.resolve({ status, headers: [], streamId }),
 				completion: started.promise.then(async () => {
-					await piece(0, "RFlURVNU", false);
-					await piece(1, "", true);
+					for (let at = 0; at < pieces; at += 1) await piece(at, "RFlURVNU", false);
+					await piece(pieces, "", true);
 				}),
 				start: started.resolve,
 				progress,
@@ -162,9 +169,11 @@ function scene({
 			: { isError: true, structuredContent: { code: failure } };
 	};
 	const stop = vi.fn<SupervisedProcess["stop"]>(async () => {});
-	const callTool = vi.fn<SupervisedProcess["callTool"]>(async (_name, _args, options) =>
-		generate(options?.invocation),
-	);
+	const callTool = vi.fn<SupervisedProcess["callTool"]>(async (_name, _args, options) => {
+		const cut = Promise.withResolvers<never>();
+		options?.signal?.addEventListener("abort", () => cut.reject(new Error("DYTEST cut")));
+		return Promise.race([generate(options?.invocation), cut.promise]);
+	});
 	const callToolWithRun = vi.fn<SupervisedProcess["callToolWithRun"]>(
 		async () => ({ result: {}, run: {} }) as never,
 	);
@@ -195,11 +204,14 @@ function scene({
 	};
 	const provider = openPluginDraftProvider(options);
 	const places = [...(server?.places ?? ["cloud"])];
+	const authorize = vi.fn<DraftProviderCall["authorize"]>(
+		async () => ({ destination: places.length > 1 ? places.shift() : places[0] }) as never,
+	);
 	const call = {
 		signal: new AbortController().signal,
 		onProgress: () => {},
-		authorize: async () => ({ destination: places.length > 1 ? places.shift() : places[0] }),
-		assertCurrent: () => undefined,
+		authorize,
+		assertCurrent,
 	} as unknown as DraftProviderCall;
 	return {
 		provider,
@@ -210,6 +222,7 @@ function scene({
 		callToolWithRun,
 		stream,
 		progress,
+		authorize,
 	};
 }
 afterEach(() => {
@@ -238,6 +251,31 @@ describe("a draft", () => {
 		current.run = false;
 		await expect(draft()).rejects.toEqual(new DraftProviderError());
 		expect(callTool).not.toHaveBeenCalled();
+	});
+
+	it("looks its provider's address up before something is sent, never for a piece of the answer", async () => {
+		for (const pieces of [1, 40]) {
+			const take = vi.fn(async () => {});
+			const { draft, authorize } = scene({ pieces, take });
+			await expect(draft()).resolves.toEqual(DRAFT);
+			expect(take).toHaveBeenCalledTimes(pieces + 1);
+			// First, before the plugin and the provider get the draft, at the answer's head, and last.
+			expect(authorize).toHaveBeenCalledTimes(5);
+		}
+	});
+
+	it("ends at the piece before which it lost its right to go on", async () => {
+		let lost = false;
+		const take = vi.fn(async () => {
+			lost = true;
+		});
+		const assertCurrent = (): void => {
+			if (lost) throw new Error("DYTEST the draft was discarded");
+		};
+		await expect(scene({ pieces: 3, take, assertCurrent }).draft()).rejects.toEqual(
+			new DraftProviderError(),
+		);
+		expect(take).toHaveBeenCalledOnce();
 	});
 
 	it("may take as long as it makes progress, which a report of the plugin is too", async () => {

@@ -459,10 +459,15 @@ class SupervisedDraftProvider implements PluginDraftProvider {
 								if (!context.signal.aborted) call.refused = true;
 								return context.notify(notification);
 							}
-							await checked(() => {
-								ended = done;
-								return context.notify(notification);
-							});
+							// Nothing goes out with a piece, so the provider's address isn't looked up again for it.
+							try {
+								assertCurrent();
+							} catch (error) {
+								call.stop();
+								throw error;
+							}
+							ended = done;
+							await context.notify(notification);
 							progress();
 						})(),
 					),
