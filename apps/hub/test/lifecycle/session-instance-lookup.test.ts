@@ -1,9 +1,10 @@
-import { existsSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { Ulid } from "@draftyak/protocol/scalars";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InstanceLookup } from "../../src/ai/instances/lookup.ts";
 import type { NewAiInstance } from "../../src/ai/instances/store.ts";
+import type { ExtensionLogEntry } from "../../src/extensions/registry.ts";
 import type { HubCompositionContext } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import {
@@ -16,7 +17,7 @@ import { example, exampleValue } from "../credentials/helpers.ts";
 import { bundle } from "../plugins/installer-fixtures.ts";
 import { addNote, type NoteModule, noteModule, notes } from "./composition-helpers.ts";
 import { moduleBundle, ownedSession, pins, signInModule } from "./module-plugin-helpers.ts";
-import { type SessionFixture, sessionFixture } from "./session-helpers.ts";
+import { refusal, type SessionFixture, sessionFixture } from "./session-helpers.ts";
 
 let f: SessionFixture;
 beforeEach(() => {
@@ -181,4 +182,74 @@ it.each<[string, Partial<HubSessionOptions>]>([
 	]);
 	expect(store.read((db) => records.list(db, owner))).toEqual([]);
 	expect(store.read((db) => db.all("SELECT id FROM main.credentials"))).toEqual([]);
+});
+
+describe("plugins that can't open", () => {
+	const OPEN_FAILED: ExtensionLogEntry = {
+		module: "hub",
+		level: "warn",
+		action: "plugins.open_failed",
+		refs: {},
+	};
+	const UNAVAILABLE = { code: "PLUGINS_UNAVAILABLE" };
+	let logged: ExtensionLogEntry[];
+	const log = (entry: ExtensionLogEntry): void => {
+		logged.push(entry);
+		throw new Error("DYTEST failing sink");
+	};
+	beforeEach(() => {
+		logged = [];
+	});
+
+	it.each([
+		["their folder is a file", bundles, true],
+		["one has no module", pins(moduleBundle("1.0.0", { entry: "index.json" })), false],
+	])("are logged once at the start, without content: %s", async (_name, pinned, file) => {
+		const first = await ownedSession(f, { composition: signInModule(f).composition });
+		const id = create(first, signedIn());
+		await first.close();
+		if (file) writeFileSync(path.join(f.folder, "plugins"), "");
+		const module = signInModule(f);
+		const session = await f.open({ composition: module.composition, bundles: pinned, log });
+		await vi.waitFor(() => expect(logged).toStrictEqual([OPEN_FAILED]), WAIT);
+		for (let ask = 0; ask < 2; ask++) {
+			expect(told(lookupOf(module), id)).toBe(UNAVAILABLE.code);
+			expect(await refusal(session.plugins())).toMatchObject(UNAVAILABLE);
+		}
+		expect(logged).toStrictEqual([OPEN_FAILED]);
+	});
+
+	it("open without a new start once their folder can be used", async () => {
+		const first = await ownedSession(f, { composition: signInModule(f).composition });
+		const id = create(first, signedIn());
+		await first.close();
+		const folder = path.join(f.folder, "plugins");
+		writeFileSync(folder, "");
+		const module = signInModule(f);
+		await f.open({ composition: module.composition, bundles, log });
+		const lookup = lookupOf(module);
+		expect(told(lookup, id)).toBe(UNAVAILABLE.code);
+		rmSync(folder);
+		await vi.waitFor(() => expect(told(lookup, id)).toBeUndefined(), WAIT);
+		expect(logged).toStrictEqual([OPEN_FAILED]);
+	});
+
+	it("are no failure in a new hub, in one without plugins, and in one that closes", async () => {
+		const open = (options: Partial<HubSessionOptions>): Partial<HubSessionOptions> => ({
+			composition: signInModule(f).composition,
+			log,
+			...options,
+		});
+		const fresh = await f.open(open({ bundles }));
+		expect(await refusal(fresh.plugins())).toMatchObject(UNAVAILABLE);
+		await fresh.close();
+		const plain = await ownedSession(f, open({}));
+		expect(await refusal(plain.plugins())).toMatchObject(UNAVAILABLE);
+		await plain.close();
+		const closing = await f.open(open({ bundles }));
+		const opening = refusal(closing.plugins());
+		await closing.close();
+		expect(await opening).toMatchObject(UNAVAILABLE);
+		expect(logged).toEqual([]);
+	});
 });

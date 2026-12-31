@@ -695,7 +695,8 @@ function lookupSource(session: HubSession | undefined): InstanceLookupSource {
 		owner: (db) => deviceState.call(devices, db).ownerUserId,
 		plugins() {
 			if (owner.registry) return owner.registry;
-			// A new hub gets its owner after the open, and its plugins can't open without one.
+			// A new hub gets its owner after the open, and its plugins can't open without one. After a
+			// failure each question tries once more.
 			session.plugins().catch(() => {});
 			throw new HubSessionError("PLUGINS_UNAVAILABLE");
 		},
@@ -895,23 +896,21 @@ function auditDamaged(store: HubStore, audit: AuditChain): boolean {
 	}
 }
 
+/** Logs a failure without any content. A sink that fails never stops the hub. */
+function warn(log: Settings["log"], action: string): void {
+	try {
+		log?.(Object.freeze({ module: "hub", level: "warn", action, refs: Object.freeze({}) }));
+	} catch {
+		/* There is nowhere else to say it. */
+	}
+}
+
 /** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
 function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	try {
 		store.expireSnapshots();
 	} catch {
-		try {
-			log?.(
-				Object.freeze({
-					module: "hub",
-					level: "warn",
-					action: "snapshots.expiry_failed",
-					refs: Object.freeze({}),
-				}),
-			);
-		} catch {
-			/* A failing sink never stops the hub either. */
-		}
+		warn(log, "snapshots.expiry_failed");
 	}
 }
 
@@ -1255,23 +1254,33 @@ function session(
 		});
 		return closing;
 	};
+	let failureLogged = false;
+	/** Logged once for a session, and not while it closes. */
+	const failedToOpen = (): HubSessionError => {
+		if (!failureLogged && owner.phase === "open") {
+			failureLogged = true;
+			warn(config.log, "plugins.open_failed");
+		}
+		return new HubSessionError("PLUGINS_UNAVAILABLE");
+	};
 	const plugins = (...arguments_: unknown[]): Promise<PluginRegistry> => {
 		if (arguments_.length !== 0 || owner.phase !== "open")
 			return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
 		try {
 			const state = currentDevices.call(parts.devices);
-			if (!state.bootstrapDone || state.ownerUserId === null)
-				throw new HubSessionError("PLUGINS_UNAVAILABLE");
+			// Nothing has failed in a hub that has no plugins or no owner yet.
+			if (!config.bundles || !state.bootstrapDone || state.ownerUserId === null)
+				return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
 			nativePluginSession(result, "open");
 		} catch {
-			return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
+			return Promise.reject(failedToOpen());
 		}
 		if (!owner.pluginsPromise) {
 			let opening: Promise<PluginRegistry>;
 			try {
 				opening = openNativePluginRegistry(result);
 			} catch {
-				return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
+				return Promise.reject(failedToOpen());
 			}
 			const pending = opening.then(
 				(registry) => {
@@ -1279,7 +1288,7 @@ function session(
 					return registry;
 				},
 				() => {
-					throw new HubSessionError("PLUGINS_UNAVAILABLE");
+					throw failedToOpen();
 				},
 			);
 			owner.pluginsPromise = pending;
@@ -1496,7 +1505,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			rotation,
 			composed,
 		);
-		// The module's lookup can't wait for the plugins, so they start to open now.
+		// The module's lookup can't wait for the plugins, so they start to open now. A failure is
+		// logged, and the next question tries again.
 		if (composed && !config.instanceLookup) opened.plugins().catch(() => {});
 		return opened;
 	} catch (error) {
