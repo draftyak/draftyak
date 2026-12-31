@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { type Clause, clauses, type Proof, type System, selfSkipping } from "../lib/m2-clauses.ts";
@@ -104,6 +105,19 @@ function partsProblem(row: Row, clause: Clause): string | undefined {
 	return clause.parts.length === 0 ? "the map names no test" : undefined;
 }
 
+// What an entry keeps of its row besides the name: the start of a hash of the other cells.
+export const restOf = ({ cells }: Pick<Row, "cells">): string =>
+	createHash("sha256")
+		.update(JSON.stringify(cells.slice(1)))
+		.digest("hex")
+		.slice(0, 12);
+
+function restProblem(row: Row, clause: Clause): string | undefined {
+	const rest = restOf(row);
+	if (clause.rest === rest) return undefined;
+	return `${roadmap} says something else in its row now: settle this entry again and give it "${rest}"`;
+}
+
 // Where the map and the roadmap disagree, by clause id.
 export function mapProblems(markdown: string, map: readonly Clause[]): ReadonlyMap<string, string> {
 	const rows = roadmapClauses(markdown);
@@ -111,7 +125,9 @@ export function mapProblems(markdown: string, map: readonly Clause[]): ReadonlyM
 	for (const row of rows) {
 		const clause = map.find(({ id }) => id === row.id);
 		const problem = clause
-			? (placeProblem(markdown, row, clause) ?? partsProblem(row, clause))
+			? (placeProblem(markdown, row, clause) ??
+				partsProblem(row, clause) ??
+				restProblem(row, clause))
 			: "the map has no entry for it";
 		if (problem !== undefined) problems.set(row.id, problem);
 	}

@@ -20,6 +20,7 @@ import {
 	elsewhere,
 	gateStep,
 	mapProblems,
+	restOf,
 	roadmapClauses,
 	testsOf,
 	unitSuites,
@@ -206,6 +207,17 @@ describe("the map of M2's clauses", () => {
 		]);
 	});
 
+	it("has to settle an entry again once the last cell of its row changes", () => {
+		const lines = markdown.split("\n");
+		const noticed = rows.map(({ id }) => {
+			const changed = lines.map((line) =>
+				line.startsWith(`| ${id} |`) ? line.replace(/\|\s*$/, "or not |") : line,
+			);
+			return [...mapProblems(changed.join("\n"), clauses).keys()];
+		});
+		expect(noticed).toEqual(rows.map(({ id }) => [id]));
+	});
+
 	// The gate itself looks for the titles in its run; this finds a renamed one without a run.
 	it("names titles that its test files still have, in files that a suite runs", () => {
 		expect(named.filter((proof) => !hasTitle(proof))).toEqual([]);
@@ -273,16 +285,24 @@ describe("the rows of the roadmap", () => {
 		expect(rows.map(({ id }) => id)).toEqual(["A", "B"]);
 	});
 
-	function problem(head: string, row: string, parts: readonly string[]): string | undefined {
+	// What the gate says of an entry with these parts that was made when its row was `settled`.
+	function problem(
+		head: string,
+		row: string,
+		parts: readonly string[],
+		settled = row,
+	): string | undefined {
 		const id = row.split("|")[1]?.trim() ?? "";
 		const tests = [{ file: "a.test.ts", title: "a" }];
+		const table = (line: string): string =>
+			page(`| ${head} | Items | Evidence |`, "|---|---|---|", line);
 		const clause: Clause = {
 			id,
+			rest: roadmapClauses(table(settled)).map(restOf).join(),
 			state: "proven",
 			parts: parts.map((part) => ({ part, tests: part === "bare" ? [] : tests })),
 		};
-		const table = page(`| ${head} | Items | Evidence |`, "|---|---|---|", row);
-		return mapProblems(table, [clause]).get(id);
+		return mapProblems(table(row), [clause]).get(id);
 	}
 
 	const keys = "| Safe keys/names, one lock and no gap; phones postponed | M2.1 | both suites |";
@@ -318,6 +338,24 @@ describe("the rows of the roadmap", () => {
 
 	it("ask for a test even if a threat's row says nothing", () => {
 		expect(problem("Threat row", "| Theft | M2.2, M2c | |", [])).toBe("the map names no test");
+	});
+
+	const settled = "| Safe keys | M2.1 | both suites |";
+	it.each([
+		["other items", "| Safe keys | M2.1, M2.2 | both suites |"],
+		["another acceptance", "| Safe keys | M2.1 | one suite |"],
+		["a cell more", "| Safe keys | M2.1 | both suites | M3 |"],
+		["a cell less", "| Safe keys | M2.1 |"],
+		["its cells in another order", "| Safe keys | both suites | M2.1 |"],
+	])("ask to settle an entry again when its row has %s", (_what, row) => {
+		expect(problem("Clause", row, ["Safe keys"], settled)).toMatch(
+			/^docs\/roadmap\/m2\.md says something else in its row now: .+ "[\da-f]{12}"$/,
+		);
+	});
+
+	it("leave an entry alone when only the space around the cells of its row changes", () => {
+		const row = "|Safe keys|  M2.1|both suites   |";
+		expect(problem("Clause", row, ["Safe keys"], settled)).toBeUndefined();
 	});
 });
 
@@ -388,11 +426,13 @@ describe("the m2 step", () => {
 
 	const date: Clause = {
 		id: "The date",
+		rest: restOf({ cells: ["The date", "M2.1", "fakes"] }),
 		state: "proven",
 		parts: [{ part: "The date", tests: [{ file: dates, title: "keeps the date" }] }],
 	};
 	const clock: Clause = {
 		id: "The clock",
+		rest: restOf({ cells: ["The clock", "M2.7", "fakes and hub"] }),
 		state: "proven",
 		parts: [
 			{
@@ -406,10 +446,16 @@ describe("the m2 step", () => {
 	};
 	const tools: Clause = {
 		id: "Tool poisoning (postponed for pilot)",
+		rest: restOf({ cells: ["Tool poisoning (postponed for pilot)", "M2.20", "later"] }),
 		state: "postponed",
 		place: "M2.20 Tool host (postponed for pilot)",
 	};
-	const search: Clause = { id: "Search", state: "outside", place: "with the content" };
+	const search: Clause = {
+		id: "Search",
+		rest: restOf({ cells: ["Search", "M3.3", "with the content"] }),
+		state: "outside",
+		place: "with the content",
+	};
 	const small: readonly Clause[] = [date, clock, tools, search];
 
 	const markdown = `# M2 backlog
@@ -753,6 +799,13 @@ describe("the m2 step", () => {
 			`twice in ${roadmap}`,
 		],
 		[
+			"a row that says something else than when its entry was settled",
+			{ markdown: markdown.replace("| M2.1 | fakes |", "| M2.1 | the hub |") },
+			"failed: The date",
+			"The date",
+			`${roadmap} says something else in its row now: settle this entry again and give it "1c7d9877aeee"`,
+		],
+		[
 			"a postponed clause marked as proven",
 			{ map: [date, clock, { ...date, id: tools.id }, search] },
 			`failed: ${tools.id}`,
@@ -795,8 +848,9 @@ describe("the m2 step", () => {
 
 	it("fails while clauses wait for a test, and names the item and the gap", async () => {
 		const gap = { state: "waiting", item: "M2.1", gap: "the date isn't kept" } as const;
-		const waits: Clause = { ...gap, id: "The date", tests: [{ file: dates, title: kept.title }] };
-		const late: Clause = { ...gap, id: "The clock", item: "M2.7", tests: [] };
+		const { id, rest } = date;
+		const waits: Clause = { ...gap, id, rest, tests: [{ file: dates, title: kept.title }] };
+		const late: Clause = { ...gap, id: clock.id, rest: clock.rest, item: "M2.7", tests: [] };
 		const { ctx } = workspace({ gone: [timers] });
 		const both = await runGate([waits, late, tools, search], ctx);
 		expect(both.result).toEqual({ status: "failed", reason: "2 clauses wait for a test" });
@@ -813,7 +867,8 @@ describe("the m2 step", () => {
 	it("runs a file that a clause waits for as soon as it is there, and says so", async () => {
 		const file = "apps/hub/test/new.heavy.test.ts";
 		const waits: Clause = {
-			id: "The date",
+			id: date.id,
+			rest: date.rest,
 			state: "waiting",
 			item: "M2.1",
 			gap: "no test keeps the date",

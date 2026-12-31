@@ -12,7 +12,11 @@ export interface Part {
 	readonly tests: readonly Proof[];
 }
 
-export type Clause = { readonly id: string } & (
+export type Clause = {
+	readonly id: string;
+	// What else its row said when this entry was settled, as the hash that the gate makes of it.
+	readonly rest: string;
+} & (
 	| { readonly state: "proven"; readonly parts: readonly Part[] }
 	| {
 			readonly state: "waiting";
@@ -42,9 +46,11 @@ const recorder = testsUnder("tools/egress-recorder/test");
 
 const proven = (
 	id: string,
+	rest: string,
 	...parts: readonly (readonly [part: string, ...tests: (readonly Proof[])[]])[]
 ): Clause => ({
 	id,
+	rest,
 	state: "proven",
 	parts: parts.map(([part, ...tests]) => ({ part, tests: tests.flat() })),
 });
@@ -55,15 +61,31 @@ interface Gap {
 	readonly files?: readonly string[];
 }
 
-const waiting = (id: string, gap: Gap, ...tests: readonly (readonly Proof[])[]): Clause => ({
+const waiting = (
+	id: string,
+	rest: string,
+	gap: Gap,
+	...tests: readonly (readonly Proof[])[]
+): Clause => ({
 	id,
+	rest,
 	state: "waiting",
 	...gap,
 	tests: tests.flat(),
 });
 
-const postponed = (id: string, place: string): Clause => ({ id, state: "postponed", place });
-const outside = (id: string, place: string): Clause => ({ id, state: "outside", place });
+const postponed = (id: string, rest: string, place: string): Clause => ({
+	id,
+	rest,
+	state: "postponed",
+	place,
+});
+const outside = (id: string, rest: string, place: string): Clause => ({
+	id,
+	rest,
+	state: "outside",
+	place,
+});
 
 const toolHost = "M2.20 Tool host (postponed for pilot)";
 
@@ -98,12 +120,14 @@ const endedByCause = hub(
 	"never gets an ended item, nor its approval, even once the clock is set back",
 );
 
-// Every clause of the tables in docs/roadmap/m2.md, by its first cell. A clause is proven only when
-// each of its parts has a test that fails without it; a clause that the tests show in part waits.
+// Every clause of the tables in docs/roadmap/m2.md, by its first cell, with a hash of the others. A
+// clause is proven only when each of its parts has a test that fails without it; a clause that the
+// tests show in part waits.
 export const clauses: readonly Clause[] = [
 	// Deliverables
 	waiting(
 		"MK intake, private key lifetime, LOCKED/unlock, control socket and stdin/EOF drain",
+		"e4e17e858942",
 		{
 			item: "M2.11",
 			gap: "a hub that holds only its wrapped key can't be unlocked yet, and there is no control socket",
@@ -128,6 +152,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Encrypted store, native key verification and atomic per-module migrator",
+		"ced757cb7464",
 		[
 			"Encrypted store",
 			hub("store/store", "persists encrypted pages, verifies the key and refuses overwrite"),
@@ -159,6 +184,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Full-sync requests and verified settings for native encrypted connection opening",
+		"c0a41c755a68",
 		[
 			"Full-sync requests",
 			hub(
@@ -181,6 +207,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Append-only authenticated audit chain, bounded verified JSONL",
+		"36e00fc56bf9",
 		[
 			"Append-only",
 			hub("store/audit", "appends within the caller's transaction and aborts update/delete"),
@@ -218,6 +245,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Durable jobs, leases, crash recovery, ID-only events",
+		"61a993d30af4",
 		[
 			"Durable jobs",
 			hub(
@@ -263,6 +291,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Statement verifier, challenge consumption and PIN outside transactions",
+		"a3d1600cc12e",
 		[
 			"Statement verifier",
 			hub(
@@ -330,6 +359,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Immutable revision freeze, snapshot/flags, acknowledgements, draft lock and owner-counted N-of-M",
+		"68665a4e9882",
 		[
 			"Immutable revision freeze",
 			hub(
@@ -400,6 +430,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"One injected clock with separate wall and monotonic sources, and bounded timers",
+		"2b68c368e17e",
 		[
 			"One injected clock with separate wall and monotonic sources",
 			hub(
@@ -420,6 +451,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Scheduler use of the clock, `nextTick` and the GritQL timer ban",
+		"c5417df00c62",
 		[
 			"Scheduler use of the clock",
 			hub(
@@ -448,6 +480,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Static outbox timer diagnostics, suppression refusal and external policy cache inputs",
+		"485afe779536",
 		{
 			item: "M2.7b",
 			gap: "no test checks that a change of the rule or of the Biome and ignore files runs the hub's cached tests again",
@@ -465,6 +498,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Tick, pre-flight, bounded pre-claim reads, hold-if-reply, missed sweep and limits",
+		"182a6b63c8c3",
 		[
 			"Tick",
 			hub("outbox/tick", "is sent once, after the check of its account and its own read"),
@@ -527,6 +561,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Two-clock rule, DST refusal, Temporal check and no early/late send",
+		"3e663091bec8",
 		[
 			"Two-clock rule",
 			hub(
@@ -570,6 +605,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Guarded claim, current approvers/epoch/SendPolicy, serial pacing and executor",
+		"27c2d4985f12",
 		[
 			"Guarded claim",
 			hub("outbox/claim", "moves it to SENDING and stores its only ticket in the same write"),
@@ -628,6 +664,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Renderer-specific classifiers, no-effect-only retries, UNKNOWN reconciliation",
+		"3f50523af338",
 		{
 			item: "M2.9",
 			gap: "a send that provably had no effect isn't tried again yet, and the hub never asks the provider about an unknown one, although the outbox can store what such a look finds",
@@ -655,6 +692,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Every retained void trigger, cancel races and desktop-device/CLI tightening; browser/mobile/own-agent/host clauses postponed",
+		"08063f121673",
 		{ item: "M2.10", gap: noVoids },
 		hub(
 			"outbox/void",
@@ -666,6 +704,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"CLI package, one file per command/check and inert self-contained payload",
+		"db3831feb417",
 		[
 			"CLI package",
 			cli(
@@ -698,6 +737,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Shared bounded reader and portable path/tree/record validation",
+		"425bd54329af",
 		[
 			"Shared bounded reader",
 			boundedFiles(
@@ -735,6 +775,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Recovery, epoch, bootstrap-once, restore semantics, maintenance and MK/database rotation",
+		"0fa1929e6a11",
 		{
 			item: "M2.12",
 			gap: `the master key can't be rotated yet, and ${noDayRecovery}`,
@@ -751,6 +792,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"FakeDevice over real signed Node TLS requests",
+		"644d4da1690b",
 		[
 			"FakeDevice",
 			hub(
@@ -769,6 +811,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Hub-identity rotation and old identity/TLS retirement",
+		"b38625a3e0aa",
 		{
 			item: "M2.24",
 			gap: "a running hub can't rotate its identity yet, and no test covers the retirement of the old certificate",
@@ -787,6 +830,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"ExtensionRegistry/config loader, sha512 pins, isolated module databases, restrict-only failure",
+		"e2b56eee8fde",
 		[
 			"ExtensionRegistry",
 			hub(
@@ -833,6 +877,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Eight free extension implementations and hostile fake-commercial variants",
+		"dedf254789fa",
 		{
 			item: "M2.14",
 			gap: "only the extensions' own tests run with the free and with the commercial set, not the hub's core tests",
@@ -853,6 +898,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Installer exact integrity/per-file hashes, no scripts, no extra/missing/tampered/linked files",
+		"007f1c485c3d",
 		[
 			"Installer exact integrity",
 			hub(
@@ -909,6 +955,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Supervisor exact argv/minimum Node, rehash before spawn, RSS/timeout kills, idle exit and leases",
+		"1ba66d6b2b7d",
 		[
 			"Supervisor exact argv",
 			hub(
@@ -963,6 +1010,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Selected tagged stdio/FIFO host channel, limits, no handles, exit drain/cleanup",
+		"384faa319118",
 		[
 			"Selected tagged stdio/FIFO host channel",
 			hub(
@@ -1030,6 +1078,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Broker canonicalization/header allowlists, batch/hub/inspector denial, DNS pinning",
+		"42461a4889c0",
 		[
 			"Broker canonicalization",
 			hub("plugins/broker/channel/decision", "denies invalid methods and non-canonical URLs"),
@@ -1073,6 +1122,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Common encrypted credential references, per-credential refresh, durable rotation, no send refresh",
+		"10c2eb6378a0",
 		[
 			"Common encrypted credential references",
 			hub(
@@ -1114,6 +1164,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Every attempted outbound connection, refused/failed attempts, one result and positive control",
+		"9f5befc6c5e2",
 		{
 			item: "M2.17b",
 			gap: "the recorder sees only the network code that the hub shares: no test puts it around a whole hub or around a plugin process",
@@ -1134,6 +1185,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Retained renderer/digest pinning, exact approved request and one-shot broker ticket; JSON-template renderer/classifier/corpus postponed",
+		"7c14797a4a78",
 		[
 			"Retained renderer",
 			hub(
@@ -1177,6 +1229,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Neutral request profile registry, field/value allowlists, separately owned verifier seam",
+		"dfc9737cb3dd",
 		[
 			"Neutral request profile registry",
 			hub(
@@ -1221,10 +1274,12 @@ export const clauses: readonly Clause[] = [
 	),
 	postponed(
 		"Postponed for pilot: tool host canonical discovery, per-job recheck, lookup-bound GET/HEAD, secret substitution and caps",
+		"ef224439bcad",
 		toolHost,
 	),
 	waiting(
 		"Durable plugin lifecycle, reviewed generations, disable/quarantine and uninstall after purge",
+		"5ce8d15754be",
 		{ item: "M2.25", gap: "no test uninstalls a plugin after its data is purged" },
 		hub(
 			"plugins/activation/service",
@@ -1253,6 +1308,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Fixed-code refusals and absent postponed routes/discovery/key sources",
+		"913e39760003",
 		{
 			item: "M2.11",
 			gap: "no test lists the hub's routes and its discovery document and finds the postponed ones absent",
@@ -1269,6 +1325,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Linux native-store refusal, no silent new identity, admitted Windows/macOS unlock and measured Keychain prompts",
+		"b39f1a3a4293",
 		{
 			item: "M2.11",
 			gap: "no test starts a hub with a real key store, so none shows the refusal without one or the Keychain's prompts",
@@ -1281,6 +1338,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Native Back up now interface, encrypted desktop recovery and restore hooks",
+		"b644ca5cdbc3",
 		{
 			item: "M2.12",
 			gap: "the hub has no service yet that makes a backup for the desktop app; its parts are tested one by one",
@@ -1344,6 +1402,7 @@ export const clauses: readonly Clause[] = [
 	// Acceptance and suites
 	waiting(
 		"Approval property model: valid/forged/replayed/expired/revoked/wrong-PIN/epoch/time statements",
+		"8292a5a425a1",
 		{
 			item: "M2.21",
 			gap: "a run plays only twelve random histories of approvals: no workflow plays 500 of them, and no nightly run 10,000",
@@ -1360,6 +1419,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Two executors and crash at every transition, including SCHEDULED; at most one possibly-effective request",
+		"e49132037efb",
 		[
 			"Two executors",
 			hub("outbox/claim", "lets one of two simultaneous claims win"),
@@ -1424,6 +1484,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Clock jumps, per-OS suspend, hub-down intervals, DST and 2^31−2, 2^31−1, 2^31 ms, 30-day horizon",
+		"f0e79ea2f517",
 		{
 			item: "M2.21",
 			gap: "no test suspends a real system, and the tests only simulate the time that a hub was down",
@@ -1446,6 +1507,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Restore and zero-approver recovery; bootstrap abuse and last-approver protection",
+		"d0847531158a",
 		{ item: "M2.12", gap: noDayRecovery },
 		hub(
 			"authz/native-authority.heavy",
@@ -1460,6 +1522,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Every void stops send with reason/notification; cancellation wins or claim wins atomically",
+		"d3af725027eb",
 		{ item: "M2.10", gap: noVoids },
 		hub(
 			"outbox/void",
@@ -1469,6 +1532,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"LOCKED/maintenance claims nothing; missing Temporal blocks creation, preserves approved UTC claims",
+		"36c1dc72c0f9",
 		[
 			"LOCKED",
 			hub("lifecycle/state", "issues permits only while the hub is ready"),
@@ -1515,6 +1579,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Hostile plugin sockets, keys, ATTACH, FFI, unlisted hosts, unpermissioned Worker and inspector",
+		"4f9d282a20bf",
 		{ item: "M2.21", gap: macControls },
 		hub(
 			"plugins/supervisor-escape.heavy",
@@ -1531,6 +1596,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Memory/timeout watchdog, tampered/extra/linked files, hostile env/argv and runtime V8 flags",
+		"15b4872d2a8b",
 		[
 			"Memory",
 			hub(
@@ -1576,6 +1642,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Unticketed/mutated/swapped/replayed/batch/method-override requests blocked; hostile-template corpus postponed",
+		"fe30072d995a",
 		{ item: "M2.21", gap: ownRequests },
 		hub(
 			"plugins/broker/host.heavy",
@@ -1593,10 +1660,12 @@ export const clauses: readonly Clause[] = [
 	),
 	postponed(
 		"Postponed for pilot: hostile tool outside-lookup/secret-URL/write/ws egress and poisoned discovery refuse/quarantine",
+		"66ee306ccaa2",
 		toolHost,
 	),
 	proven(
 		"Audit tampering detected; no SQLite header; wrong key fail closed",
+		"97504be64a0f",
 		[
 			"Audit tampering detected",
 			hub("store/audit", "detects row tampering and truncation against the committed head"),
@@ -1622,6 +1691,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Core claim-time SendPolicy holds with and without fake-commercial; hostile module cannot skip approval or reach secrets/core",
+		"edc39cb0467b",
 		{ item: "M2.14", gap: "no test claims a message with the commercial set loaded" },
 		hub(
 			"outbox/claim",
@@ -1635,6 +1705,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Host-channel fuzz, Node internal frames, descriptor reinstatement and output/backpressure bounds",
+		"34d089e8de29",
 		{
 			item: "M2.21",
 			gap: "the frames are fuzzed from one fixed seed only; a longer run with other seeds is missing",
@@ -1650,6 +1721,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Migration upgrades/rebuild/rollback, store canaries and macOS descriptor/full-flush follow-ups",
+		"6839efc3e58c",
 		{
 			item: "M2.1",
 			gap: "no test watches the full flushes on macOS, and no automatic run starts the hub's unit tests there",
@@ -1670,6 +1742,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Rotation and deleted text require both secure-delete controls, WAL truncation and macOS-flushed copies",
+		"72e6338d864f",
 		{ item: "M2.12", gap: "no test checks the flushed copies of a rotation on macOS" },
 		hub(
 			"store/deleted-text.heavy",
@@ -1679,6 +1752,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"BackupTarget excludes Slack classes across drafts/revisions/outbox/attempts and never receives plugin KV",
+		"2eb8c4b26b37",
 		{
 			item: "M2.12",
 			gap: "no backup goes to a backup target yet, so no test shows that the excluded classes and the plugins' own storage stay out of one",
@@ -1686,6 +1760,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"macOS claim/attempt durability and crash/flush behavior",
+		"3a810982db13",
 		{
 			item: "M2.21",
 			gap: "no automatic run on macOS has a crash test of a claim, an attempt, a snapshot, a backup or a rotation",
@@ -1698,6 +1773,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Older whole-file rollback and restored scheduled items never send",
+		"b96b700c6794",
 		{
 			item: "M2.21",
 			gap: "the tests that put an older copy of the whole database back look only at the store and its audit log, not at what the hub would send then",
@@ -1716,6 +1792,7 @@ export const clauses: readonly Clause[] = [
 	// Threats
 	proven(
 		"Agent proposes an exfiltrating send",
+		"693a1122749f",
 		[
 			"enforce refusal of postponed proposals",
 			hub(
@@ -1773,6 +1850,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Malicious plugin sends or alters a send",
+		"f09d0451da57",
 		{ item: "M2.21", gap: ownRequests },
 		hub(
 			"plugins/broker/host.heavy",
@@ -1782,6 +1860,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Plugin sandbox escape",
+		"911be8fc0a2f",
 		{ item: "M2.21", gap: macControls },
 		hub(
 			"plugins/supervisor-escape.heavy",
@@ -1792,6 +1871,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Memory exhaustion",
+		"184c990bc2f2",
 		[
 			"Required three-OS memory",
 			hub(
@@ -1807,6 +1887,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Worker permission escape",
+		"2698596179ce",
 		[
 			"No-worker-grant argv snapshot",
 			hub(
@@ -1828,6 +1909,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Plugin opens/signals inspector",
+		"8668aad7ffd8",
 		{
 			item: "M2.21",
 			gap: "no test checks on each system that a running hub refuses the inspector",
@@ -1841,6 +1923,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Malicious package or rug-pull update",
+		"709cde77e1fd",
 		[
 			"Integrity",
 			hub(
@@ -1879,14 +1962,16 @@ export const clauses: readonly Clause[] = [
 			),
 		],
 	),
-	postponed("Tool poisoning/rug pull (postponed for pilot)", toolHost),
-	postponed("Tool plugin exfiltrates/beacons (postponed for pilot)", toolHost),
+	postponed("Tool poisoning/rug pull (postponed for pilot)", "1c3a47ec77ad", toolHost),
+	postponed("Tool plugin exfiltrates/beacons (postponed for pilot)", "f8f2ae1920c1", toolHost),
 	postponed(
 		"Calendar address theft (postponed for pilot)",
+		"d3c065684d13",
 		"secret calendar URLs are postponed historical requirements",
 	),
 	proven(
 		"Replay/edit/double-send/crash",
+		"6601ec4c3065",
 		[
 			"Verifier",
 			hub(
@@ -1918,6 +2003,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Early/late/duplicate scheduled send",
+		"e3b25cd9037e",
 		[
 			"Scheduling",
 			hub(
@@ -1955,6 +2041,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Stale approval after world changes",
+		"2835b0cb2dd7",
 		{ item: "M2.10", gap: noVoids },
 		hub(
 			"outbox/claim-state",
@@ -1965,6 +2052,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Schedule manipulation by agents/inbound",
+		"655cc459d96a",
 		[
 			"Retained draft lock",
 			hub(
@@ -1996,6 +2084,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Restore rollback",
+		"2527020433df",
 		{
 			item: "M2.12",
 			gap: "no test restores a backup on a second machine while the first hub is still there",
@@ -2007,6 +2096,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Approver bootstrap abuse",
+		"dc372022498f",
 		{ item: "M2.12", gap: noDayRecovery },
 		hub(
 			"authz/native-authority.heavy",
@@ -2020,6 +2110,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Canonicalization tricks",
+		"6023069315fb",
 		[
 			"use merged codecs",
 			hub(
@@ -2048,6 +2139,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Stolen device/key",
+		"ea3881d71ef3",
 		[
 			"PIN",
 			hub(
@@ -2087,6 +2179,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"SSRF/DNS rebinding",
+		"e0ecf6799471",
 		[
 			"Shared resolve-then-connect",
 			hub(
@@ -2124,6 +2217,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Theft of disk/backups/logs",
+		"a5ecc4f7c88b",
 		{
 			item: "M2.12",
 			gap: "no test looks for planted secrets in a backup, in the copy before an upgrade or in what the processes print",
@@ -2144,6 +2238,7 @@ export const clauses: readonly Clause[] = [
 	),
 	proven(
 		"Extension weakens gate",
+		"3ef753584db5",
 		[
 			"Restrict-only",
 			hub(
@@ -2183,39 +2278,46 @@ export const clauses: readonly Clause[] = [
 			),
 		],
 	),
-	outside("Other §9.2 rows", "Explicitly outside M2"),
+	outside("Other §9.2 rows", "bf7b79ac50d6", "Explicitly outside M2"),
 
 	// CI
-	waiting("Ready PR lint/typecheck/unit/integration/build and vendor-guard", {
+	waiting("Ready PR lint/typecheck/unit/integration/build and vendor-guard", "3b727137a7ab", {
 		item: "M2.1",
 		gap: "no automatic run starts the hub's unit tests on macOS",
 	}),
-	waiting("Security property/scheduling/escape/SSRF/authz/canary/host-channel suites", {
-		item: "M2.22",
-		gap: "the security workflow runs only the approval property: the other suites run among the hub's own tests, and no workflow runs this gate",
-	}),
-	waiting("Plugin contract conformance", {
+	waiting(
+		"Security property/scheduling/escape/SSRF/authz/canary/host-channel suites",
+		"eee8b1bef49f",
+		{
+			item: "M2.22",
+			gap: "the security workflow runs only the approval property: the other suites run among the hub's own tests, and no workflow runs this gate",
+		},
+	),
+	waiting("Plugin contract conformance", "eb8315f1f914", {
 		item: "M2.15–M2.19",
 		gap: "the contracts run against the test kit's own hub, not against this supervisor and broker",
 	}),
-	waiting("Nightly 10k property runs, macOS escapes, fuzz/soak", {
+	waiting("Nightly 10k property runs, macOS escapes, fuzz/soak", "7f9f88ab5be3", {
 		item: "M2.21",
 		gap: "no nightly run starts the escape suite on macOS, a longer fuzz run or a soak test",
 	}),
 	outside(
 		"E2E, MCP conformance, OAuth AS, Rust vectors and template smoke",
+		"2d6fbc64cb09",
 		"M2 does not claim later features exist",
 	),
 	outside(
 		"Python, Android host, mobile, Docker and release workflows",
+		"3cfbf8e82b86",
 		"retained M10 release owner",
 	),
-	waiting("Whole-file audit rollback anchor", {
+	waiting("Whole-file audit rollback anchor", "3f46a0d32088", {
 		item: "M2.1",
 		gap: "the audit chain has no anchor outside the database yet; the owner decides whether it needs one",
 	}),
 	proven(
 		"Pure known-sync-folder name classification",
+		"1936a295114a",
 		[
 			"Pure",
 			hub(
@@ -2244,6 +2346,7 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Interrupted first-run recovery and synced-data-folder startup refusal",
+		"ef825c17c181",
 		{
 			item: "M2.11",
 			gap: "how an interrupted first start recovers isn't settled: until then the hub refuses every later start",
@@ -2257,7 +2360,7 @@ export const clauses: readonly Clause[] = [
 			"refuses a second process at once and frees the lock when the holder is killed",
 		),
 	),
-	outside("FTS kept-test absorption", "land with the content namespace"),
+	outside("FTS kept-test absorption", "262312e22343", "land with the content namespace"),
 ];
 
 const windowsOnly: readonly System[] = ["win32"];
