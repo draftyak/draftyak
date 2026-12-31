@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use tauri::{
     Context, Runtime, Url, http,
@@ -103,6 +104,16 @@ pub fn trusted_origin() -> String {
 /// the same on every system.
 pub fn trusted_address() -> String {
     format!("{TRUSTED_SCHEME}://localhost")
+}
+
+/// The folder of a private window. On Linux the toolkit serves this app's own addresses to a private
+/// window only if no window had its folder before, so there each `opening` gets one of its own.
+pub fn private_directory(kept: PathBuf, opening: u64) -> PathBuf {
+    if cfg!(target_os = "linux") {
+        kept.join(opening.to_string())
+    } else {
+        kept
+    }
 }
 
 fn document_at(url: &Url, origin: &str, paths: &[&str]) -> bool {
