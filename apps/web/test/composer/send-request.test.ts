@@ -748,7 +748,10 @@ describe("the owner's next step for a send", () => {
 			{ kind: "send", ids: [waits().id] },
 			expect.any(AbortSignal),
 		);
-		expect(step()).toBe("The trusted window opened. You approve or refuse this send there.");
+		// How to withdraw the request stands in the panel's own text.
+		expect(step()).toBe(
+			"The trusted window opened. You approve this send there. Without your approval it doesn't go out.",
+		);
 		expect(news()).toBe(WAITING_NOW);
 		event(h);
 		await answered(h, { current: current(2), items: [approved] });

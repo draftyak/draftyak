@@ -21,13 +21,16 @@ export interface SendStepsProps {
 	readonly ownerZone: string | null;
 	/** The id of what names this send, on a page with several of them. */
 	readonly describedBy?: string;
+	/** Set beside the reply itself, where the page already says how to withdraw a send that waits. */
+	readonly besideReply?: boolean;
 }
 
 type Opening = NonNullable<SendApprovalsSnapshot["opening"]>;
 
 const OPENING: Readonly<Record<Opening["status"], string>> = {
 	opening: "Opening the trusted window.",
-	opened: "The trusted window opened. You approve or refuse this send there.",
+	opened:
+		"The trusted window opened. You approve this send there. Without your approval it doesn't go out.",
 	explained: "The trusted window opened. It says why you can't approve this send there.",
 	BUSY: "The trusted window is busy with something else. Finish that there, then try again.",
 	UNCONFIRMED:
@@ -39,6 +42,8 @@ const OPENING: Readonly<Record<Opening["status"], string>> = {
 	UNAVAILABLE: "The trusted window couldn't be opened.",
 };
 const OPENED_WELL: readonly Opening["status"][] = ["opening", "opened", "explained"];
+/** The window has no button for this. */
+const WITHDRAWAL = "To withdraw it, change its draft in the inbox and save it.";
 
 const TAKING_BACK: Readonly<Record<TakeBackStatus, string>> = {
 	asking: "Taking this send back.",
@@ -124,6 +129,7 @@ export function SendSteps({
 	item,
 	ownerZone,
 	describedBy,
+	besideReply,
 }: SendStepsProps): ReactElement {
 	const { opening, takingBack } = useSyncExternalStore(approvals.subscribe, approvals.getSnapshot);
 	const stateId = useId();
@@ -131,6 +137,7 @@ export function SendSteps({
 	const waits = state === "PENDING_APPROVAL";
 	const revocable = state === "APPROVED" || state === "SCHEDULED";
 	const opened = waits && opening?.outboxId === item.id ? opening : undefined;
+	const windowOpened = opened?.status === "opened" || opened?.status === "explained";
 	const taken = revocable && takingBack?.outboxId === item.id ? takingBack.status : undefined;
 	const settled = taken !== undefined && !TRY_AGAIN.includes(taken);
 	const description = describedBy === undefined ? stateId : `${describedBy} ${stateId}`;
@@ -157,7 +164,10 @@ export function SendSteps({
 	return (
 		<div className="send-steps">
 			<div id={stateId}>
-				<p role="status">{news}</p>
+				<p role="status">
+					{news}
+					{windowOpened && !besideReply && ` ${WITHDRAWAL}`}
+				</p>
 				{problem !== undefined && <p role="alert">{problem}</p>}
 				{state === "APPROVED" && !settled && <TimeLeft approvals={approvals} item={item} />}
 			</div>
@@ -178,9 +188,7 @@ export function SendSteps({
 						if (detail < 2) void approvals.open(item.id);
 					}}
 				>
-					{opened?.status === "opened" || opened?.status === "explained"
-						? "Show the trusted window again"
-						: "Open the trusted window"}
+					{windowOpened ? "Show the trusted window again" : "Open the trusted window"}
 				</button>
 			)}
 			{revocable && (

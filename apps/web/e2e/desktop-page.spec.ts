@@ -606,6 +606,31 @@ test("approves from the review list and takes the send back there", async ({ pag
 	await expect(moving).toHaveCount(0);
 });
 
+const WITHDRAWAL = "To withdraw it, change its draft in the inbox and save it.";
+async function changeDraft(page: Page): Promise<void> {
+	await page.getByLabel("Draft body").fill("Reply 11, but later");
+	await button(page, "Save draft").press("Enter");
+	await expect(page.getByText("Saved as revision 2 (Owner).")).toBeVisible();
+}
+
+test("withdraws a waiting send in the way that the review list names", async ({ page }) => {
+	await askToSend(page);
+	await view(page, "Review").press("Enter");
+	const queue = page.getByRole("region", { name: "Pending approval queue" });
+	await button(queue, OPEN).press("Enter");
+	await expect(queue).toContainText(`Without your approval it doesn't go out. ${WITHDRAWAL}`);
+	await view(page, "Inbox").press("Enter");
+	await changeDraft(page);
+	await expect(button(sending(page), OPEN)).toHaveCount(0);
+	await expect(button(sending(page), "Ask to send now")).toBeEnabled();
+	await view(page, "Review").press("Enter");
+	await page.evaluate(() => window.desktopForTest.sendEvent());
+	await expect(page.getByRole("region", { name: "Ended proposals" })).toContainText(
+		"Replaced by a newer version",
+	);
+	await expect(queue.getByRole("button")).toHaveCount(0);
+});
+
 /** An approved send at a chosen time, in the view that lists it. */
 async function planSend(page: Page): Promise<Locator> {
 	await openReply(page);
@@ -669,6 +694,22 @@ test("leads back to the draft when a planned message isn't approved again", asyn
 	await expect(page.getByRole("main", { name: "Workspace" })).toBeFocused();
 	await expect(page.getByLabel("Draft body")).toHaveValue("Reply 11");
 	await expect(button(sending(page), "Ask to send now")).toBeEnabled();
+});
+
+test("withdraws a planned message in the way that its report names", async ({ page }) => {
+	const row = await planSend(page);
+	await button(row, "Send now").press("Enter");
+	await button(row, "Continue to approval").press("Enter");
+	await expect(report(page)).toContainText(
+		`Without your approval it doesn't go out. ${WITHDRAWAL}`,
+	);
+	await button(report(page), "Open the draft").press("Enter");
+	await changeDraft(page);
+	await view(page, "Scheduled").press("Enter");
+	await expect(report(page)).toContainText(
+		"The draft of the message to sender112@example.test was changed, so it won't be sent as it was.",
+	);
+	await expect(button(report(page), OPEN)).toHaveCount(0);
 });
 
 test("sends a planned message now and takes it back in time", async ({ page }) => {

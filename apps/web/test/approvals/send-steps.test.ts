@@ -7,7 +7,7 @@ import type { OutboxItem, OutboxState } from "@draftyak/protocol/entities/outbox
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SendSteps } from "../../src/approvals/SendSteps.tsx";
+import { SendSteps, type SendStepsProps } from "../../src/approvals/SendSteps.tsx";
 import type { ReviewOpening } from "../../src/approvals/send-approvals.ts";
 import { id, proposal } from "../composer/draft-fixtures.ts";
 import { type ApprovalsHarness, approvalsHarness, closeApprovals } from "./approvals-fixture.ts";
@@ -22,10 +22,10 @@ const approved = proposal(70, "APPROVED", {
 
 let harness: ApprovalsHarness;
 
-function show(item: OutboxItem) {
+function show(item: OutboxItem, place: Pick<SendStepsProps, "besideReply"> = {}) {
 	const { approvals } = harness;
 	const steps = (next: OutboxItem) =>
-		createElement(SendSteps, { approvals, item: next, ownerZone: "America/Chicago" });
+		createElement(SendSteps, { approvals, item: next, ownerZone: "America/Chicago", ...place });
 	const { rerender } = render(steps(item));
 	return (next: OutboxItem) => rerender(steps(next));
 }
@@ -58,9 +58,13 @@ afterEach(async () => {
 
 const OPEN = "Open the trusted window";
 const AGAIN = "Show the trusted window again";
+const OPENED =
+	"The trusted window opened. You approve this send there. Without your approval it doesn't go out.";
+const EXPLAINED = "The trusted window opened. It says why you can't approve this send there.";
+const WITHDRAWAL = "To withdraw it, change its draft in the inbox and save it.";
 
 describe("a send that waits for the approval", () => {
-	it("leads to the window and says only that it opened", async () => {
+	it("leads to the window and says how to approve it and how to withdraw it", async () => {
 		const answer = Promise.withResolvers<ReviewOpening>();
 		harness.openReview.mockReturnValue(answer.promise);
 		show(waits);
@@ -70,7 +74,7 @@ describe("a send that waits for the approval", () => {
 		expect(off(OPEN)).toBe(true);
 		await press(OPEN);
 		await act(async () => answer.resolve({ status: "opened", code: null }));
-		expect(news()).toBe("The trusted window opened. You approve or refuse this send there.");
+		expect(news()).toBe(`${OPENED} ${WITHDRAWAL}`);
 		expect(harness.openReview).toHaveBeenCalledExactlyOnceWith(
 			{ kind: "send", ids: [id(70)] },
 			expect.any(AbortSignal),
@@ -131,10 +135,18 @@ describe("a send that waits for the approval", () => {
 		harness.openReview.mockResolvedValue({ status: "explained", code: null });
 		show(waits);
 		await press(OPEN);
-		expect(news()).toBe(
-			"The trusted window opened. It says why you can't approve this send there.",
-		);
+		expect(news()).toBe(`${EXPLAINED} ${WITHDRAWAL}`);
 		expect(problem()).toBeUndefined();
+	});
+
+	it.each<[ReviewOpening["status"], string]>([
+		["opened", OPENED],
+		["explained", EXPLAINED],
+	])("leaves it to the reply beside it to say how to withdraw it: %s", async (status, text) => {
+		harness.openReview.mockResolvedValue({ status, code: null });
+		show(waits, { besideReply: true });
+		await press(OPEN);
+		expect(news()).toBe(text);
 	});
 
 	it("says in a browser where to approve it, and offers no button", () => {

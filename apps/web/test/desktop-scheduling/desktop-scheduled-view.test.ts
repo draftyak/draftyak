@@ -498,6 +498,9 @@ describe("a message that waits for a new approval", () => {
 			{ kind: "send", ids: [item("PENDING_APPROVAL").id] },
 			expect.any(AbortSignal),
 		);
+		expect(within(report()).getAllByRole("status")[1]?.textContent).toBe(
+			"The trusted window opened. You approve this send there. Without your approval it doesn't go out. To withdraw it, change its draft in the inbox and save it.",
+		);
 	});
 
 	it("can be taken back once it is approved, and is a draft again then", async () => {
