@@ -149,7 +149,7 @@ describe("AccountDirectoryPane with the real directory controller", () => {
 				.getAllByRole("listitem")
 				.map((item) => item.querySelector("p")?.textContent),
 		).toEqual([
-			"Sign in again: this hub was restored from a backup. If the plugin of this account still waits for approval, approve it first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
+			"Sign in again: this hub was restored from a backup. If the plugin of this account isn't on, turn it on first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
 			undefined,
 		]);
 	});

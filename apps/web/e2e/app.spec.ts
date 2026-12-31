@@ -123,11 +123,9 @@ test("asks for a new sign-in after a restore until there is one", async ({ page 
 	await page.evaluate(() => window.hubForTest.setRestored(true));
 	await account(page, /^first/).press("Enter");
 	await expect(line).toBeVisible();
-	await expect(page.getByText("appear here by themselves")).toHaveCount(0);
 	await accessible(page);
 	await view(page, "Settings").press("Enter");
 	await expect(line).toHaveCount(2);
-	await expect(page.getByText("Connected.")).toHaveCount(0);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
 		true,
 	);

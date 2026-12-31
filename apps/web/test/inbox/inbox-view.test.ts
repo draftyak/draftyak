@@ -661,7 +661,7 @@ describe("accounts", () => {
 });
 
 describe("an account that needs a new sign-in after a restore", () => {
-	it.each(["active", "paused"] as const)("says so of an %s one, and what to do", async (status) => {
+	it.each(["active", "paused"] as const)("says so when %s, and what to do", async (status) => {
 		const items = [account(FIRST, { status }), account(SECOND)];
 		const h = mount({
 			accounts: { status: "ready", items, signIns: new Map([[FIRST, "restored"]]) },
@@ -670,7 +670,7 @@ describe("an account that needs a new sign-in after a restore", () => {
 		expect(
 			[...h.container.querySelectorAll(".inbox-view__note")].map((note) => note.textContent),
 		).toEqual([
-			"Sign in again: this hub was restored from a backup. If the plugin of this account still waits for approval, approve it first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
+			"Sign in again: this hub was restored from a backup. If the plugin of this account isn't on, turn it on first, under Plugins. You sign in under Accounts in the desktop app. No messages arrive before that.",
 		]);
 		h.update({ accounts: { status: "ready", items: [account(FIRST)], signIns: new Map() } });
 		expect(screen.queryByText(/^Sign in again/)).toBeNull();

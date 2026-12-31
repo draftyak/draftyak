@@ -6,8 +6,8 @@ import type { SqlReader } from "../store/store.ts";
 export type SignInNeeded = "restored";
 
 /**
- * Only a restore ends a sign-in and leaves the account's status as it is. Whatever else ends one
- * marks the account as lost or removes it, and then the status says what is left to do.
+ * A restore ends every sign-in and leaves the account's status as it is. Whatever else ends one has
+ * to change the status in the same write, or the account counts as signed out by the last restore.
  */
 export function signInNeeded(
 	sql: SqlReader,
