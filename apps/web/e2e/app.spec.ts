@@ -216,7 +216,13 @@ test("says why no suggestion came, and leaves the reply and the focus alone", as
 		[refused("refused", "NOT_CHOSEN"), /no AI provider was chosen for this account\.$/u],
 		[refused("refused", "NOT_ALLOWED"), /wasn't allowed to use its AI provider\.$/u],
 		[refused("refused", "KEY_MISSING"), /had no key\.$/u],
-		[refused("busy"), /^Your hub is busy with something else/u],
+		[
+			refused("refused", "CHOICE_CHANGED"),
+			/^The choice of this account's AI provider has changed/u,
+		],
+		[refused("refused", "DRAFT_FULL"), /^This reply already has as many suggestions/u],
+		[refused("busy"), /^Your hub is still busy with another suggestion/u],
+		[refused("syncing"), /^Your hub is fetching this account's mail/u],
 		[refused("incomplete"), /^This conversation is too long/u],
 		[refused("unreadable"), /^Your hub can't read a message/u],
 		[refused("conflict"), /^The reply has a newer revision/u],
@@ -255,7 +261,7 @@ test("says why no suggestion came, and leaves the reply and the focus alone", as
 		await expect(reply).toHaveValue("Reply 11");
 	}
 	await accessible(page);
-	expect(await posts(page)).toHaveLength(14);
+	expect(await posts(page)).toHaveLength(17);
 });
 
 test("says who gets the messages after the owner chose that on the other page", async ({

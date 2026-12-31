@@ -727,7 +727,12 @@ describe("when nothing is started", () => {
 		[
 			"busy",
 			null,
-			"Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
+			"Your hub is still busy with another suggestion for this account, so nothing was started for this reply. Ask again in a few minutes.",
+		],
+		[
+			"syncing",
+			null,
+			"Your hub is fetching this account's mail, so nothing was started. Ask again in a few minutes.",
 		],
 		["incomplete", null, "too long for a suggestion, or your hub doesn't have all of it yet"],
 		["unreadable", null, "Your hub can't read a message of this conversation"],
@@ -739,6 +744,11 @@ describe("when nothing is started", () => {
 		["refused", "PLUGIN_OFF", "the plugin of this account's AI provider was turned off"],
 		["refused", "CONSENT_MISSING", "you hadn't agreed that this account's messages may go"],
 		["refused", "ACCOUNT_INACTIVE", "this account was paused, disconnected or signed out"],
+		[
+			"refused",
+			"DRAFT_FULL",
+			"This reply already has as many suggestions or revisions as your hub keeps for one reply, so nothing was started.",
+		],
 		["refused", "UNAVAILABLE", "Your hub can't suggest replies at the moment."],
 		["refused", "DYTEST_LATER", "for a reason this page doesn't know"],
 	])("says why after %s %s and lets the owner ask again", async (outcome, refusal, text) => {

@@ -783,7 +783,14 @@ function aiInstanceBody(value: unknown): string {
 	return fail("CLIENT_INVALID_REQUEST");
 }
 
-const NO_RUN: readonly unknown[] = ["conflict", "locked", "incomplete", "unreadable", "refused"];
+const NO_RUN: readonly unknown[] = [
+	"conflict",
+	"locked",
+	"syncing",
+	"incomplete",
+	"unreadable",
+	"refused",
+];
 
 function whole(value: unknown, least = 0): value is number {
 	return Number.isSafeInteger(value) && (value as number) >= least;

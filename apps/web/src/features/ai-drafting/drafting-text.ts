@@ -55,8 +55,10 @@ const ASK_REFUSALS = {
 		"The reply has a newer revision, so nothing was started. Look at it before you ask again.",
 	locked:
 		"A send of this reply waits for your approval, is approved or is on its way, so nothing was started.",
-	// The hub does one job at a time for an account. A run for this very reply comes with the answer.
-	busy: "Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
+	// The hub writes one at a time for an account. A run for this very reply comes with the answer.
+	busy: "Your hub is still busy with another suggestion for this account, so nothing was started for this reply. Ask again in a few minutes.",
+	syncing:
+		"Your hub is fetching this account's mail, so nothing was started. Ask again in a few minutes.",
 	incomplete:
 		"This conversation is too long for a suggestion, or your hub doesn't have all of it yet, so nothing was started.",
 	unreadable:
@@ -72,7 +74,9 @@ const ASK_REFUSALS = {
 		"When you asked, you hadn't agreed that this account's messages may go to its AI provider.",
 	ACCOUNT_INACTIVE: "When you asked, this account was paused, disconnected or signed out.",
 	CHOICE_CHANGED:
-		"The choice of this account's AI provider has changed since this page read it, so nothing was started. Look above who gets the messages now before you ask again.",
+		"The choice of this account's AI provider has changed, so nothing was started. Look above who gets the messages now before you ask again.",
+	DRAFT_FULL:
+		"This reply already has as many suggestions or revisions as your hub keeps for one reply, so nothing was started.",
 	UNAVAILABLE: "Your hub can't suggest replies at the moment. Ask again later.",
 	NOT_FOUND: "This reply or its account is no longer there, so nothing was started.",
 	FORBIDDEN: "This device isn't allowed to ask for suggestions.",

@@ -1692,6 +1692,7 @@ test("asks for a draft, reads the run and stops it", async () => {
 		{ outcome: "busy", refusal: null, run: null },
 		{ outcome: "conflict", refusal: null, run: null },
 		{ outcome: "locked", refusal: null, run: null },
+		{ outcome: "syncing", refusal: null, run: null },
 		{ outcome: "incomplete", refusal: null, run: null },
 		{ outcome: "unreadable", refusal: null, run: null },
 	])
@@ -1784,6 +1785,7 @@ test("refuses a run or an answer to an ask that contradicts itself or the reques
 		{ outcome: "started", refusal: null, run: { ...running, draftId: id(401) } },
 		{ outcome: "started", refusal: "DISABLED", run: running },
 		{ outcome: "conflict", refusal: null, run: running },
+		{ outcome: "syncing", refusal: null, run: running },
 		{ outcome: "refused", refusal: null, run: null },
 		{ outcome: "refused", refusal: "<b>no</b>", run: null },
 		{ outcome: "refused", refusal: "DISABLED", run: running },
