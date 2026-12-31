@@ -113,8 +113,8 @@ impl fmt::Display for Refusal {
             Self::Damaged => "This backup is damaged, so your hub can't come back from it. Choose another one.",
             Self::NotEmpty => "This computer has a hub already, or files of one, so nothing was changed.",
             Self::NoSpace => "This computer doesn't have enough free space for your hub. Make room, then try again.",
-            Self::Stopped => "Your hub wasn't brought back, and nothing was changed.",
-            Self::FilesChanged => "DraftYak's own files are being replaced, or some of them are missing, so nothing was changed. Close this window. Once the files are complete, DraftYak opens again by itself, and you can try again. If this stays, quit DraftYak and open it again. If that doesn't help, install DraftYak again.",
+            Self::Stopped => "Your hub wasn't brought back. DraftYak cleared what it had begun.",
+            Self::FilesChanged => "DraftYak's own files are being replaced, or some of them are missing, so your hub wasn't brought back. Close this window. Once the files are complete, DraftYak opens again by itself, and you can try again. If this stays, quit DraftYak and open it again. If that doesn't help, install DraftYak again.",
             Self::KeyStore(code) => {
                 return write!(f, "This computer's password store didn't take the key of your hub ({code}), and DraftYak keeps it nowhere else. Check that the store is unlocked, then try again.");
             }
@@ -122,7 +122,7 @@ impl fmt::Display for Refusal {
                 return write!(f, "Your hub wasn't brought back, and DraftYak couldn't clear all that it had begun ({code}). Quit DraftYak, open it again and try once more.");
             }
             Self::Failed(code) => {
-                return write!(f, "Your hub couldn't be brought back ({code}), and nothing was changed. Try again. If it keeps happening, install DraftYak again.");
+                return write!(f, "Your hub couldn't be brought back ({code}). DraftYak cleared what it had begun. Try again. If it keeps happening, install DraftYak again.");
             }
         })
     }
@@ -284,8 +284,8 @@ impl Restores {
         wanted: &dyn Fn() -> Result<(), Refusal>,
     ) -> Result<(), Refusal> {
         let keys = (self.parts.keys)().map_err(Refusal::KeyStore)?;
-        // Without a hub a key that is still here opens nothing. A store that doesn't answer shows
-        // it now, before there is anything to clear.
+        // No hub is here that a key from before could open. One in a folder that was moved away is
+        // lost from here on. A store that doesn't answer shows it before there is anything to clear.
         keys.forget().map_err(Refusal::KeyStore)?;
         // The folder comes before the key, because it says that the key belongs to no hub yet.
         make_private(work)?;
