@@ -89,6 +89,10 @@ function noteLength(text: string, links: HygieneResult["links"]): number {
 	return text.startsWith(note) ? note.length : 0;
 }
 
+/** An apostrophe ends an address, except inside a path or a query, as in `/Joe's`. */
+const ANCHOR_OR_ADDRESS =
+	/\uE000(\d+)\uE001|\bhttps?:(?=[^\s<>"'])[\\/]*[^\s<>"'\\/?#]*(?:[\\/?#](?:[^\s<>"']|'(?=[\w/&=+%-]))*)?|\b(?:(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi;
+
 /** Stands for a link until everything else is cleaned. The text that came in never holds one. */
 export function placeholder(position: number): string {
 	return `\uE000${position}\uE001`;
@@ -129,19 +133,16 @@ export function finishHygiene(
 	};
 	text = text
 		// One pass over anchors and addresses alike, so that the numbers follow the text.
-		.replace(
-			/\uE000(\d+)\uE001|\b(?:https?:(?=[^\s<>"'])|(?:javascript|vbscript):(?=[^\s<>"'])|file:(?=\/)|data:(?=(?:[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+|,)))[^\s<>"']*/gi,
-			(value: string, anchor: string | undefined) => {
-				if (anchor !== undefined) return annotate(initial.targets[Number(anchor) - 1]);
-				// Match the outer token once so nested HTTP text cannot shrink a removed URI's count.
-				if (!/^https?:/i.test(value)) {
-					removals.uris += value.length;
-					return "";
-				}
-				const end = addressEnd(value);
-				return annotate(linkTarget(value.slice(0, end))) + value.slice(end);
-			},
-		)
+		.replace(ANCHOR_OR_ADDRESS, (value: string, anchor: string | undefined) => {
+			if (anchor !== undefined) return annotate(initial.targets[Number(anchor) - 1]);
+			// Match the outer token once so nested HTTP text cannot shrink a removed URI's count.
+			if (!/^https?:/i.test(value)) {
+				removals.uris += value.length;
+				return "";
+			}
+			const end = addressEnd(value);
+			return annotate(linkTarget(value.slice(0, end))) + value.slice(end);
+		})
 		// Only the hub writes annotations: a sender's own text in their form gets another name.
 		.replace(/\[link(?=:[^\S\n]|[^\S\n]+\d)/g, "[source link")
 		.replace(/\uE000(\d+)\uE001/g, (_placeholder, note: string) => notes[Number(note) - 1] ?? "");
