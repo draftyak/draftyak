@@ -80,6 +80,8 @@ struct App {
     offered: RefCell<Vec<String>>,
     again: Cell<bool>,
     waited: RefCell<Vec<Duration>>,
+    /// The hour went by while the app waited for its user.
+    gone: Cell<bool>,
     pauses: RefCell<Vec<Duration>>,
     steps: RefCell<Vec<Step>>,
     /// Called off once this many steps were told.
@@ -110,6 +112,7 @@ impl App {
             offered: RefCell::default(),
             again: Cell::new(false),
             waited: RefCell::default(),
+            gone: Cell::new(false),
             pauses: RefCell::default(),
             steps: RefCell::default(),
             stop_after: Cell::new(usize::MAX),
@@ -186,6 +189,7 @@ impl Around for App {
         };
         self.asked.borrow_mut().push(asked.clone());
         let answer = (self.fault)(self, &asked).unwrap_or_else(|| match asked {
+            _ if self.gone.get() => Err("NOT_FOUND"),
             Asked::File => Ok(self.file()),
             Asked::Part(offset) => self.part(offset),
         })?;
@@ -199,7 +203,9 @@ impl Around for App {
 
     fn again(&self, within: Duration) -> bool {
         self.waited.borrow_mut().push(within);
-        self.again.get() && !self.places.borrow().is_empty()
+        let again = self.again.get() && !self.places.borrow().is_empty();
+        self.gone.set(!again);
+        again
     }
 
     fn pause(&self, time: Duration) {
@@ -332,7 +338,8 @@ fn closing_the_dialog_writes_nothing_and_the_user_may_choose_again() {
         app.steps.borrow().last(),
         Some(&Step::Waiting(Refusal::NoPlace))
     );
-    assert_eq!(*app.asked.borrow(), [Asked::File], "no part was fetched");
+    let asked = app.asked.borrow().clone();
+    assert_eq!(asked, [Asked::File, Asked::File], "no part was fetched");
     assert_nothing(&app, &folder);
 
     let app = App::new(bytes(), Ok(folder.target()));
@@ -342,6 +349,26 @@ fn closing_the_dialog_writes_nothing_and_the_user_may_choose_again() {
     assert_eq!(app.run(), Ok(()));
     assert_eq!(folder.names(), [NAME]);
     assert_eq!(app.offered.borrow().len(), 3);
+}
+
+#[test]
+fn a_backup_waits_for_its_place_as_long_as_the_hub_keeps_it() {
+    let folder = Folder::new();
+    // The computer slept: an hour went by here, but not at the hub.
+    let app = App::new(bytes(), Ok(folder.target())).faulty(|app, _| {
+        app.gone.replace(false).then(|| {
+            app.again.set(true);
+            let mut file = app.file();
+            file["remainingMs"] = 1.into();
+            Ok(file)
+        })
+    });
+    app.places.borrow_mut().push(Err(Refusal::NoPlace));
+    assert_eq!(app.run(), Ok(()));
+    assert_eq!(folder.names(), [NAME]);
+    assert_eq!(*app.waited.borrow(), [HOUR, Duration::from_secs(2)]);
+    let waiting = Step::Waiting(Refusal::NoPlace);
+    assert_eq!(app.steps.borrow()[2..5], [waiting, waiting, Step::Choosing]);
 }
 
 #[test]
@@ -386,7 +413,7 @@ fn a_place_that_can_not_be_written_is_said_before_anything_is_fetched() {
     let steps = app.steps.borrow();
     assert_eq!(steps.last(), Some(&Step::Waiting(Refusal::NotWritable)));
     drop(steps);
-    assert_eq!(*app.asked.borrow(), [Asked::File]);
+    assert_eq!(*app.asked.borrow(), [Asked::File, Asked::File]);
     assert_nothing(&app, &folder);
 }
 
