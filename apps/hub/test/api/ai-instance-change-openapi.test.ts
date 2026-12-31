@@ -18,6 +18,10 @@ const PATHS = [
 	"/api/v1/ai/instances/{instanceId}",
 	"/api/v1/ai/instances/{instanceId}/remove",
 ];
+const MAIL_READS = ["ConversationPage", "MessagePage", "MessageBody"].map(
+	(name) => `draftyak.inbox-api.${name}`,
+);
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
@@ -31,9 +35,9 @@ const routes = () => structuredClone(NATIVE_AI_INSTANCE_CHANGE_API_ROUTE_DESCRIP
 /** The document of these routes alone, from the schemas that the whole document has. */
 function build(given: readonly unknown[], change = (_schemas: Record<string, Schema>): void => {}) {
 	const schemas: Record<string, Schema> = {};
-	// The mail operations add theirs after this builder.
+	// Mail reads and device rights add theirs after this builder.
 	for (const [id, value] of Object.entries(document.components.schemas))
-		if (!id.startsWith("draftyak.inbox-api."))
+		if (!MAIL_READS.includes(id) && !RIGHTS.test(id))
 			schemas[id] = JSON.parse(
 				JSON.stringify(value).replaceAll(`"#/components/schemas/${id}/`, '"#/'),
 			);

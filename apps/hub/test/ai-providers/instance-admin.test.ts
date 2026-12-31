@@ -7,12 +7,13 @@ import type {
 	ProviderServer,
 } from "../../src/ai/instances/admin.ts";
 import type { AiInstance } from "../../src/ai/instances/store.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import type { TestDevice } from "../authz/native-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ServiceFixture } from "../m4-pending-admin/service-fixture.ts";
 
 requireLoopbackNetworkGuard();
-const { envelope } = await import("../m4-pending-admin/fixture.ts");
+const { envelope, tamper } = await import("../m4-pending-admin/fixture.ts");
 const { native, serviceFixture } = await import("../m4-pending-admin/service-fixture.ts");
 const { hosted, MESSAGES } = await import("./instances-fixture.ts");
 const { deferred, keyValue, provider } = await import("../credentials/helpers.ts");
@@ -115,13 +116,13 @@ async function confirmed(f: ServiceFixture, preset: ConfirmationPreset): Promise
 }
 const revoke = (f: ServiceFixture, device: TestDevice) =>
 	nativeDeviceAuthority(f.session).revocation.revokeFromCli(native.idOf(device));
+const demoteIn = (tx: SqlTransaction, device: TestDevice) =>
+	tx.run("UPDATE main.devices SET capabilities=? WHERE id=?", [
+		CAPABILITY_BITS.read | CAPABILITY_BITS.draft | CAPABILITY_BITS.approve,
+		native.idOf(device),
+	]);
 const demote = (f: ServiceFixture, device: TestDevice) =>
-	f.session.store.write((tx) =>
-		tx.run("UPDATE main.devices SET capabilities=? WHERE id=?", [
-			CAPABILITY_BITS.read | CAPABILITY_BITS.draft | CAPABILITY_BITS.approve,
-			native.idOf(device),
-		]),
-	);
+	f.session.store.write((tx) => demoteIn(tx, device));
 const denial = (work: () => unknown): string => {
 	try {
 		work();
@@ -513,6 +514,20 @@ describe("the right to all of this", () => {
 		expect(changed).not.toHaveBeenCalled();
 	});
 
+	it("is asked for again after the write, so nobody saves a change that takes it away", async () => {
+		const { f, admin, add, list, changed } = await hub();
+		const { id } = add();
+		const before = list();
+		nativeAiInstances(f.session).registerChange((tx) => void demoteIn(tx, f.device));
+		const change = (changes: Omit<ProviderChange, "configurationRevision">) =>
+			admin.change(f.device.peer, id, { configurationRevision: 1, ...changes });
+		expect(denial(() => change({ training: "may-train" }))).toBe("CAPABILITY_MISSING");
+		expect(list()).toEqual(before);
+		expect(changed).not.toHaveBeenCalled();
+		// The device has kept its right along with everything else.
+		expect(change({ model: null }).outcome).toBe("saved");
+	});
+
 	it("holds for a removal that outlasts the connection of its device", async () => {
 		const { f, admin, add, key, left, lifecycle } = await hub();
 		const desktop = await confirmed(f, "desktop");
@@ -553,6 +568,48 @@ describe("the right to all of this", () => {
 		await expect(removing).rejects.toMatchObject({ code });
 		expect(left(id)).toEqual(["removing", 1]);
 		expect(await admin.remove(f.device.peer, id)).toEqual(removed());
+	});
+
+	it("lets another device finish the removal that both waited for, with all it has to say", async () => {
+		const { f, admin, add, key, left, lifecycle } = await hub();
+		const desktop = await confirmed(f, "desktop");
+		const { id } = add();
+		key(id);
+		const answer = deferred<string>();
+		const finish = vi.fn(() => answer.promise);
+		lifecycle.registerBeforeRemove("example-kind", finish);
+		const refused = admin.remove(desktop.peer, id);
+		const finished = admin.remove(f.device.peer, id);
+		await revoke(f, desktop);
+		answer.resolve("revoke-unconfirmed");
+		await expect(refused).rejects.toMatchObject({ code: "DEVICE_REVOKED" });
+		expect(await finished).toEqual(removed("revoke-unconfirmed"));
+		expect(left(id)).toEqual([undefined, 0]);
+		expect(finish).toHaveBeenCalledOnce();
+	});
+
+	it("belongs to the hub's owner alone, during a removal and for its notices", async () => {
+		const { f, admin, add, key, left, lifecycle } = await hub();
+		const [gone, going] = [add(), add()];
+		key(going.id);
+		const answer = deferred<string>();
+		lifecycle.registerBeforeRemove("example-kind", (id) =>
+			id === going.id ? answer.promise : "revoked",
+		);
+		expect(await admin.remove(f.device.peer, gone.id)).toEqual(removed("revoked"));
+		const removing = admin.remove(f.device.peer, going.id);
+		// A hub never changes its owner, so the file is changed behind its back.
+		const next = newId();
+		tamper(
+			f,
+			`DROP TRIGGER device_authority_forward; DROP TRIGGER devices_forward;
+			INSERT INTO users(id,created_at) VALUES('${next}',1);
+			UPDATE device_authority SET owner_user_id='${next}'; UPDATE devices SET user_id='${next}'`,
+		);
+		answer.resolve("revoked");
+		await expect(removing).rejects.toMatchObject({ code: "AI_INSTANCE_UNAVAILABLE" });
+		expect(left(going.id)).toEqual(["removing", 1]);
+		expect(await admin.remove(f.device.peer, gone.id)).toEqual(stale);
 	});
 
 	it("doesn't turn a saved change into a failure when the approvals are already closed", async () => {

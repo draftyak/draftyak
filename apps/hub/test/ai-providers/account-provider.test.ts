@@ -346,6 +346,26 @@ describe("the provider an account uses", () => {
 		expect(rows(t)).toEqual([]);
 	});
 
+	it("isn't waited for longer than four seconds when nobody answers for its address", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const instance = t.providers.put(SERVER);
+		await t.approve(LOOSEN, [account, instance]);
+		const { revision } = await show(t, account);
+		duringLookup.mockReset().mockReturnValue(new Promise(() => {}));
+		const { after } = t.f.clock;
+		// Four seconds are over at once; every other wait takes its time.
+		const waits = vi
+			.spyOn(t.f.clock, "after")
+			.mockImplementation(async (ms, signal) => (ms === 4_000 ? undefined : after(ms, signal)));
+		expect(await show(t, account)).toMatchObject({
+			permissions: [{ providerId: instance, lapsed: "other" }],
+		});
+		await denied(ask(t, account, instance, { revision }), "UNAVAILABLE");
+		expect(waits.mock.calls.filter(([ms]) => ms === 4_000)).toHaveLength(2);
+		expect(rows(t)).toEqual([]);
+	});
+
 	it("belongs to the owner: nobody else's account or instance is known", async () => {
 		const t = await setup();
 		const [account, stranger] = [t.f.createAccount(), newId()];
@@ -728,5 +748,40 @@ describe("a permission", () => {
 			permissions: [{ providerId: instance, lapsed: "device" }],
 		});
 		expect(lookup(t, account)).toEqual({ refusal: "not-allowed" });
+	});
+
+	it("doesn't come back with its device's right to administer the hub", async () => {
+		const t = await setup();
+		const account = t.f.createAccount();
+		const instance = t.providers.put(HOSTED);
+		// One more, because no right is taken that only the asking device would keep.
+		await t.desktop();
+		const second = await t.desktop();
+		const allow = async (device: TestDevice) => {
+			for (const kind of [LOOSEN, AUTO] as const)
+				await t.approve(kind, [account, instance], device);
+		};
+		await allow(second);
+		const counts = {
+			providerId: instance,
+			refusal: null,
+			automatic: true,
+			permissions: [{ providerId: instance, lapsed: null }],
+		};
+		expect(await choose(t, account, instance, { device: second })).toMatchObject(counts);
+
+		const again = await t.narrow(second, ["read", "approve"]);
+		await t.restoreRights(second);
+		expect(await show(t, account)).toMatchObject({
+			providerId: null,
+			refusal: "not-allowed",
+			automatic: false,
+			permissions: [],
+		});
+		expect(lookup(t, account)).toEqual({ refusal: "not-allowed" });
+		// The choice itself stays: it needs no more than what the owner allows anew.
+		await allow(again);
+		expect(await show(t, account)).toMatchObject(counts);
+		expect(lookup(t, account)).toMatchObject(using(instance));
 	});
 });

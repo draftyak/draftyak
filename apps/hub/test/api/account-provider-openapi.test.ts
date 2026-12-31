@@ -14,6 +14,10 @@ type Route = Record<string, unknown>;
 const OWNER_SETTINGS = "draftyak.entities.OwnerSettings";
 const ROUTING_PATH = "/api/v1/ai/accounts/{accountId}/routing";
 const PROVIDER_PATH = "/api/v1/ai/accounts/{accountId}/provider";
+const MAIL_READS = ["ConversationPage", "MessagePage", "MessageBody"].map(
+	(name) => `draftyak.inbox-api.${name}`,
+);
+const RIGHTS = /^draftyak\.native\.(?:KeptCapabilities|NarrowedDevice)$/;
 const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
@@ -22,8 +26,8 @@ const document = JSON.parse(
 function build(routes: readonly unknown[], without: readonly string[] = []) {
 	const { [OWNER_SETTINGS]: settings = {}, ...rest } = Object.fromEntries(
 		Object.entries(document.components.schemas)
-			// The mail operations add theirs after this builder.
-			.filter(([id]) => !id.startsWith("draftyak.inbox-api.") && !without.includes(id))
+			// Mail reads and device rights add theirs after this builder.
+			.filter(([id]) => !MAIL_READS.includes(id) && !RIGHTS.test(id) && !without.includes(id))
 			.map(([id, schema]): [string, Schema] => [
 				id,
 				JSON.parse(JSON.stringify(schema).replaceAll(`"#/components/schemas/${id}/`, '"#/')),
