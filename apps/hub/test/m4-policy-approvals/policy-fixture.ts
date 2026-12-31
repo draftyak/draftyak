@@ -5,7 +5,9 @@ import type {
 	OperationReview,
 } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
+import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
 import type { NativeAccountProviders } from "../../src/ai/account-provider.ts";
+import type { NativeDeviceAuthority } from "../../src/identity/device-confirmation/session-authority.ts";
 import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
 import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
@@ -33,6 +35,7 @@ const { createNativeApprovalsHandle } = await import(
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { nativeDeviceAuthority } = await import("../../src/lifecycle/session.ts");
 const { NativeProviderConsent } = await import("../../src/policy/consent.ts");
 
 /** Literal addresses, so no test looks one up, and the one name that the hub itself knows. */
@@ -138,6 +141,12 @@ export interface PolicyFixture {
 	desktop(): Promise<TestDevice>;
 	/** Takes a device's access away, itself or from another one. */
 	revoke(device: TestDevice, by?: TestDevice): Promise<void>;
+	/** The session's own decisions about devices. */
+	authority(): NativeDeviceAuthority;
+	/** Leaves a desktop only these rights and connects it again: its connections have ended. */
+	narrow(device: TestDevice, rights: readonly DeviceCapability[]): Promise<TestDevice>;
+	/** Gives a desktop all its rights again, as the owner approves it on the first device. */
+	restoreRights(device: TestDevice): Promise<void>;
 	setStatus(accountId: string, status: Account["status"]): void;
 	open(kind: PolicyKind, ids: readonly [string, string], device?: TestDevice): Promise<string>;
 	challenge(id: string, device?: TestDevice): Promise<Challenge>;
@@ -254,6 +263,20 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 			const [target, id] = [native.idOf(device), native.idOf(by)];
 			const proof = await pins.verify(owner, native.PIN, revokePinScope(target));
 			store.write((tx) => registry.revoke(tx, target, { kind: "device", id, proof }));
+		},
+		authority: () => nativeDeviceAuthority(session),
+		async narrow(device, capabilities) {
+			const narrowed = { device: native.idOf(device), capabilities };
+			nativeDeviceAuthority(session).capabilities.narrow(f.device.peer, narrowed);
+			return native.device(transport, device);
+		},
+		async restoreRights(device) {
+			const { id } = service.open(f.device.peer, {
+				kind: "security.device-capabilities",
+				ids: [native.idOf(device)],
+				capabilities: [...CONFIRMATION_PRESETS.desktop],
+			});
+			await accept(await challenge(id));
 		},
 		setStatus: (accountId, status) => {
 			inScope((scope) => {

@@ -56,9 +56,9 @@ const provider = (changes: Partial<ProviderConsentTarget> = {}): ProviderConsent
 });
 const prove = (scope: string) =>
 	p.f.session.pins.verify(native.owner(p.f.native), native.PIN, scope);
-async function give(target: ProviderConsentTarget): Promise<void> {
+async function give(target: ProviderConsentTarget, device = p.f.device): Promise<void> {
 	const proof = await prove(providerConsentPinScope("set", target, GIVEN));
-	p.consent.set(p.f.device.peer, target, GIVEN, proof);
+	p.consent.set(device.peer, target, GIVEN, proof);
 }
 /** Asks for a route while every name leads to this address. */
 const route = (
@@ -357,7 +357,24 @@ describe("taking a consent back", () => {
 		expect(await works(() => check(target, issued))).toBe(false);
 		expect(await works(() => route(target))).toBe(false);
 		expect(await works(() => p.consent.revoke(peer, target))).toBe(false);
-		rights(31);
+	});
+
+	it("is for good once its device has lost that right, even if the device gets it back", async () => {
+		const target = provider();
+		const second = await p.desktop();
+		// A third one keeps the right too, or it couldn't be taken from the second.
+		await p.desktop();
+		await give(target, second);
+		const issued = await route(target);
+		check(target, issued);
+		const again = await p.narrow(second, ["read", "draft", "organize", "approve"]);
+		expect(await works(() => check(target, issued))).toBe(false);
+		expect(await works(() => route(target))).toBe(false);
+		await p.restoreRights(second);
+		expect(await works(() => check(target, issued))).toBe(false);
+		expect(await works(() => route(target))).toBe(false);
+		await give(target, again);
+		expect(await works(() => check(target, issued))).toBe(false);
 		expect(await works(() => route(target))).toBe(true);
 	});
 });

@@ -110,10 +110,52 @@ export type CurrentProvider = (
 	saved: ProviderConsentTarget,
 ) => ProviderConsentTarget | null | undefined;
 
+/** Whether this provider drafts for the account on this computer, where it needs no consent. */
+const draftsHere = (tx: SqlTransaction, account: string, instance: string): boolean =>
+	tx.get<{ destination: unknown }>(
+		"SELECT CASE WHEN json_valid(payload) THEN json_extract(payload,'$.target.destination') END AS destination FROM main.native_auto_drafts WHERE account_id=? AND instance_id=?",
+		[account, instance],
+	)?.destination === "local";
+
 /** What taking a choice back ended. */
 export interface PolicyTightening {
 	readonly consentWithdrawn: boolean;
 	readonly autoDraftStopped: boolean;
+}
+
+/**
+ * Ends every choice that a device made, together with its right to administer the hub: none of them
+ * counts again when the device gets that right back. Drafting that another device approved ends too
+ * when it needs a consent that ends here. The audit log says which choices stand, so one whose row
+ * doesn't read or isn't there at the moment ends as well.
+ */
+export function endDeviceChoicesInTransaction(
+	audit: AuditChain,
+	tx: SqlTransaction,
+	ended: { readonly deviceId: string; readonly by: AuditActor; readonly at: number },
+): void {
+	const { deviceId, by: actor, at } = ended;
+	verifyAudit.call(audit, tx);
+	const withdrawn = new Set<string>();
+	// Consents come first: the drafting that needs one of them ends after it.
+	for (const { table, key, set, end } of Object.values(CHOICES)) {
+		const standing = tx.all<{ account: string; instance: string; device: string | null }>(
+			`SELECT account_id AS account,instance_id AS instance,actor_id AS device FROM (
+			 SELECT json_extract(refs,'$.account') AS account_id,json_extract(refs,'$.instance') AS instance_id,action,actor_id,max(seq) AS seq
+			 FROM main.audit_events NOT INDEXED WHERE action IN (?,?) GROUP BY ${key}
+			) WHERE action=? ORDER BY seq`,
+			[set, end, set],
+		);
+		for (const { account, instance, device } of standing) {
+			const pair = `${account}/${instance}`;
+			if (device !== deviceId && (!withdrawn.has(pair) || draftsHere(tx, account, instance)))
+				continue;
+			withdrawn.add(pair);
+			const refs = { account, instance };
+			appendAudit.call(audit, tx, { id: newId(at), at, action: end, actor, refs });
+			tx.run(`DELETE FROM ${table} WHERE account_id=? AND instance_id=?`, [account, instance]);
+		}
+	}
 }
 
 /**
