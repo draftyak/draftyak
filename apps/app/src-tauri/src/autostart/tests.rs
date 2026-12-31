@@ -211,7 +211,8 @@ fn without_a_place_to_note_the_choice_or_a_readable_entry_nothing_is_turned_on()
         folder.no_folder().join("chosen"),
     );
     // Only Windows says that the note is missing. The others can't tell, which counts as chosen.
-    assert_eq!(nowhere.started(true).is_err(), cfg!(windows));
+    let told = cfg!(windows);
+    assert_eq!(nowhere.started(true).is_err(), told);
     assert_eq!(nowhere.choose(true), Err(AUTOSTART_UNAVAILABLE));
     let unreadable = Autostart::new(Ok(Box::new(fake.clone())), folder.join("chosen"));
     fake.set(Err(AUTOSTART_UNAVAILABLE));
@@ -302,17 +303,17 @@ fn a_hidden_or_disabled_desktop_entry_is_off() {
 fn the_mac_agent_escapes_its_path_and_is_refused_while_translocated() {
     let agent = launch_agent(&target("/Applications/A & <B>.app/x", Some("work"))).unwrap();
     for part in [
-        "<key>Label</key>\n\t<string>com.draftyak.client.work</string>",
-        "<key>AssociatedBundleIdentifiers</key>\n\t<string>com.draftyak.client</string>",
-        "<array>\n\t\t<string>/Applications/A &amp; &lt;B&gt;.app/x</string>\n\
-         \t\t<string>--profile</string>\n\t\t<string>work</string>\n\
-         \t\t<string>--minimized</string>\n\t</array>",
-        "<key>RunAtLoad</key>\n\t<true/>",
+        "<key>Label</key>\n<string>com.draftyak.client.work</string>",
+        "<key>AssociatedBundleIdentifiers</key>\n<string>com.draftyak.client</string>",
+        "<array>\n<string>/Applications/A &amp; &lt;B&gt;.app/x</string>\n\
+         <string>--profile</string>\n<string>work</string>\n\
+         <string>--minimized</string>\n</array>",
+        "<key>RunAtLoad</key>\n<true/>",
     ] {
         assert!(agent.contains(part), "{part} in {agent}");
     }
     assert!(!launch_agent_is_off(&agent));
-    let off = agent.replace("<dict>", "<dict>\n\t<key>Disabled</key>\n\t<true/>");
+    let off = agent.replace("<dict>", "<dict>\n<key>Disabled</key>\n<true/>");
     assert!(launch_agent_is_off(&off));
     let moved = "/private/var/folders/x/T/AppTranslocation/1-2/d/DraftYak.app/Contents/MacOS/x";
     assert_eq!(

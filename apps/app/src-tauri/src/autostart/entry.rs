@@ -123,19 +123,19 @@ pub fn desktop_entry_is_off(content: &str) -> bool {
 pub fn launch_agent(target: &Target) -> Result<String, Blocked> {
     let arguments: String = std::iter::once(target.program()?)
         .chain(target.arguments())
-        .map(|argument| format!("\t\t<string>{}</string>\n", xml(argument)))
+        .map(|argument| format!("<string>{}</string>\n", xml(argument)))
         .collect();
     Ok(format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
          \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n<dict>\n\
-         \t<key>Label</key>\n\t<string>{}</string>\n\
-         \t<key>AssociatedBundleIdentifiers</key>\n\t<string>{}</string>\n\
-         \t<key>ProgramArguments</key>\n\t<array>\n{arguments}\t</array>\n\
-         \t<key>LimitLoadToSessionType</key>\n\t<string>Aqua</string>\n\
-         \t<key>ProcessType</key>\n\t<string>Interactive</string>\n\
-         \t<key>RunAtLoad</key>\n\t<true/>\n\
+         <key>Label</key>\n<string>{}</string>\n\
+         <key>AssociatedBundleIdentifiers</key>\n<string>{}</string>\n\
+         <key>ProgramArguments</key>\n<array>\n{arguments}</array>\n\
+         <key>LimitLoadToSessionType</key>\n<string>Aqua</string>\n\
+         <key>ProcessType</key>\n<string>Interactive</string>\n\
+         <key>RunAtLoad</key>\n<true/>\n\
          </dict>\n</plist>\n",
         xml(&target.identifier),
         xml(&target.application),

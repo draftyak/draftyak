@@ -96,7 +96,8 @@ fn variable_names_ignore_case_only_on_windows() {
         ("path", "DYTEST"),
     ]);
     let kept = scrubbed(offered, &data_directory());
-    assert_eq!(kept.len(), if cfg!(windows) { 3 } else { 1 });
+    let expected = if cfg!(windows) { 3 } else { 1 };
+    assert_eq!(kept.len(), expected);
 }
 
 #[test]
