@@ -145,6 +145,12 @@ describe("the one pairing window of a recovery", { concurrent: false }, () => {
 				Buffer.from(nh, "base64url"),
 			);
 			expect((await exchange(phone, candidateRequest(port, "reveal", reveal))).status).toBe(204);
+			const announced = session.store.read((db) =>
+				db.get<{ ids: string }>(
+					"SELECT ids FROM events WHERE kind='devices.changed' ORDER BY seq DESC LIMIT 1",
+				),
+			);
+			expect(announced).toEqual({ ids: JSON.stringify([deviceId]) });
 			expect(confirmation.pending(deviceId)).toMatchObject({ device: deviceId, sas });
 			expect((await ask(port, phone, "GET", RECOVERY)).status).toBe("403");
 
