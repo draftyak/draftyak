@@ -163,6 +163,9 @@ impl RecordStore for TestRecord {
     }
 }
 
+#[cfg(feature = "native-store")]
+const TEST_SERVICE: &str = "org.draftyak.transport-test.m1b3.";
+
 /// An independently generated, test-only native credential namespace.
 /// Cleanup is bounded to its one credential; abrupt process termination can leave it behind.
 #[cfg(feature = "native-store")]
@@ -184,14 +187,8 @@ impl NativeTestStore {
             .secure_random
             .fill(&mut random)
             .map_err(|_| StoreError::Unavailable)?;
-        let service = format!(
-            "org.draftyak.transport-test.m1b3.{}",
-            crate::codec::hex(&random)
-        );
-        let store = NativeStore {
-            record: super::platform::open(&service, "device-identity-v1")?,
-        };
-        if store.read()?.is_some() {
+        let service = format!("{TEST_SERVICE}{}", crate::codec::hex(&random));
+        if Self::open_service(&service)?.read()?.is_some() {
             return Err(StoreError::AlreadyExists);
         }
         Ok(Self {
@@ -203,8 +200,18 @@ impl NativeTestStore {
         if self.cleaned {
             return Err(StoreError::InvalidInput);
         }
+        Self::open_service(&self.service)
+    }
+    /// With this name another program opens the same entry, see [`Self::open_service`].
+    pub fn service(&self) -> &str {
+        &self.service
+    }
+    pub fn open_service(service: &str) -> Result<NativeStore, StoreError> {
+        if !service.starts_with(TEST_SERVICE) {
+            return Err(StoreError::InvalidInput);
+        }
         Ok(NativeStore {
-            record: super::platform::open(&self.service, "device-identity-v1")?,
+            record: super::platform::open(service, "device-identity-v1")?,
         })
     }
     pub fn cleanup(&mut self) -> Result<(), StoreError> {

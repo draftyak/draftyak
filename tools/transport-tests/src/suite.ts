@@ -13,6 +13,9 @@ const COMMON_CONTROLS = [
 	"platform_read_failures_never_create_or_replace_identity",
 	"platform_write_failures_stop_before_readback",
 	"platform_failure_diagnostics_do_not_format_backend_errors",
+	"platform_removal_failures_refuse_without_retry_or_backend_diagnostics",
+	"keys_in_an_entry_that_cannot_be_deleted_are_overwritten",
+	"an_entry_is_overwritten_only_when_the_system_reserves_its_deletion",
 ] as const;
 
 /** Compiler and Node overrides from an unrelated parent invocation never select these tests. */
@@ -109,6 +112,7 @@ export function transportCommands(
 			? [
 					"apple_authentication_and_interaction_statuses_remain_typed_refusals",
 					"apple_item_not_found_is_absence_without_regeneration",
+					"an_apple_entry_of_a_renamed_app_is_overwritten",
 				]
 			: []),
 	];
@@ -136,6 +140,16 @@ export function transportCommands(
 		),
 		test("native_paired_hub_roundtrip", ["--test", "paired_hub"], "native-store,mock-store", true),
 		test("native_store_roundtrip", ["--test", "key_store"], "native-store,mock-store", true),
+		...(store === "macos"
+			? [
+					test(
+						"native_keys_are_gone_once_a_renamed_app_forgot_them",
+						["--test", "key_store"],
+						"native-store,mock-store",
+						true,
+					),
+				]
+			: []),
 	]);
 }
 

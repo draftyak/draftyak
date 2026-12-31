@@ -1,17 +1,18 @@
 //! Synthetic credential-adapter controls. No operating-system store is opened.
 
-use super::{PlatformRecord, StoreError};
-use crate::key_store::NativeStore;
+use super::{ERASED, PlatformRecord, StoreError};
+use crate::key_store::{NativeStore, RecordStore};
 use keyring_core::{Credential, Entry, Error, api::CredentialApi};
 use std::{
     any::Any,
     collections::HashMap,
     fmt,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
 };
+use zeroize::Zeroizing;
 
 #[derive(Clone, Copy)]
 enum Failure {
@@ -23,6 +24,8 @@ enum Failure {
     InteractionNotAllowed,
     #[cfg(target_os = "macos")]
     AppleAbsence,
+    #[cfg(target_os = "macos")]
+    OtherProgram,
 }
 impl Failure {
     fn error(self, formatted: &Arc<AtomicUsize>) -> Error {
@@ -40,6 +43,10 @@ impl Failure {
             #[cfg(target_os = "macos")]
             Self::AppleAbsence => {
                 apple_native_keyring_store::keychain::decode_error((-25300_i32).into())
+            }
+            #[cfg(target_os = "macos")]
+            Self::OtherProgram => {
+                apple_native_keyring_store::keychain::decode_error((-25244_i32).into())
             }
         }
     }
@@ -62,6 +69,8 @@ impl std::error::Error for BackendError {}
 #[derive(Clone, Copy)]
 enum Read {
     Present,
+    /// What was written last.
+    Written,
     Missing,
     Failed(Failure),
 }
@@ -70,6 +79,7 @@ struct Observed {
     reads: AtomicUsize,
     writes: AtomicUsize,
     removals: AtomicUsize,
+    written: Mutex<Option<Vec<u8>>>,
     formatted: Arc<AtomicUsize>,
 }
 struct ScriptedCredential {
@@ -80,17 +90,22 @@ struct ScriptedCredential {
     observed: Arc<Observed>,
 }
 impl CredentialApi for ScriptedCredential {
-    fn set_secret(&self, _secret: &[u8]) -> keyring_core::Result<()> {
+    fn set_secret(&self, secret: &[u8]) -> keyring_core::Result<()> {
         self.observed.writes.fetch_add(1, Ordering::SeqCst);
-        match self.write {
-            Some(failure) => Err(failure.error(&self.observed.formatted)),
-            None => Ok(()),
+        if let Some(failure) = self.write {
+            return Err(failure.error(&self.observed.formatted));
         }
+        *self.observed.written.lock().unwrap() = Some(secret.to_vec());
+        Ok(())
     }
     fn get_secret(&self) -> keyring_core::Result<Vec<u8>> {
         self.observed.reads.fetch_add(1, Ordering::SeqCst);
         match self.read {
             Read::Present => Ok(b"DYTEST-adapter-value".to_vec()),
+            Read::Written => {
+                let written = self.observed.written.lock().unwrap().clone();
+                written.ok_or(Error::NoEntry)
+            }
             Read::Missing => Err(Error::NoEntry),
             Read::Failed(failure) => Err(failure.error(&self.observed.formatted)),
         }
@@ -137,6 +152,20 @@ fn scripted_with_removal(
     persistence: Option<&'static str>,
     removal: Option<Failure>,
 ) -> (NativeStore, Arc<Observed>) {
+    let (record, observed) = scripted_record(read, write, persistence, removal);
+    (
+        NativeStore {
+            record: Arc::new(record),
+        },
+        observed,
+    )
+}
+fn scripted_record(
+    read: Read,
+    write: Option<Failure>,
+    persistence: Option<&'static str>,
+    removal: Option<Failure>,
+) -> (PlatformRecord, Arc<Observed>) {
     let observed = Arc::new(Observed::default());
     let entry = Entry::new_with_credential(Arc::new(ScriptedCredential {
         read,
@@ -145,12 +174,20 @@ fn scripted_with_removal(
         persistence,
         observed: observed.clone(),
     }));
-    (
-        NativeStore {
-            record: Arc::new(PlatformRecord { entry }),
-        },
-        observed,
-    )
+    (PlatformRecord { entry }, observed)
+}
+/// An entry that answers a refused deletion as on macOS, on every system.
+struct Erasing(PlatformRecord);
+impl RecordStore for Erasing {
+    fn read(&self) -> Result<Option<Zeroizing<Vec<u8>>>, StoreError> {
+        self.0.read()
+    }
+    fn write(&self, bytes: &[u8]) -> Result<(), StoreError> {
+        self.0.write(bytes)
+    }
+    fn remove(&self) -> Result<(), StoreError> {
+        self.0.remove_or_erase(true)
+    }
 }
 
 #[test]
@@ -168,12 +205,61 @@ fn platform_removal_failures_refuse_without_retry_or_backend_diagnostics() {
     for failure in [Failure::Platform, Failure::Access] {
         let (store, observed) =
             scripted_with_removal(Read::Present, None, Some("Local"), Some(failure));
+        let overwrites = cfg!(target_os = "macos") && matches!(failure, Failure::Access);
         assert_eq!(store.forget_identity(), Err(StoreError::WriteFailed));
         assert_eq!(observed.removals.load(Ordering::SeqCst), 1);
-        assert_eq!(observed.reads.load(Ordering::SeqCst), 0);
-        assert_eq!(observed.writes.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            observed.reads.load(Ordering::SeqCst),
+            usize::from(overwrites)
+        );
+        assert_eq!(
+            observed.writes.load(Ordering::SeqCst),
+            usize::from(overwrites)
+        );
         assert_eq!(observed.formatted.load(Ordering::SeqCst), 0);
     }
+}
+
+#[test]
+fn keys_in_an_entry_that_cannot_be_deleted_are_overwritten() {
+    let refusal = Some(Failure::Access);
+    let (record, observed) = scripted_record(Read::Written, None, Some("Local"), refusal);
+    let store = NativeStore {
+        record: Arc::new(Erasing(record)),
+    };
+    for hub in [[0x28; 32], [0x29; 32]] {
+        store.create_identity(hub).unwrap();
+        assert!(store.load_identity().unwrap().hub_pin() == hub);
+        for _ in 0..2 {
+            assert_eq!(store.forget_identity(), Ok(()));
+            assert!(matches!(store.load_identity(), Err(StoreError::Missing)));
+            assert!(observed.written.lock().unwrap().as_deref() == Some(ERASED));
+        }
+    }
+    assert_eq!(observed.formatted.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn an_entry_is_overwritten_only_when_the_system_reserves_its_deletion() {
+    for (refusal, erase) in [
+        (Failure::Access, false),
+        (Failure::Platform, false),
+        (Failure::Platform, true),
+    ] {
+        let (record, observed) = scripted_record(Read::Written, None, Some("Local"), Some(refusal));
+        record.write(b"DYTEST-record").unwrap();
+        assert_eq!(record.remove_or_erase(erase), Err(StoreError::WriteFailed));
+        assert_eq!(
+            observed.written.lock().unwrap().as_deref(),
+            Some(b"DYTEST-record".as_slice())
+        );
+        assert_eq!(observed.formatted.load(Ordering::SeqCst), 0);
+    }
+    let failing = Some(Failure::Access);
+    let (record, observed) = scripted_record(Read::Present, failing, Some("Local"), failing);
+    assert_eq!(record.remove_or_erase(true), Err(StoreError::WriteFailed));
+    assert_eq!(observed.writes.load(Ordering::SeqCst), 1);
+    assert_eq!(observed.formatted.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -344,4 +430,22 @@ fn apple_item_not_found_is_absence_without_regeneration() {
     assert!(matches!(store.record.read(), Ok(None)));
     assert!(matches!(store.load_identity(), Err(StoreError::Missing)));
     assert_eq!(observed.writes.load(Ordering::SeqCst), 0);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_apple_entry_of_a_renamed_app_is_overwritten() {
+    let refusal = Some(Failure::OtherProgram);
+    let (store, observed) = scripted_with_removal(Read::Written, None, None, refusal);
+    store.create_identity([0x28; 32]).unwrap();
+    assert_eq!(store.forget_identity(), Ok(()));
+    assert!(observed.written.lock().unwrap().as_deref() == Some(ERASED));
+    assert!(matches!(store.load_identity(), Err(StoreError::Missing)));
+    for refusal in [Failure::Authentication, Failure::InteractionNotAllowed] {
+        let (store, observed) = scripted_with_removal(Read::Written, None, None, Some(refusal));
+        store.create_identity([0x28; 32]).unwrap();
+        assert_eq!(store.forget_identity(), Err(StoreError::WriteFailed));
+        assert!(store.load_identity().is_ok());
+        assert_eq!(observed.writes.load(Ordering::SeqCst), 1);
+    }
 }

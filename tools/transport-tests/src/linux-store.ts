@@ -34,6 +34,9 @@ const COMMON_NAMES = [
 	"platform_read_failures_never_create_or_replace_identity",
 	"platform_write_failures_stop_before_readback",
 	"platform_failure_diagnostics_do_not_format_backend_errors",
+	"platform_removal_failures_refuse_without_retry_or_backend_diagnostics",
+	"keys_in_an_entry_that_cannot_be_deleted_are_overwritten",
+	"an_entry_is_overwritten_only_when_the_system_reserves_its_deletion",
 	"healthy native paired hub roundtrip",
 	"healthy native store roundtrip",
 ] as const;

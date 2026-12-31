@@ -41,6 +41,7 @@ describe("fixed native-store acceptance commands", () => {
 		expect(ignored.map((step) => step.expectedTest)).toEqual([
 			"native_paired_hub_roundtrip",
 			"native_store_roundtrip",
+			...(store === "macos" ? ["native_keys_are_gone_once_a_renamed_app_forgot_them"] : []),
 		]);
 		for (const step of ignored) {
 			expect(step.command.env.DRAFTYAK_NATIVE_STORE_TEST).toBe(store);
@@ -63,9 +64,8 @@ describe("fixed native-store acceptance commands", () => {
 		expect(steps.some((step) => step.expectedTest?.includes("windows_reads"))).toBe(
 			store === "windows",
 		);
-		expect(steps.some((step) => step.expectedTest?.includes("apple_authentication"))).toBe(
-			store === "macos",
-		);
+		for (const apple of ["apple_authentication", "an_apple_entry_of_a_renamed_app"])
+			expect(steps.some((step) => step.expectedTest?.includes(apple))).toBe(store === "macos");
 	});
 	it("runs through an injected runner and refuses a zero-test success", async () => {
 		const step = transportCommands("/repo", "/cargo", "macos", {}, "/node", "darwin")[0];
