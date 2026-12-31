@@ -437,7 +437,7 @@ it("doesn't call a message damaged that could not be read at first", async () =>
 	);
 	expect(f.native.store.read((db) => told(db, item, from))).toMatchObject({
 		state: "CANCELLED",
-		log: [["outbox.cancelled", canonicalize({ outbox: first })]],
+		log: [["draft.freeze_released"], ["outbox.cancelled", canonicalize({ outbox: first })]],
 	});
 });
 
