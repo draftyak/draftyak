@@ -48,7 +48,7 @@ function record(value: number, alias: string) {
 interface Mounted {
 	readonly application: MountedApplication;
 	readonly accountReads: () => number;
-	sendEvent(): void;
+	sendEvent(kind?: string): void;
 	failing: boolean;
 }
 const open: { close(): Promise<void> }[] = [];
@@ -77,13 +77,13 @@ async function mount(
 		},
 		accountReads: () => reads,
 		failing: false,
-		sendEvent() {
+		sendEvent(kind = "accounts.changed") {
 			cursor++;
 			receiveFrame(
 				EventFrame.parse({
 					type: "event",
 					cursor: `DYTEST-${cursor}`,
-					kind: "account.changed",
+					kind,
 					ids: [id(1)],
 				}),
 			);
@@ -198,6 +198,31 @@ describe("the providers in the mounted application", () => {
 		await visit("Inbox");
 		await visit("AI providers");
 		expect(list).toHaveBeenCalledTimes(3);
+	});
+
+	it("are shown as another device left them once the hub says that a permission changed", async () => {
+		const hub = scriptedProviders();
+		const { sendEvent } = await mount(hub.calls);
+		await add("DYTEST cloud");
+		const ids = [id(1), id(901)] as const;
+		const announced = async (): Promise<string | null> => {
+			act(() => sendEvent("policies.changed"));
+			await settle();
+			return section(FIRST).textContent;
+		};
+		await hub.calls.openReview(
+			{ kind: "policy.routing-loosen", ids },
+			new AbortController().signal,
+		);
+		hub.confirm();
+		expect(await announced()).toContain("this computer, DYTEST cloud on the internet");
+		await hub.calls.chooseAccountProvider(...ids, 0);
+		expect(await announced()).toContain("DYTEST cloud drafts for this account.");
+		await hub.calls.withdrawProvider(...ids);
+		expect(await announced()).toContain("this computer only");
+		hub.remove("DYTEST cloud");
+		await announced();
+		expect(section("AI providers").textContent).toContain("DYTEST cloud was removed.");
 	});
 
 	it("are read once more when the window comes back during a read", async () => {
@@ -379,12 +404,31 @@ describe("the providers in the mounted application", () => {
 		expect(screen.getByText("No AI provider is set up.")).toBeTruthy();
 	});
 
+	it("take no key as long as the application doesn't say that it can ask for one", async () => {
+		const { takesKeys: _, ...calls } = scriptedProviders().calls;
+		await calls.createAiInstance({
+			name: "DYTEST cloud",
+			pluginId: "ai-messages-api",
+			profile: "messages-api-v1",
+			model: "dytest-model",
+			training: "no-train",
+			server: null,
+		});
+		await mount(calls);
+		const names = screen.getAllByRole("button").map(({ textContent }) => textContent);
+		expect(names).toContain("Allow DYTEST cloud for first");
+		expect(names.filter((name) => /^(?:Enter the key|Add a provider)/.test(name ?? ""))).toEqual([
+			"Add a provider: Chat Completions API",
+		]);
+	});
+
 	it("offer a browser no step that only the desktop app can finish", async () => {
 		const { openReview: _, ...browser } = scriptedProviders().calls;
 		await mount(browser);
 		expect(document.body.textContent).toContain(
 			"This page is open without the approval window of the DraftYak desktop app.",
 		);
+		expect(document.body.textContent).not.toContain("isn't available in this version");
 		const names = screen.getAllByRole("button").map(({ textContent }) => textContent);
 		expect(names.filter((name) => name?.startsWith("Add a provider"))).toEqual([
 			"Add a provider: Chat Completions API",

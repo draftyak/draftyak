@@ -12,12 +12,18 @@ import { inspect, types } from "node:util";
 import type { IdentityProvider } from "@draftyak/extensions";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import type { InstanceLookup } from "../ai/instances/lookup.ts";
+import { createPolicyInstances } from "../ai/instances/policy-instances.ts";
 import {
 	createNativeAiInstancesHandle,
 	type NativeAiInstances,
 	type NativeAiInstancesHandle,
 } from "../ai/instances/service.ts";
 import { createInstanceLookup, type InstanceLookupSource } from "../ai/instances/stored-lookup.ts";
+import {
+	createNativeAiProvidersHandle,
+	type NativeAiProvidersHandle,
+} from "../ai/providers/native.ts";
+import type { AiProviderPool } from "../ai/providers/pool.ts";
 import {
 	createNativeDraftReadContext,
 	type NativeDraftReadContext,
@@ -298,6 +304,7 @@ interface NativeOwner {
 	imagesClosed: boolean;
 	aiInstances?: NativeAiInstancesHandle;
 	aiInstancesClosed: boolean;
+	aiProviders?: NativeAiProvidersHandle;
 	readonly composed: ComposedModule | undefined;
 	composedClosed: boolean;
 	mailServices?: NativeMailServicesHandle;
@@ -462,7 +469,7 @@ export function startNativeApprovals(
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		{ ...approvalPorts(session as HubSession, owner.config, channels), proposals, mode },
+		{ ...approvalPorts(session as HubSession, owner, channels), proposals, mode },
 	);
 	return owner.approvals;
 }
@@ -473,20 +480,27 @@ export function nativeApprovals(session: unknown): NativeApprovalsHandle {
 		session as HubSession,
 		owner.config.masterKey,
 		owner.config.clock,
-		approvalPorts(session as HubSession, owner.config),
+		approvalPorts(session as HubSession, owner),
 	);
 	return owner.approvals;
 }
 /** All that the approvals get from the hub's other parts. */
 function approvalPorts(
 	session: HubSession,
-	{ bundles }: Settings,
+	owner: NativeOwner,
 	channels: readonly ChannelAccounts[] = [],
 ): NativeApprovalPorts {
 	return {
 		pairConfirmSas: nativePairingSas(session),
+		providerInstances: createPolicyInstances({
+			get: (db, ownerUserId, id) => nativeAiInstances(session).records.get(db, ownerUserId, id),
+		}),
 		...accountPorts(channels),
-		...(bundles && { plugins: () => nativePluginActivations(session) }),
+		// A provider that fails to end here is ended with the session, and may do nothing until then.
+		providerWithdrawn: (accountId, instanceId) =>
+			void owner.aiProviders?.pool.withdrawn(accountId, instanceId).catch(() => {}),
+		...(owner.config.bundles && { plugins: () => nativePluginActivations(session) }),
+		aiInstances: () => nativeAiInstances(session),
 	};
 }
 
@@ -497,6 +511,7 @@ function pluginRuntime(session: unknown): NativePluginRuntime {
 		owner.config.masterKey,
 		() => nativeApprovals(session).get().proposals,
 		owner.config.log,
+		{ "ai-provider": () => owner.aiProviders?.plugins },
 	);
 	return owner.pluginRuntime;
 }
@@ -662,6 +677,7 @@ export function nativeAiInstances(session: unknown): NativeAiInstances {
 			credentialKinds: composed.credentialKinds,
 			lifecycle: composed.services.lifecycle,
 		},
+		plugins: config.plugins,
 	});
 	const facade = owner.aiInstances.get();
 	if (sessionOwner(session, "open") !== owner || owner.aiInstancesClosed)
@@ -679,7 +695,8 @@ function lookupSource(session: HubSession | undefined): InstanceLookupSource {
 		owner: (db) => deviceState.call(devices, db).ownerUserId,
 		plugins() {
 			if (owner.registry) return owner.registry;
-			// A new hub gets its owner after the open, and its plugins can't open without one.
+			// A new hub gets its owner after the open, and its plugins can't open without one. After a
+			// failure each question tries once more.
 			session.plugins().catch(() => {});
 			throw new HubSessionError("PLUGINS_UNAVAILABLE");
 		},
@@ -688,6 +705,29 @@ function lookupSource(session: HubSession | undefined): InstanceLookupSource {
 /** Internal only: the held data folder, for the files that backup and recovery keep there. */
 export function nativeBackupFolder(session: unknown): string {
 	return sessionOwner(session, "open").config.folder;
+}
+/** Deep consuming seam; the original Session owns the live providers and ends them. */
+export function nativeAiProviders(session: unknown): AiProviderPool {
+	const owner = sessionOwner(session, "open");
+	const { composed, config } = owner;
+	const { providers: choices } = nativeApprovals(session).get();
+	if (!choices) throw new HubSessionError("SESSION_UNAVAILABLE");
+	owner.aiProviders ??= createNativeAiProvidersHandle({
+		session: session as HubSession,
+		database: nativeMailServices(session).database,
+		masterKey: config.masterKey,
+		clock: config.clock,
+		instances: nativeAiInstances(session),
+		choices,
+		activations: () => nativePluginActivations(session),
+		credentialKinds: composed?.credentialKinds,
+		composed: composed?.services,
+	});
+	return owner.aiProviders.pool;
+}
+/** Deep consuming seam for a change of an instance, which ends what its live providers still do. */
+export function endNativeAiProvider(session: unknown, instanceId: string): void {
+	sessionOwner(session, "open").aiProviders?.pool.changed(instanceId);
 }
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
@@ -860,23 +900,21 @@ function auditDamaged(store: HubStore, audit: AuditChain): boolean {
 	}
 }
 
+/** Logs a failure without any content. A sink that fails never stops the hub. */
+function warn(log: Settings["log"], action: string): void {
+	try {
+		log?.(Object.freeze({ module: "hub", level: "warn", action, refs: Object.freeze({}) }));
+	} catch {
+		/* There is nowhere else to say it. */
+	}
+}
+
 /** Removes old pre-upgrade copies. A failure is only logged, without content: the hub still opens. */
 function expireSnapshots(store: HubStore, log: Settings["log"]): void {
 	try {
 		store.expireSnapshots();
 	} catch {
-		try {
-			log?.(
-				Object.freeze({
-					module: "hub",
-					level: "warn",
-					action: "snapshots.expiry_failed",
-					refs: Object.freeze({}),
-				}),
-			);
-		} catch {
-			/* A failing sink never stops the hub either. */
-		}
+		warn(log, "snapshots.expiry_failed");
 	}
 }
 
@@ -941,6 +979,8 @@ function session(
 		owner.closePromise = closing;
 		const draining: Promise<void>[] = [];
 		if (owner.maintenance) draining.push(owner.maintenance.stop());
+		// First, so that no draft is still going out while the rest ends.
+		if (owner.aiProviders) draining.push(owner.aiProviders.close());
 		if (owner.runtimeLifetime) {
 			try {
 				draining.push(closeRuntimeLifetime.call(owner.runtimeLifetime));
@@ -1218,23 +1258,33 @@ function session(
 		});
 		return closing;
 	};
+	let failureLogged = false;
+	/** Logged once for a session, and not while it closes. */
+	const failedToOpen = (): HubSessionError => {
+		if (!failureLogged && owner.phase === "open") {
+			failureLogged = true;
+			warn(config.log, "plugins.open_failed");
+		}
+		return new HubSessionError("PLUGINS_UNAVAILABLE");
+	};
 	const plugins = (...arguments_: unknown[]): Promise<PluginRegistry> => {
 		if (arguments_.length !== 0 || owner.phase !== "open")
 			return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
 		try {
 			const state = currentDevices.call(parts.devices);
-			if (!state.bootstrapDone || state.ownerUserId === null)
-				throw new HubSessionError("PLUGINS_UNAVAILABLE");
+			// Nothing has failed in a hub that has no plugins or no owner yet.
+			if (!config.bundles || !state.bootstrapDone || state.ownerUserId === null)
+				return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
 			nativePluginSession(result, "open");
 		} catch {
-			return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
+			return Promise.reject(failedToOpen());
 		}
 		if (!owner.pluginsPromise) {
 			let opening: Promise<PluginRegistry>;
 			try {
 				opening = openNativePluginRegistry(result);
 			} catch {
-				return Promise.reject(new HubSessionError("PLUGINS_UNAVAILABLE"));
+				return Promise.reject(failedToOpen());
 			}
 			const pending = opening.then(
 				(registry) => {
@@ -1242,7 +1292,7 @@ function session(
 					return registry;
 				},
 				() => {
-					throw new HubSessionError("PLUGINS_UNAVAILABLE");
+					throw failedToOpen();
 				},
 			);
 			owner.pluginsPromise = pending;
@@ -1459,7 +1509,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 			rotation,
 			composed,
 		);
-		// The module's lookup can't wait for the plugins, so they start to open now.
+		// The module's lookup can't wait for the plugins, so they start to open now. A failure is
+		// logged, and the next question tries again.
 		if (composed && !config.instanceLookup) opened.plugins().catch(() => {});
 		return opened;
 	} catch (error) {

@@ -68,7 +68,8 @@ function inputs() {
 			{ role: "user", content: draft.prompt },
 		],
 		response_format: { type: "json_object" },
-		stream: false,
+		stream: true,
+		stream_options: { include_usage: true },
 	};
 	const endpoint = "https://guard.example/v1/chat/completions";
 	return {

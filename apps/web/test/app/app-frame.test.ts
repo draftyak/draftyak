@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { createElement, Fragment, type ReactElement, useState } from "react";
+import { createElement, Fragment, type ReactElement, useContext, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AppFrame, type AppFrameProps, type AppView } from "../../src/app/AppFrame.tsx";
+import {
+	AppFrame,
+	type AppFrameProps,
+	type AppView,
+	FrameNavigation,
+} from "../../src/app/AppFrame.tsx";
 
 const VIEWS = [
 	["inbox", "Inbox"],
@@ -135,6 +140,21 @@ describe("AppFrame", () => {
 		count(1);
 		expect(screen.queryByRole("alert")).toBeNull();
 		expect(onNavigate).toHaveBeenCalledExactlyOnceWith("review");
+	});
+
+	it("shows the same failure when something inside it leads to another view", async () => {
+		const onNavigate = vi.fn(() => Promise.reject(new Error(CANARY)));
+		function Inside(): ReactElement {
+			const leadTo = useContext(FrameNavigation);
+			const onClick = () => leadTo("providers");
+			return createElement("button", { type: "button", onClick }, "Lead on");
+		}
+		render(view(props({ onNavigate, children: createElement(Inside) })));
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Lead on" }));
+		});
+		expect(onNavigate).toHaveBeenCalledExactlyOnceWith("providers");
+		expect(screen.getByRole("alert").textContent).toBe(FAILURE);
 	});
 
 	it("preserves child component state through valid controlled rerenders and navigation errors", () => {

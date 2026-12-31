@@ -28,7 +28,10 @@ const pending: PeerFacts = { ...desktop, confirmedEpoch: null, capabilities: [] 
 const unknown: PeerFacts = { ...pending, known: false };
 const revoked: PeerFacts = { ...desktop, revoked: true };
 const at = (row: DeviceRouteRow): string =>
-	row.path.replace(/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g, ID);
+	row.path.replace(
+		/<id>|\{(?:account|conversation|device|draft|instance|message|outbox|run)Id\}/g,
+		ID,
+	);
 const ask = (peer: PeerFacts, row: DeviceRouteRow): string | undefined =>
 	decideDeviceRequest(peer, row.method, at(row));
 
@@ -86,7 +89,12 @@ it("lists every route of the device listener with its right, confirmation and st
 		"pageScheduledSends GET /api/v1/scheduling/outbox read confirmed served",
 		"cancelOutboxItem POST /api/v1/scheduling/outbox/{outboxId}/cancel draft confirmed served",
 		"listAiInstances GET /api/v1/ai/instances read confirmed served",
+		"createAiInstance POST /api/v1/ai/instances admin confirmed served",
+		"changeAiInstance PUT /api/v1/ai/instances/{instanceId} admin confirmed served",
+		"removeAiInstance POST /api/v1/ai/instances/{instanceId}/remove admin confirmed served",
 		"getAiInstanceState GET /api/v1/ai/instances/{instanceId}/state read confirmed served",
+		"getAccountRouting GET /api/v1/ai/accounts/{accountId}/routing read confirmed served",
+		"chooseAccountProvider PUT /api/v1/ai/accounts/{accountId}/provider admin confirmed served",
 		"startGmailFlow POST /api/v1/accounts/gmail/flow/start admin confirmed reserved",
 		"getGmailFlow GET /api/v1/accounts/gmail/flow/current admin confirmed reserved",
 		"cancelGmailFlow POST /api/v1/accounts/gmail/flow/cancel admin confirmed reserved",
@@ -101,6 +109,9 @@ it("lists every route of the device listener with its right, confirmation and st
 		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed served",
 		"withdrawProvider POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin confirmed served",
 		"stopAutoDraft POST /api/v1/policy/auto-draft/{accountId}/stop admin confirmed served",
+		"askForDraft POST /api/v1/draft-runs draft confirmed served",
+		"getDraftRun GET /api/v1/draft-runs/{runId} read confirmed served",
+		"stopDraftRun POST /api/v1/draft-runs/{runId}/stop draft confirmed served",
 		"narrowDeviceCapabilities PUT /api/v1/devices/{deviceId}/capabilities admin confirmed served",
 		"operation-authorization GET /device/v1/ai/<id>/authorization admin confirmed served",
 	]);
@@ -153,7 +164,12 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	pageScheduledSends: ["read"],
 	cancelOutboxItem: ["draft"],
 	listAiInstances: ["read"],
+	createAiInstance: ["admin"],
+	changeAiInstance: ["admin"],
+	removeAiInstance: ["admin"],
 	getAiInstanceState: ["read"],
+	getAccountRouting: ["read"],
+	chooseAccountProvider: ["admin"],
 	startGmailFlow: ["admin"],
 	getGmailFlow: ["admin"],
 	cancelGmailFlow: ["admin"],
@@ -168,6 +184,9 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	getOutboxItem: ["read"],
 	withdrawProvider: ["admin"],
 	stopAutoDraft: ["admin"],
+	askForDraft: ["draft"],
+	getDraftRun: ["read"],
+	stopDraftRun: ["draft"],
 	narrowDeviceCapabilities: ["admin"],
 	"operation-authorization": ["admin"],
 };
@@ -281,6 +300,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"cancelOutboxItem",
 		"listAiInstances",
 		"getAiInstanceState",
+		"getAccountRouting",
 		"listConversationDrafts",
 		"getCurrentDraft",
 		"pageDraftRevisions",
@@ -290,6 +310,9 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"requestDraftSend",
 		"pageOutboxItems",
 		"getOutboxItem",
+		"askForDraft",
+		"getDraftRun",
+		"stopDraftRun",
 	];
 	expect(reach({ ...desktop, capabilities: CONFIRMATION_PRESETS.cli })).toEqual([
 		"status",
@@ -352,7 +375,11 @@ it("matches whole paths in origin form only", () => {
 		`/device/v1/outbox/${ID}/${ID}/snapshot`,
 		"/device/v1/outbox/<id>/snapshot/more",
 		"/api/v1/ai/instances?state=enabled",
-		`/api/v1/ai/instances/${ID}`,
+		`/api/v1/ai/instances/${ID}/`,
+		`/api/v1/ai/instances/${ID}?force=1`,
+		`/api/v1/ai/instances/${ID}/remove/`,
+		`/api/v1/ai/accounts/${ID}`,
+		`/api/v1/ai/accounts/${ID}/routing?instance=${ID}`,
 	])
 		expect(decideDeviceRequest(desktop, "GET", target), target).toBe("NOT_FOUND");
 	for (const target of ["//device/v1/status", "https://127.0.0.1/device/v1/status", "*", "", null])

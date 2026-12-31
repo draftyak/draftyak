@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
 import {
 	AiDraftingScreen,
-	type AiDraftingScreenProps,
-	type DraftAttempt,
+	type DraftingAccount,
 	type DraftProvider,
 } from "./ai-drafting/AiDraftingScreen.tsx";
 import type { BillingSlotProps, DraftFailureProps } from "./ai-drafting/billing-slots.tsx";
+import { DraftFailureHelp } from "./ai-mode-parts.tsx";
 import type { AiModePlugin } from "./ai-mode-store.ts";
 import { type AiModeSlots, addAiMode } from "./ai-modes.ts";
 import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
@@ -41,39 +41,19 @@ const routing = (mode: string) => (
 	/>
 );
 
-function drafting(attempt: Pick<DraftAttempt, "provider" | "result"> | null) {
-	const thread = {
-		conversation: {
-			channel: "email",
-			id: id(21),
-			accountId: id(1),
-			workspaceId: null,
-			assigneeUserId: null,
-			archived: false,
-			read: false,
-			lastMessageAt: 0,
-			threadId: "DYTEST-thread",
-			subject: { untrusted: true, text: "DYTEST subject" },
-			labelIds: [],
-		},
-		lastAttempt: attempt && { id: id(41), startedBy: "owner", ...attempt },
-		automaticRefusal: null,
-	} as AiDraftingScreenProps["thread"];
-	const refuse = async (): Promise<void> => {};
-	const intents: AiDraftingScreenProps["intents"] = {
-		requestDraft: refuse,
-		openSuggestion: () => {},
-		saveStyleNotes: refuse,
-		requestAutomaticDrafting: refuse,
-		stopAutomaticDrafting: refuse,
-	};
+const nothing = async (): Promise<void> => {};
+function drafting(providerId: string) {
+	const account = { id: id(1), alias: "dytest-mail", channel: "email", mode: "full" };
 	return (
 		<AiDraftingScreen
-			thread={thread}
 			providers={[PLUGIN, OTHER]}
-			accounts={[]}
-			styleNotes=""
-			intents={intents}
+			accounts={[{ account: account as DraftingAccount["account"], providerId, automatic: "off" }]}
+			styleNotes={{ text: "", version: 1 }}
+			intents={{
+				saveStyleNotes: async () => 1,
+				requestAutomaticDrafting: nothing,
+				stopAutomaticDrafting: nothing,
+			}}
 		/>
 	);
 }
@@ -95,30 +75,28 @@ describe("a billing mode that a package adds", () => {
 		expect(added.provider.component.mock.calls[0]?.[0]).toStrictEqual({ instanceId: PLUGIN.id });
 	});
 
-	it("shows its name and part on the drafting screen once its provider is chosen", async () => {
+	it("shows its name and part on the drafting screen for an account that uses its provider", () => {
 		const added = slots();
 		add(added);
-		render(drafting(null));
+		const view = render(drafting(OTHER.id));
 		expect(text()).not.toContain("DYTEST billing part");
-		screen.getByRole("radio", { name: /^DYTEST one, .* billing mode DYTEST billing$/ }).click();
-		await vi.waitFor(() => expect(text()).toContain("DYTEST billing part"));
+		view.rerender(drafting(PLUGIN.id));
+		expect(text()).toContain("DYTEST one, model dytest-1, billing mode DYTEST billing");
+		expect(text()).toContain("DYTEST billing part");
 		expect(added.billing.component.mock.calls[0]?.[0]).toStrictEqual({ instanceId: PLUGIN.id });
 	});
 
-	it("shows what to do about its own failed draft, with the code, and about no other", () => {
+	it("shows what to do about a failed draft of its own plugin, with the code, and of no other", () => {
 		const added = slots();
-		add(added);
-		const failed = { status: "failed", reason: "QUOTA_EXCEEDED", providerText: null } as const;
-		const view = render(drafting({ provider: PLUGIN, result: failed }));
+		add({ ...added, plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: [] } });
+		const failed = { instanceId: PLUGIN.id, reason: "QUOTA_EXCEEDED" };
+		const view = render(<DraftFailureHelp pluginId="dytest-ai" {...failed} />);
 		expect(text()).toContain("DYTEST failure part");
-		expect(added.billing.failure.mock.calls[0]?.[0]).toStrictEqual({
-			instanceId: PLUGIN.id,
-			reason: "QUOTA_EXCEEDED",
-		});
-		view.rerender(drafting({ provider: OTHER, result: failed }));
-		expect(text()).not.toContain("DYTEST failure part");
-		view.rerender(drafting({ provider: PLUGIN, result: { status: "drafting" } }));
-		expect(text()).not.toContain("DYTEST failure part");
+		expect(added.billing.failure.mock.calls[0]?.[0]).toStrictEqual(failed);
+		for (const other of ["ai-messages-api", "dytest-other"]) {
+			view.rerender(<DraftFailureHelp pluginId={other} {...failed} />);
+			expect(text()).toBe("");
+		}
 	});
 
 	it("is refused for a mode that has a slot, or when its entries name two modes", () => {

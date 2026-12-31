@@ -102,6 +102,16 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	getOutboxItem: INBOX_RESPONSE_BYTES,
 	listAiInstances: 131_072,
 	getAiInstanceState: 4096,
+	createAiInstance: 4096,
+	changeAiInstance: 4096,
+	removeAiInstance: 65_536,
+	getAccountRouting: 32_768,
+	chooseAccountProvider: 32_768,
+	withdrawProvider: 4096,
+	stopAutoDraft: 4096,
+	askForDraft: 20_480,
+	getDraftRun: 20_480,
+	stopDraftRun: 20_480,
 });
 /** The only requests with a body, and how large each may be. */
 const REQUEST_BYTES: ReadonlyMap<DesktopOperation, number> = new Map([
@@ -110,8 +120,12 @@ const REQUEST_BYTES: ReadonlyMap<DesktopOperation, number> = new Map([
 	["startReplyDraft", DRAFT_COMMAND_BYTES],
 	["discardDraft", DRAFT_COMMAND_BYTES],
 	["requestDraftSend", 1024],
+	["createAiInstance", 4096],
+	["changeAiInstance", 4096],
+	["chooseAccountProvider", 4096],
+	["askForDraft", 49_152],
 ]);
-/** The typed client's requests by name: the fixed ones, then those with an id and maybe a cursor. */
+/** The typed client's requests by name: the fixed ones, then those with an id and maybe more. */
 const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/settings", "getOwnerSettings"],
 	["PUT /api/v1/settings", "putOwnerSettings"],
@@ -120,6 +134,8 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
 	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
 	["GET /api/v1/ai/instances", "listAiInstances"],
+	["POST /api/v1/ai/instances", "createAiInstance"],
+	["POST /api/v1/draft-runs", "askForDraft"],
 ]);
 const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/conversations\?accountId=([^&]+)(?:&before=(.+))?$/, "pageConversations"],
@@ -130,6 +146,14 @@ const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/scheduling\/outbox\?afterId=(.+)$/, "pageScheduledSends"],
 	[/^POST \/api\/v1\/scheduling\/outbox\/(.+)\/cancel$/, "cancelOutboxItem"],
 	[/^GET \/api\/v1\/ai\/instances\/([^/]+)\/state$/, "getAiInstanceState"],
+	[/^PUT \/api\/v1\/ai\/instances\/(.+)$/, "changeAiInstance"],
+	[/^POST \/api\/v1\/ai\/instances\/(.+)\/remove$/, "removeAiInstance"],
+	[/^GET \/api\/v1\/ai\/accounts\/(.+)\/routing$/, "getAccountRouting"],
+	[/^PUT \/api\/v1\/ai\/accounts\/(.+)\/provider$/, "chooseAccountProvider"],
+	[/^POST \/api\/v1\/policy\/providers\/([^/]+)\/([^/]+)\/withdraw$/, "withdrawProvider"],
+	[/^POST \/api\/v1\/policy\/auto-draft\/(.+)\/stop$/, "stopAutoDraft"],
+	[/^GET \/api\/v1\/draft-runs\/(.+)$/, "getDraftRun"],
+	[/^POST \/api\/v1\/draft-runs\/(.+)\/stop$/, "stopDraftRun"],
 	[/^GET \/api\/v1\/drafts\?conversationId=(.+)$/, "listConversationDrafts"],
 	[/^GET \/api\/v1\/drafts\/([^/]+)$/, "getCurrentDraft"],
 	[/^GET \/api\/v1\/drafts\/([^/]+)\/revisions(?:\?afterRev=(.+))?$/, "pageDraftRevisions"],
@@ -140,12 +164,13 @@ const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/outbox\?accountId=([^&]+)(?:&before=(.+))?$/, "pageOutboxItems"],
 	[/^GET \/api\/v1\/outbox\/(.+)$/, "getOutboxItem"],
 ]);
-/** What names the place where a further page of each list starts. */
+/** What `before` holds for each operation that takes it. */
 const POSITIONS: ReadonlyMap<DesktopOperation, z.ZodType<string>> = new Map([
 	["pageConversations", PageCursor],
 	["pageMessages", PageCursor],
 	["pageDraftRevisions", RevisionNumber],
 	["pageOutboxItems", Ulid],
+	["withdrawProvider", Ulid],
 ]);
 const FRAME_LENGTH = 65_536;
 const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([

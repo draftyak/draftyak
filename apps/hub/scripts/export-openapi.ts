@@ -360,29 +360,178 @@ function aiInstanceSchemas(): Readonly<Record<string, Readonly<Record<string, un
 	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
 	const training = object(entity["draftyak.entities.TrainingPosture"]);
 	const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength });
+	const choice = (values: unknown) => ({ type: "string", enum: values });
+	const revision = { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER };
+	const fixed = { name: text(64), pluginId: text(214), profile: text(64) };
+	const chosen = { model: nullable(text(256)), training: choice(training.enum) };
+	const server = closed({
+		endpoint: text(2048),
+		format: choice(["json_schema", "json_object", "ollama"]),
+		allowPlaintextLan: {
+			type: "boolean",
+			description: "The owner accepts that drafts cross the local network unencrypted.",
+		},
+	});
+	const instance = closed({
+		id,
+		...fixed,
+		endpoint: text(2048),
+		...chosen,
+		configurationRevision: revision,
+		state: choice(["enabled", "disabled", "removing"]),
+		destination: nullable(choice(["local", "local-network", "cloud"])),
+	});
 	return {
 		"draftyak.native.AiInstanceList": closed({
-			instances: {
-				type: "array",
-				maxItems: 32,
-				items: closed({
-					id,
-					name: text(64),
-					pluginId: text(214),
-					profile: text(64),
-					endpoint: text(2048),
-					model: nullable(text(256)),
-					training: { type: "string", enum: training.enum },
-					configurationRevision: {
-						type: "integer",
-						minimum: 1,
-						maximum: Number.MAX_SAFE_INTEGER,
-					},
-					state: { type: "string", enum: ["enabled", "disabled", "removing"] },
-					destination: nullable({ type: "string", enum: ["local", "local-network", "cloud"] }),
-				}),
+			instances: { type: "array", maxItems: 32, items: instance },
+		}),
+		"draftyak.native.NewAiInstance": {
+			...closed({ ...fixed, ...chosen, server: nullable(server) }),
+			description:
+				"A new AI instance. The server is null for a profile that has an address of its own. A key is never part of it: that has an operation of its own, which the owner approves with the PIN.",
+		},
+		"draftyak.native.AiInstanceChange": {
+			...closed({ configurationRevision: revision, ...chosen, server }),
+			required: ["configurationRevision"],
+			description:
+				"What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one, and without an answer about training it counts as one that may train. Another address or another answer about training ends every account's choice of the instance and all that it was allowed.",
+		},
+		"draftyak.native.AiInstanceSaved": {
+			...closed({ outcome: choice(["saved", "stale", "invalid", "limit"]), instance }),
+			required: ["outcome"],
+			description: "The instance is there only for the outcome saved.",
+		},
+		"draftyak.native.AiInstanceRemoval": {
+			...closed({
+				outcome: choice(["removed", "stale"]),
+				notices: { type: "array", maxItems: 32, items: text(256) },
+			}),
+			required: ["outcome"],
+			description:
+				"The notices are there only for the outcome removed: what the owner still has to know.",
+		},
+	};
+}
+
+function accountProviderSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const whole = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER };
+	const oneOf = (...names: string[]) => ({ type: "string", enum: names });
+	const routing = closed({
+		accountId: id,
+		revision: whole,
+		providerId: nullable(id),
+		refusal: nullable(oneOf("not-chosen", "account", "provider", "not-allowed", "unavailable")),
+		automatic: { type: "boolean" },
+		permissions: {
+			type: "array",
+			maxItems: 256,
+			items: closed({
+				providerId: id,
+				since: whole,
+				lapsed: nullable(oneOf("provider", "account", "device", "other")),
+			}),
+		},
+	});
+	return {
+		"draftyak.native.AccountProviderChoice": closed({ instanceId: nullable(id), revision: whole }),
+		"draftyak.native.AccountProviderResult": closed({
+			outcome: oneOf("chosen", "stale", "refused"),
+			routing,
+		}),
+		"draftyak.native.AccountRouting": routing,
+	};
+}
+
+const RUN_FAILURES = [
+	"INVALID_OUTPUT",
+	"REFUSED",
+	"TRUNCATED",
+	"UNEXPECTED",
+	"KEY_REFUSED",
+	"REQUEST_REFUSED",
+	"RATE_LIMITED",
+	"QUOTA_EXCEEDED",
+	"TIMED_OUT",
+	"UNAVAILABLE",
+	"ROUTE_REFUSED",
+	"DRAFT_CHANGED",
+	"INTERRUPTED",
+	"CANCELLED",
+];
+const DRAFT_REFUSALS = [
+	"NOT_CHOSEN",
+	"NOT_ALLOWED",
+	"DISABLED",
+	"MODEL_MISSING",
+	"KEY_MISSING",
+	"PLUGIN_OFF",
+	"CONSENT_MISSING",
+	"ACCOUNT_INACTIVE",
+	"CHOICE_CHANGED",
+	"DRAFT_FULL",
+	"UNAVAILABLE",
+];
+function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {
+	const entity = object(object(parseStrict(readFileSync(entities))).$defs);
+	const id = object(object(object(entity["draftyak.entities.ChatAccount"]).properties).id);
+	const whole = (minimum: number) => ({
+		type: "integer",
+		minimum,
+		maximum: Number.MAX_SAFE_INTEGER,
+	});
+	const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
+	const run = closed({
+		id,
+		draftId: id,
+		accountId: id,
+		instanceId: id,
+		state: oneOf(["RUNNING", "SUCCEEDED", "FAILED", "CANCELLED"]),
+		reason: nullable(oneOf(RUN_FAILURES)),
+		destination: nullable(
+			oneOf(["local", "local-network", "cloud-no-train", "cloud", "cloud-consumer-plan"]),
+		),
+		model: { type: "string", minLength: 1, maxLength: 256 },
+		tokens: nullable(closed({ input: nullable(whole(0)), output: whole(0) })),
+		draftRev: nullable(whole(1)),
+		ownerNotes: nullable({ type: "string", maxLength: 1000 }),
+		questions: { type: "array", maxItems: 5, items: { type: "string", maxLength: 300 } },
+		omittedMessages: nullable(whole(0)),
+		truncatedCharacters: nullable(whole(0)),
+		retryAt: nullable(whole(0)),
+		startedAt: whole(0),
+		finishedAt: nullable(whole(0)),
+	});
+	return {
+		"draftyak.native.DraftAsk": closed({
+			draftId: id,
+			expectedRev: whole(1),
+			instruction: {
+				description: "At most 8000 UTF-8 bytes; empty when the owner says nothing",
+				type: "string",
+				maxLength: 8000,
+			},
+			routingRevision: {
+				...nullable(whole(0)),
+				description: "The account's routing revision that the owner saw; null when none was shown",
 			},
 		}),
+		"draftyak.native.DraftAskAnswer": closed({
+			outcome: oneOf([
+				"started",
+				"conflict",
+				"locked",
+				"busy",
+				"syncing",
+				"incomplete",
+				"unreadable",
+				"refused",
+			]),
+			refusal: nullable(oneOf(DRAFT_REFUSALS)),
+			run: nullable(run),
+		}),
+		"draftyak.native.DraftRun": run,
 	};
 }
 
@@ -529,6 +678,8 @@ export async function nativeApiOpenApiBytes(): Promise<Uint8Array> {
 		...draftSchemas(DRAFT_API_SCHEMA_IDS),
 		...aiInstanceSchemas(),
 		"draftyak.native.PluginList": await pluginListSchema(),
+		...accountProviderSchemas(),
+		...draftRunSchemas(),
 	});
 	const sorted = JSON.parse(canonicalize(document));
 	return formatDocument(sorted);

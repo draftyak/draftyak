@@ -6,6 +6,7 @@ import {
 	type DraftCreation,
 	NativeDraftRevisions,
 	type NativeRevision,
+	takesRevision,
 } from "../../src/drafts/revisions.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { type RevisionFixture, revisionFixture } from "./revision-fixture.ts";
@@ -399,6 +400,16 @@ describe("finite attribution capacity reserves the first owner edit", () => {
 		expect(current.authors).toHaveLength(100);
 		expect(current.revision.content.body).toBe("plugin at full capacity");
 	}, 120_000);
+
+	it("takes no revision after the ten-thousandth, whoever writes it", () => {
+		const owner = author("owner");
+		for (const by of [owner, author("ai")])
+			for (const [rev, taken] of [
+				[9_999, true],
+				[10_000, false],
+			] as const)
+				expect(takesRevision({ draft: { rev }, authors: [owner] }, by)).toBe(taken);
+	});
 
 	it("counts attribution by both kind and id rather than allowing another kind to claim an owner's slot", async () => {
 		const f = await fixture();

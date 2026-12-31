@@ -4,7 +4,16 @@ import type { AiRequestBindingWithoutNetwork } from "@draftyak/hub";
 import { APIConnectionError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createClient, EFFORTS, ResponsesError, type ResponsesFetch } from "../src/index.ts";
-import { CANARY, input, message, nativeProviderFixture } from "./helpers.ts";
+import {
+	CANARY,
+	CHILD_TIMEOUT_MS,
+	input,
+	loadNativeProvider,
+	message,
+	nativeProviderFixture,
+} from "./helpers.ts";
+
+await loadNativeProvider();
 
 afterEach(() => {
 	vi.restoreAllMocks();
@@ -26,7 +35,7 @@ function child(code: string, env: Record<string, string> = {}, flags: string[] =
 		encoding: "utf8",
 		windowsHide: true,
 		shell: false,
-		timeout: 15_000,
+		timeout: CHILD_TIMEOUT_MS,
 		maxBuffer: 128 * 1024,
 	});
 	expect(result.error).toBeUndefined();
@@ -583,7 +592,9 @@ describe("pinned injected-fetch Responses SDK", () => {
 		).rejects.toMatchObject({ code: "ABORTED", message: "responses: ABORTED" });
 		await body?.cancel();
 	});
-	it("ignores synthetic ambient credentials, destination, tenant and logging settings", () => {
+	it("ignores synthetic ambient credentials, destination, tenant and logging settings", {
+		timeout: CHILD_TIMEOUT_MS,
+	}, () => {
 		child(
 			`
 			import assert from "node:assert/strict";
@@ -617,6 +628,7 @@ describe("pinned injected-fetch Responses SDK", () => {
 	});
 	it.each(["own", "inherited", "getter"])(
 		"refuses a synthetic %s custom-header name without reading its value",
+		{ timeout: CHILD_TIMEOUT_MS },
 		(kind) => {
 			child(`
 			import assert from "node:assert/strict";
@@ -633,7 +645,9 @@ describe("pinned injected-fetch Responses SDK", () => {
 		`);
 		},
 	);
-	it("rechecks the custom-header name before each actual SDK construction", () => {
+	it("rechecks the custom-header name before each actual SDK construction", {
+		timeout: CHILD_TIMEOUT_MS,
+	}, () => {
 		child(`
 			import assert from "node:assert/strict";
 			const synthetic = {};
@@ -648,7 +662,9 @@ describe("pinned injected-fetch Responses SDK", () => {
 			assert.equal(reads, 0);
 		`);
 	});
-	it("cold imports preserve Zod configuration and build requests without dynamic code generation", () => {
+	it("cold imports preserve Zod configuration and build requests without dynamic code generation", {
+		timeout: CHILD_TIMEOUT_MS,
+	}, () => {
 		child(
 			`
 			import assert from "node:assert/strict";

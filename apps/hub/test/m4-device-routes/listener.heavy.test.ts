@@ -95,6 +95,16 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	pageOutboxItems: (port) => http(port, "GET", `/api/v1/outbox?accountId=${ID}`),
 	narrowDeviceCapabilities: (port) =>
 		http(port, "PUT", `/api/v1/devices/${ID}/capabilities`, [], '{"capabilities":["read"]}'),
+	askForDraft: (port) =>
+		http(
+			port,
+			"POST",
+			"/api/v1/draft-runs",
+			[],
+			`{"draftId":"${ID}","expectedRev":1,"instruction":"","routingRevision":null}`,
+		),
+	stopDraftRun: (port) =>
+		http(port, "POST", `/api/v1/draft-runs/${ID}/stop`, ["Content-Length: 0"]),
 };
 const absent = ["403 FORBIDDEN", "403 FORBIDDEN", ...Array(5).fill("404 NOT_FOUND")];
 const forRead = (served: string): string[] => [
@@ -163,7 +173,13 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"404 NOT_FOUND",
 	],
 	listAiInstances: forRead("200"),
+	createAiInstance: forDesktop("400 INVALID_REQUEST"),
+	changeAiInstance: forDesktop("400 INVALID_REQUEST"),
+	// An instance that isn't there any more is an answer of its own.
+	removeAiInstance: forDesktop("200"),
 	getAiInstanceState: forRead("404 NOT_FOUND"),
+	getAccountRouting: forRead("404 NOT_FOUND"),
+	chooseAccountProvider: forDesktop("400 INVALID_REQUEST"),
 	startGmailFlow: absent,
 	getGmailFlow: absent,
 	cancelGmailFlow: absent,
@@ -179,6 +195,10 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	withdrawProvider: forDesktop("200"),
 	stopAutoDraft: forDesktop("200"),
 	narrowDeviceCapabilities: forDesktop("404 NOT_FOUND"),
+	// This hub has no provider to draft with.
+	askForDraft: forRead("503 UNAVAILABLE"),
+	getDraftRun: forRead("503 UNAVAILABLE"),
+	stopDraftRun: forRead("503 UNAVAILABLE"),
 	// This hub has no composed module, so it knows no operation.
 	"operation-authorization": forDesktop("404 NOT_FOUND"),
 };
@@ -196,7 +216,7 @@ it("answers every route by the caller's role, capability, confirmation and epoch
 					to,
 					row.method,
 					row.path.replace(
-						/<id>|\{(?:account|conversation|device|draft|instance|message|outbox)Id\}/g,
+						/<id>|\{(?:account|conversation|device|draft|instance|message|outbox|run)Id\}/g,
 						ID,
 					),
 				))

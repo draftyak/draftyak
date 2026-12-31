@@ -1,3 +1,4 @@
+import type { DraftApiParameter } from "./draft-openapi.ts";
 import {
 	OUTBOX_CANCEL_PATH,
 	SCHEDULED_PAGE_MAX_BYTES,
@@ -16,13 +17,16 @@ const forbidden = { status: 403, code: "FORBIDDEN" };
 const notFound = { status: 404, code: "NOT_FOUND" };
 const unavailable = { status: 503, code: "UNAVAILABLE" };
 
+export interface DescribedParameter {
+	readonly name: "instanceId" | "runId" | "afterId" | "beforeId" | DraftApiParameter["name"];
+	readonly in: "path" | "query";
+	/** Without it only a parameter of the path is required. */
+	readonly required?: boolean;
+}
 export interface DescribedOperation {
-	readonly route: Readonly<Record<string, unknown>>;
+	readonly route: object;
 	readonly description: string;
-	readonly parameter?: Readonly<{
-		name: "outboxId" | "afterId" | "beforeId";
-		in: "path" | "query";
-	}>;
+	readonly parameters?: readonly DescribedParameter[];
 }
 
 function described(
@@ -32,7 +36,7 @@ function described(
 	schemaRef: string,
 	capability: "read" | "draft" | "admin",
 	description: string,
-	parameter?: DescribedOperation["parameter"],
+	parameter?: DescribedParameter,
 ): readonly [string, DescribedOperation] {
 	return [
 		operationId,
@@ -53,7 +57,7 @@ function described(
 				security: { nativeOnly: true, capability },
 			},
 			description,
-			...(parameter === undefined ? {} : { parameter }),
+			...(parameter === undefined ? {} : { parameters: [parameter] }),
 		},
 	];
 }

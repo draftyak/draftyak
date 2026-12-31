@@ -2,7 +2,8 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
-import { AiDraftingScreen, type AiDraftingScreenProps } from "./ai-drafting/AiDraftingScreen.tsx";
+import { AiDraftingScreen, type DraftingAccount } from "./ai-drafting/AiDraftingScreen.tsx";
+import { DraftFailureHelp } from "./ai-mode-parts.tsx";
 import type { AiModeSlots } from "./ai-modes.ts";
 import { type AiModuleHost, type AiModuleLoader, startAiModule } from "./ai-module.ts";
 import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
@@ -21,6 +22,11 @@ const LOADING = [
 	"Loading what you can do about this",
 ];
 const PARTS = ["DYTEST provider part 1", "DYTEST billing part", "DYTEST failure part"];
+const PLUGINS: Readonly<Record<string, string>> = {
+	[MODE]: "dytest-ai",
+	"api-key": "ai-messages-api",
+	none: "ai-chat-completions",
+};
 
 const host: AiModuleHost = {
 	readState: async () => null,
@@ -45,31 +51,19 @@ function slots(mode = MODE): AiModeSlots {
 			component: () => "DYTEST billing part",
 			failure: () => "DYTEST failure part",
 		},
+		plugin: { id: "dytest-ai", label: "DYTEST plan", profiles: [] },
 	};
 }
 
 const none = async (): Promise<void> => {};
 function screens(mode = MODE) {
 	const drafts = { id: id(11), name: "DYTEST one", model: "dytest-1", mode };
-	const result = { status: "failed", reason: "UNSUPPORTED", providerText: null } as const;
-	const thread = {
-		conversation: {
-			channel: "email",
-			id: id(21),
-			accountId: id(1),
-			workspaceId: null,
-			assigneeUserId: null,
-			archived: false,
-			read: false,
-			lastMessageAt: 0,
-			threadId: "DYTEST-thread",
-			subject: { untrusted: true, text: "DYTEST subject" },
-			labelIds: [],
-		},
-		lastAttempt: { id: id(41), startedBy: "owner", provider: drafts, result },
-		automaticRefusal: null,
-	} as AiDraftingScreenProps["thread"];
-	const routed = [{ account: { id: id(1) }, providerId: drafts.id, automatic: false }];
+	const account = { id: id(1), alias: "dytest-mail", channel: "email", mode: "full" };
+	const routed = {
+		account: account as DraftingAccount["account"],
+		providerId: drafts.id,
+		automatic: "off",
+	} as const;
 	return (
 		<>
 			<AiRoutingScreen
@@ -80,17 +74,19 @@ function screens(mode = MODE) {
 				intents={REFUSING}
 			/>
 			<AiDraftingScreen
-				thread={thread}
 				providers={[drafts]}
-				accounts={routed as unknown as AiDraftingScreenProps["accounts"]}
-				styleNotes=""
+				accounts={[routed]}
+				styleNotes={{ text: "", version: 1 }}
 				intents={{
-					requestDraft: none,
-					openSuggestion: () => {},
-					saveStyleNotes: none,
+					saveStyleNotes: async () => 1,
 					requestAutomaticDrafting: none,
 					stopAutomaticDrafting: none,
 				}}
+			/>
+			<DraftFailureHelp
+				pluginId={PLUGINS[mode] ?? "dytest-other"}
+				instanceId={drafts.id}
+				reason="UNSUPPORTED"
 			/>
 		</>
 	);
@@ -126,7 +122,7 @@ afterEach(() => {
 });
 
 describe("the app's optional module", () => {
-	it("loads once, gets what the app lends it, and shows its parts on both AI screens", async () => {
+	it("loads once, gets what the app lends it, and shows its parts where they belong", async () => {
 		const module = late();
 		start(module.load);
 		expect(module.load).toHaveBeenCalledExactlyOnceWith();

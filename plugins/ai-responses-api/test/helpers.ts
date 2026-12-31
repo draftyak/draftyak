@@ -26,6 +26,8 @@ export const draft: DraftOutputV1 = {
 	contextRefs: ["c1"],
 };
 export const CANARY = "PRIVATE_SYNTHETIC_CANARY";
+/** For a test that starts a new process, which first loads some 400 files. Only a hang reaches it. */
+export const CHILD_TIMEOUT_MS = 120_000;
 export function message(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
 		status: "completed",
@@ -182,6 +184,30 @@ export interface NativeProviderFixture {
 	close(): Promise<void>;
 }
 
+const nativeModules = () =>
+	Promise.all([
+		import("node:crypto"),
+		import("node:fs"),
+		import("node:os"),
+		import("node:path"),
+		import("node:https"),
+		import("node:tls"),
+		import("@draftyak/hub"),
+		import("@draftyak/sdk"),
+		import("../../../apps/hub/test/plugins/broker/tls-fixture.ts"),
+		import("../../../apps/hub/test/store/helpers.ts"),
+		import("../../../apps/hub/src/kernel/ids.ts"),
+		import("../../../apps/hub/src/plugins/broker/network/test-context.ts"),
+	]);
+
+/**
+ * Loads what nativeProviderFixture runs on. A test file awaits this before its tests: the hub alone
+ * can take a busy machine longer than a test may take.
+ */
+export async function loadNativeProvider(): Promise<void> {
+	await nativeModules();
+}
+
 /** Controlled component fixture; it does not establish a production caller or transport ACK. */
 export async function nativeProviderFixture(options: {
 	readonly binding: AiRequestBindingWithoutNetwork | ResponsesMetadataBindingWithoutNetwork;
@@ -203,20 +229,7 @@ export async function nativeProviderFixture(options: {
 		storeFixture,
 		ids,
 		network,
-	] = await Promise.all([
-		import("node:crypto"),
-		import("node:fs"),
-		import("node:os"),
-		import("node:path"),
-		import("node:https"),
-		import("node:tls"),
-		import("@draftyak/hub"),
-		import("@draftyak/sdk"),
-		import("../../../apps/hub/test/plugins/broker/tls-fixture.ts"),
-		import("../../../apps/hub/test/store/helpers.ts"),
-		import("../../../apps/hub/src/kernel/ids.ts"),
-		import("../../../apps/hub/src/plugins/broker/network/test-context.ts"),
-	]);
+	] = await nativeModules();
 	const certificate = await fixture.createTlsFixture(["api.openai.com"]);
 	const directory = fs.mkdtempSync(path.join(os.tmpdir(), "draftyak-responses-native-"));
 	const key = new hub.MasterKey(randomBytes(32));

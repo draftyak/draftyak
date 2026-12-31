@@ -3,17 +3,22 @@ import { setImmediate } from "node:timers/promises";
 import { inspect } from "node:util";
 import type { AiRequestBindingWithoutNetwork } from "@draftyak/hub";
 import type { HostFetchParams } from "@draftyak/protocol/host-channel";
+import type { MemoryHost } from "@draftyak/sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlugin } from "../src/plugin.ts";
 import {
 	CANARY,
+	CHILD_TIMEOUT_MS,
 	draft,
 	input,
+	loadNativeProvider,
 	message,
 	mountedProvider,
 	nativeProviderFixture,
 	streamBytes,
 } from "./helpers.ts";
+
+await loadNativeProvider();
 
 const encoded = (value: unknown): string =>
 	Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -333,7 +338,9 @@ describe("accepted SDK provider mount", () => {
 		},
 	);
 
-	it("keeps cold root/client imports pure and initializes only the production entry under disabled code generation", () => {
+	it("keeps cold root/client imports pure and initializes only the production entry under disabled code generation", {
+		timeout: CHILD_TIMEOUT_MS,
+	}, () => {
 		const root = new URL("../src/index.ts", import.meta.url).href;
 		const client = new URL("../src/client.ts", import.meta.url).href;
 		const plugin = new URL("../src/plugin.ts", import.meta.url).href;
@@ -358,7 +365,7 @@ describe("accepted SDK provider mount", () => {
 				encoding: "utf8",
 				shell: false,
 				windowsHide: true,
-				timeout: 15_000,
+				timeout: CHILD_TIMEOUT_MS,
 				maxBuffer: 128 * 1024,
 			},
 		);
@@ -584,10 +591,32 @@ describe("accepted SDK provider mount", () => {
 		},
 	);
 
+	const clock = [
+		"setTimeout",
+		"clearTimeout",
+		"setInterval",
+		"clearInterval",
+		"performance",
+	] as const;
+	/** Delivers one piece of an answer. */
+	function arrive(host: MemoryHost, streamId: string, sequence: number, text: string): void {
+		host.notify({
+			jsonrpc: "2.0",
+			method: "host/stream.chunk",
+			params: {
+				streamId,
+				sequence,
+				base64: Buffer.from(text).toString("base64url"),
+				done: false,
+			},
+		});
+	}
+	const DELTA = `data: ${JSON.stringify({ type: "response.output_text.delta" })}\n\n`;
+
 	it.each([0, "request-progress"])(
-		"reports request-bound progress every ten seconds and cleans each concurrent call independently: %s",
+		"reports only what arrives, each call for itself: %s",
 		async (token) => {
-			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+			vi.useFakeTimers({ toFake: [...clock] });
 			const bothFetched = Promise.withResolvers<void>();
 			await mountedProvider(
 				(_method, params) => {
@@ -612,44 +641,56 @@ describe("accepted SDK provider mount", () => {
 						_meta: { progressToken: "other-call" },
 					});
 					await bothFetched.promise;
-					await vi.advanceTimersByTimeAsync(10_000);
 					const progress = (): unknown[] =>
 						notifications.map((value) => (value as { params: unknown }).params);
+					// Neither the request nor the headers of its answer are a sign of work.
+					await vi.advanceTimersByTimeAsync(20_000);
+					expect(progress()).toEqual([]);
+					arrive(host, "stream-1", 0, DELTA);
+					await vi.advanceTimersByTimeAsync(4_999);
+					arrive(host, "stream-1", 1, DELTA);
+					arrive(host, "stream-2", 0, DELTA);
+					await vi.advanceTimersByTimeAsync(10_000);
 					expect(progress()).toEqual([
 						{ progressToken: token, progress: 0 },
 						{ progressToken: "other-call", progress: 0 },
-						{ progressToken: token, progress: 1 },
-						{ progressToken: "other-call", progress: 1 },
 					]);
-					streamBytes(host, "stream-1", terminal(message()));
+					arrive(host, "stream-1", 2, new TextDecoder().decode(terminal(message())));
+					host.notify({
+						jsonrpc: "2.0",
+						method: "host/stream.chunk",
+						params: { streamId: "stream-1", sequence: 3, base64: "", done: true },
+					});
 					expect((await first).result?.structuredContent).toMatchObject({ kind: "draft" });
-					await vi.advanceTimersByTimeAsync(10_000);
-					expect(progress().at(-1)).toEqual({ progressToken: "other-call", progress: 2 });
-					expect(progress()).toHaveLength(5);
-					streamBytes(host, "stream-2", terminal(message()));
-					expect((await second).result?.structuredContent).toMatchObject({ kind: "draft" });
+					expect(progress().slice(2)).toEqual([{ progressToken: token, progress: 1 }]);
+					await vi.advanceTimersByTimeAsync(20_000);
+					expect((await second).result).toMatchObject({
+						isError: true,
+						structuredContent: { code: "TRANSIENT" },
+					});
 					expect(vi.getTimerCount()).toBe(idleTimers);
 					await vi.advanceTimersByTimeAsync(30_000);
-					expect(progress()).toHaveLength(5);
+					expect(progress()).toHaveLength(3);
 				},
 			);
 		},
 	);
 
 	it.each(["provider-error", "caller-cancel"])(
-		"retires its progress timer after a positive tick and %s",
+		"reports nothing more after a %s in the middle of an answer",
 		async (cause) => {
-			vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+			vi.useFakeTimers({ toFake: [...clock] });
 			const entered = Promise.withResolvers<void>();
-			const aborted = Promise.withResolvers<void>();
-			const release = Promise.withResolvers<unknown>();
 			await mountedProvider(
-				async (_method, _params, signal) => {
-					signal.addEventListener("abort", () => aborted.resolve(), { once: true });
+				() => {
 					entered.resolve();
-					return release.promise;
+					return {
+						status: 200,
+						headers: [["content-type", "text/event-stream"]],
+						streamId: "stream-1",
+					};
 				},
-				async (ask, _host, notifications, cancel) => {
+				async (ask, host, notifications, cancel) => {
 					const idleTimers = vi.getTimerCount();
 					const request = ask("tools/call", {
 						name: "ai_draft_generate",
@@ -659,25 +700,34 @@ describe("accepted SDK provider mount", () => {
 					void request.catch(() => undefined);
 					await entered.promise;
 					await vi.advanceTimersByTimeAsync(10_000);
-					expect(notifications).toHaveLength(2);
+					// Half an event: the next piece would end it.
+					arrive(host, "stream-1", 0, DELTA + DELTA.slice(0, 20));
+					await vi.advanceTimersByTimeAsync(6_000);
+					expect(notifications).toHaveLength(1);
 					if (cause === "caller-cancel") {
 						cancel(1);
-						await aborted.promise;
 						await vi.advanceTimersByTimeAsync(0);
 					} else {
-						release.resolve({
-							status: 429,
-							headers: [["retry-after", "0"]],
-							body: { base64: encoded({ error: { message: CANARY } }) },
+						host.notify({
+							jsonrpc: "2.0",
+							method: "host/stream.chunk",
+							params: {
+								streamId: "stream-1",
+								sequence: 1,
+								base64: "",
+								done: true,
+								error: "DENIED",
+							},
 						});
 						expect((await request).result).toMatchObject({
 							isError: true,
-							structuredContent: { code: "RATE_LIMITED", retryAfterMs: 0 },
+							structuredContent: { code: "TRANSIENT" },
 						});
 					}
 					expect(vi.getTimerCount()).toBe(idleTimers);
+					arrive(host, "stream-1", 2, DELTA);
 					await vi.advanceTimersByTimeAsync(30_000);
-					expect(notifications).toHaveLength(2);
+					expect(notifications).toHaveLength(1);
 				},
 			);
 		},

@@ -46,7 +46,8 @@ const instances = () => structuredClone(NATIVE_AI_INSTANCE_API_ROUTE_DESCRIPTORS
 describe("the instance list in the API document", () => {
 	it("has one read operation without a body or parameter", () => {
 		const { paths } = build(instances());
-		expect(paths).toEqual({ "/api/v1/ai/instances": document.paths["/api/v1/ai/instances"] });
+		const { get } = document.paths["/api/v1/ai/instances"] ?? {};
+		expect(paths).toEqual({ "/api/v1/ai/instances": { get } });
 		expect(Object.keys(paths["/api/v1/ai/instances"] ?? {})).toEqual(["get"]);
 		const operation = paths["/api/v1/ai/instances"]?.get;
 		expect(operation?.operationId).toBe("listAiInstances");

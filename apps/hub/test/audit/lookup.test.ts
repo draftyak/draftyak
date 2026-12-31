@@ -57,6 +57,19 @@ function same(db: SqlReader, ids: readonly string[]): void {
 			expect(rows.get(sql, bindings), sql).toEqual(db.get(sql, bindings));
 		}
 }
+/** The queries with this text that run until the mocks are restored. */
+function queriesWith(part: string): string[] {
+	const seen: string[] = [],
+		prepare = Database.prototype.prepare;
+	vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
+		this: Database.Database,
+		sql,
+	) {
+		if (sql.includes(part)) seen.push(sql);
+		return (prepare<unknown[]>).call(this, sql);
+	});
+	return seen;
+}
 /** The plans of the queries on the log that run until the mocks are restored. */
 function plans(): string[] {
 	const seen: string[] = [],
@@ -197,9 +210,7 @@ describe("look-ups of one id in the audit log", () => {
 		).toThrow("undone");
 	});
 	it("read no place because of a row that was undone", () => {
-		const id = newId(),
-			texts: string[] = [],
-			prepare = Database.prototype.prepare;
+		const id = newId();
 		log({ item: id });
 		check();
 		expect(() =>
@@ -211,15 +222,29 @@ describe("look-ups of one id in the audit log", () => {
 		).toThrow("undone");
 		log(other());
 		check();
-		vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
-			this: Database.Database,
-			sql,
-		) {
-			if (sql.includes("refs=?")) texts.push(sql);
-			return (prepare<unknown[]>).call(this, sql);
-		});
+		const texts = queriesWith("refs=?");
 		f.store.read((db) => audit.lookup(db, id).get(LATEST, [canonicalize({ item: id })]));
 		expect(texts).toEqual([expect.stringContaining("WHERE seq IN (1))")]);
+	});
+	it("read no checked row with another action once they are told which ones count", () => {
+		const id = newId(),
+			bindings = [canonicalize({ item: id })];
+		f.store.write((tx) => {
+			for (const action of ["ended", "renewed", "renewed", "changed", "renewed"])
+				append(tx, { item: id }, `item.${action}`);
+		});
+		check();
+		const texts = queriesWith("seq IN (");
+		f.store.write((tx) => {
+			const rows = audit.lookup(tx, id, ["item.changed", "item.ended"]);
+			expect(rows.get(LATEST, bindings)).toEqual({ seq: 4 });
+			expect(audit.lookup(tx, id, ["item.ended"]).get(LATEST, bindings)).toEqual({ seq: 1 });
+			// Nobody has checked yet what this one says.
+			append(tx, { item: id }, "item.renewed");
+			expect(rows.get(LATEST, bindings)).toEqual({ seq: 4 });
+		});
+		const places = texts.map((sql) => /seq IN \(([\d,]+)\)/.exec(sql)?.[1]);
+		expect(places).toEqual(["1,4", "1,4", "1", "1", "1,4", "1,4,6"]);
 	});
 	it("read the whole log while only its last part is checked, and miss no row of it later", () => {
 		const ids = Array.from({ length: 6 }, () => newId()),
@@ -236,23 +261,42 @@ describe("look-ups of one id in the audit log", () => {
 			expect(seen).not.toContain("SCAN main.audit_events");
 		});
 	});
-	it("read the whole log for an id that most of it names, and for a reader of the caller's own", () => {
-		const id = newId();
-		log(...Array.from({ length: AUDIT_LOOKUP_MAX_PLACES + 1 }, () => ({ item: id })), other());
+	it("go by the rows of an id that most of the log names, however many there are", () => {
+		const id = newId(),
+			many = AUDIT_LOOKUP_MAX_PLACES + 1;
+		log(...Array.from({ length: many }, () => ({ item: id })), other());
 		check();
-		const seen = plans(),
-			bindings = [canonicalize({ item: id })];
+		f.store.read((db) => same(db, [id, newId()]));
+		const seen = plans();
 		f.store.read((db) => {
-			expect(audit.lookup(db, id).get(LATEST, bindings)).toEqual({
-				seq: AUDIT_LOOKUP_MAX_PLACES + 1,
+			expect(audit.lookup(db, id).get(LATEST, [canonicalize({ item: id })])).toEqual({ seq: many });
+		});
+		expect(seen).toEqual(["SEARCH main.audit_events USING INTEGER PRIMARY KEY (rowid=?)"]);
+	});
+	it("read the whole log while too many rows are unread, and for a reader of the caller's own", () => {
+		const id = newId(),
+			bindings = [canonicalize({ item: id })],
+			scan = ["SCAN main.audit_events"];
+		log({ item: id });
+		check();
+		const seen = plans();
+		f.store.write((tx) => {
+			for (let row = 0; row < AUDIT_LOOKUP_MAX_PLACES; row++) append(tx, other());
+			expect(audit.lookup(tx, id).get(LATEST, bindings)).toEqual({ seq: 1 });
+			expect(seen.splice(0)).not.toEqual(scan);
+			append(tx, { item: id });
+			expect(audit.lookup(tx, id).get(LATEST, bindings)).toEqual({
+				seq: AUDIT_LOOKUP_MAX_PLACES + 2,
 			});
-			expect(seen.splice(0)).toEqual(["SCAN main.audit_events"]);
+			expect(seen.splice(0)).toEqual(scan);
+		});
+		f.store.read((db) => {
 			const own: SqlReader = {
 				get: (sql, values) => db.get(sql, values),
 				all: (sql, values) => db.all(sql, values),
 			};
 			audit.lookup(own, newId()).get(LATEST, bindings);
-			expect(seen).toEqual(["SCAN main.audit_events"]);
+			expect(seen).toEqual(scan);
 		});
 	});
 	it("still find a row that was written past the log, wherever it is", () => {

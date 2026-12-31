@@ -6,6 +6,8 @@ import {
 	type OperationReview,
 } from "@draftyak/protocol/device-api";
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
+import { NativeAccountProviders } from "../ai/account-provider.ts";
+import type { NativeAiInstances } from "../ai/instances/service.ts";
 import { Authorizer } from "../authz/authorizer.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { NativeDraftRevisions } from "../drafts/revisions.ts";
@@ -24,7 +26,11 @@ import {
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
 import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
 import type { ProviderInstances } from "../policy/instances.ts";
-import { lockNativePolicyOperations, NativePolicyOperations } from "../policy/operations.ts";
+import {
+	lockNativePolicyOperations,
+	NativePolicyOperations,
+	type NativePolicyOperationsOptions,
+} from "../policy/operations.ts";
 import type { HubStore } from "../store/store.ts";
 import {
 	lockNativeAdminOperations,
@@ -55,6 +61,10 @@ import {
 	type PluginApprovalParts,
 	type PluginExecutors,
 } from "./pending-admin/plugins.ts";
+import {
+	createProviderKeyApprovals,
+	type ProviderKeyApprovals,
+} from "./pending-admin/provider-key.ts";
 import { createPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 import {
 	createRegisteredAdminOperations,
@@ -79,6 +89,10 @@ export interface NativeApprovalPorts extends AccountPorts {
 	readonly plugins?: PluginApprovalParts["activations"];
 	/** The owner's AI provider instances, for the approvals that let one have content. */
 	readonly providerInstances?: ProviderInstances;
+	/** Ends what still runs for a provider that the owner took back for an account. */
+	readonly providerWithdrawn?: NativePolicyOperationsOptions["withdrawn"];
+	/** The session's store of the owner's model providers. */
+	readonly aiInstances?: () => Pick<NativeAiInstances, "keys">;
 	/** How this hub runs. A composed module's operations need it. */
 	readonly mode?: HubMode;
 }
@@ -92,6 +106,8 @@ export interface NativeApprovals {
 	readonly deliveries: BackupDeliveries;
 	readonly pinChange: PinChangeOperations;
 	readonly policy: NativePolicyOperations;
+	/** Which one provider each account uses; absent without a store of provider instances. */
+	readonly providers: NativeAccountProviders | undefined;
 	readonly records: PendingAdminRecords;
 	/** The kinds a composed module brings; without one it serves none. */
 	readonly registered: RegisteredAdminOperations;
@@ -100,6 +116,8 @@ export interface NativeApprovals {
 	readonly accountChanges: AccountApprovals["executors"];
 	/** Switching plugins on; none without the plugin switch. */
 	readonly pluginChanges: PluginExecutors;
+	/** The keys of the owner's model providers; none without the store of these. */
+	readonly providerKeys: ProviderKeyApprovals | undefined;
 	/** The waiting messages that a send approval is about. */
 	readonly proposals: NativeOutboxProposals;
 	/** Giving a paired device a right. */
@@ -241,6 +259,7 @@ export function createNativeApprovalsHandle(
 			}),
 			(part) => part.lock(),
 		);
+		const { providerInstances: instances, providerWithdrawn: withdrawn } = ports;
 		const policy = keep(
 			new NativePolicyOperations({
 				store,
@@ -251,10 +270,25 @@ export function createNativeApprovalsHandle(
 				authorizer,
 				identity,
 				clock,
-				...(ports.providerInstances && { instances: ports.providerInstances }),
+				...(instances && { instances }),
+				...(withdrawn && { withdrawn }),
 			}),
 			lockNativePolicyOperations,
 		);
+		const providers =
+			instances &&
+			keep(
+				new NativeAccountProviders({
+					store,
+					audit,
+					pins,
+					masterKey,
+					authorizer,
+					clock,
+					instances,
+				}),
+				(part) => part.lock(),
+			);
 		const registered = keep(
 			createRegisteredAdminOperations({ session, authorizer, clock, mode: ports.mode }),
 			(part) => part.lock(),
@@ -281,7 +315,13 @@ export function createNativeApprovalsHandle(
 			createAccountApprovals({ session, authorizer, approvals, clock, running: accepting }, ports),
 			(part) => part.lock(),
 		);
-		const { plugins: activations } = ports;
+		const { plugins: activations, aiInstances } = ports;
+		const providerKeys =
+			aiInstances &&
+			createProviderKeyApprovals({
+				...{ store, authorizer, records, approvals, clock },
+				keys: () => aiInstances().keys,
+			});
 		const pluginChanges = activations
 			? createPluginApprovals({
 					...{ store, authorizer, records, approvals, activations },
@@ -345,11 +385,13 @@ export function createNativeApprovalsHandle(
 			deliveries,
 			pinChange,
 			policy,
+			providers,
 			records,
 			registered,
 			challenges,
 			accountChanges: accountChanges.executors,
 			pluginChanges,
+			providerKeys,
 			proposals,
 			deviceChanges,
 			addressChanges,

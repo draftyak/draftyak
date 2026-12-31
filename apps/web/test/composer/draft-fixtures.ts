@@ -1,4 +1,5 @@
 import { setImmediate as settled } from "node:timers/promises";
+import type { ApiAiInstance } from "@draftyak/client";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Draft, DraftContent, DraftRevision } from "@draftyak/protocol/entities/draft";
 import { OutboxItem, type OutboxState } from "@draftyak/protocol/entities/outbox";
@@ -14,6 +15,11 @@ import {
 	type SendRequests,
 	type SendRequestsClient,
 } from "../../src/composer/send-request.ts";
+import {
+	createSuggestions,
+	type Suggestions,
+	type SuggestionsClient,
+} from "../../src/features/ai-drafting/suggestions.ts";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 export const ACCOUNT: string = id(20);
@@ -101,7 +107,17 @@ export function proposal(
 	});
 }
 
-export type CallName = "list" | "current" | "history" | "save" | "outbox" | "send";
+export type CallName =
+	| "list"
+	| "current"
+	| "history"
+	| "save"
+	| "outbox"
+	| "send"
+	| "ask"
+	| "run"
+	| "stop"
+	| "route";
 
 export interface Call {
 	readonly name: CallName;
@@ -116,6 +132,10 @@ export interface Call {
 export interface Harness {
 	readonly controller: DraftController;
 	readonly requests: SendRequests;
+	/** Made on the first use, because it reads the run of every suggestion that a draft shows. */
+	readonly suggestions: () => Suggestions;
+	/** The hub answers at once with these. Null: they can't be read. */
+	providers: readonly ApiAiInstance[] | null;
 	readonly calls: readonly Call[];
 	readonly names: () => readonly CallName[];
 	/** The oldest call of this name that still waits for its answer. */
@@ -125,8 +145,11 @@ export interface Harness {
 
 const harnesses: Harness[] = [];
 
-/** A client that answers nothing by itself; the controller under test is the real one. */
-export function harness(): Harness {
+/**
+ * A client that answers nothing by itself; the controller under test is the real one. With `route` it
+ * can also be asked which provider an account uses.
+ */
+export function harness({ route = false }: { readonly route?: boolean } = {}): Harness {
 	const calls: Call[] = [];
 	function send<T>(name: CallName, args: readonly unknown[], signal: AbortSignal | undefined) {
 		if (signal === undefined) throw new Error("Every call needs its signal");
@@ -150,7 +173,7 @@ export function harness(): Harness {
 		});
 		return promise;
 	}
-	const client: DraftsClient & SendRequestsClient = {
+	const client: DraftsClient & SendRequestsClient & SuggestionsClient = {
 		listConversationDrafts: (conversationId, options) =>
 			send("list", [conversationId], options?.signal),
 		getCurrentDraft: (draftId, options) => send("current", [draftId], options?.signal),
@@ -160,11 +183,24 @@ export function harness(): Harness {
 		pageOutboxItems: (accountId, before, options) =>
 			send("outbox", [accountId, before], options?.signal),
 		requestDraftSend: (draftId, value, options) => send("send", [draftId, value], options?.signal),
+		askForDraft: (value, options) => send("ask", [value], options?.signal),
+		getDraftRun: (runId, options) => send("run", [runId], options?.signal),
+		stopDraftRun: (runId, options) => send("stop", [runId], options?.signal),
+		async listAiInstances() {
+			if (value.providers === null) throw new Error("DYTEST private failure");
+			return { instances: structuredClone([...value.providers]) };
+		},
+		...(route && {
+			getAccountRouting: (accountId, options) => send("route", [accountId], options?.signal),
+		}),
 	};
 	const controller = createDraftController(client);
+	let suggestions: Suggestions | undefined;
 	const value: Harness = {
 		controller,
 		requests: createSendRequests(client, controller),
+		suggestions: () => (suggestions ??= createSuggestions(client, controller)),
+		providers: [],
 		calls,
 		names: () => calls.map(({ name }) => name),
 		waiting(name) {
@@ -180,7 +216,11 @@ export function harness(): Harness {
 
 export async function closeHarnesses(): Promise<void> {
 	for (const h of harnesses.splice(0)) {
-		const closing = Promise.all([h.requests.close(), h.controller.close()]);
+		const closing = Promise.all([
+			h.suggestions().close(),
+			h.requests.close(),
+			h.controller.close(),
+		]);
 		for (const call of h.openCalls()) await call.fail();
 		await closing;
 	}

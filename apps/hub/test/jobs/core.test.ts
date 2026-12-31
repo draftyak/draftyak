@@ -63,6 +63,45 @@ it("preserves canonical clock method receivers and both lease clocks", () => {
 	expect(state()).toBe("RUNNING");
 });
 
+it("tells who watches an account after each commit that ends a job or lets one wait", () => {
+	const seen: (string | undefined)[] = [];
+	// By then the transaction is over, so the watcher can open one of its own.
+	const unwatch = f.queue.watch(ACCOUNT, () => seen.push(state()));
+	enqueue();
+	expect(seen.splice(0)).toEqual(["PENDING"]);
+	let lease = claim();
+	lease = f.database.write((s) => f.queue.renew(s, lease));
+	expect(seen).toEqual([]);
+	f.database.write((s) => f.queue.fail(s, lease, 0));
+	lease = claim();
+	f.database.write((s) => f.queue.release(s, lease));
+	expect(seen.splice(0)).toEqual(["PENDING", "PENDING"]);
+	lease = claim();
+	const undone = (): void =>
+		f.database.write((s) => {
+			f.queue.complete(s, lease);
+			throw new Error("DYTEST undone");
+		});
+	expect(undone).toThrow("DYTEST undone");
+	expect(seen).toEqual([]);
+	f.clock.wall += JOB_LEASE_MS;
+	f.database.write((s) => f.queue.recover(s));
+	lease = claim();
+	f.database.write((s) => f.queue.complete(s, lease));
+	expect(seen.splice(0)).toEqual(["PENDING", "SUCCEEDED"]);
+
+	enqueue(input(11, { accountId: testId(20) }));
+	const other = claim(testId(20));
+	f.database.write((s) => f.queue.complete(s, other));
+	expect(seen).toEqual([]);
+	enqueue(input(12));
+	f.database.write((s) => f.queue.cancel(s, testId(12)));
+	expect(seen.splice(0)).toHaveLength(2);
+	unwatch();
+	enqueue(input(13));
+	expect(seen).toEqual([]);
+});
+
 it("copies frozen ID-only job metadata and emits its durable invalidation", () => {
 	const raw = input();
 	const job = f.database.write((s) => f.queue.enqueue(s, raw));

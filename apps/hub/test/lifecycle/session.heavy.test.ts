@@ -288,6 +288,10 @@ it.each(compiledSessionModes)(
 					"ai/instances/migrations/0001_ai_instances.sql",
 					"ai/instances/migrations/0001_ai_instances.sql",
 				],
+				[
+					"ai/instances/migrations/0002_account_providers.sql",
+					"ai/instances/migrations/0002_account_providers.sql",
+				],
 			] as const) {
 				const built = path.join(hub, "dist", relative);
 				expect(readFileSync(built)).toEqual(readFileSync(path.join(hub, "src", source)));
@@ -324,7 +328,7 @@ it.each(compiledSessionModes)(
 				ok: true,
 				mode,
 				schemas: folders.size,
-				businessTables: 75,
+				businessTables: 76,
 				bookkeepingTables: 2 * folders.size,
 				recoveryCapsule: mode === "positive",
 				beforeIdentity: true,

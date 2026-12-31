@@ -32,6 +32,8 @@ export interface DraftBodyEditIntent {
 export interface DraftComposerHost {
 	readonly editor: DraftEditor;
 	readonly field: RefObject<HTMLTextAreaElement | null>;
+	/** Where the text in the field comes from, if the owner has to know that. */
+	readonly origin?: string | undefined;
 	/** What became of the text, and what the owner can do about it. */
 	readonly notice: ReactNode;
 	/** Stands below the list of revisions. */
@@ -146,6 +148,7 @@ function Editor({
 }): ReactElement {
 	const bodyId = useId();
 	const bodyErrorId = `${bodyId}-error`;
+	const originId = `${bodyId}-origin`;
 	const headingId = useId();
 	const sourceHeading = useId();
 	const [own, setState] = useState<BufferState>(() => buffer(view.current));
@@ -193,6 +196,11 @@ function Editor({
 	const editable = hosted === undefined ? canSave : !locked && !terminal;
 	const canRequest = canSave && dirty && parsed.success;
 	const selected = view.revisions.find((revision) => revision.rev === selectedRev) ?? view.current;
+	const origin = host?.origin;
+	const described = [
+		...(origin === undefined ? [] : [originId]),
+		...(parsed.success ? [] : [bodyErrorId]),
+	];
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
 		if (!canRequest || !parsed.success || pendingOperation.current !== null) return;
@@ -295,11 +303,12 @@ function Editor({
 			)}
 			<form onSubmit={submit}>
 				<label htmlFor={bodyId}>Draft body</label>
+				{origin !== undefined && <p id={originId}>{origin}</p>}
 				<textarea
 					id={bodyId}
 					ref={host?.field}
 					aria-invalid={!parsed.success || undefined}
-					aria-describedby={parsed.success ? undefined : bodyErrorId}
+					aria-describedby={described.length === 0 ? undefined : described.join(" ")}
 					value={state.body}
 					readOnly={!editable}
 					onChange={(event) => {

@@ -291,16 +291,16 @@ describe("explicit model and server errors", () => {
 				],
 			});
 			const plugin = mount({ preset }, presetUrl(port, format), format);
-			const unusable = { status: "degraded", detail: "probe: unexpected" };
 			await server.run(async () => {
 				expect(await plugin.call("ai_models_list")).toEqual({
 					models: [{ id: "DYTEST-other", fallbacks: false }],
 				});
-				expect(await outcome(plugin.call("ai_probe"))).toEqual(
-					format === "ollama" ? { code: "INVALID_INPUT" } : unusable,
-				);
+				expect(await outcome(plugin.call("ai_probe"))).toEqual({ code: "INVALID_INPUT" });
 				// A server that answers with the model it has doesn't pass as the configured one.
-				expect(await plugin.call("ai_probe")).toEqual(unusable);
+				expect(await plugin.call("ai_probe")).toEqual({
+					status: "degraded",
+					detail: "probe: unexpected",
+				});
 			});
 			const host = `127.0.0.1:${port}`;
 			expect(server.dials).toEqual([host, host, host]);

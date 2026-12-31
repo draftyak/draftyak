@@ -186,12 +186,18 @@ it("serves all four metadata operations using the original Session and real TLS 
 	expect(value.device.socket.getProtocol()).toBe("TLSv1.3");
 	expect(NATIVE_API_ROUTE_DESCRIPTORS.map((route) => route.operationId).sort()).toEqual([
 		"acknowledgeSchedulingNotice",
+		"askForDraft",
 		"cancelGmailFlow",
 		"cancelOutboxItem",
+		"changeAiInstance",
+		"chooseAccountProvider",
+		"createAiInstance",
 		"discardDraft",
 		"getAccount",
+		"getAccountRouting",
 		"getAiInstanceState",
 		"getCurrentDraft",
+		"getDraftRun",
 		"getGmailFlow",
 		"getMessageBody",
 		"getOutboxItem",
@@ -210,11 +216,13 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
+		"removeAiInstance",
 		"requestDraftSend",
 		"saveDraftRevision",
 		"startGmailFlow",
 		"startReplyDraft",
 		"stopAutoDraft",
+		"stopDraftRun",
 		"withdrawProvider",
 	]);
 	expect(body(router.dispatch(peer, "GET", "/api/v1/settings", undefined), 404)).toEqual({

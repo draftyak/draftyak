@@ -1134,6 +1134,46 @@ it("clears the PIN body of a second request that closes the opener connection", 
 	}
 });
 
+const KEY = "DYTEST-provider-key";
+it.each<[string, number, (id: string) => [id: string, secret: string]]>([
+	["the hub keeps it", 200, (id) => [id, KEY]],
+	["it breaks the rules of a secret", 400, (id) => [id, `${KEY} `]],
+	["its operation is unknown", 404, () => ["01ARZ3NDEKTSV4RRFFQ69G5FAV", KEY]],
+])("clears every copy of a provider's key after %s", async (_outcome, status, asked) => {
+	const { nativeAiInstances } = await import("../../../src/lifecycle/session.ts");
+	const { hosted } = await import("../../ai-providers/instances-fixture.ts");
+	const fixture = folder();
+	const prepared = await prepareRouteDevices(fixture);
+	const session = await fixture.open({ masterKey: fixture.key() });
+	const { ownerUserId } = session.devices.currentState();
+	const { records } = nativeAiInstances(session);
+	const { id: instance } = session.store.write((tx) =>
+		records.create(tx, ownerUserId ?? "", hosted()),
+	);
+	await session.close();
+	const { context } = await start(fixture, false);
+	const ask = async (target: string, value: object) => {
+		const body = Buffer.from(JSON.stringify(value));
+		const headers = ["Content-Type: application/json", `Content-Length: ${body.byteLength}`];
+		return exchange(
+			await connect(context, prepared.confirmed),
+			request(context.endpoint.port, "POST", target, headers, body),
+		);
+	};
+	const opened = await ask("/device/v1/operations", { kind: "tool.secret-set", ids: [instance] });
+	expect(opened.status).toBe(200);
+	const [id, secret] = asked(JSON.parse(opened.body.toString()).id);
+	const observed = await observeBody(`"secret":"${KEY}`);
+	try {
+		const reply = await ask(`/device/v1/operations/${id}/secret`, { secret });
+		expect(reply.status).toBe(status);
+		expect(observed.count).toBe(2);
+		expect(observed.cleared).toBe(true);
+	} finally {
+		observed.stop();
+	}
+});
+
 it.each(["disconnects", "misses the deadline"])(
 	"clears an unfinished PIN body when its client %s",
 	async (ending) => {

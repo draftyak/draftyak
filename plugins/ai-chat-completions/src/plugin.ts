@@ -1,5 +1,9 @@
 import { types } from "node:util";
-import { HOST_MAX_ACTIVE_REQUESTS } from "@draftyak/protocol/host-channel";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+	HOST_MAX_ACTIVE_REQUESTS,
+} from "@draftyak/protocol/host-channel";
 import type { PluginManifestV1 } from "@draftyak/protocol/manifest";
 import {
 	defineAiProviderPlugin,
@@ -14,9 +18,11 @@ import { bytes, CompatibleError, data, keys, transportError } from "./boundary.t
 import { createCompatibleCore } from "./core.ts";
 import type { CompatiblePreset } from "./presets.ts";
 import type { CompatibleRequest } from "./request.ts";
-import { type CompatibleResponse, MAX_RESPONSE_BYTES } from "./response.ts";
+import { answerLimit, type CompatibleResponse, MAX_RESPONSE_BYTES } from "./response.ts";
 
+/** A test of the server or its list of models. A draft has the contract's own two limits. */
 export const COMPATIBLE_CALL_TIMEOUT_MS: number = 30_000;
+/** While an answer comes in, one report stands for all that arrives within this time. */
 export const COMPATIBLE_PROGRESS_INTERVAL_MS: number = 5_000;
 export const COMPATIBLE_MAX_ACTIVE_CALLS: number = HOST_MAX_ACTIVE_REQUESTS;
 
@@ -47,6 +53,8 @@ interface Invocation {
 	readonly signal: AbortSignal;
 	readonly ended: Promise<never>;
 	check(): void;
+	/** Something of the answer arrived. Nothing else is a sign that the server works. */
+	received(): void;
 }
 type RequestContext = Pick<PluginContext, "fetch" | "signal">;
 
@@ -88,6 +96,7 @@ async function fetchResponse(
 	request: CompatibleRequest,
 	context: RequestContext,
 	invocation: Invocation,
+	maximum: (contentType: string) => number = () => MAX_RESPONSE_BYTES,
 ): Promise<CompatibleResponse> {
 	let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
 	try {
@@ -105,10 +114,12 @@ async function fetchResponse(
 		// The SDK's host response has no URL; a supplied different URL is never accepted.
 		if (response.redirected || (response.url !== "" && response.url !== request.url))
 			throw new CompatibleError("INVALID_RESPONSE");
+		const contentType = response.headers.get("content-type") ?? "";
+		const limit = maximum(contentType);
 		const length = response.headers.get("content-length");
-		if (length !== null && /^\d+$/.test(length) && Number(length) > MAX_RESPONSE_BYTES)
+		if (length !== null && /^\d+$/.test(length) && Number(length) > limit)
 			throw new CompatibleError("INVALID_RESPONSE");
-		const body = new Uint8Array(MAX_RESPONSE_BYTES);
+		let body = new Uint8Array(65_536);
 		let total = 0;
 		if (reader) {
 			for (;;) {
@@ -118,9 +129,17 @@ async function fetchResponse(
 				if (next.done) break;
 				let chunk: Uint8Array;
 				try {
-					chunk = bytes(next.value, MAX_RESPONSE_BYTES - total);
+					chunk = bytes(next.value, limit - total);
 				} catch {
 					throw new CompatibleError("INVALID_RESPONSE");
+				}
+				if (chunk.byteLength === 0) continue;
+				invocation.received();
+				if (total + chunk.byteLength > body.byteLength) {
+					const size = Math.max(total + chunk.byteLength, body.byteLength * 2);
+					const longer = new Uint8Array(Math.min(size, limit));
+					longer.set(body);
+					body = longer;
 				}
 				body.set(chunk, total);
 				total += chunk.byteLength;
@@ -130,7 +149,7 @@ async function fetchResponse(
 		return {
 			status: response.status,
 			url: request.url,
-			contentType: response.headers.get("content-type") ?? "",
+			contentType,
 			headers: Object.fromEntries(response.headers),
 			body: body.slice(0, total),
 		};
@@ -163,6 +182,7 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 		throw new PluginError("INVALID_INPUT");
 	}
 	let active = 0;
+	/** With a report the call is a draft, which may take as long as its server shows work. */
 	async function invoke<T>(
 		context: RequestContext,
 		work: (invocation: Invocation) => Promise<T>,
@@ -172,16 +192,18 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 		active++;
 		const controller = new AbortController();
 		const signal = AbortSignal.any([context.signal, controller.signal]);
+		const stop = (): void => controller.abort();
+		const totalMs = report ? HOST_DRAFT_TOTAL_TIMEOUT_MS : COMPATIBLE_CALL_TIMEOUT_MS;
+		const idleMs = report ? HOST_DRAFT_IDLE_TIMEOUT_MS : COMPATIBLE_CALL_TIMEOUT_MS;
 		const started = performance.now();
+		let heard = started;
+		const within = (since: number, limit: number): boolean => {
+			const elapsed = performance.now() - since;
+			return elapsed >= 0 && elapsed < limit;
+		};
 		const check = (): void => {
-			const elapsed = performance.now() - started;
-			if (
-				signal.aborted ||
-				!Number.isFinite(elapsed) ||
-				elapsed < 0 ||
-				elapsed >= COMPATIBLE_CALL_TIMEOUT_MS
-			) {
-				controller.abort();
+			if (signal.aborted || !within(started, totalMs) || !within(heard, idleMs)) {
+				stop();
 				throw new CompatibleError("ABORTED");
 			}
 		};
@@ -192,7 +214,8 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 		const abort = (): void => rejectEnd(new CompatibleError("ABORTED"));
 		signal.addEventListener("abort", abort, { once: true });
 		if (signal.aborted) abort();
-		const deadline = setTimeout(() => controller.abort(), COMPATIBLE_CALL_TIMEOUT_MS);
+		const total = setTimeout(stop, totalMs);
+		const idle = setTimeout(stop, idleMs);
 		let pendingProgress: Promise<void> | undefined;
 		const progress = (value: number): Promise<void> => {
 			if (!report) return Promise.resolve();
@@ -208,23 +231,26 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 			void pending.then(settled, settled);
 			return pending;
 		};
-		const heartbeat = report
-			? setInterval(() => {
-					if (!pendingProgress) void progress(0).catch(() => controller.abort());
-				}, COMPATIBLE_PROGRESS_INTERVAL_MS)
-			: undefined;
-		const invocation: Invocation = { signal, ended, check };
+		let reported: number | undefined;
+		const received = (): void => {
+			if (!report) return;
+			heard = performance.now();
+			idle.refresh();
+			if (pendingProgress) return;
+			if (reported !== undefined && within(reported, COMPATIBLE_PROGRESS_INTERVAL_MS)) return;
+			reported = heard;
+			void progress(0).catch(stop);
+		};
+		const invocation: Invocation = { signal, ended, check, received };
 		const running = (async () => {
 			try {
 				check();
-				await progress(0);
 				const result = await work(invocation);
 				check();
 				await progress(1);
 				check();
 				return result;
 			} finally {
-				clearInterval(heartbeat);
 				await pendingProgress?.catch(() => {});
 				// A retired caller cannot free capacity while its fetch, reader or progress is pending.
 				active--;
@@ -235,12 +261,13 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 		} catch (error) {
 			throw pluginFailure(compatibleFailure(error, signal));
 		} finally {
-			clearTimeout(deadline);
-			clearInterval(heartbeat);
+			clearTimeout(total);
+			clearTimeout(idle);
 			signal.removeEventListener("abort", abort);
-			controller.abort();
+			stop();
 		}
 	}
+	const answer = (contentType: string): number => answerLimit(core.config.format, contentType);
 	return defineAiProviderPlugin({
 		manifest,
 		describe: () => core.describe(),
@@ -252,13 +279,17 @@ export function createPlugin(instance: PluginInstance): PluginEntry {
 			invoke(context, async (call) => {
 				if (input.model !== undefined && input.model !== core.config.model)
 					throw new CompatibleError("INVALID_INPUT");
-				return core.probe((request) => fetchResponse(request, context, call), call.signal);
+				return core.probe((request) => fetchResponse(request, context, call, answer), call.signal);
 			}),
 		generateDraft: (input, context) =>
 			invoke(
 				context,
 				(call) =>
-					core.generate(input, (request) => fetchResponse(request, context, call), call.signal),
+					core.generate(
+						input,
+						(request) => fetchResponse(request, context, call, answer),
+						call.signal,
+					),
 				(value, total) => context.progress(value, total),
 			),
 	});

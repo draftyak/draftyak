@@ -142,6 +142,10 @@ describe("the plugins of a composition", () => {
 		refused(bringing([{ ...plan, id: own.id }]));
 		for (const profile of own.profiles) refused(bringing([{ ...plan, profiles: [profile] }]));
 	});
+
+	it.each(builtinRegistrations)("can't take the hub's own profile $profile", ({ profile }) =>
+		refused(bringing([{ ...plan, profiles: [...plan.profiles, profile] }])),
+	);
 });
 
 it("hands a module exactly these hub functions", () => {

@@ -16,6 +16,7 @@ import {
 	draftingFixture,
 	type MailInput,
 	MODEL,
+	OWNER,
 	refused,
 } from "./drafting-fixture.ts";
 
@@ -107,6 +108,45 @@ describe("what a model is shown", () => {
 		const handle = capture(selection);
 		expect(shown(selection)).toEqual(["DYTEST kept", "DYTEST answered"]);
 		expect(current(handle).draft.rev).toBe(1);
+	});
+
+	it("is no mail that nobody it answers has sent or got", async () => {
+		const { threadId, stored, selection } = await thread(
+			"aside",
+			{ at: 1_000, text: "DYTEST what is the price?" },
+			{ at: 2_000, text: "DYTEST 40 at the very least", from: OWNER, to: "mate@example.invalid" },
+			{ at: 3_000, text: "DYTEST ask for 60", from: "mate@example.invalid" },
+			{
+				at: 4_000,
+				text: "DYTEST soon",
+				from: OWNER,
+				to: "x@example.invalid",
+				cc: "SENDER@example.invalid",
+			},
+			{ at: 5_000, text: "DYTEST and now?" },
+		);
+		expect(shown(selection)).toEqual([
+			"DYTEST what is the price?",
+			"DYTEST soon",
+			"DYTEST and now?",
+		]);
+		const { prepared } = f.prompts.data(capture(selection));
+		expect(prepared).toMatchObject({ includedMessages: 3, omittedMessages: 2 });
+		expect(prepared.request.prompt).not.toMatch(/DYTEST (?:40|ask)/);
+
+		const to = (...people: string[]) => {
+			const content = { to: people, cc: [], bcc: [] };
+			const binding = f.draft({ conversationId: stored[0]?.conversationId ?? "", content });
+			return shown(f.selection(binding, { threadId }));
+		};
+		// The mail that is answered is there whoever the reply goes to.
+		expect(to("mate@example.invalid")).toEqual([
+			"DYTEST 40 at the very least",
+			"DYTEST ask for 60",
+			"DYTEST and now?",
+		]);
+		expect(to("sender@example.invalid", OWNER.replace("owner", "OWNER"))).toHaveLength(3);
+		expect(to(OWNER)).toHaveLength(5);
 	});
 
 	it("keeps the mail inside its block and the owner's words outside", async () => {

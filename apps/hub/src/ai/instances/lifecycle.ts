@@ -1,8 +1,22 @@
 type Awaitable<Value> = Value | PromiseLike<Value>;
 
+/**
+ * Ends what a kind still holds for an instance, and answers with a notice for the owner if something
+ * is left. It does so at every call, not only the first time, because the hub keeps a notice only
+ * while it runs. Once the signal aborts nobody waits any more: an answer given then still counts,
+ * unless the hub is closing.
+ */
 export type BeforeRemoveHandler<Instance = unknown> = (
 	instance: Instance,
+	signal?: AbortSignal,
 ) => Awaitable<string | undefined>;
+
+export interface BeforeRemoveOptions {
+	/** Handed to every callback. */
+	readonly signal?: AbortSignal;
+	/** Gets each notice as it comes: also beside a failure, and after `signal` has aborted. */
+	readonly onNotice?: (notice: string) => void;
+}
 
 export type InstanceHostsProvider<Instance = unknown> = (
 	instance: Instance,
@@ -41,7 +55,10 @@ export interface InstanceLifecycleRegistry<Instance = unknown> {
 		kind: string,
 		hostsFor: InstanceHostsProvider<Instance>,
 	) => () => void;
-	readonly beforeRemove: (instance: Instance) => Promise<readonly string[]>;
+	readonly beforeRemove: (
+		instance: Instance,
+		options?: BeforeRemoveOptions,
+	) => Promise<readonly string[]>;
 	readonly destinationData: (
 		instance: Instance,
 		pluginEgress: readonly string[],
@@ -50,13 +67,27 @@ export interface InstanceLifecycleRegistry<Instance = unknown> {
 
 /** The registering half of one registry, for code that may add callbacks but never run them. */
 export interface InstanceLifecycleRegistrar<Instance = unknown> {
+	/**
+	 * Adds what a module does before an instance goes. It is asked about every instance, also one of
+	 * another kind. It decides by its own rows for the id and the credential they name, never by the
+	 * hub's lookup, which can't tell while the plugins aren't open. If the module itself can't tell,
+	 * it throws, and nothing is deleted.
+	 *
+	 * From the first call for an id on, the module ends a sign-in or a renewal that is under way for
+	 * it and stores no more credentials for it, since the vault takes one for an id without an
+	 * instance. A second call can come while the first still runs, and answers once both are done.
+	 *
+	 * What the module still has to end stands in its own rows, from before it asks the provider until
+	 * that is confirmed or the instance is gone. Until then it gives its notice at every call, also
+	 * after a restart. The owner gets it once.
+	 */
 	registerBeforeRemove(kind: string, handler: BeforeRemoveHandler<Instance>): void;
 	registerInstanceHosts(kind: string, hostsFor: InstanceHostsProvider<Instance>): void;
 }
 
 interface Registration<Instance, Value> {
 	readonly kind: string;
-	readonly callback: (instance: Instance) => Awaitable<Value>;
+	readonly callback: (instance: Instance, signal?: AbortSignal) => Awaitable<Value>;
 }
 
 /** A version changes with every registration and with each one that is taken back. */
@@ -91,7 +122,7 @@ interface HostsOutcome {
 function register<Instance, Value>(
 	registrations: Set<Registration<Instance, Value>>,
 	kind: string,
-	callback: (instance: Instance) => Awaitable<Value>,
+	callback: Registration<Instance, Value>["callback"],
 	changed: () => void,
 ): () => void {
 	if (typeof kind !== "string" || kind.length === 0) {
@@ -129,12 +160,15 @@ function copyHosts(value: unknown): readonly string[] | undefined {
 async function settleNotice<Instance>(
 	{ kind, callback }: Registration<Instance, string | undefined>,
 	instance: Instance,
+	{ signal, onNotice }: BeforeRemoveOptions,
 ): Promise<NoticeOutcome> {
 	try {
-		const notice = await callback(instance);
+		const notice = await callback(instance, signal);
 		if (notice === undefined) return {};
-		if (typeof notice === "string" && notice.length > 0) return { notice };
-		return { failure: { kind, code: "invalid-result" } };
+		if (typeof notice !== "string" || notice.length === 0)
+			return { failure: { kind, code: "invalid-result" } };
+		onNotice?.(notice);
+		return { notice };
 	} catch {
 		return { failure: { kind, code: "callback-rejected" } };
 	}
@@ -188,11 +222,16 @@ function registryOf<Instance>(
 			own.hostsVersion = {};
 		});
 
-	const beforeRemove = async (instance: Instance): Promise<readonly string[]> => {
+	const beforeRemove = async (
+		instance: Instance,
+		options: BeforeRemoveOptions = {},
+	): Promise<readonly string[]> => {
 		const versions = scopes.map((scope) => scope.beforeVersion);
 		const snapshot = scopes.flatMap((scope) => [...scope.beforeHandlers]);
 		// Each job settles its own exception; one failure cannot shorten the barrier.
-		const outcomes = await Promise.all(snapshot.map((entry) => settleNotice(entry, instance)));
+		const outcomes = await Promise.all(
+			snapshot.map((entry) => settleNotice(entry, instance, options)),
+		);
 		const notices: string[] = [];
 		const failures: LifecycleFailure[] = [];
 		for (const outcome of outcomes) {

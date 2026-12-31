@@ -1,0 +1,49 @@
+.suggest-reply {
+	display: grid;
+	justify-items: start;
+	gap: 0.5rem;
+	min-inline-size: 0;
+	margin-block: 0.75rem;
+	overflow-wrap: anywhere;
+}
+
+.suggest-reply :is(h3, h4, p, dl) {
+	margin: 0;
+}
+
+.suggest-reply [role="alert"] {
+	padding-inline-start: 0.75rem;
+	border-inline-start: 0.25rem solid currentColor;
+}
+
+.suggest-reply textarea {
+	box-sizing: border-box;
+	inline-size: 100%;
+	min-block-size: 4rem;
+	font: inherit;
+}
+
+.suggest-reply button {
+	min-block-size: 2.75rem;
+	padding: 0.5rem 0.75rem;
+	font: inherit;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.suggest-reply button[aria-disabled="true"] {
+	opacity: 0.6;
+}
+
+.suggest-reply dt {
+	margin-block-start: 0.5rem;
+	font-weight: bold;
+}
+
+.suggest-reply dd {
+	margin-inline-start: 0;
+}
+
+.suggest-reply__words {
+	white-space: pre-wrap;
+}

@@ -60,7 +60,7 @@ const STOP = "Stop allowing DYTEST cloud for dytest-mail";
 const CONTINUE = "Continue in the approval window";
 const SINCE: RoutingPermission = { providerId: CLOUD.id, since: 0, lapsed: null };
 const AGAIN =
-	"The hub keeps that permission, and it counts again if the provider goes back to what it was.";
+	"The hub keeps that permission, and it counts again once the address leads back to where it did then.";
 const TIME = displayTime(0);
 const MAIL = "dytest-mail (Gmail, owner@example.invalid)";
 const CHAT = "dytest-chat (Slack, workspace T0DYTEST)";
@@ -164,6 +164,55 @@ describe("where an account's content may go", () => {
 		expect(within(row(LOCAL)).queryByRole("button", { name: /^(?:Allow|Stop)/ })).toBeNull();
 	});
 
+	it.each<[string, RoutingAccount["routing"]]>([
+		["tells", routing()],
+		["doesn't tell", null],
+	])(
+		"is no provider while none is set up, also where the hub %s what the account allows",
+		async (_case, known) => {
+			const accounts = [{ account: account("email"), routing: known }];
+			const none = { accounts, providers: [] };
+			const text = `${MAIL}No AI provider is set up yet, so none gets this account's content.`;
+			const { rerender } = render(<AiRoutingScreen {...props(none)} />);
+			expect(section(MAIL).textContent).toBe(`${text}Set up an AI provider`);
+			const list = screen.getByRole("heading", { name: "AI providers" });
+			await press("Set up an AI provider");
+			expect(document.activeElement).toBe(list);
+			// The button goes away once another device has added the first provider.
+			const elsewhere = button("Add a provider: Messages API");
+			for (const movedOn of [false, true]) {
+				rerender(<AiRoutingScreen {...props(none)} />);
+				(movedOn ? elsewhere : button("Set up an AI provider")).focus();
+				rerender(<AiRoutingScreen {...props({ accounts })} />);
+				expect(section(MAIL).textContent).not.toContain("Set up an AI provider");
+				expect(document.activeElement).toBe(movedOn ? elsewhere : list);
+			}
+			rerender(<AiRoutingScreen {...props({ ...none, can: { ...EVERYTHING, add: false } })} />);
+			expect(section(MAIL).textContent).toBe(text);
+		},
+	);
+
+	it.each<[string, NonNullable<RoutingAccount["routing"]>, string]>([
+		["allows", routing([SINCE]), "may go to: this computer, a provider this page can't show"],
+		["chose", routing([], CLOUD.id), "A provider this page can't show drafts for this account."],
+	])(
+		"isn't called none while the list lacks a provider that the owner %s",
+		(_case, known, text) => {
+			const accounts = [{ account: account("email"), routing: known }];
+			render(<AiRoutingScreen {...props({ accounts, providers: [] })} />);
+			expect(section(MAIL).textContent).toContain(text);
+			expect(section(MAIL).textContent).not.toContain("none gets this account's content");
+		},
+	);
+
+	it("is left open only where the hub gave no answer for the account", () => {
+		const accounts = [{ account: account("email"), routing: null }];
+		render(<AiRoutingScreen {...props({ accounts })} />);
+		expect(section(MAIL).textContent).toBe(
+			`${MAIL}DraftYak can't tell which providers may get this account's content. Try again later.`,
+		);
+	});
+
 	it("names each provider the owner allowed for that account only, and since when", () => {
 		const accounts = [...allowed, { account: account("chat"), routing: routing() }];
 		render(<AiRoutingScreen {...props({ accounts })} />);
@@ -176,11 +225,7 @@ describe("where an account's content may go", () => {
 	});
 
 	it.each<[NonNullable<RoutingPermission["lapsed"]>, Partial<RoutingProvider>, string]>([
-		[
-			"provider",
-			{ endpoint: "https://other.example.invalid/" },
-			`its name, address or settings have changed since. ${AGAIN}`,
-		],
+		["provider", { destination: "cloud" }, `its address leads somewhere else now. ${AGAIN}`],
 		["account", {}, "this account has changed since."],
 		["device", {}, "the device you used can't allow providers any more."],
 		[
@@ -351,6 +396,15 @@ describe("where an account's content may go", () => {
 		expect(made.withdrawPermission).toHaveBeenCalledOnce();
 	});
 
+	it("says what ends a permission, and what only makes it wait", () => {
+		render(<AiRoutingScreen {...props()} />);
+		expect(document.body.textContent).toContain(
+			"Once the account changes, or the provider's address or your answer about its training, " +
+				"you have to allow it again. If the address only leads somewhere else for a while, your " +
+				"permission waits until it leads back.",
+		);
+	});
+
 	it("doesn't claim this computer only when a permission names an unlisted provider", () => {
 		render(<AiRoutingScreen {...props({ accounts: allowed, providers: [LOCAL] })} />);
 		expect(section(MAIL).textContent).toContain("this computer, a provider this page can't show");
@@ -358,12 +412,14 @@ describe("where an account's content may go", () => {
 
 	it("offers no permission for an account that isn't active", () => {
 		const accounts = [{ account: account("email", "paused"), routing: routing() }];
-		render(<AiRoutingScreen {...props({ accounts })} />);
+		const { rerender } = render(<AiRoutingScreen {...props({ accounts })} />);
 		expect(within(row(CLOUD)).queryByRole("button")).toBeNull();
-		expect(section(MAIL).textContent).toContain(
+		const text =
 			"Until it is, no provider gets its content and you can't allow one. " +
-				"What you allowed before doesn't come back by itself: you have to allow it again.",
-		);
+			"What you allowed before doesn't come back by itself: you have to allow it again.";
+		expect(section(MAIL).textContent).toContain(text);
+		rerender(<AiRoutingScreen {...props({ accounts, providers: [] })} />);
+		expect(section(MAIL).textContent).toContain(text);
 	});
 });
 
@@ -591,20 +647,23 @@ describe("allowing a provider", () => {
 });
 
 describe("stopping", () => {
-	it.each<[string, Partial<RoutingProvider>, string]>([
+	it.each<[string, Partial<RoutingProvider>, string, string]>([
 		[
-			"may train now",
-			{ training: "may-train" },
-			"Not allowed, because it may train on your content",
+			"leads into the local network now",
+			{ destination: "local-network" },
+			"Not allowed, because this kind of provider works only on the internet",
+			` ${AGAIN}`,
 		],
 		[
 			"is on this computer now",
 			{ hosted: false, mode: "none", destination: "local" },
 			"Allowed by default, because it runs on this computer",
+			` ${AGAIN}`,
 		],
+		["is being removed", { state: "removing" }, "Not allowed, because it is being removed", ""],
 	])(
-		"withdraws a permission that can count again for a provider that %s",
-		async (_case, facts, text) => {
+		"withdraws a permission that the hub still keeps for a provider that %s",
+		async (_case, facts, text, again) => {
 			const made = intents();
 			const lapsed = [
 				{
@@ -616,7 +675,7 @@ describe("stopping", () => {
 			render(
 				<AiRoutingScreen {...props({ accounts: lapsed, intents: made, providers: [provider] })} />,
 			);
-			expect(state(provider)).toBe(`${text}. You allowed it on ${TIME.text}. ${AGAIN}`);
+			expect(state(provider)).toBe(`${text}. You allowed it on ${TIME.text}.${again}`);
 			expect(screen.queryByRole("button", { name: ALLOW })).toBeNull();
 			expect(described(button(STOP))).toBe(MAIL);
 			await press(STOP);
@@ -756,6 +815,14 @@ const MODEL = /^Model/;
 const ADD_KEYED = "Add it and open the approval window";
 const ADD_SERVER = "Add a provider: Chat Completions API";
 const alerts = (): string[] => screen.queryAllByRole("alert").map((node) => node.textContent ?? "");
+/** Whether the open form says who gets the messages at an address, and which address to write. */
+const hints = (): boolean[] =>
+	[
+		"For each draft, whatever program listens at that address gets the conversation. The hub " +
+			"can't tell whether it is your model server.",
+		"For a server on this computer, write its number, 127.0.0.1, and not a name. The hub " +
+			"doesn't read this computer's own list of names.",
+	].map((text) => screen.getByRole("dialog").textContent?.includes(text) ?? false);
 
 function fill(name = "DYTEST new"): void {
 	type(NAME, name);
@@ -796,9 +863,11 @@ describe("adding a provider", () => {
 			const panel = screen.getByRole("dialog");
 			expect(panel.textContent).toContain("This page never sees one");
 			expect(panel.textContent).toContain("until you also allow it for an account");
-			expect(section("AI providers").textContent).toContain(
+			const before = section("AI providers").textContent;
+			expect(before).toContain(
 				"You enter or replace the key in the approval window of the DraftYak desktop app, never on this page.",
 			);
+			expect(before).not.toContain("This isn't available in this version of DraftYak.");
 			const fields = [...panel.querySelectorAll("input, textarea, select")];
 			expect(fields.map((element) => element.getAttribute("type"))).toEqual([
 				"text",
@@ -881,6 +950,44 @@ describe("adding a provider", () => {
 			allowPlaintextLan: false,
 		});
 		expect(section("AI providers").textContent).toContain("DYTEST new was added.");
+	});
+
+	it("lets the accounts use a server on this computer only after the answer that it doesn't train", async () => {
+		render(<AiRoutingScreen {...props()} />);
+		await press(ADD_SERVER);
+		const works =
+			"It needs no API key and works only on this computer, the one your DraftYak hub runs on.";
+		const told = (): string | undefined =>
+			within(screen.getByRole("dialog"))
+				.getByText((text) => text.startsWith(works))
+				.textContent?.trim();
+		expect(told()).toBe(works);
+		answerTraining(MAY);
+		expect(told()).toBe(
+			`${works} Your accounts can't use it as long as it may train on your content.`,
+		);
+		answerTraining(NO);
+		expect(told()).toBe(`${works} Your accounts may use it once it's added.`);
+	});
+
+	it("says who gets the messages at an address on this computer", async () => {
+		render(<AiRoutingScreen {...props()} />);
+		await press(ADD_SERVER);
+		expect(hints()).toEqual([true, false]);
+		pick("Server", "other");
+		expect(hints()).toEqual([false, true]);
+		for (const [typed, local] of [
+			["http://127.0.0.1:9000", true],
+			["https://192.168.0.2", false],
+			[" http://[::1]:9000 ", true],
+			["http://localhost:9000", false],
+		] as const) {
+			type("Address", typed);
+			expect(hints()).toEqual([local, true]);
+		}
+		await press("Cancel");
+		await press("Add a provider: Messages API");
+		expect(hints()).toEqual([false, false]);
 	});
 
 	it.each([
@@ -999,6 +1106,9 @@ describe("adding a provider", () => {
 		expect(document.body.textContent).toContain(
 			"This page is open without the approval window of the DraftYak desktop app.",
 		);
+		expect(document.body.textContent).toContain(
+			"Turn that plugin on once under Plugins in the desktop app, with your PIN.",
+		);
 		expect(screen.queryByRole("button", { name: /^(?:Allow|Enter the key)/ })).toBeNull();
 		expect(screen.queryByRole("button", { name: /(?:Messages|Responses) API$/ })).toBeNull();
 		expect(openAddProvider({ plugin: "ai-messages-api", mode: "api-key" })).toBe(false);
@@ -1006,8 +1116,35 @@ describe("adding a provider", () => {
 		pick("Server", "other");
 		type("Address", "https://192.168.0.2");
 		fill();
-		await press(ADD_KEYED);
-		expect(alerts()).toEqual([expect.stringMatching(/^A server on another computer needs/)]);
+		const reason =
+			"A server on another computer needs an API key, and only the approval window of the desktop app takes one.";
+		expect(screen.getByRole("dialog").textContent).toContain(reason);
+		await press("Add it");
+		expect(alerts()).toEqual([reason]);
+		expect(calls(made)).toBe(0);
+	});
+
+	it("asks for no key that this version can't take, and adds nothing that needs one", async () => {
+		const made = intents();
+		const can = { ...EVERYTHING, enterKey: false };
+		render(<AiRoutingScreen {...props({ can, intents: made, providers: [CLOUD] })} />);
+		expect(screen.queryByRole("button", { name: /^Enter the key/ })).toBeNull();
+		const { textContent } = section("AI providers");
+		for (const what of ["Entering its key", "Adding a provider that needs your own API key"])
+			expect(textContent).toContain(`${what}: This isn't available in this version of DraftYak.`);
+		expect(textContent).not.toContain("You enter or replace the key");
+		expect(screen.queryByRole("button", { name: /(?:Messages|Responses) API$/ })).toBeNull();
+		expect(openAddProvider({ plugin: "ai-messages-api", mode: "api-key" })).toBe(false);
+		await press(ADD_SERVER);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.2");
+		fill();
+		const reason =
+			"A server on another computer needs an API key, and this version of DraftYak can't take one.";
+		expect(screen.getByRole("dialog").textContent).toContain(reason);
+		expect(screen.getByRole("dialog").textContent).not.toContain("takes the key");
+		await press("Add it");
+		expect(alerts()).toEqual([reason]);
 		expect(calls(made)).toBe(0);
 	});
 
@@ -1031,6 +1168,7 @@ describe("adding a provider", () => {
 	it("offers nothing that this version can't do", () => {
 		const can: RoutingAbilities = {
 			approvalWindow: true,
+			enterKey: false,
 			permissions: false,
 			withdraw: false,
 			choose: false,
@@ -1039,15 +1177,15 @@ describe("adding a provider", () => {
 			remove: false,
 		};
 		const accounts = [{ account: account("email"), routing: null }];
-		render(<AiRoutingScreen {...props({ accounts, can, providers: [LOCAL] })} />);
+		render(<AiRoutingScreen {...props({ accounts, can })} />);
 		expect(screen.queryByRole("button")).toBeNull();
 		expect(section("AI providers").textContent).toContain(
 			"Adding a provider: This isn't available in this version of DraftYak.",
 		);
-		expect(section(MAIL).textContent).toContain(
-			"This isn't available in this version of DraftYak.",
+		expect(section("AI providers").textContent).not.toContain("Adding a provider that needs");
+		expect(section(MAIL).textContent).toBe(
+			`${MAIL}This version of DraftYak doesn't show which providers may get this account's content.`,
 		);
-		expect(section(MAIL).textContent).not.toContain("this computer only");
 	});
 
 	it("opens from elsewhere only for a known plugin and mode while the screen is shown", () => {
@@ -1140,6 +1278,9 @@ describe("a provider of a plugin that came with a billing mode", () => {
 		expect(screen.queryByRole("button", { name: ADD_PLAN })).toBeNull();
 		act(addPlan);
 		expect(button(ADD_PLAN)).toBeTruthy();
+		// It has no key.
+		rerender(<AiRoutingScreen {...props({ can: { ...EVERYTHING, enterKey: false } })} />);
+		expect(button(ADD_PLAN)).toBeTruthy();
 		rerender(<AiRoutingScreen {...props({ can: { ...EVERYTHING, approvalWindow: false } })} />);
 		expect(screen.queryByRole("button", { name: ADD_PLAN })).toBeNull();
 		expect(openAddProvider({ plugin: "dytest-ai", mode: PLAN.mode })).toBe(false);
@@ -1178,7 +1319,9 @@ describe("an existing provider", () => {
 		pick("Server", "other");
 		expect(screen.getByRole("dialog").textContent).toContain(warning);
 		type("Address", "http://192.168.0.3");
+		answerTraining(MAY);
 		await press("Save");
+		expect(alerts()).toEqual([expect.stringMatching(/unencrypted connection/)]);
 		expect(calls(made)).toBe(0);
 		type("Address", "https://192.168.0.3");
 		answerTraining(MAY);
@@ -1196,6 +1339,120 @@ describe("an existing provider", () => {
 		expect(section("AI providers").textContent).toContain(needed);
 		await press("Enter the key for DYTEST network");
 		expect(section("AI providers").textContent).not.toContain("Saved.");
+	});
+
+	/** Whether "No" and "It may" are chosen. */
+	const answers = (): boolean[] =>
+		screen.getAllByRole<HTMLInputElement>("radio").map(({ checked }) => checked);
+
+	it("asks about training again for a new address, and sends the same answer with it", async () => {
+		const made = intents();
+		render(<AiRoutingScreen {...only({ intents: made })} />);
+		await press(change);
+		expect(answers()).toEqual([true, false]);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.3");
+		expect(answers()).toEqual([false, false]);
+		await press("Save");
+		fireEvent.submit(button("Save"));
+		expect(calls(made)).toBe(0);
+		answerTraining(NO);
+		await press("Save");
+		expect(made.changeProvider).toHaveBeenCalledExactlyOnceWith(NETWORK.id, {
+			configurationRevision: 7,
+			training: "no-train",
+			server: {
+				endpoint: "https://192.168.0.3/v1/chat/completions",
+				format: "json_schema",
+				allowPlaintextLan: false,
+			},
+		});
+	});
+
+	const AGAIN_WITH_PIN = "allow it again with your PIN and choose it again, for each account.";
+	const AGAIN_HERE = "choose it again for each account.";
+	const said = (): string | null => screen.getByRole("dialog").textContent;
+
+	it("says that a new address ends the permissions, and what every account needs then", async () => {
+		render(<AiRoutingScreen {...only()} />);
+		await press(change);
+		const ends =
+			"It also ends every account's permission and choice for it, and the old address doesn't " +
+			"bring them back. You answer about training again here, and then you ";
+		expect(said()).not.toContain("It also ends");
+		pick("Server", "http://127.0.0.1:8080");
+		expect(said()).toContain(ends + AGAIN_HERE);
+		pick("Server", "other");
+		type("Address", "https://192.168.0.3");
+		expect(said()).toContain(ends + AGAIN_WITH_PIN);
+		type("Address", "https://192.168.0.2");
+		expect(said()).not.toContain("It also ends");
+	});
+
+	it.each<[string, RoutingProvider, string]>([
+		["on another computer", NETWORK, AGAIN_WITH_PIN],
+		["on this computer", LOCAL, AGAIN_HERE],
+	])(
+		"says the same when a provider %s turns out to train on what it gets",
+		async (_case, provider, again) => {
+			render(<AiRoutingScreen {...props({ providers: [provider] })} />);
+			await press(`Change ${provider.name}`);
+			const ends =
+				"This answer ends every account's permission and choice for this provider. If you can " +
+				`answer no again later, that doesn't bring them back: you then ${again}`;
+			expect(said()).not.toContain("This answer ends");
+			answerTraining(MAY);
+			expect(said()).toContain(ends);
+			answerTraining(NO);
+			expect(said()).not.toContain("This answer ends");
+		},
+	);
+
+	it("announces no end when the answer about training was the same before", async () => {
+		const providers: RoutingProvider[] = [{ ...NETWORK, training: "may-train" }];
+		render(<AiRoutingScreen {...only({ providers })} />);
+		await press(change);
+		for (const answer of [NO, MAY]) {
+			answerTraining(answer);
+			expect(said()).not.toContain("This answer ends");
+		}
+	});
+
+	it.each<[RoutingProvider["training"], boolean[]]>([
+		["no-train", [true, false]],
+		["may-train", [false, true]],
+	])("brings the answer %s back with the old address", async (training, old) => {
+		const made = intents();
+		const providers = [{ ...NETWORK, training }];
+		render(<AiRoutingScreen {...only({ intents: made, providers })} />);
+		await press(change);
+		pick("Server", "http://127.0.0.1:8080");
+		expect(answers()).toEqual([false, false]);
+		pick("Server", "");
+		expect(answers()).toEqual(old);
+		pick("Server", "other");
+		expect(answers()).toEqual([false, false]);
+		type("Address", "https://192.168.0.2");
+		expect(answers()).toEqual(old);
+		pick("Server", "");
+		await press("Save");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(calls(made)).toBe(0);
+	});
+
+	it("counts an answer about training for no other address", async () => {
+		render(<AiRoutingScreen {...only()} />);
+		await press(change);
+		pick("Server", "http://127.0.0.1:8080");
+		answerTraining(NO);
+		pick("Answer format", "json_object");
+		expect(answers()).toEqual([true, false]);
+		pick("Server", "http://127.0.0.1:1234");
+		expect(answers()).toEqual([false, false]);
+		pick("Server", "other");
+		answerTraining(NO);
+		type("Address", "https://192.168.0.3");
+		expect(answers()).toEqual([false, false]);
 	});
 
 	it("neither warns nor asks for the key when only the answer format changes", async () => {
@@ -1238,6 +1495,16 @@ describe("an existing provider", () => {
 		await act(async () => answer("done"));
 		expect(screen.getByRole("dialog", { name: "Add a provider: Responses API" })).toBeTruthy();
 		expect(section("AI providers").textContent).toContain("DYTEST new was added");
+	});
+
+	it("says who gets the messages at a new address on this computer", async () => {
+		render(<AiRoutingScreen {...only({ providers: [LOCAL] })} />);
+		await press("Change DYTEST desk");
+		expect(hints()).toEqual([false, false]);
+		pick("Server", "http://127.0.0.1:1234");
+		expect(hints()).toEqual([true, false]);
+		pick("Server", "other");
+		expect(hints()).toEqual([false, true]);
 	});
 
 	it("doesn't offer another address for a hosted provider", async () => {
@@ -1421,13 +1688,30 @@ describe("an existing provider", () => {
 		}
 	});
 
-	it("says in an open panel that the facts have changed", async () => {
+	it("says in an open panel that the facts have changed, and takes no focus from elsewhere", async () => {
 		const { rerender } = render(<AiRoutingScreen {...props()} />);
+		const changeTo = (revision: number): void =>
+			rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, revision }] })} />);
+		const box = () => screen.getByRole<HTMLInputElement>("checkbox");
 		await press(ALLOW);
-		const news = "DYTEST cloud or this account has changed since you opened this.";
-		expect(screen.getByRole("dialog").textContent).not.toContain(news);
-		rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, revision: 2 }] })} />);
-		expect(screen.getByRole("dialog").textContent).toContain(news);
+		expect(alerts()).toEqual([]);
+		fireEvent.click(box());
+		box().focus();
+		changeTo(2);
+		const news =
+			"DYTEST cloud or this account has changed since you opened this. Check what it says now.";
+		expect(alerts()).toEqual([news]);
+		expect(box().checked).toBe(false);
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { name: `Allow DYTEST cloud to get content from ${MAIL}` }),
+		);
+		const elsewhere = button("Change DYTEST cloud");
+		elsewhere.focus();
+		fireEvent.click(box());
+		changeTo(3);
+		expect(alerts()).toEqual([news]);
+		expect(box().checked).toBe(false);
+		expect(document.activeElement).toBe(elsewhere);
 	});
 });
 
@@ -1458,7 +1742,10 @@ describe("the provider that drafts", () => {
 	it.each<[NonNullable<RoutingAccount["routing"]>["refusal"], string]>([
 		["not-chosen", "No AI provider drafts for this account."],
 		["account", "No AI provider drafts for this account, because it isn't active."],
-		["provider", "because the one you chose was changed or removed."],
+		[
+			"provider",
+			"because the one you chose isn't in use any more, or its address leads somewhere else now.",
+		],
 		["not-allowed", "because the one you chose isn't allowed for it now."],
 		["unavailable", "The hub can't tell which AI provider drafts for this account."],
 	])("is missing for the reason %s", (refusal, text) => {

@@ -7,6 +7,7 @@ import type {
 /** A window and a hub that can do all that the routing screen knows. */
 export const EVERYTHING: RoutingAbilities = {
 	approvalWindow: true,
+	enterKey: true,
 	permissions: true,
 	withdraw: true,
 	choose: true,

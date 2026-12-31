@@ -382,6 +382,67 @@ describe("automatic drafting that was approved", () => {
 		});
 		expect(t.drafting(account)).toMatchObject({ instanceId: drafting });
 	});
+
+	it.each([
+		["withdrawal", {}, { consentWithdrawn: true, autoDraftStopped: true }],
+		["stop", serverAt("local"), { consentWithdrawn: false, autoDraftStopped: true }],
+	] as const)("ends with a %s while its rows are gone, even if they come back", async (...row) => {
+		const [by, provider, ended] = row;
+		const t = await setup();
+		const { peer } = t.f.device;
+		const [account, instance] = [t.f.createAccount(), t.providers.put(provider)];
+		const takeBack = () =>
+			by === "stop"
+				? t.policy().stopAutoDraft(peer, account)
+				: t.policy().withdraw(peer, account, instance);
+		if (by === "withdrawal") await t.approve(LOOSEN, [account, instance]);
+		await t.approve(AUTO, [account, instance]);
+		const target = t.drafting(account);
+		if (!target) throw new Error("DYTEST choice missing");
+		const given = t.events().map(({ refs }) => refs);
+
+		const putBack = ["native_provider_consents", "native_auto_drafts"].flatMap((table) =>
+			t.f.session.store
+				.read((db) => db.all<Record<string, string>>(`SELECT * FROM main.${table}`))
+				.map((held) => `INSERT INTO main.${table} VALUES('${Object.values(held).join("','")}');`),
+		);
+		tamper(t.f, "DELETE FROM main.native_provider_consents; DELETE FROM main.native_auto_drafts;");
+		expect(takeBack()).toEqual(ended);
+		expect(t.events().slice(given.length)).toMatchObject(given.map((refs) => ({ refs })));
+		tamper(t.f, putBack.join(""));
+		expect(t.draftRow()).toMatchObject({ instance_id: instance });
+		expect([t.drafting(account), t.covers(target)]).toEqual([undefined, false]);
+
+		// Nothing is left to end, so this only removes the rows.
+		expect(takeBack()).toEqual({ consentWithdrawn: false, autoDraftStopped: false });
+		expect(t.draftRow()).toBeUndefined();
+		expect(t.events()).toHaveLength(2 * given.length);
+	});
+});
+
+describe("what the owner's devices are told", () => {
+	it("is every permission given or taken back, and nothing while nothing changes", async () => {
+		const t = await setup();
+		const { peer } = t.f.device;
+		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [cloud, local] = [t.providers.put(), t.providers.put(serverAt("local"))];
+		const withdraw = (id: string) => () => t.policy().withdraw(peer, id, cloud);
+		const stop = (id: string) => () => t.policy().stopAutoDraft(peer, id);
+		expect(await t.toldBy(() => t.approve(LOOSEN, [account, cloud]))).toEqual([account]);
+		expect(await t.toldBy(() => t.approve(AUTO, [account, cloud]))).toEqual([account]);
+		expect(await t.toldBy(() => t.approve(AUTO, [other, local]))).toEqual([other]);
+		// The permission and the drafting that it allowed.
+		expect(await t.toldBy(withdraw(account))).toEqual([account, account]);
+		expect(await t.toldBy(stop(other))).toEqual([other]);
+		for (const again of [withdraw(account), withdraw(other), stop(account), stop(other)])
+			expect(await t.toldBy(again)).toEqual([]);
+		// An approval that something overtook stores nothing.
+		const waiting = await t.challenge(await t.open(LOOSEN, [account, cloud]));
+		t.providers.change(cloud, { name: "DYTEST renamed" });
+		const late = () => expect(t.accept(waiting)).rejects.toMatchObject({ code: "STALE" });
+		expect(await t.toldBy(late)).toEqual([]);
+		expect(t.told()).toEqual(t.events().map(({ refs }) => refs.account));
+	});
 });
 
 describe("the routing rule", () => {

@@ -8,6 +8,7 @@ import { createReviewController } from "../approvals/review-controller.ts";
 import { createDraftController } from "../composer/draft-controller.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
 import type { DesktopPlatform } from "../desktop/desktop-platform.ts";
+import { createSuggestions } from "../features/ai-drafting/suggestions.ts";
 import {
 	AI_CREDENTIAL_OPERATIONS,
 	type AiModuleHost,
@@ -76,6 +77,7 @@ export function mountApplication(
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
 		drafts,
+		suggestions: createSuggestions(client, drafts),
 		review: createReviewController({
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
@@ -202,6 +204,7 @@ export function mountApplication(
 		void Promise.allSettled([
 			session.close(),
 			controller.close(),
+			mail.suggestions.close(),
 			...parts.map((part) => part.close()),
 			hub.close(),
 		]).then((outcomes) => {

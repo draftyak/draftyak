@@ -99,7 +99,7 @@ function wire(format: CompatibleHttpConfig["format"], operation: Operation): Com
 	];
 	const body =
 		format === "ollama"
-			? { model: draft.model, messages, format: schema(), stream: false }
+			? { model: draft.model, messages, format: schema(), stream: true }
 			: {
 					model: draft.model,
 					messages,
@@ -110,7 +110,8 @@ function wire(format: CompatibleHttpConfig["format"], operation: Operation): Com
 									type: "json_schema",
 									json_schema: { name: "draft_output_v1", strict: true, schema: schema() },
 								},
-					stream: false,
+					stream: true,
+					stream_options: { include_usage: true },
 				};
 	return {
 		method: "POST",
@@ -201,7 +202,7 @@ describe("constructor-bound compatible HTTP policy", () => {
 		{
 			name: "stream",
 			change: (body: Record<string, unknown>) => {
-				body.stream = true;
+				body.stream = false;
 			},
 		},
 		{

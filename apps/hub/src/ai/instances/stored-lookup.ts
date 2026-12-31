@@ -22,9 +22,9 @@ export interface InstanceLookupSource {
 
 /**
  * Finds the owner's stored instances for the module that brought `credentialKinds`: only those that
- * take a credential of one of them, but in any state, since the module may have to end the sign-in
- * of one being removed. The lookup throws when `source` or its `plugins` do, which is how they say
- * that they can't be read now, and in a store callback, because it opens a read of its own.
+ * take a credential of one of them, but in any state, since the owner may still look at one being
+ * removed. The lookup throws when `source` or its `plugins` do, which is how they say that they
+ * can't tell now, and in a store callback, because it opens a read of its own.
  */
 export function createInstanceLookup(
 	credentialKinds: CredentialKindRegistry,

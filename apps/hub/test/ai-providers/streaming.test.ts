@@ -1,4 +1,5 @@
 import {
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
 	type HostFetchResult,
@@ -61,6 +62,7 @@ function transport(settleOnCancel = true) {
 	void completion.promise.catch(() => {});
 	let captured: Parameters<ProviderHttpBroker["stream"]> | undefined;
 	const start = vi.fn();
+	const progress = vi.fn();
 	const cancel = vi.fn(() => {
 		if (settleOnCancel) {
 			response.reject(new Error("Controlled transport cancelled"));
@@ -69,7 +71,7 @@ function transport(settleOnCancel = true) {
 	});
 	const stream = vi.fn<ProviderHttpBroker["stream"]>((...values) => {
 		captured = values;
-		return { response: response.promise, completion: completion.promise, start, cancel };
+		return { response: response.promise, completion: completion.promise, start, progress, cancel };
 	});
 	const broker: ProviderHttpBroker = {
 		execute: async () => {
@@ -82,6 +84,7 @@ function transport(settleOnCancel = true) {
 		broker,
 		stream,
 		start,
+		progress,
 		cancel,
 		captured: () => captured,
 		reply(result: HostFetchResult = { status: 200, headers: [], streamId: STREAM }) {
@@ -281,7 +284,7 @@ describe("bounded provider stream component", () => {
 		["zero event budget", { maxEvents: 0 }],
 		["oversized event budget", { maxEvents: 8_193 }],
 		["zero deadline", { timeoutMs: 0 }],
-		["oversized deadline", { timeoutMs: HOST_REQUEST_TIMEOUT_MS + 1 }],
+		["oversized deadline", { timeoutMs: HOST_DRAFT_TOTAL_TIMEOUT_MS + 1 }],
 		["infinite deadline", { timeoutMs: Number.POSITIVE_INFINITY }],
 		["not-a-number deadline", { timeoutMs: Number.NaN }],
 		["non-numeric deadline", { timeoutMs: "20" }],
@@ -402,13 +405,34 @@ describe("bounded provider stream component", () => {
 		}
 	});
 
-	it("expires a stalled stream at its deadline without waiting for a new chunk", async () => {
+	it.each([
+		[{ timeoutMs: 20 }, 20],
+		[undefined, HOST_REQUEST_TIMEOUT_MS],
+		[{ timeoutMs: HOST_DRAFT_TOTAL_TIMEOUT_MS }, HOST_DRAFT_TOTAL_TIMEOUT_MS],
+	])(
+		"expires a stalled stream at its deadline without waiting for a new chunk (%j)",
+		async (options, limit) => {
+			vi.useFakeTimers();
+			const f = transport(),
+				result = open(f, undefined, options);
+			await ready(f, result);
+			await vi.advanceTimersByTimeAsync(limit - 1);
+			expect(f.cancel).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(1);
+			expect(f.cancel).toHaveBeenCalledTimes(1);
+			await expect(result.completion).rejects.toBeInstanceOf(ProviderStreamBoundaryError);
+		},
+	);
+
+	it("passes a report of progress on to the broker, which has no more time for it than that", async () => {
 		vi.useFakeTimers();
 		const f = transport(),
 			result = open(f, undefined, { timeoutMs: 20 });
 		await ready(f, result);
-		await vi.advanceTimersByTimeAsync(20);
-		expect(f.cancel).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(19);
+		result.progress?.();
+		expect(f.progress).toHaveBeenCalledOnce();
+		await vi.advanceTimersByTimeAsync(1);
 		await expect(result.completion).rejects.toBeInstanceOf(ProviderStreamBoundaryError);
 	});
 

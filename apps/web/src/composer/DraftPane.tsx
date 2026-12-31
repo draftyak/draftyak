@@ -9,6 +9,8 @@ import {
 	useRef,
 	useSyncExternalStore,
 } from "react";
+import { SuggestReplyPanel } from "../features/ai-drafting/SuggestReplyPanel.tsx";
+import { type Suggestions, suggestedRevision } from "../features/ai-drafting/suggestions.ts";
 import type { InboxWorkspaceComposer } from "../inbox/InboxWorkspace.tsx";
 import { AUTHORS } from "./DraftHistory.tsx";
 import type { DraftController, DraftSnapshot, ReadyDraft } from "./draft-controller.ts";
@@ -23,6 +25,10 @@ export interface DraftPaneProps {
 	readonly conversationId: string | null;
 	/** The body of the message being answered, as the inbox shows it. */
 	readonly sourceBody?: ReactNode;
+	/** With this the owner can ask for a suggestion that becomes the draft's next revision. */
+	readonly suggestions?: Suggestions;
+	/** Shows the page where the owner chooses and sets up AI providers, if there is one. */
+	readonly onOpenProviders?: (() => void) | undefined;
 	/** With this the owner can ask for a send of the saved reply. */
 	readonly sendRequests?: SendRequests;
 	/** The owner's time zone, null while it isn't known. */
@@ -78,6 +84,15 @@ function textMessage(snapshot: ReadyDraft): Message | undefined {
 	return news(
 		`Saved as revision ${newest}.${changed ? " What you wrote since isn't saved yet." : ""}`,
 	);
+}
+
+/** A suggestion is marked as one until the owner changes it. Saving it unchanged doesn't count. */
+function originText(snapshot: ReadyDraft): string | undefined {
+	const { draft, revision, changed } = snapshot;
+	const suggested = suggestedRevision(snapshot)?.content.body;
+	return draft.state === "open" && !changed && suggested === revision.content.body
+		? "This text is a suggestion. Nobody has changed it yet."
+		: undefined;
 }
 
 function DraftNotice({
@@ -258,6 +273,8 @@ function composerSlot(
 		accountId,
 		conversationId,
 		sourceBody,
+		suggestions,
+		onOpenProviders,
 		sendRequests,
 		ownerZone = null,
 	}: Omit<DraftPaneProps, "renderInbox">,
@@ -286,6 +303,7 @@ function composerSlot(
 			host: {
 				editor: snapshot.editor,
 				field,
+				origin: originText(snapshot),
 				notice: (
 					<>
 						<DraftNotice
@@ -294,6 +312,13 @@ function composerSlot(
 							field={field}
 							onOtherDraft={onOtherDraft}
 						/>
+						{suggestions !== undefined && (
+							<SuggestReplyPanel
+								suggestions={suggestions}
+								snapshot={snapshot}
+								onOpenProviders={onOpenProviders}
+							/>
+						)}
 						{sendRequests !== undefined && (
 							<SendRequestPanel
 								requests={sendRequests}
@@ -316,6 +341,8 @@ export function DraftPane({
 	accountId,
 	conversationId,
 	sourceBody,
+	suggestions,
+	onOpenProviders,
 	sendRequests,
 	ownerZone,
 	renderInbox,
@@ -346,12 +373,31 @@ export function DraftPane({
 			void controller.openOtherDraft();
 		};
 		return composerSlot(
-			{ controller, accountId, conversationId, sourceBody, sendRequests, ownerZone },
+			{
+				controller,
+				accountId,
+				conversationId,
+				sourceBody,
+				suggestions,
+				onOpenProviders,
+				sendRequests,
+				ownerZone,
+			},
 			snapshot,
 			field,
 			openOther,
 		);
-	}, [controller, accountId, conversationId, sourceBody, sendRequests, ownerZone, snapshot]);
+	}, [
+		controller,
+		accountId,
+		conversationId,
+		sourceBody,
+		suggestions,
+		onOpenProviders,
+		sendRequests,
+		ownerZone,
+		snapshot,
+	]);
 	return (
 		<>
 			{renderInbox(composer)}

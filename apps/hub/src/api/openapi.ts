@@ -1,8 +1,19 @@
 import { GMAIL_FLOW_API_ROUTE_DESCRIPTORS } from "../channels/gmail/connection/flow-routes.ts";
+import {
+	ACCOUNT_PROVIDER_OPERATIONS,
+	ACCOUNT_PROVIDER_SCHEMA_IDS,
+} from "./account-provider-openapi.ts";
+import { AI_ACCOUNTS_BASE } from "./account-provider-paths.ts";
+import {
+	AI_INSTANCE_CHANGE_OPERATIONS,
+	AI_INSTANCE_CHANGE_SCHEMA_IDS,
+} from "./ai-instance-change-openapi.ts";
 import { AI_INSTANCE_OPERATIONS, AI_INSTANCE_SCHEMA_IDS } from "./ai-instance-openapi.ts";
 import { isAiInstancesPath } from "./ai-instance-paths.ts";
-import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS, type DraftApiParameter } from "./draft-openapi.ts";
+import { DRAFT_API_ROUTES, DRAFT_API_SCHEMA_IDS } from "./draft-openapi.ts";
 import { isDraftApiPath } from "./draft-paths.ts";
+import { DRAFT_RUN_OPERATIONS, DRAFT_RUN_SCHEMA_IDS } from "./draft-run-openapi.ts";
+import { isDraftRunPath } from "./draft-run-paths.ts";
 import {
 	AI_INSTANCE_STATE_MAX_BYTES,
 	AI_INSTANCE_STATE_PATH,
@@ -10,9 +21,14 @@ import {
 } from "./instance-state-paths.ts";
 import { LIST_OPERATIONS, LIST_SCHEMA_IDS } from "./list-openapi.ts";
 import { listMaxBytes } from "./list-paths.ts";
-import { POLICY_OPERATIONS, POLICY_SCHEMA_IDS, type PolicyApiParameter } from "./policy-openapi.ts";
+import { POLICY_OPERATIONS, POLICY_SCHEMA_IDS } from "./policy-openapi.ts";
 import { POLICY_BASE } from "./policy-paths.ts";
-import { SCHEDULING_OPERATIONS, SCHEDULING_SCHEMA_IDS } from "./scheduling-openapi.ts";
+import {
+	type DescribedOperation,
+	type DescribedParameter,
+	SCHEDULING_OPERATIONS,
+	SCHEDULING_SCHEMA_IDS,
+} from "./scheduling-openapi.ts";
 import { SCHEDULING_BASE } from "./scheduling-paths.ts";
 
 export interface NativeApiOpenApiDescriptor {
@@ -44,13 +60,8 @@ export interface NativeApiOpenApiOperation {
 	"x-draftyak-native-only": true;
 	"x-draftyak-capability": "read" | "draft" | "admin";
 	parameters?: ReadonlyArray<{
-		name:
-			| "afterId"
-			| "beforeId"
-			| "instanceId"
-			| DraftApiParameter["name"]
-			| PolicyApiParameter["name"];
-		in: "path" | "query";
+		name: DescribedParameter["name"];
+		in: DescribedParameter["in"];
 		required: boolean;
 		schema: Record<string, unknown>;
 	}>;
@@ -87,40 +98,14 @@ const FLOW_SCHEMA_IDS: readonly string[] = [
 const ACCOUNT_RESPONSE_BYTES = 1_048_576;
 const REVISION = { type: "integer", minimum: 0, maximum: 999_999_999_999_999 };
 const DIALECT = "https://json-schema.org/draft/2020-12/schema";
-interface DescribedOperation {
-	readonly route: object;
-	readonly description: string;
-	readonly parameters: readonly Readonly<{
-		name:
-			| "afterId"
-			| "beforeId"
-			| "instanceId"
-			| DraftApiParameter["name"]
-			| PolicyApiParameter["name"];
-		in: "path" | "query";
-		required: boolean;
-	}>[];
-}
-/** Operations documented as a whole; a route that differs from its entry is refused. */
-const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
-	...GMAIL_FLOW_API_ROUTE_DESCRIPTORS.map((route): [string, DescribedOperation] => [
-		route.operationId,
-		{ route, description: "Gmail sign-in flow", parameters: [] },
-	]),
-	...[...SCHEDULING_OPERATIONS, ...AI_INSTANCE_OPERATIONS, ...LIST_OPERATIONS].map(
-		([id, { parameter, ...operation }]): [string, DescribedOperation] => [
-			id,
-			{
-				...operation,
-				parameters:
-					parameter === undefined ? [] : [{ ...parameter, required: parameter.in === "path" }],
-			},
-		],
-	),
-	...DRAFT_API_ROUTES.map((entry): [string, DescribedOperation] => [
-		entry.route.operationId,
-		entry,
-	]),
+const ERRORS = {
+	INVALID_REQUEST: { status: 400, description: "Invalid request" },
+	FORBIDDEN: { status: 403, description: "Forbidden" },
+	NOT_FOUND: { status: 404, description: "Not found" },
+	UNAVAILABLE: { status: 503, description: "Unavailable" },
+} as const;
+
+const STATE_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
 	[
 		"getAiInstanceState",
 		{
@@ -139,26 +124,78 @@ const DESCRIBED_OPERATIONS: ReadonlyMap<string, DescribedOperation> = new Map([
 				security: { nativeOnly: true, capability: "read" },
 			},
 			description: "AI instance state",
-			parameters: [{ name: "instanceId", in: "path", required: true }],
+			parameters: [{ name: "instanceId", in: "path" }],
 		},
 	],
-	...POLICY_OPERATIONS,
 ]);
-const isDescribedPath = (path: unknown): boolean =>
-	typeof path === "string" &&
-	(GMAIL_FLOW_API_ROUTE_DESCRIPTORS.some((route) => route.path === path) ||
-		path.startsWith(SCHEDULING_BASE) ||
-		isAiInstancesPath(path) ||
-		path.startsWith(AI_INSTANCES_BASE) ||
-		path.startsWith(POLICY_BASE) ||
-		listMaxBytes(path) !== undefined ||
-		isDraftApiPath(path));
-const ERRORS = {
-	INVALID_REQUEST: { status: 400, description: "Invalid request" },
-	FORBIDDEN: { status: 403, description: "Forbidden" },
-	NOT_FOUND: { status: 404, description: "Not found" },
-	UNAVAILABLE: { status: 503, description: "Unavailable" },
-} as const;
+interface DescribedGroup {
+	readonly covers: (path: string) => boolean;
+	readonly operations: Iterable<readonly [string, DescribedOperation]>;
+	readonly schemas: readonly string[];
+	/** Whether its schemas may hold a union, which the document takes only where it's asked for. */
+	readonly unions?: boolean;
+}
+/** Route groups that describe every operation in full, each with schemas of its own. */
+const DESCRIBED: readonly DescribedGroup[] = Object.freeze([
+	{
+		covers: (path: string) => GMAIL_FLOW_API_ROUTE_DESCRIPTORS.some((route) => route.path === path),
+		operations: GMAIL_FLOW_API_ROUTE_DESCRIPTORS.map((route): [string, DescribedOperation] => [
+			route.operationId,
+			{ route, description: "Gmail sign-in flow" },
+		]),
+		schemas: FLOW_SCHEMA_IDS,
+		unions: true,
+	},
+	{
+		covers: isDraftApiPath,
+		operations: DRAFT_API_ROUTES.map((entry): [string, DescribedOperation] => [
+			entry.route.operationId,
+			entry,
+		]),
+		schemas: DRAFT_API_SCHEMA_IDS,
+		unions: true,
+	},
+	{
+		covers: isDraftRunPath,
+		operations: DRAFT_RUN_OPERATIONS,
+		schemas: DRAFT_RUN_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => path.startsWith(SCHEDULING_BASE),
+		operations: SCHEDULING_OPERATIONS,
+		schemas: SCHEDULING_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => path.startsWith(POLICY_BASE),
+		operations: POLICY_OPERATIONS,
+		schemas: POLICY_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => listMaxBytes(path) !== undefined,
+		operations: LIST_OPERATIONS,
+		schemas: LIST_SCHEMA_IDS,
+	},
+	{
+		covers: isAiInstancesPath,
+		operations: AI_INSTANCE_OPERATIONS,
+		schemas: AI_INSTANCE_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => path.startsWith(AI_INSTANCES_BASE),
+		operations: AI_INSTANCE_CHANGE_OPERATIONS,
+		schemas: AI_INSTANCE_CHANGE_SCHEMA_IDS,
+	},
+	{
+		covers: (path: string) => path.startsWith(AI_INSTANCES_BASE),
+		operations: STATE_OPERATIONS,
+		schemas: [INSTANCE_STATE_ID],
+	},
+	{
+		covers: (path: string) => path.startsWith(AI_ACCOUNTS_BASE),
+		operations: ACCOUNT_PROVIDER_OPERATIONS,
+		schemas: ACCOUNT_PROVIDER_SCHEMA_IDS,
+	},
+]);
 
 function refuse(): never {
 	throw new Error("Invalid native API description");
@@ -220,17 +257,14 @@ function bound(value: unknown): void {
 function descriptor(
 	value: unknown,
 	accountsAvailable: boolean,
-	describedSchemas: Readonly<Record<string, unknown>>,
+	described: ReadonlyMap<string, DescribedOperation>,
 ): NativeApiOpenApiDescriptor {
 	const route = record(value);
 	keys(route, ["operationId", "method", "path", "request", "response", "errors", "security"]);
-	const known = DESCRIBED_OPERATIONS.get(String(route.operationId));
-	if (known !== undefined || isDescribedPath(route.path)) {
-		if (
-			known === undefined ||
-			JSON.stringify(route) !== JSON.stringify(copyJson(known.route)) ||
-			!Object.hasOwn(describedSchemas, String(record(route.response).schemaRef))
-		)
+	const path = String(route.path);
+	const known = described.get(String(route.operationId));
+	if (known !== undefined || DESCRIBED.some(({ covers }) => covers(path))) {
+		if (known === undefined || JSON.stringify(route) !== JSON.stringify(copyJson(known.route)))
 			return refuse();
 		return route as unknown as NativeApiOpenApiDescriptor;
 	}
@@ -422,13 +456,13 @@ function accountSchemas(input: Record<string, unknown>): {
 	};
 }
 
-/** Removes a group of schemas from the input: either every one of them or none. */
+/** Removes one group's schemas from the input: either every one of them or none. */
 function takeSchemas(
 	input: Record<string, unknown>,
 	ids: readonly string[],
 	unions = false,
-): Record<string, Record<string, unknown>> {
-	if (!ids.some((id) => Object.hasOwn(input, id))) return {};
+): Record<string, Record<string, unknown>> | undefined {
+	if (!ids.some((id) => Object.hasOwn(input, id))) return undefined;
 	return Object.fromEntries(
 		ids.map((id) => {
 			const document = record(input[id]);
@@ -487,15 +521,14 @@ export function buildNativeApiOpenApi(
 	const input = copyJson(actualDescriptors);
 	if (!Array.isArray(input) || input.length === 0) return refuse();
 	const additional = record(copyJson(additionalJsonSchemas));
-	const described = {
-		...takeSchemas(additional, FLOW_SCHEMA_IDS, true),
-		...takeSchemas(additional, SCHEDULING_SCHEMA_IDS),
-		...takeSchemas(additional, AI_INSTANCE_SCHEMA_IDS),
-		...takeSchemas(additional, [INSTANCE_STATE_ID]),
-		...takeSchemas(additional, LIST_SCHEMA_IDS),
-		...takeSchemas(additional, DRAFT_API_SCHEMA_IDS, true),
-		...takeSchemas(additional, POLICY_SCHEMA_IDS),
-	};
+	const described = new Map<string, DescribedOperation>();
+	const schemas: Record<string, Record<string, unknown>> = {};
+	for (const group of DESCRIBED) {
+		const taken = takeSchemas(additional, group.schemas, group.unions);
+		if (taken === undefined) continue;
+		Object.assign(schemas, taken);
+		for (const [id, operation] of group.operations) described.set(id, operation);
+	}
 	const accounts = Object.keys(additional).length === 0 ? undefined : accountSchemas(additional);
 	const routes = input.map((value) => descriptor(value, accounts !== undefined, described));
 	routes.sort((left, right) => {
@@ -515,7 +548,7 @@ export function buildNativeApiOpenApi(
 		const path: Record<string, NativeApiOpenApiOperation> = paths[route.path] ?? {};
 		if (Object.hasOwn(path, method) || operationIds.has(route.operationId)) return refuse();
 		operationIds.add(route.operationId);
-		const known = DESCRIBED_OPERATIONS.get(route.operationId);
+		const known = described.get(route.operationId);
 		const responses: NativeApiOpenApiOperation["responses"] = {
 			"200": {
 				description:
@@ -541,18 +574,20 @@ export function buildNativeApiOpenApi(
 				content: media(route.request.maxBytes, route.request.schemaRef),
 			};
 		}
-		const parameters: DescribedOperation["parameters"] =
+		const parameters: readonly DescribedParameter[] =
 			known?.parameters ??
 			(route.response.schemaRef === RECORD_ID
-				? [{ name: "accountId", in: "path", required: true }]
+				? [{ name: "accountId", in: "path" }]
 				: route.response.schemaRef === PAGE_ID
-					? [{ name: "afterId", in: "query", required: false }]
+					? [{ name: "afterId", in: "query" }]
 					: []);
 		if (parameters.length > 0) {
 			if (accounts === undefined) return refuse();
-			operation.parameters = parameters.map((parameter) => ({
-				...parameter,
-				schema: record(copyJson(parameter.name === "afterRev" ? REVISION : accounts.idSchema)),
+			operation.parameters = parameters.map(({ name, in: place, required = place === "path" }) => ({
+				name,
+				in: place,
+				required,
+				schema: record(copyJson(name === "afterRev" ? REVISION : accounts.idSchema)),
 			}));
 		}
 		path[method] = operation;
@@ -565,7 +600,7 @@ export function buildNativeApiOpenApi(
 		paths,
 		components: {
 			schemas: Object.fromEntries(
-				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...described }).sort(
+				Object.entries({ [SCHEMA_ID]: projected, ...accounts?.schemas, ...schemas }).sort(
 					([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
 				),
 			),

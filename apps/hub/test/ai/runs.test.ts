@@ -147,6 +147,7 @@ it.each<[DraftRunFailure, DraftRunRecord["state"]]>([
 	["TRUNCATED", "FAILED"],
 	["UNEXPECTED", "FAILED"],
 	["KEY_REFUSED", "FAILED"],
+	["REQUEST_REFUSED", "FAILED"],
 	["RATE_LIMITED", "FAILED"],
 	["QUOTA_EXCEEDED", "FAILED"],
 	["TIMED_OUT", "FAILED"],
@@ -243,7 +244,7 @@ it("runs one job per account and one run per draft, and leaves nothing behind wh
 		return f.queue.claim(scope, ACCOUNT);
 	});
 	if (!sync) throw new Error("DYTEST sync job was not claimed");
-	expect(refusal(() => start()).code).toBe("DRAFT_BUSY");
+	expect(refusal(() => start()).code).toBe("ACCOUNT_BUSY");
 	expect([count("draft_runs"), count("jobs")]).toEqual([0, 1]);
 	f.database.write((scope) => f.queue.complete(scope, sync));
 

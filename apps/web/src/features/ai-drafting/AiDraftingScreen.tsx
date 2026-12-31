@@ -1,10 +1,7 @@
 import type { Account } from "@draftyak/protocol/entities/account";
-import type { Conversation } from "@draftyak/protocol/entities/conversation";
-import { type FormEvent, type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
-import { conversationTitle, readConversation } from "../../inbox/presentation.ts";
+import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
 import { billingSlotOf } from "../ai-modes.ts";
 import { ReliabilityNotice } from "../ai-reliability/ReliabilityNotice.tsx";
-import { automaticRefusalText, draftFailureText } from "./drafting-text.ts";
 import "./ai-drafting.css";
 
 /** One AI provider instance; `mode` is its billing mode. */
@@ -15,38 +12,18 @@ export interface DraftProvider {
 	readonly mode: string;
 }
 
-export interface DraftAttempt {
-	/** Tells one attempt from the next, even if both went the same way. */
-	readonly id: string;
-	readonly startedBy: "owner" | "automatic";
-	/** What this attempt used, whatever is chosen now. */
-	readonly provider: DraftProvider;
-	readonly result:
-		| { readonly status: "drafting" }
-		| { readonly status: "ready"; readonly draftId: string }
-		| { readonly status: "failed"; readonly reason: string; readonly providerText: string | null };
-}
-
-export interface DraftingThread {
-	readonly conversation: Conversation;
-	readonly lastAttempt: DraftAttempt | null;
-	/** Why the hub didn't draft this thread automatically. */
-	readonly automaticRefusal: string | null;
-}
-
 export interface DraftingAccount {
 	readonly account: Account;
 	/** The AI provider instance the owner routed this account to. */
 	readonly providerId: string | null;
-	readonly automatic: boolean;
+	/** "unconfirmed": the owner asked to turn it on, and that request still waits for their PIN. */
+	readonly automatic: "off" | "unconfirmed" | "on";
 }
 
-export interface DraftRequestIntent {
-	readonly conversationId: string;
-	readonly instanceId: string;
-	/** The billing mode the owner saw, so the hub can refuse the request if it has changed. */
-	readonly mode: string;
-	readonly instruction: string;
+export interface DraftingStyleNotes {
+	readonly text: string;
+	/** Every change of the notes raises it, also one from another device. */
+	readonly version: number;
 }
 
 /**
@@ -54,19 +31,17 @@ export interface DraftRequestIntent {
  * refused or didn't answer in time.
  */
 export interface AiDraftingIntents {
-	requestDraft(request: DraftRequestIntent): Promise<void>;
-	openSuggestion(draftId: string): void;
-	saveStyleNotes(text: string): Promise<void>;
+	/** Saves over this version only. Resolves with the version of the saved notes. */
+	saveStyleNotes(text: string, version: number): Promise<number>;
 	/** Resolves once the admin operation is open; only the owner's PIN turns drafting on. */
 	requestAutomaticDrafting(accountId: string): Promise<void>;
 	stopAutomaticDrafting(accountId: string): Promise<void>;
 }
 
 export interface AiDraftingScreenProps {
-	readonly thread: DraftingThread | null;
 	readonly providers: readonly DraftProvider[];
 	readonly accounts: readonly DraftingAccount[];
-	readonly styleNotes: string;
+	readonly styleNotes: DraftingStyleNotes;
 	readonly intents: AiDraftingIntents;
 }
 
@@ -74,9 +49,6 @@ interface Sent<Value> {
 	readonly value: Value;
 	readonly status: "pending" | "accepted" | "failed";
 }
-
-// The provider contract's limit, in code points.
-const MAX_PROVIDER_TEXT = 2_000;
 
 /** Delivers one owner action at a time and keeps the raw error off the screen. */
 function useOwnerAction<Value>(deliver: (value: Value) => Promise<void>) {
@@ -102,202 +74,84 @@ function useOwnerAction<Value>(deliver: (value: Value) => Promise<void>) {
 	return [sent, send, setSent] as const;
 }
 
-function ProviderFacts({ provider }: { readonly provider: DraftProvider }): ReactElement {
-	return (
-		<>
-			<bdi>{provider.name}</bdi>, model <bdi>{provider.model}</bdi>, billing mode{" "}
-			<bdi>{billingSlotOf(provider.mode)?.label ?? provider.mode}</bdi>
-		</>
-	);
-}
-
-function LastAttempt({
-	attempt: { provider, result, startedBy },
-	intents,
-}: {
-	readonly attempt: DraftAttempt;
-	readonly intents: AiDraftingIntents;
-}): ReactElement {
-	const Failure = billingSlotOf(provider.mode)?.failure;
-	return (
-		<>
-			<p>
-				Last draft: started by {startedBy === "owner" ? "you" : "automatic drafting"}, with{" "}
-				<ProviderFacts provider={provider} />.
-			</p>
-			{result.status === "ready" && (
-				<button type="button" onClick={() => intents.openSuggestion(result.draftId)}>
-					Open the suggestion
-				</button>
-			)}
-			{result.status === "failed" && (
-				<>
-					<p role="alert">{draftFailureText(result.reason)}</p>
-					{result.providerText !== null && (
-						<>
-							<p>The AI provider's own words:</p>
-							<blockquote dir="auto">
-								{[...result.providerText].slice(0, MAX_PROVIDER_TEXT).join("")}
-							</blockquote>
-						</>
-					)}
-					{Failure !== undefined && <Failure instanceId={provider.id} reason={result.reason} />}
-					<p>DraftYak didn't try another provider. Ask again, or choose one yourself.</p>
-				</>
-			)}
-		</>
-	);
-}
-
-/** Without a thread it shows nothing and keeps the text, the choice and the request of its own. */
-function ThreadDrafting({
-	thread,
-	providers,
-	accounts,
-	intents,
-}: AiDraftingScreenProps): ReactElement | null {
-	const id = useId();
-	const lastAttempt = thread?.lastAttempt;
-	const [instruction, setInstruction] = useState("");
-	const [choice, setChoice] = useState(() => {
-		const routed = accounts.find(({ account }) => account.id === thread?.conversation.accountId);
-		return providers.find((provider) => provider.id === routed?.providerId);
-	});
-	const [sent, send, setSent] = useOwnerAction((request: DraftRequestIntent) =>
-		intents.requestDraft(request),
-	);
-	const [seen, setSeen] = useState(lastAttempt?.id);
-	// The owner's next attempt shows what became of the request, even if its answer was lost.
-	if (lastAttempt?.startedBy === "owner" && lastAttempt.id !== seen) {
-		setSeen(lastAttempt.id);
-		setSent(null);
-	}
-	if (thread === null) return null;
-	const { automaticRefusal, conversation } = thread;
-	// A provider that is gone or bills another way now has to be chosen again.
-	const chosen = providers.find(
-		(provider) => provider.id === choice?.id && provider.mode === choice.mode,
-	);
-	const Billing = billingSlotOf(chosen?.mode)?.component;
-	const requesting = sent?.status === "pending";
-	const drafting = lastAttempt?.result.status === "drafting";
-	const submit = (event: FormEvent): void => {
-		event.preventDefault();
-		if (drafting || chosen === undefined) return;
-		const { id: instanceId, mode } = chosen;
-		void send({ conversationId: conversation.id, instanceId, mode, instruction });
-	};
-	return (
-		<>
-			<p>
-				Conversation: <bdi>{conversationTitle(conversation).text}</bdi>
-			</p>
-			{automaticRefusal !== null && (
-				<p>
-					Not drafted automatically. {automaticRefusalText(automaticRefusal)} You can still ask for
-					a draft.
-				</p>
-			)}
-			{providers.length === 0 ? (
-				<p>Set up an AI provider before you ask for a draft.</p>
-			) : (
-				<>
-					<fieldset>
-						<legend>AI provider</legend>
-						{providers.map((provider) => (
-							<label key={provider.id}>
-								<input
-									type="radio"
-									form={id}
-									name={`${id}-provider`}
-									required
-									checked={provider === chosen}
-									onChange={() => setChoice(provider)}
-								/>
-								<ProviderFacts provider={provider} />
-							</label>
-						))}
-					</fieldset>
-					{choice !== undefined && chosen === undefined && (
-						<p role="alert">
-							The provider you chose is gone or its billing mode changed. Choose again.
-						</p>
-					)}
-					{/* Outside the form, so a slot's own controls can't ask for a draft. */}
-					{chosen !== undefined && Billing !== undefined && (
-						<Billing key={chosen.id} instanceId={chosen.id} />
-					)}
-					<form id={id} onSubmit={submit}>
-						<label htmlFor={`${id}-instruction`}>What should the reply say? (optional)</label>
-						<textarea
-							id={`${id}-instruction`}
-							value={instruction}
-							onChange={(event) => setInstruction(event.currentTarget.value)}
-						/>
-						<button type="submit" aria-disabled={requesting || drafting}>
-							Ask for a draft
-						</button>
-					</form>
-				</>
-			)}
-			<p role="status">
-				{requesting
-					? "Sending your request"
-					: drafting
-						? "Writing a draft"
-						: lastAttempt?.result.status === "ready"
-							? "A suggestion is ready for your review"
-							: ""}
-			</p>
-			{sent?.status === "failed" && (
-				<p role="alert">
-					DraftYak couldn't confirm your request, and it didn't try another provider. See if a new
-					draft shows up here before you ask again. You can also shorten your text or choose another
-					provider yourself.
-				</p>
-			)}
-			{lastAttempt && <LastAttempt key={lastAttempt.id} attempt={lastAttempt} intents={intents} />}
-		</>
-	);
-}
-
 function StyleNotes({
 	styleNotes,
 	intents,
 }: Pick<AiDraftingScreenProps, "styleNotes" | "intents">): ReactElement {
 	const id = useId();
-	const [edited, setEdited] = useState<string | null>(null);
+	const field = useRef<HTMLTextAreaElement>(null);
+	/** The owner's text, and the version of the notes that it was written on. */
+	const [edited, setEdited] = useState<DraftingStyleNotes | null>(null);
 	const saves = useRef(0);
-	const [sent, send, setSent] = useOwnerAction(async (text: string) => {
+	const [sent, send, setSent] = useOwnerAction(async ({ text, version }: DraftingStyleNotes) => {
 		const save = ++saves.current;
-		await intents.saveStyleNotes(text);
+		const saved = await intents.saveStyleNotes(text, version);
 		// The hub's copy may be normalized, so follow it unless the owner typed on or saved again.
-		if (save === saves.current) setEdited((now) => (now === text ? null : now));
+		if (save === saves.current)
+			setEdited((now) => (now === null || now.text === text ? null : { ...now, version: saved }));
 	});
-	if (edited === styleNotes) setEdited(null);
+	if (edited?.text === styleNotes.text) setEdited(null);
 	// The hub has the text, even if its answer was lost.
-	if (sent !== null && sent.status !== "accepted" && sent.value === styleNotes)
-		setSent({ value: styleNotes, status: "accepted" });
+	if (sent !== null && sent.status !== "accepted" && sent.value.text === styleNotes.text) {
+		setSent({ ...sent, status: "accepted" });
+		if (edited !== null) setEdited({ ...edited, version: styleNotes.version });
+	}
 	const saving = sent?.status === "pending";
-	const saved = sent?.status === "accepted" && edited === null;
+	const failed = sent?.status === "failed" && edited !== null;
+	// A running save changes the version itself.
+	const overtaken = !saving && edited !== null && edited.version !== styleNotes.version;
+	const decide = (next: DraftingStyleNotes | null): void => {
+		// The pressed button leaves the screen, so the cursor goes back to the text.
+		field.current?.focus();
+		setEdited(next);
+		if (next !== null) void send(next);
+	};
 	return (
 		<form
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (edited !== null) void send(edited);
+				if (edited !== null && !overtaken) void send(edited);
 			}}
 		>
 			<label htmlFor={id}>Your style notes, sent to the AI provider with every draft</label>
 			<textarea
 				id={id}
-				value={edited ?? styleNotes}
-				onChange={(event) => setEdited(event.currentTarget.value)}
+				ref={field}
+				value={edited?.text ?? styleNotes.text}
+				onChange={({ currentTarget: { value: text } }) =>
+					setEdited((now) => ({ text, version: now?.version ?? styleNotes.version }))
+				}
 			/>
-			<button type="submit" aria-disabled={saving || edited === null}>
+			<button type="submit" aria-disabled={saving || edited === null || overtaken}>
 				Save style notes
 			</button>
-			<p role="status">{saving ? "Saving style notes" : saved ? "Style notes saved" : ""}</p>
-			{sent?.status === "failed" && (
+			<p role="status">
+				{saving
+					? "Saving style notes"
+					: overtaken
+						? "Your style notes were changed somewhere else since. Your text is kept here."
+						: sent?.status === "accepted" && edited === null
+							? "Style notes saved"
+							: ""}
+			</p>
+			{overtaken && (
+				<>
+					<details>
+						<summary>Show the changed notes</summary>
+						<pre dir="auto">{styleNotes.text}</pre>
+					</details>
+					<button
+						type="button"
+						onClick={() => decide({ text: edited.text, version: styleNotes.version })}
+					>
+						Save my text in place of the changed notes
+					</button>
+					<button type="button" onClick={() => decide(null)}>
+						Drop my text and use the changed notes
+					</button>
+				</>
+			)}
+			{failed && !overtaken && (
 				<p role="alert">
 					DraftYak couldn't confirm that your style notes were saved. Your text is still here. Try
 					again, or make it shorter.
@@ -307,6 +161,15 @@ function StyleNotes({
 	);
 }
 
+/** Why the hub drafts nothing by itself for an account, or null if it may. */
+function unavailable({ channel, mode, status }: Account): string | null {
+	if (channel !== "email") return "Automatic drafting works for mail only.";
+	if (status === "disconnecting") return "This account is being disconnected.";
+	if (status === "credential_lost") return "This account is signed out. Connect it again first.";
+	if (status === "paused") return "This account is paused.";
+	return mode === "full" ? null : "This account is only allowed to read.";
+}
+
 function AutomaticDrafting({
 	entry: { account, automatic, providerId },
 	providers,
@@ -314,18 +177,24 @@ function AutomaticDrafting({
 }: Pick<AiDraftingScreenProps, "providers" | "intents"> & {
 	readonly entry: DraftingAccount;
 }): ReactElement {
-	const [sent, send, setSent] = useOwnerAction((on: boolean) =>
-		on ? intents.requestAutomaticDrafting(account.id) : intents.stopAutomaticDrafting(account.id),
+	const on = automatic === "on";
+	const [sent, send, setSent] = useOwnerAction((turnOn: boolean) =>
+		turnOn
+			? intents.requestAutomaticDrafting(account.id)
+			: intents.stopAutomaticDrafting(account.id),
 	);
 	// Once its result is in, a request must not block or describe a later change.
-	if (sent !== null && sent.value === automatic) setSent(null);
+	if (sent !== null && (sent.value ? automatic !== "off" : !on)) setSent(null);
 	const provider = providers.find(({ id }) => id === providerId);
+	const Billing = billingSlotOf(provider?.mode)?.component;
 	const asking = sent?.status === "pending";
+	const unconfirmed = automatic === "unconfirmed";
+	const why = unavailable(account);
 	const state = asking
 		? "is being changed"
-		: sent?.status === "accepted" && sent.value
+		: unconfirmed
 			? "stays off until you confirm with your PIN in the approval window"
-			: automatic
+			: on
 				? "is on"
 				: "is off";
 	return (
@@ -336,19 +205,30 @@ function AutomaticDrafting({
 			<p>
 				AI provider:{" "}
 				{provider !== undefined ? (
-					<ProviderFacts provider={provider} />
+					<>
+						<bdi>{provider.name}</bdi>, model <bdi>{provider.model}</bdi>, billing mode{" "}
+						<bdi>{billingSlotOf(provider.mode)?.label ?? provider.mode}</bdi>
+					</>
 				) : providerId === null ? (
 					"none chosen"
 				) : (
 					"not available"
 				)}
 			</p>
-			{account.channel === "email" || automatic ? (
-				<button type="button" aria-disabled={asking} onClick={() => void send(!automatic)}>
-					Turn {automatic ? "off" : "on"} automatic drafting for {account.alias}
+			{provider !== undefined && Billing !== undefined && (
+				<Billing key={provider.id} instanceId={provider.id} />
+			)}
+			{why !== null && <p>{why}</p>}
+			{(on || why === null) && (
+				<button
+					type="button"
+					aria-disabled={asking || unconfirmed}
+					onClick={() => {
+						if (!unconfirmed) void send(!on);
+					}}
+				>
+					Turn {on ? "off" : "on"} automatic drafting for {account.alias}
 				</button>
-			) : (
-				<p>Automatic drafting works for mail only.</p>
 			)}
 			{sent?.status === "failed" && (
 				<p role="alert">
@@ -360,33 +240,18 @@ function AutomaticDrafting({
 	);
 }
 
-/** Asks for suggestions and shows how they went. Review and approval happen elsewhere. */
-export function AiDraftingScreen(props: AiDraftingScreenProps): ReactElement {
-	const { accounts, intents, providers, styleNotes, thread } = props;
+/** What the hub writes for the owner without being asked, and in which style. */
+export function AiDraftingScreen({
+	accounts,
+	intents,
+	providers,
+	styleNotes,
+}: AiDraftingScreenProps): ReactElement {
 	const id = useId();
-	const conversation = thread && readConversation(thread.conversation);
-	// Each conversation the owner looked at stays here, so coming back finds it as it was left.
-	const [visited, setVisited] = useState<readonly string[]>([]);
-	if (conversation && !visited.includes(conversation.id)) setVisited([...visited, conversation.id]);
 	return (
 		<section className="ai-drafting" aria-labelledby={id}>
 			<h2 id={id}>AI drafting</h2>
 			<ReliabilityNotice />
-			<section aria-labelledby={`${id}-thread`}>
-				<h3 id={`${id}-thread`}>Ask for a draft</h3>
-				{thread === null ? (
-					<p>Choose a conversation first.</p>
-				) : (
-					!conversation && <p role="alert">Conversation unavailable</p>
-				)}
-				{visited.map((key) => (
-					<ThreadDrafting
-						{...props}
-						key={key}
-						thread={thread && conversation?.id === key ? { ...thread, conversation } : null}
-					/>
-				))}
-			</section>
 			<section aria-labelledby={`${id}-notes`}>
 				<h3 id={`${id}-notes`}>Style notes</h3>
 				<StyleNotes styleNotes={styleNotes} intents={intents} />

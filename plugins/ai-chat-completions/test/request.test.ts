@@ -88,9 +88,13 @@ describe("closed request construction", () => {
 				"messages",
 				format === "ollama" ? "format" : "response_format",
 				"stream",
+				...(format === "ollama" ? [] : ["stream_options"]),
 			]);
 			expect(body.model).toBe(MODEL);
-			expect(body.stream).toBe(false);
+			expect(body.stream).toBe(true);
+			expect(body.stream_options).toEqual(
+				format === "ollama" ? undefined : { include_usage: true },
+			);
 			expect(body.messages.map((message: { role: string }) => message.role)).toEqual([
 				"system",
 				"user",

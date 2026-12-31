@@ -94,6 +94,7 @@ describe("native HTTP operation DATA", () => {
 			"/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities?role=device",
 			"/api/v1/plugins/channel-gmail",
 			"/api/v1/ai",
+			"/api/v1/ai/accounts",
 			"/api/v1/ai/instances-extra",
 		]) {
 			expect(isNativeHttpPath(path)).toBe(false);
@@ -105,6 +106,7 @@ describe("native HTTP operation DATA", () => {
 			["GET", "/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body"],
 			["GET", "/api/v1/devices/01ARZ3NDEKTSV4RRFFQ69G5FAV/capabilities"],
 			["PATCH", "/api/v1/settings?zone=UTC"],
+			["GET", "/api/v1/ai/accounts/01ARZ3NDEKTSV4RRFFQ69G5FAV/routing"],
 			["GET", "/api/v1/ai/instances"],
 			["GET", "/api/v1/ai/instances?state=enabled"],
 			["GET", "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state"],
@@ -183,6 +185,40 @@ describe("native HTTP operation DATA", () => {
 			["POST", "start/", 1],
 		] as const)
 			await expect(read(method, path, size)).rejects.toBeInstanceOf(NativeHttpRequestError);
+	});
+
+	it("takes a JSON body for a new or a changed AI instance and none for its removal", async () => {
+		const instance = "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV";
+		const json = { "content-length": "2", "content-type": "application/json" };
+		const read = async (method: string, path: string, headers = {}, chunks: Buffer[] = []) => {
+			const fixture = incoming(method, path, headers);
+			const pending = readNativeHttpOperation(fixture.request);
+			finish(fixture.request, chunks);
+			const answer = await pending.catch((error: unknown) => error);
+			expectReadRetired(fixture);
+			return answer;
+		};
+		for (const [method, path] of [
+			["POST", "/api/v1/ai/instances"],
+			["PUT", instance],
+		] as const) {
+			const body = Buffer.from("{}");
+			expect(await read(method, path, json, [body])).toEqual({ method, path, body });
+			expect(await read(method, path)).toBeInstanceOf(NativeHttpRequestError);
+			expect(await read(method, path, { ...json, "content-length": "4097" })).toBeInstanceOf(
+				NativeHttpRequestError,
+			);
+		}
+		const removal = `${instance}/remove`;
+		for (const headers of [{}, { "content-length": "0" }])
+			expect(await read("POST", removal, headers)).toEqual({
+				method: "POST",
+				path: removal,
+				body: undefined,
+			});
+		expect(await read("POST", removal, json, [Buffer.from("{}")])).toBeInstanceOf(
+			NativeHttpRequestError,
+		);
 	});
 
 	it("refuses malformed or over-limit declared lengths before attaching body readers", async () => {
@@ -401,6 +437,7 @@ describe("native HTTP response DATA", () => {
 		["/api/v1/audit?beforeId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 262_144],
 		["/api/v1/conversations?accountId=01ARZ3NDEKTSV4RRFFQ69G5FAV", 1_048_576],
 		["/api/v1/messages/01ARZ3NDEKTSV4RRFFQ69G5FAV/body", 1_048_576],
+		["/api/v1/ai/accounts/01ARZ3NDEKTSV4RRFFQ69G5FAV/routing", 32_768],
 		["/api/v1/ai/instances", 131_072],
 		["/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV/state", 4096],
 		["/api/v1/outbox", 1_048_576],
@@ -418,6 +455,23 @@ describe("native HTTP response DATA", () => {
 		expect(() =>
 			nativeHttpResponseBytes(operation(path), response(new Uint8Array(limit + 1))),
 		).toThrow("UNAVAILABLE");
+	});
+
+	it("gives a removal's notices more room than the instance itself", () => {
+		const path = "/api/v1/ai/instances/01ARZ3NDEKTSV4RRFFQ69G5FAV";
+		for (const [method, target, limit] of [
+			["POST", `${path}/remove`, 65_536],
+			["PUT", path, 4096],
+			["GET", `${path}/remove`, 4096],
+		] as const) {
+			const request = { ...operation(target), method };
+			expect(nativeHttpResponseBytes(request, response(new Uint8Array(limit))).byteLength).toBe(
+				limit,
+			);
+			expect(() => nativeHttpResponseBytes(request, response(new Uint8Array(limit + 1)))).toThrow(
+				"UNAVAILABLE",
+			);
+		}
 	});
 
 	it("accepts only the fixed response status set", () => {

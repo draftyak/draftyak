@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { CredentialVault } from "../../src/credentials/vault.ts";
+import { newId } from "../../src/kernel/ids.ts";
 import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { copyBackupImageRows } from "../../src/recovery/backup-image-copy.ts";
 import { openEncrypted } from "../../src/store/open.ts";
@@ -15,7 +16,7 @@ afterEach(() => {
 	for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-it("keeps every AI instance in a backup image, still whole and under the same rules", async () => {
+it("keeps every AI instance and account choice in a backup image, whole and under the same rules", async () => {
 	const f = await instancesFixture();
 	cleanups.push(() => f.close());
 	const directory = realpathSync(mkdtempSync(path.join(os.tmpdir(), "draftyak-instances-image-")));
@@ -34,6 +35,20 @@ it("keeps every AI instance in a backup image, still whole and under the same ru
 		["disabled", "no-train"],
 		["removing", "may-train"],
 	]);
+
+	f.store.write((tx) =>
+		tx.run("INSERT INTO main.ai_account_providers VALUES(?,?,?,?,?,?,?,?)", [
+			newId(),
+			owner,
+			second,
+			"cloud-no-train",
+			...["a", 1, "b", "c"].map((cell) => (typeof cell === "string" ? cell.repeat(64) : cell)),
+		]),
+	);
+	const choices = (store: HubStore) =>
+		store.read((db) => db.all("SELECT * FROM main.ai_account_providers"));
+	const chosen = choices(f.store);
+	expect(chosen).toHaveLength(1);
 
 	const options = (name: string) => ({ filename: path.join(directory, name), nativeBinding });
 	/** The schemas as delivered, which the source is compared with. */
@@ -62,6 +77,7 @@ it("keeps every AI instance in a backup image, still whole and under the same ru
 	cleanups.push(() => vault.destroy());
 	const instances = f.open({ store: copied, vault });
 	expect(copied.read((db) => instances.list(db, owner))).toEqual(before);
+	expect(choices(copied)).toEqual(chosen);
 	expect(() => copied.write((tx) => tx.run("DELETE FROM main.ai_instances"))).toThrow(
 		"Instance is in use",
 	);

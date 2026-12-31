@@ -64,27 +64,25 @@ export function scriptedProviders(): ScriptedProviders {
 		accounts.set(accountId, next);
 		return next;
 	}
-	/** The account's choice doesn't count while its provider isn't what the owner allowed. */
-	const unchosen = (
-		{ providerId }: AccountRouting,
+	/** What is left of an account's entry once its permission for this provider is gone. */
+	const without = (
+		{ providerId, permissions }: AccountRouting,
 		instanceId: string,
-		refusal: "provider" | "not-allowed",
-	): Partial<AccountRouting> => (providerId === instanceId ? { providerId: null, refusal } : {});
-	/** Keeps the permission for a provider that leads elsewhere now, but it doesn't count any more. */
-	function lapse(instanceId: string): void {
+		refusal: "not-chosen" | "not-allowed",
+	): Partial<AccountRouting> => ({
+		...(providerId === instanceId && { providerId: null, refusal }),
+		permissions: permissions.filter((known) => known.providerId !== instanceId),
+	});
+	/** Another address or answer about training, or a removal, ends what every account chose. */
+	function forget(instanceId: string): void {
 		for (const accountId of accounts.keys())
-			permit(accountId, (entry) => ({
-				...unchosen(entry, instanceId, "provider"),
-				permissions: entry.permissions.map((known) =>
-					known.providerId === instanceId ? { ...known, lapsed: "provider" } : known,
-				),
-			}));
+			permit(accountId, (entry) => without(entry, instanceId, "not-chosen"));
 	}
 	function change(before: ProviderInstance, asked: Partial<ProviderInstance>): ProviderInstance {
 		const configurationRevision = before.configurationRevision + 1;
 		const next = { ...before, ...asked, configurationRevision };
 		instances.set(next.id, next);
-		if (next.endpoint !== before.endpoint || next.training !== before.training) lapse(next.id);
+		if (next.endpoint !== before.endpoint || next.training !== before.training) forget(next.id);
 		return next;
 	}
 
@@ -95,11 +93,7 @@ export function scriptedProviders(): ScriptedProviders {
 	}
 	function remove(instanceId: string): void {
 		instances.delete(instanceId);
-		for (const accountId of accounts.keys())
-			permit(accountId, (entry) => ({
-				...unchosen(entry, instanceId, "provider"),
-				permissions: entry.permissions.filter(({ providerId }) => providerId !== instanceId),
-			}));
+		forget(instanceId);
 	}
 
 	return {
@@ -125,10 +119,7 @@ export function scriptedProviders(): ScriptedProviders {
 			listAiInstances: async () => ({ instances: [...instances.values()] }),
 			getAccountRouting: async (accountId) => permit(accountId, () => ({})),
 			async withdrawProvider(accountId, instanceId) {
-				permit(accountId, (entry) => ({
-					...unchosen(entry, instanceId, "not-allowed"),
-					permissions: entry.permissions.filter(({ providerId }) => providerId !== instanceId),
-				}));
+				permit(accountId, (entry) => without(entry, instanceId, "not-allowed"));
 				return { consentWithdrawn: true, autoDraftStopped: false };
 			},
 			async chooseAccountProvider(accountId, instanceId, revision) {
@@ -167,6 +158,7 @@ export function scriptedProviders(): ScriptedProviders {
 				reviews.push(review);
 				return "opened";
 			},
+			takesKeys: true,
 		},
 	};
 }

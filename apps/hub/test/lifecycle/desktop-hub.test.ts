@@ -6,6 +6,7 @@ import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import { SNAPSHOT_UNICODE_VERSION } from "@draftyak/protocol/snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { openNativeDraftingSources } from "../../src/ai/drafting-source.ts";
 import {
 	NativeDeviceContextError,
 	type openNativeDeviceApi,
@@ -255,7 +256,8 @@ describe("start and stop", () => {
 		hub.stdin.push(initial(key, secret));
 		await announced(hub);
 		expect(hub.open).toHaveBeenCalledTimes(1);
-		const [options, config, bootstrapSecret] = hub.open.mock.calls[0] ?? expect.unreachable();
+		const [options, config, bootstrapSecret, , drafting] =
+			hub.open.mock.calls[0] ?? expect.unreachable();
 		expect(options.folder).toBe(folder);
 		expect(options.nativeBinding).toBe(path.join(entry, "native", BINDING));
 		// The session's daily maintenance follows this state.
@@ -271,6 +273,7 @@ describe("start and stop", () => {
 		});
 		expect(Object.isFrozen(config)).toBe(true);
 		expect(Object.isFrozen(config.footerPolicy)).toBe(true);
+		expect(drafting).toBe(openNativeDraftingSources);
 		hub.stdin.push(null);
 		await ended(hub, 0);
 	});
@@ -890,7 +893,7 @@ describe("refused starts", () => {
 		expect(open).toHaveBeenCalledTimes(1);
 		const [options, , ...sent] = open.mock.calls[0] ?? expect.unreachable();
 		expect(() => options.masterKey.derive("db")).toThrow("locked");
-		expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20)]);
+		expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20), openNativeDraftingSources]);
 		expect(closeFailed).not.toHaveBeenCalled();
 	});
 });
@@ -1008,7 +1011,7 @@ describe("an open that failed and couldn't close everything", () => {
 		closeFailed.mockImplementation(async () => {
 			const [options, , ...sent] = open.mock.calls[0] ?? expect.unreachable();
 			expect(options.masterKey.derive("db")).toHaveLength(32);
-			expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20)]);
+			expect(sent).toEqual([Buffer.alloc(16), Buffer.alloc(20), openNativeDraftingSources]);
 		});
 		const hub = launch({ open });
 		hub.stdin.push(firstStart());

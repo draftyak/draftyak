@@ -119,7 +119,8 @@ export interface DraftController {
 	open(accountId: string | null, conversationId: string | null): void;
 	refetch(signal: AbortSignal): Promise<void>;
 	retry(): void;
-	loadOlder(): void;
+	/** Loads the revisions before the oldest loaded one: this many, or a page of them. */
+	loadOlder(count?: number): void;
 	openOtherDraft(): Promise<void>;
 	save(intent: DraftBodyEditIntent): Promise<void>;
 	/** Saves the unchanged text once more, which shows warnings that came up since. */
@@ -622,21 +623,26 @@ export function createDraftController(client: DraftsClient): DraftController {
 		await refresh();
 	}
 
-	function loadOlder(): void {
+	function loadOlder(count: number = DRAFT_HISTORY_ITEMS): void {
 		if (closing !== undefined || shown === undefined || paging !== undefined) return;
 		const oldest = oldestRev(shown);
 		if (oldest === 1) return;
 		const own = new AbortController();
 		paging = own;
 		pagingFailed = false;
-		void readOlder(shown.current.draft.id, oldest, own);
+		void readOlder(shown.current.draft.id, oldest, count, own);
 		publish();
 	}
 
-	async function readOlder(draftId: string, oldest: number, own: AbortController): Promise<void> {
+	async function readOlder(
+		draftId: string,
+		oldest: number,
+		count: number,
+		own: AbortController,
+	): Promise<void> {
 		const rows: DraftRevision[] = [];
 		// Revision numbers have no gaps, so this is where the page before the oldest one begins.
-		let after = Math.max(0, oldest - 1 - DRAFT_HISTORY_ITEMS);
+		let after = Math.max(0, oldest - 1 - count);
 		let failed = false;
 		try {
 			// Large revisions make a page shorter than asked.

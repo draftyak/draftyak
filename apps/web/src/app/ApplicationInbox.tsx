@@ -1,9 +1,10 @@
-import { type ReactElement, useMemo, useSyncExternalStore } from "react";
+import { type ReactElement, useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { DraftPane } from "../composer/DraftPane.tsx";
 import type { ReadyAccountsSnapshot } from "../inbox/AccountDirectoryPane.tsx";
 import type { AccountsRecord, AccountsSnapshot } from "../inbox/accounts-controller.ts";
 import { InboxView, type KnownAccounts } from "../inbox/InboxView.tsx";
 import type { InboxWorkspaceAccounts } from "../inbox/InboxWorkspace.tsx";
+import { FrameNavigation } from "./AppFrame.tsx";
 import type { ApplicationViewProps } from "./Application.tsx";
 
 // A draft doesn't say which message it answers, and all of them are on the same screen.
@@ -35,9 +36,11 @@ export function ApplicationInbox({
 	controller,
 	account,
 	chooseAccount,
-	mail: { conversations, conversation, drafts },
+	mail: { conversations, conversation, drafts, suggestions },
 }: ApplicationViewProps): ReactElement {
 	const { accountDirectory } = controller;
+	const leadTo = useContext(FrameNavigation);
+	const openProviders = useCallback(() => leadTo("providers"), [leadTo]);
 	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
 	const open = useSyncExternalStore(conversation.subscribe, conversation.getSnapshot).conversation;
 	const accounts = useMemo(() => inboxAccounts(directory, account), [directory, account]);
@@ -54,6 +57,8 @@ export function ApplicationInbox({
 				accountId={open?.accountId ?? null}
 				conversationId={open?.id ?? null}
 				sourceBody={SOURCE_BODY}
+				suggestions={suggestions}
+				onOpenProviders={openProviders}
 				renderInbox={(composer) => (
 					<InboxView
 						accounts={accounts}

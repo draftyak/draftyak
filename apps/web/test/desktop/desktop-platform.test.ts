@@ -409,7 +409,7 @@ describe("the typed client over the desktop platform", () => {
 		["another method", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "DELETE"],
 		["a write to accounts", `${DESKTOP_API_ORIGIN}/api/v1/accounts`, "POST"],
 		["a query on the AI instances", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances?all=1`, "GET"],
-		["a write to the AI instances", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances`, "POST"],
+		["an end of the AI instances", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances`, "DELETE"],
 		["the state of no id", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/dytest/state`, "GET"],
 		["a query on a state", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}/state?a=1`, "GET"],
 		["an AI instance itself", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}`, "GET"],

@@ -1,6 +1,13 @@
 import type { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import type { ReactElement, Ref } from "react";
-import { type AddressProblem, LOCAL_SERVERS, needsKey, serverEndpoint } from "./add-provider.ts";
+import type { RoutingAbilities } from "./AiRoutingScreen.tsx";
+import {
+	type AddressProblem,
+	isLocal,
+	LOCAL_SERVERS,
+	needsKey,
+	serverEndpoint,
+} from "./add-provider.ts";
 import type { ProviderFormat, ProviderServer } from "./provider-port.ts";
 
 const FORMATS: readonly { readonly format: ProviderFormat; readonly label: string }[] = [
@@ -17,9 +24,9 @@ export interface ServerDraft {
 	readonly format: ProviderFormat;
 }
 
-export type ServerProblem = AddressProblem | "approval-window";
+export type ServerProblem = AddressProblem | "approval-window" | "no-keys";
 
-const PROBLEMS: Readonly<Record<ServerProblem, string>> = {
+export const PROBLEMS: Readonly<Record<ServerProblem, string>> = {
 	malformed:
 		"This isn't an address of a server. It looks like https://models.example, without a user name.",
 	path: "Leave out what comes after the server's name and port. DraftYak adds the path itself.",
@@ -28,16 +35,28 @@ const PROBLEMS: Readonly<Record<ServerProblem, string>> = {
 		"The hub sends nothing to another computer over an unencrypted connection. Its address has to start with https.",
 	"approval-window":
 		"A server on another computer needs an API key, and only the approval window of the desktop app takes one.",
+	"no-keys":
+		"A server on another computer needs an API key, and this version of DraftYak can't take one.",
 };
+
+/** Why this page can't ask for a key, or null if it can. */
+export function keyProblem({
+	approvalWindow,
+	enterKey,
+}: RoutingAbilities): "approval-window" | "no-keys" | null {
+	if (!approvalWindow) return "approval-window";
+	return enterKey ? null : "no-keys";
+}
 
 /** The server the hub is asked to use, or why this page can't ask for it. */
 export function readServer(
 	{ origin, typed, format }: ServerDraft,
-	approvalWindow: boolean,
+	can: RoutingAbilities,
 ): { readonly server: ProviderServer } | { readonly problem: ServerProblem } {
 	const read = serverEndpoint(origin === "other" ? typed : origin, format);
 	if ("problem" in read) return read;
-	if (needsKey(read.endpoint) && !approvalWindow) return { problem: "approval-window" };
+	const problem = needsKey(read.endpoint) ? keyProblem(can) : null;
+	if (problem !== null) return { problem };
 	return { server: { endpoint: read.endpoint, format, allowPlaintextLan: false } };
 }
 
@@ -95,6 +114,18 @@ export function ServerFields({
 			{problem !== null && (
 				<p role="alert" id={id}>
 					{PROBLEMS[problem]}
+				</p>
+			)}
+			{draft.origin === "other" && (
+				<p>
+					For a server on this computer, write its number, 127.0.0.1, and not a name. The hub
+					doesn't read this computer's own list of names.
+				</p>
+			)}
+			{isLocal(draft.origin === "other" ? draft.typed.trim() : draft.origin) && (
+				<p>
+					For each draft, whatever program listens at that address gets the conversation. The hub
+					can't tell whether it is your model server.
 				</p>
 			)}
 			{draft.origin !== "" && (

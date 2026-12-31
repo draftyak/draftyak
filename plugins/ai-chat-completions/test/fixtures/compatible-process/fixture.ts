@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createFake } from "@draftyak/fakes";
+import { chatCompletionStream, ollamaChatStream } from "@draftyak/fakes/compatible";
 import {
 	type AiProviderFixtures,
 	bindProcessPlugin,
@@ -56,7 +57,8 @@ export interface RecordedCompatibleCall {
 	readonly headers: readonly (readonly [string, string])[];
 	readonly body: string;
 }
-export type CompatibleScript = "normal" | "oversize" | "stall";
+/** "normal" completes its answer, as a server does that can't send it in pieces. */
+export type CompatibleScript = "normal" | "pieces" | "oversize" | "stall";
 export interface CompatibleProcessFixture {
 	readonly plugin: MockPlugin;
 	fixtures(script?: CompatibleScript): AiProviderFixtures;
@@ -189,6 +191,19 @@ export async function compatibleProcessFixture(
 						};
 						currentStarted.resolve();
 						if (script === "normal") return Response.json(response);
+						if (script === "pieces") {
+							const reply = { model: MODEL, content, usage: { input: 100, output: 50 } };
+							const parts = (format === "ollama" ? ollamaChatStream(reply) : chatCompletionStream(reply)).values();
+							const pieces = new ReadableStream<Uint8Array>({
+								pull(controller) {
+									const next = parts.next();
+									if (next.done) controller.close();
+									else controller.enqueue(new TextEncoder().encode(next.value));
+								},
+							});
+							const type = format === "ollama" ? "application/x-ndjson" : "text/event-stream; charset=utf-8";
+							return new Response(pieces, { headers: { "Content-Type": type } });
+						}
 						const encoded = new TextEncoder().encode(JSON.stringify(response));
 						// Never reach EOF: only the real consumer's limit or close can cancel this source.
 						const chunk = script === "oversize" ? new Uint8Array(262_145).fill(32) : encoded.subarray(0, 1);

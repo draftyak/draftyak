@@ -1,6 +1,7 @@
 import { addAbortListener } from "node:events";
 import { types } from "node:util";
 import {
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_STREAM_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
 	HostFetchResult,
@@ -30,6 +31,7 @@ export interface ProviderStreamProgress {
 export interface ProviderStreamOptions {
 	readonly maxBytes?: number;
 	readonly maxEvents?: number;
+	/** For the whole answer: 30 s, or up to ten minutes for a draft, which the broker cuts by itself. */
 	readonly timeoutMs?: number;
 	readonly onProgress?: (progress: Readonly<ProviderStreamProgress>) => void | Promise<void>;
 }
@@ -118,7 +120,12 @@ export function openBoundedProviderStream(
 		1,
 		MAX_PROVIDER_STREAM_EVENTS,
 	);
-	const timeoutMs = limit(settings.timeoutMs, HOST_REQUEST_TIMEOUT_MS, 1, HOST_REQUEST_TIMEOUT_MS);
+	const timeoutMs = limit(
+		settings.timeoutMs,
+		HOST_REQUEST_TIMEOUT_MS,
+		1,
+		HOST_DRAFT_TOTAL_TIMEOUT_MS,
+	);
 	const progress = settings.onProgress;
 	if (typeof sink !== "function" || (progress !== undefined && typeof progress !== "function"))
 		throw refused();
@@ -308,6 +315,9 @@ export function openBoundedProviderStream(
 			} catch {
 				throw fail();
 			}
+		},
+		progress(): void {
+			native.progress?.();
 		},
 		cancel(): void {
 			if (!finished) fail();

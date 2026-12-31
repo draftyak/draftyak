@@ -141,6 +141,7 @@ const sqlAssets = [
 	"consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
 	"ai/instances/migrations/0001_ai_instances.sql",
+	"ai/instances/migrations/0002_account_providers.sql",
 	"sync/migrations/0001_content.sql",
 	"sync/migrations/0002_parsed.sql",
 	"sync/migrations/0003_sync.sql",

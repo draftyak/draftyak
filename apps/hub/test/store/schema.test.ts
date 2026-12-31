@@ -56,7 +56,11 @@ const COMPONENT_SCHEMAS = [
 		["native_provider_consents", "native_auto_drafts"],
 	],
 	["hubkeys", "0001_rotations", ["hub_identity_rotations"]],
-	["aiinstances", "0001_ai_instances", ["ai_instances"]],
+	[
+		"aiinstances",
+		["0001_ai_instances", "0002_account_providers"],
+		["ai_instances", "ai_account_providers"],
+	],
 ] as const;
 const require = createRequire(import.meta.url);
 const addon = require(nativeBinding) as { Database: { prototype: { close(): unknown } } };

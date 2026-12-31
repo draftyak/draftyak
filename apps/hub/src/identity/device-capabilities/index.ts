@@ -7,6 +7,7 @@ import { appendDevicesChangedInTransaction, EventLog } from "../../events/log.ts
 import { WorkDatabase } from "../../jobs/database.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
+import { endDeviceChoicesInTransaction } from "../../policy/consent.ts";
 import type { HubStore } from "../../store/store.ts";
 import { type AuthorityLifetime, refuseUnlessNamed } from "../device-confirmation/index.ts";
 import { decideAboutApprover } from "../device-revocation/approvals.ts";
@@ -49,7 +50,7 @@ export function createDeviceCapabilities(
 		const device = input?.device;
 		if (!kept || typeof device !== "string") throw new AuthzError("CANDIDATE_INVALID");
 		const session = lifetime.active();
-		const { devices } = session;
+		const { audit, devices } = session;
 		const { key, lost, result } = decideAboutApprover(session, parts, (tx, endApprovals) => {
 			const admin = requirePeer.call(new Authorizer(devices), tx, peer, "admin");
 			const facts = registryFacts.call(devices, tx, device);
@@ -64,6 +65,12 @@ export function createDeviceCapabilities(
 				const by = { admin: admin.deviceId, from: held, to: capabilities };
 				change.call(devices, tx, { device, ...by });
 				if (lost.includes("approve")) reapproval = endApprovals(device);
+				if (lost.includes("admin"))
+					endDeviceChoicesInTransaction(audit, events, tx, {
+						deviceId: device,
+						by: { kind: "device", id: admin.deviceId },
+						at: clock.wallMs(),
+					});
 				const userId = admin.ownerUserId;
 				appendDevicesChangedInTransaction(events, tx, { userId, deviceId: device });
 			}

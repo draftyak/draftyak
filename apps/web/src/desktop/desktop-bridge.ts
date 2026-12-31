@@ -26,7 +26,17 @@ export type DesktopOperation =
 	| "pageOutboxItems"
 	| "getOutboxItem"
 	| "listAiInstances"
-	| "getAiInstanceState";
+	| "getAiInstanceState"
+	| "createAiInstance"
+	| "changeAiInstance"
+	| "removeAiInstance"
+	| "getAccountRouting"
+	| "chooseAccountProvider"
+	| "withdrawProvider"
+	| "stopAutoDraft"
+	| "askForDraft"
+	| "getDraftRun"
+	| "stopDraftRun";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
@@ -34,10 +44,11 @@ export interface DesktopCall {
 	readonly id: string | null;
 	/**
 	 * Where a further page starts: the hub's cursor for older mail, the last id for older sends or,
-	 * for a draft's revisions, the number of the one before it. Null for every other call.
+	 * for a draft's revisions, the number of the one before it. `withdrawProvider` has a second id
+	 * here: `id` is the account, and this is the provider. Null for every other call.
 	 */
 	readonly before: string | null;
-	/** Owner settings or a change to a draft as the typed client serialized it; null otherwise. */
+	/** What is changed or asked for, as the typed client serialized it; null without any. */
 	readonly body: Uint8Array | null;
 }
 

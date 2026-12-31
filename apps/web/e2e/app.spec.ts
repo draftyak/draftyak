@@ -115,6 +115,223 @@ test("reads a conversation, edits its reply and saves it by keyboard", async ({ 
 	expect((await requests(page)).filter((line) => line.startsWith("POST"))).toHaveLength(1);
 });
 
+test("suggests a reply by keyboard and leaves unsaved text to the owner", async ({ page }) => {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	const reply = page.getByLabel("Draft body");
+	const panel = page.getByRole("region", { name: "Suggest a reply" });
+	const ask = panel.getByRole("button", { name: "Suggest a reply" });
+	const stop = panel.getByRole("button", { name: "Stop the suggestion" });
+	await panel.getByLabel("What should the reply say? (optional)").fill("Say yes");
+	await pressTab(page);
+	await expect(ask).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(stop).toBeVisible();
+	await accessible(page);
+	await pressTab(page);
+	await expect(stop).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(panel.getByText("The suggestion was stopped.")).toBeVisible();
+	await expect(panel.getByRole("heading", { name: "Suggest a reply" })).toBeFocused();
+	await expect(reply).toHaveValue("Reply 11");
+	await ask.press("Enter");
+	await expect(stop).toBeVisible();
+	await reply.fill("Not saved yet");
+	await page.evaluate(() => window.hubForTest.finishRun("A suggested reply"));
+	await expect(panel.getByText(/Your own text is still in the editor\./)).toBeVisible();
+	await expect(reply).toHaveValue("Not saved yet");
+	await accessible(page);
+	await page.getByRole("button", { name: "Drop my text and use revision 2" }).press("Enter");
+	await expect(reply).toHaveValue("A suggested reply");
+	await expect(panel.getByText("DYTEST check the date")).toBeVisible();
+	await accessible(page);
+	const asked = (await requests(page)).filter((line) => line.startsWith("POST"));
+	expect(asked.map((line) => line.replace(/\d{26}/u, "<run>"))).toEqual([
+		"POST /api/v1/draft-runs",
+		"POST /api/v1/draft-runs/<run>/stop",
+		"POST /api/v1/draft-runs",
+	]);
+});
+
+const WRITING = "The suggestion is being written. This can take a few minutes.";
+const SUGGESTED = "This text is a suggestion. Nobody has changed it yet.";
+
+/** Opens the reply of conversation 11, whose text is "Reply 11". */
+async function openSuggestReply(page: Page) {
+	await open(page);
+	await account(page, /^first/).press("Enter");
+	await conversation(page, /^Subject 11/).press("Enter");
+	const panel = page.getByRole("region", { name: "Suggest a reply" });
+	return {
+		reply: page.getByLabel("Draft body"),
+		panel,
+		ask: panel.getByRole("button", { name: "Suggest a reply" }),
+		status: panel.getByRole("status"),
+	};
+}
+const posts = async (page: Page) =>
+	(await requests(page)).filter((line) => line.startsWith("POST"));
+
+test("marks a suggestion until it's changed, and suggests again on top of that", async ({
+	page,
+}) => {
+	const { reply, panel, ask, status } = await openSuggestReply(page);
+	await expect(panel.getByText(/gets the messages of this conversation/)).toBeVisible();
+	await ask.press("Enter");
+	await expect(status).toHaveText(WRITING);
+	await expect(panel.getByRole("definition").filter({ hasText: "DYTEST provider" })).toBeVisible();
+	await page.evaluate(() => window.hubForTest.finishRun("A suggested reply"));
+	await expect(reply).toHaveValue("A suggested reply");
+	await expect(reply).toHaveAccessibleDescription(SUGGESTED);
+	await expect(status).toHaveText(
+		"The suggestion is in the editor now, as revision 2. Check it before you use it.",
+	);
+	await expect(ask).toBeFocused();
+	await accessible(page);
+	await reply.press("End");
+	await page.keyboard.type(", and thanks");
+	await expect(reply).toHaveValue("A suggested reply, and thanks");
+	await expect(reply).not.toHaveAccessibleDescription(SUGGESTED);
+	await page.getByRole("button", { name: "Save draft" }).press("Enter");
+	await expect(page.getByText("Saved as revision 3 (Owner).")).toBeVisible();
+	await expect(status).toHaveText("The suggestion is revision 2. The reply has changed since.");
+	await ask.press("Enter");
+	await expect(status).toHaveText(WRITING);
+	await page.evaluate(() => window.hubForTest.finishRun("Another suggested reply"));
+	await expect(reply).toHaveValue("Another suggested reply");
+	await expect(reply).toHaveAccessibleDescription(SUGGESTED);
+	const [first, saved, second, ...more] = await posts(page);
+	expect([first, second]).toEqual(["POST /api/v1/draft-runs", "POST /api/v1/draft-runs"]);
+	expect(saved).toMatch(/\/revisions$/u);
+	expect(more).toEqual([]);
+});
+
+test("says why no suggestion came, and leaves the reply and the focus alone", async ({ page }) => {
+	const { reply, panel, ask, status } = await openSuggestReply(page);
+	const problem = panel.getByRole("alert");
+	const refused = (outcome: string, refusal: string | null = null) =>
+		[200, { outcome, refusal, run: null }] as const;
+	for (const [[code, answer], text] of [
+		[refused("refused", "NOT_CHOSEN"), /no AI provider was chosen for this account\.$/u],
+		[refused("refused", "NOT_ALLOWED"), /wasn't allowed to use its AI provider\.$/u],
+		[refused("refused", "KEY_MISSING"), /had no key\.$/u],
+		[
+			refused("refused", "CHOICE_CHANGED"),
+			/^The choice of this account's AI provider has changed/u,
+		],
+		[refused("refused", "DRAFT_FULL"), /^This reply already has as many suggestions/u],
+		[refused("busy"), /^Your hub is still busy with another suggestion/u],
+		[refused("syncing"), /^Your hub is fetching this account's mail/u],
+		[refused("incomplete"), /^This conversation is too long/u],
+		[refused("unreadable"), /^Your hub can't read a message/u],
+		[refused("conflict"), /^The reply has a newer revision/u],
+		[refused("locked"), /^A send of this reply waits for your approval, is approved or is on/u],
+		[[503, { code: "UNAVAILABLE" }], /^Your hub can't suggest replies at the moment/u],
+		[[404, { code: "NOT_FOUND" }], /^This reply or its account is no longer there/u],
+		[[403, { code: "FORBIDDEN" }], /^This device isn't allowed/u],
+	] as const) {
+		await page.evaluate(([next, value]) => window.hubForTest.refuseRun(next, value), [
+			code,
+			answer,
+		] as const);
+		await ask.press("Enter");
+		await expect(problem).toHaveText(text);
+		await expect(status).toHaveText("");
+		await expect(reply).toHaveValue("Reply 11");
+		await expect(ask).toBeFocused();
+	}
+	await accessible(page);
+	for (const [reason, text] of [
+		[
+			"UNAVAILABLE",
+			"The model server on your hub's computer couldn't be reached, was still starting or had a problem. Check that it is running, then ask again.",
+		],
+		[
+			"TIMED_OUT",
+			"The model on your hub's computer took too long to start or to go on, or wrote too much, so your hub stopped it. Load the model in its own program first, then ask again.",
+		],
+		["REFUSED", "The AI provider refused to write this reply."],
+	] as const) {
+		await ask.press("Enter");
+		await expect(status).toHaveText(WRITING);
+		await page.evaluate((why) => window.hubForTest.failRun(why), reason);
+		await expect(problem).toHaveText(`${text} No other AI provider was tried.`);
+		await expect(status).toHaveText("");
+		await expect(reply).toHaveValue("Reply 11");
+	}
+	await accessible(page);
+	expect(await posts(page)).toHaveLength(17);
+});
+
+test("says who gets the messages after the owner chose that on the other page", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, "routingForTest", { value: true });
+	});
+	const { panel, ask, status } = await openSuggestReply(page);
+	const missing = panel.getByText(/^No AI provider is chosen for this account/u);
+	await expect(missing).toBeVisible();
+	await panel.getByRole("button", { name: "Go to your AI providers" }).press("Enter");
+	await page.getByRole("button", { name: "Add a provider: Chat Completions API" }).press("Enter");
+	await page.getByLabel(/^Name/).fill("Desk server");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await page.getByRole("combobox", { name: "Server" }).selectOption("http://127.0.0.1:11434");
+	await page.getByRole("button", { name: "Add it", exact: true }).press("Enter");
+	await page.getByRole("button", { name: "Draft with Desk server for first" }).press("Enter");
+	await expect(page.getByText("Desk server drafts for this account.")).toBeVisible();
+	await view(page, "Inbox").press("Enter");
+	const named = panel.getByText(
+		/^Desk server, which runs on the computer that your hub runs on, gets the messages/u,
+	);
+	await expect(named).toBeVisible();
+	await expect(missing).toBeHidden();
+	await accessible(page);
+	await ask.press("Enter");
+	await expect(status).toHaveText(WRITING);
+	await expect(named).toBeVisible();
+});
+
+test("asks once for a double click or a held key and tells a screen reader each step", async ({
+	page,
+}) => {
+	const { reply, panel, ask, status } = await openSuggestReply(page);
+	const heard = await status.evaluateHandle((region) => {
+		const texts: string[] = [];
+		new MutationObserver(() => texts.push(region.textContent ?? "")).observe(region, {
+			characterData: true,
+			childList: true,
+			subtree: true,
+		});
+		return texts;
+	});
+	await ask.dblclick();
+	await expect(status).toHaveText(WRITING);
+	expect(await posts(page)).toHaveLength(1);
+	await panel.getByRole("button", { name: "Stop the suggestion" }).press("Enter");
+	await expect(status).toHaveText("The suggestion was stopped.");
+	await ask.focus();
+	for (let press = 0; press < 3; press++) await page.keyboard.down("Enter");
+	await page.keyboard.up("Enter");
+	await expect(status).toHaveText(WRITING);
+	expect(await posts(page)).toHaveLength(3);
+	await page.evaluate(() => window.hubForTest.finishRun("A suggested reply"));
+	await expect(reply).toHaveValue("A suggested reply");
+	await expect(status).toHaveText(/^The suggestion is in the editor now/u);
+	const texts = (await heard.jsonValue()).filter((text) => !text.includes("is being loaded"));
+	expect(texts).toEqual([
+		"Asking your hub for a suggestion.",
+		WRITING,
+		"Stopping the suggestion.",
+		"The suggestion was stopped.",
+		"Asking your hub for a suggestion.",
+		WRITING,
+		"The suggestion is in the editor now, as revision 2. Check it before you use it.",
+	]);
+});
+
 test("asks before the browser's back button drops a reply", async ({ page }) => {
 	await open(page, "/#/settings");
 	await view(page, "Inbox").press("Enter");
@@ -317,6 +534,37 @@ test("adds, allows, changes and removes a provider by keyboard", async ({ page }
 	const removed = page.getByText(/^Desk cloud was removed\./);
 	await expect(removed).toBeFocused();
 	await expect(page.getByText("No AI provider is set up.")).toBeVisible();
+	await accessible(page);
+});
+
+test("moves neither the focus nor the page when a provider changes elsewhere", async ({ page }) => {
+	await open(page, "/#/providers");
+	await page.getByRole("button", { name: "Add a provider: Messages API" }).press("Enter");
+	await page.getByLabel(/^Name/).fill("Desk cloud");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await page.getByRole("button", { name: "Add it and open the approval window" }).press("Enter");
+	await page.getByRole("button", { name: "Allow Desk cloud for second" }).press("Enter");
+	const box = inPanel(page).getByRole("checkbox");
+	const top = () => page.evaluate(() => Math.round(window.scrollY));
+	const changeTo = async (model: string): Promise<void> => {
+		await page.evaluate((next) => window.hubForTest.changeModel("Desk cloud", next), model);
+		await expect(page.getByText(model, { exact: true })).toBeVisible();
+		await expect(inPanel(page).getByRole("alert")).toContainText("changed since you opened this");
+		await expect(box).not.toBeChecked();
+	};
+	await box.press("Space");
+	const elsewhere = view(page, "AI providers");
+	await elsewhere.focus();
+	// WebKit scrolls to it a moment later.
+	await expect(elsewhere).toBeInViewport();
+	const before = await top();
+	await changeTo("model-2");
+	await expect(elsewhere).toBeFocused();
+	expect(await top()).toBe(before);
+	await box.press("Space");
+	await changeTo("model-3");
+	await expect(inPanel(page).getByRole("heading")).toBeFocused();
 	await accessible(page);
 });
 

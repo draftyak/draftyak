@@ -9,7 +9,10 @@ import { DeviceRegistry, isDeviceRegistry } from "../identity/devices.ts";
 import { HubIdentity } from "../identity/hub-key.ts";
 import { AuthzError } from "./errors.ts";
 
-/** Issued only by this listener's completed native TLS handshake; never a wire principal. */
+/**
+ * Issued only by this listener's completed native TLS handshake, or held for a draft that such a
+ * connection asked for; never a wire principal.
+ */
 export interface NativeDevicePeer {
 	readonly __nativeDevicePeer: never;
 }
@@ -25,7 +28,14 @@ interface Connection {
 	readonly listener: NativeListenerAddress;
 	active: boolean;
 }
+interface Hold {
+	readonly registry: DeviceRegistry;
+	readonly spki: string;
+	active: boolean;
+}
 const peers = new WeakMap<NativeDevicePeer, Connection>();
+const holds = new WeakMap<NativeDevicePeer, Hold>();
+const held = new WeakMap<DeviceRegistry, Set<Hold>>();
 const listening = new WeakMap<DeviceRegistry, Set<string>>();
 const tlsKey = HubIdentity.prototype.tlsPrivateKey;
 const socketAddress = TLSSocket.prototype.address;
@@ -71,6 +81,41 @@ function connection(registry: DeviceRegistry, peer: NativeDevicePeer): Connectio
 export function nativePeerSpki(registry: DeviceRegistry, peer: NativeDevicePeer): string {
 	return connection(registry, peer).spki;
 }
+
+/** A device's own request to draft, which goes on after its connection has ended. */
+export interface HeldDevicePeer {
+	readonly peer: NativeDevicePeer;
+	release(): void;
+}
+/**
+ * Every API request has its own connection, which ends with the answer; a draft takes longer. The
+ * held peer names the same device until it is released or the device is revoked. It counts wherever
+ * the right to draft is asked for, and nowhere else. The device's rights are read again at every use.
+ */
+export function holdNativeDevicePeer(
+	registry: DeviceRegistry,
+	peer: NativeDevicePeer,
+): HeldDevicePeer {
+	const hold: Hold = { registry, spki: connection(registry, peer).spki, active: true };
+	const kept = Object.freeze(Object.create(null)) as NativeDevicePeer;
+	const open = held.get(registry) ?? new Set<Hold>();
+	holds.set(kept, hold);
+	held.set(registry, open.add(hold));
+	return Object.freeze({
+		peer: kept,
+		release: () => {
+			hold.active = false;
+			open.delete(hold);
+		},
+	});
+}
+/** For the right to draft only: a held peer counts here like the connection it came from. */
+export function nativeDraftingPeerSpki(registry: DeviceRegistry, peer: NativeDevicePeer): string {
+	const hold = holds.get(peer);
+	if (hold === undefined) return connection(registry, peer).spki;
+	return hold.registry === registry && hold.active ? hold.spki : refused();
+}
+
 export function nativePeerEkm(
 	registry: DeviceRegistry,
 	peer: NativeDevicePeer,
@@ -275,14 +320,16 @@ export class NativeDeviceTls {
 }
 
 /**
- * Ends every live connection of one transport key; their peers refuse from this call on. The
- * connection that asked for it may still flush its answer before its socket is destroyed.
+ * Ends every live connection of one transport key; their peers, held ones too, refuse from this
+ * call on. The connection that asked for it may still flush its answer before its socket is
+ * destroyed.
  */
 export function closeNativeDeviceConnections(
 	registry: DeviceRegistry,
 	spkiSha256: string,
 	answering?: NativeDevicePeer,
 ): number {
+	for (const hold of held.get(registry) ?? []) if (hold.spki === spkiSha256) hold.active = false;
 	const kept = answering === undefined ? undefined : peers.get(answering);
 	let ended = 0;
 	for (const bound of [...(live.get(registry) ?? [])]) {

@@ -94,11 +94,9 @@ export {
 	type AiDraftingIntents,
 	AiDraftingScreen,
 	type AiDraftingScreenProps,
-	type DraftAttempt,
 	type DraftingAccount,
-	type DraftingThread,
+	type DraftingStyleNotes,
 	type DraftProvider,
-	type DraftRequestIntent,
 } from "./features/ai-drafting/AiDraftingScreen.tsx";
 export {
 	type BillingSlot,
@@ -106,7 +104,11 @@ export {
 	billingSlots,
 	type DraftFailureProps,
 } from "./features/ai-drafting/billing-slots.tsx";
-export type { AutomaticRefusal, DraftFailure } from "./features/ai-drafting/drafting-text.ts";
+export type {
+	AskRefusal,
+	AutomaticRefusal,
+	DraftFailure,
+} from "./features/ai-drafting/drafting-text.ts";
 export { type AiModeSlots, addAiMode } from "./features/ai-modes.ts";
 export {
 	type AiCredentialOperation,

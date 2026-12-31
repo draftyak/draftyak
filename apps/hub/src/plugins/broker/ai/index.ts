@@ -13,6 +13,7 @@ export {
 	aiProfileDestination,
 	aiRequestEndpoint,
 	aiRequestTransport,
+	captureAiProviderSettings,
 	captureAiRequestInputs,
 	captureMessagesMetadataInputs,
 	captureResponsesMetadataInputs,
@@ -39,4 +40,9 @@ export {
 	type ResponsesMetadataBindingWithoutNetwork,
 	type VerifiedAiRequest,
 } from "./types.ts";
-export { builtinRegistrations, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from "./verifiers.ts";
+export {
+	builtinRegistrations,
+	MESSAGES_ENDPOINT,
+	MESSAGES_FALLBACK_MODELS,
+	RESPONSES_ENDPOINT,
+} from "./verifiers.ts";

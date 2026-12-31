@@ -55,6 +55,10 @@ interface RecoveryChangedInput {
 	readonly userId: string;
 	readonly recoveryId: string;
 }
+interface PoliciesChangedInput {
+	readonly userId: string;
+	readonly accountId: string;
+}
 export interface EventRecord extends EventInput {
 	readonly seq: number;
 	readonly at: number;
@@ -262,14 +266,21 @@ export class EventLog {
 		return this.#appendHubState(sql, "recovery.changed", userId, recoveryId);
 	}
 
+	/** An account's provider, or what providers may do for it: given, taken back or ended. */
+	appendPoliciesChangedInTransaction(sql: SqlTransaction, raw: PoliciesChangedInput): EventRecord {
+		const { userId, accountId } = fields(raw, ["userId", "accountId"]);
+		return this.#appendHubState(sql, "policies.changed", userId, id(accountId), accountId);
+	}
+
 	#appendHubState(
 		sql: SqlTransaction,
-		kind: "devices.changed" | "recovery.changed",
+		kind: "devices.changed" | "recovery.changed" | "policies.changed",
 		userId: unknown,
 		changed: unknown,
+		accountId: unknown = null,
 	): EventRecord {
 		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
-		const data = input({ userId, accountId: null, dataClass: "hub.state", kind, ids: [changed] });
+		const data = input({ userId, accountId, dataClass: "hub.state", kind, ids: [changed] });
 		const at = integer(this.#now());
 		invokeOriginal(assertNativeTransaction, this.#database, [sql]);
 		return this.#appendCaptured(sql, data, at);
@@ -355,6 +366,7 @@ const originalAccountRestoreAppend = EventLog.prototype.appendAccountRestoreChan
 const originalOutboxRestoreAppend = EventLog.prototype.appendOutboxRestoreChangedInTransaction;
 const originalDevicesAppend = EventLog.prototype.appendDevicesChangedInTransaction;
 const originalRecoveryAppend = EventLog.prototype.appendRecoveryChangedInTransaction;
+const originalPoliciesAppend = EventLog.prototype.appendPoliciesChangedInTransaction;
 
 /** Deep native DATA entry only; the fixed offline receiver owns its transaction. */
 export function appendAccountRestoreChangedInTransaction(
@@ -407,6 +419,20 @@ export function appendRecoveryChangedInTransaction(
 	try {
 		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
 		return invokeOriginal(originalRecoveryAppend, log, [tx, raw]);
+	} catch {
+		throw new WorkError("scope");
+	}
+}
+
+/** Provider invalidation DATA only; the native caller owns the transaction and the decision. */
+export function appendPoliciesChangedInTransaction(
+	log: unknown,
+	tx: SqlTransaction,
+	raw: PoliciesChangedInput,
+): EventRecord {
+	try {
+		if (typeof log !== "object" || log === null || types.isProxy(log)) throw new WorkError("scope");
+		return invokeOriginal(originalPoliciesAppend, log, [tx, raw]);
 	} catch {
 		throw new WorkError("scope");
 	}

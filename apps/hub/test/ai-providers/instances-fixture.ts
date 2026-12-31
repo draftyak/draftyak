@@ -121,6 +121,7 @@ export interface AuditRow {
 	readonly refs: string;
 }
 export interface InstancesFixture {
+	readonly filename: string;
 	readonly store: HubStore;
 	readonly audit: AuditChain;
 	readonly key: MasterKey;
@@ -174,6 +175,7 @@ export async function instancesFixture(
 		});
 	let instances = open();
 	return {
+		filename,
 		get store() {
 			return store;
 		},

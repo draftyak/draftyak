@@ -210,7 +210,7 @@ function expected(input: CompatibleHttpBindingInput): Expected {
 	];
 	const body = canonicalize(
 		config.format === "ollama"
-			? { model: config.model, messages, format: outputSchema, stream: false }
+			? { model: config.model, messages, format: outputSchema, stream: true }
 			: {
 					model: config.model,
 					messages,
@@ -221,7 +221,8 @@ function expected(input: CompatibleHttpBindingInput): Expected {
 									type: "json_schema",
 									json_schema: { name: "draft_output_v1", strict: true, schema: outputSchema },
 								},
-					stream: false,
+					stream: true,
+					stream_options: { include_usage: true },
 				},
 	);
 	if (Buffer.byteLength(body) > MAX_BODY_BYTES) fail();

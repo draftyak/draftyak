@@ -12,6 +12,7 @@ import {
 import {
 	addressFacts,
 	captureEgressPolicy,
+	type EgressPolicy,
 	egressHost,
 	egressPort,
 } from "../../plugins/broker/network/index.ts";
@@ -79,7 +80,15 @@ const FORMATS: readonly unknown[] = ["json_schema", "json_object", "ollama"];
 // The instance's own fields. A setting of the same name could pass for one of them.
 const RESERVED = ["endpoint", "format", "model", "training", "allowPlaintextLan"];
 const LOCAL_NETWORK = ["private", "carrier-grade-nat", "link-local"];
-const policy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [], allowLocal: true });
+/**
+ * Where a provider may be at all: when one is saved, when it is allowed for an account and when it
+ * gets a request. Only a server that the owner named may be here or in the local network.
+ */
+export const PROVIDER_NETWORK: EgressPolicy = captureEgressPolicy({
+	deniedAddresses: [],
+	deniedPorts: [],
+	allowLocal: true,
+});
 
 function endpointUrl(value: unknown): URL {
 	return guard("AI_INSTANCE_ENDPOINT_REFUSED", () => {
@@ -172,7 +181,7 @@ function crossesInPlainText(url: URL): boolean {
 	return guard("AI_INSTANCE_ENDPOINT_REFUSED", () => {
 		const host = hostOf(url);
 		egressHost(host, true);
-		egressPort(Number(url.port || (url.protocol === "https:" ? 443 : 80)), policy);
+		egressPort(Number(url.port || (url.protocol === "https:" ? 443 : 80)), PROVIDER_NETWORK);
 		const destination = place(host);
 		if (destination === undefined) return refuse("AI_INSTANCE_ENDPOINT_REFUSED");
 		if (url.protocol === "https:") return false;

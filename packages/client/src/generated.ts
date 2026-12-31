@@ -79,6 +79,38 @@ export interface paths {
 		patch?: never;
 		trace?: never;
 	};
+	"/api/v1/ai/accounts/{accountId}/provider": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put: operations["chooseAccountProvider"];
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/accounts/{accountId}/routing": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["getAccountRouting"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
 	"/api/v1/ai/instances": {
 		parameters: {
 			query?: never;
@@ -88,7 +120,39 @@ export interface paths {
 		};
 		get: operations["listAiInstances"];
 		put?: never;
+		post: operations["createAiInstance"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/instances/{instanceId}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put: operations["changeAiInstance"];
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/ai/instances/{instanceId}/remove": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["removeAiInstance"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -185,6 +249,54 @@ export interface paths {
 		get?: never;
 		put: operations["narrowDeviceCapabilities"];
 		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/draft-runs": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["askForDraft"];
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/draft-runs/{runId}": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get: operations["getDraftRun"];
+		put?: never;
+		post?: never;
+		delete?: never;
+		options?: never;
+		head?: never;
+		patch?: never;
+		trace?: never;
+	};
+	"/api/v1/draft-runs/{runId}/stop": {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		get?: never;
+		put?: never;
+		post: operations["stopDraftRun"];
 		delete?: never;
 		options?: never;
 		head?: never;
@@ -2452,9 +2564,59 @@ export interface components {
 			accounts: components["schemas"]["__draftyak_defs_000126"][];
 			nextId: string | null;
 		};
+		"draftyak.native.AccountProviderChoice": {
+			instanceId: string | null;
+			revision: number;
+		};
+		"draftyak.native.AccountProviderResult": {
+			/** @enum {string} */
+			outcome: "chosen" | "stale" | "refused";
+			routing: {
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				accountId: string;
+				automatic: boolean;
+				permissions: {
+					lapsed: ("provider" | "account" | "device" | "other") | null;
+					/** @description A ULID: 26 upper-case Crockford base32 characters. */
+					providerId: string;
+					since: number;
+				}[];
+				providerId: string | null;
+				refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
+				revision: number;
+			};
+		};
 		"draftyak.native.AccountRecord": {
 			account: components["schemas"]["__draftyak_defs_000128"];
 			generation: number;
+		};
+		"draftyak.native.AccountRouting": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			automatic: boolean;
+			permissions: {
+				lapsed: ("provider" | "account" | "device" | "other") | null;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				providerId: string;
+				since: number;
+			}[];
+			providerId: string | null;
+			refusal: ("not-chosen" | "account" | "provider" | "not-allowed" | "unavailable") | null;
+			revision: number;
+		};
+		/** @description What changes about the AI instance in the revision its owner looked at; what is left out stays. Another address deletes the key, which was for the last one, and without an answer about training it counts as one that may train. Another address or another answer about training ends every account's choice of the instance and all that it was allowed. */
+		"draftyak.native.AiInstanceChange": {
+			configurationRevision: number;
+			model?: string | null;
+			server?: {
+				/** @description The owner accepts that drafts cross the local network unencrypted. */
+				allowPlaintextLan: boolean;
+				endpoint: string;
+				/** @enum {string} */
+				format: "json_schema" | "json_object" | "ollama";
+			};
+			/** @enum {string} */
+			training?: "no-train" | "may-train";
 		};
 		"draftyak.native.AiInstanceList": {
 			instances: {
@@ -2472,6 +2634,32 @@ export interface components {
 				/** @enum {string} */
 				training: "no-train" | "may-train";
 			}[];
+		};
+		/** @description The notices are there only for the outcome removed: what the owner still has to know. */
+		"draftyak.native.AiInstanceRemoval": {
+			notices?: string[];
+			/** @enum {string} */
+			outcome: "removed" | "stale";
+		};
+		/** @description The instance is there only for the outcome saved. */
+		"draftyak.native.AiInstanceSaved": {
+			instance?: {
+				configurationRevision: number;
+				destination: ("local" | "local-network" | "cloud") | null;
+				endpoint: string;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				model: string | null;
+				name: string;
+				pluginId: string;
+				profile: string;
+				/** @enum {string} */
+				state: "enabled" | "disabled" | "removing";
+				/** @enum {string} */
+				training: "no-train" | "may-train";
+			};
+			/** @enum {string} */
+			outcome: "saved" | "stale" | "invalid" | "limit";
 		};
 		/** @description What the owner may see of one AI instance, without a secret. The module of its provider defines the members. */
 		"draftyak.native.AiInstanceState": {
@@ -2499,6 +2687,134 @@ export interface components {
 			}[];
 			epoch: number;
 			nextId: string | null;
+		};
+		"draftyak.native.DraftAsk": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			draftId: string;
+			expectedRev: number;
+			/** @description At most 8000 UTF-8 bytes; empty when the owner says nothing */
+			instruction: string;
+			/** @description The account's routing revision that the owner saw; null when none was shown */
+			routingRevision: number | null;
+		};
+		"draftyak.native.DraftAskAnswer": {
+			/** @enum {string} */
+			outcome:
+				| "started"
+				| "conflict"
+				| "locked"
+				| "busy"
+				| "syncing"
+				| "incomplete"
+				| "unreadable"
+				| "refused";
+			refusal:
+				| (
+						| "NOT_CHOSEN"
+						| "NOT_ALLOWED"
+						| "DISABLED"
+						| "MODEL_MISSING"
+						| "KEY_MISSING"
+						| "PLUGIN_OFF"
+						| "CONSENT_MISSING"
+						| "ACCOUNT_INACTIVE"
+						| "CHOICE_CHANGED"
+						| "DRAFT_FULL"
+						| "UNAVAILABLE"
+				  )
+				| null;
+			run: {
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				accountId: string;
+				destination:
+					| ("local" | "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan")
+					| null;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				draftId: string;
+				draftRev: number | null;
+				finishedAt: number | null;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				id: string;
+				/** @description A ULID: 26 upper-case Crockford base32 characters. */
+				instanceId: string;
+				model: string;
+				omittedMessages: number | null;
+				ownerNotes: string | null;
+				questions: string[];
+				reason:
+					| (
+							| "INVALID_OUTPUT"
+							| "REFUSED"
+							| "TRUNCATED"
+							| "UNEXPECTED"
+							| "KEY_REFUSED"
+							| "REQUEST_REFUSED"
+							| "RATE_LIMITED"
+							| "QUOTA_EXCEEDED"
+							| "TIMED_OUT"
+							| "UNAVAILABLE"
+							| "ROUTE_REFUSED"
+							| "DRAFT_CHANGED"
+							| "INTERRUPTED"
+							| "CANCELLED"
+					  )
+					| null;
+				retryAt: number | null;
+				startedAt: number;
+				/** @enum {string} */
+				state: "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+				tokens: {
+					input: number | null;
+					output: number;
+				} | null;
+				truncatedCharacters: number | null;
+			} | null;
+		};
+		"draftyak.native.DraftRun": {
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			accountId: string;
+			destination:
+				| ("local" | "local-network" | "cloud-no-train" | "cloud" | "cloud-consumer-plan")
+				| null;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			draftId: string;
+			draftRev: number | null;
+			finishedAt: number | null;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			id: string;
+			/** @description A ULID: 26 upper-case Crockford base32 characters. */
+			instanceId: string;
+			model: string;
+			omittedMessages: number | null;
+			ownerNotes: string | null;
+			questions: string[];
+			reason:
+				| (
+						| "INVALID_OUTPUT"
+						| "REFUSED"
+						| "TRUNCATED"
+						| "UNEXPECTED"
+						| "KEY_REFUSED"
+						| "REQUEST_REFUSED"
+						| "RATE_LIMITED"
+						| "QUOTA_EXCEEDED"
+						| "TIMED_OUT"
+						| "UNAVAILABLE"
+						| "ROUTE_REFUSED"
+						| "DRAFT_CHANGED"
+						| "INTERRUPTED"
+						| "CANCELLED"
+				  )
+				| null;
+			retryAt: number | null;
+			startedAt: number;
+			/** @enum {string} */
+			state: "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+			tokens: {
+				input: number | null;
+				output: number;
+			} | null;
+			truncatedCharacters: number | null;
 		};
 		"draftyak.native.GmailFlowCancel": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
@@ -2581,6 +2897,22 @@ export interface components {
 		"draftyak.native.NarrowedDevice": {
 			capabilities: components["schemas"]["__draftyak_defs_000145"][];
 			reapproval: number;
+		};
+		/** @description A new AI instance. The server is null for a profile that has an address of its own. A key is never part of it: that has an operation of its own, which the owner approves with the PIN. */
+		"draftyak.native.NewAiInstance": {
+			model: string | null;
+			name: string;
+			pluginId: string;
+			profile: string;
+			server: {
+				/** @description The owner accepts that drafts cross the local network unencrypted. */
+				allowPlaintextLan: boolean;
+				endpoint: string;
+				/** @enum {string} */
+				format: "json_schema" | "json_object" | "ollama";
+			} | null;
+			/** @enum {string} */
+			training: "no-train" | "may-train";
 		};
 		"draftyak.native.OutboxCancelResult": {
 			/** @description A ULID: 26 upper-case Crockford base32 characters. */
@@ -3118,6 +3450,190 @@ export interface operations {
 			};
 		};
 	};
+	chooseAccountProvider: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				accountId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.AccountProviderChoice"];
+			};
+		};
+		responses: {
+			/** @description What became of the choice, and what holds for the account now */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AccountProviderResult"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	getAccountRouting: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				accountId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The provider the account uses, and each permission with what no longer fits it */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AccountRouting"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
 	listAiInstances: {
 		parameters: {
 			query?: never;
@@ -3134,6 +3650,231 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.AiInstanceList"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	createAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.NewAiInstance"];
+			};
+		};
+		responses: {
+			/** @description The new AI instance, or why not */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceSaved"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	changeAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				instanceId: string;
+			};
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.AiInstanceChange"];
+			};
+		};
+		responses: {
+			/** @description The changed AI instance, or why not */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceSaved"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	removeAiInstance: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				instanceId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The removal of an AI instance and what its owner still has to know */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.AiInstanceRemoval"];
 				};
 			};
 			/** @description Invalid request */
@@ -3630,6 +4371,278 @@ export interface operations {
 				};
 				content: {
 					"application/json": components["schemas"]["draftyak.native.NarrowedDevice"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	askForDraft: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path?: never;
+			cookie?: never;
+		};
+		requestBody: {
+			content: {
+				"application/json": components["schemas"]["draftyak.native.DraftAsk"];
+			};
+		};
+		responses: {
+			/** @description Whether a run for the draft started, and the run */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.DraftAskAnswer"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	getDraftRun: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				runId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description Draft run */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.DraftRun"];
+				};
+			};
+			/** @description Invalid request */
+			400: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "INVALID_REQUEST"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "INVALID_REQUEST";
+					};
+				};
+			};
+			/** @description Forbidden */
+			403: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "FORBIDDEN"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "FORBIDDEN";
+					};
+				};
+			};
+			/** @description Not found */
+			404: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "NOT_FOUND"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "NOT_FOUND";
+					};
+				};
+			};
+			/** @description Unavailable */
+			503: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					/**
+					 * @example {
+					 *       "code": "UNAVAILABLE"
+					 *     }
+					 */
+					"application/json": {
+						/** @enum {string} */
+						code: "UNAVAILABLE";
+					};
+				};
+			};
+		};
+	};
+	stopDraftRun: {
+		parameters: {
+			query?: never;
+			header?: never;
+			path: {
+				runId: string;
+			};
+			cookie?: never;
+		};
+		requestBody?: never;
+		responses: {
+			/** @description The run as it ended, stopped or not */
+			200: {
+				headers: {
+					[name: string]: unknown;
+				};
+				content: {
+					"application/json": components["schemas"]["draftyak.native.DraftRun"];
 				};
 			};
 			/** @description Invalid request */

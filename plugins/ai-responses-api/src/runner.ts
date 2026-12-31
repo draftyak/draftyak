@@ -1,5 +1,9 @@
 import { performance } from "node:perf_hooks";
 import type { DraftOutcome, DraftRequest } from "@draftyak/protocol/ai-provider-v1";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { _iterSSEMessages } from "openai/core/streaming";
 import { buildRequest, type ResponsesRequest, type Settings } from "./request.ts";
@@ -40,6 +44,7 @@ export const MAX_WIRE_EVENTS = 8_192;
 export const MAX_WIRE_READS = 65_536;
 export const MAX_FORWARDED_BYTES: number = 16 * 1024;
 export const MAX_ERROR_BYTES: number = 64 * 1024;
+/** For the model's facts and the list of models. A draft has the contract's own two limits. */
 export const CONSUMER_TIMEOUT_MS = 30_000;
 export const MAX_METADATA_BYTES: number = 1024 * 1024;
 
@@ -177,13 +182,23 @@ export async function metadataResponse(
 	}
 }
 
-/** Internal wire conversion; the caller supplies this package's SDK request operation. */
+/**
+ * Internal wire conversion; the caller supplies this package's SDK request operation. It may take
+ * as long as something of the answer keeps arriving, which `received` hears of each time.
+ */
 export async function completedResponse(
 	send: (signal: AbortSignal) => Promise<Response>,
 	caller?: AbortSignal,
+	received: () => void = () => {},
 ): Promise<unknown> {
-	const deadline = performance.now() + CONSUMER_TIMEOUT_MS;
-	const expired = (): boolean => performance.now() >= deadline;
+	const started = performance.now();
+	let heard = started;
+	const expired = (): boolean => {
+		const now = performance.now();
+		return (
+			now - started >= HOST_DRAFT_TOTAL_TIMEOUT_MS || now - heard >= HOST_DRAFT_IDLE_TIMEOUT_MS
+		);
+	};
 	if (caller?.aborted) throw new ResponsesError("ABORTED");
 	const controller = new AbortController();
 	let response: Response | undefined;
@@ -215,7 +230,8 @@ export async function completedResponse(
 		stop();
 	};
 	caller?.addEventListener("abort", abort, { once: true });
-	const timer = setTimeout(abort, CONSUMER_TIMEOUT_MS);
+	const total = setTimeout(abort, HOST_DRAFT_TOTAL_TIMEOUT_MS);
+	const idle = setTimeout(abort, HOST_DRAFT_IDLE_TIMEOUT_MS);
 	const read = async (): Promise<ReadableStreamReadResult<Uint8Array>> => {
 		if (++reads > MAX_WIRE_READS || controller.signal.aborted || expired() || !reader)
 			throw transient();
@@ -223,6 +239,11 @@ export async function completedResponse(
 		if (controller.signal.aborted || expired()) throw transient();
 		if (next.done) ended = true;
 		else if (!(next.value instanceof Uint8Array)) throw transient();
+		else if (next.value.byteLength > 0) {
+			heard = performance.now();
+			idle.refresh();
+			received();
+		}
 		return next;
 	};
 	try {
@@ -232,12 +253,12 @@ export async function completedResponse(
 					if (controller.signal.aborted || expired()) throw transient();
 					return send(controller.signal);
 				})
-				.then((received) => {
+				.then((answer) => {
 					if (controller.signal.aborted || expired()) {
-						cancelBody(received);
+						cancelBody(answer);
 						throw transient();
 					}
-					return received;
+					return answer;
 				}),
 			interrupted,
 		]);
@@ -279,7 +300,7 @@ export async function completedResponse(
 		}
 		if (headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "text/event-stream")
 			throw transient();
-		let total = 0;
+		let wireBytes = 0;
 		let recordBytes = 0;
 		let lineBytes = 0;
 		let records = 0;
@@ -325,8 +346,8 @@ export async function completedResponse(
 								sink.close();
 								return;
 							}
-							total += next.value.byteLength;
-							if (total > MAX_WIRE_BYTES) throw transient();
+							wireBytes += next.value.byteLength;
+							if (wireBytes > MAX_WIRE_BYTES) throw transient();
 							pending = next.value;
 							offset = 0;
 						}
@@ -406,7 +427,8 @@ export async function completedResponse(
 				? transient()
 				: normalizeError(error);
 	} finally {
-		clearTimeout(timer);
+		clearTimeout(total);
+		clearTimeout(idle);
 		caller?.removeEventListener("abort", abort);
 		stop();
 		try {

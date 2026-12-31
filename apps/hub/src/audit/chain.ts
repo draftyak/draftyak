@@ -90,7 +90,7 @@ export const AUDIT_FULL_READ_MS: number = 24 * 60 * 60_000;
 /** Called through this often, verifyStep has always read the log before a check has to. */
 export const AUDIT_STEPS_EVERY_MS: number = 23 * 60 * 60_000;
 export const AUDIT_STEP_ROWS: number = 8 * AUDIT_VERIFY_BATCH_SIZE;
-/** A look-up with more places than this reads the whole log instead. */
+/** A look-up reads so many rows at once, and the whole log if more than that are still unread. */
 export const AUDIT_LOOKUP_MAX_PLACES: number = 1000;
 export const AUDIT_EXPORT_MAX_EVENTS: number = 1000;
 export const AUDIT_EXPORT_MAX_BYTES: number = 2 * 1024 * 1024;
@@ -146,9 +146,9 @@ const sameVersion = (left: StoreProof, right: StoreProof): boolean =>
 /** Takes in the ids that the rows name, and holds the log to the known rows, which it goes on from. */
 const naming =
 	(names: NamedRows, known: Segment | undefined) =>
-	(row: AuditRow, { refs }: AuditEvent): void => {
+	(row: AuditRow, { action, refs }: AuditEvent): void => {
 		if (row.seq === known?.seq && row.mac !== known.mac) throw headFailure();
-		for (const id of Object.values(refs)) names.add(row.seq, id);
+		for (const id of Object.values(refs)) names.add(row.seq, id, action);
 	};
 const guarded = (db: SqlReader): boolean =>
 	db.get<{ guards: number }>(GUARDS_SQL, GUARDS)?.guards === GUARDS.length;
@@ -616,17 +616,18 @@ export class AuditChain {
 		}
 	}
 	/** The places of the rows that name the id and of those not read yet; undefined means all rows. */
-	#places(db: SqlReader, id: string): number[] | undefined {
+	#places(db: SqlReader, id: string, actions?: readonly string[]): number[] | undefined {
 		const proof = storeProof(db),
 			known = this.#known(db, proof);
 		if (!proof || known?.from !== 1 || !this.#unchanged(known, proof)) return undefined;
-		const places = known.names.find(id, known.named);
-		if (places.length > AUDIT_LOOKUP_MAX_PLACES) return undefined;
+		const places = known.names.find(id, known.named, actions);
 		// The answer comes from these rows alone, so each is authenticated again: a change may not show.
-		if (places.length) this.#again(db, places);
-		for (const { seq } of db.all<{ seq: number }>(UNREAD_SQL, [known.seq])) places.push(seq);
-		if (places.length > AUDIT_LOOKUP_MAX_PLACES || !places.every(Number.isSafeInteger))
+		for (let at = 0; at < places.length; at += AUDIT_LOOKUP_MAX_PLACES)
+			this.#again(db, places.slice(at, at + AUDIT_LOOKUP_MAX_PLACES));
+		const unread = db.all<{ seq: number }>(UNREAD_SQL, [known.seq]).map(({ seq }) => seq);
+		if (unread.length > AUDIT_LOOKUP_MAX_PLACES || !unread.every(Number.isSafeInteger))
 			return undefined;
+		places.push(...unread);
 		return places.length ? places : [0];
 	}
 	/**
@@ -634,12 +635,15 @@ export class AuditChain {
 	 * rows that name the id, authenticated again each time, and those that no check has read yet. They
 	 * find them by their places in the table: the MACs cover rows, not indexes, so no index is asked.
 	 * A query must need no other rows. Without checked rows to go by it reads the whole log.
+	 *
+	 * A renewed sign-in names its account or provider every hour. A query that only needs rows with
+	 * certain `actions` says so, and none of the others is read for it.
 	 */
-	lookup(db: SqlReader, id: string): SqlReader {
+	lookup(db: SqlReader, id: string, actions?: readonly string[]): SqlReader {
 		const run = <T>(sql: string, read: (sql: string) => T): T => {
 			if (!LOOKUP_SOURCE.test(sql)) return read(sql);
 			try {
-				const places = this.#places(db, id);
+				const places = this.#places(db, id, actions);
 				if (!places) return read(sql);
 				const rows = `FROM (SELECT * FROM main.audit_events NOT INDEXED WHERE seq IN (${places.join()}))`;
 				return read(sql.replace(LOOKUP_SOURCE, rows));

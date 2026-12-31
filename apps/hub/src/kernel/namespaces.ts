@@ -154,6 +154,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["providerconsents", "0002_policy_approvals.sql"],
 	["hubkeys", "0001_rotations.sql"],
 	["aiinstances", "0001_ai_instances.sql"],
+	["aiinstances", "0002_account_providers.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],

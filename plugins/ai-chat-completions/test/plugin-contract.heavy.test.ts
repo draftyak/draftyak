@@ -90,6 +90,17 @@ for (const format of ["json_schema", "json_object", "ollama"] satisfies Compatib
 				expect(result).toEqual({ status: "pass" });
 			});
 		}
+		it("reads a draft that arrives in pieces", async () => {
+			if (!fixture) throw new Error("Compatible process fixture unavailable.");
+			const { plugin, fixtures } = fixture;
+			const result = await checkAiProviderOutput({
+				plugin,
+				mode: "process",
+				fixtures: () => fixtures("pieces"),
+			});
+			expect(fixture.calls()).toHaveLength(1);
+			expect(result).toEqual({ status: "pass" });
+		});
 		if (format === "json_schema") {
 			it("refuses an independently mismatched request before the upstream sees it", async () => {
 				if (!fixture) throw new Error("Compatible process fixture unavailable.");

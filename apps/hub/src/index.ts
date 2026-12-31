@@ -16,6 +16,7 @@ export {
 } from "./ai/instances/configuration.ts";
 export {
 	type BeforeRemoveHandler,
+	type BeforeRemoveOptions,
 	createInstanceLifecycleRegistry,
 	type InstanceDestinationData,
 	type InstanceHostsProvider,
@@ -37,6 +38,21 @@ export {
 	MAX_AI_INSTANCES,
 	type NewAiInstance,
 } from "./ai/instances/store.ts";
+export {
+	type DraftProvider,
+	type DraftProviderCall,
+	DraftProviderError,
+	type DraftProviderFailure,
+} from "./ai/provider.ts";
+export type { ProviderCallOrigin } from "./ai/providers/on-demand.ts";
+export {
+	answerProviderFetch,
+	openPluginDraftProvider,
+	type PluginDraftProvider,
+	type PluginDraftProviderOptions,
+	type ProviderCallBroker,
+	type ProviderMetadataCall,
+} from "./ai/providers/plugin-draft.ts";
 export {
 	MAX_PROVIDER_STREAM_EVENTS,
 	openBoundedProviderStream,
@@ -430,6 +446,7 @@ export {
 	type AiMetadataVerifierInput,
 	type AiProfileRegistration,
 	type AiProfileRegistry,
+	type AiProviderSettings,
 	type AiRequestBinding,
 	type AiRequestBindingWithoutNetwork,
 	type AiVerifierInput,
@@ -513,7 +530,6 @@ export {
 	type ProviderConsentTarget,
 	ProviderPolicyError,
 	providerConsentPinScope,
-	providerRouteNeedsConsent,
 } from "./policy/consent.ts";
 export { installNativeBackup } from "./recovery/backup-install.ts";
 export {

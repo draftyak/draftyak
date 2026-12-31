@@ -13,6 +13,7 @@ import {
 	captureDraftData,
 	NativeDraftRevisions,
 	type NativeRevision,
+	takesRevision,
 } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -37,6 +38,7 @@ import {
 	DraftProviderError,
 	readDraftResult,
 } from "./provider.ts";
+import type { ProviderCallOrigin } from "./providers/on-demand.ts";
 import {
 	type DraftNotes,
 	type DraftRun,
@@ -95,6 +97,7 @@ interface Active {
 	readonly run: DraftRun;
 	readonly prompt: DraftPromptCapture;
 	readonly data: DraftPromptData;
+	readonly origin: ProviderCallOrigin;
 	readonly controller: AbortController;
 	readonly stopped: PromiseWithResolvers<never>;
 	classification: EndpointClassification | undefined;
@@ -178,15 +181,20 @@ export class NativeDrafting {
 		this.#clock = clock;
 	}
 
-	/** Throws a DraftingError when no run can start. Abort the signal to cancel the run. */
+	/**
+	 * Throws a DraftingError when no run can start. Abort the signal to cancel the run. The origin
+	 * counts for the repair too; a caller that acts for the owner says so.
+	 */
 	start(
 		peer: NativeDevicePeer,
 		selection: DraftPromptSelection,
 		signal: AbortSignal,
+		origin: ProviderCallOrigin = "auto-draft",
 	): StartedDraft {
 		return this.#start(
 			(scope) => capturePrompt.call(this.#prompts, scope, peer, selection, this.#replies),
 			signal,
+			origin,
 		);
 	}
 
@@ -194,14 +202,20 @@ export class NativeDrafting {
 		peer: NativeDevicePeer,
 		selection: ChatDraftPromptSelection,
 		signal: AbortSignal,
+		origin: ProviderCallOrigin = "auto-draft",
 	): StartedDraft {
 		return this.#start(
 			(scope) => captureChatPrompt.call(this.#prompts, scope, peer, selection),
 			signal,
+			origin,
 		);
 	}
 
-	#start(capture: (scope: WorkScope) => DraftPromptCapture, signal: AbortSignal): StartedDraft {
+	#start(
+		capture: (scope: WorkScope) => DraftPromptCapture,
+		signal: AbortSignal,
+		origin: ProviderCallOrigin,
+	): StartedDraft {
 		if (this.#closing) throw new DraftingError();
 		if (this.#active) throw new DraftingError("DRAFT_BUSY");
 		if (signal.aborted) throw new DraftingError("DRAFT_CANCELLED");
@@ -217,10 +231,14 @@ export class NativeDrafting {
 					prepared.request.model !== this.#model
 				)
 					throw new DraftingError();
-				// An answer is only kept with its flags, so a draft that can't get them asks no model.
-				const tx = sqlFor.call(this.#database, scope);
-				this.#flags(tx, currentRevision.call(this.#revisions, tx, binding), "", false);
-				const runId = newId(this.#clock.wallMs());
+				// An answer is only kept as one more revision and with its flags, so a draft that can't
+				// get them asks no model.
+				const tx = sqlFor.call(this.#database, scope),
+					current = currentRevision.call(this.#revisions, tx, binding),
+					runId = newId(this.#clock.wallMs());
+				if (!takesRevision(current, { kind: "ai", id: runId }))
+					throw new DraftingError("DRAFT_FULL");
+				this.#flags(tx, current, "", false);
 				const run = startRun.call(this.#runs, scope, {
 					id: runId,
 					ownerId,
@@ -237,6 +255,7 @@ export class NativeDrafting {
 		}
 		const active: Active = {
 			...started,
+			origin,
 			controller: new AbortController(),
 			stopped: Promise.withResolvers<never>(),
 			classification: undefined,
@@ -266,6 +285,11 @@ export class NativeDrafting {
 			.then(() => active.released)
 			.then(release);
 		return Object.freeze({ runId: started.runId, result });
+	}
+
+	/** Settles once the provider has let go of a run that was stopped; undefined without such a run. */
+	get lettingGo(): Promise<void> | undefined {
+		return this.#active?.controller.signal.aborted ? this.#active.done : undefined;
 	}
 
 	#stop(active: Active, reason: DraftRunFailure): void {
@@ -330,7 +354,8 @@ export class NativeDrafting {
 		active.classification = classification;
 		this.#write(active, (scope) => {
 			this.#current(scope, active);
-			routeRun.call(this.#runs, scope, active.run, classification.resolution.destination);
+			// A route is only given when it leads where the target says.
+			routeRun.call(this.#runs, scope, active.run, this.#target.destination);
 		});
 		return classification.resolution;
 	}
@@ -343,6 +368,7 @@ export class NativeDrafting {
 		let open = true;
 		const call: DraftProviderCall = Object.freeze({
 			signal,
+			origin: active.origin,
 			onProgress: () => {
 				if (open) idle.refresh();
 			},

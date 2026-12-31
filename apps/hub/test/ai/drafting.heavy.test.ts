@@ -10,6 +10,7 @@ import { DRAFT_IDLE_MS, DRAFT_TOTAL_MS, type StartedDraft } from "../../src/ai/d
 import { DraftingError } from "../../src/ai/errors.ts";
 import { type DraftPromptSelection, draftRepairRequest } from "../../src/ai/prompt.ts";
 import { DraftProviderError, type DraftProviderFailure } from "../../src/ai/provider.ts";
+import type { ProviderCallOrigin } from "../../src/ai/providers/on-demand.ts";
 import { type DraftRunFailure, NativeDraftRuns } from "../../src/ai/runs.ts";
 import { type DraftBinding, NativeDraftRevisions } from "../../src/drafts/revisions.ts";
 import { EventLog } from "../../src/events/log.ts";
@@ -60,17 +61,18 @@ interface Begin {
 	readonly binding?: DraftBinding;
 	readonly target?: ProviderConsentTarget;
 	readonly selection?: Partial<Omit<DraftPromptSelection, "binding">>;
+	readonly origin?: ProviderCallOrigin;
 	readonly on?: DraftingFixture;
 }
 function begin(
 	steps: readonly Step[],
-	{ on = f, binding = on.draft(), target, selection }: Begin = {},
+	{ on = f, binding = on.draft(), target, selection, origin }: Begin = {},
 ) {
 	const provider = new ScriptedProvider(target ?? on.target(), steps);
 	const drafting = on.drafting(provider);
 	const controller = new AbortController();
 	const again = () =>
-		drafting.start(on.native.peer, on.selection(binding, selection), controller.signal);
+		drafting.start(on.native.peer, on.selection(binding, selection), controller.signal, origin);
 	const started = again();
 	started.result.catch(() => {});
 	return { binding, provider, drafting, controller, again, ...started };
@@ -288,6 +290,17 @@ describe("an answer", () => {
 		});
 	});
 
+	it("is asked for with its origin, the repair too", async () => {
+		for (const [options, origin] of [
+			[{}, "auto-draft"],
+			[{ origin: "owner-draft" }, "owner-draft"],
+		] as const) {
+			const run = begin([INVALID, reply()], options);
+			await run.result;
+			expect(run.provider.calls.map((call) => call.origin)).toEqual([origin, origin]);
+		}
+	});
+
 	it("is given up after a second invalid one", async () => {
 		const run = begin([INVALID, INVALID, reply()]);
 		expect(await refused(() => run.result)).toMatchObject({
@@ -342,6 +355,7 @@ describe("an answer", () => {
 describe("a provider that fails", () => {
 	it.each<[DraftProviderFailure, number | null]>([
 		["KEY_REFUSED", null],
+		["REQUEST_REFUSED", null],
 		["RATE_LIMITED", 5_000],
 		["QUOTA_EXCEEDED", 60_000],
 		["TIMED_OUT", null],
@@ -661,7 +675,7 @@ describe("a run", () => {
 	it("waits for its turn on the account", async () => {
 		const sync = f.lease();
 		const before = f.started();
-		expect(await refused(() => begin([reply()]))).toMatchObject({ code: "DRAFT_BUSY" });
+		expect(await refused(() => begin([reply()]))).toMatchObject({ code: "ACCOUNT_BUSY" });
 		expect(f.started()).toBe(before);
 		f.native.database.write((scope) => f.native.queue.complete(scope, sync));
 

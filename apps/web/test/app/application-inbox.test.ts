@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { type MountedApplication, mountApplication } from "../../src/app/mount-application.tsx";
 import { proposal, reviewOf } from "../approvals/proposal-fixture.ts";
 import { id, scriptedMail } from "./scripted-mail.ts";
+import { scriptedProviders } from "./scripted-providers.ts";
 
 vi.hoisted(() => {
 	// jsdom has its own EventTarget, but the abort signals are Node's, and the client joins the two.
@@ -17,6 +18,7 @@ vi.hoisted(() => {
 const CONVERSATIONS = "/api/v1/conversations";
 const DRAFTS = "/api/v1/drafts";
 const OUTBOX = "/api/v1/outbox";
+const RUNS = "/api/v1/draft-runs";
 const SCHEDULING = "/device/v1/scheduling";
 const ORIGIN = "https://dytest-hub.example.invalid";
 const ACCOUNTS_AND_SETTINGS = ["GET /api/v1/accounts", "GET /api/v1/settings"];
@@ -27,6 +29,8 @@ const INBOX_OF_11 = [
 	`GET ${DRAFTS}?conversationId=${id(11)}`,
 	`GET ${OUTBOX}?accountId=${id(1)}`,
 ];
+/** Asked for as long as the panel for suggestions is on the screen. */
+const PROVIDER_OF_1 = `GET /api/v1/ai/accounts/${id(1)}/routing`;
 
 interface Held {
 	readonly line: string;
@@ -149,9 +153,8 @@ async function open(hash = "#/inbox"): Promise<void> {
 	});
 	await settle();
 }
-async function event(cursor: string): Promise<void> {
-	const kind = "message.changed";
-	act(() => hub.send({ type: "event", cursor, kind, ids: [id(111)] }));
+async function event(cursor: string, kind = "message.changed", about = id(111)): Promise<void> {
+	act(() => hub.send({ type: "event", cursor, kind, ids: [about] }));
 	await settle();
 }
 async function press(name: string | RegExp, list?: string): Promise<void> {
@@ -299,7 +302,7 @@ describe("the inbox of the application", () => {
 		await view("Inbox");
 		expect(screen.getByText("Body of message 112")).toBeTruthy();
 		expect(field().value).toBe("Reply 11");
-		expect(hub.requests).toHaveLength(before);
+		expect(new Set(hub.requests.slice(before))).toEqual(new Set([PROVIDER_OF_1]));
 	});
 
 	it("comes back to the place in the list where the owner left it", async () => {
@@ -442,7 +445,9 @@ describe("the refresh after an event", () => {
 		hub.requests.length = 0;
 		hub.mail.writeDraft(11, "An agent's reply");
 		await event("DYTEST-2");
-		expect(hub.requests.toSorted()).toEqual([...ACCOUNTS_AND_SETTINGS, ...INBOX_OF_11].toSorted());
+		expect(hub.requests.toSorted()).toEqual(
+			[...ACCOUNTS_AND_SETTINGS, ...INBOX_OF_11, PROVIDER_OF_1].toSorted(),
+		);
 		expect(field().value).toBe("An agent's reply");
 		await view("Review");
 		hub.requests.length = 0;
@@ -516,6 +521,149 @@ describe("the refresh after an event", () => {
 		hub.requests.length = 0;
 		await event("DYTEST-2");
 		expect(hub.requests.toSorted()).toEqual(ACCOUNTS_AND_SETTINGS);
+	});
+});
+
+describe("a suggested reply", () => {
+	const asks = () => hub.requests.filter((line) => line.startsWith("POST"));
+
+	it("comes into the editor as the next revision, and nothing is sent", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		expect(hub.saves).toEqual([
+			{ draftId: id(411), expectedRev: 1, instruction: "", routingRevision: null },
+		]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("A suggested reply");
+		expect(
+			screen.getByText(
+				"The suggestion is in the editor now, as revision 2. Check it before you use it.",
+			),
+		).toBeTruthy();
+		expect(screen.getByText("DYTEST Is Friday right?")).toBeTruthy();
+		expect(asks()).toEqual([`POST ${RUNS}`]);
+		expect(holdsWindow()).toBe(false);
+	});
+
+	it("is still marked as one after the same text was saved again and opened anew", async () => {
+		const mark = "This text is a suggestion. Nobody has changed it yet.";
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		hub.mail.finishRun("A suggested reply");
+		hub.mail.writeDraft(11, "A suggested reply");
+		await event("DYTEST-2");
+		expect(screen.getByText(mark)).toBeTruthy();
+		await press(/^Subject 12Email/, "Conversations");
+		expect(screen.queryByText(mark)).toBeNull();
+		await press(/^Subject 11Email/, "Conversations");
+		expect(screen.getByText(mark)).toBeTruthy();
+		const looks = hub.requests.filter((line) => line.includes("/revisions"));
+		expect(looks).toEqual(Array(2).fill(`GET ${DRAFTS}/${id(411)}/revisions?afterRev=1`));
+		expect(alerts()).toEqual([]);
+	});
+
+	it("never takes the place of text that isn't saved", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		await write("My reply");
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("My reply");
+		expect(holdsWindow()).toBe(true);
+		await press("Drop my text and use revision 2");
+		expect(field().value).toBe("A suggested reply");
+		expect(asks()).toEqual([`POST ${RUNS}`]);
+	});
+
+	it("isn't started while the hub writes one for another reply, and the page says so", async () => {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Suggest a reply");
+		await press(/^Subject 12Email/, "Conversations");
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([
+			expect.stringContaining("so nothing was started for this reply. Ask again"),
+		]);
+		expect(screen.queryByRole("button", { name: "Stop the suggestion" })).toBeNull();
+		hub.mail.finishRun("A suggested reply");
+		await event("DYTEST-2");
+		expect(field().value).toBe("Reply 12");
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+		expect(hub.saves).toMatchObject([11, 12, 12].map((value) => ({ draftId: id(400 + value) })));
+	});
+
+	/** The hub has two providers. The owner chooses one of them on another page or device. */
+	async function twoProviders() {
+		const { calls } = scriptedProviders();
+		for (const name of ["DYTEST one", "DYTEST two"])
+			await calls.createAiInstance({
+				name,
+				pluginId: "ai-messages-api",
+				profile: "messages-api-v1",
+				model: "dytest-model",
+				training: "no-train",
+				server: null,
+			});
+		hub.mail = scriptedMail(calls);
+		return (which: 1 | 2) => calls.chooseAccountProvider(id(1), id(900 + which), which - 1);
+	}
+	const about = () => screen.getByRole("region", { name: "Suggest a reply" }).textContent;
+	const gets = ", which runs on the internet, gets the messages of this conversation";
+
+	it("says who gets the messages after the owner chose that on the other page", async () => {
+		const choose = await twoProviders();
+		await open();
+		await openReply();
+		expect(about()).toContain("No AI provider is chosen for this account");
+		await press("Go to your AI providers");
+		expect(shownView()).toBe("AI providers");
+		await choose(1);
+		await view("Inbox");
+		expect(about()).toContain(`DYTEST one${gets}`);
+		expect(about()).not.toContain("No AI provider is chosen");
+		await press("Suggest a reply");
+		expect(hub.saves).toMatchObject([{ draftId: id(411), routingRevision: 1 }]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+	});
+
+	it("isn't asked of a provider that this page hasn't named", async () => {
+		const choose = await twoProviders();
+		await choose(1);
+		await open();
+		await openReply();
+		expect(about()).toContain(`DYTEST one${gets}`);
+		await choose(2);
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([
+			expect.stringContaining("so nothing was started. Look above who gets the messages now"),
+		]);
+		expect(about()).toContain(`DYTEST two${gets}`);
+		await press("Suggest a reply");
+		expect(alerts()).toEqual([]);
+		expect(hub.saves).toMatchObject([{ routingRevision: 1 }, { routingRevision: 2 }]);
+		expect(screen.getByRole("button", { name: "Stop the suggestion" })).toBeTruthy();
+	});
+
+	it("says who gets the messages once the hub tells of another choice", async () => {
+		const choose = await twoProviders();
+		await choose(1);
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await choose(2);
+		await event("DYTEST-2", "policies.changed", id(1));
+		expect(about()).toContain(`DYTEST two${gets}`);
 	});
 });
 
@@ -941,6 +1089,17 @@ describe("a hub that is older than the page", () => {
 	});
 });
 
+describe("a hub that doesn't write suggestions", () => {
+	it("says so once it is asked, and keeps the reply as it is", async () => {
+		hub.failing = /draft-runs/;
+		await open();
+		await openReply();
+		await press("Suggest a reply");
+		expect(alerts()).toEqual(["Your hub can't suggest replies at the moment. Ask again later."]);
+		expect(field().value).toBe("Reply 11");
+	});
+});
+
 describe("the review of the application", () => {
 	const words = { accountId: id(1) };
 
@@ -1005,6 +1164,10 @@ describe("closing the application with its mail", () => {
 		await write("My reply");
 		await press("Save draft");
 	};
+	const askForSuggestion = async () => {
+		await openReply();
+		await press("Suggest a reply");
+	};
 	const reviewFirst = async () => {
 		await view("Review");
 		await press("first Email");
@@ -1014,6 +1177,7 @@ describe("closing the application with its mail", () => {
 		["the messages", /messages$/, openReply, 1],
 		["the reply", /drafts\?/, openReply, 1],
 		["a save of the reply", /revisions$/, saveReply, 1],
+		["a suggestion", /draft-runs$/, askForSuggestion, 1],
 		["the review", /outbox|scheduling/, reviewFirst, 2],
 	])("aborts %s that a part still asks for, and waits", async (_what, path, start, count) => {
 		await open();

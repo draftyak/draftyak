@@ -1,4 +1,4 @@
-import { copyFileSync, readFileSync } from "node:fs";
+import { copyFileSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import Database from "better-sqlite3-multiple-ciphers";
 import { vi } from "vitest";
@@ -12,7 +12,7 @@ import {
 	type SqlTransaction,
 	storeProof,
 } from "../../src/store/store.ts";
-import { nativeBinding } from "../store/helpers.ts";
+import { nativeBinding, overwrite } from "../store/helpers.ts";
 
 export interface AuditRow {
 	seq: number;
@@ -60,7 +60,10 @@ export function editLog(db: Database.Database, work: (run: Run) => void): void {
 		for (const { sql } of triggers) db.exec(sql);
 	})();
 }
-/** The store's file as it would be after the change, with the same schema version. */
+const REFUSAL = "RAISE(ABORT,";
+/** Stands in for it during a change. It is as long, so that the file needs no other pages. */
+const NO_REFUSAL = "/*allowed*/(";
+/** The store's file as it would be after the change, with the same schema and no more pages. */
 export function changedFile(
 	{ store, filename, key }: { store: HubStore; filename: string; key: MasterKey },
 	change: (run: Run) => void,
@@ -68,13 +71,29 @@ export function changedFile(
 	store.checkpoint();
 	const copy = path.join(path.dirname(filename), "copy.db");
 	copyFileSync(filename, copy);
-	const db = openOutside(copy, key),
-		schema = db.pragma("schema_version", { simple: true });
-	editLog(db, change);
-	// Lifting the triggers has changed it. SQLite sets it only in this mode.
-	db.unsafeMode().pragma(`schema_version = ${schema}`);
+	// SQLite lets a program write into the schema only in this mode.
+	const db = openOutside(copy, key).unsafeMode();
+	const rewrite = (from: string, to: string): void => {
+		db.pragma("writable_schema = ON");
+		db.prepare("UPDATE sqlite_schema SET sql=replace(sql,?,?) WHERE type='trigger'").run(from, to);
+		db.pragma("writable_schema = RESET");
+	};
+	rewrite(REFUSAL, NO_REFUSAL);
+	db.transaction(() => change((sql, bindings = []) => db.prepare(sql).run(...bindings)))();
+	rewrite(NO_REFUSAL, REFUSAL);
 	db.close();
 	return readFileSync(copy);
+}
+/**
+ * Overwrites the store's file, and returns what its files' times were. A test in which `statSync`
+ * goes on giving these hides the change from the store, as a write through a memory map does.
+ */
+export function overwritten(filename: string, bytes: Uint8Array): Map<unknown, unknown> {
+	const before = new Map<unknown, unknown>(
+		[filename, `${filename}-wal`].map((file) => [file, statSync(file, { bigint: true })]),
+	);
+	overwrite(filename, bytes);
+	return before;
 }
 /** Collects the seq of every audit row a chain check reads, until the mocks are restored. */
 export function watchChainReads(): number[] {
@@ -103,9 +122,12 @@ export function watchChainReads(): number[] {
 	});
 	return seqs;
 }
-/** The rows that chain checks read, and the statements that go through the whole audit log. */
-export function watchLog(): { checked: number[]; scans: string[] } {
-	const seen = { checked: [] as number[], scans: [] as string[] },
+/**
+ * The rows that chain checks read, those that look-ups go by, and the statements that go through the
+ * whole audit log.
+ */
+export function watchLog(): { checked: number[]; placed: number[]; scans: string[] } {
+	const seen = { checked: [] as number[], placed: [] as number[], scans: [] as string[] },
 		prepare = Database.prototype.prepare;
 	vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
 		this: Database.Database,
@@ -113,12 +135,14 @@ export function watchLog(): { checked: number[]; scans: string[] } {
 	) {
 		const statement = (prepare<unknown[]>).call(this, sql);
 		if (!sql.includes("main.audit_events") || sql.startsWith("INSERT")) return statement;
+		const places = / WHERE seq IN \(([\d,]+)\)/.exec(sql)?.[1]?.split(",").map(Number) ?? [];
 		const watch =
 			<T>(read: (...bindings: unknown[]) => T, rows: (result: T) => unknown[]) =>
 			(...bindings: unknown[]): T => {
 				const plan = (prepare<unknown[]>).call(this, `EXPLAIN QUERY PLAN ${sql}`).all(...bindings);
 				if (plan.some((step) => (step as { detail: string }).detail.startsWith("SCAN")))
 					seen.scans.push(sql);
+				seen.placed.push(...places);
 				const result = read.apply(statement, bindings);
 				// Only the chain's own row queries qualify the seq column with its table.
 				if (sql.includes("main.audit_events.seq"))
@@ -130,6 +154,33 @@ export function watchLog(): { checked: number[]; scans: string[] } {
 		return statement;
 	});
 	return seen;
+}
+/**
+ * What goes through the log once all of its rows are checked, by which of them look-ups go, and by
+ * which of the many renewed sign-ins at its end. These name whom they are for.
+ */
+export function watchRenewed(
+	{ store, audit }: { store: HubStore; audit: AuditChain },
+	named: Readonly<Record<string, string>> = {},
+): { scans: string[]; placed: number[]; renewals(): number[] } {
+	const many = 300;
+	store.write((tx) => {
+		for (let row = 0; row < many; row++)
+			audit.append(tx, {
+				id: newId(),
+				at: 1,
+				action: "credential.refreshed",
+				actor: { kind: "hub", id: null },
+				refs: { credential: newId(), ...named },
+			});
+	});
+	const last = store.read((db) => {
+		audit.verify(db);
+		return db.get<AuditHead>("SELECT audit_seq FROM main.audit_meta")?.audit_seq ?? 0;
+	});
+	const { scans, placed } = watchLog();
+	const renewals = (): number[] => placed.filter((seq) => seq > last - many && seq <= last);
+	return { scans, placed, renewals };
 }
 /** Appends a row whose MAC is made up, under a head tag that verifies. */
 export function appendForgedRow(tx: SqlTransaction, key: Uint8Array): void {

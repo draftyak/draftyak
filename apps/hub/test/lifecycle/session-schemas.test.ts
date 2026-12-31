@@ -68,7 +68,7 @@ const EXPECTED = [
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
-	["aiinstances", ["0001_ai_instances"]],
+	["aiinstances", ["0001_ai_instances", "0002_account_providers"]],
 	[
 		"content",
 		[
@@ -90,6 +90,7 @@ const EXPECTED = [
 const FOLDERS = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
 const DOMAIN_TABLES = [
 	"accounts",
+	"ai_account_providers",
 	"ai_instances",
 	"approval_challenges",
 	"approval_pins",
@@ -221,6 +222,7 @@ function expectSchemas(store: HubStore): void {
 			sync_paused: 0,
 		});
 		for (const table of [
+			"ai_account_providers",
 			"ai_instances",
 			"credentials",
 			"device_recovery",

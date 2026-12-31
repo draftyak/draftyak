@@ -5,6 +5,9 @@ import type {
 	OperationReview,
 } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
+import { CONFIRMATION_PRESETS, type DeviceCapability } from "@draftyak/protocol/entities/device";
+import type { NativeAccountProviders } from "../../src/ai/account-provider.ts";
+import type { NativeDeviceAuthority } from "../../src/identity/device-confirmation/session-authority.ts";
 import type { NativeApprovalPorts } from "../../src/identity/native-account-approvals.ts";
 import type { PendingAdminService } from "../../src/identity/pending-admin/service.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
@@ -32,6 +35,7 @@ const { createNativeApprovalsHandle } = await import(
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { nativeDeviceAuthority } = await import("../../src/lifecycle/session.ts");
 const { NativeProviderConsent } = await import("../../src/policy/consent.ts");
 
 /** Literal addresses, so no test looks one up, and the one name that the hub itself knows. */
@@ -125,6 +129,8 @@ export interface PolicyFixture {
 	readonly providers: StandInProviders;
 	readonly service: PendingAdminService;
 	policy(): NativePolicyOperations;
+	/** Which provider each account uses, by the same session. */
+	choices(): NativeAccountProviders;
 	/** A second reader over the same database, as the drafting services will have one. */
 	readonly consent: Consent;
 	inScope<T>(work: (scope: WorkScope) => T): T;
@@ -135,6 +141,12 @@ export interface PolicyFixture {
 	desktop(): Promise<TestDevice>;
 	/** Takes a device's access away, itself or from another one. */
 	revoke(device: TestDevice, by?: TestDevice): Promise<void>;
+	/** The session's own decisions about devices. */
+	authority(): NativeDeviceAuthority;
+	/** Leaves a desktop only these rights and connects it again: its connections have ended. */
+	narrow(device: TestDevice, rights: readonly DeviceCapability[]): Promise<TestDevice>;
+	/** Gives a desktop all its rights again, as the owner approves it on the first device. */
+	restoreRights(device: TestDevice): Promise<void>;
 	setStatus(accountId: string, status: Account["status"]): void;
 	open(kind: PolicyKind, ids: readonly [string, string], device?: TestDevice): Promise<string>;
 	challenge(id: string, device?: TestDevice): Promise<Challenge>;
@@ -155,6 +167,10 @@ export interface PolicyFixture {
 	draftRow(): { instance_id: string; payload: string; mac: string } | undefined;
 	/** The audit events about providers, oldest first. */
 	events(): { action: string; refs: Record<string, string>; actor: string }[];
+	/** The accounts whose providers the owner's devices were told to read again, oldest first. */
+	told(): string[];
+	/** Those that one step adds. */
+	toldBy(step: () => unknown): Promise<string[]>;
 	/** Closes the session and all it served; the data folder stays for the next hub. */
 	retire(): Promise<void>;
 	close(): Promise<void>;
@@ -187,6 +203,15 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 		clock,
 	);
 	const inScope = <T>(work: (scope: WorkScope) => T): T => database.write(work);
+	const told = (): string[] =>
+		session.store
+			.read((db) =>
+				db.all<{ account: string }>(
+					"SELECT account_id AS account FROM main.events WHERE kind='policies.changed' AND user_id=? AND ids=json_array(account_id) ORDER BY seq",
+					[owner],
+				),
+			)
+			.map(({ account }) => account);
 	const open: PolicyFixture["open"] = async (kind, ids, device = f.device) => {
 		const request = { kind, ids: [...ids] } as OperationRequest;
 		await service.locate(device.peer, request);
@@ -216,6 +241,11 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 		providers,
 		service,
 		policy: () => approvals.get().policy,
+		choices() {
+			const { providers: choices } = approvals.get();
+			if (!choices) throw new Error("DYTEST no store of providers");
+			return choices;
+		},
 		consent,
 		inScope,
 		open,
@@ -247,6 +277,20 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 			const proof = await pins.verify(owner, native.PIN, revokePinScope(target));
 			store.write((tx) => registry.revoke(tx, target, { kind: "device", id, proof }));
 		},
+		authority: () => nativeDeviceAuthority(session),
+		async narrow(device, capabilities) {
+			const narrowed = { device: native.idOf(device), capabilities };
+			nativeDeviceAuthority(session).capabilities.narrow(f.device.peer, narrowed);
+			return native.device(transport, device);
+		},
+		async restoreRights(device) {
+			const { id } = service.open(f.device.peer, {
+				kind: "security.device-capabilities",
+				ids: [native.idOf(device)],
+				capabilities: [...CONFIRMATION_PRESETS.desktop],
+			});
+			await accept(await challenge(id));
+		},
 		setStatus: (accountId, status) => {
 			inScope((scope) => {
 				const held = accounts.get(scope, owner, accountId);
@@ -275,6 +319,12 @@ export async function policyFixture(ports?: NativeApprovalPorts): Promise<Policy
 					),
 				)
 				.map(({ refs, ...event }) => ({ ...event, refs: JSON.parse(refs) })),
+		told,
+		async toldBy(step) {
+			const before = told().length;
+			await step();
+			return told().slice(before);
+		},
 		async retire() {
 			await service.close();
 			consent.destroy();

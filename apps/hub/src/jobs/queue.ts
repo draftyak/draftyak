@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { EventLog } from "../events/log.ts";
 import type { Clock } from "../kernel/clock.ts";
-import type { SqlTransaction } from "../store/store.ts";
+import { afterCommit, type SqlTransaction } from "../store/store.ts";
 import type { WorkDatabase, WorkScope } from "./database.ts";
 import { fields, id, integer, list, WorkError } from "./values.ts";
 
@@ -138,6 +138,7 @@ export class JobQueue {
 	readonly #events: EventLog;
 	readonly #clock: Clock;
 	readonly #handles = new Set<LeaseState>();
+	readonly #watches = new Set<{ readonly accountId: string; readonly changed: () => void }>();
 	constructor(database: WorkDatabase, events: EventLog, clock: JobClock) {
 		this.#database = database;
 		this.#events = events;
@@ -163,6 +164,9 @@ export class JobQueue {
 			kind: "jobs.changed",
 			ids: [job.id],
 		});
+		if (job.state === "RUNNING") return;
+		for (const { accountId, changed } of this.#watches)
+			if (accountId === job.accountId) afterCommit(this.#database.sql(scope), changed);
 	}
 	#mutate<T>(scope: WorkScope, work: () => T): T {
 		try {
@@ -228,6 +232,17 @@ export class JobQueue {
 		)
 			throw new WorkError("lease");
 		return { sql, value, ...time };
+	}
+	/**
+	 * Calls `changed` right after each commit that ends a job of the account or lets one wait, until
+	 * the returned function is called. It must not throw.
+	 */
+	watch(accountId: string, changed: () => void): () => void {
+		const watch = { accountId: id(accountId), changed };
+		this.#watches.add(watch);
+		return () => {
+			this.#watches.delete(watch);
+		};
 	}
 	enqueue(scope: WorkScope, input: JobInput): Job {
 		return this.#mutate(scope, () => {

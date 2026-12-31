@@ -48,9 +48,9 @@ export interface RoutingPermission {
 	readonly providerId: string;
 	readonly since: number;
 	/**
-	 * What changed since, if the hub no longer accepts the permission; null while it does. The hub ties
-	 * it to the provider, the account and the approving device exactly as they were. "other" is any
-	 * other reason, such as a clock behind the time of the permission.
+	 * Why the hub doesn't accept the permission now; null while it does. Another address or answer
+	 * about training ends it instead, so "provider" is one that isn't in use or whose address leads
+	 * somewhere else now. "other" is any other reason, such as an address that nobody could look up.
 	 */
 	readonly lapsed: "provider" | "account" | "device" | "other" | null;
 }
@@ -85,6 +85,8 @@ export interface RemovedProvider {
 export interface RoutingAbilities {
 	/** The approval window of the desktop app, for permissions and keys. */
 	readonly approvalWindow: boolean;
+	/** Whether that window takes a key. */
+	readonly enterKey: boolean;
 	/** Whether the hub tells what each account allows. */
 	readonly permissions: boolean;
 	readonly withdraw: boolean;
@@ -146,16 +148,16 @@ const SENT: Readonly<Record<Account["channel"], string>> = {
 type Lapse = NonNullable<RoutingPermission["lapsed"]>;
 
 const LAPSED: Readonly<Record<Lapse, string>> = {
-	provider: "its name, address or settings have changed since",
+	provider: "its address leads somewhere else now",
 	account: "this account has changed since",
 	device: "the device you used can't allow providers any more",
 	other: "the hub doesn't accept that now",
 };
 
-/** The hub keeps every permission until it is withdrawn; these can count again without the PIN. */
+/** The hub keeps these permissions until they are withdrawn: they can count again without the PIN. */
 const RETURNS: Readonly<Partial<Record<Lapse, string>>> = {
 	provider:
-		"The hub keeps that permission, and it counts again if the provider goes back to what it was.",
+		"The hub keeps that permission, and it counts again once the address leads back to where it did then.",
 	other: "The hub keeps that permission, and it can count again.",
 };
 
@@ -177,7 +179,7 @@ const NO_PROVIDER: Readonly<Record<ChoiceRefusal, string>> = {
 	"not-chosen": "No AI provider drafts for this account.",
 	account: "No AI provider drafts for this account, because it isn't active.",
 	provider:
-		"No AI provider drafts for this account, because the one you chose was changed or removed.",
+		"No AI provider drafts for this account, because the one you chose isn't in use any more, or its address leads somewhere else now.",
 	"not-allowed":
 		"No AI provider drafts for this account, because the one you chose isn't allowed for it now.",
 	unavailable: "The hub can't tell which AI provider drafts for this account.",
@@ -204,34 +206,24 @@ interface RouteProps {
 function Permission({
 	account,
 	provider,
-	opener,
-	heir,
 	close,
 	asked,
 	ask,
 	news,
 }: Omit<RouteProps, "can" | "intents"> &
-	PanelProps &
+	Pick<PanelProps, "close"> &
 	Asked & {
-		readonly heir: RefObject<HTMLElement | null>;
-		/** Set if the facts below aren't the ones that this panel first showed. */
+		/** Set if the facts below aren't the ones that the panel first showed. */
 		readonly news: boolean;
 		readonly ask: () => void;
 	}): ReactElement {
 	const name = <bdi>{provider.name}</bdi>;
 	return (
-		<Panel
-			title={
-				<>
-					Allow {name} to get content from {accountTitle(account)}
-				</>
-			}
-			opener={opener}
-			heir={heir}
-			close={close}
-		>
+		<>
 			{news && (
-				<p>{name} or this account has changed since you opened this. Check what it says now.</p>
+				<p role="alert">
+					{name} or this account has changed since you opened this. Check what it says now.
+				</p>
 			)}
 			<dl>
 				<dt>What is sent</dt>
@@ -252,7 +244,17 @@ function Permission({
 					forbids training on this content.
 				</label>
 			</ApprovalStep>
-		</Panel>
+		</>
+	);
+}
+
+/** For a button that can go away by itself: hands a focus on it over to the heir. */
+function usePassFocusOn(heir: RefObject<HTMLElement | null>) {
+	return useCallback(
+		(button: HTMLButtonElement) => () => {
+			if (document.activeElement === button) heir.current?.focus();
+		},
+		[heir],
 	);
 }
 
@@ -280,12 +282,7 @@ function ProviderRoute({
 		intents.requestPermission(account.id, provider.id),
 	);
 	const status = useRef<HTMLParagraphElement>(null);
-	const passFocusOn = useCallback(
-		(button: HTMLButtonElement) => () => {
-			if (document.activeElement === button) status.current?.focus();
-		},
-		[],
-	);
+	const passFocusOn = usePassFocusOn(status);
 	/** When the owner allowed it, if that still counts. */
 	const since = permission?.lapsed === null ? permission.since : undefined;
 	/** Set if it doesn't count now but can again, so the owner has to be able to stop it. */
@@ -315,7 +312,8 @@ function ProviderRoute({
 	const name = <bdi>{provider.name}</bdi>;
 	const kept = returns !== undefined && permission !== undefined && (
 		<>
-			. You allowed it on <Time at={permission.since} />. {returns}
+			. You allowed it on <Time at={permission.since} />.
+			{provider.state === "enabled" && ` ${returns}`}
 		</>
 	);
 	return (
@@ -409,18 +407,28 @@ function ProviderRoute({
 					/>
 				)}
 			{opener !== null ? (
-				<Permission
-					// Changed facts need a new acknowledgement.
-					key={facts}
-					account={account}
-					provider={provider}
+				<Panel
+					title={
+						<>
+							Allow {name} to get content from {accountTitle(account)}
+						</>
+					}
 					opener={opener}
 					heir={status}
+					version={facts}
 					close={close}
-					asked={asked}
-					ask={() => void ask(facts)}
-					news={opened !== facts}
-				/>
+				>
+					<Permission
+						// Changed facts need a new acknowledgement.
+						key={facts}
+						account={account}
+						provider={provider}
+						close={close}
+						asked={asked}
+						ask={() => void ask(facts)}
+						news={opened !== facts}
+					/>
+				</Panel>
 			) : (
 				asked !== null && <RequestState asked={asked} />
 			)}
@@ -440,12 +448,7 @@ function ChooseProvider({
 	readonly status: RefObject<HTMLElement | null>;
 }): ReactElement {
 	const [sent, send] = useOwnerAction<null>(() => intents.chooseProvider(account.id, provider.id));
-	const passFocusOn = useCallback(
-		(button: HTMLButtonElement) => () => {
-			if (document.activeElement === button) status.current?.focus();
-		},
-		[status],
-	);
+	const passFocusOn = usePassFocusOn(status);
 	const failed = sent !== null && sent.status !== "pending" && sent.status !== "done";
 	return (
 		<>
@@ -478,22 +481,47 @@ function AccountRoutes({
 	providers,
 	can,
 	intents,
+	list,
 }: Pick<AiRoutingScreenProps, "can" | "providers" | "intents"> & {
 	readonly entry: RoutingAccount;
+	/** The heading of the providers, above the ways to add one. */
+	readonly list: RefObject<HTMLElement | null>;
 }): ReactElement {
 	const id = useId();
+	const passFocusOn = usePassFocusOn(list);
+	const counting = routing?.permissions.filter(({ lapsed }) => lapsed === null) ?? [];
+	const paused = account.status !== "active" && (
+		<p>
+			This account isn't active. Until it is, no provider gets its content and you can't allow one.
+			What you allowed before doesn't come back by itself: you have to allow it again.
+		</p>
+	);
+	// The hub can already name a provider that was added after the list was read.
+	if (providers.length === 0 && counting.length === 0 && !routing?.providerId)
+		return (
+			<section aria-labelledby={id}>
+				<h3 id={id}>{accountTitle(account)}</h3>
+				<p>No AI provider is set up yet, so none gets this account's content.</p>
+				{can.add && (
+					<button type="button" ref={passFocusOn} onClick={() => list.current?.focus()}>
+						Set up an AI provider
+					</button>
+				)}
+				{paused}
+			</section>
+		);
 	if (routing === null)
 		return (
 			<section aria-labelledby={id}>
 				<h3 id={id}>{accountTitle(account)}</h3>
 				<p>
-					DraftYak can't tell which providers may get this account's content.{" "}
-					{can.permissions ? "Try again later." : NOT_IN_THIS_VERSION}
+					{can.permissions
+						? "DraftYak can't tell which providers may get this account's content. Try again later."
+						: "This version of DraftYak doesn't show which providers may get this account's content."}
 				</p>
 			</section>
 		);
 	const { permissions, providerId: chosenId, refusal: missing, automatic } = routing;
-	const counting = permissions.filter(({ lapsed }) => lapsed === null);
 	const chosen = providers.find((known) => known.id === chosenId);
 	return (
 		<section aria-labelledby={id}>
@@ -527,12 +555,7 @@ function AccountRoutes({
 					</>
 				)}
 			</p>
-			{account.status !== "active" && (
-				<p>
-					This account isn't active. Until it is, no provider gets its content and you can't allow
-					one. What you allowed before doesn't come back by itself: you have to allow it again.
-				</p>
-			)}
+			{paused}
 			<ul>
 				{providers.map((provider) => (
 					<ProviderRoute
@@ -560,6 +583,7 @@ export function AiRoutingScreen({
 	intents,
 }: AiRoutingScreenProps): ReactElement {
 	const id = useId();
+	const list = useRef<HTMLHeadingElement>(null);
 	return (
 		<section className="ai-routing" aria-labelledby={id}>
 			<h2 id={id}>Where AI drafting may send your content</h2>
@@ -567,8 +591,14 @@ export function AiRoutingScreen({
 				By default your content stays on this computer, the one your DraftYak hub runs on. An AI
 				provider anywhere else gets an account's content only after you allow that provider for that
 				account and confirm with your PIN in the approval window. Once the account changes, or the
-				provider's name, address or training answer, that no longer counts. If the provider goes
-				back to what it was, it counts again, unless you stopped it. Stopping needs no PIN.
+				provider's address or your answer about its training, you have to allow it again. If the
+				address only leads somewhere else for a while, your permission waits until it leads back.
+				Stopping needs no PIN.
+			</p>
+			<p>
+				Each AI provider works through a plugin that comes with DraftYak. Turn that plugin on once
+				under Plugins in the desktop app, with your PIN. Until then your hub can't write a draft
+				with that provider.
 			</p>
 			{!can.approvalWindow && (
 				<p>
@@ -582,7 +612,13 @@ export function AiRoutingScreen({
 					again.
 				</p>
 			)}
-			<ProviderList providers={providers} removed={removed} can={can} intents={intents} />
+			<ProviderList
+				providers={providers}
+				removed={removed}
+				can={can}
+				intents={intents}
+				heading={list}
+			/>
 			{accounts.map((entry) => (
 				<AccountRoutes
 					key={entry.account.id}
@@ -590,6 +626,7 @@ export function AiRoutingScreen({
 					providers={providers}
 					can={can}
 					intents={intents}
+					list={list}
 				/>
 			))}
 		</section>

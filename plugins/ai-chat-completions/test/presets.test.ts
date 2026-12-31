@@ -128,7 +128,7 @@ describe("selected compatible presets", () => {
 				expect(probe?.init.signal).toBeInstanceOf(AbortSignal);
 				const body = JSON.parse(String(probe?.init.body));
 				expect(body.model).toBe(MODEL);
-				expect(body.stream).toBe(false);
+				expect(body.stream).toBe(true);
 				expect(body.messages.map((message: { role: string }) => message.role)).toEqual([
 					"system",
 					"user",

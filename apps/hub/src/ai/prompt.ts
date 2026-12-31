@@ -1,6 +1,7 @@
 import { buildDraftRequest, type DraftPromptInput, type PreparedDraft } from "@draftyak/content";
 import { buildChatDraftRequest } from "@draftyak/content/chat-prompt";
 import type { DraftRequest } from "@draftyak/protocol/ai-provider-v1";
+import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import { jcsSha256 } from "@draftyak/protocol/hash";
 import { NativeAccounts } from "../accounts/records.ts";
 import { Authorizer } from "../authz/authorizer.ts";
@@ -89,6 +90,29 @@ const chatFor = NativeChatStore.prototype.readThread;
 function inOrder(messages: readonly NativeParsedRecord[]): NativeParsedRecord[] {
 	return [...messages].sort(
 		(a, b) => a.internalDate - b.internalDate || (a.messageId < b.messageId ? -1 : 1),
+	);
+}
+
+/**
+ * What a model may read for a reply. It can repeat anything it was shown, so mail stays out that
+ * nobody the reply goes to has sent or got, such as a word aside to a colleague in the same thread.
+ * The mail that is answered is always there.
+ */
+function knownToRecipients(
+	messages: readonly NativeParsedRecord[],
+	content: DraftContent,
+	ownAddress: string,
+	answeredId: string,
+): readonly NativeParsedRecord[] {
+	if (content.channel !== "email") throw new DraftingError();
+	const everyone = [...content.to, ...content.cc, ...content.bcc].map((one) => one.toLowerCase());
+	const others = new Set(everyone.filter((address) => address !== ownAddress.toLowerCase()));
+	// A note to oneself tells nobody anything.
+	if (everyone.length > 0 && others.size === 0) return messages;
+	return messages.filter(
+		({ messageId, mail: { from, replyTo, to, cc, bcc } }) =>
+			messageId === answeredId ||
+			[from, replyTo, to, cc, bcc].flat().some(({ address }) => others.has(address.toLowerCase())),
 	);
 }
 
@@ -274,7 +298,10 @@ export class NativeDraftPrompts {
 		};
 	}
 
-	/** Mail in the trash or marked as spam stays out, except for the message that the draft answers. */
+	/**
+	 * Mail in the trash or marked as spam stays out, and so does mail that the reply's recipients
+	 * don't have, except for the message that the draft answers.
+	 */
 	capture(
 		scope: WorkScope,
 		peer: NativeDevicePeer,
@@ -297,24 +324,29 @@ export class NativeDraftPrompts {
 				answeredFor.call(replies, sql, binding),
 			);
 			if (observed.revision.draft.rev !== expectedRev) throw new DraftingError("DRAFT_CHANGED");
-			const prepared = immutableDraftData(
-				buildDraftRequest({
-					model: value.model,
-					conversationId: binding.conversationId as string,
-					messages: inOrder(observed.thread.messages).map((message) => ({
-						id: message.messageId,
-						conversationId: message.conversationId,
-						body: message.mail.body,
-						direction: message.mail.direction,
-						dmarc: message.mail.auth.dmarc,
-						...(message.mail.subject ? { subject: message.mail.subject } : {}),
-						...(message.mail.from[0]?.address ? { sender: message.mail.from[0].address } : {}),
-					})),
-					...(value.owner === undefined
-						? {}
-						: { owner: value.owner as NonNullable<DraftPromptInput["owner"]> }),
-				}),
-			);
+			const { account } = observed.record;
+			if (account.channel !== "email") throw new DraftingError();
+			const all = observed.thread.messages;
+			const { content } = observed.revision.revision;
+			const shown = knownToRecipients(all, content, account.address, observed.answeredId);
+			const request = buildDraftRequest({
+				model: value.model,
+				conversationId: binding.conversationId as string,
+				messages: inOrder(shown).map((message) => ({
+					id: message.messageId,
+					conversationId: message.conversationId,
+					body: message.mail.body,
+					direction: message.mail.direction,
+					dmarc: message.mail.auth.dmarc,
+					...(message.mail.subject ? { subject: message.mail.subject } : {}),
+					...(message.mail.from[0]?.address ? { sender: message.mail.from[0].address } : {}),
+				})),
+				...(value.owner === undefined
+					? {}
+					: { owner: value.owner as NonNullable<DraftPromptInput["owner"]> }),
+			});
+			const omittedMessages = request.omittedMessages + all.length - shown.length;
+			const prepared = immutableDraftData({ ...request, omittedMessages });
 			const handle = Object.freeze(Object.create(null)) as DraftPromptCapture;
 			captures.set(handle, {
 				owner: this,

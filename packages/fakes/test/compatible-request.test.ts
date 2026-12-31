@@ -9,7 +9,8 @@ const body = JSON.stringify({
 		{ role: "user", content: "DYTEST user" },
 	],
 	response_format: { type: "json_object" },
-	stream: false,
+	stream: true,
+	stream_options: { include_usage: true },
 });
 
 it.each([

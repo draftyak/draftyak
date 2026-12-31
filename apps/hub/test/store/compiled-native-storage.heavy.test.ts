@@ -166,6 +166,10 @@ const assets = [
 		"ai/instances/migrations/0001_ai_instances.sql",
 		"ai/instances/migrations/0001_ai_instances.sql",
 	],
+	[
+		"ai/instances/migrations/0002_account_providers.sql",
+		"ai/instances/migrations/0002_account_providers.sql",
+	],
 ] as const;
 // Each namespace has a folder of its own.
 const folders = [...new Set(assets.map(([source]) => path.posix.dirname(source)))];

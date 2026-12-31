@@ -78,6 +78,12 @@ const onThisComputer = ({ hostname }: URL): boolean =>
 
 const parse = (address: string): URL | null => (URL.canParse(address) ? new URL(address) : null);
 
+/** Whether a program on this computer answers there. No account needs a permission for it. */
+export function isLocal(address: string): boolean {
+	const url = parse(address);
+	return url !== null && onThisComputer(url);
+}
+
 /** Another computer gets content only with a key, and a key only over an encrypted connection. */
 export function needsKey(endpoint: string): boolean {
 	const url = parse(endpoint);

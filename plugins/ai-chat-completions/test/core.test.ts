@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import {
-	CompatibleError,
-	type CompatibleFormat,
-	type CompatibleRequest,
-	MAX_RESPONSE_BYTES,
-} from "../src/index.ts";
+import { CompatibleError, type CompatibleRequest, MAX_RESPONSE_BYTES } from "../src/index.ts";
 import { completion, core, OUTPUT, REQUEST, response } from "./helpers.ts";
 
 describe("injected compatible runner", () => {
@@ -85,12 +80,13 @@ describe("injected compatible runner", () => {
 			}
 		},
 	);
-	it.each([
-		...(["json_schema", "json_object", "ollama"] as const).flatMap((format) =>
+	it.each(
+		(["json_schema", "json_object", "ollama"] as const).flatMap((format) =>
 			[
 				{ status: 400, code: "INVALID_INPUT" },
 				{ status: 401, code: "AUTH_REVOKED" },
 				{ status: 403, code: "PERMISSION_DENIED" },
+				{ status: 404, code: "INVALID_INPUT" },
 				{ status: 408, code: "TRANSIENT" },
 				{ status: 429, code: "RATE_LIMITED" },
 				{ status: 500, code: "TRANSIENT" },
@@ -98,8 +94,7 @@ describe("injected compatible runner", () => {
 				{ status: 599, code: "TRANSIENT" },
 			].map((value) => ({ format, ...value })),
 		),
-		{ format: "ollama" as CompatibleFormat, status: 404, code: "INVALID_INPUT" },
-	])(
+	)(
 		"exposes $format HTTP $status as $code from generate and probe",
 		async ({ format, status, code }) => {
 			const provider = core(format);

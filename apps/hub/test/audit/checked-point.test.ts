@@ -5,6 +5,7 @@ import Database from "better-sqlite3-multiple-ciphers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AUDIT_FULL_READ_MS,
+	AUDIT_LOOKUP_MAX_PLACES,
 	AUDIT_STEP_ROWS,
 	AUDIT_STEPS_EVERY_MS,
 	AUDIT_VERIFY_BATCH_SIZE,
@@ -585,17 +586,28 @@ describe("full read of the audit log in steps", () => {
 });
 
 describe("look-ups in checked rows", () => {
+	const REMOVE = "DELETE FROM audit_events WHERE seq=?",
+		many = AUDIT_LOOKUP_MAX_PLACES + 1;
 	it.each([
-		["changed", EDIT],
-		["removed", "DELETE FROM audit_events WHERE seq=?"],
-	])("refuse a row that is %s on the disk, even if nothing shows it", (_, sql) => {
-		const device = newId();
-		f.store.write((tx) => audit.append(tx, { ...event(), refs: { device } }));
-		hideEdit(sql, [1]);
-		expect(placeOf(device)).toEqual({ seq: 1 });
-		// SQLite reads a page from the disk again once other pages have taken its place in the memory.
-		f.store.read(dropPages);
-		expect(() => placeOf(device)).toThrow(FAILED);
-		expect(() => check()).toThrow();
-	});
+		["changed", 1, 1, EDIT],
+		["removed", 1, 1, REMOVE],
+		["changed", 1, many, EDIT],
+		["removed", 1, many, REMOVE],
+		["changed", many, many, EDIT],
+		["removed", many, many, REMOVE],
+	])(
+		"refuse a row that is %s on the disk, number %i of %i that name the id, even if nothing shows it",
+		(_, seq, named, sql) => {
+			const device = newId();
+			f.store.write((tx) => {
+				for (let row = 0; row < named; row++) audit.append(tx, { ...event(), refs: { device } });
+			});
+			hideEdit(sql, [seq]);
+			expect(placeOf(device)).toEqual({ seq: 1 });
+			// SQLite reads a page from the disk again once other pages have taken its place in the memory.
+			f.store.read(dropPages);
+			expect(() => placeOf(device)).toThrow(FAILED);
+			expect(() => check()).toThrow();
+		},
+	);
 });

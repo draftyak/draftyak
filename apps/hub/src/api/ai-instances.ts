@@ -34,7 +34,7 @@ const read = HubStore.prototype.read;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
 const assertCurrent = Authorizer.prototype.assertCurrentGrant;
 
-const view = (instance: AiInstance): AiInstanceView =>
+export const aiInstanceView = (instance: AiInstance): AiInstanceView =>
 	Object.freeze({
 		id: instance.id,
 		name: instance.providerName,
@@ -66,7 +66,7 @@ export function createAiInstanceList(
 			live();
 			return (read<AiInstanceList>).call(store, (db) => {
 				const grant = requirePeer.call(authorizer, db, peer, "read");
-				const list = Object.freeze(instances.list(db, grant.ownerUserId).map(view));
+				const list = Object.freeze(instances.list(db, grant.ownerUserId).map(aiInstanceView));
 				assertCurrent.call(authorizer, db, grant);
 				live();
 				return Object.freeze({ instances: list });

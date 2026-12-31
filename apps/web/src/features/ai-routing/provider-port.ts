@@ -68,7 +68,11 @@ export interface NewProvider {
 	readonly server: ProviderServer | null;
 }
 
-/** Only the parts that are given change. A new server deletes the key the hub holds. */
+/**
+ * Only the parts that are given change. A new address deletes the key the hub holds, and comes with
+ * the owner's answer about training there. Another address or answer also ends every account's
+ * permission and choice for the provider.
+ */
 export interface ProviderChange {
 	/** The revision that the owner saw. The hub refuses a change of an older one. */
 	readonly configurationRevision: number;
@@ -127,9 +131,11 @@ export interface ProviderCalls {
 	/** Can be repeated for an instance that is being removed. */
 	removeAiInstance(instanceId: string, options?: ApiCallOptions): Promise<RemovalAnswer>;
 	openReview(review: ProviderReview, signal: AbortSignal): Promise<ReviewAnswer>;
+	/** Whether the hub and that window know how to ask for a key. */
+	readonly takesKeys: boolean;
 }
 
-/** A call that is missing isn't available in this version, or not in this kind of window. */
+/** What is missing isn't available in this version, or not in this kind of window. */
 export interface ProviderPort extends Pick<ApiClient, "pageAccounts">, Partial<ProviderCalls> {}
 
 const MAX_INSTANCES = 32;

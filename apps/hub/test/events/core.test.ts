@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { EVENT_PAGE_SIZE, EVENT_RETENTION_MS, EventLog } from "../../src/events/log.ts";
+import {
+	appendPoliciesChangedInTransaction,
+	EVENT_PAGE_SIZE,
+	EVENT_RETENTION_MS,
+	EventLog,
+} from "../../src/events/log.ts";
 import type { WorkScope } from "../../src/jobs/database.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
+import { WorkError } from "../../src/jobs/values.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import { ACCOUNT, fixture, OWNER, REF, testId } from "../jobs/fixture.ts";
 
 const event = () => ({
@@ -161,6 +168,44 @@ describe("durable ID-only event log", () => {
 			);
 			expect(page.floorSeq).toBe(2);
 			expect(page.resyncRequired).toBe(true);
+		} finally {
+			f.cleanup();
+		}
+	});
+
+	it("names an account whose providers changed, only in the write that changes them", async () => {
+		const f = await fixture();
+		try {
+			const changed = { userId: OWNER, accountId: ACCOUNT };
+			const announce = (tx: SqlTransaction, raw: unknown = changed) =>
+				appendPoliciesChangedInTransaction(f.events, tx, raw as typeof changed);
+			let late: SqlTransaction | undefined;
+			f.store.write((tx) => {
+				late = tx;
+				announce(tx);
+			});
+			expect(() => announce(late as SqlTransaction)).toThrow(WorkError);
+			for (const raw of [
+				{ userId: OWNER },
+				{ ...changed, accountId: null },
+				{ ...changed, accountId: "DYTEST" },
+				{ ...changed, userId: "DYTEST" },
+				{ ...changed, kind: "accounts.changed" },
+			])
+				expect(() => f.store.write((tx) => announce(tx, raw))).toThrow(WorkError);
+			const { events } = f.database.write((scope) =>
+				f.events.page(scope, { userId: OWNER, afterSeq: 0 }),
+			);
+			expect(events).toEqual([
+				{
+					...changed,
+					dataClass: "hub.state",
+					kind: "policies.changed",
+					ids: [ACCOUNT],
+					seq: 1,
+					at: f.clock.wall,
+				},
+			]);
 		} finally {
 			f.cleanup();
 		}

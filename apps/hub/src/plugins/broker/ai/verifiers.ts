@@ -13,7 +13,7 @@ import { refuse } from "./types.ts";
 export const MESSAGES_ENDPOINT = "https://api.anthropic.com/v1/messages";
 export const RESPONSES_ENDPOINT = "https://api.openai.com/v1/responses";
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
-const FALLBACK_MODELS = new Set([
+export const MESSAGES_FALLBACK_MODELS: ReadonlySet<string> = new Set([
 	"claude-fable-5-1",
 	"claude-fable-5",
 	"claude-opus-5-5",
@@ -43,7 +43,7 @@ function messages(input: AiVerifierInput): void {
 		![MESSAGES_ENDPOINT, `${MESSAGES_ENDPOINT}?beta=true`].includes(endpoint)
 	)
 		refuse();
-	if (settings.fallback && !FALLBACK_MODELS.has(draft.model)) refuse();
+	if (settings.fallback && !MESSAGES_FALLBACK_MODELS.has(draft.model)) refuse();
 	headers(
 		input,
 		{
@@ -139,7 +139,7 @@ function compatible(input: AiVerifierInput): void {
 					model: draft.model,
 					messages,
 					format: compatibleSchema(),
-					stream: false,
+					stream: true,
 				}
 			: {
 					model: draft.model,
@@ -155,7 +155,8 @@ function compatible(input: AiVerifierInput): void {
 										schema: compatibleSchema(),
 									},
 								},
-					stream: false,
+					stream: true,
+					stream_options: { include_usage: true },
 				},
 	);
 }

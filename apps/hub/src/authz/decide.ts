@@ -243,7 +243,6 @@ const unavailableKinds: ReadonlySet<string> = new Set([
 	"agent-session.v1",
 	"send-receipt.v1",
 	"tool.instance-create",
-	"tool.secret-set",
 	"tool.enable",
 	"tool.posture-no-train",
 	"access.token-mint",
