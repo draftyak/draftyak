@@ -70,7 +70,8 @@ const NATIVE: [&str; 16] = [
     "send-review",
 ];
 /// What the hub serves before the page has a screen for it, so the page can't ask for it yet.
-const UNUSED: [&str; 7] = [
+const UNUSED: [&str; 8] = [
+    "attachment-part",
     "listener-removal",
     "listener-status",
     "narrowDeviceCapabilities",

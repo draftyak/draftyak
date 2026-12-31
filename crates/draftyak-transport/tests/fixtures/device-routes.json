@@ -276,7 +276,7 @@
 		"path": "/device/v1/attachments/parts",
 		"capability": "read",
 		"confirmation": "confirmed",
-		"state": "reserved"
+		"state": "served"
 	},
 	{
 		"contract": "device-api",
