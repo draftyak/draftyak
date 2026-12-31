@@ -27,6 +27,8 @@ export interface SendRequestPanelProps {
 	readonly snapshot: ReadyDraft;
 	/** The owner's time zone, null while it isn't known. */
 	readonly ownerZone: string | null;
+	/** The page may have missed a change since it read the draft. */
+	readonly stale: boolean;
 	readonly onSaveAgain: () => Promise<void>;
 }
 
@@ -147,10 +149,11 @@ function waitingText(
 	schedule: Schedule | undefined,
 	earlier: boolean,
 	unread: boolean,
+	stale: boolean,
 ): string {
 	const before = earlier
 		? `${EARLIER} Look among your sent messages before you approve this one. `
-		: unread
+		: unread || stale
 			? ""
 			: "Nothing has been sent. ";
 	const time =
@@ -159,7 +162,9 @@ function waitingText(
 			: schedule.kind === "now"
 				? "It goes out after your approval."
 				: `It's planned for ${localTime(schedule)}.`;
-	return `${before}Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
+	return stale
+		? `${before}When this page last checked, revision ${rev} waited for your approval in the trusted window of the desktop app. Live updates have stopped, so it isn't clear whether it has been sent since. ${time} To withdraw this request while it still waits, change the reply and save it.`
+		: `${before}Revision ${rev} waits for your approval in the trusted window of the desktop app. ${time} If you change the reply and save it, this request is withdrawn.`;
 }
 
 /** What became of the last request, or of the send that the page knew about. */
@@ -168,6 +173,7 @@ function statusText(
 	last: SendRequest | undefined,
 	block: SendBlock | null,
 	refused: boolean,
+	stale: boolean,
 ): string {
 	const earlier = sends.some(mayBeOut);
 	if (draft.state === "discarded" && earlier) return `${ENDED.discarded} ${EARLIER}`;
@@ -180,6 +186,7 @@ function statusText(
 			// No reading has shown this send yet, and the last one failed.
 			(refresh === "failed" || refresh === "retrying") &&
 				!sends.some(({ id }) => id === waiting.id),
+			stale,
 		);
 	if (block === "asking") return "Asking the hub.";
 	if (last?.status === "conflict" && last.rev === revision.rev)
@@ -198,6 +205,7 @@ export function SendRequestPanel({
 	requests,
 	snapshot,
 	ownerZone,
+	stale,
 	onSaveAgain,
 }: SendRequestPanelProps): ReactElement {
 	const { draft, revision, waiting } = snapshot;
@@ -248,7 +256,7 @@ export function SendRequestPanel({
 				</p>
 			)}
 			<div id={`${id}-state`}>
-				<p role="status">{statusText(snapshot, last, block, refusal !== undefined)}</p>
+				<p role="status">{statusText(snapshot, last, block, refusal !== undefined, stale)}</p>
 				{problem !== undefined && <p role="alert">{problem}</p>}
 				{why !== undefined && <p>{why}</p>}
 			</div>

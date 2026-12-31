@@ -622,6 +622,81 @@ describe("the refresh after an event", () => {
 	});
 });
 
+describe("a send that waits while the page hears of no change", () => {
+	const waits = /^Nothing has been sent\. Revision 1 waits for your approval/;
+	const waited =
+		/^When this page last checked, revision 1 waited for your approval .* whether it has been sent since\./;
+
+	afterEach(() => void vi.useRealTimers());
+
+	async function askForSend(): Promise<void> {
+		await open();
+		act(() => hub.send({ type: "ready", cursor: "DYTEST-1" }));
+		await openReply();
+		await press("Ask to send now");
+		expect(screen.getByText(waits)).toBeTruthy();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	}
+	/** Ends this many streams in a row, each after the page has opened it again. */
+	async function endStreams(count: number): Promise<void> {
+		for (let ended = 1; ended <= count; ended++) {
+			hub.endStream();
+			await settle();
+			if (ended < count) act(() => vi.advanceTimersByTime(8000));
+		}
+	}
+	async function hangOpening(): Promise<void> {
+		await endStreams(1);
+		act(() => vi.advanceTimersByTime(11_000));
+	}
+	async function failRefresh(): Promise<void> {
+		hub.failing = /settings$/;
+		await event("DYTEST-2");
+		hub.failing = undefined;
+	}
+
+	it.each([
+		["waits for its next attempt", () => endStreams(1), "Reconnecting live updates."],
+		["waits for an attempt that doesn't end", hangOpening, "Live updates paused."],
+		["made its last attempt", () => endStreams(8), "Live update connection unavailable."],
+		["couldn't refresh", failRefresh, "Live update refresh unavailable."],
+	] as const)("isn't denied once the page %s", async (_name, stop, words) => {
+		await askForSend();
+		await stop();
+		expect(screen.getByText(words)).toBeTruthy();
+		const before = hub.requests.length;
+		hub.mail.putSend(11, "SENT");
+		await event("DYTEST-3");
+		expect(hub.requests).toHaveLength(before);
+		expect(screen.queryByText(waits)).toBeNull();
+		expect(screen.getByText(waited)).toBeTruthy();
+	});
+
+	it.each([
+		["still waits", "PENDING_APPROVAL", waits],
+		["went out", "SENT", "This reply was sent."],
+	] as const)(
+		"is told anew only after a reading that shows that it %s",
+		async (_name, state, words) => {
+			await askForSend();
+			await endStreams(8);
+			hub.mail.putSend(11, state);
+			hub.hold = /drafts\?/;
+			await press("Retry updates");
+			expect(screen.getByText("Connecting live updates.")).toBeTruthy();
+			expect(screen.getByText(waited)).toBeTruthy();
+			act(() => hub.send({ type: "ready", cursor: "DYTEST-2" }));
+			await settle();
+			expect(screen.getByText("Refreshing data.")).toBeTruthy();
+			expect(screen.getByText(waited)).toBeTruthy();
+			for (const { release } of hub.held) release();
+			await settle();
+			expect(screen.getByText(words)).toBeTruthy();
+			expect(screen.queryByText(waited)).toBeNull();
+		},
+	);
+});
+
 describe("leaving a reply with text that isn't saved", () => {
 	const inbox = "#/inbox";
 	const ways: readonly [string, () => Promise<void>, () => void][] = [

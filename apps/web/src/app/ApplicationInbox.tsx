@@ -36,6 +36,7 @@ export function ApplicationInbox({
 	controller,
 	account,
 	chooseAccount,
+	stale,
 	mail: { conversations, conversation, search, drafts, sends },
 }: ApplicationViewProps): ReactElement {
 	const { accountDirectory } = controller;
@@ -58,6 +59,7 @@ export function ApplicationInbox({
 				sourceBody={SOURCE_BODY}
 				sendRequests={sends}
 				ownerZone={ownerZone}
+				stale={stale}
 				renderInbox={(composer) => (
 					<InboxView
 						accounts={accounts}
