@@ -189,7 +189,9 @@ async function runWorker(
 					clearTimeout(deadline);
 					deadline = setTimeout(() => finish(new ContentError("TIMEOUT")), timeoutMs);
 					try {
-						current.postMessage(job);
+						// The mail is this job's own copy: it moves into the worker, and none stays behind.
+						if ("raw" in job) current.postMessage(job, [job.raw.buffer as ArrayBuffer]);
+						else current.postMessage(job);
 					} catch {
 						finish(new ContentError("INVALID_INPUT"));
 					}

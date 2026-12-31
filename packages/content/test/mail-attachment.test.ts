@@ -102,6 +102,7 @@ describe("one attachment of a mail", () => {
 		const bytes = await attachmentInWorker(raw, listed.sha256);
 		expect(bytes).toEqual(binary);
 		expect(bytes.buffer.byteLength).toBe(binary.byteLength);
+		expect(await attachmentInWorker(raw, sha256(new Uint8Array()))).toEqual(new Uint8Array());
 		expect(sha256(raw)).toBe(before);
 		await expect(attachmentInWorker(raw, "0".repeat(64))).rejects.toMatchObject({
 			code: "INVALID_INPUT",
