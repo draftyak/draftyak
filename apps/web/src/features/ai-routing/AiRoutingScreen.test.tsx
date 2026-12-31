@@ -934,6 +934,24 @@ describe("adding a provider", () => {
 		expect(section("AI providers").textContent).toContain("DYTEST new was added.");
 	});
 
+	it("lets the accounts use a server on this computer only after the answer that it doesn't train", async () => {
+		render(<AiRoutingScreen {...props()} />);
+		await press(ADD_SERVER);
+		const works =
+			"It needs no API key and works only on this computer, the one your DraftYak hub runs on.";
+		const told = (): string | undefined =>
+			within(screen.getByRole("dialog"))
+				.getByText((text) => text.startsWith(works))
+				.textContent?.trim();
+		expect(told()).toBe(works);
+		answerTraining(MAY);
+		expect(told()).toBe(
+			`${works} Your accounts can't use it as long as it may train on your content.`,
+		);
+		answerTraining(NO);
+		expect(told()).toBe(`${works} Your accounts may use it once it's added.`);
+	});
+
 	it.each([
 		["https://192.168.0.2:8443", "https://192.168.0.2:8443/v1/chat/completions"],
 		[" https://models.example.invalid/ ", "https://models.example.invalid/v1/chat/completions"],

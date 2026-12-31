@@ -68,7 +68,12 @@ const WITHOUT_KEY =
 const ELSEWHERE =
 	"A server on another computer needs an address that starts with https, and your own API key. A server on this computer, the one your DraftYak hub runs on, needs neither.";
 const ON_THIS_COMPUTER =
-	"It needs no API key and works only on this computer, the one your DraftYak hub runs on. Your accounts may use it once it's added.";
+	"It needs no API key and works only on this computer, the one your DraftYak hub runs on.";
+/** What follows from the answer about training where no account needs a permission. */
+const ONCE_ADDED: Readonly<Record<TrainingPosture, string>> = {
+	"no-train": "Your accounts may use it once it's added.",
+	"may-train": "Your accounts can't use it as long as it may train on your content.",
+};
 
 const isSaved = (answer: string | null): boolean =>
 	answer === "done" || answer === "added" || answer === "key-missing";
@@ -164,7 +169,7 @@ function AddForm({
 						? WITHOUT_KEY
 						: draft.origin === "other"
 							? ELSEWHERE
-							: ON_THIS_COMPUTER}
+							: `${ON_THIS_COMPUTER} ${training === null ? "" : ONCE_ADDED[training]}`}
 			</p>
 			<ReliabilityNotice />
 			<button type="submit" aria-disabled={pending}>
