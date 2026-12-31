@@ -54,6 +54,26 @@ export const EventFrame: z.ZodType<EventFrame> = z
 		}),
 	])
 	.meta({ id: "draftyak.device-api.EventFrame" });
+
+/** The event kind of an approved send that can't go out for now. */
+export const OUTBOX_HELD_EVENT = "outbox.held";
+export interface HeldSend {
+	readonly accountId: string;
+	/** The outbox item, or null when the hold is on the whole account. */
+	readonly outboxId: string | null;
+}
+/** What an `outbox.held` event is about. Any other frame gives undefined: it is a change, no hold. */
+export function heldSend(frame: unknown): HeldSend | undefined {
+	try {
+		const { success, data } = EventFrame.safeParse(frame);
+		if (!success || data.type !== "event" || data.kind !== OUTBOX_HELD_EVENT) return undefined;
+		const [accountId, outboxId = null, ...more] = data.ids;
+		return accountId === undefined || more.length > 0 ? undefined : { accountId, outboxId };
+	} catch {
+		return undefined;
+	}
+}
+
 export function checkFrameLength(byteLength: number): boolean {
 	return Number.isSafeInteger(byteLength) && byteLength >= 0 && byteLength <= 65_536;
 }

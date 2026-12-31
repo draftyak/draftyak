@@ -73,6 +73,7 @@ describe("BindingSource", () => {
 			{ source: "model" },
 			{ source: "clock", horizonDays: 4 },
 			{ source: "owner", field: "signature" },
+			{ source: "owner", field: "footer" },
 			{ source: "const", value: 7 },
 			{ source: "const", value: "x".repeat(257) },
 			{ source: "participant.verifiedSender", value: "dytest@draftyak.example" },

@@ -72,6 +72,10 @@ fn run(case: &Value) -> bool {
         "stream" => case["frames"]
             .as_array()
             .is_some_and(|f| api::check_event_stream(f)),
+        "held-send" => api::events::held_send(&case["frame"]).is_some_and(|held| {
+            case.get("held")
+                .is_none_or(|expected| json!(held) == *expected)
+        }),
         "challenge" => api::check_challenge(
             &case["challenge"],
             &case["review"],

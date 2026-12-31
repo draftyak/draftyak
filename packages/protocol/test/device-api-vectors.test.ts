@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
 import { withPartData } from "../scripts/vectors/device-api/backup.ts";
 import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
@@ -29,6 +30,7 @@ import {
 	DEVICE_API_ROUTE_ERRORS,
 	DEVICE_API_ROUTES,
 	DEVICE_API_SCHEMAS,
+	heldSend,
 	requiredCapability,
 	routeAllows,
 } from "../src/device-api.ts";
@@ -103,6 +105,10 @@ function evaluate(vector: ApiCase): boolean {
 			return checkAttachmentPart(vector.part, vector.request, vector.size as number);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
+		case "held-send": {
+			const held = heldSend(vector.frame);
+			return held !== undefined && isDeepStrictEqual(held, vector.held ?? held);
+		}
 		case "length":
 			return checkStatementLength(new Uint8Array(vector.length as number));
 		case "cap":

@@ -1,0 +1,514 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "Events of a held send, with what a client reads from them, and streams with an event kind that the client doesn't know.",
+  "cases": [
+    {
+      "id": "event-held-account",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "held": {
+        "accountId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "outboxId": null
+      },
+      "valid": true
+    },
+    {
+      "id": "event-held-item",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+        ]
+      },
+      "held": {
+        "accountId": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+        "outboxId": "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+      },
+      "valid": true
+    },
+    {
+      "id": "event-held-no-ids",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": []
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-three-ids",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RC",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RE"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-other-kind",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.changed",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-longer-kind",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held.late",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-unknown-kind",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "dytest.not-in-this-version",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-ready",
+      "action": "held-send",
+      "frame": {
+        "type": "ready",
+        "cursor": "cursor"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-reset",
+      "action": "held-send",
+      "frame": {
+        "type": "reset",
+        "reason": "epoch_changed"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-list",
+      "action": "held-send",
+      "frame": [
+        {
+          "type": "event",
+          "cursor": "next",
+          "kind": "outbox.held",
+          "ids": [
+            "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+          ]
+        }
+      ],
+      "valid": false
+    },
+    {
+      "id": "event-held-null",
+      "action": "held-send",
+      "frame": null,
+      "valid": false
+    },
+    {
+      "id": "event-held-reason",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "reason": "skew"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-reason",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "reason": "skew"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-since",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "since": 1790000000000
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-since",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ],
+        "since": 1790000000000
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-lower-case-id",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01jaz3w3b6q8m2v0g5t9k4x7rd"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-lower-case-id",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01jaz3w3b6q8m2v0g5t9k4x7rd"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-address-for-an-id",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "dytest@example.test"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-address-for-an-id",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "dytest@example.test"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-empty-id",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          ""
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-empty-id",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          ""
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-null-item",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          null
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-null-item",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          null
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-same-id-twice",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-same-id-twice",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-ids-by-name",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": {
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "outbox": "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-ids-by-name",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": {
+          "account": "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "outbox": "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+        }
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-without-ids",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-without-ids",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held"
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-without-cursor",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-without-cursor",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-line-feed",
+      "action": "held-send",
+      "frame": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held\n",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-line-feed",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held\n",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "event-held-frame-three-ids",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "outbox.held",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RC",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RE"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "event-held-frame-unknown-kind",
+      "action": "schema",
+      "schema": "EventFrame",
+      "value": {
+        "type": "event",
+        "cursor": "next",
+        "kind": "dytest.not-in-this-version",
+        "ids": []
+      },
+      "valid": true
+    },
+    {
+      "id": "event-stream-goes-on-after-an-unknown-kind",
+      "action": "stream",
+      "frames": [
+        {
+          "type": "ready",
+          "cursor": "cursor"
+        },
+        {
+          "type": "event",
+          "cursor": "next",
+          "kind": "dytest.not-in-this-version",
+          "ids": []
+        },
+        {
+          "type": "event",
+          "cursor": "next",
+          "kind": "outbox.held",
+          "ids": [
+            "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+          ]
+        },
+        {
+          "type": "event",
+          "cursor": "next",
+          "kind": "dytest.not-in-this-version",
+          "ids": []
+        },
+        {
+          "type": "event",
+          "cursor": "next",
+          "kind": "outbox.held",
+          "ids": [
+            "01JAZ3W3B6Q8M2V0G5T9K4X7RD",
+            "01JAZ3W3B6Q8M2V0G5T9K4X7RC"
+          ]
+        }
+      ],
+      "valid": true
+    }
+  ]
+}

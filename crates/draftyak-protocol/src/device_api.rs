@@ -24,6 +24,7 @@ pub mod admin;
 pub mod ai_credential;
 pub mod backup;
 mod endpoint;
+pub mod events;
 pub mod export;
 pub mod hub_key;
 mod listeners;
