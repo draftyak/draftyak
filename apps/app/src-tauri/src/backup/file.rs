@@ -9,6 +9,9 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "desktop")]
+use draftyak_sidecar_platform::disk::settle;
+
 use super::{Around, EXTENSION, Refusal};
 
 /// How many unfinished files a folder may have, such as from power cuts, before it gets no more.
@@ -22,9 +25,14 @@ pub trait Output: Write {
     fn settle(&mut self) -> io::Result<()>;
 }
 
+#[cfg(not(feature = "desktop"))]
+fn settle(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 impl Output for File {
     fn settle(&mut self) -> io::Result<()> {
-        self.sync_all()
+        settle(self)
     }
 }
 
@@ -59,9 +67,11 @@ impl Draft {
         // A link on the way there can't lead elsewhere later. Some disks can't say where it leads.
         let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
         let mut target = folder.join(name);
-        // Not every system's dialog adds the ending, and one for restoring looks for it.
-        if target.extension().is_none() {
-            target.set_extension(EXTENSION);
+        // Not every system's dialog adds the ending, and one for restoring looks for it. A name can
+        // have other dots, as in a date.
+        let ending = target.extension().unwrap_or_default();
+        if !ending.eq_ignore_ascii_case(EXTENSION) {
+            target.as_mut_os_string().push(format!(".{EXTENSION}"));
         }
         // A link counts as well, wherever it leads.
         match fs::symlink_metadata(&target) {

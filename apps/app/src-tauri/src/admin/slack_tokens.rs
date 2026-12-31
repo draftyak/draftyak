@@ -145,10 +145,11 @@ impl SlackTokens {
                     explain(code)
                 ));
             }
+            // Also the answer of a hub that can't connect Slack yet.
             "NOT_FOUND" => {
                 self.stage = Stage::Over(
-                    "The hub doesn't know this connection any more. Start again in DraftYak's \
-                     Slack setup."
+                    "The hub didn't take these tokens. It may not be able to do that yet, or it \
+                     doesn't know this connection any more. Look at DraftYak's Slack setup."
                         .into(),
                 );
             }

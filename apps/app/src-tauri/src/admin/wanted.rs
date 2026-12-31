@@ -193,16 +193,16 @@ pub(super) fn trouble(kind: Kind, code: &'static str) -> String {
         (Kind::DeviceCapabilities, "OPERATION_REQUEST_INVALID") => "Tick at least one box.",
         (Kind::DeviceCapabilities, "STALE") => {
             "The device can't get exactly these rights. Tick all that it has now and at least one \
-             more. It can only change settings if it also approves, and approving can't be added \
-             here."
+             more. No device gets more than its kind may have. It can only change settings if it \
+             also approves, and approving can't be added here."
         }
         (Kind::DeviceCapabilities, "NOT_FOUND") => "The hub doesn't know this device any more.",
         (Kind::DataExport, "OPERATION_REQUEST_INVALID") => {
             "This isn't a public age key. One starts with age1 and has 62 characters."
         }
         (Kind::DataExport, "INVALID_REQUEST") => {
-            "The hub didn't take this key. Copy it again, because one character may be wrong. An \
-             older hub can't export at all."
+            "The hub didn't take this key. Copy it again, because one character may be wrong. If \
+             it is right, this hub can't export yet."
         }
         (Kind::DataExport, "STALE") => {
             "This account can't be exported. It isn't connected, or this hub can't export one of \

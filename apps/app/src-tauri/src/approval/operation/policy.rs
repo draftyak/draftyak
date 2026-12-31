@@ -2,7 +2,7 @@
 //! without being asked. A record names the version of the explanation that belongs to it, and this
 //! window has only the first one.
 
-use super::{fact, holder, marks, moment, noted, number, record::Record};
+use super::{PROVIDER_NAME, fact, holder, marks, moment, noted, number, record::Record};
 use crate::approval::{
     panel::{Block, Fact, Tone},
     render::{people, text::Text},
@@ -54,7 +54,7 @@ fn provider(subject: &Record) -> Option<Vec<Fact>> {
     let endpoint = subject.text("endpoint");
     let host = people::host(host(endpoint)?);
     let mut facts = vec![
-        fact("AI provider", subject.text("providerName")),
+        noted("AI provider", subject.text("providerName"), PROVIDER_NAME),
         Fact {
             note: marks(&host.badges),
             ..fact("Sent to", endpoint)

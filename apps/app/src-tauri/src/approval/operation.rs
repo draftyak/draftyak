@@ -581,6 +581,7 @@ pub(crate) fn rights<'a>(capabilities: impl IntoIterator<Item = &'a Value>) -> O
 }
 
 pub(crate) const CLAIMED_NAME: &str = "The device chose this name. It proves nothing.";
+const PROVIDER_NAME: &str = "The name in DraftYak's settings. It proves nothing.";
 
 /// The digits stand alone in front, so that no name can pass for them.
 fn new_device(subject: &Record) -> Option<Vec<Block>> {

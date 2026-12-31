@@ -24,6 +24,7 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::{
+    device_store::DeviceStore,
     hub_child::HubLaunch,
     master_key::{HubStartMaterial, LastRefusal},
     restore::{Parts, Restores},
@@ -52,12 +53,18 @@ pub(crate) fn resources() -> PathBuf {
 }
 
 fn restores(data: &Path, records: &TestStore) -> Arc<Restores> {
-    let (data, records) = (data.to_owned(), records.clone());
+    let (data, records, devices) = (data.to_owned(), records.clone(), records.clone());
     Arc::new(Restores::new(Parts {
         folder: Box::new(move || Some(data.clone())),
         keys: Box::new(move || {
             let store = records.open_master_key(KEY).map_err(StoreError::code)?;
             Ok(Box::new(store))
+        }),
+        unpair: Box::new(move || {
+            let store = devices.open(PROFILE).map(DeviceStore::from);
+            store
+                .and_then(|store| store.forget_own_hub())
+                .map_err(StoreError::code)
         }),
         launch: Box::new(|data| {
             HubLaunch::bundled(&resources(), data, env::vars_os()).map_err(|_| "DYTEST_NO_HUB")

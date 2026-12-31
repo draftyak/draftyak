@@ -8,8 +8,14 @@
 )]
 mod os;
 
+use std::fs::File;
 use std::io;
 use std::path::Path;
+
+/// Returns once all that was written to this file is on its disk, as far as that disk can promise.
+pub fn settle(file: &File) -> io::Result<()> {
+    os::settle(file)
+}
 
 /// Gives a finished file its final name in the same folder, in one step. A file that has the name
 /// already goes away only if `replace` says so, and is an [`io::ErrorKind::AlreadyExists`] error

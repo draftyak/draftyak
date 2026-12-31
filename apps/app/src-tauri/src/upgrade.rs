@@ -184,11 +184,12 @@ impl Upgrade {
     }
 
     fn may_start(&self) -> bool {
-        let Some(own) = &self.own else {
-            return true;
+        let unchanged = match (&self.own, self.files.release()) {
+            (Some(own), Ok(now)) => now == *own && self.files.have_all_of(own),
+            (Some(_), Err(_)) => false,
+            // A list that wasn't there when the app started came with files that weren't either.
+            (None, now) => now.is_err(),
         };
-        let same = self.files.release().is_ok_and(|now| now == *own);
-        let unchanged = same && self.files.have_all_of(own);
         self.refused.store(!unchanged, Ordering::Release);
         if !unchanged && let Some(watcher) = self.watcher.get() {
             watcher.unpark();

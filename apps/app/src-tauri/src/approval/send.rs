@@ -670,7 +670,8 @@ fn outcome(item: &Item, known: bool, clock: &Clock) -> (&'static str, Vec<Block>
         "APPROVED" => (
             "Approved",
             Tone::Info,
-            "The hub sends the message now. Its delivery isn't confirmed yet.",
+            "The hub sends the message in a few seconds. Until then you can take it back in \
+             DraftYak's main window.",
         ),
         "SCHEDULED" => (
             "Approved and scheduled",

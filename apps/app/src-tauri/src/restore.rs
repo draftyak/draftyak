@@ -114,7 +114,7 @@ impl fmt::Display for Refusal {
             Self::NotEmpty => "This computer has a hub already, or files of one, so nothing was changed.",
             Self::NoSpace => "This computer doesn't have enough free space for your hub. Make room, then try again.",
             Self::Stopped => "Your hub wasn't brought back, and nothing was changed.",
-            Self::FilesChanged => "DraftYak's own files are being replaced, or some of them are missing, so nothing was changed. Close this window. Once the files are complete, DraftYak opens again by itself, and you can try again.",
+            Self::FilesChanged => "DraftYak's own files are being replaced, or some of them are missing, so nothing was changed. Close this window. Once the files are complete, DraftYak opens again by itself, and you can try again. If this stays, quit DraftYak and open it again. If that doesn't help, install DraftYak again.",
             Self::KeyStore(code) => {
                 return write!(f, "This computer's password store didn't take the key of your hub ({code}), and DraftYak keeps it nowhere else. Check that the store is unlocked, then try again.");
             }
@@ -122,7 +122,7 @@ impl fmt::Display for Refusal {
                 return write!(f, "Your hub wasn't brought back, and DraftYak couldn't clear all that it had begun ({code}). Quit DraftYak, open it again and try once more.");
             }
             Self::Failed(code) => {
-                return write!(f, "Your hub couldn't be brought back ({code}), and nothing was changed. Try again.");
+                return write!(f, "Your hub couldn't be brought back ({code}), and nothing was changed. Try again. If it keeps happening, install DraftYak again.");
             }
         })
     }
@@ -173,6 +173,8 @@ pub struct Parts {
     /// The profile's data folder, for as long as this app holds it.
     pub folder: Box<dyn Fn() -> Option<PathBuf> + Send + Sync>,
     pub keys: Box<dyn Fn() -> Result<Box<dyn Keys>, &'static str> + Send + Sync>,
+    /// Ends this computer's pairing with a hub that ran here before. An error is a fixed code.
+    pub unpair: Box<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
     pub launch: Launch,
     /// A bootstrap secret that is used once.
     pub secret: Box<dyn Fn() -> Result<Zeroizing<[u8; 16]>, &'static str> + Send + Sync>,
@@ -341,6 +343,8 @@ impl Restore {
         if !restores.has_room().map_err(failed)? {
             return Err(Refusal::NotEmpty);
         }
+        // A hub that can't start is known before anything changes here.
+        (restores.parts.launch)(&folder).map_err(not_launched)?;
         let work = folder.join(UNFINISHED);
         let secrets = Secrets {
             key: &key,
@@ -355,6 +359,8 @@ impl Restore {
         };
         let made = restores
             .make(&work, backup, &secrets, &wanted)
+            // A hub that came back takes its first PIN only from a computer that pairs with it anew.
+            .and_then(|()| (restores.parts.unpair)().map_err(Refusal::KeyStore))
             .and_then(|()| Ok(patiently(|| fs::rename(&work, folder.join(FINISHED)))?));
         match made {
             Ok(()) => {

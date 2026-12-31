@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{env, fs, process};
 
-use super::{mark, place};
+use super::{mark, place, settle};
 
 /// A folder of the test's own, which goes away with it.
 struct Folder(PathBuf);
@@ -30,6 +30,32 @@ impl Drop for Folder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+#[test]
+fn a_written_file_settles_on_its_disk() {
+    let folder = Folder::new();
+    let path = folder.file("new.part", "new");
+    let file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    settle(&file).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_disk_without_the_stronger_call_gets_the_usual_one() {
+    use rustix::io::Errno;
+
+    use super::os::or_as_usual;
+
+    for unknown in [Errno::NOTSUP, Errno::NOTTY, Errno::INVAL, Errno::NOSYS] {
+        assert!(or_as_usual(Err(unknown), || Ok(())).is_ok());
+        let failed = or_as_usual(Err(unknown), || Err(Errno::IO)).unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(Errno::IO.raw_os_error()));
+    }
+    let twice = || -> Result<(), Errno> { panic!("asked twice") };
+    assert!(or_as_usual(Ok(()), twice).is_ok());
+    let failed = or_as_usual(Err(Errno::IO), twice).unwrap_err();
+    assert_eq!(failed.raw_os_error(), Some(Errno::IO.raw_os_error()));
 }
 
 #[test]

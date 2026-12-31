@@ -70,6 +70,9 @@ impl ShellSnapshot {
     }
 }
 
+/// Room for a conversation beside the list, and for the whole first question.
+const MAIN_SIZE: (f64, f64) = (1200.0, 820.0);
+
 /// Held while the main window opens, because Tauri knows a window only once it is there.
 #[derive(Default)]
 pub(crate) struct OpeningMain(pub(crate) Mutex<()>);
@@ -211,13 +214,18 @@ fn refuse_download<R: Runtime>(_: Webview<R>, _: DownloadEvent<'_>) -> bool {
     false
 }
 
-/// A window that shows only its own document, opens no other window and saves no file.
+/// A window that shows only its own document, opens no other window and saves no file. It stands in
+/// the middle of the screen, and a screen that is smaller than `size` gives it what it has.
 fn confined_window<'a, R: Runtime>(
     app: &'a AppHandle<R>,
     label: &'static str,
     document: WebviewUrl,
+    size: (f64, f64),
 ) -> WebviewWindowBuilder<'a, R, AppHandle<R>> {
     WebviewWindowBuilder::new(app, label, document)
+        .inner_size(size.0, size.1)
+        .prevent_overflow()
+        .center()
         .use_https_scheme(true)
         .devtools(false)
         .on_navigation(move |url| window_security::may_navigate(label, url))
@@ -234,7 +242,8 @@ fn main_page_ended<R: Runtime>(app: &AppHandle<R>) {
 
 pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
     let directory = app.path().app_local_data_dir()?.join("webview/main");
-    let window = confined_window(app, MAIN_LABEL, WebviewUrl::App("index.html".into()))
+    let document = WebviewUrl::App("index.html".into());
+    let window = confined_window(app, MAIN_LABEL, document, MAIN_SIZE)
         .title("DraftYak")
         .data_directory(directory)
         .on_page_load(|window, load| {

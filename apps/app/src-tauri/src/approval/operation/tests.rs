@@ -1044,7 +1044,9 @@ fn hostile_text_in_any_field_is_marked_and_can_not_look_like_the_form() {
     let blocks = layout(Kind::RoutingLoosen, &provider);
     let marked = json!(["Test", {"mark": "U+0020", "times": 10}, "provider"]);
     let facts = self::facts(&blocks);
-    assert_eq!(fact(&facts, "AI provider")["value"], marked);
+    let name = fact(&facts, "AI provider");
+    assert_eq!(name["value"], marked);
+    assert!(name["note"].as_str().unwrap().contains("proves nothing"));
     let named = serde_json::to_value(blocks.last()).unwrap();
     assert_eq!(named["detail"], marked);
     let note = fact(&facts, "Sent to")["note"].as_str().unwrap();

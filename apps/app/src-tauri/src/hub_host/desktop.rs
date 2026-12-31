@@ -85,12 +85,17 @@ fn restore_parts<R: Runtime>(
     upgrade: Arc<Upgrade>,
 ) -> Result<restore::Parts, &'static str> {
     let scope = choice.store_scope().map_err(StoreError::code)?;
-    let (holder, own) = (app.clone(), app.clone());
+    let (devices, holder, own) = (scope.clone(), app.clone(), app.clone());
     Ok(restore::Parts {
         folder: Box::new(move || data_directory(&holder)),
         keys: Box::new(move || {
             let store = NativeHubMasterKeyStore::open_profile(&scope).map_err(StoreError::code)?;
             Ok(Box::new(store))
+        }),
+        unpair: Box::new(move || {
+            DeviceStore::open(&devices)
+                .and_then(|store| store.forget_own_hub())
+                .map_err(StoreError::code)
         }),
         launch: Box::new(move |data| {
             upgrade.check()?;

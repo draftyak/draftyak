@@ -1,16 +1,21 @@
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex, atomic::AtomicBool},
+    thread,
+    time::{Duration, Instant},
 };
 
 use draftyak_recovery_capsule::parse_code;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use super::*;
 use crate::{
     autostart::tests::Folder,
     bootstrap::tests::bundled_hub::{Profile, resources, status},
+    hub_child::is_hub_file,
     onboarding::{
         fixture::{again, closed, followed, press, refusal, shown, standing},
         recovery::for_every_start,
@@ -128,19 +133,24 @@ fn node() -> PathBuf {
     resources().join("hub-runtime").join(name)
 }
 
-/// From the file to the PIN with the real hub, which `scripts/stage-hub.ts` puts beside a debug
-/// build.
-#[tokio::test]
-#[ignore = "needs the staged hub and the workspace's packages"]
-async fn the_bundled_hub_comes_back_from_a_real_backup() {
-    let (profile, outside) = (Profile::new(), Folder::new());
+/// A backup that the hub's own code makes, and its recovery code.
+fn real_backup(outside: &Folder) -> (Backup, Zeroizing<[u8; 20]>) {
     let file = outside.join("DYTEST b\u{fc}ro.dyb");
     let maker = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../hub/test/recovery/fixtures/small-backup.ts");
     let made = Command::new(node()).arg(maker).arg(&file).output().unwrap();
     assert!(made.status.success(), "{made:?}");
     let code = parse_code(str::from_utf8(&made.stdout).unwrap()).unwrap();
-    let backup = Backup::open(file).unwrap();
+    (Backup::open(file).unwrap(), code)
+}
+
+/// From the file to the PIN with the real hub, which `scripts/stage-hub.ts` puts beside a debug
+/// build.
+#[tokio::test]
+#[ignore = "needs the staged hub and the workspace's packages"]
+async fn the_bundled_hub_comes_back_from_a_real_backup() {
+    let (profile, outside) = (Profile::new(), Folder::new());
+    let (backup, code) = real_backup(&outside);
 
     let restore = profile.restores.begin().unwrap();
     let wanted = AtomicBool::new(false);
@@ -168,4 +178,48 @@ async fn the_bundled_hub_comes_back_from_a_real_backup() {
     assert!(status(&app, again).await.confirmed);
     assert!(!profile.restores.waits_for_pin());
     running.quit();
+}
+
+/// The hub's files are gone, as with a removed folder. The credential store keeps what it has.
+fn lose_hub(data: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let entries = fs::read_dir(data).unwrap().map(Result::unwrap);
+        let hub: Vec<_> = entries
+            .filter(|entry| is_hub_file(&entry.file_name()))
+            .map(|entry| entry.path())
+            .collect();
+        if hub.is_empty() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "files of the hub stay");
+        for path in hub {
+            let _ = fs::remove_file(&path).or_else(|_| fs::remove_dir_all(&path));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A computer that lost the hub's folder still has its keys for that hub.
+#[tokio::test]
+#[ignore = "needs the staged hub and the workspace's packages"]
+async fn the_bundled_hub_takes_its_pin_again_from_a_computer_that_ran_it_before() {
+    let (profile, outside) = (Profile::new(), Folder::new());
+    let (backup, code) = real_backup(&outside);
+    for _ in 0..2 {
+        let restore = profile.restores.begin().unwrap();
+        let wanted = AtomicBool::new(false);
+        let back = restore.bring_back(&backup, &code, CHOSEN, &wanted);
+        assert_eq!(back, Ok(()));
+        let app = profile.launch().await;
+        let running = profile.start(&app);
+        let hub = running.ready();
+        app.ready(hub).await.unwrap();
+        assert!(!status(&app, hub).await.confirmed);
+        assert_eq!(give_pin(&app.client, CHOSEN).await, Ok(()));
+        profile.restores.has_pin();
+        drop(restore);
+        running.quit();
+        lose_hub(&profile.data());
+    }
 }

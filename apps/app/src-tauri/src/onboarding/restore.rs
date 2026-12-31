@@ -26,7 +26,7 @@ use super::{
     recovery::RecoveryKeeper,
     restored::{NOTES, RestoredPanel, finish, give_pin},
     setup::{LENGTH, MISMATCH, PIN_DIGITS, is_pin},
-    steps::{Host, HubStage},
+    steps::{Host, HubStage, Open},
 };
 use crate::{
     approval::panel::{Block, Button, Form, Next, Panel, Press, Style, Tone, Work},
@@ -65,6 +65,7 @@ pub(super) struct Tools {
     pub choose: Choose,
     /// Keeps the choice that the hub runs here, and starts it.
     pub start: Arc<dyn Fn() -> Result<(), &'static str> + Send + Sync>,
+    pub open: Arc<Open>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -84,6 +85,8 @@ enum Progress {
 struct Job {
     progress: Mutex<Progress>,
     stop: AtomicBool,
+    /// The window closed.
+    left: AtomicBool,
 }
 
 impl Job {
@@ -125,13 +128,13 @@ async fn bring_back(
         }
     };
     job.set(Progress::Starting);
-    let end = start(&tools, &pin).await;
+    let end = start(&tools, &pin, &job).await;
     // The windows that the end may bring up expect that no restore runs any more.
     drop(restore);
     job.set(end);
 }
 
-async fn start(tools: &Tools, pin: &str) -> Progress {
+async fn start(tools: &Tools, pin: &str, job: &Job) -> Progress {
     let start = tools.start.clone();
     if blocking(move || start()).await.is_err() {
         return Progress::NotStarted;
@@ -145,11 +148,22 @@ async fn start(tools: &Tools, pin: &str) -> Progress {
     };
     match give_pin(&client, pin).await {
         Ok(()) => {
-            finish(&tools.restores, &tools.recovery).await;
+            // An owner who closed the window still has to learn what isn't as before. If that can't
+            // be shown now, the next step of the setup shows it.
+            if !job.left.load(Ordering::SeqCst) || tell(tools).await {
+                finish(&tools.restores, &tools.recovery).await;
+            }
             Progress::Ready
         }
         Err(problem) => Progress::NoPin(problem),
     }
+}
+
+async fn tell(tools: &Tools) -> bool {
+    let open = tools.open.clone();
+    blocking(move || open(Box::new(Done::new(NOTES.to_vec()))))
+        .await
+        .is_ok()
 }
 
 enum View {
@@ -224,6 +238,7 @@ impl RestorePanel {
         let job = Arc::new(Job {
             progress: Mutex::new(Progress::Making),
             stop: AtomicBool::new(false),
+            left: AtomicBool::new(false),
         });
         let secrets = Secrets { code, pin };
         spawn(bring_back(
@@ -308,11 +323,11 @@ impl Panel for RestorePanel {
                     text(
                         "Type the recovery code of the hub that made this backup. Then choose a new PIN. DraftYak asks for it before it sends a message, and the PIN that this hub had before no longer counts.",
                     ),
-                    Block::Secret {
+                    // Shown and kept, because it has to be compared with a note.
+                    Block::Entry {
                         name: CODE,
                         label: "Recovery code",
                         hint: Some("8 groups of 4 letters and digits"),
-                        digits: false,
                         max: CODE_ROOM,
                     },
                     pin(PIN, "New PIN", Some("6 to 64 digits")),
@@ -337,7 +352,7 @@ impl Panel for RestorePanel {
             } => (
                 "Your hub is coming back",
                 vec![text(
-                    "Your hub is made, and DraftYak starts it with your new PIN. You can close this window.",
+                    "Your hub is made, and DraftYak starts it with your new PIN. Leave this window open: it then says what you have to do next.",
                 )],
                 vec![close],
                 true,
@@ -421,6 +436,7 @@ impl Panel for RestorePanel {
     fn closed(&mut self) {
         if let View::Working { job, .. } = &self.view {
             job.stop.store(true, Ordering::SeqCst);
+            job.left.store(true, Ordering::SeqCst);
         }
     }
 }

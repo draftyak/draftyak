@@ -459,8 +459,10 @@ async fn what_never_left_this_computer_is_told_apart_from_what_the_hub_refused()
 async fn an_ended_connection_and_a_device_without_the_right_end_the_form() {
     for (reply, said) in [
         (
+            // A hub that can't connect Slack yet says the same.
             fails("NOT_FOUND", false),
-            "doesn't know this connection any more",
+            "The hub didn't take these tokens. It may not be able to do that yet, or it doesn't \
+             know this connection any more.",
         ),
         (
             fails("FORBIDDEN", false),

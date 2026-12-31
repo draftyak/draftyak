@@ -947,6 +947,14 @@ async fn what_became_of_an_approval_is_said_in_the_hubs_own_terms() {
             json!(["general"])
         );
     }
+    // The hub waits a moment, and until then the owner can take it back.
+    let hub = FakeHub::new(plain());
+    let mut waits = panel(&hub).await;
+    let form = approve(&mut waits).await;
+    let words = block(&form, "notice")[0]["text"].as_str().unwrap();
+    assert!(words.contains("in a few seconds"), "{words}");
+    assert!(words.contains("take it back"), "{words}");
+
     // The hub took it, but can't be asked what became of it.
     let hub = FakeHub::new(plain());
     let mut panel = panel(&hub).await;

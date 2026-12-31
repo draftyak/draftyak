@@ -11,6 +11,10 @@ use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileEx
 /// How long to wait, in milliseconds, for a scanner that has just opened the new file.
 const PAUSES: [u64; 4] = [20, 80, 200, 500];
 
+pub(super) fn settle(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
 pub(super) fn place(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
     let mut pauses = PAUSES.into_iter();
     loop {

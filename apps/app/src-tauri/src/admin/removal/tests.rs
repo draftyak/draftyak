@@ -185,10 +185,18 @@ async fn a_device_that_waits_to_be_confirmed_can_be_turned_away() {
 #[tokio::test]
 async fn this_computer_is_named_as_such_before_and_after() {
     let (hub, mut panel) = opened(DEVICE).await;
-    assert!(words(&panel.form()).contains("the computer that you're using now"));
+    let form = words(&panel.form());
+    assert!(form.contains("the computer that you're using now"));
+    // The hub's own computer can't come back, and this form doesn't know where the hub runs.
+    assert!(form.contains("If the hub runs on it, it can never be paired with the hub again."));
+    assert!(form.contains("This can't be undone.") && !form.contains("To use the device again"));
     assert_eq!(hub.asked("recovery-status"), 0);
     let done = pressed(&mut panel, REMOVE, Some(PIN)).await;
-    assert_over(&done, "This computer has no access to the hub any more.");
+    assert_over(
+        &done,
+        "This computer has no access to the hub any more. You can pair it again, unless the hub \
+         runs on it.",
+    );
 }
 
 #[tokio::test]

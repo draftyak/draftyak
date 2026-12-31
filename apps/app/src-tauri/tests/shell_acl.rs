@@ -1,5 +1,8 @@
 use std::{
     cell::Cell,
+    collections::BTreeMap,
+    fs,
+    path::Path,
     sync::{
         Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -168,6 +171,74 @@ const COMMANDS: &[&str] = &[
 
 /// Everything the approval window's page may ask.
 const APPROVAL_COMMANDS: &[&str] = &["panel_close", "panel_press"];
+
+/// A name that only one of these lists has can't be called, or gives the page no answer.
+#[test]
+fn each_list_of_commands_names_all_of_them() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| {
+        let text = fs::read_to_string(folder.join(file)).unwrap();
+        text.replace("\r\n", "\n")
+    };
+    let between = |text: &str, from: &str, to: &str| {
+        let (_, rest) = text.split_once(from).expect(from);
+        rest.split_once(to).expect(to).0.to_owned()
+    };
+    let quoted = |text: &str| -> Vec<String> {
+        let parts = text.split('"').skip(1).step_by(2);
+        parts.map(str::to_owned).collect()
+    };
+    let sorted = |mut names: Vec<String>| {
+        names.sort();
+        names
+    };
+    let names = |names: &[&str]| sorted(names.iter().map(|name| (*name).to_owned()).collect());
+
+    let all = names(&[COMMANDS, APPROVAL_COMMANDS].concat());
+    let built = quoted(&between(&read("build.rs"), ".commands(&[", "]"));
+    assert_eq!(sorted(built), all, "build.rs");
+    let handled = between(&read("src/shell.rs"), "generate_handler![", "]");
+    let handled = handled.split(',').map(str::trim);
+    let handled =
+        handled.filter_map(|path| path.rsplit("::").next().filter(|name| !name.is_empty()));
+    assert_eq!(
+        sorted(handled.map(str::to_owned).collect()),
+        all,
+        "generate_handler!"
+    );
+
+    let mut permissions = BTreeMap::new();
+    for entry in fs::read_dir(folder.join("permissions")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let text = read(path.to_str().unwrap());
+            let name = quoted(&between(&text, "identifier = ", "\n")).remove(0);
+            let commands = quoted(&between(&text, "commands.allow = [", "]"));
+            assert!(permissions.insert(name, commands).is_none());
+        }
+    }
+    let hook = read("isolation/hook.js");
+    for (list, file, own) in [
+        ("MAIN", "main", COMMANDS),
+        ("APPROVAL", "approval", APPROVAL_COMMANDS),
+    ] {
+        let known = between(&hook, &format!("const {list} = {{\n"), "\n\t};");
+        let known = known.lines().filter_map(|line| {
+            let (name, _) = line.strip_prefix("\t\t")?.split_once(": (body) =>")?;
+            Some(name.to_owned())
+        });
+        assert_eq!(sorted(known.collect()), names(own), "{list} in hook.js");
+        let capability: Value =
+            serde_json::from_str(&read(&format!("capabilities/{file}.json"))).unwrap();
+        let granted = capability["permissions"].as_array().unwrap().iter();
+        let granted = granted.flat_map(|name| permissions.remove(name.as_str().unwrap()).unwrap());
+        assert_eq!(sorted(granted.collect()), names(own), "{file}.json");
+    }
+    assert!(
+        permissions.is_empty(),
+        "{permissions:?} are granted to no window"
+    );
+}
 
 /// Arguments that suit every command.
 fn arguments() -> Value {
@@ -599,7 +670,10 @@ fn no_request_takes_the_window_from_a_running_press() {
         !seen.presses.lock().unwrap().is_empty()
     });
     let requests = [
-        ("admin_open", json!({"kind": "data.backup", "ids": []})),
+        (
+            "admin_open",
+            json!({"kind": "account.disconnect", "ids": [ITEM]}),
+        ),
         ("device_removal_open", json!({"id": ITEM})),
         ("shell_forget", json!({})),
         ("shell_open_pairing", json!({})),
@@ -999,7 +1073,6 @@ fn an_operation_is_asked_for_by_kind_and_ids_and_the_page_learns_only_that_it_op
     let main = shell::open_main(app.handle()).unwrap();
     let requests = [
         json!({"kind": "account.disconnect", "ids": [ITEM]}),
-        json!({"kind": "data.backup", "ids": []}),
         json!({"kind": "pair-confirm", "ids": [ITEM], "preset": "desktop"}),
     ];
     for request in &requests {
@@ -1067,17 +1140,17 @@ fn one_request_is_taken_at_a_time() {
         held(finishes.clone())
     }));
     let main = shell::open_main(app.handle()).unwrap();
-    let backup = json!({"kind": "data.backup", "ids": []});
+    let request = json!({"kind": "account.disconnect", "ids": [ITEM]});
     let first = thread::spawn({
-        let (main, backup) = (main.clone(), backup.clone());
-        move || admin_open(&main, backup)
+        let (main, request) = (main.clone(), request.clone());
+        move || admin_open(&main, request)
     });
     begins.recv_timeout(Duration::from_secs(20)).unwrap();
-    let refusal = admin_open(&main, backup.clone()).unwrap_err();
+    let refusal = admin_open(&main, request.clone()).unwrap_err();
     assert_eq!(refusal, json!("OPERATION_BUSY"));
     finish.send(true).unwrap();
     assert_eq!(first.join().unwrap().unwrap(), json!("opened"));
-    assert_eq!(admin_open(&main, backup).unwrap(), json!("opened"));
+    assert_eq!(admin_open(&main, request).unwrap(), json!("opened"));
 }
 
 #[test]
@@ -1109,18 +1182,18 @@ fn a_form_for_slacks_tokens_is_asked_for_by_its_connection_and_the_page_never_ge
         move || ask(&main, "slack_tokens_open", json!({ "flow": ITEM }))
     });
     assert_eq!(begins.recv_timeout(Duration::from_secs(20)).unwrap(), ITEM);
-    let backup = json!({"kind": "data.backup", "ids": []});
+    let request = json!({"kind": "account.disconnect", "ids": [ITEM]});
     assert_eq!(
         tokens(json!({ "flow": ITEM })),
         Err(json!("OPERATION_BUSY"))
     );
     assert_eq!(
-        admin_open(&main, backup.clone()),
+        admin_open(&main, request.clone()),
         Err(json!("OPERATION_BUSY"))
     );
     finish.send(true).unwrap();
     assert_eq!(first.join().unwrap(), Ok(json!("opened")));
-    assert_eq!(admin_open(&main, backup), Ok(json!("opened")));
+    assert_eq!(admin_open(&main, request), Ok(json!("opened")));
     assert!(begins.try_recv().is_err());
 }
 
@@ -1142,6 +1215,8 @@ fn other_kinds_and_ids_never_reach_the_hub() {
             json!({"kind": "ai.credential-set", "ids": [ITEM]}),
         ),
         ("KIND_REFUSED", json!({"kind": "", "ids": []})),
+        // The page has a command of its own for it, which also fetches the backup.
+        ("KIND_REFUSED", json!({"kind": "data.backup", "ids": []})),
         (
             "REQUEST_INVALID",
             json!({"kind": "account.disconnect", "ids": []}),
@@ -1293,8 +1368,8 @@ fn the_page_asks_for_a_backup_and_learns_only_how_far_it_is() {
 fn nothing_opens_before_the_app_can_reach_a_hub() {
     let app = app();
     let main = shell::open_main(app.handle()).unwrap();
-    let refusal = admin_open(&main, json!({"kind": "data.backup", "ids": []})).unwrap_err();
-    assert_eq!(refusal, json!("HUB_NOT_READY"));
+    let request = json!({"kind": "account.disconnect", "ids": [ITEM]});
+    assert_eq!(admin_open(&main, request), Err(json!("HUB_NOT_READY")));
     let tokens = || ask(&main, "slack_tokens_open", json!({ "flow": ITEM }));
     assert_eq!(tokens(), Err(json!("HUB_NOT_READY")));
     app.manage(Door::new(|_| async { Ok(()) }));
@@ -1355,18 +1430,14 @@ fn one_device_is_asked_about_at_a_time() {
     let (finish, finishes) = watch::channel(false);
     app.manage(RemovalDoor::new(move |_| {
         begun.send(()).unwrap();
-        let mut finishes = finishes.clone();
-        async move {
-            let finished = finishes.wait_for(|finished| *finished).await;
-            finished.map(drop).map_err(|_| "DYTEST")
-        }
+        held(finishes.clone())
     }));
     let main = shell::open_main(app.handle()).unwrap();
     let first = thread::spawn({
         let main = main.clone();
         move || removal_open(&main, json!({"id": ITEM}))
     });
-    begins.recv().unwrap();
+    begins.recv_timeout(Duration::from_secs(20)).unwrap();
     let refused = removal_open(&main, json!({"id": ITEM}));
     assert_eq!(refused, Err(json!("OPERATION_BUSY")));
     finish.send(true).unwrap();
