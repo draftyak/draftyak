@@ -300,9 +300,12 @@ it("keeps a place of its own for a file, so that neither it nor new mail waits f
 	await expect(cleanInWorker("text", "third")).rejects.toMatchObject({ code: "BUSY" });
 	expect(state.workers).toEqual([saving, a, b]);
 	saving.emit("message", { ready: true });
-	expect(saving.postMessage.mock.calls).toEqual([
-		[{ kind: "attachment", raw: new Uint8Array(raw), sha256: "a".repeat(64) }],
-	]);
+	expect(saving.postMessage).toHaveBeenCalledOnce();
+	const [job, moved] = saving.postMessage.mock.calls[0] as [{ raw: Uint8Array }, ArrayBuffer[]];
+	expect(job).toEqual({ kind: "attachment", raw: new Uint8Array(raw), sha256: "a".repeat(64) });
+	expect(moved).toHaveLength(1);
+	expect(moved[0]).toBe(job.raw.buffer);
+	expect(moved[0]).not.toBe(raw.buffer);
 	saving.emit("message", { ok: true, value: new Uint8Array([1, 2]) });
 	await expect(file).resolves.toEqual(new Uint8Array([1, 2]));
 	complete(a);
