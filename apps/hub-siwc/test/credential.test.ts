@@ -2612,6 +2612,8 @@ describe("revocation", () => {
 		expect(revokeForms(f, sent)).toEqual([]);
 		held.resolve();
 		expect(await run.done).toEqual(UNCONFIRMED);
+		// What the probe returned is revoked beside the flow, and would take the next answer.
+		await f.credentials.settled();
 
 		const r = await signedIn(f);
 		dueNow(f, r.reference);
@@ -2697,6 +2699,7 @@ describe("revocation", () => {
 		expect(await removal).toBe("revoke-unconfirmed");
 		expect(f.row(s.instance)).toBeUndefined();
 		expect(probeForms(f, from)).toHaveLength(1);
+		await f.credentials.settled();
 
 		const busy = await signedIn(f);
 		const release = f.gate.enter(busy.instance, "sign-in");
@@ -3632,6 +3635,7 @@ describe("composition and the start pass", () => {
 		errors.push(await failure(useToken(f, p)));
 		f.fake.enqueueRevocation({ kind: "ok-without-revoking" });
 		const results: unknown[] = [await disconnect(f, s.instance)];
+		await f.credentials.settled();
 		const removal = await signedIn(f);
 		f.front.answerNext(tokenAnswer({ error: "invalid_request", error_description: planted }, 400));
 		results.push(await remove(f, removal.instance));
