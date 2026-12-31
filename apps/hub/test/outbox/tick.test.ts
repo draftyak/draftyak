@@ -1486,6 +1486,20 @@ describe("what the tick reports", () => {
 		});
 	});
 
+	it("passes over a near item whose account can't send now", async () => {
+		const hub = new TickHub();
+		const held = hub.add({ accountId: ACCOUNT_B, notBefore: START + 5 * MINUTE });
+		hub.modes.set(ACCOUNT_B, "unavailable");
+		await hub.tick();
+		expect(hub.body.nextDue()).toBeNull();
+		const near = hub.add({ notBefore: START + 10 * MINUTE });
+		await hub.tick();
+		expect(hub.body.nextDue()).toEqual({ notBefore: near.notBefore, deliverBy: near.deliverBy });
+		hub.modes.set(ACCOUNT_B, "full");
+		await hub.tick();
+		expect(hub.body.nextDue()).toEqual({ notBefore: held.notBefore, deliverBy: near.deliverBy });
+	});
+
 	it("names the start that comes next once the near items are sent or missed", async () => {
 		const hub = new TickHub();
 		const far = hub.add({ notBefore: START + 3 * 60 * MINUTE });

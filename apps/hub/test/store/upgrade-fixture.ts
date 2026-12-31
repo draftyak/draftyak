@@ -45,7 +45,14 @@ const hex = (value: SqlValue | undefined): string => Buffer.from(String(value)).
 /** The message whose stored body holds the body canary. */
 export const STORED_BODY: string = id(20);
 
-/** What content's 0005_parsed_search gives each stored body: a number by message id and its text. */
+const MAILBOXES = {
+	from: [{ address: "sender@example.invalid", name: "DYTEST Sender" }],
+	to: [{ address: "owner@example.invalid" }],
+};
+/**
+ * What content's 0005_parsed_search gives each stored body, a number by message id and its text,
+ * and what 0009_search_headers takes from its header.
+ */
 export const searchable = (rows: readonly Row[]): Row[] =>
 	rows
 		.toSorted((a, b) => (String(a.message_id) < String(b.message_id) ? -1 : 1))
@@ -61,6 +68,8 @@ export const searchable = (rows: readonly Row[]): Row[] =>
 				row.account_digest,
 			].join("z"),
 			cleaned_body: JSON.parse(String(row.parsed_json)).body.text,
+			subject: JSON.parse(String(row.parsed_json)).subject,
+			addresses: "DYTEST Sender sender@example.invalid\n owner@example.invalid",
 			...row,
 		}));
 
@@ -92,7 +101,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 	const parsed = (value: number, text: string): Row => {
 		const removals = { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 };
 		const body = { text, removals, links: [], suspectedInstructions: false };
-		const json = JSON.stringify({ subject: canaries.subject, body });
+		const json = JSON.stringify({ ...MAILBOXES, subject: canaries.subject, body });
 		return {
 			...owner,
 			message_id: id(value),
@@ -112,6 +121,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 		};
 	};
 	const registry = { id: id(50), plugin_id: "dytest-plugin", owner_user_id: userId, epoch: 0 };
+	const channel = { ...scope, user_id: userId, channel_id: "DYTEST-channel" };
 	return {
 		credentials: [
 			{
@@ -170,6 +180,7 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 		content_checkpoints: [{ ...owner, ...cursor }],
 		content_conversations: [{ ...scope, id: id(10), user_id: userId, provider_id: thread }],
 		content_messages: [message(20), message(21), message(22)],
+		content_message_tokens: [{ message_id: id(20), token: "dytest@example.invalid" }],
 		content_pages: [{ ...scope, ...cursor, job_id: id(30), payload_digest: sha("page") }],
 		// Stored newest first: 0005 numbers the rows by message id, not by the order they came in. The
 		// long body makes its UTF-8 walk cross several 1,024-digit chunks inside multi-byte text.
@@ -246,6 +257,24 @@ function syntheticRows(userId: string, canaries: Canaries): Rows {
 		rawcontent_chunks: [
 			{ object_id: id(40), seq: 0, bytes: Buffer.from(canaries.raw), sha256: sha(canaries.raw) },
 		],
+		chatcontent_checkpoints: [{ ...owner, ...cursor }],
+		chatcontent_channels: [{ ...channel, metadata_json: "{}" }],
+		chatcontent_threads: [{ ...channel, id: id(80), thread_ts: "1.1", revision: 1 }],
+		chatcontent_messages: [
+			{
+				...channel,
+				id: id(81),
+				ts: "1.1",
+				thread_ts: "1.1",
+				conversation_id: id(80),
+				sent_at: T0,
+				deleted: 0,
+				payload_json: "{}",
+				payload_sha256: sha("{}"),
+			},
+			{ ...channel, id: id(82), ts: "1.2", deleted: 1 },
+		],
+		chatcontent_message_tokens: [{ message_id: id(81), token: "dytest@example.invalid" }],
 	};
 }
 

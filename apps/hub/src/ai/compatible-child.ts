@@ -13,6 +13,9 @@ import { PluginError } from "@draftyak/sdk/errors";
 import type { HostFetch } from "@draftyak/sdk/fetch";
 import { type PluginEntry, serveBootstrapped } from "@draftyak/sdk/serve";
 
+/** The provider contract wants a sign of work at least every 10 s. */
+const PROGRESS_MS = 5_000;
+
 async function transport(
 	fetch: HostFetch,
 	request: CompatibleRequest,
@@ -69,16 +72,20 @@ export function createCompatibleDraftEntry(instance: PluginInstance): PluginEntr
 			throw new PluginError("UNSUPPORTED");
 		},
 		generateDraft: async (request, context) => {
+			let step = 0;
+			let progress: ReturnType<typeof setInterval> | undefined;
 			try {
 				context.signal.throwIfAborted();
-				await context.progress(0, 1);
+				await context.progress(step);
+				progress = setInterval(() => void context.progress(++step).catch(() => {}), PROGRESS_MS);
 				const result = await core.generate(
 					request,
 					(candidate) => transport(context.fetch, candidate, context.signal),
 					context.signal,
 				);
 				context.signal.throwIfAborted();
-				await context.progress(1, 1);
+				clearInterval(progress);
+				await context.progress(++step);
 				return result;
 			} catch (error) {
 				if (error instanceof CompatibleError) {
@@ -89,6 +96,8 @@ export function createCompatibleDraftEntry(instance: PluginInstance): PluginEntr
 					);
 				}
 				throw new PluginError("TRANSIENT");
+			} finally {
+				clearInterval(progress);
 			}
 		},
 	});

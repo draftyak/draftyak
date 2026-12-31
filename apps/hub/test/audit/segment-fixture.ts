@@ -1,9 +1,18 @@
+import { copyFileSync, readFileSync } from "node:fs";
+import path from "node:path";
 import Database from "better-sqlite3-multiple-ciphers";
 import { vi } from "vitest";
 import type { AuditChain, AuditInput } from "../../src/audit/chain.ts";
 import { auditHeadTag } from "../../src/audit/head.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import type { HubStore, SqlTransaction } from "../../src/store/store.ts";
+import type { MasterKey } from "../../src/kernel/master-key.ts";
+import {
+	dropStalePages,
+	type HubStore,
+	type SqlTransaction,
+	storeProof,
+} from "../../src/store/store.ts";
+import { nativeBinding } from "../store/helpers.ts";
 
 export interface AuditRow {
 	seq: number;
@@ -22,6 +31,51 @@ export interface AuditHead {
 	audit_tag: string;
 }
 
+/** The fixture's migrations count as a change by something else: the next check would read twice. */
+export function settle(store: HubStore): void {
+	store.read((db) => {
+		storeProof(db);
+		dropStalePages(db);
+	});
+}
+/** The connection of another program that has the database key. */
+export function openOutside(filename: string, key: MasterKey): Database.Database {
+	const dbKey = key.derive("db"),
+		db = new Database(filename, { nativeBinding });
+	db.pragma("cipher='chacha20'");
+	db.key(dbKey);
+	dbKey.fill(0);
+	return db;
+}
+export const AUDIT_TRIGGERS = ["audit_no_update", "audit_no_delete"] as const;
+export type Run = (sql: string, bindings?: readonly (string | number | null)[]) => unknown;
+/** Lifts the triggers for one change of another program, and puts them back as they were. */
+export function editLog(db: Database.Database, work: (run: Run) => void): void {
+	const triggers = db.prepare("SELECT sql FROM main.sqlite_schema WHERE type='trigger'").all() as {
+		sql: string;
+	}[];
+	db.transaction(() => {
+		for (const name of AUDIT_TRIGGERS) db.exec(`DROP TRIGGER ${name}`);
+		work((sql, bindings = []) => db.prepare(sql).run(...bindings));
+		for (const { sql } of triggers) db.exec(sql);
+	})();
+}
+/** The store's file as it would be after the change, with the same schema version. */
+export function changedFile(
+	{ store, filename, key }: { store: HubStore; filename: string; key: MasterKey },
+	change: (run: Run) => void,
+): Buffer {
+	store.checkpoint();
+	const copy = path.join(path.dirname(filename), "copy.db");
+	copyFileSync(filename, copy);
+	const db = openOutside(copy, key),
+		schema = db.pragma("schema_version", { simple: true });
+	editLog(db, change);
+	// Lifting the triggers has changed it. SQLite sets it only in this mode.
+	db.unsafeMode().pragma(`schema_version = ${schema}`);
+	db.close();
+	return readFileSync(copy);
+}
 /** Collects the seq of every audit row a chain check reads, until the mocks are restored. */
 export function watchChainReads(): number[] {
 	const seqs: number[] = [],
@@ -48,6 +102,34 @@ export function watchChainReads(): number[] {
 		return statement;
 	});
 	return seqs;
+}
+/** The rows that chain checks read, and the statements that go through the whole audit log. */
+export function watchLog(): { checked: number[]; scans: string[] } {
+	const seen = { checked: [] as number[], scans: [] as string[] },
+		prepare = Database.prototype.prepare;
+	vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
+		this: Database.Database,
+		sql,
+	) {
+		const statement = (prepare<unknown[]>).call(this, sql);
+		if (!sql.includes("main.audit_events") || sql.startsWith("INSERT")) return statement;
+		const watch =
+			<T>(read: (...bindings: unknown[]) => T, rows: (result: T) => unknown[]) =>
+			(...bindings: unknown[]): T => {
+				const plan = (prepare<unknown[]>).call(this, `EXPLAIN QUERY PLAN ${sql}`).all(...bindings);
+				if (plan.some((step) => (step as { detail: string }).detail.startsWith("SCAN")))
+					seen.scans.push(sql);
+				const result = read.apply(statement, bindings);
+				// Only the chain's own row queries qualify the seq column with its table.
+				if (sql.includes("main.audit_events.seq"))
+					for (const row of rows(result)) seen.checked.push((row as { seq: number }).seq);
+				return result;
+			};
+		statement.all = watch(statement.all, (rows) => rows);
+		statement.get = watch(statement.get, (row) => (row ? [row] : []));
+		return statement;
+	});
+	return seen;
 }
 /** Appends a row whose MAC is made up, under a head tag that verifies. */
 export function appendForgedRow(tx: SqlTransaction, key: Uint8Array): void {

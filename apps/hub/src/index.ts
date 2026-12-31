@@ -298,6 +298,10 @@ export {
 } from "./lifecycle/state.ts";
 export { type NativeStorageOptions, openNativeStorage } from "./native-storage.ts";
 export {
+	createNativeProposalProviders,
+	type NativeProposalProviderSet,
+} from "./outbox/proposal-providers.ts";
+export {
 	NATIVE_OUTBOX_DEFAULT_TTL_MS,
 	NATIVE_OUTBOX_DEFAULT_UNDO_MS,
 	NativeOutboxProposals,

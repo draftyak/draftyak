@@ -15,11 +15,12 @@ import {
 
 const killOriginal = ChildProcess.prototype.kill;
 const MODEL = "developer-component-model";
-const ENDPOINT = "http://127.0.0.1:11434/v1/chat/completions";
 
 // This starts the normal built payload as a developer process. Synthetic host frames
 // prove neither production Native launch membership nor peer/consent/broker authority.
-it("serves coalesced bootstrap and modern tools/call without initialize in a real child", async () => {
+// Bootstrap and tools/call arrive in one write without initialize.
+it.each(["json_object", "ollama"] as const)("serves %s in a child", async (format) => {
+	const endpoint = `http://127.0.0.1:11434${format === "ollama" ? "/api/chat" : "/v1/chat/completions"}`;
 	const entry = fileURLToPath(new URL("../../dist/ai/compatible-child-entry.mjs", import.meta.url));
 	const preload = fileURLToPath(new URL("../helpers/loopback-preload.cjs", import.meta.url));
 	expect(statSync(entry).isFile()).toBe(true);
@@ -120,7 +121,7 @@ it("serves coalesced bootstrap and modern tools/call without initialize in a rea
 		const params = HostFetchParams.parse(request.params);
 		if (
 			params.method !== "POST" ||
-			params.url !== ENDPOINT ||
+			params.url !== endpoint ||
 			params.stream !== true ||
 			params.saveAs !== undefined ||
 			params.sendTicket !== undefined ||
@@ -137,18 +138,23 @@ it("serves coalesced bootstrap and modern tools/call without initialize in a rea
 			suspectedInstructions: false,
 			contextRefs: [],
 		};
-		const response = Buffer.from(
-			JSON.stringify({
-				model: MODEL,
-				choices: [
-					{
-						finish_reason: "stop",
-						message: { role: "assistant", content: JSON.stringify(output) },
-					},
-				],
-				usage: { prompt_tokens: 2, completion_tokens: 3 },
-			}),
-		);
+		const message = { role: "assistant", content: JSON.stringify(output) };
+		const envelope =
+			format === "ollama"
+				? {
+						model: MODEL,
+						message,
+						done: true,
+						done_reason: "stop",
+						prompt_eval_count: 2,
+						eval_count: 3,
+					}
+				: {
+						model: MODEL,
+						choices: [{ finish_reason: "stop", message }],
+						usage: { prompt_tokens: 2, completion_tokens: 3 },
+					};
+		const response = Buffer.from(JSON.stringify(envelope));
 		const middle = Math.floor(response.byteLength / 2);
 		const chunks = [response.subarray(0, middle), response.subarray(middle)];
 		const streamId = "developer-component-stream";
@@ -200,8 +206,8 @@ it("serves coalesced bootstrap and modern tools/call without initialize in a rea
 			} | null;
 			if (
 				params?.progressToken !== 1 ||
-				params.total !== 1 ||
-				(params.progress !== 0 && params.progress !== 1)
+				params.total !== undefined ||
+				params.progress !== progress.length
 			) {
 				fail();
 				return;
@@ -252,9 +258,9 @@ it("serves coalesced bootstrap and modern tools/call without initialize in a rea
 							id: "0".repeat(26),
 							config: {
 								provider: {
-									endpoint: ENDPOINT,
+									endpoint,
 									model: MODEL,
-									format: "json_object",
+									format,
 									allowPlaintextLan: false,
 								},
 								resolution: { hostname: "127.0.0.1", destination: "local" },
@@ -303,19 +309,37 @@ it("serves coalesced bootstrap and modern tools/call without initialize in a rea
 			model: MODEL,
 			fallback: false,
 			output: { body: "A reviewable synthetic reply." },
+			usage: { input: 2, output: 3 },
 		});
 		await Promise.all(hostWork);
 		expect(requests).toHaveLength(1);
-		const body = requests[0]?.body;
+		const request = requests[0];
+		expect(request?.headers.some(([name]) => name.toLowerCase() === "authorization")).toBe(false);
+		const body = request?.body;
 		if (!body || !("base64" in body)) throw new Error("Developer request body missing");
-		expect(JSON.parse(Buffer.from(body.base64, "base64url").toString("utf8"))).toMatchObject({
+		expect(JSON.parse(Buffer.from(body.base64, "base64url").toString("utf8"))).toEqual({
 			model: MODEL,
+			stream: false,
 			messages: [
 				{ role: "system", content: draft.system },
 				{ role: "user", content: draft.prompt },
 			],
+			...(format === "ollama"
+				? {
+						format: expect.objectContaining({
+							type: "object",
+							required: expect.arrayContaining([
+								"body",
+								"ownerNotes",
+								"needsOwnerInput",
+								"suspectedInstructions",
+								"contextRefs",
+							]),
+						}),
+					}
+				: { response_format: { type: "json_object" } }),
 		});
-		expect(progress).toEqual([0, 1]);
+		expect(progress.length).toBeGreaterThan(1);
 	} finally {
 		controller.signal.removeEventListener("abort", cancel);
 		// Actual original child close precedes any final drain/host/write-join qualification.

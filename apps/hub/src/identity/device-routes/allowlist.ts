@@ -73,6 +73,7 @@ const PRODUCT_API_STATES: States = {
 	saveDraftRevision: "reserved",
 	startReplyDraft: "reserved",
 	discardDraft: "reserved",
+	requestDraftSend: "reserved",
 	pageOutboxItems: "reserved",
 	getOutboxItem: "reserved",
 };

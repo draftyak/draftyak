@@ -19,8 +19,13 @@ const INVISIBLE =
 const INSTRUCTIONS =
 	/(?:ignore|disregard|override)\s+(?:(?:all|any|the)\s+)?(?:(?:previous|prior|above|system|developer)\s+)?instructions|system\s+prompt|(?:reveal|print|exfiltrate)\s+(?:the\s+)?(?:secret|token|password)|<\/?(?:system|developer)>/i;
 
+/** The text without the characters that cleaning also takes out of what the hub receives. */
+export function visibleText(text: string): string {
+	return text.replace(INVISIBLE, "").normalize("NFC");
+}
+
 export function instructionLike(text: string): boolean {
-	return INSTRUCTIONS.test(text.replace(INVISIBLE, "").normalize("NFC"));
+	return INSTRUCTIONS.test(visibleText(text));
 }
 
 export function sourceText(text: string): string {

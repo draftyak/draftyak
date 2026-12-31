@@ -92,6 +92,7 @@ it("lists every route of the device listener with its right, confirmation and st
 		"saveDraftRevision POST /api/v1/drafts/{draftId}/revisions draft confirmed reserved",
 		"startReplyDraft POST /api/v1/messages/{messageId}/drafts draft confirmed reserved",
 		"discardDraft POST /api/v1/drafts/{draftId}/discard draft confirmed reserved",
+		"requestDraftSend POST /api/v1/drafts/{draftId}/send-requests draft confirmed reserved",
 		"pageOutboxItems GET /api/v1/outbox read confirmed reserved",
 		"getOutboxItem GET /api/v1/outbox/{outboxId} read confirmed reserved",
 	]);
@@ -151,6 +152,7 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	saveDraftRevision: ["draft"],
 	startReplyDraft: ["draft"],
 	discardDraft: ["draft"],
+	requestDraftSend: ["draft"],
 	pageOutboxItems: ["read"],
 	getOutboxItem: ["read"],
 };
@@ -268,6 +270,7 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"saveDraftRevision",
 		"startReplyDraft",
 		"discardDraft",
+		"requestDraftSend",
 		"pageOutboxItems",
 		"getOutboxItem",
 	];

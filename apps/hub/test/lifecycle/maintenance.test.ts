@@ -18,7 +18,9 @@ const HOUR = 60 * 60_000,
 		"native_backup_challenges",
 		"pair_confirm_operations",
 	],
-	ALL = ["audit", "snapshots", "challenges", "jobs", "space"].map((name) => `maintenance.${name}`);
+	ALL = ["audit", "snapshots", "challenges", "jobs", "texts", "space"].map(
+		(name) => `maintenance.${name}`,
+	);
 let f: SessionFixture;
 let clock: FakeClock;
 let entries: ExtensionLogEntry[];
@@ -100,6 +102,14 @@ const oldJobs = (count: number): void =>
 				add(db, "jobs", { state: "SUCCEEDED", created_at: clock.wall - 9 * DAY });
 		})(),
 	);
+
+/** Texts of 40,000 characters that wait for their way out of the search index. */
+const removedTexts = (count: number): void =>
+	outside((db) => {
+		const insert = db.prepare("INSERT INTO content_parsed_removed VALUES(?,?,'DYTEST','','',?)");
+		for (let seq = 1; seq <= count; seq++) insert.run(seq, newId(), "word ".repeat(8000));
+		db.exec("INSERT INTO content_parsed_fts(content_parsed_fts) VALUES('rebuild')");
+	});
 
 describe("daily maintenance of an unlocked hub", () => {
 	it("does every task once the hub is ready, then not before the next day", async () => {
@@ -208,11 +218,54 @@ describe("daily maintenance of an unlocked hub", () => {
 			"0",
 			"0",
 			String(2 * MAINTENANCE_ROWS + 1),
+			"0",
 			String(most),
 		]);
 	});
-	it("changes no table but those of challenges and jobs", async () => {
+	it("leaves a checked audit log, of which the next check reads only the last entry", async () => {
+		hub.store.write((tx) => {
+			for (let index = 0; index < 3; index++)
+				hub.audit.append(tx, {
+					id: newId(),
+					at: 1,
+					action: "hub.seed",
+					actor: { kind: "hub", id: null },
+					refs: {},
+				});
+		});
+		outside((db) => {
+			db.exec("CREATE TABLE spare(body BLOB) STRICT");
+			db.exec("INSERT INTO spare VALUES(zeroblob(1000000))");
+			db.exec("DROP TABLE spare");
+		});
+		await ready();
+		const space = entries.find(({ action }) => action === "maintenance.space");
+		expect(Number(space?.refs.count)).toBeGreaterThan(100);
+		const prepare = vi.spyOn(Database.prototype, "prepare");
+		hub.store.read((db) => hub.audit.verify(db));
+		// Only the chain's own row queries qualify the seq column with its table.
+		const reads = prepare.mock.calls.filter(([sql]) => sql.includes("main.audit_events.seq"));
+		expect(reads).toEqual([[expect.stringMatching(/ WHERE main\.audit_events\.seq=\?$/)]]);
+	});
+	it("takes the texts of deleted mails out of the search index in short steps", async () => {
+		removedTexts(8);
+		const left = (table: string): number =>
+			hub.store.read((db) => db.get<{ n: number }>(`SELECT count(*) AS n FROM main.${table}`))?.n ??
+			-1;
+		const seen = new Set<number>();
+		await ready(() => seen.add(left("content_parsed_removed")));
+		expect([...seen]).toEqual([8, 5, 2, 0]);
+		expect(left("content_parsed_fts_docsize")).toBe(0);
+		expect(entries[4]).toEqual({
+			module: "hub",
+			level: "info",
+			action: "maintenance.texts",
+			refs: { count: "8" },
+		});
+	});
+	it("changes no table but those of challenges, jobs and deleted texts", async () => {
 		oldJobs(1);
+		removedTexts(1);
 		const prepare = Database.prototype.prepare,
 			changed = new Set<string>();
 		vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
@@ -225,7 +278,9 @@ describe("daily maintenance of an unlocked hub", () => {
 		});
 		await ready();
 		expect(actions()).toEqual(ALL);
-		expect([...changed].sort()).toEqual([...CHALLENGES, "jobs"].map((t) => `main.${t}`).sort());
+		expect([...changed].sort()).toEqual(
+			[...CHALLENGES, "jobs", "content_parsed_removed"].map((t) => `main.${t}`).sort(),
+		);
 	});
 	it("deletes nothing early when the wall clock is set back", async () => {
 		oldJobs(1);

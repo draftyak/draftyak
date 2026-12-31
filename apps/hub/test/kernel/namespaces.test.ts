@@ -67,6 +67,7 @@ const expectedFolders = [
 	["gmailpoll", "channels/gmail/poll-journal-migrations"],
 	["gmailconnections", "channels/gmail/connection/connection-migrations"],
 	["contacts", "contacts/migrations"],
+	["draftruns", "ai/run-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
@@ -113,6 +114,7 @@ const requiredAssets = [
 	"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
 	"channels/gmail/connection/connection-migrations/0001_connections.sql",
 	"contacts/migrations/0001_known_contacts.sql",
+	"ai/run-migrations/0001_native_draft_runs.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -122,9 +124,13 @@ const contentAssets = [
 	"sync/migrations/0005_parsed_search.sql",
 	"sync/migrations/0006_metadata_receipt.sql",
 	"sync/migrations/0007_keep_parsed.sql",
+	"sync/migrations/0008_message_tokens.sql",
+	"sync/migrations/0009_search_headers.sql",
+	"sync/migrations/0010_removed_texts.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
 	"sync/chat-migrations/0001_chat.sql",
+	"sync/chat-migrations/0002_message_tokens.sql",
 ].map((file) => path.join(source, file));
 const allAssets = [...requiredAssets, ...contentAssets];
 const laterAssets = [
@@ -137,6 +143,7 @@ const laterAssets = [
 	["backupops", "identity/backup-migrations/0001_backup_operations.sql"],
 	["backupchallenges", "identity/backup-challenge-migrations/0001_backup_challenges.sql"],
 	["replysources", "drafts/reply-source-migrations/0001_reply_source.sql"],
+	["draftruns", "ai/run-migrations/0001_native_draft_runs.sql"],
 ] as const;
 const access = vi.mocked(accessSync);
 const read = vi.mocked(readFileSync);
@@ -158,7 +165,7 @@ function recorder(): { store: HubStore; calls: string[] } {
 	return { store, calls };
 }
 
-it("checks all thirty-six required assets and migrates all twenty-six namespaces exactly once", async () => {
+it("checks all thirty-seven required assets and migrates all twenty-seven namespaces exactly once", async () => {
 	const { store, calls } = recorder();
 	await migrateHubSchemas(store);
 	expect(Object.keys(HUB_NAMESPACES)).toEqual(namespaces);
@@ -184,7 +191,7 @@ it("checks all thirty-six required assets and migrates all twenty-six namespaces
 	expect(access).toHaveBeenCalledWith(requiredJournalAsset, constants.R_OK);
 	expect(access).toHaveBeenCalledWith(requiredContactsAsset, constants.R_OK);
 	expect(calls).toEqual(namespaces);
-	expect(new Set(calls).size).toBe(26);
+	expect(new Set(calls).size).toBe(27);
 });
 
 it("keeps synced content in its own list of three namespaces, which no backup is built from", () => {
@@ -224,7 +231,7 @@ it("migrates synced content after all of the hub's own schemas, each namespace o
 	await migrateHubStore(store);
 	expect(calls).toEqual([...namespaces, ...contentNamespaces]);
 	expect(access.mock.calls).toEqual(allAssets.map((file) => [file, constants.R_OK]));
-	expect(allAssets).toHaveLength(46);
+	expect(allAssets).toHaveLength(51);
 });
 
 it("requires every schema file in the delivered folders", () => {
@@ -459,7 +466,11 @@ it("refuses a missing known contacts asset before its namespace can migrate", as
 		if (filename === requiredContactsAsset) throw missing;
 	});
 	await expect(migrateHubSchemas(store)).rejects.toBe(missing);
-	expect(access.mock.calls).toEqual(requiredAssets.map((file) => [file, constants.R_OK]));
+	expect(access.mock.calls).toEqual(
+		requiredAssets
+			.slice(0, requiredAssets.indexOf(requiredContactsAsset) + 1)
+			.map((file) => [file, constants.R_OK]),
+	);
 	expect(calls).toEqual(namespaces.slice(0, namespaces.indexOf("contacts")));
 	expect(calls).not.toContain("contacts");
 });
