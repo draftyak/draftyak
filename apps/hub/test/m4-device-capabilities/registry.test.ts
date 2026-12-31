@@ -73,6 +73,8 @@ describe("a change of rights in the device registry", { concurrent: false }, () 
 	});
 
 	it("never gives more than the confirmation did, nor the right to approve", async () => {
+		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
+		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		expect(await refuses(phone, MOBILE, APPROVER)).toBe("PRESET_REFUSED");
 		expect(await refuses(phone, MOBILE, [...MOBILE, "admin"])).toBe("PRESET_REFUSED");
@@ -101,8 +103,9 @@ describe("a change of rights in the device registry", { concurrent: false }, () 
 	});
 
 	it("keeps the last approver, as a revocation does", async () => {
-		const device = await confirmed();
+		const [device, other] = [await confirmed(), await confirmed()];
 		writeRights(hub, hub.owner, 0b10111);
+		writeRights(hub, other, 0b10111);
 		const { devices, store } = hub.session;
 		expect(await refuses(device, DESKTOP, MOBILE)).toBe("LAST_APPROVER");
 		expect(
@@ -110,5 +113,16 @@ describe("a change of rights in the device registry", { concurrent: false }, () 
 		).toBe("LAST_APPROVER");
 		change(device, DESKTOP, APPROVER);
 		expect(hub.held(device)).toEqual(APPROVER);
+	});
+
+	it("keeps the last admin beside the asking one", async () => {
+		const [device, other] = [await confirmed(), await confirmed()];
+		writeRights(hub, other, 0b01111);
+		expect(await refuses(device, DESKTOP, APPROVER)).toBe("LAST_APPROVER");
+		expect(await refuses(device, DESKTOP, MOBILE)).toBe("LAST_APPROVER");
+		change(device, DESKTOP, ["read", "approve", "admin"]);
+		writeRights(hub, other, 0b11111);
+		change(device, ["read", "approve", "admin"], ["read"]);
+		expect(hub.held(device)).toEqual(["read"]);
 	});
 });

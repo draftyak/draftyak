@@ -45,6 +45,8 @@ describe("giving a device rights with the PIN", { concurrent: false }, () => {
 	});
 
 	it("shows the old and the new rights and applies them to a connected device", async () => {
+		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
+		await confirmed();
 		const device = await confirmed();
 		const before = hub.events("devices.changed").length;
 		let operation = "";
@@ -91,6 +93,8 @@ describe("giving a device rights with the PIN", { concurrent: false }, () => {
 	});
 
 	it("gives nothing beyond the confirmation, and never the right to approve", async () => {
+		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
+		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		const cli = await hub.pair();
 		await hub.authority.confirmation.confirmFromCli({ device: cli.id, sas: cli.sas, pin: PIN });
@@ -127,6 +131,8 @@ describe("giving a device rights with the PIN", { concurrent: false }, () => {
 	});
 
 	it("needs another device that is an admin and holds every right it gives", async () => {
+		// One more desktop, so that the hub keeps an approver and an admin beside the asking device.
+		await confirmed();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		await serve(async (running) => {
 			await narrow(running, hub.owner, phone.id, ["read"]);
