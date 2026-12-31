@@ -1,14 +1,22 @@
+use std::future::pending;
+use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 
 use tauri::{
     App, WebviewUrl, WebviewWindowBuilder,
+    async_runtime::block_on,
     test::{MockRuntime, mock_app},
 };
 
 use super::super::tests::{HUB, Installed, LIST, NODE, QUIET, WAIT};
 use super::*;
+use crate::admin::Reach;
+use crate::approval::panel::Panel;
+use crate::pairing_hub::{PairingHub, tests::Pairing};
 use crate::quit::{QuitScreen, flow::Page};
+use crate::restore::Parts;
 use crate::shutdown::tests::Quiet;
+use crate::sidecar::Policy;
 use crate::tray::{
     resident::{Resident, System},
     tests::{FakeHub, answer, blocked, item, log as codes},
@@ -101,5 +109,54 @@ fn an_open_question_and_a_page_that_may_have_unsaved_text_keep_the_app() {
         let again = held.again.recv_timeout(QUIET);
         assert_eq!(again, Err(RecvTimeoutError::Timeout));
         assert!(held.stops().is_empty());
+    }
+}
+
+/// A backup that waits for its approval for as long as `window` holds the form.
+fn backup(window: &Arc<Mutex<Vec<Box<dyn Panel>>>>) -> Arc<Backup> {
+    let hub: Arc<dyn PairingHub> = Arc::new(block_on(Pairing::new()));
+    let window = window.clone();
+    let reach = Reach::new(
+        move || Some(hub.clone()),
+        move |panel| {
+            window.lock().unwrap().push(panel);
+            Ok(())
+        },
+    );
+    let backup = Backup::new(reach, |_| Box::pin(pending()), |_, _| Ok(()), || None);
+    Arc::new(backup)
+}
+
+#[test]
+fn a_backup_and_a_hub_that_comes_back_are_over_before_the_app_starts_again() {
+    let installed = Installed::new();
+    let [saving, restoring] = [(); 2].map(|()| Watched::new(&installed, None));
+    let window = Arc::default();
+    let backup = backup(&window);
+    saving.app.manage(backup.clone());
+    let restores = Arc::new(Restores::new(Parts {
+        folder: Box::new(|| None),
+        keys: Box::new(|| Err("DYTEST")),
+        launch: Box::new(|_| Err("DYTEST")),
+        secret: Box::new(|| Err("DYTEST")),
+        policy: Policy::default(),
+    }));
+    restoring.app.manage(restores.clone());
+    let apps = [&saving, &restoring];
+    assert!(!apps.iter().any(|held| holds_work(held.app.handle())));
+
+    block_on(backup.start()).unwrap();
+    let restore = restores.begin().unwrap();
+    assert!(apps.iter().all(|held| holds_work(held.app.handle())));
+    installed.put(2, [NODE, HUB, LIST, "draftyak"]);
+    for held in apps {
+        let again = held.again.recv_timeout(QUIET);
+        assert_eq!(again, Err(RecvTimeoutError::Timeout));
+        assert!(held.stops().is_empty());
+    }
+    window.lock().unwrap().clear();
+    drop(restore);
+    for over in apps {
+        assert_eq!(over.again.recv_timeout(WAIT), Ok(()));
     }
 }
