@@ -420,6 +420,32 @@ fn native_mode_prepares_missing_base_nested_and_leaf_with_private_handles_and_on
 }
 
 #[test]
+fn a_place_in_the_home_folder_is_the_accounts_own_whoever_owns_the_folders() {
+    const ADMINISTRATORS: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0];
+    let fixture = Fixture::new();
+    let mut held = fixture.wrap(WindowsProfileResource::acquire_directory(&fixture.root));
+    let resource = &mut held.inner;
+    let own_place = |resource: &mut WindowsProfileResource| {
+        resource
+            .stands_in_own_place()
+            .expect("the account's home folder is known")
+    };
+    for anchor in &mut resource.anchors {
+        anchor.security.owner = ADMINISTRATORS.to_vec();
+    }
+    assert!(own_place(resource));
+    // The folder of all accounts and the drive lie above the home folder.
+    let home = resource.anchors.split_off(2);
+    assert!(!own_place(resource));
+    let accounts = resource.anchors.split_off(1);
+    assert!(!own_place(resource));
+    resource.anchors[0].security.owner = resource.user.clone();
+    assert!(own_place(resource));
+    resource.anchors.extend(accounts);
+    resource.anchors.extend(home);
+}
+
+#[test]
 fn full_remaining_synced_policy_refuses_before_first_missing_base_creation() {
     let mut fixture = Fixture::new();
     let first = fixture.root.join("never-created");

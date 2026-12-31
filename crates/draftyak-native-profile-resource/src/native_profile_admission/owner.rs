@@ -212,7 +212,7 @@ pub(super) fn check_policy_paths(
 }
 
 #[cfg(windows)]
-fn policy_home_spelling(value: &str) -> Option<&str> {
+pub(super) fn policy_home_spelling(value: &str) -> Option<&str> {
     if value.contains('\0')
         || value.encode_utf16().take(super::MAX_PATH_UNITS + 1).count() > super::MAX_PATH_UNITS
     {
