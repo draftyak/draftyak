@@ -15,7 +15,7 @@ use draftyak_desktop::hub_child::wire::{HubEndpoint, StartFrame};
 use draftyak_desktop::sidecar::{
     HubFailure, HubStatus, HubSupervisor, Policy, StartMaterialUnavailable, StopOutcome,
 };
-use draftyak_native_profile_resource::NativeProfileOwner;
+use draftyak_native_profile_resource::{NativeProfileOwner, hub_is_gone};
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
@@ -64,6 +64,10 @@ impl Profile {
 
     fn data(&self) -> PathBuf {
         self.root.join("draftyak")
+    }
+
+    fn is_unused(&self) -> bool {
+        hub_is_gone(&self.data()).expect("look at the hub's lock")
     }
 
     fn start(&self, key: u8, policy: Policy) -> Running {
@@ -181,12 +185,15 @@ fn harm(port: u16, fault: Fault) {
 #[ignore = "needs the staged hub"]
 fn the_bundled_hub_gets_ready_drains_and_keeps_its_identity() {
     let profile = Profile::new();
+    assert!(profile.is_unused());
     let running = profile.start(1, quick());
     let first = running.ready();
+    assert!(!profile.is_unused());
     // About thirty health checks, which the hub's device listener has to put up with.
     let quiet = running.statuses.recv_timeout(Duration::from_secs(3));
     assert_eq!(quiet, Err(mpsc::RecvTimeoutError::Timeout));
     assert_eq!(running.quit(), StopOutcome::Drained);
+    assert!(profile.is_unused());
 
     let running = profile.start(1, Policy::default());
     assert_eq!(running.ready().hid, first.hid);
