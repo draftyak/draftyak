@@ -63,7 +63,7 @@ const SET_UP_THERE: ReadonlySet<string> = new Set([
 
 function readyText({ revision, superseded }: ReadyDraft, rev: number): string {
 	if (revision.rev < rev) return "The suggestion is ready and is being loaded.";
-	if (superseded)
+	if (superseded && revision.rev === rev)
 		return `The suggestion is revision ${rev}. Your own text is still in the editor. Choose above which one to keep.`;
 	return revision.rev === rev
 		? `The suggestion is in the editor now, as revision ${rev}. Check it before you use it.`

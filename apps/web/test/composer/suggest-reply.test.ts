@@ -878,6 +878,15 @@ describe("text that isn't saved", () => {
 		expect(off(askButton())).toBe(false);
 	});
 
+	it("isn't set against the suggestion once another device saved a newer revision", async () => {
+		const h = await withUnsavedText();
+		event(h);
+		await answered(h, { current: current(4, "Their text", "agent") });
+		expect(body().value).toBe("My text");
+		expect(button("Drop my text and use revision 4")).toBeDefined();
+		expect(news()).toBe("The suggestion is revision 3. The reply has changed since.");
+	});
+
 	it("can be saved on top of the suggestion, whose details stay", async () => {
 		const h = await withUnsavedText();
 		press(button("Save my text on top of revision 3"));
