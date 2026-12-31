@@ -314,6 +314,25 @@ describe("event-stream input stability", () => {
 		expect(api.checkEventStream([event])).toBe(false);
 	});
 
+	it("reads a held send from one look at the frame, and nothing from one that throws", () => {
+		const { account, outbox } = SNAPSHOT_IDS;
+		const held = { ...event, kind: api.OUTBOX_HELD_EVENT, ids: [account, outbox] };
+		expect(api.heldSend(held)).toEqual({ accountId: account, outboxId: outbox });
+		let kinds = 0;
+		const changing = Object.defineProperty({ ...held }, "kind", {
+			enumerable: true,
+			get: () => (kinds++ === 0 ? "outbox.changed" : held.kind),
+		});
+		expect(api.heldSend(changing)).toBeUndefined();
+		const throwing = Object.defineProperty({ ...held }, "ids", {
+			enumerable: true,
+			get() {
+				throw new Error("DYTEST getter");
+			},
+		});
+		expect(api.heldSend(throwing)).toBeUndefined();
+	});
+
 	it("does not skip a nonempty invalid stream when its live length changes", () => {
 		let reads = 0;
 		const frames = new Proxy([event], {
