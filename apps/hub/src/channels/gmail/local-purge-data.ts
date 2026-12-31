@@ -9,9 +9,9 @@ export interface GmailAccountData {
 	purge(sql: SqlTransaction, mailbox: GmailMailbox): boolean;
 }
 export interface GmailPurgeCounts {
-	/** Outbox items the disconnect cancelled. */
+	/** Outbox items the disconnect cancelled, and that surely weren't sent. */
 	readonly cancelled: number;
-	/** Items a send may have delivered, whose outcome was never learned, and damaged ones. */
+	/** Items that may have been sent, for all the hub knows, and damaged ones. */
 	readonly unsettled: number;
 	readonly messages: number;
 	/** Stored files: message bodies and the attachments of drafts. */
@@ -51,6 +51,20 @@ const OUTBOX = "SELECT id FROM main.outbox WHERE account_id=?";
 /** The states of an item that a disconnect cancels, unless a send may have delivered it already. */
 export const CANCELLABLE = "'PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT'";
 const SENDING = "'SENDING','UNKNOWN'";
+/**
+ * Beside the items in these states: one that no look into the mailbox could prove, and one that was
+ * still open in a restored backup, because the hub it came from may have sent it after that.
+ */
+const maybeSent = (states: string): string => `WITH
+ restores AS MATERIALIZED (SELECT seq FROM main.audit_events WHERE action='hub.epoch_advanced'),
+ proposals AS MATERIALIZED (SELECT CAST(json_extract(refs,'$.outbox') AS TEXT) AS outbox_id,
+  seq AS proposed_seq FROM main.audit_events
+  WHERE action='outbox.proposed' AND EXISTS(SELECT 1 FROM restores))
+ SELECT id FROM main.outbox LEFT JOIN proposals ON outbox_id=id
+ WHERE account_id=? AND state<>'SENT' AND (state IN (${states})
+  OR (SELECT action FROM main.audit_events WHERE seq=audit_seq)='outbox.not_found'
+  OR EXISTS(SELECT 1 FROM restores WHERE seq>coalesce(proposed_seq,0)
+   AND (seq<audit_seq OR state IN (${CANCELLABLE}))))`;
 const ATTEMPTS = `SELECT id FROM main.native_send_attempts WHERE outbox_id IN (${OUTBOX})
  OR ${ATTEMPT_ACCOUNT}=?`;
 const OPERATIONS = "SELECT id FROM main.native_admin_operations WHERE account_id=?";
@@ -186,6 +200,27 @@ export function gmailAccountRemains(sql: SqlReader, accountId: string): boolean 
 	);
 }
 
+/** What a disconnect of the account cancels and what surely wasn't sent, up to a limit. */
+export function unsentItems(
+	sql: SqlReader,
+	accountId: string,
+	limit: number,
+): readonly { readonly outboxId: string; readonly state: string }[] {
+	return sql.all<{ outboxId: string; state: string }>(
+		`SELECT id AS outboxId,state FROM main.outbox WHERE account_id=? AND state IN (${CANCELLABLE})
+ AND id NOT IN (${maybeSent(SENDING)}) ORDER BY id LIMIT ?`,
+		[accountId, accountId, limit],
+	);
+}
+/** How many of these items of the account surely weren't sent. */
+export function countUnsent(sql: SqlReader, accountId: string, ids: readonly string[]): number {
+	const maybe = sql.get<{ n: number }>(
+		`SELECT count(*) AS n FROM (${maybeSent(SENDING)}) WHERE id IN (SELECT value FROM json_each(?))`,
+		[accountId, JSON.stringify(ids)],
+	);
+	return ids.length - (maybe?.n ?? 0);
+}
+
 /** Once `cancelled`, whatever is still open is an item that a send may have delivered. */
 export function countGmailAccount(
 	sql: SqlReader,
@@ -206,9 +241,7 @@ export function countGmailAccount(
 						`SELECT 1 FROM main.native_send_attempts WHERE ${ATTEMPT_ACCOUNT} IS NULL AND outbox_id NOT IN (SELECT id FROM main.outbox)`,
 					)
 				: 0),
-		unsettled: count(
-			`${OUTBOX} AND state IN (${cancelled ? `${SENDING},${CANCELLABLE}` : SENDING})`,
-		),
+		unsettled: count(maybeSent(cancelled ? `${SENDING},${CANCELLABLE}` : SENDING)),
 	};
 }
 

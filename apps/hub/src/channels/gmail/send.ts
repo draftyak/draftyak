@@ -26,7 +26,7 @@ export function createGmailSender(options: {
 	readonly ledger: SendTicketLedger;
 	readonly attempts: SendTicketStorage;
 	readonly transport: NativeHttpSendTransport;
-	readonly sends: Pick<GmailSends, "name">;
+	readonly sends: Pick<GmailSends, "check" | "name">;
 	readonly units: GmailUnits;
 	/** Whether the account may send this attempt right now. */
 	readonly isAllowed: (accountId: string, attemptId: string) => boolean;
@@ -65,6 +65,7 @@ export function createGmailSender(options: {
 			}
 			// The executor ends an unused ticket, and the owner is asked again.
 			if (!allowed()) return;
+			sends.check(attemptId);
 			const redemption = ledger.redeem(request, order.within),
 				seen = consumeNativeSendObservation(await transport.send(redemption, signal, allowed));
 			if (seen.kind === "response") await conclude(attemptId, seen);

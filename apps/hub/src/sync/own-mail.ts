@@ -72,14 +72,17 @@ function onlyMessageId(header: string | undefined): string | null {
 	return first === undefined || more.length > 0 ? null : first;
 }
 
-/** A mail can spell the account's address in other cases. */
+/** Whether a sender is the account itself. A mail can spell its address in other cases. */
+export const isOwnAddress = (sender: string, address: string): boolean =>
+	sender.toLowerCase() === normalizeAddress(address)?.toLowerCase();
+
 function isFrom(mail: ParsedMail, address: string): boolean {
 	const [from, ...more] = mail.from;
 	return (
 		from !== undefined &&
 		more.length === 0 &&
 		mail.auth.reason !== "ambiguous-from" &&
-		from.address.toLowerCase() === normalizeAddress(address)?.toLowerCase()
+		isOwnAddress(from.address, address)
 	);
 }
 

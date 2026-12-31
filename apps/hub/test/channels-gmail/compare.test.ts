@@ -57,6 +57,14 @@ function add(mail: Mail = {}): string {
 	});
 	return id;
 }
+/** An approved answer to mail of an hour ago. */
+const reply = (): Promise<ApprovedItem> => {
+	add({ id: "parent", threadId: "talk", labelIds: ["INBOX"], laterMs: -60 * MINUTE });
+	return gmail.approve("now", {
+		inboundWatermark: (gmail.hub.clock.wall - 60 * MINUTE) * 1_000,
+		mail: { thread: { threadId: "talk", inReplyTo: PARENT, references: [PARENT] } },
+	});
+};
 const delivered = async (request: WireRequest): Promise<true> => {
 	if (!(await gmail.deliver(request)).ok) throw new Error("DYTEST mail not taken");
 	return true;
@@ -174,15 +182,6 @@ describe("a send whose end the hub didn't see", () => {
 		await gmail.pass(MINUTE);
 		expectProven(item, "sent_1");
 	});
-
-	/** An approved answer to mail of an hour ago. */
-	const reply = (): Promise<ApprovedItem> => {
-		add({ id: "parent", threadId: "talk", labelIds: ["INBOX"], laterMs: -60 * MINUTE });
-		return gmail.approve("now", {
-			inboundWatermark: (gmail.hub.clock.wall - 60 * MINUTE) * 1_000,
-			mail: { thread: { threadId: "talk", inReplyTo: PARENT, references: [PARENT] } },
-		});
-	};
 
 	it("is found in the thread that it answered", async () => {
 		const item = await reply();
@@ -328,6 +327,23 @@ describe("mail that proves nothing", () => {
 		expectUnproven(item, "copies");
 	});
 
+	it("includes an equal mail that was sent before in the same thread, although it is listed", async () => {
+		const item = await reply();
+		let listed = 0;
+		await lose(item, loseRequest, () => {
+			add({ id: "before", threadId: "talk", laterMs: -3 * MINUTE });
+			const { intercept } = gmail;
+			gmail.intercept = async (request, response, socket) => {
+				if (!isSearch(request)) return (await intercept?.(request, response, socket)) ?? false;
+				listed++;
+				return answer(response, 200, { messages: [{ id: "before", threadId: "talk" }] });
+			};
+		});
+		await pastDelay();
+		expectUnproven(item, "not_found");
+		expect(listed).toBeGreaterThanOrEqual(4);
+	});
+
 	it("includes a copy without the files, and not the one that has them", async () => {
 		const file = { filename: "notes.txt", contentType: "text/plain", bytes: Buffer.from("DYTEST") },
 			approve = (subject: string) =>
@@ -461,6 +477,34 @@ describe("two sends that say the same", () => {
 			expect(gmail.sends()).toHaveLength(2);
 		},
 	);
+
+	it.each([
+		["was read back", false],
+		["can't be read back", true],
+	])("aren't taken for each other when Gmail has named one, which %s", async (_how, unreadable) => {
+		const items = await twins();
+		gmail.intercept = async (request, response, socket) => {
+			if (unreadable && request.path.startsWith("/messages/sent_1?")) return answer(response, 503);
+			if (!isSend(request)) return false;
+			// Gmail changes both Message-IDs, and only its second answer is lost.
+			const order = gmail.sends().length;
+			gmail.fake.queueSend({ kind: "accept", messageId: `<other${order}@mail.example>` });
+			if (order === 1) return false;
+			await delivered(request);
+			socket.destroy();
+			return true;
+		};
+		await gmail.start();
+		await gmail.pass(MINUTE);
+		await pastDelay();
+		const named = items.find((item) => gmail.kept(item)?.namedId === "sent_1"),
+			lost = items.find((item) => item !== named);
+		if (!named || !lost) throw new Error("DYTEST nothing named");
+		if (unreadable) expectOpen(named);
+		else expect(gmail.hub.state(named)).toEqual({ state: "SENT", reason: null });
+		expectProven(lost, "sent_2");
+		expect(gmail.sends()).toHaveLength(2);
+	});
 });
 
 describe("when the owner is asked again", () => {

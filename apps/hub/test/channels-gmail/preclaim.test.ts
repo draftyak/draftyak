@@ -168,6 +168,19 @@ describe("reading a thread right before a claim", () => {
 		expect(decide(after, asked * 1_000)).toMatchObject({ kind: "void", reason: "new_reply" });
 	});
 
+	it.each(["Owner@DraftYak.example", "OWNER@DRAFTYAK.EXAMPLE"])(
+		"still sends after the owner's own later mail from %s",
+		async (spelled) => {
+			const { hooks } = setup({
+					id: "talk",
+					messages: [...talk, message("later", `Me <${spelled}>`, ["SENT"], NOW - 1)],
+				}),
+				seen = await hooks.preclaim(target("talk"), signal());
+			expect(seen.newestInbound).toBe(String(asked));
+			expect(decide(seen, asked * 1_000).kind).toBe("claim");
+		},
+	);
+
 	it("sends neither early nor late when Gmail's clock differs from the hub's", async () => {
 		const verdict = async (shiftMs: number, window?: SendWindowMs) => {
 			const { hooks } = setup({ id: "talk", messages: talk }, { shiftMs });
@@ -265,6 +278,16 @@ describe("who wrote a message", () => {
 			[["SENT", "DRAFT"], [OWNER]],
 		] as [string[], string[]][])
 			expect(isGmailOutbound(facts(labelIds, from), OWNER)).toBe(false);
+	});
+
+	it("compares the address in any case, as for the stored mail", () => {
+		for (const spelled of ["Owner@draftyak.example", OWNER.toUpperCase()]) {
+			expect(isGmailOutbound(facts(["SENT"], [`Me <${spelled}>`]), OWNER)).toBe(true);
+			expect(isGmailOutbound(facts(["SENT"], [OWNER]), spelled)).toBe(true);
+			expect(isGmailOutbound(facts(["INBOX"], [spelled]), OWNER)).toBe(false);
+			expect(isGmailOutbound(facts(["SENT"], [spelled, spelled]), OWNER)).toBe(false);
+			expect(isGmailOutbound(facts(["SENT"], [`${spelled}, ${OWNER}`]), OWNER)).toBe(false);
+		}
 	});
 
 	it("counts mail scheduled in Gmail as unknown and skips the owner's drafts", () => {

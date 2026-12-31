@@ -102,6 +102,17 @@ describe("an approved email", () => {
 		expect(raw).toContain(bytes.toString("base64"));
 	});
 
+	it("doesn't leave when the hub couldn't recognise it in the mailbox any more", async () => {
+		const item = await gmail.approve();
+		gmail.hub.alter(
+			"CREATE TRIGGER dytest_changed AFTER INSERT ON native_gmail_sends BEGIN UPDATE native_gmail_sends SET claimed_at=claimed_at+1; END",
+		);
+		await gmail.start();
+		await gmail.passDue(item);
+		expectOpen(item, "NEEDS_REAPPROVAL", "policy");
+		expect(gmail.wire).toEqual([]);
+	});
+
 	it("waits until the account has Gmail units again", async () => {
 		const item = await gmail.approve(),
 			units = new GmailUnitBudget(gmail.hub.clock);

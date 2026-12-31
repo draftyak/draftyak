@@ -12,6 +12,7 @@ import {
 } from "../../outbox/scheduler-ports.ts";
 import { PRECLAIM_TIMEOUT_MS, PREFLIGHT_TIMEOUT_MS } from "../../outbox/scheduler-rules.ts";
 import type { HubStore } from "../../store/store.ts";
+import { isOwnAddress } from "../../sync/own-mail.ts";
 import { readProfileAddress } from "./connection/google-oauth.ts";
 import { decodeGmailThread, type GmailMessageFacts, gmailAddressList } from "./readback.ts";
 import type { GmailReader, GmailReadFailure } from "./readback-http.ts";
@@ -56,9 +57,14 @@ export function createGmailAccountFacts(options: {
  * mail scheduled in Gmail included, counts as inbound and can only hold a send.
  */
 export function isGmailOutbound(message: GmailMessageFacts, address: string): boolean {
-	const [from, ...others] = message.header("From"),
-		senders = from === undefined || others.length > 0 ? undefined : gmailAddressList(from);
-	return isGmailSentMail(message.labelIds) && senders?.length === 1 && senders[0] === address;
+	const [from = "", ...others] = message.header("From"),
+		[sender, ...more] = gmailAddressList(from) ?? [];
+	return (
+		isGmailSentMail(message.labelIds) &&
+		sender !== undefined &&
+		others.length + more.length === 0 &&
+		isOwnAddress(sender, address)
+	);
 }
 
 /** Gmail's digits for the newest inbound message, or null when the thread has none. */

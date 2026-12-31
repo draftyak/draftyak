@@ -212,16 +212,11 @@ describe("a thread with the owner's own mail", () => {
 			inboundWatermark: 1_000_000,
 			email: { inReplyTo: mailId("first"), references: [mailId("first")] },
 		});
+		const before = facts(draft);
 		proven("DYTEST-own", mailId("own"));
-		await receive("own", 2000, { from: OWNER, to: STRANGER });
+		await receive("own", 2000, { from: OWNER, to: "colleague@example.invalid" });
 		await receive("phone", 2500, SENT);
-		expect(facts(draft)).toMatchObject({
-			inboundWatermark: 1_000_000,
-			email: {
-				inReplyTo: mailId("first"),
-				references: ["first", "own", "phone"].map(mailId),
-			},
-		});
+		expect(facts(draft)).toEqual(before);
 		await receive("second", 3000);
 		expect(facts(draft)?.inboundWatermark).toBe(3_000_000);
 	});

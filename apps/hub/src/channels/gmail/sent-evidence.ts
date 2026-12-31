@@ -148,6 +148,10 @@ export class GmailSends {
 			[...Object.values(row), this.#mac(row)],
 		);
 	}
+	/** Refuses a send that no look at the sent mail could recognise afterwards. */
+	check(attemptId: string): void {
+		this.#store.read((db) => void this.#row(db, attemptId));
+	}
 	/** Keeps the id in Gmail's answer, before anything else is done with that answer. */
 	name(attemptId: string, namedId: string): void {
 		this.#store.write((tx) => {

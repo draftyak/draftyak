@@ -3,6 +3,7 @@ import { restrictNativeAccountsForRestoreInTransaction } from "../../src/account
 import { revokeCredentialsForRestoreInTransaction } from "../../src/credentials/vault.ts";
 import { advanceEpochForRestore } from "../../src/identity/devices.ts";
 import {
+	cancelNativeOutboxFromCli,
 	expireNativeOutboxPendingForRestoreInTransaction,
 	resetNativeOutboxProposalsForRestoreInTransaction,
 } from "../../src/outbox/propose.ts";
@@ -15,7 +16,7 @@ import {
 	resetSendTicketStorageForRestore,
 	SendTicketStorage,
 } from "../../src/outbox/ticket-storage.ts";
-import { SendTicketLedger } from "../../src/outbox/tickets.ts";
+import { type SendDispatch, SendTicketLedger } from "../../src/outbox/tickets.ts";
 import { claimApprovedSend, readSendClaim } from "../../src/outbox/verifier.ts";
 import type { SqlTransaction } from "../../src/store/store.ts";
 import { approveItem, proposeItem, readItem, spendItem } from "../outbox/account-items.ts";
@@ -42,8 +43,13 @@ afterEach(async () => {
 	await f.close();
 });
 
-/** Sends a mail with the hub's own approval, claim, ticket and receipt. */
-async function send(account: EmailAccount): Promise<string> {
+interface Sending {
+	readonly id: string;
+	readonly text: string;
+	readonly dispatch: SendDispatch;
+}
+/** A mail on its way to Google, with the hub's own approval, claim and ticket. */
+async function begun(account: EmailAccount): Promise<Sending> {
 	const text = canary(),
 		{ id, notBefore } = await approveItem(f, proposeItem(f, account, { body: text }).id),
 		{ generation: accountGeneration } = f.life.ref(account);
@@ -64,10 +70,31 @@ async function send(account: EmailAccount): Promise<string> {
 			ledger.redeem({ ticket, instanceId, method, url, contentType, headers, body }),
 		);
 	ledger.prepareDispatchWrite(dispatch);
-	ledger.completeGmailSend(dispatch, gmailReceipt());
+	return { id, text, dispatch };
+}
+/** Gives the item the state that its send attempt has reached. */
+function settle(id: string): void {
 	f.target.write((tx, scope) => settleNativeOutboxSend(f.target, tx, scope, id));
+}
+async function send(account: EmailAccount): Promise<string> {
+	const { id, text, dispatch } = await begun(account);
+	ledger.completeGmailSend(dispatch, gmailReceipt());
+	settle(id);
 	expect(readItem(f, id).state).toBe("SENT");
 	return text;
+}
+/** A mail that got no answer from Google, and that a search of the mailbox didn't find. */
+async function lose(account: EmailAccount): Promise<void> {
+	const { id, dispatch } = await begun(account);
+	ledger.recordOutcome(dispatch, "UNKNOWN");
+	settle(id);
+	storage.write((tx) => {
+		const attempt = storage.find(tx, "outbox_id", id);
+		if (!attempt) throw new Error("DYTEST attempt missing");
+		storage.transition(tx, attempt, "NEEDS_REAPPROVAL");
+	});
+	settle(id);
+	expect(readItem(f, id)).toMatchObject({ state: "NEEDS_REAPPROVAL", stateReason: "not_found" });
 }
 
 /** All that recovery/backup-restore.ts changes in a backup's copy, in its order, but for the PIN. */
@@ -81,6 +108,14 @@ function restore(tx: SqlTransaction): void {
 	resetSendTicketStorageForRestore(storage, tx);
 	resetNativeApprovalStorageForRestoreInTransaction(approvals, tx);
 	native.audit.verify(tx);
+}
+/** The hub starts from a backup, and the owner's first device was paired again. */
+function restoreHub(): void {
+	f.life.store.write(restore);
+	f.life.store.write((sql) => {
+		sql.run("UPDATE main.device_authority SET bootstrap_done=1 WHERE singleton=1");
+		sql.run("UPDATE main.devices SET confirmed_epoch=(SELECT epoch FROM main.device_authority)");
+	});
 }
 const UNDO = new Error("DYTEST undone");
 function restorable(): boolean {
@@ -136,11 +171,7 @@ it.each([
 		const asked = google.requests.length,
 			// The account itself goes before the last phase.
 			before = phase === "compact" ? undefined : life.ref(account);
-		life.store.write(restore);
-		// The owner's first device was paired again.
-		life.store.write((sql) =>
-			sql.run("UPDATE main.device_authority SET bootstrap_done=1 WHERE singleton=1"),
-		);
+		restoreHub();
 		// A restore leaves no account that may send, and no token.
 		if (before)
 			expect(life.ref(account)).toMatchObject({
@@ -156,3 +187,53 @@ it.each([
 		expectGone(f, account, texts);
 	},
 );
+
+it("doesn't call a mail unsent that it only failed to find", async () => {
+	const account = await f.signedIn();
+	await send(account);
+	await lose(account);
+	expect(f.purge().preview(account.id)).toMatchObject({
+		cancels: [],
+		counts: { outbox: 2, unsettled: 1 },
+	});
+	f.begin(account);
+	expect(await f.run(account)).toMatchObject({
+		phase: "done",
+		counts: { cancelled: 0, outbox: 2, unsettled: 1 },
+	});
+});
+
+it.each([
+	["the disconnect ends", false],
+	["the hub has ended before", true],
+])("doesn't call a mail from a backup unsent that %s", async (_who, ended) => {
+	const { life } = f,
+		account = await f.signedIn(),
+		propose = (kind?: "at") => proposeItem(f, account, { kind }).id,
+		cancelled = propose();
+	// The backup knows how these two ended. The hub it came from may have sent the other four.
+	await send(account);
+	cancelNativeOutboxFromCli(f.target, cancelled);
+	propose();
+	for (const kind of [undefined, "at"] as const) await approveItem(f, propose(kind));
+	await begun(account);
+	restoreHub();
+	if (ended) await f.purge().withdraw(new AbortController().signal);
+	expect(f.purge().preview(account.id)).toMatchObject({
+		cancels: [],
+		counts: { outbox: 6, unsettled: 4 },
+	});
+
+	// This one is the restored hub's own.
+	life.change(account, { mode: "full" });
+	const waiting = propose();
+	expect(f.purge().preview(account.id)).toMatchObject({
+		cancels: [{ outboxId: waiting, state: "PENDING_APPROVAL" }],
+		counts: { outbox: 7, unsettled: 4 },
+	});
+	f.begin(account);
+	expect(await f.run(account)).toMatchObject({
+		phase: "done",
+		counts: { cancelled: 1, outbox: 7, unsettled: 4 },
+	});
+});

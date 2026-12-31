@@ -25,6 +25,7 @@ import { GMAIL_DELETION_DELAY_MS, GmailCredentials } from "./connection/google-c
 import {
 	CANCELLABLE,
 	countGmailAccount,
+	countUnsent,
 	type GmailAccountBackups,
 	type GmailAccountData,
 	type GmailPurgeCounts,
@@ -32,6 +33,7 @@ import {
 	gmailAccountRemains,
 	LISTED,
 	purgeGmailRecords,
+	unsentItems,
 } from "./local-purge-data.ts";
 
 /** How long after a failed request the hub by itself asks Google again to end the grant. */
@@ -342,11 +344,7 @@ export class GmailAccountPurge {
 					record = getAccount.call(this.#o.accounts, scope, userId, id(accountId));
 				if (record?.account.channel !== "email" || record.account.status === "disconnecting")
 					refuse("GMAIL_DISCONNECT_REFUSED");
-				const cancels = sql.all<{ outboxId: string; state: string }>(
-					`SELECT id AS outboxId,state FROM main.outbox WHERE account_id=?
- AND state IN (${CANCELLABLE}) ORDER BY id LIMIT ${LISTED + 1}`,
-					[accountId],
-				);
+				const cancels = unsentItems(sql, accountId, LISTED + 1);
 				return Object.freeze({
 					account: this.#ref(record, epoch),
 					cancels: Object.freeze(cancels.slice(0, LISTED).map((item) => Object.freeze(item))),
@@ -461,7 +459,7 @@ export class GmailAccountPurge {
 					after,
 					single,
 				);
-				const cancelled = row.counts.cancelled + withdrawn.length;
+				const cancelled = row.counts.cancelled + countUnsent(sql, accountId, withdrawn);
 				this.#save(sql, row, { counts: { ...row.counts, cancelled } });
 				return afterId;
 			}),

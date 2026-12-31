@@ -155,6 +155,18 @@ describe("what the hub keeps of a claimed message", () => {
 		expect(gmail.hub.state(item)).toEqual({ state: "UNKNOWN", reason: null });
 	});
 
+	it("is no answer for another send either once it was changed from outside", async () => {
+		const first = await uncertain(),
+			named = await uncertain(sameAccount(first));
+		await uncertain(sameAccount(first));
+		sends.name(attemptId(named), "sent_1");
+		gmail.hub.alter(
+			`UPDATE native_gmail_sends SET claimed_at=claimed_at+1 WHERE attempt_id<>'${attemptId(first)}'`,
+		);
+		expect(() => sends.isTaken(found(first), "sent_1")).toThrow(refused);
+		expect(() => sends.hasTwin(found(first))).toThrow(refused);
+	});
+
 	it("can't be read any more once its key is gone", async () => {
 		const id = attemptId(await uncertain());
 		sends.destroy();

@@ -138,12 +138,6 @@ export interface NativeOutboxAccountWithdrawal {
 	/** Where the next call continues, or null at the end of the account's items. */
 	readonly afterId: string | null;
 }
-type ThreadFacts = Pick<NonNullable<NativeProposalFacts["email"]>, "inReplyTo" | "references">;
-/** A reply's references up to the mail that it answers. After it comes the owner's own later mail. */
-function answeredReferences({ inReplyTo, references }: ThreadFacts): readonly string[] {
-	const end = inReplyTo === undefined ? -1 : references.lastIndexOf(inReplyTo);
-	return end < 0 ? references : references.slice(0, end + 1);
-}
 interface Row {
 	id: string;
 	user_id: string;
@@ -1578,14 +1572,6 @@ export class NativeOutboxProposals {
 			["accountId", "conversationId", "dataClass", "footer", "inboundWatermark", "kind"],
 			["email", "chat"],
 		);
-		// Since the proposal, the owner may have written to the thread again. The send stays the same.
-		const references = (email: ThreadFacts): readonly string[] =>
-			proposed ? answeredReferences(email) : email.references;
-		const { email } = facts as Pick<NativeProposalFacts, "email">;
-		const actual =
-			email === undefined
-				? facts
-				: { ...facts, email: { ...email, references: references(email) } };
 		// Since the proposal, people may have left the channel, but nobody may have joined it.
 		const members = (count: number): number =>
 			proposed
@@ -1607,7 +1593,7 @@ export class NativeOutboxProposals {
 							...(snapshot.email.inReplyTo === undefined
 								? {}
 								: { inReplyTo: snapshot.email.inReplyTo }),
-							references: references(snapshot.email),
+							references: snapshot.email.references,
 						},
 					}
 				: {
@@ -1618,7 +1604,7 @@ export class NativeOutboxProposals {
 						kind: "chat",
 						chat: { ...snapshot.chat, memberCount: members(snapshot.chat.memberCount) },
 					};
-		if (canonicalize(actual) !== canonicalize(expected)) refused("POLICY_DENIED");
+		if (canonicalize(facts) !== canonicalize(expected)) refused("POLICY_DENIED");
 		this.#account(tx, ownerUserId, bound, snapshot);
 		const recomputed = this.#providers.flags(tx, bound, current, snapshot);
 		if (recomputed === undefined) refused("NATIVE_FLAGS_UNAVAILABLE");
