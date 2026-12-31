@@ -41,6 +41,8 @@ export interface SuggestReplyPanelProps {
 
 const BLOCKS: Readonly<Partial<Record<AskBlock, string>>> = {
 	locked: "An approved send holds this reply, so you can't ask for a suggestion now.",
+	waiting:
+		"A send of this reply waits for your approval, so your hub can't write a suggestion now. If you change the reply and save it, that send is withdrawn, and then you can ask.",
 	saving: "Wait until your text is saved, then ask.",
 	undecided: "Decide first which text to keep, then ask.",
 	"too-long": "What you wrote here is too long for your hub. Shorten it, then ask.",
@@ -216,7 +218,7 @@ export function SuggestReplyPanel({
 	automaticRefusal = null,
 	onOpenProviders,
 }: SuggestReplyPanelProps): ReactElement | null {
-	const { draft, revision, changed, waiting } = snapshot;
+	const { draft, revision, changed } = snapshot;
 	const read = () => suggestions.get(draft.id);
 	const state = useSyncExternalStore(suggestions.subscribe, read, read);
 	const id = useId();
@@ -305,12 +307,6 @@ export function SuggestReplyPanel({
 					<p>
 						Your text isn't saved. It stays in the editor when the suggestion comes, and then you
 						choose between the two.
-					</p>
-				)}
-				{block === null && waiting !== null && (
-					<p>
-						A send of revision {waiting.rev} waits for your approval. A suggestion makes a newer
-						revision, which needs a request of its own.
 					</p>
 				)}
 			</div>

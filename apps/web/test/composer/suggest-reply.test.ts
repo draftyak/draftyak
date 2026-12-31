@@ -772,7 +772,10 @@ describe("when nothing is started", () => {
 
 	it.each([
 		["conflict", "The reply has a newer revision, so nothing was started."],
-		["locked", "An approved send holds this reply, so nothing was started."],
+		[
+			"locked",
+			"A send of this reply waits for your approval, is approved or is on its way, so nothing was started.",
+		],
 	])("reads the reply again after %s", async (outcome, text) => {
 		const h = await shown();
 		press(askButton());
@@ -1053,10 +1056,38 @@ describe("when no suggestion can be asked for", () => {
 		expect(calls(h, "ask")).toHaveLength(1);
 	});
 
-	it("warns that a waiting send is for the revision before the suggestion", async () => {
-		await shown({ current: current(2), items: [proposal(70, "PENDING_APPROVAL", { rev: 2 })] });
-		expect(why(askButton())).toContain("A send of revision 2 waits for your approval.");
-		expect(off(askButton())).toBe(false);
+	const waits = {
+		current: current(2),
+		items: [proposal(70, "PENDING_APPROVAL", { rev: 2 })],
+	};
+	const WAITS =
+		"A send of this reply waits for your approval, so your hub can't write a suggestion now. If you change the reply and save it, that send is withdrawn, and then you can ask.";
+
+	it("waits while a send waits for the approval, until a change of the reply withdraws it", async () => {
+		const h = await shown(waits);
+		expect(why(askButton())).toBe(WAITS);
+		press(askButton());
+		expect(off(askButton())).toBe(true);
+		write(body(), "My text");
+		expect(why(askButton())).toBe(WAITS);
+		press(button("Save draft"));
+		await reply(h, "save", { outcome: "saved", current: current(3, "My text") });
+		expect(why(askButton())).toBe("");
+		press(askButton());
+		expect(calls(h, "ask").map(({ args }) => args)).toMatchObject([[{ expectedRev: 3 }]]);
+	});
+
+	it("says so too if only the hub knew that a send waits", async () => {
+		const h = await shown();
+		press(askButton());
+		await reply(h, "ask", answer("locked"));
+		expect(problem()).toBe(
+			"A send of this reply waits for your approval, is approved or is on its way, so nothing was started.",
+		);
+		expect(document.body.textContent).not.toContain("An approved send");
+		await answered(h, waits);
+		expect(why(askButton())).toContain(WAITS);
+		expect(off(askButton())).toBe(true);
 	});
 
 	it("only asks for the revision and the draft on the screen", async () => {

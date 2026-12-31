@@ -85,6 +85,7 @@ export type AskBlock =
 	| "asking"
 	| "running"
 	| "locked"
+	| "waiting"
 	| "saving"
 	| "undecided"
 	| "too-long";
@@ -128,12 +129,13 @@ function tooLong(instruction: string): boolean {
 }
 
 export function askBlock(
-	{ draft, revision, locks, save, superseded }: ReadyDraft,
+	{ draft, revision, locks, waiting, save, superseded }: ReadyDraft,
 	{ attempt, instruction }: SuggestionState,
 ): AskBlock | null {
 	if (draft.state !== "open" || revision.content.channel !== "email") return "never";
 	if (attempt?.status === "asking" || attempt?.status === "running") return attempt.status;
 	if (locks.length > 0 || save === "locked") return "locked";
+	if (waiting !== null) return "waiting";
 	if (save === "saving" || save === "checking" || save === "unknown") return "saving";
 	if (superseded) return "undecided";
 	return tooLong(instruction) ? "too-long" : null;

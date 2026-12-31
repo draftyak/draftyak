@@ -53,7 +53,8 @@ const OWN_SERVER_FAILURES = {
 const ASK_REFUSALS = {
 	conflict:
 		"The reply has a newer revision, so nothing was started. Look at it before you ask again.",
-	locked: "An approved send holds this reply, so nothing was started.",
+	locked:
+		"A send of this reply waits for your approval, is approved or is on its way, so nothing was started.",
 	// The hub does one job at a time for an account. A run for this very reply comes with the answer.
 	busy: "Your hub is busy with something else for this account, such as another suggestion or new mail, so nothing was started for this reply. Ask again in a few minutes.",
 	incomplete:

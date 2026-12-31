@@ -220,7 +220,7 @@ test("says why no suggestion came, and leaves the reply and the focus alone", as
 		[refused("incomplete"), /^This conversation is too long/u],
 		[refused("unreadable"), /^Your hub can't read a message/u],
 		[refused("conflict"), /^The reply has a newer revision/u],
-		[refused("locked"), /^An approved send holds this reply/u],
+		[refused("locked"), /^A send of this reply waits for your approval, is approved or is on/u],
 		[[503, { code: "UNAVAILABLE" }], /^Your hub can't suggest replies at the moment/u],
 		[[404, { code: "NOT_FOUND" }], /^This reply or its account is no longer there/u],
 		[[403, { code: "FORBIDDEN" }], /^This device isn't allowed/u],
