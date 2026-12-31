@@ -9,6 +9,7 @@ import type { ApprovedItem } from "./claim-fixture.ts";
 import type { PortFixture } from "./claim-port-fixture.ts";
 
 requireLoopbackNetworkGuard();
+const { openOutside } = await import("../audit/segment-fixture.ts");
 const { native, proposal } = await import("../identity/challenges-fixture.ts");
 const {
 	approve,
@@ -262,6 +263,40 @@ describe.each(waitingStates)("a message in %s", (state) => {
 			expect(after, String(states)).toMatchObject({ state: "CANCELLED" });
 		}
 	});
+});
+
+it("becomes UNKNOWN if its send began, also when an index of the log says nothing of that", async () => {
+	const p = await setup(),
+		{ native: hub } = p.f,
+		item = await sending(p, ["REDEEMED", "SENDING"]),
+		db = openOutside(hub.filename, hub.key);
+	try {
+		// It lists every row, but those about a send without their message. Its stored text hides that.
+		const message = "json_extract(refs,'$.outbox')",
+			index = (key: string) => `CREATE INDEX planted ON audit_events(${key})`,
+			indexed = `SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND ${message}=?`;
+		db.exec(index(`iif(action LIKE 'send.%',NULL,${message})`));
+		db.unsafeMode().pragma("writable_schema=ON");
+		db.prepare("UPDATE sqlite_schema SET sql=? WHERE name='planted'").run(index(message));
+		expect(hub.store.read((reader) => reader.get(indexed, [item.id]))).toBeUndefined();
+		// Without this trigger no row counts as checked, so a look-up reads the whole log.
+		for (const change of ["", "DROP TRIGGER audit_no_update"]) {
+			db.exec(change);
+			const ended = undone(p, (scope) => {
+				damage(scope.sql, item, inRow("state='APPROVED'"));
+				return [
+					end(p, scope, item),
+					scope.sql.get("SELECT state FROM main.outbox WHERE id=?", [item.id]),
+				];
+			});
+			expect(ended, change).toEqual([
+				{ cancelled: 0, unknown: 1, damaged: 1 },
+				{ state: "UNKNOWN" },
+			]);
+		}
+	} finally {
+		db.close();
+	}
 });
 
 /** Takes down everything that a claim reads of the message, to put it back byte for byte. */

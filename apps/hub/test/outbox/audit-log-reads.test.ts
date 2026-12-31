@@ -5,6 +5,7 @@ requireLoopbackNetworkGuard();
 const { watchLog } = await import("../audit/segment-fixture.ts");
 const { approved, claimItem, portFixture } = await import("./claim-port-fixture.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { endNativeOutboxForDisconnectInTransaction } = await import("../../src/outbox/propose.ts");
 const { voidNativeOutboxItem } = await import("../../src/outbox/void.ts");
 
 type Port = Awaited<ReturnType<typeof portFixture>>;
@@ -53,6 +54,20 @@ it("saves, approves, claims and ends a send without going through the whole audi
 				expect(
 					f.target.write((tx, scope) => voidNativeOutboxItem(f.target, tx, scope, id, "policy")),
 				).toBe(true);
+			},
+			disconnect: async () => {
+				const item = await approved(p, "now", "email"),
+					{ accountId } = item.binding;
+				expect(await claimItem(p, item)).toMatchObject({ kind: "claimed" });
+				store.write((tx) =>
+					tx.run("UPDATE main.outbox SET state='APPROVED' WHERE id=?", [item.id]),
+				);
+				f.replaceAccount(accountId, (value) => ({ ...value, status: "disconnecting" }));
+				expect(
+					f.accountDatabase.write(({ sql }) =>
+						endNativeOutboxForDisconnectInTransaction(f.target, sql, accountId),
+					),
+				).toEqual({ cancelled: 0, unknown: 1, damaged: 1 });
 			},
 		};
 	for (const [name, step] of Object.entries(steps)) {
