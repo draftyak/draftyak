@@ -338,7 +338,9 @@ describe("the plugin list", { concurrent: false }, () => {
 		expect(rows(next)).toMatchObject([
 			{ id, state: "staged", restored: true, digests: { surface: null }, candidate: null },
 			{
-				...{ id: waiting.registryId, state: "available", restored: false },
+				id: waiting.registryId,
+				state: "available",
+				restored: false,
 				candidate: { versionId: waiting.versionId },
 			},
 		]);

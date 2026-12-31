@@ -298,8 +298,11 @@ it("gives a computer from before the restore its access back only as a new devic
 					pin: NEW_PIN,
 				});
 				const { claim, reveal } = pairingExchange(client, pairingCode);
-				const { deviceId } = windows.claim(device.peer, claim);
-				const refusal = await refusalOf(() => windows.reveal(device.peer, reveal));
+				let deviceId = "";
+				const refusal = await refusalOf(() => {
+					({ deviceId } = windows.claim(device.peer, claim));
+					windows.reveal(device.peer, reveal);
+				});
 				return { device, deviceId, refusal };
 			};
 
