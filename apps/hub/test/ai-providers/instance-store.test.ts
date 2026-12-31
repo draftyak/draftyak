@@ -14,7 +14,8 @@ import {
 } from "../../src/ai/instances/store.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
-import type { SqlTransaction } from "../../src/store/store.ts";
+import { dropPages, type SqlTransaction } from "../../src/store/store.ts";
+import { changedFile, overwritten, watchRenewed } from "../audit/segment-fixture.ts";
 import { example, exampleKinds, exampleValue } from "../credentials/helpers.ts";
 import {
 	COMPOSED,
@@ -30,6 +31,14 @@ import {
 	refusal,
 } from "./instances-fixture.ts";
 
+/** What the store sees of its files once this is set: how they were before a change. */
+const times = vi.hoisted(() => ({ kept: undefined as Map<unknown, unknown> | undefined }));
+vi.mock("node:fs", async (load) => {
+	const actual = await load<typeof import("node:fs")>();
+	const statSync = (...args: Parameters<typeof actual.statSync>): unknown =>
+		times.kept?.get(args[0]) ?? actual.statSync(...args);
+	return { ...actual, statSync };
+});
 const open: InstancesFixture[] = [];
 async function fixture(
 	options?: Parameters<typeof instancesFixture>[0],
@@ -39,7 +48,9 @@ async function fixture(
 	return f;
 }
 afterEach(() => {
+	vi.restoreAllMocks();
 	for (const f of open.splice(0)) f.close();
+	times.kept = undefined;
 });
 
 const read = (f: InstancesFixture, owner: string, id: string): AiInstance => {
@@ -1132,32 +1143,87 @@ describe("authenticity", () => {
 			forDrafting: () => f.store.read((db) => f.instances.forDrafting(db, owner, id)),
 			list: () => list(f, owner),
 		})) {
-			// The entry has its own name back once the read has looked for it, so the log is whole.
-			rename("other");
-			let restored = 0;
+			// The entry has another name only while the read looks for it: the log is whole before and after.
+			let renamed = 0;
 			const spy = vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
 				this: Database.Database,
 				sql,
 			) {
 				const statement = (prepare<unknown[]>).call(this, sql);
-				if (sql.includes("max(seq)")) {
-					const { all } = statement;
-					statement.all = (...bindings: unknown[]) => {
-						const rows = all.apply(statement, bindings);
+				if (sql.includes("'ai_instance.configured'")) {
+					const { get } = statement;
+					statement.get = (...bindings: unknown[]) => {
+						rename("other");
+						const row = get.apply(statement, bindings);
 						rename("configured");
-						restored++;
-						return rows;
+						renamed++;
+						return row;
 					};
 				}
 				return statement;
 			});
 			try {
-				expect([use, refusal(work), restored]).toEqual([use, "AI_INSTANCE_UNAVAILABLE", 1]);
+				expect([use, refusal(work), renamed]).toEqual([use, "AI_INSTANCE_UNAVAILABLE", 1]);
 			} finally {
 				spy.mockRestore();
 			}
 			f.store.read((db) => f.audit.verify(db));
 		}
+	});
+
+	it("refuses an older row once the entry that gives it away is gone, even if nothing shows it", async () => {
+		const f = await fixture();
+		const owner = f.user();
+		const input = local({ training: "no-train" });
+		const id = f.create(owner, input);
+		const older = raw(f, id);
+		configure(f, owner, id, { ...input, training: "may-train" });
+		const { audit_seq } = raw(f, id);
+		// Every check reads the log's last entry again, so that must be another one.
+		f.create(owner);
+		const bytes = changedFile(f, (run) => {
+			run(`DELETE FROM audit_events WHERE seq=${audit_seq}`);
+			run(`DELETE FROM ai_instances WHERE id='${id}'`);
+			run(written("ai_instances", older));
+		});
+		const check = (): void => f.store.read((db) => f.audit.verify(db));
+		check();
+		times.kept = overwritten(f.filename, bytes);
+		// SQLite reads the file again once other pages have taken the place of its own in the memory.
+		f.store.read(dropPages);
+		expect(raw(f, id)).toEqual(older);
+		check();
+		expect(refusal(() => read(f, owner, id))).toBe("AI_INSTANCE_UNAVAILABLE");
+	});
+
+	it("reads of a long audit log only the entries about an instance's own changes", async () => {
+		const f = await fixture();
+		const owner = f.user();
+		const [id, other] = [f.create(owner), f.create(owner, hosted())];
+		for (const state of ["disabled", "enabled"] as const) setState(f, owner, id, state);
+		const about = (instance: string): number[] =>
+			f.store.read((db) =>
+				db
+					.all<{ seq: number }>(
+						"SELECT seq FROM main.audit_events WHERE json_extract(refs,'$.instance')=?",
+						[instance],
+					)
+					.map(({ seq }) => seq),
+			);
+		const [own, others] = [about(id), about(other)];
+		expect([own, others]).toMatchObject([{ length: 3 }, { length: 1 }]);
+		const { placed, scans } = watchRenewed(f, { provider: id });
+		for (const work of [
+			() => read(f, owner, id),
+			() => f.store.read((db) => f.instances.find(db, id)),
+			() => f.store.read((db) => f.instances.forDrafting(db, owner, id)),
+		]) {
+			work();
+			expect(new Set(placed.splice(0))).toEqual(new Set(own));
+		}
+		expect(list(f, owner)).toHaveLength(2);
+		expect(new Set(placed)).toEqual(new Set([...own, ...others]));
+		expect(scans).toEqual([]);
 	});
 
 	it("keeps the fixed parts, the order of changes and a used instance in the table itself", async () => {

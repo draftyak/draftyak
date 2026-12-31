@@ -156,13 +156,13 @@ export function watchLog(): { checked: number[]; placed: number[]; scans: string
 	return seen;
 }
 /**
- * What goes through the log once all of its rows are checked, and by which of the many renewed
- * sign-ins at its end a look-up goes. They name whom they are for.
+ * What goes through the log once all of its rows are checked, by which of them look-ups go, and by
+ * which of the many renewed sign-ins at its end. These name whom they are for.
  */
 export function watchRenewed(
 	{ store, audit }: { store: HubStore; audit: AuditChain },
 	named: Readonly<Record<string, string>> = {},
-): { scans: string[]; renewals(): number[] } {
+): { scans: string[]; placed: number[]; renewals(): number[] } {
 	const many = 300;
 	store.write((tx) => {
 		for (let row = 0; row < many; row++)
@@ -179,7 +179,8 @@ export function watchRenewed(
 		return db.get<AuditHead>("SELECT audit_seq FROM main.audit_meta")?.audit_seq ?? 0;
 	});
 	const { scans, placed } = watchLog();
-	return { scans, renewals: () => placed.filter((seq) => seq > last - many && seq <= last) };
+	const renewals = (): number[] => placed.filter((seq) => seq > last - many && seq <= last);
+	return { scans, placed, renewals };
 }
 /** Appends a row whose MAC is made up, under a head tag that verifies. */
 export function appendForgedRow(tx: SqlTransaction, key: Uint8Array): void {

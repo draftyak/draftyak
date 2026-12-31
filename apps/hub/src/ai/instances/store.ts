@@ -86,8 +86,8 @@ export interface DraftingAiInstance extends AiInstance {
 	} | null;
 }
 /**
- * Each read checks its rows and the audit log from the oldest row's last change on, so it takes
- * longer with every entry since then. Within one transaction an entry is checked once.
+ * Each read checks the audit log and holds every row to the newest entry about its instance. Of a
+ * log that was checked before, it reads only the entries about these instances and the new ones.
  */
 export interface AiInstanceReads {
 	/** All of an owner's instances, oldest first. */
@@ -218,15 +218,16 @@ const ROW = `SELECT ${[
 	text("mac", 64),
 ].join(",")} FROM main.ai_instances`;
 const CHANGES = ["created", "configured", "enabled", "disabled", "removing", "removed"] as const;
+const ACTIONS: readonly string[] = CHANGES.map((change) => `ai_instance.${change}`);
 const refsOf = (row: Facts) => ({ instance: row.id, user: row.owner_user_id });
-/** The newest audit entry of each instance, in one pass over the chain from a given entry on. */
-const newest = (instances: number): string =>
-	`SELECT refs,seq,${text("mac", 64)} FROM main.audit_events WHERE seq IN(SELECT max(seq) FROM main.audit_events NOT INDEXED WHERE seq>=? AND action IN(${CHANGES.map((change) => `'ai_instance.${change}'`).join(",")}) AND refs IN(${Array(instances).fill("?").join(",")}) GROUP BY refs)`;
+/** The newest audit entry about an instance. */
+const NEWEST = `SELECT seq,${text("mac", 64)} FROM main.audit_events NOT INDEXED WHERE action IN(${ACTIONS.map((action) => `'${action}'`).join(",")}) AND refs=? ORDER BY seq DESC LIMIT 1`;
 
 const assertKey = HubStore.prototype.assertMasterKey;
 const derive = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append,
-	verifySegment = AuditChain.prototype.verifySegment;
+	lookupAudit = AuditChain.prototype.lookup,
+	verifyScope = AuditChain.prototype.verifyScope;
 const purgeOwner = CredentialVault.prototype.purgeOwnerInTransaction;
 
 /** The parts of a new instance that never change. */
@@ -274,8 +275,8 @@ function openRows({ store, audit, masterKey, credentialKinds }: AiInstancesOptio
 	}
 	/**
 	 * The rows as the hub signed them, unless one changed since or an older one was put back. Only a
-	 * newer entry gives that one away, so the log is checked from the oldest row's own entry on. A
-	 * read is no transaction: it is refused if another connection wrote between the two steps.
+	 * newer entry gives that one away, so the log is checked first and then asked for it. A read is no
+	 * transaction: it is refused if another connection wrote between the two steps.
 	 */
 	function authentic(db: SqlReader, stored: readonly StoredRow[]): readonly Row[] {
 		const rows = stored.map(({ mac, ...row }): Row => {
@@ -287,20 +288,15 @@ function openRows({ store, audit, masterKey, credentialKinds }: AiInstancesOptio
 			return row;
 		});
 		if (rows.length === 0) return rows;
-		const refs = rows.map((row) => canonicalize(refsOf(row)));
 		const stamp = readStamp(db);
-		const oldest = Math.min(...rows.map((row) => row.audit_seq));
-		const entries = new Map(
-			db
-				.all<{ refs: string; seq: number; mac: string }>(newest(rows.length), [oldest, ...refs])
-				.map((entry) => [entry.refs, entry]),
-		);
-		for (const [index, row] of rows.entries()) {
-			const entry = entries.get(refs[index] ?? "");
+		verifyScope.call(audit, db);
+		for (const row of rows) {
+			const entry = lookupAudit
+				.call(audit, db, row.id, ACTIONS)
+				.get<{ seq: number; mac: string }>(NEWEST, [canonicalize(refsOf(row))]);
 			if (entry?.seq !== row.audit_seq || entry.mac !== row.audit_mac)
 				refuse("AI_INSTANCE_UNAVAILABLE");
 		}
-		verifySegment.call(audit, db, oldest);
 		if (!sameReadStamp(stamp, readStamp(db))) refuse("AI_INSTANCE_UNAVAILABLE");
 		return rows;
 	}
