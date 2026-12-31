@@ -2,7 +2,8 @@
 // page, a further start, the end, and what is left. It opens a window, so it runs only when asked:
 //   pnpm --filter @draftyak/app test:native-smoke [program]
 // It needs the app from `cargo build --features desktop`, the hub beside it (`stage-hub`) and a screen.
-// Linux needs a session bus too, and the packages at-spi2-core, python3-gi and gir1.2-atspi-2.0.
+// Linux needs a session bus too, and the packages at-spi2-core, python3-gi, gir1.2-atspi-2.0 and
+// gir1.2-gtk-3.0, which comes with libgtk-3-dev.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -10,12 +11,15 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { debugFolder } from "../../scripts/stage-hub.ts";
-import { type Part, processes, type Running, type Shown, windowsOf } from "./screen.ts";
+import { type Area, freeAreas, processes, type Running, type Shown, windowsOf } from "./screen.ts";
 
 const TITLE = "DraftYak";
 const QUESTION = "Where will your hub run?";
 const ANSWER = "Save choice";
 const LIMIT = 170_000;
+/** Windows gives each window an edge at three sides that nobody sees. Elsewhere it's for rounding. */
+const EDGE = process.platform === "win32" ? 16 : 1;
+const REMOVAL = { recursive: true, maxRetries: 10, retryDelay: 300 };
 
 const suffix = process.platform === "win32" ? ".exe" : "";
 const program = path.resolve(
@@ -97,14 +101,15 @@ async function family(known: readonly Running[] = []): Promise<readonly Running[
 	return all.filter(({ pid }) => own.has(pid));
 }
 
-function lies(part: Part, within: Part): boolean {
+function lies(part: Area, within: Area, past = 0): boolean {
 	const [x, y, width, height] = part.box;
 	const [left, top, wide, high] = within.box;
-	return x >= left && y >= top && x + width <= left + wide && y + height <= top + high;
+	const [right, bottom] = [left + wide + past, top + high + past];
+	return x >= left - past && y >= top - past && x + width <= right && y + height <= bottom;
 }
 
-/** The app's one window with the first question, and the button that answers it in plain sight. */
-async function asksFirst(app: Started): Promise<boolean> {
+/** The app's one window, free of the screen's bars, with the first question and its button in sight. */
+async function asksFirst(app: Started, free: readonly Area[]): Promise<boolean> {
 	let windows: readonly Shown[];
 	try {
 		windows = await windowsOf(app.pid);
@@ -117,6 +122,8 @@ async function asksFirst(app: Started): Promise<boolean> {
 	// On Windows the window library keeps one without a title, which nobody can see.
 	const [window, ...more] = windows.filter(({ name }) => name !== "");
 	if (window?.name !== TITLE || more.length > 0) return false;
+	seen = `a window at ${window.box}, free for it ${free.map(({ box }) => `(${box})`)}, ${seen}`;
+	if (!free.some((area) => lies(window, area, EDGE))) return false;
 	const button = window.parts.find(({ name }) => name.startsWith(ANSWER));
 	const asked = window.parts.some(({ name }) => name === QUESTION);
 	return asked && button !== undefined && lies(button, window);
@@ -130,22 +137,23 @@ async function smoke(): Promise<void> {
 	assert.ok(fs.statSync(program, { throwIfNoEntry: false })?.isFile(), `${program} isn't built`);
 	assert.ok(!fs.existsSync(folder), "the test's profile exists already");
 
+	const free = await freeAreas();
 	const app = start();
 	await until("The first window asks where the hub runs", 60, () => {
 		assert.equal(app.code, undefined, `the app ended with ${app.code}`);
-		return asksFirst(app);
+		return asksFirst(app, free);
 	});
 	const known = await family();
 
 	await endsWell("A further start hands over to the running app", start(), 30);
 	assert.equal(app.code, undefined, "the running app ended");
-	await until("The window is as it was", 10, () => asksFirst(app));
+	await until("The window is as it was", 10, () => asksFirst(app, free));
 
 	await endsWell("A start that asks for the end sees it", start("--shutdown-hub"), 40);
 	await endsWell("The app has ended", app, 5);
 	await until("None of its processes is left", 20, async () => (await family(known)).length === 0);
 	// On Windows this fails while anything of the profile is still open.
-	fs.rmSync(folder, { recursive: true, maxRetries: 10, retryDelay: 300 });
+	fs.rmSync(folder, REMOVAL);
 }
 
 const late = setTimeout(() => {
@@ -160,6 +168,15 @@ function end(code: number): never {
 			if (ended === undefined) process.kill(pid, "SIGKILL");
 		} catch {
 			// It ended in the meantime.
+		}
+	}
+	// Before the first start the folder isn't the test's own.
+	if (code !== 0 && running.length > 0) {
+		const folder = dataFolder();
+		try {
+			fs.rmSync(folder, { ...REMOVAL, force: true });
+		} catch (error) {
+			console.error(`The test's profile is still in ${folder}: ${error}`);
 		}
 	}
 	process.exit(code);
