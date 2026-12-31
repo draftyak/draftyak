@@ -558,32 +558,20 @@ describe("a new snapshot that another program holds open", () => {
 		},
 	);
 
-	it("is compared once a program that shares it with nobody is done", {
+	it("is compared once a program that holds it is done", {
 		tags: ["requires:windows"],
 	}, async () => {
 		const f = await prepared();
 		const store = f.open(f.settings);
 		addPending(f);
 		const open = fs.openSync;
-		// Node does not export libuv's Windows exclusive-sharing flag in fs.constants.
-		const exclusiveSharing = 0x10000000;
-		let holder: number | undefined;
-		const release = (): void => {
-			if (holder !== undefined) fs.closeSync(holder);
-			holder = undefined;
-		};
-		cleanups.push(release);
-		let refusal: unknown;
+		let refusals = 0;
 		vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
-			if (refusal || flags !== "r" || !String(file).includes("-partial-"))
-				return open(file, flags, mode);
-			holder = open(file, fs.constants.O_RDONLY | exclusiveSharing);
-			setTimeout(release, 50);
-			refusal = thrown(() => open(file, flags, mode));
-			throw refusal;
+			if (flags === "r" && String(file).includes("-partial-") && refusals++ < 2) held();
+			return open(file, flags, mode);
 		});
 		expect(await store.migrate("fixture")).toEqual(["0002_more"]);
-		expect(refusal).toMatchObject({ code: "EBUSY" });
+		expect(refusals).toBe(3);
 		expect(states(f)).toEqual([`${T0}`]);
 	});
 
