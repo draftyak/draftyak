@@ -240,6 +240,7 @@ const auditVerify = AuditChain.prototype.verify;
 const auditVerifyScope = AuditChain.prototype.verifyScope;
 const auditVerifySegment = AuditChain.prototype.verifySegment;
 const auditAppend = AuditChain.prototype.append;
+const auditLookup = AuditChain.prototype.lookup;
 const workAssertTransaction = WorkDatabase.prototype.assertTransaction;
 const workWrite = WorkDatabase.prototype.write;
 const workJoin = WorkDatabase.prototype.join;
@@ -626,7 +627,8 @@ export class NativeOutboxProposals {
 	#load(db: SqlReader, outboxId: string): Loaded | undefined {
 		return this.#authenticatedLoad(this.#reader(db), outboxId);
 	}
-	#authenticatedLoad(tx: SqlTransaction, outboxId: string): Loaded | undefined {
+	#authenticatedLoad(db: SqlTransaction, outboxId: string): Loaded | undefined {
+		const tx = auditLookup.call(this.#audit, db, outboxId);
 		const row = tx.get<Row>(`${ROW} WHERE id=?`, [id(outboxId)]);
 		if (!row) return undefined;
 		const { mac, ...signed } = row;
@@ -1439,10 +1441,12 @@ export class NativeOutboxProposals {
 				!requiredUsers.includes(grant.ownerUserId) ||
 				at < current.draft.updatedAt ||
 				this.#load(tx, snapshot.outbox) ||
-				tx.get(
-					"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
-					[canonicalize({ outbox: snapshot.outbox })],
-				)
+				auditLookup
+					.call(this.#audit, tx, snapshot.outbox)
+					.get(
+						"SELECT 1 FROM main.audit_events WHERE action='outbox.proposed' AND refs=? LIMIT 1",
+						[canonicalize({ outbox: snapshot.outbox })],
+					)
 			)
 				refused();
 			if (this.draftLocked(tx, bound.draftId)) refused("DRAFT_LOCKED");

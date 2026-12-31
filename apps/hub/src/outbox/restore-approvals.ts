@@ -98,6 +98,7 @@ const read = HubStore.prototype.read;
 const assertTransaction = WorkDatabase.prototype.assertTransaction;
 const verify = AuditChain.prototype.verify;
 const append = AuditChain.prototype.append;
+const lookup = AuditChain.prototype.lookup;
 const derive = MasterKey.prototype.derive;
 const owners = new WeakMap<NativeApprovalRestore, HubStore>();
 const integer = (n: unknown): n is number =>
@@ -189,7 +190,8 @@ export class NativeApprovalRestore {
 			!timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(this.#mac(facts), "hex"))
 		)
 			refused();
-		const latest = tx.get<{ seq: number; mac: string; refs: string; fits: number }>(
+		const log = apply(lookup, this.#audit, [tx, row.id]);
+		const latest = log.get<{ seq: number; mac: string; refs: string; fits: number }>(
 			`SELECT seq,CASE WHEN typeof(mac)='text' AND length(CAST(mac AS BLOB))=64 THEN mac END AS mac,
  CASE WHEN typeof(refs)='text' AND length(CAST(refs AS BLOB))<=4096 THEN refs END AS refs,
  action<>'approval.consumed' OR (at IS ? AND actor_kind='hub' AND actor_id IS NULL) AS fits

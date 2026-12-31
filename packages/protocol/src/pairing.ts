@@ -467,7 +467,8 @@ export function readPairingClaim(body: string | Uint8Array): PairingClaim {
 	return claim.data;
 }
 
-// The hub's check of a claim on the window its pid names; undefined when it holds.
+// Checks 2 to 4 of a claim (spec/pairing-v1.md section 8) on the window its pid names; undefined
+// when they hold. Check 5 is the caller's: it needs the hub's record of devices.
 export function verifyPairingClaim(
 	claim: PairingClaim,
 	window: PairingWindow,

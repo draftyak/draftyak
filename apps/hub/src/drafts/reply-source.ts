@@ -15,9 +15,7 @@ import {
 	TEXT_FAILED,
 } from "../sync/parsed.ts";
 import {
-	CREATED_LINK_SQL,
 	captureDraftBinding,
-	type DraftAuditReceipt,
 	type DraftBinding,
 	type DraftCreation,
 	draftRecord,
@@ -93,6 +91,7 @@ const original = Object.freeze({
 	assertRevisionStore: NativeDraftRevisions.prototype.assertStore,
 	assertRevisionTransaction: NativeDraftRevisions.prototype.assertTransaction,
 	create: NativeDraftRevisions.prototype.createInTransaction,
+	created: NativeDraftRevisions.prototype.createdInTransaction,
 	current: NativeDraftRevisions.prototype.currentInTransaction,
 	history: NativeDraftRevisions.prototype.historyInTransaction,
 	readParsed: NativeParsedStore.prototype.read,
@@ -327,7 +326,7 @@ export class NativeReplySourceStore {
 	}
 	/** MAC of the draft's committed creation event; a rolled-back one for the same ID differs. */
 	#createdMac(tx: SqlTransaction, draftId: string): string {
-		const event = tx.get<DraftAuditReceipt>(CREATED_LINK_SQL, [canonicalize({ draft: draftId })]);
+		const event = original.created.call(this.#revisions, tx, draftId);
 		if (!event) refuse();
 		original.assertRevisionTransaction.call(this.#revisions, tx, integer(event.seq, 1));
 		return sha(event.mac);

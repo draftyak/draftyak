@@ -1,22 +1,37 @@
-import { rmSync } from "node:fs";
+import { copyFileSync, readFileSync, rmSync, statSync } from "node:fs";
+import path from "node:path";
+import { canonicalize } from "@draftyak/protocol/jcs";
 import Database from "better-sqlite3-multiple-ciphers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	AUDIT_FULL_READ_MS,
 	AUDIT_STEP_ROWS,
 	AUDIT_STEPS_EVERY_MS,
+	AUDIT_VERIFY_BATCH_SIZE,
 	AuditChain,
 } from "../../src/audit/chain.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import type { SqlTransaction } from "../../src/store/store.ts";
-import { fixture, nativeBinding } from "../store/helpers.ts";
+import { dropPages, HubStore, type SqlTransaction } from "../../src/store/store.ts";
+import { fixture, nativeBinding, overwrite } from "../store/helpers.ts";
 import {
 	type AuditHead,
 	type AuditRow,
 	appendForgedRow,
+	changedFile,
+	openOutside,
 	rolledBackAppend,
+	settle,
 	watchChainReads,
 } from "./segment-fixture.ts";
+
+/** What the store sees of its files once this is set: how they were before a change. */
+const times = vi.hoisted(() => ({ kept: undefined as Map<unknown, unknown> | undefined }));
+vi.mock("node:fs", async (load) => {
+	const actual = await load<typeof import("node:fs")>();
+	const statSync = (...args: Parameters<typeof actual.statSync>): unknown =>
+		times.kept?.get(args[0]) ?? actual.statSync(...args);
+	return { ...actual, statSync };
+});
 
 const FAILED = "Audit chain verification failed",
 	HEAD_FAILED = "Audit head verification failed",
@@ -27,6 +42,7 @@ let audit: AuditChain;
 let clock: { wall: number; mono: number; wallMs(): number; monotonicMs(): number };
 beforeEach(async () => {
 	f = await fixture();
+	settle(f.store);
 	key = f.key.derive("audit");
 	clock = {
 		wall: 1_800_000_000_000,
@@ -38,6 +54,7 @@ beforeEach(async () => {
 });
 afterEach(() => {
 	vi.restoreAllMocks();
+	times.kept = undefined;
 	f.store.close();
 	audit.destroy();
 	key.fill(0);
@@ -62,25 +79,54 @@ const rows = (last: number, first = 1): number[] =>
 	Array.from({ length: last - first + 1 }, (_, index) => first + index);
 /** Another program that has the database key. */
 function outside(sql: string): void {
-	const dbKey = f.key.derive("db"),
-		db = new Database(f.filename, { nativeBinding });
+	const db = openOutside(f.filename, f.key);
 	try {
-		db.pragma("cipher='chacha20'");
-		db.key(dbKey);
 		db.exec(sql);
 	} finally {
-		dbKey.fill(0);
 		db.close();
 	}
 }
+/** Without the triggers every check reads every row. */
 const unlock = (): void => outside("DROP TRIGGER audit_no_update; DROP TRIGGER audit_no_delete");
-/** A write through the store's own connection, which a later check cannot tell from an append. */
+/** A write through the store's own connection. */
 const change = (sql: string, bindings: (string | number)[] = []): void =>
 	f.store.write((tx) => {
 		tx.run(sql, bindings);
 	});
-const edit = (seq: number): void => change("UPDATE audit_events SET at=at+1 WHERE seq=?", [seq]);
-const undo = (seq: number): void => change("UPDATE audit_events SET at=at-1 WHERE seq=?", [seq]);
+const EDIT = "UPDATE audit_events SET at=at+1 WHERE seq=?";
+const edit = (seq: number): void => change(EDIT, [seq]);
+/** Changes the file past SQLite, but neither its bytes nor what they mean. */
+const touch = (): void => overwrite(f.filename, readFileSync(f.filename).subarray(0, 1));
+/** Changes the files without a trace in their times. */
+function unseen(work: () => void): void {
+	const kept = new Map(
+		[f.filename, `${f.filename}-wal`].map((file) => [file, statSync(file, { bigint: true })]),
+	);
+	work();
+	times.kept = kept;
+}
+/** Changes the file past SQLite and leaves its times as they were, as through a memory map. */
+const hide = (bytes: Uint8Array): void => unseen(() => overwrite(f.filename, bytes));
+/** Checks a log of ten rows and then changes one of them on the disk, which nothing shows. */
+function hideEdit(sql = EDIT, bindings: number[] = [6]): void {
+	seed(10);
+	const bytes = changedFile(f, (run) => run(sql, bindings));
+	check();
+	hide(bytes);
+	check();
+}
+/** A look-up of the row that names this device and nothing else. */
+const placeOf = (device: string) =>
+	f.store.read((db) =>
+		audit
+			.lookup(db, device)
+			.get("SELECT seq FROM main.audit_events WHERE refs=?", [canonicalize({ device })]),
+	);
+/** Changes that the times of the files don't show. */
+const hidden: [string, string, string, number[]][] = [
+	["an old row", FAILED, EDIT, [6]],
+	["the head", HEAD_FAILED, "UPDATE audit_meta SET audit_seq=?", [9]],
+];
 
 describe("checked point of the audit log", () => {
 	it("reads only the last checked row and the new ones in later transactions", () => {
@@ -100,24 +146,37 @@ describe("checked point of the audit log", () => {
 		check();
 		expect(reads).toEqual([303]);
 	});
-	it("finds a changed old row at the next full read and not before", () => {
-		seed(10);
-		unlock();
-		check();
-		edit(6);
-		clock.mono += AUDIT_FULL_READ_MS - 1;
-		check();
-		clock.mono += 1;
-		expect(() => check()).toThrow(FAILED);
-		expect(() => check()).toThrow(FAILED);
-	});
+	it.each(hidden)(
+		"finds a change to %s that nothing shows at the next full read and not before",
+		(_, error, sql, bindings) => {
+			hideEdit(sql, bindings);
+			clock.mono += AUDIT_FULL_READ_MS - 1;
+			check();
+			clock.mono += 1;
+			expect(() => check()).toThrow(error);
+			expect(() => check()).toThrow(error);
+		},
+	);
 	it("finds it at once when it reads the whole log for a backup or a restore", () => {
-		seed(10);
-		unlock();
-		check();
-		edit(6);
-		check();
+		hideEdit();
 		expect(whole).toThrow(FAILED);
+	});
+	it("finds it at the next start", () => {
+		hideEdit();
+		f.store.close();
+		times.kept = undefined;
+		f.store = new HubStore({
+			filename: f.filename,
+			nativeBinding,
+			masterKey: f.key,
+			migrations: f.migrations,
+		});
+		const next = new AuditChain(key, clock);
+		try {
+			expect(() => check(next)).toThrow(FAILED);
+		} finally {
+			next.destroy();
+		}
 	});
 	it.each([10, 11, 12])("finds a change to row %s at once when row 10 was checked last", (seq) => {
 		seed(10);
@@ -140,7 +199,7 @@ describe("checked point of the audit log", () => {
 		f.store.write((tx) => appendForgedRow(tx, key));
 		expect(() => check()).toThrow(FAILED);
 	});
-	it("reads everything when the log ends before the checked row or has another one there", () => {
+	it("refuses a log once that ends before the checked row or has another one there", () => {
 		seed(9);
 		const { row, head } = rolledBackAppend(f.store, audit, event()),
 			nine = f.store.read((db) =>
@@ -155,14 +214,12 @@ describe("checked point of the audit log", () => {
 		seed(1);
 		unlock();
 		check();
-		const reads = watchChainReads();
 		change("DELETE FROM audit_events WHERE seq=10");
 		place(nine);
+		expect(() => check()).toThrow(HEAD_FAILED);
 		check();
-		expect(reads.splice(0)).toEqual(rows(9));
 		seed(1);
 		check();
-		expect(reads.splice(0)).toEqual([9, 10]);
 		change("DELETE FROM audit_events WHERE seq=10");
 		const { seq, id, at, action, actor_kind, refs, previous, mac }: AuditRow = row;
 		change("INSERT INTO audit_events VALUES(?,?,?,?,?,NULL,?,?,?)", [
@@ -176,8 +233,8 @@ describe("checked point of the audit log", () => {
 			mac,
 		]);
 		place(head);
+		expect(() => check()).toThrow(HEAD_FAILED);
 		check();
-		expect(reads).toEqual([10, ...rows(10)]);
 	});
 	it("does not move over the rows of a rolled-back transaction", () => {
 		seed(10);
@@ -212,16 +269,15 @@ describe("checked point of the audit log", () => {
 	});
 	it("starts every session with a full read", () => {
 		seed(10);
-		unlock();
 		check();
-		edit(6);
-		const next = new AuditChain(key, clock);
+		const next = new AuditChain(key, clock),
+			reads = watchChainReads();
 		try {
-			expect(() => check(next)).toThrow(FAILED);
+			check(next);
+			expect(reads).toEqual(rows(10));
 		} finally {
 			next.destroy();
 		}
-		check();
 	});
 	it.each([
 		["a failed check", () => check()],
@@ -230,12 +286,11 @@ describe("checked point of the audit log", () => {
 		["a failed export", () => f.store.read((db) => audit.exportVerifiedJsonl(db))],
 	])("reads everything again after %s", (_, fail) => {
 		seed(10);
-		unlock();
 		check();
 		clock.mono += 2 * HOUR;
-		edit(10);
+		change("UPDATE audit_meta SET audit_seq=9");
 		expect(fail).toThrow();
-		undo(10);
+		change("UPDATE audit_meta SET audit_seq=10");
 		const reads = watchChainReads();
 		check();
 		expect(reads.splice(0)).toEqual(rows(10));
@@ -337,15 +392,57 @@ describe("full read of the audit log in steps", () => {
 		check();
 		expect(reads).toEqual(rows(long));
 	});
-	it("finds an old row changed since the last full read", () => {
+	it("reads the rows too that a check of a segment has left out", () => {
 		seed(10);
-		unlock();
-		check();
-		edit(6);
+		f.store.read((db) => audit.verifySegment(db, 5));
+		const reads = watchChainReads();
+		expect(step()).toEqual({ rows: 10, more: false });
+		expect(reads).toEqual(rows(10));
+	});
+	it.each(hidden)("finds a change to %s that nothing shows", (_, error, sql, bindings) => {
+		hideEdit(sql, bindings);
 		clock.mono += AUDIT_STEPS_EVERY_MS;
 		check();
+		expect(step).toThrow(error);
+		expect(() => check()).toThrow(error);
+	});
+	it("finds one in a later step that was changed before the first", () => {
+		seed(long);
+		const bytes = changedFile(f, (run) => run(EDIT, [long]));
+		check();
+		hide(bytes);
+		clock.mono += AUDIT_STEPS_EVERY_MS;
+		check();
+		expect(step()).toEqual({ rows: AUDIT_STEP_ROWS, more: true });
 		expect(step).toThrow(FAILED);
-		expect(() => check()).toThrow(FAILED);
+	});
+	it("refuses a log that doesn't go on from the checked rows, even if nothing shows it", () => {
+		seed(10);
+		f.store.checkpoint();
+		const older = readFileSync(f.filename),
+			twin = path.join(f.dir, "twin.db");
+		copyFileSync(f.filename, twin);
+		const store = new HubStore({
+			filename: twin,
+			nativeBinding,
+			masterKey: f.key,
+			migrations: f.migrations,
+		});
+		store.write((tx) => append(tx, 1));
+		store.checkpoint();
+		store.close();
+		for (const bytes of [readFileSync(twin), older]) {
+			times.kept = undefined;
+			seed(1);
+			f.store.checkpoint();
+			check();
+			hide(bytes);
+			clock.mono += AUDIT_STEPS_EVERY_MS;
+			check();
+			expect(step).toThrow(HEAD_FAILED);
+			// The rows are authentic, and the refusal happens only once.
+			check();
+		}
 	});
 	it("finds a row ahead of it that is changed while it runs", () => {
 		seed(long);
@@ -369,13 +466,104 @@ describe("full read of the audit log in steps", () => {
 		change("DELETE FROM audit_events WHERE seq=1");
 		expect(step).toThrow(HEAD_FAILED);
 	});
-	it("gives up when another connection writes, and the next check reads everything", () => {
+	it.each([
+		["if", (work: () => void) => work()],
+		["even if not", unseen],
+	])(
+		"gives up when another connection writes, %s seen in the files' times, and the next check reads everything",
+		(_, run) => {
+			seed(long);
+			unlock();
+			step();
+			run(() => outside("UPDATE audit_events SET at=at+1 WHERE seq=6"));
+			expect(step()).toEqual(DONE);
+			expect(() => check()).toThrow(FAILED);
+		},
+	);
+	it("refuses a log that another connection writes to during a step", () => {
+		seed(AUDIT_VERIFY_BATCH_SIZE * 2);
+		const prepare = Database.prototype.prepare;
+		let batches = 0;
+		vi.spyOn(Database.prototype, "prepare").mockImplementation(function (
+			this: Database.Database,
+			sql,
+		) {
+			if (sql.includes("main.audit_events.seq>?") && ++batches === 2)
+				outside("INSERT INTO test_rows VALUES('other',1)");
+			return (prepare<unknown[]>).call(this, sql);
+		});
+		expect(step).toThrow(FAILED);
+		expect(batches).toBe(2);
+		expect(step()).toEqual({ rows: AUDIT_VERIFY_BATCH_SIZE * 2, more: false });
+	});
+	it("gives up when something writes past SQLite, and the next check reads everything", () => {
 		seed(long);
-		unlock();
+		check();
+		clock.mono += AUDIT_STEPS_EVERY_MS;
 		step();
-		outside("UPDATE audit_events SET at=at+1 WHERE seq=6");
+		touch();
+		const reads = watchChainReads();
 		expect(step()).toEqual(DONE);
-		expect(() => check()).toThrow(FAILED);
+		check();
+		// As SQLite has the rows in its memory, and from the disk.
+		expect(reads.splice(0)).toEqual([...rows(long), ...rows(long)]);
+		check();
+		expect(reads).toEqual([long]);
+	});
+	it("leaves everything to the next check if something has written past SQLite before", () => {
+		seed(10);
+		check();
+		clock.mono += AUDIT_STEPS_EVERY_MS;
+		touch();
+		const reads = watchChainReads();
+		expect(step()).toEqual(DONE);
+		expect(reads).toEqual([]);
+		check();
+		expect(reads).toEqual([...rows(10), ...rows(10)]);
+	});
+	it("reads for the next check what another connection has committed", () => {
+		seed(10);
+		check();
+		outside("INSERT INTO test_rows VALUES('other',1)");
+		const reads = watchChainReads();
+		expect(step()).toEqual({ rows: 10, more: false });
+		check();
+		expect(reads).toEqual([...rows(10), 10]);
+	});
+	it("doesn't vouch for rows that no trigger keeps", () => {
+		unlock();
+		seed(10);
+		step();
+		const reads = watchChainReads();
+		check();
+		expect(reads).toEqual(rows(10));
+	});
+	it("goes on when a check comes in between, and takes in what that one has read", () => {
+		seed(long);
+		check();
+		clock.mono += AUDIT_STEPS_EVERY_MS;
+		step();
+		seed(1);
+		check();
+		expect(step()).toEqual({ rows: 20, more: true });
+		expect(step()).toEqual({ rows: 1, more: false });
+		const reads = watchChainReads();
+		clock.mono += AUDIT_FULL_READ_MS - 1;
+		check();
+		expect(reads).toEqual([long + 1]);
+	});
+	it("begins again after a look-up that has found a changed row", () => {
+		const device = newId();
+		f.store.write((tx) => audit.append(tx, { ...event(), refs: { device } }));
+		seed(long);
+		const bytes = changedFile(f, (run) => run(EDIT, [1]));
+		check();
+		clock.mono += AUDIT_STEPS_EVERY_MS;
+		step();
+		hide(bytes);
+		f.store.read(dropPages);
+		expect(() => placeOf(device)).toThrow(FAILED);
+		expect(step).toThrow(FAILED);
 	});
 	it("refuses a reader that the store did not issue", () => {
 		seed(1);
@@ -387,7 +575,27 @@ describe("full read of the audit log in steps", () => {
 	});
 	it("is locked once the chain is destroyed", () => {
 		seed(1);
-		audit.destroy();
+		f.store.read((db) => {
+			audit.verify(db);
+			audit.destroy();
+			expect(() => audit.verifyStep(db)).toThrow("Audit is locked");
+		});
 		expect(step).toThrow("Audit is locked");
+	});
+});
+
+describe("look-ups in checked rows", () => {
+	it.each([
+		["changed", EDIT],
+		["removed", "DELETE FROM audit_events WHERE seq=?"],
+	])("refuse a row that is %s on the disk, even if nothing shows it", (_, sql) => {
+		const device = newId();
+		f.store.write((tx) => audit.append(tx, { ...event(), refs: { device } }));
+		hideEdit(sql, [1]);
+		expect(placeOf(device)).toEqual({ seq: 1 });
+		// SQLite reads a page from the disk again once other pages have taken its place in the memory.
+		f.store.read(dropPages);
+		expect(() => placeOf(device)).toThrow(FAILED);
+		expect(() => check()).toThrow();
 	});
 });

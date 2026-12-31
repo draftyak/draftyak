@@ -54,6 +54,7 @@ const scopeSql = WorkDatabase.prototype.sql;
 const derive = MasterKey.prototype.derive;
 const appendAudit = AuditChain.prototype.append;
 const verifyAudit = AuditChain.prototype.verify;
+const lookupAudit = AuditChain.prototype.lookup;
 const accountGet = NativeAccounts.prototype.getInTransaction;
 const consumePin = PinService.prototype.consume;
 const ACTIONS = "('provider_consent.set','provider_consent.revoke')";
@@ -252,7 +253,8 @@ export class NativeProviderConsent {
 			this.#now(),
 		);
 		verifyAudit.call(this.#audit, sql);
-		const latest = sql.get<{ seq: number; mac: string; actor: string; action: string; at: number }>(
+		const log = lookupAudit.call(this.#audit, sql, target.instanceId);
+		const latest = log.get<{ seq: number; mac: string; actor: string; action: string; at: number }>(
 			`SELECT seq,mac,actor_id AS actor,action,at FROM main.audit_events NOT INDEXED WHERE action IN ${ACTIONS} AND refs=? ORDER BY seq DESC LIMIT 1`,
 			[canonicalize({ account: target.accountId, instance: target.instanceId })],
 		);

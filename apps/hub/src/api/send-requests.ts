@@ -44,7 +44,7 @@ export function createNativeSendRequests(
 					"draft",
 					(proposals, tx, grant, scope, stores) => {
 						if (grant.userId !== grant.ownerUserId) throw new AuthzError("PRINCIPAL_REFUSED");
-						const bound = draftBinding(tx, draftId);
+						const bound = draftBinding(tx, draftId, stores.revisions);
 						return (
 							bound &&
 							requestSendInTransaction(

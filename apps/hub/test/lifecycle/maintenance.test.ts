@@ -222,6 +222,31 @@ describe("daily maintenance of an unlocked hub", () => {
 			String(most),
 		]);
 	});
+	it("leaves a checked audit log, of which the next check reads only the last entry", async () => {
+		hub.store.write((tx) => {
+			for (let index = 0; index < 3; index++)
+				hub.audit.append(tx, {
+					id: newId(),
+					at: 1,
+					action: "hub.seed",
+					actor: { kind: "hub", id: null },
+					refs: {},
+				});
+		});
+		outside((db) => {
+			db.exec("CREATE TABLE spare(body BLOB) STRICT");
+			db.exec("INSERT INTO spare VALUES(zeroblob(1000000))");
+			db.exec("DROP TABLE spare");
+		});
+		await ready();
+		const space = entries.find(({ action }) => action === "maintenance.space");
+		expect(Number(space?.refs.count)).toBeGreaterThan(100);
+		const prepare = vi.spyOn(Database.prototype, "prepare");
+		hub.store.read((db) => hub.audit.verify(db));
+		// Only the chain's own row queries qualify the seq column with its table.
+		const reads = prepare.mock.calls.filter(([sql]) => sql.includes("main.audit_events.seq"));
+		expect(reads).toEqual([[expect.stringMatching(/ WHERE main\.audit_events\.seq=\?$/)]]);
+	});
 	it("takes the texts of deleted mails out of the search index in short steps", async () => {
 		removedTexts(8);
 		const left = (table: string): number =>
