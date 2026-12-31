@@ -88,6 +88,8 @@ struct App {
     stop_after: Cell<usize>,
     /// How many bytes the disk still takes.
     room: Cell<Option<usize>>,
+    /// Whether it says so once it takes no more.
+    honest: Cell<bool>,
     place: fn(&Path, &Path) -> io::Result<()>,
 }
 
@@ -117,6 +119,7 @@ impl App {
             steps: RefCell::default(),
             stop_after: Cell::new(usize::MAX),
             room: Cell::new(None),
+            honest: Cell::new(true),
             place,
         }
     }
@@ -223,7 +226,11 @@ impl Around for App {
     fn create(&self, path: &Path) -> io::Result<Box<dyn Output>> {
         let output = private_file(path)?;
         Ok(match self.room.get() {
-            Some(room) => Box::new(Small { output, room }),
+            Some(room) => Box::new(Small {
+                output,
+                room,
+                honest: self.honest.get(),
+            }),
             None => output,
         })
     }
@@ -237,11 +244,15 @@ impl Around for App {
 struct Small {
     output: Box<dyn Output>,
     room: usize,
+    honest: bool,
 }
 
 impl Write for Small {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let fits = self.room.min(bytes.len());
+        if fits == 0 && !self.honest {
+            return Ok(bytes.len());
+        }
         if fits == 0 {
             return Err(ErrorKind::StorageFull.into());
         }
@@ -430,6 +441,35 @@ fn a_full_disk_leaves_nothing_behind() {
         assert_eq!(app.run(), Err(Refusal::NoSpace), "{room}");
         assert_nothing(&app, &folder);
     }
+}
+
+#[test]
+fn a_disk_that_loses_a_part_without_a_word_is_noticed() {
+    let folder = Folder::new();
+    let app = App::new(bytes(), Ok(folder.target()));
+    app.room.set(Some(1000));
+    app.honest.set(false);
+    assert_eq!(app.run(), Err(Refusal::NotWritable));
+    assert_nothing(&app, &folder);
+}
+
+#[test]
+fn nobody_else_can_read_an_unfinished_backup() {
+    let folder = Folder::new();
+    let unfinished = folder.0.join("draftyak-unfinished-1.part");
+    let app = App::new(bytes(), Ok(folder.target())).faulty(move |_, asked| {
+        if *asked == part_at(1) {
+            #[cfg(windows)]
+            fs::File::open(&unfinished).unwrap_err();
+            #[cfg(unix)]
+            assert_eq!(
+                std::os::unix::fs::MetadataExt::mode(&fs::metadata(&unfinished).unwrap()) & 0o777,
+                0o600
+            );
+        }
+        None
+    });
+    assert_eq!(app.run(), Ok(()));
 }
 
 #[test]
