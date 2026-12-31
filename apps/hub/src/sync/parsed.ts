@@ -313,7 +313,7 @@ function parsed(value: unknown, maximum: number = MAX_PARSED_JSON_BYTES): Parsed
 	for (const n of Object.values(removals)) integer(n);
 	for (const link of array(body.links, 20_000)) {
 		const l = fields(link, ["index", "host"]);
-		integer(l.index, 0, (body.text as string).length);
+		integer(l.index, 0, MAX_LINKS);
 		text(l.host, 4096, 1);
 	}
 	for (const item of array(m.attachments, 100)) {
