@@ -3,7 +3,7 @@
 
 use url::Url;
 
-use super::{fact, marks, noted, number, record::Record};
+use super::{PROVIDER_NAME, fact, marks, noted, number, record::Record};
 use crate::approval::{
     panel::{Block, Fact, Tone},
     render::people,
@@ -44,7 +44,7 @@ pub(super) fn provider_key(subject: &Record) -> Option<Vec<Block>> {
     let mut facts = vec![noted(
         "Provider",
         subject.text("providerName"),
-        "The name in DraftYak's settings. It proves nothing.",
+        PROVIDER_NAME,
     )];
     facts.extend(address(subject.text("endpoint"))?);
     facts.extend([

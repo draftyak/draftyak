@@ -11,7 +11,7 @@ use draftyak_protocol::statements::common;
 use tauri::{Manager, Runtime, WebviewWindow};
 
 use crate::{
-    approval::operation::{Asked, Refusal},
+    approval::operation::{Asked, Kind, Refusal},
     shell::require_main,
 };
 
@@ -75,6 +75,10 @@ pub async fn admin_open<R: Runtime>(
 ) -> Result<&'static str, &'static str> {
     require_main(&window)?;
     let asked = Asked::new(&kind, &ids, preset.as_deref()).map_err(Refusal::code)?;
+    // The hub would make a backup that nobody fetches. The page has a command of its own for one.
+    if asked.kind() == Kind::DataBackup {
+        return Err(Refusal::Kind.code());
+    }
     let door = window.try_state::<Door>().ok_or("HUB_NOT_READY")?;
     let _turn = door.turn()?;
     (door.open)(asked).await?;

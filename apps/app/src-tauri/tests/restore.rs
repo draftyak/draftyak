@@ -79,6 +79,9 @@ struct Store {
     takes_none: Arc<AtomicBool>,
     /// Lets no key go any more after this many times.
     lets_go: Arc<Mutex<Option<u32>>>,
+    /// Holds this computer's keys for a hub that ran here before.
+    paired: Arc<AtomicBool>,
+    keeps_pairing: Arc<AtomicBool>,
 }
 
 impl Keys for Store {
@@ -99,10 +102,17 @@ impl Keys for Store {
 }
 
 fn restores(profile: &Path, store: &Store, launch: Launch) -> Arc<Restores> {
-    let (folder, store) = (profile.to_owned(), store.clone());
+    let (folder, store, own) = (profile.to_owned(), store.clone(), store.clone());
     Arc::new(Restores::new(Parts {
         folder: Box::new(move || Some(folder.clone())),
         keys: Box::new(move || Ok(Box::new(store.clone()))),
+        unpair: Box::new(move || {
+            if own.keeps_pairing.load(Ordering::SeqCst) {
+                return Err("STORE_UNAVAILABLE");
+            }
+            own.paired.store(false, Ordering::SeqCst);
+            Ok(())
+        }),
         launch,
         secret: Box::new(|| Ok(Zeroizing::new(SECRET))),
         policy: Policy::default(),
@@ -303,13 +313,30 @@ fn a_restore_that_is_called_off_leaves_nothing() {
 }
 
 #[test]
-fn files_that_are_being_replaced_make_no_hub() {
+fn files_that_are_being_replaced_make_no_hub_and_cost_no_key() {
     let mut scene = Scene::new(json!({ "does": "restore" }));
+    // A hub whose folder its owner moved away needs this one.
+    *scene.store.key.lock().unwrap() = Some([0x52; 32]);
     let launch: Launch = Box::new(|_| Err(APP_FILES_CHANGED));
     scene.restores = restores(&scene.profile, &scene.store, launch);
     assert_eq!(scene.bring_back(), Err(Refusal::FilesChanged));
     assert_eq!(scene.started(), None);
+    assert_eq!(scene.key(), Some([0x52; 32]));
+    assert_eq!(scene.names(""), APP_FILES);
+}
+
+#[test]
+fn a_computer_that_ran_a_hub_before_pairs_anew_with_the_one_that_came_back() {
+    let scene = Scene::new(json!({ "does": "restore" }));
+    scene.store.paired.store(true, Ordering::SeqCst);
+    // Old keys that stay would keep the hub from ever taking its PIN here.
+    scene.store.keeps_pairing.store(true, Ordering::SeqCst);
+    let refused = Err(Refusal::KeyStore("STORE_UNAVAILABLE"));
+    assert_eq!(scene.bring_back(), refused);
     scene.is_as_before();
+    scene.store.keeps_pairing.store(false, Ordering::SeqCst);
+    assert_eq!(scene.bring_back(), Ok(()));
+    assert!(!scene.store.paired.load(Ordering::SeqCst));
 }
 
 #[test]

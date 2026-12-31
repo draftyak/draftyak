@@ -30,8 +30,9 @@ const NOT_YET: &str = "The hub didn't let this computer approve messages yet. Ty
 const NO_ANSWER: &str = "The hub doesn't answer. Wait a moment, then type the PIN again.";
 
 /// What the owner should know once the hub is back.
-pub(super) const NOTES: [&str; 3] = [
-    "Your hub is back as it was when this backup was made.",
+pub(super) const NOTES: [&str; 4] = [
+    "Your hub is back, but it can't open your accounts yet. Connect each account again and allow it to send again. Your mail and chats come back only after that.",
+    "The keys of your AI providers are gone too. Enter them again, and choose again which accounts may use them.",
     "Messages that you had approved or scheduled wait until you approve them again.",
     "Other computers that used this hub have no access to it for now. Let DraftYak on each of them forget the hub, then pair it with a new code from this computer.",
 ];

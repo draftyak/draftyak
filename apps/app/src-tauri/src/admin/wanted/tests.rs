@@ -102,7 +102,11 @@ async fn rights_that_can_not_be_given_are_explained_and_stay_ticked() {
     assert_eq!(hub.state().routes, ["status"], "nothing is asked for it");
 
     for (code, words) in [
-        ("STALE", "The device can't get exactly these rights."),
+        (
+            "STALE",
+            "The device can't get exactly these rights. Tick all that it has now and at least one \
+             more. No device gets more than its kind may have.",
+        ),
         ("NOT_FOUND", "The hub doesn't know this device any more."),
         ("INVALID_REQUEST", "This hub can't do this yet."),
         ("UNAVAILABLE", "The hub didn't answer."),
@@ -251,7 +255,8 @@ async fn a_refusal_of_the_hub_is_explained_for_the_value() {
         (
             Kind::DataExport,
             "INVALID_REQUEST",
-            "The hub didn't take this key. Copy it again",
+            "The hub didn't take this key. Copy it again, because one character may be wrong. If \
+             it is right, this hub can't export yet.",
         ),
         (
             Kind::DataExport,

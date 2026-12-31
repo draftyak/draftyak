@@ -8,13 +8,14 @@ use std::{
     time::Instant,
 };
 
-use draftyak_transport::key_store::{StoreError, testing::TestStore};
+use draftyak_transport::key_store::{HubPairing, StoreError, testing::TestStore};
 use serde_json::{Value, json};
 
 use super::*;
 use crate::{
     approval::secret::is_asked_for,
     autostart::tests::Folder,
+    device_store::DeviceStore,
     hub_child::HubLaunch,
     onboarding::fixture::{
         CODES, Scene, VECTOR, again, closed, followed, press, refusal, shown, standing, vector_code,
@@ -22,7 +23,10 @@ use crate::{
     restore::Parts,
     shell::Mode,
     sidecar::Policy,
-    transport_adapter::HubClient,
+    transport_adapter::{
+        HubClient,
+        tests::{DEVICE, PROFILE, opened},
+    },
 };
 
 const NEW_PIN: &str = "271828";
@@ -37,6 +41,8 @@ pub(in crate::onboarding) struct Computer {
     pub scene: Scene,
     pub keys: TestStore,
     pub restores: Arc<Restores>,
+    /// The forms that came up without a window of the restore.
+    told: Arc<Mutex<Vec<Value>>>,
     outside: Folder,
 }
 
@@ -51,11 +57,18 @@ impl Computer {
         fs::write(outside.join("plan.json"), plan.to_string()).unwrap();
         fs::write(outside.join("b.dyb"), backup()).unwrap();
         let (folder, store, entry) = (scene.folder.join(""), keys.clone(), outside.join("hub.mjs"));
+        let devices = scene.devices.clone();
         let restores = Restores::new(Parts {
             folder: Box::new(move || Some(folder.clone())),
             keys: Box::new(move || {
                 let opened = store.open_master_key(MASTER).map_err(StoreError::code)?;
                 Ok(Box::new(opened))
+            }),
+            unpair: Box::new(move || {
+                let opened = devices.open(PROFILE).map(DeviceStore::from);
+                opened
+                    .and_then(|store| store.forget_own_hub())
+                    .map_err(StoreError::code)
             }),
             launch: Box::new(move |data| {
                 HubLaunch::new(&node(), &entry, data, env::vars_os()).map_err(|_| "DYTEST_LAUNCH")
@@ -67,6 +80,7 @@ impl Computer {
             scene,
             keys,
             restores: Arc::new(restores),
+            told: Arc::default(),
             outside,
         }
     }
@@ -91,6 +105,7 @@ impl Computer {
 
     pub fn tools(&self, host: Arc<dyn Host>, answers: &Answers) -> Tools {
         let (settles, answers) = (self.restores.clone(), answers.clone());
+        let told = self.told.clone();
         Tools {
             restores: self.restores.clone(),
             recovery: self.scene.keeper(),
@@ -101,6 +116,10 @@ impl Computer {
             }),
             // As a start of the hub does it.
             start: Arc::new(move || settles.settle()),
+            open: Arc::new(Box::new(move |panel| {
+                told.lock().unwrap().push(shown(&*panel));
+                Ok(())
+            })),
         }
     }
 
@@ -257,7 +276,8 @@ async fn a_file_a_code_and_a_new_pin_bring_the_hub_back() {
     assert_eq!(
         fields,
         [
-            (json!("secret"), json!(false)),
+            // Its owner compares it with a note.
+            (json!("entry"), Value::Null),
             (json!("secret"), json!(true)),
             (json!("secret"), json!(true)),
         ]
@@ -273,6 +293,7 @@ async fn a_file_a_code_and_a_new_pin_bring_the_hub_back() {
     let notes = forms[3]["blocks"].as_array().unwrap()[1..].iter();
     let notes: Vec<_> = notes.map(|note| note["text"].clone()).collect();
     assert_eq!(notes, NOTES);
+    assert!(computer.told.lock().unwrap().is_empty(), "said twice");
 
     let request = hub.event("request");
     assert_eq!(request["path"], "/device/v1/bootstrap");
@@ -458,6 +479,8 @@ async fn a_window_that_closes_late_stops_nothing() {
     let form = shown(&panel);
     assert_eq!(form["buttons"][0]["label"], "Close");
     assert_eq!(form["waiting"], true);
+    let words = form["blocks"][0]["text"].as_str().unwrap();
+    assert!(words.contains("Leave this window open"));
     assert!(computer.restores.is_running());
     closed(panel.press(press(LATER, &[], &[])).await);
     panel.closed();
@@ -468,6 +491,36 @@ async fn a_window_that_closes_late_stops_nothing() {
     .await;
     assert_eq!(hub.stop().requests, 2);
     assert!(!computer.restores.waits_for_pin());
+    // What isn't as before is said nevertheless.
+    let told = computer.told.lock().unwrap();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["title"], "DraftYak is ready");
+    assert_eq!(told[0]["blocks"][1]["text"], NOTES[0]);
+}
+
+#[tokio::test]
+async fn notes_that_can_not_be_shown_now_wait_for_the_next_step() {
+    let computer = Computer::new(&json!({ "does": "restore" }));
+    let (client, hub) = computer
+        .scene
+        .client(json!([standing(true), standing(true)]))
+        .await;
+    let answers = Arc::new(Mutex::new(vec![computer.file()]));
+    let host = OneHub::new(Some(client), HubStage::Starting);
+    let mut tools = computer.tools(host.clone(), &answers);
+    tools.open = Arc::new(Box::new(|_| Err("DYTEST_BUSY")));
+    let mut panel = RestorePanel::new(tools);
+    begin(&mut panel).await;
+    until("the start", || panel.refresh()).await;
+    closed(panel.press(press(LATER, &[], &[])).await);
+    panel.closed();
+    *host.stage.lock().unwrap() = HubStage::Ready;
+    until("the end", || {
+        (!computer.restores.is_running()).then_some(())
+    })
+    .await;
+    assert_eq!(hub.stop().requests, 2);
+    assert!(computer.restores.waits_for_pin());
 }
 
 #[tokio::test]
@@ -513,4 +566,34 @@ async fn a_hub_that_does_not_start_is_back_nevertheless() {
         closed(panel.press(press(LATER, &[], &[])).await);
     }
     assert_eq!(starts.load(Ordering::SeqCst), 2);
+}
+
+/// This computer's keys, for a hub that runs here or at `addresses`.
+async fn pair(computer: &Computer, addresses: &[String]) {
+    let trust = opened(&computer.scene.devices, PROFILE).await;
+    let keys = trust.begin_pairing([7; 32]).await.unwrap();
+    let pairing = HubPairing::new(DEVICE, 3, addresses).unwrap();
+    trust.complete_pairing(keys, pairing).await.unwrap();
+}
+
+#[tokio::test]
+async fn keys_for_an_earlier_hub_of_this_computer_go_once_another_one_is_made() {
+    let elsewhere = ["192.0.2.7:8443".to_owned()];
+    for (plan, addresses, kept) in [
+        (json!({ "does": "restore" }), &[][..], false),
+        (json!({ "does": "restore" }), &elsewhere[..], true),
+        (
+            json!({ "does": "refuse", "code": "RESTORE_NO_SPACE" }),
+            &[][..],
+            true,
+        ),
+    ] {
+        let computer = Computer::new(&plan);
+        pair(&computer, addresses).await;
+        let mut panel = panel(&computer, OneHub::new(None, HubStage::Failed), 1);
+        begin(&mut panel).await;
+        again(change(&mut panel).await);
+        let left = computer.scene.devices.record(PROFILE).unwrap();
+        assert_eq!(left.is_some(), kept, "{plan} {addresses:?}");
+    }
 }

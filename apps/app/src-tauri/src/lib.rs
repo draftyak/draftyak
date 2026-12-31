@@ -100,7 +100,12 @@ pub fn run() -> Result<(), &'static str> {
             shutdown::native::on_event(app, &event);
             instance::desktop::on_event(app, &event);
             native_profile::desktop::on_event(app, &event);
-            restart.on_event(app, &event, |env| tauri::process::restart(env));
+            restart.on_event(app, &event, |env| {
+                let resident = tray::native::resident(app);
+                if !resident.is_some_and(|resident| resident.quit.stays_closed()) {
+                    tauri::process::restart(env);
+                }
+            });
         });
     }
     Ok(())

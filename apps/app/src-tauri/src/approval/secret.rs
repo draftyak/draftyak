@@ -1,5 +1,5 @@
-//! A key, a token or a PIN that the owner entered in the approval window, on its way to the hub. It
-//! stays in memory that is erased, and nothing prints it or a part of it.
+//! A key, a token or a PIN that the owner entered in the approval window, on its way to the hub.
+//! What this app makes of it is erased after its use, and nothing prints it or a part of it.
 
 use std::fmt;
 

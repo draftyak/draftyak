@@ -493,6 +493,11 @@ fn an_app_that_starts_again_lets_its_hub_finish_once_and_asks_nobody() {
     quit.restart();
     assert!(screen.recv_timeout(QUIET).is_err());
     assert_eq!(*hub.calls.lock().unwrap(), ["stop 10"]);
+
+    // An installer that comes only now still keeps the app from starting again.
+    assert!(!quit.stays_closed());
+    quit.end(DRAIN);
+    assert!(quit.stays_closed());
 }
 
 #[test]

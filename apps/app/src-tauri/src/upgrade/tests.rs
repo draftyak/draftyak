@@ -179,6 +179,7 @@ fn an_app_without_an_installed_hub_is_not_watched_until_it_gets_one() {
     assert_eq!(hub_start(&upgrade), Ok(()));
     installed.put(1, [LIST]);
     assert_eq!(restarts.recv_timeout(WAIT), Ok(()));
+    assert_eq!(hub_start(&upgrade), CHANGED, "the new app starts its hub");
 }
 
 #[test]

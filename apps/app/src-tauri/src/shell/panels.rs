@@ -24,6 +24,8 @@ use crate::{
 };
 
 pub(super) const APPROVAL_WINDOW_UNAVAILABLE: &str = "APPROVAL_WINDOW_UNAVAILABLE";
+/// As wide as the page's text gets, and smaller than the main window behind it.
+const SIZE: (f64, f64) = (800.0, 700.0);
 const GONE_WAIT: Duration = Duration::from_secs(5);
 const LOOK_AGAIN: Duration = Duration::from_millis(20);
 
@@ -136,7 +138,7 @@ pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 fn build<R: Runtime>(app: &AppHandle<R>, number: u64) -> tauri::Result<WebviewWindow<R>> {
     let kept = app.path().app_cache_dir()?.join("webview/approval");
     let document = WebviewUrl::External(trusted_document());
-    let window = confined_window(app, TRUSTED_LABEL, document)
+    let window = confined_window(app, TRUSTED_LABEL, document, SIZE)
         .title("DraftYak approval")
         .incognito(true)
         .data_directory(window_security::private_directory(kept, number))

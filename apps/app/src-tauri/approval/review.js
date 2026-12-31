@@ -440,8 +440,9 @@
 		// another one's place: the digits that come now may be meant for that one.
 		const reading = unread || (next.blocks.some(({ kind }) => kind === "review") && !next.problem);
 		const focused = typed.get(active)?.control ?? (reading ? undefined : control);
-		(focused ?? main.querySelector("h1")).focus({ preventScroll: alert.length > 0 });
-		for (const element of alert) element.scrollIntoView({ block: "center" });
+		const target = reading ? undefined : alert[0];
+		(focused ?? main.querySelector("h1")).focus({ preventScroll: Boolean(target) });
+		target?.scrollIntoView({ block: "center" });
 	};
 
 	const loadForm = async () => {

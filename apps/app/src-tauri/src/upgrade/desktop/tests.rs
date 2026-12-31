@@ -138,6 +138,7 @@ fn a_backup_and_a_hub_that_comes_back_are_over_before_the_app_starts_again() {
         folder: Box::new(|| None),
         keys: Box::new(|| Err("DYTEST")),
         launch: Box::new(|_| Err("DYTEST")),
+        unpair: Box::new(|| Err("DYTEST")),
         secret: Box::new(|| Err("DYTEST")),
         policy: Policy::default(),
     }));

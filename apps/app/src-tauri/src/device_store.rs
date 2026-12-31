@@ -59,6 +59,17 @@ impl DeviceStore {
         }
     }
 
+    /// Deletes this computer's keys for a hub that ran on it, once another one takes its place. The
+    /// keys for a hub on another computer stay.
+    pub fn forget_own_hub(&self) -> Result<(), StoreError> {
+        match self.0.load_hub() {
+            Ok(HubRecord::Paired(hub)) if !hub.pairing().addresses().is_empty() => Ok(()),
+            Ok(_) => self.0.forget_identity(),
+            Err(StoreError::Missing) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn native(&self) -> &NativeStore {
         &self.0
     }

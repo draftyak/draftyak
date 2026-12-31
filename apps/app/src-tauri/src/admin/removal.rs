@@ -174,7 +174,8 @@ impl RemovalPanel {
                     "This is the computer that you're using now. Afterwards it can't open this hub."
                 } else {
                     "This is the computer that you're using now. Afterwards it can't open this \
-                     hub, until you pair it again and another of your devices confirms it."
+                     hub. If the hub runs on it, it can never be paired with the hub again. \
+                     Otherwise you can pair it again, and another of your devices has to confirm it."
                 },
             ));
         }
@@ -201,9 +202,11 @@ impl RemovalPanel {
                 "Messages that were approved on this device and haven't been sent yet need your \
                  approval again. DraftYak can't erase what is on the device itself.",
             ));
-            blocks.push(text(
-                "This can't be undone. To use the device again, pair it again.",
-            ));
+            blocks.push(text(if self.own {
+                "This can't be undone."
+            } else {
+                "This can't be undone. To use the device again, pair it again."
+            }));
         }
         blocks.push(pin_field());
         blocks
@@ -214,8 +217,8 @@ impl RemovalPanel {
             if self.own {
                 notice(
                     Tone::Warning,
-                    "This computer has no access to the hub any more. To use it here again, pair \
-                     it again.",
+                    "This computer has no access to the hub any more. You can pair it again, \
+                     unless the hub runs on it.",
                 )
             } else {
                 notice(Tone::Info, "This device has no access any more.")

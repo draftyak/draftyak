@@ -22,6 +22,32 @@ pub(super) fn place(from: &Path, to: &Path, replace: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn settle(file: &File) -> io::Result<()> {
+    file.sync_all()
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn settle(file: &File) -> io::Result<()> {
+    or_as_usual(rustix::fs::fcntl_fullfsync(file), || {
+        rustix::fs::fsync(file)
+    })
+}
+
+/// macOS can also empty the disk's own cache, which a drive in the network doesn't know. Such a one
+/// gets the usual call, and only its answer counts then.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn or_as_usual(
+    whole: Result<(), Errno>,
+    usual: impl FnOnce() -> Result<(), Errno>,
+) -> io::Result<()> {
+    match whole {
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP | Errno::NOTTY) => usual(),
+        done => done,
+    }
+    .map_err(io::Error::from)
+}
+
 fn rename_to_missing(from: &Path, to: &Path) -> io::Result<()> {
     match fs::symlink_metadata(to) {
         Err(error) if error.kind() == ErrorKind::NotFound => fs::rename(from, to),

@@ -9,6 +9,7 @@ pub mod site;
 
 use std::io;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::Duration;
@@ -39,6 +40,7 @@ pub trait QuitScreen: Send {
 pub struct Quit {
     hub: Arc<dyn HubLink>,
     events: Sender<Event>,
+    stays_closed: Arc<AtomicBool>,
 }
 
 impl Quit {
@@ -48,7 +50,11 @@ impl Quit {
         mut screen: Box<dyn QuitScreen>,
     ) -> io::Result<Self> {
         let (events, received) = mpsc::channel();
-        let quit = Self { hub, events };
+        let quit = Self {
+            hub,
+            events,
+            stays_closed: Arc::default(),
+        };
         let own = quit.clone();
         thread::Builder::new().name("quit".into()).spawn(move || {
             let mut flow = Flow::default();
@@ -93,7 +99,13 @@ impl Quit {
 
     /// Closes the app without asking, for a closing session or an installer.
     pub fn end(&self, drain: Duration) {
+        self.stays_closed.store(true, Ordering::SeqCst);
         self.send(Event::Ends(drain));
+    }
+
+    /// Whether [`Self::end`] was called, which also counts once a new start of the app has begun.
+    pub fn stays_closed(&self) -> bool {
+        self.stays_closed.load(Ordering::SeqCst)
     }
 
     /// Lets the hub finish and starts the app again from its new files. Nothing happens while the

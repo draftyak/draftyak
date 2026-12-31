@@ -11,12 +11,13 @@ use tokio::sync::Mutex as Turns;
 use super::{
     FirstRun, Work, blocking,
     choice::{self, Choice, ChoiceRefusal},
+    done::Done,
     key_store::KeyStorePanel,
     lost_choice::LostChoicePanel,
     new_hub::NewHubPanel,
     recovery::{RecoveryKeeper, unconfirmed},
     restore::{Choose, RestorePanel, Tools as RestoreTools},
-    restored::{RestoredPanel, finish},
+    restored::{NOTES, RestoredPanel, finish},
     setup::{PinPanel, Tools},
 };
 use crate::{
@@ -201,6 +202,8 @@ impl Steps {
         if status.confirmed {
             if let Some(restores) = restored {
                 finish(&restores, &self.recovery).await;
+                // The restore ended before its owner could read this.
+                return Ok(Some(Box::new(Done::new(NOTES.to_vec()))));
             }
             return Ok(unconfirmed(&self.recovery).await);
         }
@@ -263,6 +266,7 @@ impl Steps {
             host: self.host.clone(),
             choose,
             start: Arc::new(start),
+            open: self.open.clone(),
         })
     }
 

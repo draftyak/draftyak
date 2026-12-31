@@ -97,19 +97,24 @@ mod windows {
             self.running.len() - 1
         }
 
-        /// Runs a command on the app's process and returns whether it printed `True`.
-        fn process(&self, index: usize, member: &str) -> bool {
+        /// Runs a command on the app while it shows a window, and returns whether it printed `True`.
+        fn with_window(&self, index: usize, command: &str) -> bool {
             let id = self.running[index].id();
+            // The window library keeps one without a title. Nobody sees it, and without it the app
+            // hears of nothing any more.
+            let titled = "Where-Object { $_.MainWindowTitle }";
             let output = Command::new("powershell")
                 .args(["-NoProfile", "-NonInteractive", "-Command"])
-                .arg(format!("(Get-Process -Id {id}).{member}"))
+                .arg(format!(
+                    "Get-Process -Id {id} | {titled} | ForEach-Object {{ {command} }}"
+                ))
                 .output()
                 .expect("look at the app's process");
             output.stdout.trim_ascii() == b"True"
         }
 
         fn shows_window(&self, index: usize) -> bool {
-            self.process(index, "MainWindowHandle -ne 0")
+            self.with_window(index, "$true")
         }
 
         fn runs(&mut self, index: usize) -> bool {
@@ -156,7 +161,7 @@ mod windows {
         hand_over(&["--profile", &name, LINK]);
 
         wait_until("the window closes", || {
-            profile.process(first, "CloseMainWindow()");
+            profile.with_window(first, "$_.CloseMainWindow()");
             thread::sleep(Duration::from_millis(500));
             !profile.shows_window(first)
         });

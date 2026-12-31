@@ -6,6 +6,7 @@
   "scripts": {
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "test:native-smoke": "node test/e2e/native-smoke.ts",
     "stage-hub": "node scripts/stage-hub.ts",
     "desktop:build": "pnpm --filter @draftyak/web --fail-if-no-match run build && tauri build --debug --no-bundle --features desktop",
     "desktop:check": "cargo clippy --manifest-path src-tauri/Cargo.toml --locked --no-default-features --features desktop -- -D warnings"

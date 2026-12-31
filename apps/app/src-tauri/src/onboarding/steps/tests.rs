@@ -494,9 +494,9 @@ async fn a_hub_that_came_back_before_the_app_ended_starts_and_asks_for_its_pin()
     app.ask().await.unwrap();
     assert_eq!(app.opened(), ["Type the PIN of your hub"]);
 
-    // The app ended after the hub had taken the PIN and before that was noted here.
+    // The app ended after the hub had taken the PIN and before its owner could read what is new.
     app.ask().await.unwrap();
-    assert_eq!(app.opened(), Vec::<Value>::new());
+    assert_eq!(app.opened(), ["DraftYak is ready"]);
     assert!(!computer.restores.waits_for_pin());
     assert_eq!(hub.stop().requests, 3);
 

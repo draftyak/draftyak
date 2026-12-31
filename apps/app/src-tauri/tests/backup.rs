@@ -505,13 +505,19 @@ fn a_scanner_that_reads_the_unfinished_file_for_a_moment_does_not_keep_it() {
 }
 
 #[test]
-fn a_name_without_an_ending_gets_the_one_of_a_backup() {
+fn every_name_gets_the_ending_of_a_backup_unless_it_has_it() {
     let folder = Folder::new();
-    let app = App::new(bytes(), Ok(folder.0.join("mine")));
-    app.run().unwrap();
-    let app = App::new(bytes(), Ok(folder.0.join("other.backup")));
-    app.run().unwrap();
-    assert_eq!(folder.names(), ["mine.dyb", "other.backup"]);
+    for name in ["DraftYak 31.12.2026", "mine", "other.DYB", "whole.dyb"] {
+        let app = App::new(bytes(), Ok(folder.0.join(name)));
+        app.run().unwrap();
+    }
+    let names = [
+        "DraftYak 31.12.2026.dyb",
+        "mine.dyb",
+        "other.DYB",
+        "whole.dyb",
+    ];
+    assert_eq!(folder.names(), names);
 }
 
 #[test]

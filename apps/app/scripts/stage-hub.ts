@@ -79,7 +79,8 @@ export async function stageHub(options: StageOptions): Promise<string> {
 	return runtime;
 }
 
-function debugFolder(): string {
+/** Where `cargo build` puts the debug app. */
+export function debugFolder(): string {
 	const metadata = execFileSync(
 		"cargo",
 		["metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"],
