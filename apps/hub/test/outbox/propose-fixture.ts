@@ -45,6 +45,8 @@ export interface Fixture {
 	readonly clock: TimerClock;
 	readonly revisions: NativeDraftRevisions;
 	readonly providers: NativeProposalProviders | undefined;
+	/** The hub's footer. A test changes it as a start with another footer policy does. */
+	readonly footerPolicy: { footer: string };
 	readonly target: NativeOutboxProposals;
 	readonly accounts: NativeAccounts;
 	readonly accountDatabase: WorkDatabase;
@@ -142,9 +144,13 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 			});
 		revisions = new NativeDraftRevisions(f.store, f.audit, f.key, clock);
 		const storedRevisions = revisions;
-		const TEST_ONLY_NATIVE_FACTS = new Map<string, NativeProposalFacts>();
+		const footerPolicy = { footer: "DYTEST native footer" };
+		const TEST_ONLY_NATIVE_FACTS = new Map<string, Omit<NativeProposalFacts, "footer">>();
 		const TEST_ONLY_NATIVE_PROPOSAL_PROVIDERS = Object.freeze<NativeProposalProviders>({
-			facts: (_tx, binding) => TEST_ONLY_NATIVE_FACTS.get(binding.draftId),
+			facts(_tx, binding) {
+				const facts = TEST_ONLY_NATIVE_FACTS.get(binding.draftId);
+				return facts && { ...facts, ...footerPolicy };
+			},
 			flags: (_tx, _binding, current) => current.revision.flags,
 		});
 		const providers =
@@ -227,7 +233,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					outbox: id,
 					account: accountId,
 					conversation: binding.conversationId,
-					body: { text: content.body, footer: "DYTEST native footer" },
+					body: { text: content.body, ...footerPolicy },
 					attachments: [],
 					schedule: input.schedule ?? { kind: "now" as const },
 					source: { draft: binding.draftId, rev: current.revision.rev, authors: current.authors },
@@ -248,7 +254,6 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					accountId,
 					conversationId: binding.conversationId,
 					dataClass,
-					footer: base.body.footer,
 					email: { from: email.from, references: [] },
 					inboundWatermark: input.inboundWatermark ?? null,
 				});
@@ -268,7 +273,6 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 					accountId,
 					conversationId: binding.conversationId,
 					dataClass,
-					footer: base.body.footer,
 					chat,
 					inboundWatermark:
 						input.inboundWatermark === undefined
@@ -300,6 +304,7 @@ export async function fixture(options: ProposalFixtureOptions = {}): Promise<Fix
 			clock,
 			revisions: storedRevisions,
 			providers,
+			footerPolicy,
 			accounts,
 			accountDatabase,
 			readAccount,

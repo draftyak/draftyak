@@ -1,17 +1,19 @@
 import { randomBytes } from "node:crypto";
 import { Readable } from "node:stream";
+import type { ClaimStamp } from "@draftyak/mime";
+import type { CurrentSendSnapshotV1 } from "@draftyak/protocol/snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CredentialValue } from "../../src/credentials/vault.ts";
 import { EventLog } from "../../src/events/log.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { MasterKey } from "../../src/kernel/master-key.ts";
 import { receiveSidecarInput } from "../../src/kernel/sidecar-input.ts";
-import type { SendChannelParts } from "../../src/lifecycle/send-path.ts";
+import type { SendChannel, SendChannelParts } from "../../src/lifecycle/send-path.ts";
 import { bindSidecarResumes } from "../../src/lifecycle/sidecar-resume.ts";
 import { createHubLifecycle } from "../../src/lifecycle/state.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { ApprovedItem } from "../outbox/claim-fixture.ts";
-import type { StartOptions } from "./send-path-fixture.ts";
+import type { FakeChannel as Channel, StartOptions } from "./send-path-fixture.ts";
 
 /** What the tests note while the hub's own transport ends. */
 const wire = vi.hoisted(() => ({ order: [] as string[], stuck: false }));
@@ -39,8 +41,11 @@ vi.mock("../../src/outbox/http-send.ts", async (importOriginal) => {
 });
 
 requireLoopbackNetworkGuard();
-const { MINUTE, SECOND, SendHub } = await import("./send-path-fixture.ts");
+const { FakeChannel, MINUTE, SECOND, SendHub } = await import("./send-path-fixture.ts");
 const { CredentialRefreshError } = await import("../../src/credentials/vault.ts");
+const { renderNativeBuiltinSend } = await import("../../src/outbox/renderers/index.ts");
+const { envelope, issue } = await import("../identity/challenges-fixture.ts");
+const { approveOnce } = await import("../outbox/claim-fixture.ts");
 const { credential, credentialOf } = await import("../outbox/claim-port-fixture.ts");
 const { settle } = await import("../outbox/scheduler-fixture.ts");
 
@@ -310,7 +315,7 @@ describe("the running send path", () => {
 
 	it("claims nothing without a channel, and still ends what has expired", async () => {
 		const item = await hub.approve("at"),
-			waiting = hub.propose(hub.clock.wall + MINUTE),
+			waiting = await hub.propose("chat", hub.clock.wall + MINUTE),
 			run = await hub.start({ empty: true });
 		await hub.pass(until(item.notBefore) + MINUTE);
 		expect(hub.state(item)).toEqual({ state: "SCHEDULED", reason: null });
@@ -534,6 +539,115 @@ describe("the running send path", () => {
 			"session closed, credentials locked",
 		]);
 	});
+});
+
+describe("a hub that gets another footer", () => {
+	const REVIEWED = "DYTEST native footer";
+	const LONGER = `${REVIEWED}\nDYTEST Road 1\nDYTEST Town`;
+	interface Sent {
+		readonly id: string;
+		readonly body: Buffer;
+		/** What the claim added to the message: its date, its Message-ID and its boundaries. */
+		readonly stamp: ClaimStamp;
+	}
+	/** Starts the hub with this footer and returns what has left after a minute. */
+	async function send(footer: string): Promise<Sent[]> {
+		const channels: Channel[] = [],
+			stamps = new Map<string, ClaimStamp>(),
+			open = (parts: SendChannelParts): SendChannel => {
+				const sender = new FakeChannel(parts);
+				channels.push(sender);
+				return {
+					sender,
+					hooks: sender.hooks,
+					issue(tx, { ticket, stamp }) {
+						stamps.set(ticket.outboxId, stamp);
+						return parts.attempts.insertInTransaction(tx, ticket);
+					},
+				};
+			};
+		hub.setFooter(footer);
+		const run = await hub.start({ email: open, change: (_, parts) => open(parts) });
+		await hub.pass(MINUTE);
+		await run.lifecycle.stop("shutdown");
+		expect(run.errors).toEqual([]);
+		return channels.flatMap(({ sent }) =>
+			sent.map((each) => ({ ...each, stamp: stamps.get(each.id) ?? expect.unreachable() })),
+		);
+	}
+	/** The request for a message as it was reviewed. */
+	async function requestFor(snapshot: CurrentSendSnapshotV1, stamp: ClaimStamp): Promise<Buffer> {
+		const { body } = await renderNativeBuiltinSend({
+			snapshot,
+			...(snapshot.kind === "email"
+				? { profile: "gmail-v1", declaration: { render: "gmail-rfc5322" } }
+				: { profile: "slack-v1", declaration: { render: "slack-postmessage" } }),
+			stamp,
+			attachments: [],
+		});
+		return Buffer.from(body);
+	}
+	/** The text in a request, with the line ends of a draft. */
+	function textOf({ body }: Sent): string {
+		const raw = body.toString();
+		return raw.startsWith("{")
+			? JSON.parse(raw).text
+			: String(raw.split("\r\n\r\n")[3]).replaceAll("\r\n", "\n");
+	}
+
+	it.each([
+		["a longer one", LONGER],
+		["none", ""],
+		// Slack gets five characters for each of these, which are more than a message can have.
+		["one that is too long for a chat message", "&".repeat(10_000)],
+	])("sends what was approved as it was reviewed (%s)", async (_name, footer) => {
+		const items = [await hub.approve("at", { channel: "email" }), await hub.approve("at")],
+			reviewed = new Map(items.map(({ id }) => [id, hub.stored(id).snapshot]));
+		hub.clock.advance(until(Math.max(...items.map(({ notBefore }) => notBefore))));
+		// Whether an item leaves with another footer in place or waits for the reviewed one, it leaves
+		// once, and nothing in it has changed.
+		const sent = [...(await send(footer)), ...(await send(REVIEWED))];
+		expect(sent.map(({ id }) => id).toSorted()).toEqual([...reviewed.keys()].toSorted());
+		for (const each of sent) {
+			const snapshot = reviewed.get(each.id) ?? expect.unreachable();
+			expect(textOf(each)).toBe(`DYTEST draft body\n${REVIEWED}`);
+			expect(each.body).toEqual(await requestFor(snapshot, each.stamp));
+		}
+	});
+
+	it.each([
+		["a longer one", LONGER, `DYTEST draft body\n${LONGER}`],
+		["none", "", "DYTEST draft body"],
+	])(
+		"asks again for what still waits, which then has the new one (%s)",
+		async (_name, footer, text) => {
+			const { f } = hub,
+				{ peer } = f.device,
+				waiting = [await hub.propose("email"), await hub.propose("chat")],
+				shown = waiting.map((item) => ({ item, challenge: issue(f, item.id) }));
+			hub.setFooter(footer);
+			const asked: string[] = [];
+			for (const { item, challenge } of shown) {
+				// Neither the approval that was open nor a new one covers the message.
+				await expect(
+					f.challenges.accept(peer, challenge.kind, envelope(f, challenge)),
+				).rejects.toMatchObject({ code: "STALE" });
+				expect(() => issue(f, item.id)).toThrow(expect.objectContaining({ code: "STALE" }));
+				expect(hub.state(item)).toEqual({ state: "PENDING_APPROVAL", reason: null });
+
+				const { snapshot } = item.input,
+					id = newId(hub.clock.wall),
+					body = { ...snapshot.body, footer };
+				f.target.propose(peer, { ...item.input, snapshot: { ...snapshot, outbox: id, body } });
+				expect(hub.state(item)).toEqual({ state: "SUPERSEDED", reason: null });
+				await approveOnce(f, id);
+				asked.push(id);
+			}
+			const sent = await send(footer);
+			expect(sent.map(({ id }) => id).toSorted()).toEqual(asked.toSorted());
+			expect(sent.map(textOf)).toEqual([text, text]);
+		},
+	);
 });
 
 describe("the end of the send path", () => {

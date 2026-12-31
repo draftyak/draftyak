@@ -9,6 +9,7 @@ import type {
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { HubLifecycle } from "../../src/lifecycle/state.ts";
 import type { ChannelSender, SendOrder } from "../../src/outbox/executor.ts";
+import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
 import type {
 	ChannelHooks,
 	PreclaimObservation,
@@ -19,12 +20,13 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 import type { ApprovedItem, Kind } from "../outbox/claim-fixture.ts";
 import type { Channel, PortFixture } from "../outbox/claim-port-fixture.ts";
+import type { Candidate } from "../outbox/propose-fixture.ts";
 import type { FakeClock as ManualClock } from "../outbox/scheduler-fixture.ts";
 import type { ApprovedPlugins } from "../plugins/activation/approved-plugins.ts";
 
 requireLoopbackNetworkGuard();
 const { itemRow } = await import("../outbox/claim-fixture.ts");
-const { approved, attemptOf, claimItem, credential, portFixture } = await import(
+const { approved, attemptOf, claimItem, credential, credentialOf, portFixture } = await import(
 	"../outbox/claim-port-fixture.ts"
 );
 const { FakeClock, observe, settle } = await import("../outbox/scheduler-fixture.ts");
@@ -33,6 +35,7 @@ const { approvedPlugins, PLUGIN_NAMESPACES } = await import(
 	"../plugins/activation/approved-plugins.ts"
 );
 const { nativeBinding } = await import("../store/helpers.ts");
+const { captureNativeOutboxFooterPolicy } = await import("../../src/api/device/outbox-context.ts");
 const { AuditChain } = await import("../../src/audit/chain.ts");
 const { DeviceRegistry } = await import("../../src/identity/devices.ts");
 const { HubIdentity } = await import("../../src/identity/hub-key.ts");
@@ -67,8 +70,8 @@ const posted = () => ({
 
 /** A provider that notes each request, and an account check that finds what the test wants. */
 export class FakeChannel implements ChannelSender {
-	/** The outbox id of every request that has left. */
-	readonly requests: string[] = [];
+	/** Every request that has left: the outbox id of its item, and what it carried. */
+	readonly sent: { readonly id: string; readonly body: Buffer }[] = [];
 	/** Those that the hub cut before their answer. */
 	readonly cut: string[] = [];
 	readonly reads: PreclaimTarget[] = [];
@@ -102,11 +105,10 @@ export class FakeChannel implements ChannelSender {
 	}
 	async send(attemptId: string, order: SendOrder, signal: AbortSignal): Promise<void> {
 		const { attempts, ledger } = this.#parts,
-			{ dispatch, credential } = ledger.beginDispatch(
-				ledger.redeem(ticketed(attempts, attemptId), order.within),
-			),
+			request = ticketed(attempts, attemptId),
+			{ dispatch, credential } = ledger.beginDispatch(ledger.redeem(request, order.within)),
 			id = attempts.read((db) => attempts.find(db, "id", attemptId))?.outbox_id ?? "";
-		this.requests.push(id);
+		this.sent.push({ id, body: Buffer.from(request.body) });
 		// Before the wait, so that an answer after the item's window can still be stored.
 		ledger.prepareDispatchWrite(dispatch);
 		if (!this.answer)
@@ -118,6 +120,9 @@ export class FakeChannel implements ChannelSender {
 		else if (credential.binding.kind === "gmail-oauth")
 			ledger.completeGmailSend(dispatch, gmailReceipt());
 		else ledger.completeSlackSend(dispatch, posted());
+	}
+	get requests(): string[] {
+		return this.sent.map(({ id }) => id);
 	}
 	/** Answers the request that is open. */
 	respond(): void {
@@ -208,14 +213,25 @@ export class SendHub {
 		Object.assign(this.clock, { wall, mono });
 		return item;
 	}
-	/** A message of a connected account that waits for its approval until this moment. */
-	propose(expiresAt: number): Pick<ApprovedItem, "id"> {
-		const { id, binding } = this.f.proposal({ channel: "chat", expiresAt }),
-			owner = { ownerKind: "account", ownerId: binding.accountId, kind: "slack-token" } as const;
+	/** A message of a connected account that waits for its approval, by default for a day. */
+	async propose(channel: Channel, expiresAt?: number): Promise<Candidate> {
+		const pluginInstanceId = await this.plugins.switchOn(channel),
+			item = this.f.candidate({
+				channel,
+				account: (account) => ({ ...account, pluginInstanceId }),
+				...(expiresAt !== undefined && { expiresAt }),
+			}),
+			{ snapshot } = item.input;
+		if (snapshot.kind === "chat") Object.assign(snapshot.chat, { channelId: "C0DYTEST01" });
+		this.f.target.propose(this.f.device.peer, item.input);
 		this.f.native.store.write((tx) =>
-			this.#port.options.vault.createInTransaction(tx, owner, credential("chat")),
+			this.#port.options.vault.createInTransaction(tx, credentialOf(item), credential(channel)),
 		);
-		return { id };
+		return item;
+	}
+	/** Gives the hub another footer, as its next start reads it from the policy. */
+	setFooter(footer: string): void {
+		Object.assign(this.f.footerPolicy, captureNativeOutboxFooterPolicy({ footer }));
 	}
 	/** Claims the item when it is due and leaves its attempt at this step, as a crash would. */
 	async leave(item: ApprovedItem, step: "ISSUED" | "REDEEMED" | "SENDING"): Promise<void> {
@@ -322,6 +338,12 @@ export class SendHub {
 	state({ id }: Pick<ApprovedItem, "id">): { state: unknown; reason: unknown } {
 		const row = itemRow(this.f, id);
 		return { state: row.state, reason: JSON.parse(String(row.payload)).stateReason };
+	}
+	stored(id: string): NativeProposalRecord {
+		const { target } = this.f,
+			record = target.write((tx) => target.get(tx, id));
+		if (!record) throw new Error("DYTEST item missing");
+		return record;
 	}
 	attempts(): { outboxId: string; state: string }[] {
 		return this.f.native.store.read((db) =>
