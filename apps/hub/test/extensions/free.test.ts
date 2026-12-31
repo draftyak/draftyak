@@ -688,6 +688,23 @@ describe("production code", () => {
 		expect(naming).toEqual([]);
 	});
 
+	it("hands a backup target neither hub state nor plugin KV: only its contract and the registry name one", () => {
+		const naming = productionFiles(root).filter((file) =>
+			/BackupTarget|providers\(\s*\Wbackup\W/.test(readFileSync(path.join(root, file), "utf8")),
+		);
+		const registry = path.join("apps", "hub", "src", "extensions", "registry.ts");
+		const contract = path.join("packages", "extensions", "src");
+		expect(naming).toEqual([
+			registry,
+			path.join(contract, "points", "backup.ts"),
+			path.join(contract, "registry.ts"),
+		]);
+		// The one way to deliver to a target is declared there and never called.
+		expect(
+			readFileSync(path.join(root, registry), "utf8").match(/\bputNativeBackupTarget\b/g),
+		).toHaveLength(1);
+	});
+
 	it("lists the package only as a hub devDependency", () => {
 		const fakeCommercial = /(?<![\w-])fake-commercial(?![\w-])/i;
 		for (const text of ["link:../../packages/fake-commercial", "file:../Fake-Commercial"])
