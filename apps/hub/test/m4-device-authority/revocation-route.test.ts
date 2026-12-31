@@ -28,6 +28,18 @@ const done = (reapproval = 0) => ({ status: "200", body: { revoked: true, reappr
 const unchanged = { status: "200", body: { revoked: false, reapproval: 0 } };
 const revocations = (hub: DeviceHub): number =>
 	hub.audit().filter((action) => action === "device.revoked").length;
+const refusal = (answer: string, by: PairedDevice, device: string) => ({
+	action: `device.revocation_refused.${answer}`,
+	actor: `device ${by.id}`,
+	refs: JSON.stringify({ device }),
+});
+/** Every refused PIN in the audit log. */
+const refusals = ({ session }: DeviceHub): ReturnType<typeof refusal>[] =>
+	session.store.read((db) =>
+		db.all(
+			"SELECT action,actor_kind || ' ' || actor_id AS actor,refs FROM main.audit_events WHERE action GLOB 'device.revocation_refused.*' ORDER BY seq",
+		),
+	);
 
 describe("revoking a device from another device", { concurrent: false }, () => {
 	let hub: DeviceHub;
@@ -132,6 +144,32 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 		expect(revocations(hub)).toBe(1);
 	});
 
+	it("records each refused PIN with the device that sent it, also while the PIN is locked", async () => {
+		const [lost, other] = [await approver(), await approver()];
+		const wrong = refused("403", "PIN_INVALID");
+		const locked = refused("429", "PIN_LOCKED");
+		await serve(async ({ port }) => {
+			for (const [by, device, pin, answer] of [
+				[hub.owner, lost.id, WRONG_PIN, wrong],
+				[other, UNKNOWN, WRONG_PIN, wrong],
+				[other, hub.owner.id, WRONG_PIN, wrong],
+				[lost, lost.id, WRONG_PIN, wrong],
+				[other, lost.id, WRONG_PIN, locked],
+				[hub.owner, other.id, PIN, locked],
+			] as const)
+				expect(await revoke(port, by, device, pin)).toEqual(answer);
+		});
+		expect(refusals(hub)).toEqual([
+			refusal("pin_invalid", hub.owner, lost.id),
+			refusal("pin_invalid", other, UNKNOWN),
+			refusal("pin_invalid", other, hub.owner.id),
+			refusal("pin_invalid", lost, lost.id),
+			refusal("pin_locked", other, lost.id),
+			refusal("pin_locked", hub.owner, other.id),
+		]);
+		expect(revocations(hub)).toBe(0);
+	});
+
 	it("refuses a malformed or oversized request without checking its PIN", async () => {
 		const lost = await approver();
 		await serve(async ({ port }) => {
@@ -153,6 +191,7 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 			expect(await revoke(port, hub.owner, lost.id)).toEqual(done());
 		});
 		expect(hub.audit()).not.toContain("pin.failed");
+		expect(refusals(hub)).toEqual([]);
 	});
 
 	it("keeps the last approver, and refuses a device without the right", async () => {
@@ -172,6 +211,7 @@ describe("revoking a device from another device", { concurrent: false }, () => {
 		expect(hub.held(hub.owner)).toContain("approve");
 		expect(revocations(hub)).toBe(2);
 		expect(hub.audit().slice(before.length)).not.toContain("pin.failed");
+		expect(refusals(hub)).toEqual([]);
 	});
 
 	it("lets the last approver leave once a recovery is running", async () => {

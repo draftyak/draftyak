@@ -4,8 +4,17 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { DeviceHub, PairedDevice } from "./fixture.ts";
 
 requireLoopbackNetworkGuard();
-const [{ deviceHub, PIN, refusal, WRONG_PIN }, { seedColleague, seedItem, storedItem }] =
-	await Promise.all([import("./fixture.ts"), import("./outbox-rows.ts")]);
+const [
+	{ deviceHub, PIN, refusal, WRONG_PIN },
+	{ seedColleague, seedItem, storedItem },
+	{ openEncrypted },
+	{ nativeBinding },
+] = await Promise.all([
+	import("./fixture.ts"),
+	import("./outbox-rows.ts"),
+	import("../../src/store/open.ts"),
+	import("../store/helpers.ts"),
+]);
 
 const DESKTOP = ["read", "draft", "organize", "approve", "admin"];
 const count = (items: readonly string[], item: string): number =>
@@ -165,6 +174,34 @@ describe("revoking a device", { concurrent: false }, () => {
 		});
 		expect(await refusal(() => revoke(lost, hub.owner.id))).toBe("PEER_REFUSED");
 		expect(hub.audit()).toEqual([...settled, "pin.verified"]);
+	});
+
+	it("refuses a wrong PIN also when the log can't take it, and records only what it checked", async () => {
+		const lost = await approver();
+		const { filename, key } = hub.transport;
+		const db = openEncrypted({ filename, nativeBinding }, key);
+		const settled = hub.audit();
+		try {
+			for (const [statement, code, recorded] of [
+				["UPDATE ON approval_pins", "PIN_REQUIRED", []],
+				[
+					"INSERT ON audit_events WHEN NEW.action GLOB 'device.*'",
+					"PIN_INVALID",
+					["pin.failed", "pin.failed"],
+				],
+			] as const) {
+				db.exec(
+					`CREATE TRIGGER dytest_fault BEFORE ${statement} BEGIN SELECT RAISE(ABORT,'DYTEST fault'); END`,
+				);
+				expect(await refusal(() => revoke(hub.owner, lost.id, WRONG_PIN))).toBe(code);
+				db.exec("DROP TRIGGER dytest_fault");
+				expect(hub.audit()).toEqual([...settled, ...recorded]);
+			}
+		} finally {
+			db.exec("DROP TRIGGER IF EXISTS dytest_fault");
+			db.close();
+		}
+		expect(await revoke(hub.owner, lost.id)).toEqual({ revoked: true, reapproval: 0 });
 	});
 
 	it("never removes the last approver, neither at the hub nor from its own device", async () => {

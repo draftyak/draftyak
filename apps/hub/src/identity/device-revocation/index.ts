@@ -1,11 +1,13 @@
+import { AuditChain } from "../../audit/chain.ts";
 import { Authorizer } from "../../authz/authorizer.ts";
 import { plainRecord } from "../../authz/decide.ts";
-import { AuthzError } from "../../authz/errors.ts";
+import { AuthzError, deviceApiError } from "../../authz/errors.ts";
 import { closeNativeDeviceConnections, type NativeDevicePeer } from "../../authz/native-peer.ts";
 import { revokePinScope } from "../../authz/scopes.ts";
 import { appendDevicesChangedInTransaction, EventLog } from "../../events/log.ts";
 import { WorkDatabase } from "../../jobs/database.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
+import { newId } from "../../kernel/ids.ts";
 import type { MasterKey } from "../../kernel/master-key.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../../store/store.ts";
 import { type AuthorityLifetime, refuseUnlessNamed } from "../device-confirmation/index.ts";
@@ -17,7 +19,7 @@ import {
 } from "../devices.ts";
 import { isLastApprover } from "../devices-rows.ts";
 import { forgetDeviceOperations } from "../pending-admin/records.ts";
-import { PinService } from "../pin.ts";
+import { type PinProof, PinService } from "../pin.ts";
 import { decideAboutApprover, type EndApprovals } from "./approvals.ts";
 
 export interface RevokedDevice {
@@ -36,6 +38,8 @@ export interface NativeDeviceRevocation {
 }
 
 const read = HubStore.prototype.read;
+const write = HubStore.prototype.write;
+const append = AuditChain.prototype.append;
 const registryState = DeviceRegistry.prototype.state;
 const registryFacts = DeviceRegistry.prototype.facts;
 const revokeDevice = DeviceRegistry.prototype.revoke;
@@ -110,12 +114,33 @@ export function createDeviceRevocation(
 			throw new AuthzError("CANDIDATE_INVALID");
 		const { device, pin } = input;
 		const scope = revokePinScope(device);
-		const { devices, pins } = lifetime.active();
+		const { audit, devices, pins } = lifetime.active();
 		const authorizer = new Authorizer(devices);
 		const approver = (db: SqlReader): DeviceGrant =>
 			requirePeer.call(authorizer, db, peer, "approve");
-		const { userId } = read.call(store, approver) as DeviceGrant;
-		const proof = await verifyPin.call(pins, userId, pin, scope);
+		const { deviceId, userId } = read.call(store, approver) as DeviceGrant;
+		let proof: PinProof;
+		try {
+			proof = await verifyPin.call(pins, userId, pin, scope);
+		} catch (error) {
+			const refusal = deviceApiError(error);
+			// A hub that couldn't check the PIN has refused nobody.
+			if (refusal !== "UNAVAILABLE")
+				try {
+					write.call(store, (tx: SqlTransaction) =>
+						append.call(audit, tx, {
+							id: newId(),
+							at: clock.wallMs(),
+							action: `device.revocation_refused.${refusal.toLowerCase()}`,
+							actor: { kind: "device", id: deviceId },
+							refs: { device },
+						}),
+					);
+				} catch {
+					/* The refusal stands without its audit record. */
+				}
+			throw error;
+		}
 		try {
 			return decide(device, (tx) => ({ kind: "device", id: approver(tx).deviceId, proof }), {
 				answering: peer,
