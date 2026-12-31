@@ -1891,6 +1891,22 @@ describe("workflow policy", () => {
 			"",
 		],
 		[
+			"head repository",
+			`HEAD_REPO: \${{ github.event.pull_request.head.repo.full_name }}`,
+			`HEAD_REPO: \${{ github.repository }}`,
+		],
+		[
+			"base repository",
+			`BASE_REPO: \${{ github.repository }}`,
+			`BASE_REPO: \${{ github.event.pull_request.head.repo.full_name }}`,
+		],
+		[
+			"head branch",
+			`HEAD_REF: \${{ github.event.pull_request.head.ref }}`,
+			`HEAD_REF: \${{ github.event.pull_request.title }}`,
+		],
+		["missing head branch", `          HEAD_REF: \${{ github.event.pull_request.head.ref }}\n`, ""],
+		[
 			"extra environment",
 			"      - id: areas\n        env:",
 			"      - id: areas\n        env:\n          EXTRA: value",

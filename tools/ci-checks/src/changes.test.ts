@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
 import { HELPERS } from "../../verify/lib/bootstrap.ts";
 import { step as reservedStep } from "../../verify/steps/reserved.ts";
 import { sourceCopies } from "../test/source-copies.ts";
@@ -14,6 +14,7 @@ import {
 	classify,
 	consumingSpikes,
 	gateTests,
+	isForward,
 	RESERVED_INVENTORY,
 	reservedControl,
 	reservedControls,
@@ -1004,11 +1005,11 @@ describe("the gate's slow tests", () => {
 	];
 	const named = (file: string): boolean => file === "apps/hub/test/named.ts";
 	const pull = (files: readonly string[] | null): boolean =>
-		gateTests("pull_request", files, named);
+		gateTests("pull_request", files, named, false);
 
 	it("run outside pull requests, and for a pull request whose files no diff gave", () => {
 		for (const event of ["push", "workflow_dispatch", ""]) {
-			expect([event, gateTests(event, product, named)]).toEqual([event, true]);
+			expect([event, gateTests(event, product, named, false)]).toEqual([event, true]);
 		}
 		expect(pull(null)).toBe(true);
 		expect(pull([])).toBe(true);
@@ -1017,6 +1018,28 @@ describe("the gate's slow tests", () => {
 	it("are left out when only documents and product code changed", () => {
 		for (const file of product) expect([file, pull([file])]).toEqual([file, false]);
 		expect(pull(product)).toBe(false);
+	});
+
+	it("run for a forward whatever it changes, which only a sync- branch of this repository is", () => {
+		const own = "draftyak/draftyak";
+		const name = "sync-m3-from-m2-20261231";
+		for (const [says, headRef, headRepo, baseRepo] of [
+			[true, name, own, own],
+			[true, "sync-m1b-from-m1-20261231-r2", own, own],
+			[false, name, "someone/draftyak", own],
+			// GitHub names no repository for a deleted fork.
+			[false, name, "", own],
+			[false, name, "", ""],
+			[false, name, undefined, undefined],
+			[false, "syncopate-x", own, own],
+			[false, "m3-sync-x", own, own],
+			[false, "Sync-m3-from-m2-20261231", own, own],
+			[false, "", own, own],
+		] as const) {
+			const forward = isForward({ headRef, headRepo, baseRepo });
+			const run = gateTests("pull_request", product, named, forward);
+			expect([headRef, headRepo, baseRepo, run]).toEqual([headRef, headRepo, baseRepo, says]);
+		}
 	});
 
 	it("run for one change to anything they read beside product code", () => {
@@ -1455,6 +1478,30 @@ describe("reserved suites required", () => {
 		expect(said({ ...pull, base: "" }, "pull_request")).toBe("true");
 		expect(said(merged(repo, product, reviewed), "pull_request")).toBe("true");
 		expect(said(merged(repo, reviewed, tool), "pull_request")).toBe("true");
+	});
+
+	it("writes that the gate's slow tests run for a forward, by the branch and the repositories a step is given", () => {
+		// The command starts with this process's environment.
+		onTestFinished(() => {
+			delete process.env.BASE_REPO;
+			delete process.env.HEAD_REPO;
+			delete process.env.HEAD_REF;
+		});
+		const repo = repository();
+		const product = repo.commit(2, { "apps/a/src/a.ts": "export const a = 1;\n" });
+		const pull = merged(repo, repo.first, product);
+		const own = "draftyak/draftyak";
+		for (const [event, headRef, headRepo, says] of [
+			["pull_request", "sync-m3-from-m2-20261231", own, "true"],
+			["pull_request", "sync-m3-from-m2-20261231", "someone/draftyak", "false"],
+			["pull_request", "syncopate-x", own, "false"],
+			["pull_request", "m3-sync-x", own, "false"],
+			["push", "", "", "true"],
+		] as const) {
+			Object.assign(process.env, { BASE_REPO: own, HEAD_REPO: headRepo, HEAD_REF: headRef });
+			const said = outputValues(commandOutputs(pull, event))["gate-tests"];
+			expect([event, headRef, headRepo, said]).toEqual([event, headRef, headRepo, says]);
+		}
 	});
 
 	it("requires them for a renamed, moved, deleted or mode-changed control and a reserved path moved out of its root", () => {

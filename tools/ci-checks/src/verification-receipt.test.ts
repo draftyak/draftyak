@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { sourceCopies } from "../test/source-copies.ts";
 import { tempRepo } from "../test/temp-repo.ts";
-import { areaNames, classify, reservedRequired } from "./changes.ts";
+import { areaNames, classify, gateTests, isForward, reservedRequired } from "./changes.ts";
 import { UsageError } from "./lib.ts";
 import {
 	buildReceipt,
@@ -385,6 +385,27 @@ describe("CI verification receipts", () => {
 		};
 		expect(row("true")).toContain("| Gate's slow tests selected | yes |");
 		expect(row("false")).toContain("| Gate's slow tests selected | no |");
+	});
+
+	it("refuses a forward's run that left the gate's slow tests out, whatever it changes", () => {
+		const without = (headRepo: string) => {
+			const forward = isForward({
+				headRef: "sync-m3-from-m2-20261231",
+				headRepo,
+				baseRepo: "example/project",
+			});
+			const selected = gateTests("pull_request", ["apps/hub/src/a.ts"], () => false, forward);
+			const jobs = needs();
+			jobs.changes.outputs["gate-tests"] = String(selected);
+			skip(jobs, "windows-gate-tests");
+			const { passed, problems } = buildReceipt(input({}, jobs));
+			return { passed, problems };
+		};
+		expect(without("example/project")).toEqual({
+			passed: false,
+			problems: ["windows-gate-tests: skipped"],
+		});
+		expect(without("someone/project")).toEqual({ passed: true, problems: [] });
 	});
 
 	it.each(baseRequiredJobNames)(
