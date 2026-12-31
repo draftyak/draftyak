@@ -18,6 +18,7 @@ use draftyak_transport::{
     device_events::{DeviceEvent, ResetReason},
     device_request::PRODUCT_ROUTES,
 };
+use zeroize::Zeroizing;
 
 use super::*;
 use crate::{
@@ -70,16 +71,23 @@ impl Profile {
     pub(crate) async fn launch(&self) -> App {
         App::launch(&self.records, PROFILE).await
     }
+    pub(crate) fn data(&self) -> PathBuf {
+        self.root.join("draftyak")
+    }
     pub(crate) fn start(&self, app: &App) -> Running {
+        self.start_with(app, None)
+    }
+    /// A new hub takes the recovery code that its first start brings.
+    pub(crate) fn start_with(&self, app: &App, code: Option<[u8; 20]>) -> Running {
         let program = env::current_exe().expect("find this test program");
         let resources = program.ancestors().nth(2).expect("the build folder");
-        let data = self.root.join("draftyak");
+        let data = self.data();
         let launch = HubLaunch::bundled(resources, &data, env::vars_os());
         let records = self.records.clone();
         let material = HubStartMaterial::new(
             move || Some(data.clone()),
             move || records.open_master_key(KEY),
-            Box::new(|_| Ok(None)),
+            Box::new(move |_| Ok(code.map(Zeroizing::new))),
             app.secret.clone(),
         );
         let last = material.last_refusal();
