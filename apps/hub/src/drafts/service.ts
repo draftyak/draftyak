@@ -1,5 +1,9 @@
-import type { ParsedMail } from "@draftyak/content";
-import { selectEmailReplyTargets } from "@draftyak/content/reply-targets";
+import type { ParsedMail, ParsedMailbox } from "@draftyak/content";
+import {
+	type EmailReplyMode,
+	type EmailReplySelection,
+	selectEmailReplyTargets,
+} from "@draftyak/content/reply-targets";
 import type { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Draft, type DraftContent } from "@draftyak/protocol/entities/draft";
 import { flagsHash } from "@draftyak/protocol/flags";
@@ -65,6 +69,11 @@ interface Stored {
 	readonly conversationId: string;
 	readonly account: MetadataAccountRef;
 	readonly ownAddress: string;
+	/**
+	 * Set when this mail is answered in place of the owner's own: those whom that one went to.
+	 * Nobody else gets the reply.
+	 */
+	readonly sentTo?: ReadonlySet<string>;
 }
 type EmailContent = Extract<DraftContent, { channel: "email" }>;
 interface OwnedDraft {
@@ -156,6 +165,15 @@ const addressed = (mail: ParsedMail): ParsedMail =>
 		? mail
 		: { ...mail, replyTo: mail.to, replyToHeaderCount: mail.to.length > 0 ? 1 : 0 };
 
+const chooseTargets = (mail: ParsedMail, mode: EmailReplyMode, own: string): EmailReplySelection =>
+	selectEmailReplyTargets(addressed(mail), mode, ownAddresses(mail, own));
+
+/** The mail with only those in To and Cc whom the owner's own mail went to as well. */
+function sharedWith(mail: ParsedMail, sentTo: ReadonlySet<string>): ParsedMail {
+	const shared = ({ address }: ParsedMailbox): boolean => sentTo.has(address.toLowerCase());
+	return { ...mail, to: mail.to.filter(shared), cc: mail.cc.filter(shared) };
+}
+
 /** Starts and discards the owner's drafts. Nothing here proposes, approves or sends one. */
 export class NativeDraftService {
 	readonly #stores: DraftServiceStores;
@@ -202,14 +220,32 @@ export class NativeDraftService {
 			ownAddress: address,
 		};
 	}
-	/** A reply to the owner's own mail answers the thread's newest mail of somebody else, if any. */
+	#mail(scope: WorkScope, { account, messageId }: Stored): ParsedMail | undefined {
+		return original.readParsed.call(this.#stores.parsed, scope, account, messageId)?.mail;
+	}
+	#open(tx: SqlTransaction, { account, providerId }: Stored): NativeRevision | undefined {
+		const { accountId } = account;
+		return original.openReply.call(this.#stores.replies, tx, { accountId, providerId });
+	}
+	/**
+	 * A reply to the owner's own mail answers the thread's newest received mail, if that leads to
+	 * nobody but those whom the owner's mail went to: anybody can write into a thread, in any name.
+	 * Otherwise it follows up on the owner's mail.
+	 */
 	#answering(scope: WorkScope, tx: SqlTransaction, owner: Owner, named: Stored): Stored {
-		const { account, conversationId, messageId } = named;
-		const record = original.readParsed.call(this.#stores.parsed, scope, account, messageId);
-		if (record?.mail.direction !== "outbound") return named;
+		const sent = this.#mail(scope, named);
+		if (sent?.direction !== "outbound") return named;
+		const { account, conversationId, ownAddress } = named;
 		const { accountId, generation } = account;
 		const row = tx.get<{ id: string }>(NEWEST_RECEIVED, [conversationId, accountId, generation]);
-		return (row && this.#stored(tx, owner, row.id)) ?? named;
+		const newest = row && this.#stored(tx, owner, row.id);
+		const mail = newest && this.#mail(scope, newest);
+		if (newest === undefined || mail === undefined) return named;
+		const sentTo = new Set([...sent.to, ...sent.cc].map(({ address }) => address.toLowerCase()));
+		const reply = chooseTargets(mail, "reply", ownAddress);
+		return reply.status === "selected" && reply.to.every((to) => sentTo.has(to.toLowerCase()))
+			? { ...newest, sentTo }
+			: named;
 	}
 	#changed(scope: WorkScope, owner: Owner, { accountId, channel, draftId }: DraftBinding): void {
 		original.appendEvent.call(this.#stores.events, scope, {
@@ -297,16 +333,13 @@ export class NativeDraftService {
 			if (named === undefined) return undefined;
 			const { messageId } = named;
 			const found = this.#answering(scope, tx, owner, named);
-			const { providerId, conversationId, account, ownAddress } = found;
-			const { replies, parsed } = this.#stores;
-			const { accountId } = account;
-			const open = original.openReply.call(replies, tx, { accountId, providerId });
+			const { conversationId, ownAddress, sentTo } = found;
+			const open = this.#open(tx, found);
 			const existing = open && ({ outcome: "existing", messageId, current: shown(open) } as const);
 			if (open !== undefined && !untouched(open)) return existing;
-			const mail = original.readParsed.call(parsed, scope, account, found.messageId)?.mail;
+			const mail = this.#mail(scope, found);
 			if (mail === undefined) return existing;
-			const own = ownAddresses(mail, ownAddress);
-			const chosen = selectEmailReplyTargets(addressed(mail), mode, own);
+			const chosen = chooseTargets(sentTo ? sharedWith(mail, sentTo) : mail, mode, ownAddress);
 			if (chosen.status === "refused")
 				return { outcome: "refused", messageId, reason: chosen.code };
 			const content = replyContent(mail.subject, chosen);

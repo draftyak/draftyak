@@ -79,7 +79,8 @@ const receive = (name: string, at: number, mail: ReceivedMail = {}): Promise<Nat
 	});
 const facts = (current: NativeRevision) =>
 	native.store.write((tx) => set.providers.facts(tx, bindingOf(current), current));
-const reply = (messageId: string, mode: "reply" | "reply-all" = "reply") => {
+const MODES = ["reply", "reply-all"] as const;
+const reply = (messageId: string, mode: (typeof MODES)[number] = "reply") => {
 	const { database, accounts, events, parsed, revisions, replies } = box;
 	const service = new NativeDraftService({
 		database,
@@ -92,6 +93,22 @@ const reply = (messageId: string, mode: "reply" | "reply-all" = "reply") => {
 	});
 	return database.write((scope) => service.startReply(scope, { messageId, mode }));
 };
+const started = (...input: Parameters<typeof reply>): NativeRevision => {
+	const result = reply(...input);
+	if (result?.outcome !== "created") return expect.unreachable(`not created: ${result?.outcome}`);
+	const { id: draftId, accountId, conversationId } = result.current.draft;
+	return native.store.write((tx) =>
+		box.revisions.currentInTransaction(tx, {
+			draftId,
+			accountId,
+			conversationId,
+			channel: "email",
+		}),
+	);
+};
+/** The message that the draft answers. */
+const answered = (current: NativeRevision): string =>
+	native.store.write((tx) => box.replies.answeredIdInTransaction(tx, bindingOf(current)));
 const rows = (): unknown[] =>
 	native.store.read((sql) =>
 		sql.all("SELECT provider_id AS id,kind FROM main.content_own_mail WHERE account_id=?", [
@@ -216,7 +233,11 @@ describe("a thread with the owner's own mail", () => {
 		await receive("old", 1000, { from: "Old <old@example.invalid>" });
 		await receive("new", 2000);
 		proven("DYTEST-own", mailId("own"));
-		const own = await receive("own", 3000, { from: OWNER, to: "old@example.invalid" });
+		const own = await receive("own", 3000, {
+			from: OWNER,
+			to: "old@example.invalid",
+			headers: [`Message-ID: ${mailId("own")}`, `Cc: ${STRANGER}`],
+		});
 		const result = reply(own.messageId);
 		expect(result).toMatchObject({
 			outcome: "created",
@@ -224,6 +245,92 @@ describe("a thread with the owner's own mail", () => {
 			current: { revision: { content: { to: ["sender@example.invalid"], cc: [] } } },
 		});
 		expect(reply(own.messageId)?.outcome).toBe("existing");
+	});
+
+	it.each<[string, ReceivedMail, ReceivedMail, string]>([
+		[
+			"in another spelling of the address",
+			{ to: "SENDER@example.invalid" },
+			{ from: "Sender@EXAMPLE.invalid" },
+			"Sender@example.invalid",
+		],
+		[
+			"with a Reply-To that names the owner too",
+			{},
+			{ headers: [`Reply-To: ${OWNER}, sender@example.invalid`] },
+			"sender@example.invalid",
+		],
+		[
+			"for everybody on a list",
+			{ to: "list@example.invalid" },
+			{ from: "member@example.invalid", headers: ["Reply-To: list@example.invalid"] },
+			"list@example.invalid",
+		],
+	])("answers a recipient of the owner's mail %s", async (_name, mail, answer, to) => {
+		open();
+		const own = await receive("own", 1000, { ...SENT, ...mail });
+		const newest = await receive("answer", 2000, answer);
+		const current = started(own.messageId);
+		expect(current.revision.content).toMatchObject({ to: [to], cc: [] });
+		expect(answered(current)).toBe(newest.messageId);
+	});
+
+	it.each<[string, ReceivedMail]>([
+		["to somebody whom it didn't go to", { from: "other@example.invalid" }],
+		["to a stranger, in a recipient's name", { headers: ["Reply-To: other@example.invalid"] }],
+		[
+			"to a recipient and a stranger",
+			{ headers: ["Reply-To: sender@example.invalid, other@example.invalid"] },
+		],
+		[
+			"to a stranger, in the owner's name",
+			{ from: OWNER, headers: ["Reply-To: other@example.invalid"] },
+		],
+		["to the owner", { from: OWNER }],
+		[
+			"to an unclear address",
+			{ headers: ["Reply-To: sender@example.invalid", "Reply-To: sender@example.invalid"] },
+		],
+	])("follows up on the owner's mail when an answer to the newest would go %s", async (_, mail) => {
+		for (const mode of MODES) {
+			open();
+			await receive("first", 1000);
+			const own = await receive("own", 2000, { ...SENT, headers: [`Cc: ${OWNER}`] });
+			await receive("newest", 3000, mail);
+			const current = started(own.messageId, mode);
+			expect(current.revision.content).toMatchObject({ to: ["sender@example.invalid"], cc: [] });
+			expect(answered(current)).toBe(own.messageId);
+		}
+	});
+
+	it("leaves strangers out of a reply to all, but not when their mail is chosen itself", async () => {
+		open();
+		const own = await receive("own", 1000, { ...SENT, headers: ["Cc: second@example.invalid"] });
+		const newest = await receive("answer", 2000, {
+			to: `${OWNER}, Second@example.invalid, third@example.invalid`,
+			headers: ["Cc: fourth@example.invalid"],
+		});
+		const current = started(own.messageId, "reply-all");
+		expect(answered(current)).toBe(newest.messageId);
+		const to = ["sender@example.invalid", "Second@example.invalid"];
+		expect(current.revision.content).toMatchObject({ to, cc: [] });
+		expect(started(newest.messageId, "reply-all").revision.content).toMatchObject({
+			to: [...to, "third@example.invalid"],
+			cc: ["fourth@example.invalid"],
+		});
+	});
+
+	it("passes over newer mail that lies in the trash or in spam", async () => {
+		open();
+		const own = await receive("own", 1000, SENT);
+		const answer = await receive("answer", 2000);
+		for (const label of ["TRASH", "SPAM"]) {
+			// With another date it would have to be parsed again after its new label.
+			const junk = await receive(label, 990_000);
+			box.relabel(junk, [label]);
+			expect(box.read(junk)?.mail).toEqual(junk.mail);
+		}
+		expect(answered(started(own.messageId))).toBe(answer.messageId);
 	});
 
 	it("is followed up to whom the owner's mail went, as long as nobody else has written", async () => {
@@ -244,6 +351,26 @@ describe("a thread with the owner's own mail", () => {
 			box.revisions.currentInTransaction(tx, { ...bound, conversationId, channel: "email" }),
 		);
 		expect(facts(current)?.inboundWatermark).toBeNull();
+	});
+
+	it.each<[string, ReceivedMail]>([
+		["to himself", { to: OWNER }],
+		[
+			"to hidden recipients",
+			{ to: "undisclosed-recipients:;", headers: ["Bcc: hidden@example.invalid"] },
+		],
+	])("doesn't lead to somebody else in the thread when the owner wrote %s", async (_name, mail) => {
+		open();
+		await receive("first", 1000);
+		const own = await receive("own", 2000, { ...SENT, ...mail });
+		expect(own.mail.direction).toBe("outbound");
+		const { messageId } = own;
+		for (const mode of MODES)
+			expect(reply(messageId, mode)).toEqual({
+				outcome: "refused",
+				messageId,
+				reason: "NO_RECIPIENTS",
+			});
 	});
 
 	it("can't be answered when the owner wrote only to himself", async () => {
