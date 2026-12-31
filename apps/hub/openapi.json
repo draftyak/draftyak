@@ -6748,6 +6748,7 @@
               "conflict",
               "locked",
               "busy",
+              "syncing",
               "incomplete",
               "unreadable",
               "refused"

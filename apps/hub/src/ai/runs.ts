@@ -125,6 +125,7 @@ const renew = JobQueue.prototype.renew;
 const complete = JobQueue.prototype.complete;
 const cancel = JobQueue.prototype.cancel;
 const getJob = JobQueue.prototype.get;
+const watchJobs = JobQueue.prototype.watch;
 const assertQueueDatabase = JobQueue.prototype.assertDatabase;
 
 function hash(value: unknown): string {
@@ -286,6 +287,16 @@ export class NativeDraftRuns {
 			return interrupted.length;
 		});
 	}
+	/** Whether the account's one job is a draft run. */
+	#atWork(scope: WorkScope, accountId: string): boolean {
+		const sql = sqlFor.call(this.#database, scope);
+		const run = "SELECT 1 FROM main.draft_runs WHERE account_id=? AND state='RUNNING'";
+		return sql.get(run, [accountId]) !== undefined;
+	}
+	/** Calls `changed` whenever a job of the account has ended, until the returned function is called. */
+	watch(accountId: string, changed: () => void): () => void {
+		return watchJobs.call(this.#queue, accountId, changed);
+	}
 	start(scope: WorkScope, input: DraftRunStart): DraftRun {
 		return this.#mutate(scope, () => {
 			const run: DraftRunStart = {
@@ -307,7 +318,8 @@ export class NativeDraftRuns {
 				maxAttempts: 1,
 			});
 			const lease = claim.call(this.#queue, scope, run.accountId, run.id);
-			if (!lease) throw new DraftingError("DRAFT_BUSY");
+			if (!lease)
+				throw new DraftingError(this.#atWork(scope, run.accountId) ? "DRAFT_BUSY" : "ACCOUNT_BUSY");
 			sqlFor
 				.call(this.#database, scope)
 				.run(

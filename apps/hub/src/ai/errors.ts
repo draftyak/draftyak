@@ -3,6 +3,8 @@ import type { DraftRunFailure } from "./runs.ts";
 export type DraftingCode =
 	| "DRAFT_UNAVAILABLE"
 	| "DRAFT_BUSY"
+	/** The account's one job is another one than a draft, such as a page of its mail. */
+	| "ACCOUNT_BUSY"
 	| "DRAFT_CHANGED"
 	| "DRAFT_CANCELLED"
 	/** The draft can take no further author or revision, so no answer could be kept. */

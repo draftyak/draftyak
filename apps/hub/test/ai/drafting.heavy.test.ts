@@ -675,7 +675,7 @@ describe("a run", () => {
 	it("waits for its turn on the account", async () => {
 		const sync = f.lease();
 		const before = f.started();
-		expect(await refused(() => begin([reply()]))).toMatchObject({ code: "DRAFT_BUSY" });
+		expect(await refused(() => begin([reply()]))).toMatchObject({ code: "ACCOUNT_BUSY" });
 		expect(f.started()).toBe(before);
 		f.native.database.write((scope) => f.native.queue.complete(scope, sync));
 

@@ -2,6 +2,7 @@ import { setImmediate as turn } from "node:timers/promises";
 import type { AiProfile } from "@draftyak/protocol/manifest/ai-http";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
+	DRAFT_ASK_WAIT_MS,
 	type DraftAskAnswer,
 	DraftingService,
 	type DraftingServiceParts,
@@ -17,6 +18,7 @@ import {
 	nativePeerSpki,
 } from "../../src/authz/native-peer.ts";
 import type { DraftBinding } from "../../src/drafts/revisions.ts";
+import type { JobLease } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import type { ProviderConsentTarget } from "../../src/policy/consent.ts";
 import { holdsAny } from "../credentials/helpers.ts";
@@ -66,6 +68,7 @@ beforeAll(async () => {
 	f = await draftingFixture();
 });
 afterEach(async () => {
+	vi.useRealTimers();
 	vi.restoreAllMocks();
 	await Promise.all(services.splice(0).map((service) => service.close()));
 });
@@ -258,6 +261,22 @@ describe("an ask", () => {
 		expect(service.read(f.native.peer, next.id)?.state).toBe("SUCCEEDED");
 	});
 
+	it("waits for a provider that still has to let go of a stopped run", async () => {
+		const late = Promise.withResolvers<ReturnType<typeof reply>>();
+		const provider = scripted([() => late.promise, silent]);
+		const service = open(f, provider);
+		const stopped = runOf(await askFor(service, f.draft()));
+		await until(() => provider.requests.length === 1);
+		expect(await service.stop(f.native.peer, stopped.id)).toMatchObject({ state: "CANCELLED" });
+		const before = f.started();
+		const asked = askFor(service, f.draft());
+		await turn();
+		expect(f.started()).toBe(before);
+		late.resolve(reply());
+		await service.stop(f.native.peer, runOf(await asked).id);
+		expect(f.started()).toBe(before + 1);
+	});
+
 	it("starts one run when two asks for a draft wait for the provider together", async () => {
 		const binding = f.draft();
 		const provider = scripted([silent]);
@@ -400,6 +419,110 @@ describe("an ask", () => {
 				},
 			}),
 		).rejects.toBe(gone);
+		expect(f.started()).toBe(before);
+	});
+});
+
+describe("an ask while the hub fetches the account's mail", () => {
+	const nothing = { refusal: null, run: null };
+	const complete = (page: JobLease): void =>
+		f.native.database.write((scope) => f.native.queue.complete(scope, page));
+	/** As in a sync, the end of one page's job stores the next one's, and here `claim` takes it. */
+	const nextPage = (page: JobLease, claim: boolean): JobLease | undefined =>
+		f.native.database.write((scope) => {
+			const { queue, ref } = f.native;
+			queue.complete(scope, page);
+			const next = { id: newId(), accountId: ref.accountId, ownerId: f.ownerId, refId: newId() };
+			queue.enqueue(scope, { ...next, kind: "sync" });
+			return claim ? queue.claim(scope, ref.accountId) : undefined;
+		});
+	const due = (): JobLease | undefined =>
+		f.native.database.write((scope) => f.native.queue.claim(scope, f.native.ref.accountId));
+
+	it("gets its turn between two pages", async () => {
+		const service = open(f, scripted([silent]));
+		const page = f.lease();
+		const before = f.started();
+		const asked = [askFor(service, f.draft()), askFor(service, f.draft())];
+		await turn();
+		expect(f.started()).toBe(before);
+		nextPage(page, false);
+		// The job runner looks for the next page in the event loop's next turn.
+		await turn();
+		expect(due()).toBeUndefined();
+		const answers = await Promise.all(asked);
+		expect(f.started()).toBe(before + 1);
+		const started = answers.findIndex((one) => typeof one === "object" && one.run !== null);
+		expect(answers[1 - started]).toEqual({ outcome: "busy", ...nothing });
+		await service.stop(f.native.peer, runOf(answers[started]).id);
+		complete(due() ?? expect.unreachable());
+	});
+
+	it("says so once its request can't wait any longer", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+		const service = open(f, scripted([]));
+		const before = f.started();
+		const page = f.lease();
+		const answered = vi.fn();
+		const asked = askFor(service, f.draft());
+		void asked.then(answered);
+		await vi.advanceTimersByTimeAsync(DRAFT_ASK_WAIT_MS / 2);
+		const next = nextPage(page, true) ?? expect.unreachable();
+		await vi.advanceTimersByTimeAsync(DRAFT_ASK_WAIT_MS / 2 - 1);
+		expect(answered).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(await asked).toEqual({ outcome: "syncing", ...nothing });
+		expect(vi.getTimerCount()).toBe(0);
+		complete(next);
+		await turn();
+		expect(f.started()).toBe(before);
+	});
+
+	it("goes by the draft and the choice as they are when its turn comes", async () => {
+		const provider = scripted([]);
+		const { instanceId } = provider.target;
+		let revision = CHOICE;
+		const service = open(f, provider, { chosenProvider: () => ({ instanceId, revision }) });
+		const before = f.started();
+		const page = f.lease();
+		const edited = f.draft();
+		const asked = [
+			askFor(service, edited),
+			askFor(service, f.draft(), { routingRevision: CHOICE }),
+		];
+		await turn();
+		f.edit(edited, "DYTEST newer");
+		revision += 1;
+		complete(page);
+		expect(await Promise.all(asked)).toEqual([
+			{ outcome: "conflict", ...nothing },
+			refused("CHOICE_CHANGED"),
+		]);
+		expect(f.started()).toBe(before);
+	});
+
+	it("starts nothing when the hub closes or its request ends", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const before = f.started();
+		const page = f.lease();
+		const closing = open(f, scripted([]));
+		const closed = expect(askFor(closing, f.draft())).rejects.toMatchObject({
+			code: "UNAVAILABLE",
+		});
+		await turn();
+		await closing.close();
+		await closed;
+		expect(vi.getTimerCount()).toBe(0);
+
+		const over = new Error("DYTEST request is over");
+		const current = vi.fn();
+		const late = expect(askFor(open(f, scripted([])), f.draft(), { current })).rejects.toBe(over);
+		await turn();
+		current.mockImplementation(() => {
+			throw over;
+		});
+		complete(page);
+		await late;
 		expect(f.started()).toBe(before);
 	});
 });

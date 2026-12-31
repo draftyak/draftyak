@@ -99,15 +99,17 @@ export interface DraftRunView {
 
 /**
  * "conflict": the draft has another revision by now. "locked": a send holds it. "busy": a run is
- * already at work. "incomplete": the thread is too long, or a part of it is still to come.
- * "unreadable": a message of the thread can't be read, however long one waits. "refused": see
- * `refusal`.
+ * already at work, or the provider doesn't let go of the last one. "syncing": the hub is fetching the
+ * account's mail, and an account has one job at a time. "incomplete": the thread is too long, or a
+ * part of it is still to come. "unreadable": a message of the thread can't be read, however long one
+ * waits. "refused": see `refusal`.
  */
 export type DraftAskOutcome =
 	| "started"
 	| "conflict"
 	| "locked"
 	| "busy"
+	| "syncing"
 	| "incomplete"
 	| "unreadable"
 	| "refused";
@@ -144,6 +146,9 @@ interface Active {
 	readonly ended: Promise<void>;
 }
 
+/** How long an ask waits for its turn. A device's request may take ten seconds in all. */
+export const DRAFT_ASK_WAIT_MS = 8_000;
+
 const writeDatabase = WorkDatabase.prototype.write;
 const sqlFor = WorkDatabase.prototype.sql;
 const requirePeer = Authorizer.prototype.requirePeerDevice;
@@ -151,6 +156,7 @@ const accountFor = NativeAccounts.prototype.getInTransaction;
 const currentRevision = NativeDraftRevisions.prototype.currentInTransaction;
 const recoverRuns = NativeDraftRuns.prototype.recover;
 const readRun = NativeDraftRuns.prototype.read;
+const watchJobs = NativeDraftRuns.prototype.watch;
 
 // The first sync creates the mail tables; a restored hub has drafts before it has mail.
 const HAS_MAIL =
@@ -212,6 +218,8 @@ export class DraftingService {
 	readonly #clock: Clock;
 	readonly #draftings = new WeakMap<DraftProvider, NativeDrafting>();
 	readonly #active = new Map<string, Active>();
+	/** Ends the wait of each ask whose turn hasn't come. */
+	readonly #waits = new Set<() => void>();
 	#closing: Promise<void> | undefined;
 
 	/** Ends the runs that a restart cut off. They are not repeated. */
@@ -309,8 +317,10 @@ export class DraftingService {
 	}
 
 	/**
-	 * Starts a run and answers before the model does. `assertCurrent` throws once nobody waits for
-	 * the answer any more: no run starts for a request that was already given up.
+	 * Starts a run and answers before the model does. While the hub fetches the account's mail, page
+	 * by page, or the provider lets go of a stopped run, the ask waits for its turn. `assertCurrent`
+	 * throws once nobody waits for the answer any more: no run starts for a request that was already
+	 * given up.
 	 */
 	async ask(
 		peer: NativeDevicePeer,
@@ -318,6 +328,20 @@ export class DraftingService {
 		origin: ProviderCallOrigin,
 		assertCurrent: () => void = () => {},
 	): Promise<DraftAskAnswer | "INVALID_REQUEST" | undefined> {
+		const until = performance.now() + DRAFT_ASK_WAIT_MS;
+		for (;;) {
+			const tried = await this.#ask(peer, ask, origin, assertCurrent, until);
+			if (tried !== "AGAIN") return tried;
+		}
+	}
+
+	async #ask(
+		peer: NativeDevicePeer,
+		ask: DraftAsk,
+		origin: ProviderCallOrigin,
+		assertCurrent: () => void,
+		until: number,
+	): Promise<DraftAskAnswer | "INVALID_REQUEST" | "AGAIN" | undefined> {
 		this.#open();
 		const examined = this.#write((scope) => this.#examine(scope, peer, ask));
 		if (examined === undefined || examined === "INVALID_REQUEST" || "outcome" in examined)
@@ -359,7 +383,16 @@ export class DraftingService {
 			);
 		} catch (error) {
 			held.release();
-			return this.#notStarted(peer, ask, error);
+			const refused = this.#notStarted(peer, ask, error);
+			const { lettingGo } = drafting;
+			const passes =
+				typeof refused === "object" &&
+				(refused.outcome === "syncing" ||
+					(refused.outcome === "busy" && refused.run === null && lettingGo !== undefined));
+			const left = until - performance.now();
+			if (!passes || left <= 0) return refused;
+			await this.#turn(accountId, lettingGo, left);
+			return "AGAIN";
 		}
 		this.#follow(started, { drafting, controller }, held);
 		const run = this.#write((scope) =>
@@ -367,6 +400,22 @@ export class DraftingService {
 		);
 		if (run === undefined) throw new AuthzError("UNAVAILABLE");
 		return answer("started", { run: view(run) });
+	}
+
+	/**
+	 * Waits until a job of the account ends or its provider has let go, for this long at most and no
+	 * longer than the service.
+	 */
+	async #turn(accountId: string, lettingGo: Promise<void> | undefined, ms: number): Promise<void> {
+		const { promise, resolve } = Promise.withResolvers<void>();
+		const unwatch = watchJobs.call(this.#parts.runs, accountId, resolve);
+		const timer = setTimeout(resolve, ms);
+		this.#waits.add(resolve);
+		void lettingGo?.then(resolve);
+		await promise;
+		this.#waits.delete(resolve);
+		clearTimeout(timer);
+		unwatch();
 	}
 
 	#follow({ runId, result }: StartedDraft, run: Omit<Active, "ended">, held: HeldDevicePeer): void {
@@ -387,6 +436,7 @@ export class DraftingService {
 		if (now === undefined || now === "INVALID_REQUEST" || "outcome" in now) return now;
 		const code = error instanceof DraftingError ? error.code : undefined;
 		if (code === "DRAFT_BUSY") return answer("busy");
+		if (code === "ACCOUNT_BUSY") return answer("syncing");
 		if (code === "THREAD_INCOMPLETE") return answer("incomplete");
 		if (code === "THREAD_UNREADABLE") return answer("unreadable");
 		if (code === "DRAFT_FULL") return answer("refused", { refusal: "DRAFT_FULL" });
@@ -435,6 +485,7 @@ export class DraftingService {
 			);
 			await Promise.allSettled([this.#parts.providers.close()]);
 		});
+		for (const end of this.#waits) end();
 		return this.#closing;
 	}
 }

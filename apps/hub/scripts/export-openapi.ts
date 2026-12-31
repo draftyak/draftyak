@@ -523,6 +523,7 @@ function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unkn
 				"conflict",
 				"locked",
 				"busy",
+				"syncing",
 				"incomplete",
 				"unreadable",
 				"refused",

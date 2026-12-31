@@ -2699,7 +2699,15 @@ export interface components {
 		};
 		"draftyak.native.DraftAskAnswer": {
 			/** @enum {string} */
-			outcome: "started" | "conflict" | "locked" | "busy" | "incomplete" | "unreadable" | "refused";
+			outcome:
+				| "started"
+				| "conflict"
+				| "locked"
+				| "busy"
+				| "syncing"
+				| "incomplete"
+				| "unreadable"
+				| "refused";
 			refusal:
 				| (
 						| "NOT_CHOSEN"

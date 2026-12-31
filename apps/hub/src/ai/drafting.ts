@@ -287,6 +287,11 @@ export class NativeDrafting {
 		return Object.freeze({ runId: started.runId, result });
 	}
 
+	/** Settles once the provider has let go of a run that was stopped; undefined without such a run. */
+	get lettingGo(): Promise<void> | undefined {
+		return this.#active?.controller.signal.aborted ? this.#active.done : undefined;
+	}
+
 	#stop(active: Active, reason: DraftRunFailure): void {
 		active.reason ??= reason;
 		if (active.controller.signal.aborted) return;
