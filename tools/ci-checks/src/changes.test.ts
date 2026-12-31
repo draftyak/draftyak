@@ -1083,6 +1083,7 @@ describe("reserved suites required", () => {
 		files: readonly string[] | null,
 		sides: Sides = [manifest(), manifest()],
 		packages: readonly WorkspacePackage[] = [],
+		crate = false,
 	) => {
 		let reads = 0;
 		const reason = reservedRequired({
@@ -1093,6 +1094,7 @@ describe("reserved suites required", () => {
 				return sides;
 			},
 			packages: () => packages,
+			crate: () => crate,
 		});
 		return { reason, reads };
 	};
@@ -1122,6 +1124,7 @@ describe("reserved suites required", () => {
 				files: [],
 				manifest: () => [undefined, undefined],
 				packages: () => [],
+				crate: () => false,
 			});
 			expect([event, reason]).toEqual([event, "event"]);
 		}
@@ -1230,6 +1233,19 @@ describe("reserved suites required", () => {
 			"packages/sdk/README.md",
 		])
 			expect([file, reasonFor(file)]).toEqual([file, null]);
+	});
+
+	it("requires them for every crate and the Rust toolchain where the checkout holds a reserved crate, but not for documents", () => {
+		const reasonFor = (file: string, crate: boolean) => pr([file], undefined, [], crate).reason;
+		for (const file of [
+			"crates/Cargo.toml",
+			"crates/Cargo.lock",
+			"crates/draftyak-protocol/src/lib.rs",
+			"rust-toolchain.toml",
+		])
+			expect([file, reasonFor(file, true), reasonFor(file, false)]).toEqual([file, "crate", null]);
+		for (const file of ["crates/README.md", "spikes/s05/rust/Cargo.toml", "apps/hub/src/a.ts"])
+			expect([file, reasonFor(file, true)]).toEqual([file, null]);
 	});
 
 	it("keeps them advisory for the lockfile alone, tsconfig.base.json and every other file", () => {
@@ -1395,6 +1411,25 @@ describe("reserved suites required", () => {
 		expect(required(lockfile, scripts)).toBe("true");
 		// Compared as the run tests it, not with the head's own tree: only the gate script changed.
 		expect(required(scripts, gate)).toBe("false");
+	});
+
+	it("finds a reserved crate in the checkout that the run tests", () => {
+		const repo = repository();
+		const seed = repo.commit(2, {
+			"package.json": manifest(),
+			"pnpm-workspace.yaml": "packages:\n  - apps/*\n",
+			"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters:\n  .: {}\n",
+			"crates/Cargo.toml": "[workspace]\n",
+			"crates/a/Cargo.toml": "[package]\nname = 'a'\n",
+			[RESERVED_INVENTORY]: JSON.stringify({ files: [] }),
+		});
+		const before = repo.commit(3, { "crates/a/src/lib.rs": "pub fn a() {}\n" });
+		const reserved = repo.commit(4, { [`crates/${word}/Cargo.toml`]: "[package]\nname = 'b'\n" });
+		const after = repo.commit(5, { "crates/a/src/lib.rs": "pub fn b() {}\n" });
+		const required = (from: string, to: string): string | undefined =>
+			reservedOutputs(merged(repo, from, to), "pull_request")["reserved-required"];
+		expect(required(seed, before)).toBe("false");
+		expect(required(reserved, after)).toBe("true");
 	});
 
 	it("writes whether the gate's slow tests run, from the event and the tested merge", () => {

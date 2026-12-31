@@ -1,6 +1,6 @@
 {
   "format": "draftyak.vectors.device-api.v1",
-  "description": "Delivery of a finished backup in parts to the device that signed it. A case with dataBytes stands for a part whose data is that many zero bytes.",
+  "description": "Delivery of a finished backup in parts to the device that signed it, and its cancellation. A case with dataBytes stands for a part whose data is that many zero bytes.",
   "cases": [
     {
       "id": "backup-file-preparing",
@@ -1106,6 +1106,122 @@
         "offset": 0
       },
       "dataBytes": 524288,
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-without-id",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-lower-case-id",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-with-device",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-with-offset",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-with-pin",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-request-two-operations",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RK"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-without-id",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-lower-case-id",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01jaz3w3b6q8m2v0g5t9k4x7rj"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-with-device",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "device": "01JAZ3W3B6Q8M2V0G5T9K4X7RH"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-with-offset",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "offset": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-with-pin",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "backup-cancel-answer-two-operations",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RK"
+        ]
+      },
       "valid": false
     }
   ]

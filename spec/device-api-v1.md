@@ -49,8 +49,7 @@ The events socket upgrades with WebSocket subprotocol `draftyak.events.v1`.
 The conditional host contract adds its exclusive role and host frames later;
 ordinary device routes do not accept a host peer. Other routes for inbox, drafts,
 outbox lists/actions, settings and audit are hub-request contracts. Claim exchange,
-scheduling summaries, code relay, the Slack tokens and hub-key delivery retain
-their own contracts.
+scheduling summaries, code relay and the Slack tokens retain their own contracts.
 
 ## Requests and status
 
@@ -181,7 +180,8 @@ kind/id, review id and pinned hub/device, then:
   confirmed device with approve; they do not apply pair-confirm's preset rule.
 - Admin: the review's kind is one of `ADMIN_REVIEW_KINDS`; op equals the
   request and review ID; kind and digest equal the review's. A
-  `security.device-capabilities` subject must not name the signing device.
+  `security.device-capabilities` subject must not name the signing device, and
+  the hub and epoch of a `security.key-rotate` subject equal the statement's.
 
 The session review digest covers `target`, but the signed authorization has no
 target member. The consuming producer must derive the target from the same
@@ -200,29 +200,32 @@ Admin reviews exist only for `ADMIN_REVIEW_KINDS`: `plugin.install`,
 `plugin.upgrade`, `account.connect`, `account.disconnect`, `account.mode-full`,
 `policy.routing-loosen`, `policy.auto-draft-enable`, `tool.secret-set`,
 `access.bind-address-add`, `access.advertised-addresses-set`,
-`security.device-capabilities`, `security.pin-change`, `data.export`,
-`data.backup`, `ai.credential-connect` and `ai.credential-disconnect`. Each is an
-OperationReview member of that kind with the digest and remainingMs rules above.
+`security.device-capabilities`, `security.pin-change`, `security.key-rotate`,
+`data.export`, `data.backup`, `ai.credential-connect` and
+`ai.credential-disconnect`. Each is an OperationReview member of that kind with
+the digest and remainingMs rules above.
 Its subject is the immutable pending record that `admin.v1` binds through
 `digest`, built from the hub's own records when the operation is created. The
 request's IDs are `[registryId,to.versionId]` for both plugin kinds,
 `[account]` for the account kinds and `data.export`, `[account,instance]` for
 the policy kinds, `[instanceId]` for `tool.secret-set`, `[device]` for
 `security.device-capabilities`, `[instance]` for the AI kinds and `[]` for the
-address kinds, `security.pin-change` and `data.backup`. Four kinds also carry
-the wanted value, while the hub reads everything else from its own records:
-`access.bind-address-add` an `address`, `access.advertised-addresses-set` its
-`addresses` and `data.export` its `recipient`, in their subject's form, and
-`security.device-capabilities` its `capabilities`, the whole set the device
-should hold, nonempty, unique and in read/draft/organize/approve/admin order.
-OperationRequest refuses any other count, a missing wanted value and every other
-member for these kinds, so the hub answers `INVALID_REQUEST`.
+address kinds, `security.pin-change`, `security.key-rotate` and `data.backup`.
+Four kinds also carry the wanted value, while the hub reads everything else from
+its own records: `access.bind-address-add` an `address`,
+`access.advertised-addresses-set` its `addresses` and `data.export` its
+`recipient`, in their subject's form, and `security.device-capabilities` its
+`capabilities`, the whole set the device should hold, nonempty, unique and in
+read/draft/organize/approve/admin order. OperationRequest refuses any other count,
+a missing wanted value and every other member for these kinds, so the hub answers
+`INVALID_REQUEST`.
 
 An ID that the hub has no record of is `NOT_FOUND`. A well-formed request can
 still make no valid subject from the hub's current records: an address that was
 added before or would be the ninth, an unchanged list, a set the device can't be
-widened to, a key for an instance whose endpoint isn't `https`, or an export of a
-chat account. The hub then creates nothing and answers `STALE`.
+widened to, a key for an instance whose endpoint isn't `https`, an export of a
+chat account by a hub that can't make one yet, or another new key for a hub that
+has changed its key 4,096 times. The hub then creates nothing and answers `STALE`.
 
 - Plugin kinds have the closed subject
   `{v:1,intent,registryId,pluginId,ownerUserId,epoch,from,to}`.
@@ -334,7 +337,10 @@ chat account. The hub then creates nothing and answers `STALE`.
   may connect to the hub, and the at most seven that an admin added before it,
   without the hub's own loopback address. Each is one IP address with a port from
   1,024, never a name, and never `0.0.0.0` or `[::]`, which would open every
-  interface.
+  interface. If another program on the hub's computer uses that port when the signed
+  statement arrives, the hub adds nothing and answers `STALE`, but the operation
+  stays open. So after a `STALE` an app reads the review again: if that still
+  answers, the port is taken, and the person frees it or chooses another one.
 - `access.advertised-addresses-set`: `{current,addresses}`: the whole
   `advertisedAddresses` setting before and after, each at most eight addresses in
   the order that devices try them. Pairing codes carry them, so they decide where
@@ -372,16 +378,32 @@ chat account. The hub then creates nothing and answers `STALE`.
   hash. A new PIN of another form is `INVALID_REQUEST`, and the operation still
   waits for its secret. The statement is signed with the PIN that is still in
   force. A forgotten PIN isn't changed this way: that is recovery.
+- `security.key-rotate`: `{keyUse:'identity',hub,newHub,epoch,devices}`: a new
+  identity key for the hub. `hub` and `newHub` are its ID now and afterwards, each
+  the SHA-256 of an identity key's SPKI DER, the `hid` that devices pin. They
+  differ, and the window shows both as it shows a hub's ID at pairing
+  ([Pairing v1](pairing-v1.md) section 3). `epoch` is the hub's current one, which
+  the change keeps. `devices`, at least 1, counts the confirmed devices that will
+  have to follow ([Hub key changes](#device-operations)), the signing one included.
+  Before the PIN the window also says that every message waiting for its approval,
+  its time or a retry will need a new approval. The record has no number for them,
+  because more can come in until the operation is accepted.
+  The request names no key: the hub makes it before the review, so the digest binds
+  exactly the key that the owner sees, and drops it if the operation ends without
+  being accepted. Only a confirmed device can ask for this operation and sign it,
+  with the PIN; the command line can't.
 - `data.export`: `{scope:'export',channel:'email',account,alias,address,
-  recipient}`: one mailbox, and the age public key its files are encrypted to.
+  recipient}` or `{scope:'export',channel:'chat',account,alias,teamId,selfUserId,
+  recipient}`: one account, with its provider's address or ids as in
+  `account.disconnect`, and the age public key its files are encrypted to.
   `recipient` is `age1` and 58 lower-case Bech32 characters. Whoever holds the
-  matching secret key can read the whole mailbox, so the record names the key;
-  a secret key and every other recipient form are refused. This contract checks
-  only the written form, so the hub checks the Bech32 checksum before it creates
-  the operation, answering `INVALID_REQUEST` if it is wrong, and the executor
-  checks it again before it reads any mail. The folder is chosen natively and is
-  not part of the record, and the hub hands the files to no device but the one
-  that signed. No chat account has an export subject yet.
+  matching secret key can read all of the account's messages in them, so the record
+  names the key; a secret key and every other recipient form are refused. This
+  contract checks only the written form, so the hub checks the Bech32 checksum
+  before it creates the operation, answering `INVALID_REQUEST` if it is wrong, and
+  the executor checks it again before it reads any message. The folder is chosen
+  natively and is not part of the record, and the hub hands the files to no device
+  but the one that signed.
 - `data.backup`: `{scope:'backup'}`, Back up now's encrypted hub backup. The save
   location is chosen natively and is not part of the record.
 - `ai.credential-connect`: `{instance,name,flow,enablePlan,account}`: the AI
@@ -405,8 +427,9 @@ them out: a subject grants nothing by itself. It issues the challenge
 and accepts the statement only for these kinds and only from the device that
 created the operation. At the challenge and at acceptance, each subject member
 that describes the account or device (for a device: name, keys, pairing time and
-current set), the address kinds' `current` and the PIN's version must still match
-the hub's records. For the policy kinds so must the instance's name, profile and
+current set), the address kinds' `current`, the PIN's version and every member of
+a `security.key-rotate` subject must still match the hub's records, the prepared
+key included. For the policy kinds so must the instance's name, profile and
 endpoint, its destination as the hub classifies it at that moment, and the
 declared training posture. Automatic drafts with `cloud-no-train` still need their
 routing consent. For the AI kinds the instance must still exist, and its `name`
@@ -450,6 +473,12 @@ serve the route yet.
 | export-status | `GET /device/v1/operations/<id>/export` | confirmed admin, and the device that signed the operation | none | ExportStatus / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 | export-part | `POST /device/v1/export/parts` | confirmed admin, and the device that signed the operation | ExportPartRequest / 1 KiB | ExportPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
 | export-cancel | `POST /device/v1/export/cancel` | confirmed admin, and the device that signed the operation | ExportCancelRequest / 1 KiB | ExportCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| hub-key-rotations | `POST /device/v1/hub-key/rotations` | confirmed read | HubKeyRotationsRequest / 1 KiB | HubKeyRotations / 4 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| plugin-disable | `POST /device/v1/plugins/disable` | confirmed admin | PluginDisableRequest / 1 KiB | PluginDisabled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, STALE, UNAVAILABLE |
+| backup-cancel | `POST /device/v1/backup/cancel` | confirmed admin, and the device that signed the operation | BackupCancelRequest / 1 KiB | BackupCancelled / 1 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| message-link | `POST /device/v1/messages/link` | confirmed read | MessageLinkRequest / 1 KiB | MessageLink / 8 KiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| attachment-part | `POST /device/v1/attachments/parts` | confirmed read | AttachmentPartRequest / 1 KiB | AttachmentPart / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, TOO_LARGE, UNAVAILABLE |
+| plugin-package | `GET /device/v1/operations/<id>/plugin` | confirmed admin, and the device that created the operation | none | PluginPackage / 1 MiB | INVALID_REQUEST, FORBIDDEN, NOT_FOUND, UNAVAILABLE |
 
 **Revocation.** DeviceRevocationRequest is `{device,pin}`: the device to revoke,
 which may be the asking one, and the PIN of the approver who asks. A device the
@@ -525,60 +554,86 @@ the two match, the device has its backup, and only then does it ask at an offset
 equal to `byteLength`: `data` is empty, and the hub deletes its own copy. A lost
 answer or `NOT_FOUND` to this last request changes nothing for the device.
 
-`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
-that has no file, and a file that was fetched, could not be made or ran out of
-time. The hub checks the device itself on every request, so a confirmation that
-ended after the approval refuses the rest of the file with `FORBIDDEN`.
+BackupCancelRequest is `{id}`, and BackupCancelled `{id}` repeats it. The hub
+stops a backup that it is still making and deletes what it made of it, a finished
+file too, before it answers. From then on the operation has no file, so whatever
+the device still asks about it, another cancellation too, is `NOT_FOUND`. When the
+hub can't delete the file yet, the answer is `UNAVAILABLE`: the backup has ended
+all the same, and the hub deletes the rest later by itself, at the latest at its
+next start. A device whose answer was lost, or that got `UNAVAILABLE`, asks again
+until the answer is BackupCancelled or `NOT_FOUND`. It cancels only after it has the
+answer to its statement: before that the hub answers `NOT_FOUND`, and the backup would
+still start. Cancelling takes no PIN, because it only takes something back.
 
-**Export delivery.** An accepted `data.export` operation makes two files, both
-encrypted to the record's `recipient`, for the device that signed it and no
-other: `mbox` holds the messages whose bodies the hub has stored, and `metadata`
-describes every message the hub knows of the account. The `<id>` and every `id`
-here is that operation's. ExportStatus is one of:
+The hub makes one backup at a time. While one is `preparing`, it creates and
+accepts no other `data.backup` operation and answers `UNAVAILABLE`. A finished file
+that still waits for its device holds up the other devices in the same way, while a
+new operation of the same device takes its place. So a device cancels as soon as the
+person stops the backup or the file can't be saved, and doesn't leave the file to
+its end.
+
+`NOT_FOUND` is the one answer for an operation the asking device didn't sign, one
+that has no file, and a file that was fetched, was cancelled, could not be made or
+ran out of time. The hub checks the device itself on every request, so a
+confirmation that ended after the approval refuses the rest of the file with
+`FORBIDDEN`.
+
+**Export delivery.** An accepted `data.export` operation makes files for the
+device that signed it and no other, each encrypted to the record's `recipient`. A
+mail account has two: `mbox` holds the messages whose bodies the hub has stored,
+and `metadata` describes every message the hub knows of the account. A chat
+account has one: `messages`, a line of JSON for every message that the hub has
+stored, with its text. The `<id>` and every `id` here is that operation's.
+ExportStatus is one of:
 
 - `{state:'preparing',id,device,messages,bodies}` from the acceptance on, while the
   hub works: how many messages it has read so far, and how many of them it has the
-  body of. Both are 0 until it has read the first one.
+  body of. Both are 0 until it has read the first one. For a chat account they are
+  always the same number.
 - `{state:'ready',id,device,messages,bodies,files,remainingMs}`. The counts are
-  final now: the messages in `metadata`, and those of them in `mbox`. `files` is
+  final now: the messages in `metadata`, and those of them in `mbox`; for a chat
+  account both are the messages in `messages`. `files` has the size and SHA-256 of
+  each whole file. For a mail account it is
   `[{file:'mbox',byteLength,sha256},{file:'metadata',byteLength,sha256}]`, always
-  both and in this order: the size and SHA-256 of each whole file. A file has at
-  most 1,074,790,400 bytes: 1 GiB before encryption, and 1 MiB for what
-  encryption adds. `remainingMs` is how long the hub still keeps both if no other
-  part is fetched.
+  both and in this order, and for a chat account
+  `[{file:'messages',byteLength,sha256}]`. A file has at most 1,074,790,400 bytes:
+  1 GiB before encryption, and 1 MiB for what encryption adds. `remainingMs` is how
+  long the hub still keeps the files if no other part is fetched.
 - `{state:'failed',id,device,reason}`: the export has ended, and the hub answers no
   part of it any more. `reason` is `recipient` when the key is not a valid age key,
-  `limit` when the mailbox is larger than an export may be, `cancelled` when the
+  `limit` when the account holds more than an export may, `cancelled` when the
   device cancelled it or one of the events below ended it, and otherwise
   `unavailable`.
 
 `device` is the device that signed. No event tells it of a new state, so it asks
 again. Before it asks for a part, a device requires
-`checkExportStatus(status,{operation,device})`: the operation it signed and its
-own id.
+`checkExportStatus(status,{operation,device,channel})`: the operation it signed, its
+own id and the record's `channel`. So the export of a mail account never has the
+file of a chat account, nor the other way round.
 
 ExportPartRequest is `{id,file,offset}` and ExportPart `{id,file,offset,data}`,
 with that file's bytes from that offset in unpadded canonical base64url. The parts
-go in order, first all of `mbox` and then all of `metadata`, each from offset 0.
-Each holds exactly 524,288 bytes, the last one of a file the rest. The hub answers
-the next part, or the one before again, however often its answer is lost; any
-other part, or an export that isn't ready, is `STALE`. Nothing is asked at the end
-of `mbox`: that is `STALE` too.
+go in order, each file from offset 0, and all of `mbox` before the first one of
+`metadata`. Each holds exactly 524,288 bytes, the last one of a file the rest. The
+hub answers the next part, or the one before again, however often its answer is
+lost; any other part, or an export that isn't ready, is `STALE`. Nothing is asked
+at the end of `mbox`: that is `STALE` too.
 `checkExportPart(part,request,status)` holds only for exactly the part asked.
 
-The hub keeps both ready files for an hour, and each part that it answers starts
-the hour again, so that a large mailbox also arrives over a slow line. At the
+The hub keeps the ready files for an hour, and each part that it answers starts
+the hour again, so that a large export also arrives over a slow line. At the
 latest 24 hours after the operation was accepted the files are gone. They can wait
 that long because they are encrypted. `remainingMs`, 1 to 3,600,000, always tells
 the time to the nearer of these two ends. Both count as for a backup. The answer
 `failed` stays for an hour.
 
 After the last part of a file the device compares the SHA-256 of its parts with
-`sha256`. It deletes what it saved of both files when a check fails or the
-download stops before the end. Once both match, the device has its export, and
-only then does it ask for `metadata` at an offset equal to its `byteLength`:
-`data` is empty, and the hub deletes both files. A lost answer or `NOT_FOUND` to
-this last request changes nothing for the device.
+`sha256`. It deletes everything that it saved of the export when a check fails or
+the download stops before the end. Once every file matches, the device has its
+export, and only then does it ask for the last file, `metadata` or `messages`, at
+an offset equal to its `byteLength`: `data` is empty, and the hub deletes all the
+files. A lost answer or `NOT_FOUND` to this last request changes nothing for the
+device.
 
 ExportCancelRequest is `{id}`, and ExportCancelled `{id}` repeats it. The hub
 stops an export that is still running and deletes what it made of it, finished
@@ -590,7 +645,7 @@ takes something back.
 
 An export, a ready one too, also ends when the device that signed is revoked or
 loses `admin`, when the exported account is disconnected, and when the hub is
-locked, paused or restarted. The hub then deletes both files, and the state is
+locked, paused or restarted. The hub then deletes the files, and the state is
 `failed` with `cancelled`; after a restart the hub knows nothing of the export any
 more. A file that the hub can't delete at once, or that a crash left, never keeps an
 export open or blocks the next one: the hub tries again later and at its next start.
@@ -605,9 +660,275 @@ so a confirmation that ended after the approval refuses the rest of the files wi
 `FORBIDDEN`.
 
 No member names a folder, a file name or an address: the app chooses where the
-files go and what they are called. Mail stands in no answer except as the
+files go and what they are called. A message stands in no answer except as the
 encrypted bytes of a part. These forms grant nothing by themselves, and a hub that
 doesn't serve the routes yet answers `NOT_FOUND`.
+
+**Hub key changes.** An accepted `security.key-rotate` operation gives the hub a
+new identity key, and so a new ID. The hub answers the signer first. Then it serves
+a certificate with the new key, closes every connection and ends every pairing
+window, whose code names the old ID. A device that has pinned the old ID can't
+connect any more. It follows by itself, once it has proof that the key it pinned
+chose the new one.
+
+Every snapshot and every approval names the hub's ID, so a message proposed before
+the change can't be sent after it. The write that accepts the operation therefore
+ends every message that waits for its approval, its time or a retry. The message
+becomes `NEEDS_REAPPROVAL` with the reason `policy`, since no reason is about the
+hub's key, and its unused approvals end with it. Its draft can be changed and sent
+for approval again, under the new ID. A message whose account can't send any more
+may end for that reason instead. A message that is being sent, or whose outcome
+isn't known, isn't touched, but it is never tried again on its old approval.
+
+If ending one of these messages fails, the hub accepts nothing and keeps its key.
+Only a message whose own stored data is damaged doesn't hold the change up: it
+stays as it is, since it can be neither approved nor claimed, before the change or
+after it.
+
+HubKeyRotationsRequest is `{hub}`: the ID the device has pinned, or the one that
+the records it already has lead to. HubKeyRotations is `{rotations,more}`: the
+changes after that ID in the order they were made, at most 4, and whether others
+follow, which only a full answer can say. A record is
+`{oldKey,statement,signature}`: the SPKI of the outgoing key, since a device holds
+only its hash; the `hub-key-rotate.v1` statement ([Approval v1](approval-v1.md)) as
+base64url of its canonical JCS bytes, at most 512 characters; and the outgoing key's
+signature. The hub keeps the record of every change it made, at most 4,096. Asked
+about its present ID it answers an empty list, and `NOT_FOUND` for an ID that it
+never had.
+
+A device connects with its pin first, at every address it knows. Where none
+answers with the pinned key but a server proves another one, it may do this:
+
+1. It opens a connection of a kind of its own. It shows its certificate as always
+   and doesn't compare the pin, but keeps the SHA-256 of the key that the server
+   proved in the handshake. It sends this route's request and no other, and
+   believes nothing it reads.
+2. While `more` is true it asks for the records after the last one, up to 4,096 in
+   all and only ever from a server that proves the same key.
+3. It requires `checkHubKeyChain(rotations,{hub,epoch,server})`, in TypeScript and
+   Rust, of all records together: `hub` is its pin, `epoch` the one it was paired
+   in and `server` the hash from step 1. The first outgoing key must hash to the
+   pin, and every other to the ID that the record before it led to. Each
+   signature must be the outgoing key's, over a statement that names that key's
+   ID, this epoch and the use `identity`. No key may come twice, and the last new
+   key must be the one that the server proved. There are 1 to 4,096 records.
+4. Only then does it replace its pin with `server`, in one atomic write that
+   touches nothing else, and connects as usual. The write requires that the stored
+   pin and epoch are still the `hub` and `epoch` of step 3. If another attempt or a
+   new pairing has changed them, the device drops the result and starts again.
+
+Otherwise it changes and deletes nothing. It treats each server that proves another
+key on its own and goes on to the next address. Where none leads to the hub, it
+says what it knows:
+
+- The records are complete and don't pass step 3: another hub answers there.
+- `NOT_FOUND` or `FORBIDDEN`: it may have to be paired again, because a restore
+  gives the hub its older key back and ends every confirmation. Any server can
+  answer that here, so it proves nothing.
+- Anything else, such as `UNAVAILABLE`, a timeout or a broken connection: it can't
+  tell yet and tries again later. Many devices ask at once right after a change.
+
+The epoch is what refuses an old record after a restore. Devices then pair with the
+older key again, in a new epoch, while the hub from before the restore, or whoever
+has its files, can still prove the key that followed. So a restore has to start an
+epoch that the hub was never in, also when one backup is restored twice. A new epoch
+ends every confirmation, and the hub confirms a device only in the epoch that the
+answer to its last claim named ([Pairing v1](pairing-v1.md) section 8). So a device
+from before the restore pairs again first, and each record that a confirmed device
+still needs was made in the epoch it was paired in.
+
+This covers only DraftYak's own restore. Files that another program puts back bring
+the older key in the old epoch, and the hub can't notice it. A device from before a
+restore still accepts the records of its old epoch, so it is paired again before it
+is used.
+
+A server in the middle that answers with its own key learns the device's public
+certificate, by which it can recognise the device again, and the ID it has pinned.
+It learns nothing else and can't use the handshake at the hub, because the device
+signed it for that server's key alone. It can't make a record without the pinned
+key, and records it saw elsewhere are no use, because they don't end at a key that
+it can prove. One thing a change can't undo: whoever has stolen the outgoing key can
+answer as the hub to every device that still pins that key or one before it, also
+when the hub has changed its key since, and lead it to a key of their own. After a
+theft, every such device is paired again.
+
+No event announces a change. The closed connections already make every connected
+device look, a device that was away has to follow the same way, and an event could
+get lost and would prove nothing.
+
+**Switching a plugin off.** One request switches off one plugin: a mail or chat
+channel or an AI provider. It takes no PIN, because it only takes something away,
+and it is no admin kind, so it has no operation, review or challenge. Switching
+the plugin on again stays a signed `plugin.install` with intent re-enable.
+
+PluginDisableRequest is `{registryId,versionId,registryGeneration}`: the selection
+that the person saw in the plugin list, in the forms of the plugin subjects above.
+The two ids are different ULIDs, and the generation is 1 through
+MAX_SAFE_INTEGER-1. PluginDisabled is `{registryId,versionId,registryGeneration}`:
+the same two ids and the generation after the change, which is the asked one
+plus 1. A device believes an answer only if `checkPluginDisabled(answer,request)`
+holds; any other is about another plugin, version or generation.
+
+A `registryId` for which the hub has no selection is `NOT_FOUND`. Otherwise the
+current selection decides:
+
+- It is the asked one and isn't off: the hub switches the plugin off, at the next
+  generation.
+- It has the asked version, is off and has exactly the next generation: the plugin
+  was switched off since, and nothing else has changed. The hub gives the same
+  answer again and changes nothing, so a device whose answer was lost asks again.
+- Anything else is `STALE`, and nothing changes: another version or generation, a
+  plugin that was off already when the person saw it, and one that the hub has
+  quarantined, whatever generation the request names. A quarantined plugin never
+  becomes one that is merely off: a quarantine that the hub has decided but couldn't
+  store yet is stored before it answers, and as long as that fails it answers
+  `UNAVAILABLE`.
+
+When a plugin goes off, its processes end at once. Its accounts neither fetch nor
+send, and an AI provider writes no drafts. Every message of these accounts that
+waits for its approval, its time or a retry ends and needs a new approval:
+`NEEDS_REAPPROVAL` with `plugin_quarantined`, the only reason there is for a
+plugin. One that is being sent isn't touched. A damaged message, and one whose
+account can't send any more, are treated as in a hub key change. Stored mail,
+sign-ins and settings stay. The other devices hear of the change through the
+`plugins.changed` event with the `registryId`, as of any other change of a
+selection.
+
+While the plugin is off, the guarded claim ([Approval v1](approval-v1.md)) takes no
+message of its accounts, so no send starts. That holds even if the hub can't end one
+of the messages at once: its answer stands, and it tries again before the plugin can
+be switched on. A message that is approved while the plugin is off waits too. It can
+be sent once the plugin is on, needs a new approval if its time ends first, and may
+end like the others before that.
+
+Before the app sends the request it shows the plugin's name, which accounts stop
+fetching and sending, that waiting messages need a new approval, that stored mail
+and sign-ins stay, and that switching the plugin on again needs the PIN. It asks
+once and has no default button. Neither form has a member for a name, a path or an
+address.
+
+**A link in a message.** The page that shows a message gets each of its links as a
+number and a host, never as an address, and it can't open one. The app does that:
+the page names the message, the number and the host that it shows, and the app asks
+the hub for the address, shows it to the person and opens it only if they agree.
+Only native code calls this route. The page has no operation for it, and the app
+gives it no address.
+
+MessageLinkRequest is `{messageId,link}` and MessageLink `{messageId,link,address}`.
+A device believes an answer only if `checkMessageLink(answer,request)` holds: it is
+about the asked message and link. The app also requires that the address has the
+host that the person saw.
+
+`link` is a number that the hub gave, 1 to 512. The hub counts a message's
+addresses when it reads the message, in the order in which they first appear, and
+one number stands for one address. Two links to different pages of one host
+have two numbers. After 512 addresses the others get no number: their links are
+shown but can't be opened. Every view of the message uses these numbers, as text and
+formatted, and a page doesn't count by itself. If the hub reads the message anew,
+the numbers can change, which is one reason to compare the host.
+
+`address` has at most 4,096 characters and is an `http` or `https` address as the
+URL standard writes it: a host in lower case, which is an IP address as a listener
+has it (an IPv6 one in brackets) or a DNS name of labels with letters, digits, `-`
+and `_`, with or without a final dot; a port only if it isn't the scheme's own; and
+then `/` and whatever follows, in visible ASCII. A label has 1 to 63 characters, and
+the name at most 253 without its final dot. A name doesn't end in a number, because
+URL parsers read such a name as an IPv4 address. No segment of the path is `.` or
+`..`, with `%2e` or `%2E` counted as a dot, because URL parsers resolve such a segment
+and open another page. An apostrophe in the query is written as `%27`. User
+information is refused, so is every other scheme. The signs ``"<>\^`{|}``, which that
+standard leaves in a query or a fragment, are written as escapes. A link that has no
+such form is shown but can't be opened.
+
+`NOT_FOUND` is the one answer for a message that the hub doesn't have or this device
+may not read, a number without a link, and a link whose address the hub doesn't
+have. It doesn't say which. The route takes no PIN, because it only reads. An address
+can hold a secret, such as the one in a link that resets a password, so neither side
+writes one into a log, an error or the audit log.
+
+**An attachment of a mail.** The hub lists a mail's attachments with its text, each
+with its name, type, size and SHA-256 as the hub found them in the mail. The page
+shows that list and never gets a file's bytes. When the person saves one, the page
+names the message, the attachment and its place in the list, because two attachments
+with the same bytes can have different names. The app reads the list from the hub
+itself, lets the person choose the file in the system's own window and then fetches
+the bytes. Only native code calls this route.
+
+AttachmentPartRequest is `{messageId,sha256,offset}` and AttachmentPart
+`{messageId,sha256,offset,data}`, with the attachment's bytes from that offset in
+unpadded canonical base64url. `sha256` is the one from the list, so a request means
+the same bytes even if the hub has read the mail anew and lists it in another order.
+Two attachments with the same hash are the same bytes. `offset` is a multiple of
+524,288 below the size. Each part holds exactly 524,288 bytes, the last one the
+rest, and an empty attachment has one empty part at 0. A request changes nothing on
+the hub: the parts can be asked for in any order, and again when an answer was lost.
+`checkAttachmentPart(part,request,size)`, with the size from the list, holds only for
+exactly the part asked. An attachment has at most 36,700,160 bytes (35 MiB), as many
+as the largest mail that the hub reads.
+
+The hub decodes the attachment from the mail that it has stored, and before it
+answers the first part it compares size and SHA-256 with its list. It decodes an
+attachment once for all of its parts, and one attachment at a time. While it is busy
+it answers `UNAVAILABLE`, so a device asks again after a pause before it gives up.
+`NOT_FOUND` is the
+one answer for a message that the hub doesn't have or this device may not read, a
+hash that isn't in the message's list, and an offset at or past the end. When the
+hub has the list but not the mail any more, or the two don't match, the answer is
+`UNAVAILABLE`. Reading the message again makes the hub fetch the mail where it can.
+
+A file from a mail can harm the computer. So the app only saves it and never opens
+it: it takes the name from the mail only as a suggestion, without anything that could
+leave the chosen folder or hide what kind of file it is, writes to an unfinished file
+beside the chosen place, compares the SHA-256 of all parts with `sha256`, and only then
+gives the file its name. Where the system has a mark for files from the internet, the
+app sets it on the unfinished file, before that gets its name. If a check fails or the
+person stops, it deletes what it wrote.
+
+**The package behind a plugin's review.** The review of `plugin.install` and
+`plugin.upgrade` names the plugin's manifest, its hosts, its way to send and its files
+only by their hashes. Before the person enters the PIN they have to see what is behind
+these hashes, so the app asks for it once it has the review. Only native code calls
+this route.
+
+PluginPackage is `{id,manifest,inventory}`: the operation's id and two documents, each
+as the UTF-8 bytes of its canonical JSON in unpadded canonical base64url. `manifest` is
+the plugin's [manifest](plugin-manifest-v1.md) exactly as its package declares it, at
+most 262,144 bytes. `inventory`, at most 393,216 bytes, is a PluginInventory
+`{name,version,integrity,entry,files}`: the package's npm name and version, `sha512-`
+with the base64 of its archive's SHA-512, the file that the hub starts, and 1 to 1,024
+of `{path,bytes,sha256}`. The files stand in the order of their paths, compared by code
+unit, each once, and `entry` is one of them.
+
+The app believes an answer only if `checkPluginPackage(answer,review)` holds with the
+review that it shows. The answer has the review's id. Each document is canonical, and
+the SHA-256 of its bytes is the review's `manifestDigest` or `inventoryDigest`. The
+manifest has the review's `pluginId` as its `id` and the version of `to`. Its `egress`
+has the `egressDigest`, and its `send` the `sendDigest`, which is null exactly if the
+manifest has no `send`. The inventory has the version of `to` as well. The check doesn't
+cover the manifest's own contract. The app checks that itself: an unknown member or
+value, or a hidden character, counts as something it can't show.
+
+What the plugin is and may do, the window reads only from these two documents: the
+package with its version and SHA-512, and what
+[Plugin manifest v1](plugin-manifest-v1.md#pins-and-install-review) lists for an install.
+From the review it also shows what changes: whether the plugin is installed, gets another
+version or is switched on again, and, unless `from` is null, the version and state so
+far. So the person sees that a plugin was in quarantine, or that it goes back to an older
+version. All of this holds for an upgrade and for switching a plugin on again too.
+
+Two points of that list are in neither document nor in the review: the provenance and
+the spawn command. For a plugin that comes with the app, the window says so and shows
+`entry`, the file that the hub starts. For any other plugin these two points count as
+something the app can't show. A profile in `egress` stands for fixed hosts, so the app
+names them itself. If there is anything the app can't show, such as a profile it doesn't
+know, it says so and never asks for the PIN. The tools that the plugin has reported stay
+a hash, the `surfaceDigest`.
+
+`NOT_FOUND` is the one answer for an operation that the hub doesn't know, that has
+ended, that another device created or that is of another kind. The hub answers with
+the documents of the very version that the operation would switch on, never with those
+of a newer one, and with `UNAVAILABLE` when it can't read them. The route changes
+nothing, so the app can ask again.
 
 ## Events and failures
 

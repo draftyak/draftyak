@@ -35,6 +35,7 @@ import {
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
 import { presetFitsRole } from "./common.ts";
+import { AdminKeyRotateSubject } from "./hub-key.ts";
 import {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -94,7 +95,7 @@ export const OperationRequest: z.ZodType<OperationRequest> = z
 		AdminDeviceCapabilitiesRequest,
 		AdminDataExportRequest,
 		z.strictObject({
-			kind: AdminKind.extract(["security.pin-change", "data.backup"]),
+			kind: AdminKind.extract(["security.pin-change", "security.key-rotate", "data.backup"]),
 			ids: z.array(Ulid).max(0),
 		}),
 		z.strictObject({
@@ -227,6 +228,7 @@ export const OperationReview: z.ZodType<OperationReview> = z
 		adminReview("access.advertised-addresses-set", AdminAdvertisedAddressesSubject),
 		adminReview("security.device-capabilities", AdminDeviceCapabilitiesSubject),
 		adminReview("security.pin-change", AdminPinChangeSubject),
+		adminReview("security.key-rotate", AdminKeyRotateSubject),
 		adminReview("data.export", AdminDataExportSubject),
 		adminReview("data.backup", AdminDataBackupSubject),
 		adminReview("ai.credential-connect", AdminAiConnectSubject),
