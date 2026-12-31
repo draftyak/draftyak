@@ -2,7 +2,7 @@ import "../../../apps/web/src/app/jitless-schemas.ts";
 import "../../../apps/web/src/app/application.css";
 import { StrictMode, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { type AppView, AppFrame } from "../../../apps/web/src/app/AppFrame.tsx";
+import { AppFrame, type AppView } from "../../../apps/web/src/app/AppFrame.tsx";
 import { loadComposition } from "../../../apps/web/src/app/compositions.ts";
 import {
 	AiDraftingScreen,

@@ -1,6 +1,6 @@
-import { AiDestinations } from "../../../apps/web/src/index.ts";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
+import { AiDestinations } from "../../../apps/web/src/index.ts";
 import { SIWC_API_HOST, SIWC_ISSUER_HOST } from "../../protocol-siwc/src/siwc-l2.ts";
 import { INSTANCE } from "./support/plan.tsx";
 
