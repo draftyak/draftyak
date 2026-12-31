@@ -510,7 +510,7 @@ describe("OFF_NOTICE", () => {
 });
 
 describe("the allowed reserved set", () => {
-	it("holds exactly the six allowed roots, the crate, the three documents and no pinned file", () => {
+	it("holds exactly the six allowed roots, the crate, the three documents and the two pinned files", () => {
 		const spike = `${spikeNumber}-${word}`;
 		same(Object.keys(allowed).toSorted(), [
 			"ALLOWED_CRATES",
@@ -542,7 +542,22 @@ describe("the allowed reserved set", () => {
 				},
 			},
 		]);
-		same(allowed.PINNED_FILES, []);
+		same(allowed.PINNED_FILES, [
+			{
+				on: "m7",
+				file: "apps/hub/src/kernel/compositions.ts",
+				sha256: "19cf390033d03b010aeb44e2ee4f7e938cb6a3631fdb59c5f2bf5fd4ec5f1ea0",
+				root: `apps/hub-${word}/`,
+				name: `@draftyak/hub-${word}`,
+			},
+			{
+				on: "m7",
+				file: "apps/web/src/app/compositions.ts",
+				sha256: "a24b01f342762425af293199cf8360ebb61002f7f3561ab88f3da7b66aae913f",
+				root: `packages/web-${word}/`,
+				name: `@draftyak/web-${word}`,
+			},
+		]);
 		const { ALLOWED_ROOTS, ALLOWED_CRATES, ALLOWED_DOCS, PINNED_FILES } = allowed;
 		const lists = [ALLOWED_ROOTS, ALLOWED_CRATES, ALLOWED_DOCS, PINNED_FILES];
 		expect(lists.map(Object.isFrozen)).toEqual([true, true, true, true]);

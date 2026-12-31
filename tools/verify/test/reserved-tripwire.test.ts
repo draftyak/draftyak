@@ -7,7 +7,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { reservedWord, tierFiles, workspaceGlobs } from "../../../reserved-tests.ts";
 import * as allowed from "../lib/allowed.ts";
 import { literals } from "../lib/imports.ts";
-import { inCrate } from "../lib/safe-fs.ts";
+import { judgePins } from "../lib/pins.ts";
+import { Checkout, inCrate } from "../lib/safe-fs.ts";
 import { capture } from "../lib/spawn.ts";
 import {
 	ALLOWED_DOCS,
@@ -2367,6 +2368,10 @@ describe("the repository's own tree", () => {
 			allowedRoots: ALLOWED_ROOTS,
 			allowedDocs: ALLOWED_DOCS,
 			crates: allowed.ALLOWED_CRATES,
+			pins: judgePins(
+				new Checkout(repo),
+				entries.map((entry) => entry.path),
+			),
 			text: (rel) => {
 				const own = inCrate(allowed.ALLOWED_CRATES, rel);
 				if (!own && (reservedWord.test(rel) || inRoot(rel, ALLOWED_ROOTS))) {
