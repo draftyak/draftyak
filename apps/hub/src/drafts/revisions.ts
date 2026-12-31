@@ -288,13 +288,22 @@ function asBinding(input: Record<string, unknown>): DraftBinding {
 	);
 }
 
-/** Keep the snapshot's finite attribution list without exhausting the owner's first edit. */
-function admitAuthor(authors: readonly DraftAuthor[], author: DraftAuthor): void {
+/**
+ * Whether one more revision by this author fits into the draft. The snapshot's list of authors is
+ * finite, and its last place is kept for the owner's first edit.
+ */
+export function takesRevision(
+	{
+		draft,
+		authors,
+	}: { readonly draft: Pick<Draft, "rev">; readonly authors: readonly DraftAuthor[] },
+	author: DraftAuthor,
+): boolean {
+	if (draft.rev >= 10000) return false;
 	const keys = new Set(authors.map((item) => canonicalize(item)));
-	if (keys.has(canonicalize(author))) return;
+	if (keys.has(canonicalize(author))) return true;
 	const ownerRecorded = authors.some((item) => item.kind === "owner");
-	const maximum = author.kind === "owner" || ownerRecorded ? 100 : 99;
-	if (keys.size >= maximum) throw revisionUnavailable();
+	return keys.size < (author.kind === "owner" || ownerRecorded ? 100 : 99);
 }
 
 function lockContents(payload: LockPayload): string {
@@ -909,8 +918,7 @@ export class NativeDraftRevisions {
 			if (
 				current.draft.rev !== data.expectedRev ||
 				current.draft.state !== "open" ||
-				current.lockId !== null ||
-				current.draft.rev >= 10000
+				current.lockId !== null
 			)
 				throw revisionUnavailable();
 			const observedAt = this.#now(),
@@ -919,7 +927,7 @@ export class NativeDraftRevisions {
 				author = DraftAuthor.parse(data.author);
 			// Only the body-only entry point can attribute a later revision to a model run.
 			if ((author.kind === "ai") !== modelBody) throw revisionUnavailable();
-			admitAuthor(current.authors, author);
+			if (!takesRevision(current, author)) throw revisionUnavailable();
 			if (content.channel !== bound.channel) throw revisionUnavailable();
 			const revision = DraftRevision.parse({
 					draftId: bound.draftId,

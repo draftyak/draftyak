@@ -5,6 +5,8 @@ export type DraftingCode =
 	| "DRAFT_BUSY"
 	| "DRAFT_CHANGED"
 	| "DRAFT_CANCELLED"
+	/** The draft can take no further author or revision, so no answer could be kept. */
+	| "DRAFT_FULL"
 	/** A model would see the thread only in part: it is too long, or a text is still to come. */
 	| "THREAD_INCOMPLETE"
 	/** A message of the thread can't be read, however long one waits. */

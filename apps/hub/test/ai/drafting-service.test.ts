@@ -361,6 +361,33 @@ describe("an ask", () => {
 		},
 	);
 
+	it("asks no provider for a draft that could take no answer any more", async () => {
+		const binding = f.draft();
+		const provider = scripted([reply()]);
+		const service = open(f, provider);
+		const { database, revisions } = f.native;
+		// One place among the hundred authors is left, and each run is an author of its own.
+		database.write((scope) => {
+			const sql = database.sql(scope);
+			let current = revisions.currentInTransaction(sql, binding);
+			while (current.authors.length < 99)
+				current = revisions.appendModelBodyInTransaction(sql, {
+					...binding,
+					expectedRev: current.draft.rev,
+					author: { kind: "ai", id: newId() },
+					body: current.revision.content.body,
+					flags: current.revision.flags,
+				});
+		});
+		const { id } = runOf(await askFor(service, binding, { expectedRev: 99 }));
+		await ended(service, id);
+		expect(service.read(f.native.peer, id)).toMatchObject({ state: "SUCCEEDED", draftRev: 100 });
+		const before = f.started();
+		expect(await askFor(service, binding, { expectedRev: 100 })).toEqual(refused("DRAFT_FULL"));
+		expect(f.started()).toBe(before);
+		expect(provider.requests).toHaveLength(1);
+	});
+
 	it("starts nothing once nobody waits for its answer", async () => {
 		const binding = f.draft();
 		const service = open(f, scripted([reply()]));

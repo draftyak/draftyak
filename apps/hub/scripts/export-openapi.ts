@@ -470,6 +470,7 @@ const DRAFT_REFUSALS = [
 	"CONSENT_MISSING",
 	"ACCOUNT_INACTIVE",
 	"CHOICE_CHANGED",
+	"DRAFT_FULL",
 	"UNAVAILABLE",
 ];
 function draftRunSchemas(): Readonly<Record<string, Readonly<Record<string, unknown>>>> {

@@ -2711,6 +2711,7 @@ export interface components {
 						| "CONSENT_MISSING"
 						| "ACCOUNT_INACTIVE"
 						| "CHOICE_CHANGED"
+						| "DRAFT_FULL"
 						| "UNAVAILABLE"
 				  )
 				| null;

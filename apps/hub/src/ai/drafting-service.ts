@@ -46,7 +46,10 @@ export type ChosenDraftProvider = (
 	accountId: string,
 ) => DraftProviderChoice | { readonly refused: string };
 
-/** Why no provider may draft for an account now. "CHOICE_CHANGED": the owner saw another choice. */
+/**
+ * Why no provider may draft for an account now. "CHOICE_CHANGED": the owner saw another choice.
+ * "DRAFT_FULL": this draft can take no further author or revision.
+ */
 export type DraftProviderRefusal =
 	| "NOT_CHOSEN"
 	| "NOT_ALLOWED"
@@ -57,6 +60,7 @@ export type DraftProviderRefusal =
 	| "CONSENT_MISSING"
 	| "ACCOUNT_INACTIVE"
 	| "CHOICE_CHANGED"
+	| "DRAFT_FULL"
 	| "UNAVAILABLE";
 
 export interface DraftAsk {
@@ -385,6 +389,7 @@ export class DraftingService {
 		if (code === "DRAFT_BUSY") return answer("busy");
 		if (code === "THREAD_INCOMPLETE") return answer("incomplete");
 		if (code === "THREAD_UNREADABLE") return answer("unreadable");
+		if (code === "DRAFT_FULL") return answer("refused", { refusal: "DRAFT_FULL" });
 		throw new AuthzError("UNAVAILABLE");
 	}
 

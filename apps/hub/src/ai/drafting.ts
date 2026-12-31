@@ -13,6 +13,7 @@ import {
 	captureDraftData,
 	NativeDraftRevisions,
 	type NativeRevision,
+	takesRevision,
 } from "../drafts/revisions.ts";
 import { EventLog } from "../events/log.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
@@ -230,10 +231,14 @@ export class NativeDrafting {
 					prepared.request.model !== this.#model
 				)
 					throw new DraftingError();
-				// An answer is only kept with its flags, so a draft that can't get them asks no model.
-				const tx = sqlFor.call(this.#database, scope);
-				this.#flags(tx, currentRevision.call(this.#revisions, tx, binding), "", false);
-				const runId = newId(this.#clock.wallMs());
+				// An answer is only kept as one more revision and with its flags, so a draft that can't
+				// get them asks no model.
+				const tx = sqlFor.call(this.#database, scope),
+					current = currentRevision.call(this.#revisions, tx, binding),
+					runId = newId(this.#clock.wallMs());
+				if (!takesRevision(current, { kind: "ai", id: runId }))
+					throw new DraftingError("DRAFT_FULL");
+				this.#flags(tx, current, "", false);
 				const run = startRun.call(this.#runs, scope, {
 					id: runId,
 					ownerId,
