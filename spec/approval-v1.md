@@ -21,6 +21,21 @@ normalizes them. Invisible characters remain content for hub flagging. Text is b
 The cross-language test checks both tables. A runtime/table upgrade requires a coordinated
 contract change and regenerated vectors.
 
+The footer of a new snapshot is the one in the owner's settings, `footer` of
+`OwnerSettings` in the [entities schema](schemas/entities-v1.schema.json). There it also
+holds no code point that a display name refuses ([pairing v1](pairing-v1.md), section 2)
+other than the line feed, so nothing in it is hidden from the owner or turns the direction
+of the text. A later change of the setting changes no snapshot. The member is optional:
+
+- Settings that the hub stores or answers without it have no footer, as those from before
+  the member existed.
+- Settings that a client saves without it leave the stored footer as it is. A client that
+  doesn't know the member, or whose owner didn't change the footer, leaves it out and can't
+  erase it. An empty footer removes the stored one, and the hub then stores none.
+  `mergeOwnerSettings` is this rule. The answer to a save holds what is stored afterwards.
+- A hub or client that doesn't know the member refuses it like every unknown one. Such a
+  hub saves nothing then, and such a client offers no settings to save.
+
 Attachments bind filename, media type, size and SHA-256; no filesystem path or blob authority
 is included. At most 100 attachments and 100 addresses in each recipient list are accepted;
 at least one recipient across To, Cc and Bcc is required. Source authors contain 1–100 shared draft-author records.

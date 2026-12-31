@@ -5,6 +5,7 @@ mod ai_credential_subjects;
 mod confirmation_presets;
 mod device_api_addresses;
 mod device_api_admin;
+mod device_api_events;
 mod device_api_guards;
 mod device_api_hub_key;
 mod device_api_messages;

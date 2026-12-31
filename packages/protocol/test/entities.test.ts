@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import * as z from "zod";
 import { jsonSchemaOf } from "../scripts/export-spec.ts";
 import { schema as exportedRoot } from "../scripts/spec/entities.ts";
+import { exampleSnapshot } from "../scripts/vectors/snapshot.ts";
 import { HubDataClass } from "../src/data-class.ts";
 import * as accountChannels from "../src/entities/account/channels.ts";
 import * as common from "../src/entities/common.ts";
@@ -23,7 +24,9 @@ import {
 	NormalizedChange,
 	ProviderId,
 } from "../src/normalized-change.ts";
+import { DISPLAY_NAME_HIDDEN_RANGES } from "../src/pairing.ts";
 import { toBase64Url } from "../src/scalars.ts";
+import { SendSnapshotV1 } from "../src/snapshot.ts";
 import { IanaZone } from "../src/tool-v1.ts";
 import * as fixtures from "./entity-fixtures.ts";
 import { ENGINE_DEPENDENT, patterns } from "./vectors.ts";
@@ -828,6 +831,92 @@ describe("owner settings and audit events", () => {
 		] as const) {
 			expect(entities.OwnerSettings.safeParse(hours(start, end)).success).toBe(false);
 		}
+	});
+
+	it("hold a footer that a send can freeze and that hides nothing from the owner", () => {
+		const astral = "\u{1f600}";
+		const accepted = [
+			"",
+			"\n",
+			"DYTEST Owner\nExample Ltd\n\n+1 202 555 0123",
+			"Gr\u{fc}\u{df}e\u{a0}\u{2013} \u{05e9}\u{05dc}\u{05d5}\u{05dd} \u{2764}\u{fe0f}",
+			"\u{1f469}\u{200d}\u{1f4bb} \u{645}\u{6cc}\u{200c}\u{634}\u{648}\u{62f}",
+			astral.repeat(entities.MAX_FOOTER_CHARACTERS),
+		];
+		const { ownerSettings } = fixtures;
+		agree("OwnerSettings", each(ownerSettings, "footer", accepted), [
+			...each(ownerSettings, "footer", [
+				null,
+				7,
+				["DYTEST"],
+				{ text: "DYTEST" },
+				`${astral.repeat(entities.MAX_FOOTER_CHARACTERS)}x`,
+				"DYTEST\r\nOwner",
+				"DYTEST\tOwner",
+			]),
+			{ ...ownerSettings, Footer: "DYTEST" },
+			{ ...ownerSettings, signature: "DYTEST" },
+		]);
+		const frozen = (footer: string): boolean =>
+			SendSnapshotV1.safeParse({ ...exampleSnapshot(), body: { text: "DYTEST", footer } }).success;
+		for (const footer of accepted) expect(frozen(footer)).toBe(true);
+		expect(frozen(`${astral.repeat(entities.MAX_FOOTER_CHARACTERS)}x`)).toBe(false);
+		// JSON Schema can't check these two.
+		for (const footer of ["Cafe\u{301}", "a\ud800b"])
+			expect(entities.OwnerSettings.safeParse({ ...ownerSettings, footer }).success).toBe(false);
+	});
+
+	it("refuse each code point in a footer that a display name refuses, but the line feed", () => {
+		const { ownerSettings } = fixtures;
+		const refuses = (point: number): boolean =>
+			DISPLAY_NAME_HIDDEN_RANGES.some(([first, last]) => point >= first && point <= last);
+		const edges = DISPLAY_NAME_HIDDEN_RANGES.flatMap(([first, last]) => [
+			first - 1,
+			first,
+			last,
+			last + 1,
+		]);
+		const around = [...new Set([...edges, 0x09, 0x0b, 0x0d, 0x1b, 0x202d, 0x2066, 0x2069])]
+			.filter((point) => point >= 0)
+			.map((point) => [point, `DYTEST${String.fromCodePoint(point)}Owner`] as const)
+			// Two neighbours of a range change under NFC.
+			.filter(([, footer]) => footer.normalize("NFC") === footer);
+		const texts = (refused: boolean) =>
+			each(
+				ownerSettings,
+				"footer",
+				around.filter(([point]) => refuses(point) === refused).map(([, footer]) => footer),
+			);
+		expect(texts(true).length).toBeGreaterThan(DISPLAY_NAME_HIDDEN_RANGES.length);
+		agree("OwnerSettings", texts(false), texts(true));
+	});
+
+	it("keep a stored footer that a save leaves out, and remove it for an empty one", () => {
+		const { ownerSettings } = fixtures;
+		const stored = { ...ownerSettings, footer: "DYTEST stored" };
+		const hours = { ...ownerSettings, zone: "Europe/Berlin" };
+		const merge = entities.mergeOwnerSettings;
+		expect(merge(stored, hours)).toEqual({ ...hours, footer: "DYTEST stored" });
+		expect(merge(stored, { ...hours, footer: undefined })).toEqual({
+			...hours,
+			footer: "DYTEST stored",
+		});
+		expect(merge(stored, { ...hours, footer: "DYTEST new" })).toEqual({
+			...hours,
+			footer: "DYTEST new",
+		});
+		for (const none of [
+			merge(stored, { ...hours, footer: "" }),
+			merge(ownerSettings, { ...hours, footer: "" }),
+			merge(ownerSettings, hours),
+			merge(undefined, hours),
+			merge(undefined, { ...hours, footer: "" }),
+		]) {
+			expect(none).toEqual(hours);
+			expect(Object.keys(none)).toEqual(["zone", "workingHours"]);
+		}
+		expect(merge(undefined, { ...hours, footer: "DYTEST first" }).footer).toBe("DYTEST first");
+		expect(stored).toEqual({ ...ownerSettings, footer: "DYTEST stored" });
 	});
 
 	it("keep audit events to ids, with an id for every actor but the CLI and the hub", () => {

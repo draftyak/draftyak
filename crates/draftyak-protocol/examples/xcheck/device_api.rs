@@ -42,6 +42,11 @@ fn run(request: &Map<String, Value>) -> Result<Value, String> {
         "stream" => get("frames")
             .as_array()
             .is_some_and(|frames| api::check_event_stream(frames)),
+        "held-send" => api::events::held_send(get("frame")).is_some_and(|held| {
+            request
+                .get("held")
+                .is_none_or(|expected| json!(held) == *expected)
+        }),
         "length" => number("length").is_some_and(|n| {
             n <= api::STATEMENT_BYTES + 1 && api::check_statement_length(&vec![0; n])
         }),
