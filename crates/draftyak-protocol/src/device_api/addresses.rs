@@ -13,14 +13,14 @@ fn port(s: &str) -> Option<u16> {
     s.parse().ok().filter(|_| plain)
 }
 
-fn ipv4(host: &str) -> bool {
+pub(super) fn ipv4(host: &str) -> bool {
     host.parse::<Ipv4Addr>()
         .is_ok_and(|ip| (1..=223).contains(&ip.octets()[0]))
 }
 
 // RFC 5952's form, no multicast, and of the reserved ::/8 only ::1: the rest of it holds "::", the
 // IPv4-mapped and IPv4-compatible addresses and NAT64's well-known prefix.
-fn ipv6(host: &str) -> bool {
+pub(super) fn ipv6(host: &str) -> bool {
     let Some(text) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
         return false;
     };
@@ -30,6 +30,14 @@ fn ipv6(host: &str) -> bool {
 }
 
 // URL parsers read a last label of digits, or of 0x and hex digits, as IPv4.
+pub(super) fn ends_in_number(host: &str) -> bool {
+    let last = host.rsplit_once('.').map_or(host, |(_, last)| last);
+    last.bytes().all(|b| b.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 fn dns_name(host: &str) -> bool {
     let label = |s: &str| {
         (1..=63).contains(&s.len())
@@ -38,12 +46,7 @@ fn dns_name(host: &str) -> bool {
             && s.bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
     };
-    let last = host.rsplit_once('.').map_or(host, |(_, last)| last);
-    let number = last.bytes().all(|b| b.is_ascii_digit())
-        || last
-            .strip_prefix("0x")
-            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
-    host.len() <= 253 && host.split('.').all(label) && !number
+    host.len() <= 253 && host.split('.').all(label) && !ends_in_number(host)
 }
 
 /// An IPv4 address, a bracketed IPv6 one or a DNS name, each in its one spelling.

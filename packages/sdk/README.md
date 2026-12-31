@@ -110,6 +110,9 @@ unknown members, accessors and proxies are refused at definition. A channel send
 requires a validated `_meta['io.github.draftyak/send-ticket']` and exposes it as
 `context.sendTicket`; no other channel handler receives that field. Pass it
 explicitly to fetch when forwarding the hub-rendered request.
+A `channel_body_fetch` or `channel_attachment_fetch` call and its `fetch` calls with
+`saveAs` may take 10 minutes, and the hub ends one whose content stands still for 30
+seconds. Every other request of such a call keeps its 30 seconds.
 
 `listen({leaseMs}, context)` holds the provider's event connection beyond its own
 call. Only `context.listener` outlives it; the rest of the context ends when the
@@ -162,7 +165,7 @@ Provider handlers must report at least every 10 seconds while drafting; M1.15's
 long-running provider contract fixture checks cadence. The SDK creates neither
 tokens nor automatic progress intervals. A draft and its `fetch` calls with
 `stream: true` end 30 seconds after the last report or received chunk, and after
-10 minutes in any case. Every other request keeps its 30 seconds.
+10 minutes in any case. Every other request of a draft keeps its 30 seconds.
 
 `defineToolPlugin({manifest, probe, lookup: {'kb.lookup': (args, context) => result}})`
 requires exactly the manifest's declared lookup kinds. Its arguments and results

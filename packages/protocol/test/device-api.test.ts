@@ -316,20 +316,15 @@ describe("device API authorization and strict wire forms", () => {
 			(_, index) =>
 				`000000000000000000000000${alphabet[Math.floor(index / 32)]}${alphabet[index % 32]}`,
 		);
-		expect(api.OperationRequest.safeParse({ kind: "security.key-rotate", ids: list }).success).toBe(
-			true,
-		);
+		expect(api.OperationRequest.safeParse({ kind: "tool.enable", ids: list }).success).toBe(true);
 		expect(
-			api.OperationRequest.safeParse({ kind: "security.key-rotate", ids: [...list, list[0]] })
-				.success,
+			api.OperationRequest.safeParse({ kind: "tool.enable", ids: [...list, list[0]] }).success,
 		).toBe(false);
 		expect(
-			api.OperationRequest.safeParse({ kind: "security.key-rotate", ids: [list[0], list[0]] })
-				.success,
+			api.OperationRequest.safeParse({ kind: "tool.enable", ids: [list[0], list[0]] }).success,
 		).toBe(false);
 		expect(
-			api.OperationRequest.safeParse({ kind: "security.key-rotate", ids: [], preset: "desktop" })
-				.success,
+			api.OperationRequest.safeParse({ kind: "tool.enable", ids: [], preset: "desktop" }).success,
 		).toBe(false);
 	});
 });
@@ -699,7 +694,7 @@ describe("agent-session review and challenge extension", () => {
 			api.OperationRequest.safeParse({ kind: "agent-session", ids: [f.review.id] }).success,
 		).toBe(false);
 		expect(api.routeAllows("new-operation", peer, { kind: "agent-session" })).toBe(false);
-		expect(api.DEVICE_API_ROUTES).toHaveLength(26);
+		expect(api.DEVICE_API_ROUTES).toHaveLength(32);
 	});
 });
 

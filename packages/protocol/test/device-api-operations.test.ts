@@ -208,6 +208,17 @@ describe("backup delivery over the device API", () => {
 		expect(api.checkBackupPart(part, request, { ...file, id: SNAPSHOT_IDS.login })).toBe(false);
 		expect(api.checkBackupPart(partAt(bytes, PART), { ...request, offset: 0 }, file)).toBe(false);
 	});
+	it("cancels one backup by its operation alone", () => {
+		for (const [value, valid] of [
+			[{ id: owner.operation }, true],
+			[{}, false],
+			[{ id: owner.operation, device: owner.device }, false],
+			[{ id: owner.operation, pin: "123456" }, false],
+		] as const) {
+			expect(api.checkRouteRequestBytes("backup-cancel", received(value))).toBe(valid);
+			expect(api.checkRouteResponseBytes("backup-cancel", received(value))).toBe(valid);
+		}
+	});
 	it("answers false for hostile objects instead of running or throwing them", () => {
 		const file = fileOf(randomBytes(4)),
 			throwing = new Proxy(
@@ -227,7 +238,11 @@ describe("backup delivery over the device API", () => {
 describe("export delivery over the device API", () => {
 	const PART = api.EXPORT_PART_BYTES;
 	const LARGEST = api.EXPORT_FILE_MAX_BYTES;
-	const owner = { operation: SNAPSHOT_IDS.op, device: SNAPSHOT_IDS.device };
+	const owner = {
+		operation: SNAPSHOT_IDS.op,
+		device: SNAPSHOT_IDS.device,
+		channel: "email" as const,
+	};
 	const binding = { id: owner.operation, device: owner.device };
 	const counts = { messages: 1_200, bodies: 300 };
 	const preparing: api.ExportStatus = { state: "preparing", ...binding, ...counts };
@@ -247,13 +262,25 @@ describe("export delivery over the device API", () => {
 		files: [fileOf("mbox", mbox), fileOf("metadata", metadata)] as const,
 		remainingMs: 1_000,
 	});
+	const chatStatusOf = (messages: Buffer) => ({
+		state: "ready" as const,
+		...binding,
+		messages: counts.messages,
+		bodies: counts.messages,
+		files: [fileOf("messages", messages)] as const,
+		remainingMs: 1_000,
+	});
 	const partAt = (file: api.ExportFileKind, bytes: Buffer, offset: number): api.ExportPart => ({
 		id: owner.operation,
 		file,
 		offset,
 		data: bytes.subarray(offset, offset + PART).toString("base64url"),
 	});
-	it("binds every state to the operation and to the device that signed it", () => {
+	it("binds every state to the operation, its account's channel and the device that signed it", () => {
+		const chat = chatStatusOf(randomBytes(10)),
+			ofChat = { ...owner, channel: "chat" as const };
+		expect(api.checkExportStatus(chat, ofChat)).toBe(true);
+		expect(api.checkExportStatus(chat, owner)).toBe(false);
 		for (const status of [
 			preparing,
 			statusOf(randomBytes(10), randomBytes(20)),
@@ -261,6 +288,7 @@ describe("export delivery over the device API", () => {
 		]) {
 			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
 			expect(api.checkExportStatus(status, owner)).toBe(true);
+			expect(api.checkExportStatus(status, ofChat)).toBe(status.state === "failed");
 			for (const change of [
 				{ device: SNAPSHOT_IDS.candidate },
 				{ operation: SNAPSHOT_IDS.candidate },
@@ -298,7 +326,11 @@ describe("export delivery over the device API", () => {
 			[PART + 1, PART - 1],
 			[2 * PART + 77, PART + 5],
 		] as const) {
-			const bytes = { mbox: randomBytes(mail), metadata: randomBytes(lines) },
+			const bytes: Record<api.ExportFileKind, Buffer> = {
+					mbox: randomBytes(mail),
+					metadata: randomBytes(lines),
+					messages: Buffer.alloc(0),
+				},
 				status = statusOf(bytes.mbox, bytes.metadata);
 			const ask = (file: api.ExportFileKind, offset: number): Buffer => {
 				const request = { id: status.id, file, offset };
@@ -314,7 +346,7 @@ describe("export delivery over the device API", () => {
 				for (let offset = 0; offset < byteLength; offset += PART) {
 					saved.push(ask(file, offset));
 					// The answer was lost, so the device asks for the same part again.
-					expect(ask(file, offset)).toEqual(saved.at(-1));
+					expect(ask(file, offset).equals(saved.at(-1) as Buffer)).toBe(true);
 				}
 				expect(createHash("sha256").update(Buffer.concat(saved)).digest("hex")).toBe(sha256);
 			}
@@ -346,6 +378,54 @@ describe("export delivery over the device API", () => {
 			expect(
 				api.checkRouteResponseBytes("export-status", received({ ...status, files: list })),
 				JSON.stringify(list),
+			).toBe(valid);
+	});
+	it("gives a chat account's messages as one file, each of them with its body", () => {
+		for (const length of [1, PART - 1, PART, PART + 1]) {
+			const bytes = randomBytes(length),
+				status: api.ExportStatus = chatStatusOf(bytes);
+			expect(api.checkRouteResponseBytes("export-status", received(status))).toBe(true);
+			const ask = (file: api.ExportFileKind, offset: number): Buffer | undefined => {
+				const request = { id: status.id, file, offset };
+				expect(api.checkRouteRequestBytes("export-part", received(request))).toBe(true);
+				const part = partAt(file, bytes, offset);
+				expect(api.checkRouteResponseBytes("export-part", received(part))).toBe(true);
+				return api.checkExportPart(part, request, status)
+					? Buffer.from(part.data, "base64url")
+					: undefined;
+			};
+			const saved: Buffer[] = [];
+			for (let offset = 0; offset < length; offset += PART)
+				saved.push(ask("messages", offset) as Buffer);
+			expect(Buffer.concat(saved).equals(bytes)).toBe(true);
+			// It is the last file, so the request that lets the hub delete it stands at its end.
+			expect(ask("messages", length)).toHaveLength(0);
+			for (const other of ["mbox", "metadata"] as const)
+				for (const offset of [0, length]) expect(ask(other, offset), other).toBeUndefined();
+			const mail = statusOf(bytes, bytes),
+				request = { id: mail.id, file: "messages", offset: 0 };
+			expect(api.checkExportPart(partAt("messages", bytes, 0), request, mail)).toBe(false);
+		}
+	});
+	it("never mixes a chat account's file with those of a mail account", () => {
+		const status = chatStatusOf(randomBytes(1)),
+			[messages] = status.files,
+			[mbox, metadata] = statusOf(randomBytes(1), randomBytes(1)).files;
+		for (const [change, valid] of [
+			[{}, true],
+			[{ messages: 0, bodies: 0 }, true],
+			[{ bodies: status.bodies - 1 }, false],
+			[{ files: [{ ...messages, byteLength: LARGEST }] }, true],
+			[{ files: [{ ...messages, byteLength: LARGEST + 1 }] }, false],
+			[{ files: [messages, messages] }, false],
+			[{ files: [mbox, messages] }, false],
+			[{ files: [messages, metadata] }, false],
+			[{ files: [mbox, metadata, messages] }, false],
+			[{ files: [mbox, metadata] }, true],
+		] as const)
+			expect(
+				api.checkRouteResponseBytes("export-status", received({ ...status, ...change })),
+				JSON.stringify(change),
 			).toBe(valid);
 	});
 	it("leaves room for what age adds to the largest export", () => {
@@ -435,6 +515,111 @@ describe("export delivery over the device API", () => {
 		expect(api.checkExportPart(throwing, request, status)).toBe(false);
 		expect(api.checkExportPart(partAt("mbox", randomBytes(4), 0), throwing, status)).toBe(false);
 		expect(api.checkExportPart(partAt("mbox", randomBytes(4), 0), request, throwing)).toBe(false);
+	});
+});
+
+describe("switching a plugin off over the device API", () => {
+	const route = "plugin-disable",
+		largest = Number.MAX_SAFE_INTEGER,
+		request = {
+			registryId: SNAPSHOT_IDS.op,
+			versionId: SNAPSHOT_IDS.candidate,
+			registryGeneration: 4,
+		},
+		answer = { ...request, registryGeneration: 5 };
+	const asks = (value: unknown): boolean => api.checkRouteRequestBytes(route, received(value));
+	const answers = (value: unknown): boolean => api.checkRouteResponseBytes(route, received(value));
+	it("asks for a generation that another can follow, and answers one that followed", () => {
+		for (const [registryGeneration, asked, answered] of [
+			[0, false, false],
+			[1, true, false],
+			[2, true, true],
+			[4.5, false, false],
+			[largest - 1, true, true],
+			[largest, false, true],
+			[largest + 1, false, false],
+		] as const) {
+			expect(asks({ ...request, registryGeneration }), `${registryGeneration}`).toBe(asked);
+			expect(answers({ ...answer, registryGeneration }), `${registryGeneration}`).toBe(answered);
+		}
+	});
+	it("holds two different ids and a generation, and no PIN, name, path or address", () => {
+		for (const changed of [
+			{ registryId: undefined },
+			{ versionId: undefined },
+			{ registryGeneration: undefined },
+			{ versionId: request.registryId },
+			{ registryId: request.registryId.toLowerCase() },
+			{ pin: "123456" },
+			{ name: "DYTEST" },
+			{ path: "C:/DYTEST" },
+			{ address: "owner@example.test" },
+		]) {
+			expect(asks({ ...request, ...changed }), JSON.stringify(changed)).toBe(false);
+			expect(answers({ ...answer, ...changed }), JSON.stringify(changed)).toBe(false);
+		}
+		const members = ["registryGeneration", "registryId", "versionId"];
+		for (const schema of [api.PluginDisableRequest, api.PluginDisabled]) {
+			const [form] = Object.values(jsonSchemaOf(schema).$defs ?? {});
+			expect(Object.keys(form?.properties ?? {}).toSorted()).toEqual(members);
+			expect(form?.required?.toSorted()).toEqual(members);
+		}
+	});
+	it("believes only an answer for the asked plugin and version, one generation later", () => {
+		for (const [changedAnswer, changedRequest, valid] of [
+			[{}, {}, true],
+			[{ registryGeneration: 2 }, { registryGeneration: 1 }, true],
+			[{ registryGeneration: largest }, { registryGeneration: largest - 1 }, true],
+			[{ registryGeneration: 4 }, {}, false],
+			[{ registryGeneration: 6 }, {}, false],
+			[{ registryId: SNAPSHOT_IDS.login }, {}, false],
+			[{ versionId: SNAPSHOT_IDS.login }, {}, false],
+			[{ registryId: request.versionId, versionId: request.registryId }, {}, false],
+			[{ state: "disabled" }, {}, false],
+			[{}, { pin: "123456" }, false],
+		] as const) {
+			const off = { ...answer, ...changedAnswer },
+				asked = { ...request, ...changedRequest };
+			expect(api.checkPluginDisabled(off, asked), JSON.stringify([off, asked])).toBe(valid);
+		}
+	});
+	it("needs the admin capability alone and is no operation", () => {
+		const peer = {
+			role: "device",
+			known: true,
+			revoked: false,
+			epoch: 1,
+			confirmedEpoch: 1,
+			capabilities: ["admin"],
+			sidecarClaim: false,
+			bootstrapDone: true,
+		};
+		expect(api.routeAllows(route, peer)).toBe(true);
+		for (const changed of [
+			{ capabilities: ["read", "draft", "organize", "approve"] },
+			{ confirmedEpoch: 0 },
+			{ revoked: true },
+			{ role: "host:sms" },
+		])
+			expect(api.routeAllows(route, { ...peer, ...changed }), JSON.stringify(changed)).toBe(false);
+		for (const kind of ["plugin.disable", "plugin.enable"]) {
+			expect(api.requiredCapability(kind), kind).toBeUndefined();
+			expect(api.routeAllows("new-operation", peer, { kind }), kind).toBe(false);
+			const ids = [request.registryId, request.versionId];
+			expect(api.OperationRequest.safeParse({ kind, ids }).success, kind).toBe(false);
+		}
+	});
+	it("answers false for hostile objects instead of running or throwing them", () => {
+		const throwing = new Proxy(
+			{},
+			{
+				get: () => {
+					throw new Error("read");
+				},
+			},
+		);
+		expect(api.checkPluginDisabled(throwing, request)).toBe(false);
+		expect(api.checkPluginDisabled(answer, throwing)).toBe(false);
 	});
 });
 

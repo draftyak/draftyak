@@ -18,6 +18,9 @@ const ready = {
 	files: [mbox, metadata],
 	remainingMs: 600_000,
 };
+const messages = { file: "messages", byteLength: PART + 7, sha256: "c".repeat(64) };
+/** Of a chat account: one file, in which every message has its body. */
+const chat = { ...ready, bodies: counts.messages, files: [messages] };
 const failed = { state: "failed", ...binding, reason: "limit" };
 const request = { id: binding.id, file: "mbox", offset: 0 };
 const answer = { ...request, data: Buffer.from("DYTEST-export").toString("base64url") };
@@ -84,7 +87,7 @@ export function exportCases(): ApiCase[] {
 	};
 
 	// Every member of each state is needed, and none is known that names a place or a file.
-	for (const [label, value] of Object.entries({ preparing, ready, failed })) {
+	for (const [label, value] of Object.entries({ preparing, ready, chat, failed })) {
 		status(label, value, true);
 		for (const member of Object.keys(value))
 			status(`${label}-without-${member}`, without(value, member));
@@ -123,6 +126,18 @@ export function exportCases(): ApiCase[] {
 	] as const)
 		for (const value of [preparing, ready])
 			status(`${value.state}-${label}`, { ...value, ...change }, valid);
+	for (const [label, change, valid] of [
+		["no-messages", { messages: 0, bodies: 0 }, true],
+		[
+			"largest-counts",
+			{ messages: Number.MAX_SAFE_INTEGER, bodies: Number.MAX_SAFE_INTEGER },
+			true,
+		],
+		["one-body-less", { bodies: counts.messages - 1 }, false],
+		["one-body-more", { bodies: counts.messages + 1 }, false],
+		["no-bodies", { bodies: 0 }, false],
+	] as const)
+		status(`chat-${label}`, { ...chat, ...change }, valid);
 	status("preparing-with-files", { ...preparing, files: ready.files });
 	status("preparing-with-time-left", { ...preparing, remainingMs: 600_000 });
 
@@ -151,11 +166,25 @@ export function exportCases(): ApiCase[] {
 	files("three", [mbox, metadata, metadata]);
 	files("by-name", { mbox, metadata });
 	files("null", null);
-	for (const [index, file] of ready.files.entries()) {
+	// With equal counts, so that only the list of files refuses them.
+	for (const [label, list] of [
+		["mail-and-messages", [mbox, messages]],
+		["messages-and-metadata", [messages, metadata]],
+		["messages-twice", [messages, messages]],
+		["mail-metadata-and-messages", [mbox, metadata, messages]],
+		["messages-by-name", { messages }],
+		["messages-without-a-list", messages],
+	] as const)
+		status(`chat-files-${label}`, { ...chat, files: list });
+	for (const [whole, index, file] of [
+		[ready, 0, mbox],
+		[ready, 1, metadata],
+		[chat, 0, messages],
+	] as const) {
 		const change = (label: string, value: ObjectValue, valid = false): void =>
-			files(
-				`${file.file}-${label}`,
-				ready.files.map((each, at) => (at === index ? value : each)),
+			status(
+				`ready-files-${file.file}-${label}`,
+				{ ...whole, files: whole.files.map((each, at) => (at === index ? value : each)) },
 				valid,
 			);
 		for (const member of Object.keys(file)) change(`without-${member}`, without(file, member));
@@ -181,15 +210,27 @@ export function exportCases(): ApiCase[] {
 	] as const)
 		status(`ready-${label}`, { ...ready, remainingMs }, valid);
 
-	const owner = { operation: ready.id, device: ready.device };
-	for (const [label, value] of Object.entries({ preparing, ready, failed })) {
-		bound(`its-device-${label}`, value, owner, true);
-		bound(`another-device-${label}`, value, { ...owner, device: SNAPSHOT_IDS.candidate });
-		bound(`another-operation-${label}`, value, { ...owner, operation: SNAPSHOT_IDS.login });
+	const owner = { operation: ready.id, device: ready.device, channel: "email" };
+	for (const [label, value] of Object.entries({ preparing, ready, chat, failed })) {
+		const own = { ...owner, channel: value === chat ? "chat" : "email" };
+		bound(`its-device-${label}`, value, own, true);
+		bound(`another-device-${label}`, value, { ...own, device: SNAPSHOT_IDS.candidate });
+		bound(`another-operation-${label}`, value, { ...own, operation: SNAPSHOT_IDS.login });
 	}
-	bound("swapped-ids", ready, { operation: owner.device, device: owner.operation });
-	bound("no-device", ready, { operation: owner.operation });
-	bound("no-operation", ready, { device: owner.device });
+	bound("swapped-ids", ready, { ...owner, operation: owner.device, device: owner.operation });
+	for (const member of Object.keys(owner)) bound(`no-${member}`, ready, without(owner, member));
+	// The files and the counts are those of the account's channel.
+	const everyBody = { bodies: counts.messages };
+	for (const [label, value, channel, valid] of [
+		["mail-files-of-a-chat-account", { ...ready, ...everyBody }, "chat", false],
+		["the-chat-file-of-a-mail-account", chat, "email", false],
+		["a-mail-account-with-every-body", { ...ready, ...everyBody }, "email", true],
+		["a-chat-account-in-preparation", { ...preparing, ...everyBody }, "chat", true],
+		["a-chat-account-in-preparation-without-a-body", preparing, "chat", false],
+		["a-chat-account-that-failed", failed, "chat", true],
+		["an-unknown-channel", failed, "sms", false],
+	] as const)
+		bound(label, value, { ...owner, channel }, valid);
 	bound("an-extra-member", ready, { ...owner, hub: "a".repeat(64) });
 	bound("a-status-without-device", without(ready, "device"), owner);
 	bound("an-invalid-status", { ...ready, files: [metadata, mbox] }, owner);
@@ -197,6 +238,7 @@ export function exportCases(): ApiCase[] {
 	const asked = (label: string, value: unknown, valid = false): void =>
 		wire("export-part-request", "request", "export-part", label, value, valid);
 	asked("metadata", { ...request, file: "metadata" }, true);
+	asked("messages", { ...request, file: "messages" }, true);
 	asked("largest-offset", { ...request, offset: Number.MAX_SAFE_INTEGER }, true);
 	for (const member of Object.keys(request)) asked(`without-${member}`, without(request, member));
 	for (const [label, change] of [
@@ -218,6 +260,7 @@ export function exportCases(): ApiCase[] {
 	const sent = (label: string, value: unknown, valid = false, more: ObjectValue = {}): void =>
 		wire("export-part-answer", "response", "export-part", label, value, valid, more);
 	sent("metadata", { ...answer, file: "metadata" }, true);
+	sent("messages", { ...answer, file: "messages" }, true);
 	sent("no-bytes", { ...answer, data: "" }, true);
 	for (const member of Object.keys(answer)) sent(`without-${member}`, without(answer, member));
 	for (const [label, change] of [
@@ -251,28 +294,43 @@ export function exportCases(): ApiCase[] {
 	part("again-instead-of-the-next-file", "metadata", 0, 100, false, {
 		part: { ...request, offset: 2 * PART },
 	});
-	const small = { ...ready, files: [mbox, metadata].map((file) => ({ ...file, byteLength: 5 })) };
-	const whole = {
-		...ready,
-		files: [mbox, metadata].map((file) => ({ ...file, byteLength: PART })),
-	};
-	const largest = {
-		...ready,
-		files: [mbox, metadata].map((file) => ({ ...file, byteLength: LARGEST })),
-	};
-	for (const file of ["mbox", "metadata"]) {
-		const last = file === "metadata";
-		part(`${file}-of-a-small-export`, file, 0, 5, true, { status: small });
-		part(`${file}-end-of-a-small-export`, file, 5, 0, last, { status: small });
-		part(`${file}-of-one-part`, file, 0, PART, true, { status: whole });
-		part(`${file}-end-after-one-part`, file, PART, 0, last, { status: whole });
-		part(`${file}-last-of-the-largest`, file, LARGEST - PART, PART, true, { status: largest });
-		part(`${file}-end-of-the-largest`, file, LARGEST, 0, last, { status: largest });
-		part(`${file}-empty-at-the-start`, file, 0, 0);
-		part(`${file}-one-byte-short`, file, 0, PART - 1);
-		part(`${file}-between-parts`, file, 1, PART);
-		part(`${file}-past-the-end`, file, 3 * PART, 0);
+	for (const [file, own] of [
+		["mbox", ready],
+		["metadata", ready],
+		["messages", chat],
+	] as const) {
+		const last = file !== "mbox";
+		const sized = (byteLength: number): ObjectValue => ({
+			...own,
+			files: own.files.map((each) => ({ ...each, byteLength })),
+		});
+		part(`${file}-of-a-small-export`, file, 0, 5, true, { status: sized(5) });
+		part(`${file}-end-of-a-small-export`, file, 5, 0, last, { status: sized(5) });
+		part(`${file}-of-one-part`, file, 0, PART, true, { status: sized(PART) });
+		part(`${file}-end-after-one-part`, file, PART, 0, last, { status: sized(PART) });
+		part(`${file}-last-of-the-largest`, file, LARGEST - PART, PART, true, {
+			status: sized(LARGEST),
+		});
+		part(`${file}-end-of-the-largest`, file, LARGEST, 0, last, { status: sized(LARGEST) });
+		part(`${file}-empty-at-the-start`, file, 0, 0, false, { status: own });
+		part(`${file}-one-byte-short`, file, 0, PART - 1, false, { status: own });
+		part(`${file}-between-parts`, file, 1, PART, false, { status: own });
+		part(`${file}-past-the-end`, file, 3 * PART, 0, false, { status: own });
 	}
+	// The one file of a chat account, and none of the other two.
+	const ofChat = { status: chat };
+	part("messages-first", "messages", 0, PART, true, ofChat);
+	part("messages-last", "messages", PART, 7, true, ofChat);
+	part("messages-end", "messages", PART + 7, 0, true, ofChat);
+	part("messages-last-one-byte-short", "messages", PART, 6, false, ofChat);
+	part("messages-last-one-byte-over", "messages", PART, 8, false, ofChat);
+	part("messages-bytes-at-the-end", "messages", PART + 7, 1, false, ofChat);
+	part("mail-of-a-chat-account", "mbox", 0, PART, false, ofChat);
+	part("metadata-of-a-chat-account", "metadata", 0, PART, false, ofChat);
+	part("metadata-end-of-a-chat-account", "metadata", PART + 7, 0, false, ofChat);
+	part("messages-of-a-mail-account", "messages", 0, PART);
+	part("messages-end-of-a-mail-account", "messages", PART + 7, 0);
+	part("messages-named-as-mail", "messages", 0, PART, false, { ...ofChat, part: request });
 	part("mbox-last-one-byte-short", "mbox", 2 * PART, 99);
 	part("mbox-last-one-byte-over", "mbox", 2 * PART, 101);
 	part("metadata-last-one-byte-short", "metadata", PART, 6);
@@ -322,7 +380,7 @@ export const generate = (): VectorFile[] => [
 		content: {
 			format: "draftyak.vectors.device-api.v1",
 			description:
-				"Delivery of an export's two encrypted files in parts to the device that signed it, its state and its cancellation. A case with dataBytes stands for a part whose data is that many zero bytes.",
+				"Delivery of an export's encrypted files in parts to the device that signed it, its state and its cancellation. A case with dataBytes stands for a part whose data is that many zero bytes.",
 			cases: exportCases(),
 		},
 	},

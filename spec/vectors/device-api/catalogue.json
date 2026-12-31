@@ -365,6 +365,90 @@
       "response": "ExportCancelled",
       "statementType": null,
       "pairConfirmPolicy": false
+    },
+    {
+      "id": "hub-key-rotations",
+      "method": "POST",
+      "path": "/device/v1/hub-key/rotations",
+      "role": "device",
+      "capability": "read",
+      "confirmation": "confirmed",
+      "request": "HubKeyRotationsRequest",
+      "requestBytes": 1024,
+      "responseBytes": 4096,
+      "response": "HubKeyRotations",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "plugin-disable",
+      "method": "POST",
+      "path": "/device/v1/plugins/disable",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "PluginDisableRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "PluginDisabled",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "backup-cancel",
+      "method": "POST",
+      "path": "/device/v1/backup/cancel",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "BackupCancelRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1024,
+      "response": "BackupCancelled",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "message-link",
+      "method": "POST",
+      "path": "/device/v1/messages/link",
+      "role": "device",
+      "capability": "read",
+      "confirmation": "confirmed",
+      "request": "MessageLinkRequest",
+      "requestBytes": 1024,
+      "responseBytes": 8192,
+      "response": "MessageLink",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "attachment-part",
+      "method": "POST",
+      "path": "/device/v1/attachments/parts",
+      "role": "device",
+      "capability": "read",
+      "confirmation": "confirmed",
+      "request": "AttachmentPartRequest",
+      "requestBytes": 1024,
+      "responseBytes": 1048576,
+      "response": "AttachmentPart",
+      "statementType": null,
+      "pairConfirmPolicy": false
+    },
+    {
+      "id": "plugin-package",
+      "method": "GET",
+      "path": "/device/v1/operations/<id>/plugin",
+      "role": "device",
+      "capability": "admin",
+      "confirmation": "confirmed",
+      "request": "none",
+      "requestBytes": 0,
+      "responseBytes": 1048576,
+      "response": "PluginPackage",
+      "statementType": null,
+      "pairConfirmPolicy": false
     }
   ],
   "errors": {
@@ -464,6 +548,48 @@
       "FORBIDDEN",
       "NOT_FOUND",
       "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "hub-key-rotations": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "plugin-disable": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "STALE",
+      "UNAVAILABLE"
+    ],
+    "backup-cancel": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "message-link": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "attachment-part": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
+      "TOO_LARGE",
+      "UNAVAILABLE"
+    ],
+    "plugin-package": [
+      "INVALID_REQUEST",
+      "FORBIDDEN",
+      "NOT_FOUND",
       "UNAVAILABLE"
     ]
   },

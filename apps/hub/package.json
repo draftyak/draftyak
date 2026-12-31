@@ -27,7 +27,7 @@
     "better-sqlite3-multiple-ciphers": "13.0.3",
     "kysely": "0.29.6",
     "reflect-metadata": "0.2.2",
-    "ws": "8.22.0"
+    "ws": "8.23.4"
   },
   "devDependencies": {
     "@draftyak/cli": "workspace:*",

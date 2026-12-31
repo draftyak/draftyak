@@ -129,8 +129,9 @@ const sharedSpikeFile = (file: string): boolean =>
 // and inventory check, commit-identity.ts, which that check imports, every vitest.config.ts, the
 // kit's turbo.json and the rest of the kit, and biome.json. The root package.json counts only by its
 // scripts other than a gate profile's verify:m<N> and by its vitest, turbo, Biome and TypeScript pins,
-// read as JSON. A package that a reserved one uses counts too, but for its documents. Any other change
-// runs them as advisory.
+// read as JSON. A package that a reserved one uses counts too, but for its documents, and so do every
+// crate and the Rust toolchain in a checkout that holds a reserved crate: no other job tests that one.
+// Any other change runs them as advisory.
 const advisoryShared = new Set(["package.json", "pnpm-lock.yaml", "tsconfig.base.json"]);
 export const reservedControls: readonly string[] = Object.freeze([
 	...[...sharedSpikeFiles].filter((file) => !advisoryShared.has(file)),
@@ -190,6 +191,7 @@ export type ReservedReason =
 	| "reserved path"
 	| "control"
 	| "dependency"
+	| "crate"
 	| "root manifest";
 
 // The folders of the packages that a reserved package uses, directly or through other packages.
@@ -209,12 +211,13 @@ export function reservedDependencies(packages: readonly WorkspacePackage[]): rea
 
 // Why the reserved suites must pass, or null when they run as advisory. files is null when no diff
 // gave them; manifest reads the root package.json at the two commits that diff compared, packages the
-// workspace's own links.
+// workspace's own links, and crate whether the checkout holds a reserved crate.
 export function reservedRequired(input: {
 	readonly event: string;
 	readonly files: readonly string[] | null;
 	readonly manifest: () => readonly [string | undefined, string | undefined];
 	readonly packages: () => readonly WorkspacePackage[];
+	readonly crate: () => boolean;
 }): ReservedReason | null {
 	if (input.event !== "pull_request") return "event";
 	if (input.files === null) return "every file";
@@ -225,6 +228,8 @@ export function reservedRequired(input: {
 		reservedDependencies(input.packages()).some((dir) => code.some((f) => f.startsWith(`${dir}/`)))
 	)
 		return "dependency";
+	if (code.some((f) => f.startsWith("crates/") || toolchainFiles.has(f)) && input.crate())
+		return "crate";
 	if (input.files.includes("package.json")) {
 		const [base, head] = input.manifest().map(reservedManifestFields);
 		if (base === null || head === null || base !== head) return "root manifest";
@@ -274,6 +279,7 @@ const reasons: Readonly<Record<ReservedReason, string>> = {
 	"reserved path": "for a reserved path",
 	control: "for a reserved control",
 	dependency: "for a package that a reserved one uses",
+	crate: "for the crates or the Rust toolchain that a reserved crate builds with",
 	"root manifest": "for the root package.json's scripts or tool pins",
 };
 
@@ -863,10 +869,12 @@ function main(argv: readonly string[]): number {
 		files: origin === "diff" ? files : null,
 		manifest: () => [rootManifest(root, "HEAD^1"), rootManifest(root, "HEAD")],
 		packages: () => lockedPackages(root),
+		crate: () =>
+			tracked(root).some((file) => file.startsWith("crates/") && reservedWord.test(file)),
 	});
 	const reserved =
 		reason === null
-			? "advisory: no reserved path, reserved control, package a reserved one uses, root script or tool pin changed"
+			? "advisory: no reserved path, reserved control, package or crate a reserved one uses, root script or tool pin changed"
 			: `required ${reasons[reason]}`;
 	console.log(`changes: the reserved suites are ${reserved}`);
 	const withGateTests = gateTests(event ?? "", origin === "diff" ? files : null, namedByGate(root));

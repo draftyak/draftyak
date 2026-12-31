@@ -26,6 +26,7 @@ pub const ADMIN_REVIEW_KINDS: &[&str] = &[
     "access.advertised-addresses-set",
     "security.device-capabilities",
     "security.pin-change",
+    "security.key-rotate",
     "data.export",
     "data.backup",
     "ai.credential-connect",
@@ -53,6 +54,7 @@ pub(super) fn request_ids(kind: &str) -> (usize, usize) {
         "access.bind-address-add"
         | "access.advertised-addresses-set"
         | "security.pin-change"
+        | "security.key-rotate"
         | "data.backup" => (0, 0),
         _ => (0, 100),
     }
@@ -339,22 +341,41 @@ pub fn age_recipient(s: &str) -> bool {
 }
 
 pub(super) fn data_export_subject(value: &Value) -> bool {
-    shape(
-        value,
-        &[
-            "scope",
-            "channel",
-            "account",
-            "alias",
-            "address",
-            "recipient",
-        ],
-    ) && value["scope"] == "export"
-        && value["channel"] == "email"
+    value["scope"] == "export"
         && is_text(value, "account", id)
         && is_text(value, "alias", alias)
-        && is_text(value, "address", address)
         && is_text(value, "recipient", age_recipient)
+        && match text(value, "channel") {
+            "email" => {
+                shape(
+                    value,
+                    &[
+                        "scope",
+                        "channel",
+                        "account",
+                        "alias",
+                        "address",
+                        "recipient",
+                    ],
+                ) && is_text(value, "address", address)
+            }
+            "chat" => {
+                shape(
+                    value,
+                    &[
+                        "scope",
+                        "channel",
+                        "account",
+                        "alias",
+                        "teamId",
+                        "selfUserId",
+                        "recipient",
+                    ],
+                ) && (value["teamId"].is_null() || is_text(value, "teamId", provider))
+                    && is_text(value, "selfUserId", provider)
+            }
+            _ => false,
+        }
 }
 
 pub(super) fn data_backup_subject(value: &Value) -> bool {

@@ -25,7 +25,10 @@ pub mod ai_credential;
 pub mod backup;
 mod endpoint;
 pub mod export;
+pub mod hub_key;
 mod listeners;
+pub mod messages;
+pub mod plugins;
 mod policy;
 mod recovery;
 mod revocation;
@@ -83,6 +86,12 @@ routes! {
     "export-status","GET","/device/v1/operations/<id>/export",Some("admin"),"confirmed","none",0,1024,"ExportStatus",None,false;
     "export-part","POST","/device/v1/export/parts",Some("admin"),"confirmed","ExportPartRequest",1024,1048576,"ExportPart",None,false;
     "export-cancel","POST","/device/v1/export/cancel",Some("admin"),"confirmed","ExportCancelRequest",1024,1024,"ExportCancelled",None,false;
+    "hub-key-rotations","POST","/device/v1/hub-key/rotations",Some("read"),"confirmed","HubKeyRotationsRequest",1024,4096,"HubKeyRotations",None,false;
+    "plugin-disable","POST","/device/v1/plugins/disable",Some("admin"),"confirmed","PluginDisableRequest",1024,1024,"PluginDisabled",None,false;
+    "backup-cancel","POST","/device/v1/backup/cancel",Some("admin"),"confirmed","BackupCancelRequest",1024,1024,"BackupCancelled",None,false;
+    "message-link","POST","/device/v1/messages/link",Some("read"),"confirmed","MessageLinkRequest",1024,8192,"MessageLink",None,false;
+    "attachment-part","POST","/device/v1/attachments/parts",Some("read"),"confirmed","AttachmentPartRequest",1024,1048576,"AttachmentPart",None,false;
+    "plugin-package","GET","/device/v1/operations/<id>/plugin",Some("admin"),"confirmed","none",0,1048576,"PluginPackage",None,false;
 }
 pub const DEVICE_API_ERRORS: &[(&str, u16)] = &[
     ("INVALID_REQUEST", 400),
@@ -196,6 +205,61 @@ pub const DEVICE_API_ROUTE_ERRORS: &[(&str, &[&str])] = &[
             "TOO_LARGE",
             "UNAVAILABLE",
         ],
+    ),
+    (
+        "hub-key-rotations",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "plugin-disable",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "STALE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "backup-cancel",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "message-link",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "attachment-part",
+        &[
+            "INVALID_REQUEST",
+            "FORBIDDEN",
+            "NOT_FOUND",
+            "TOO_LARGE",
+            "UNAVAILABLE",
+        ],
+    ),
+    (
+        "plugin-package",
+        &["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"],
     ),
 ];
 const DEVICE_TYPES: &[&str] = &[
@@ -443,6 +507,7 @@ fn operation_review(value: &Value) -> bool {
             "access.advertised-addresses-set" => addresses::advertised_subject(&value["subject"]),
             "security.device-capabilities" => admin::device_capabilities_subject(&value["subject"]),
             "security.pin-change" => policy::pin_change_subject(&value["subject"]),
+            "security.key-rotate" => hub_key::key_rotate_subject(&value["subject"]),
             "data.export" => admin::data_export_subject(&value["subject"]),
             "data.backup" => admin::data_backup_subject(&value["subject"]),
             "ai.credential-connect" => ai_credential::connect_subject(&value["subject"]),
@@ -586,6 +651,7 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "AdminAdvertisedAddressesSubject" => addresses::advertised_subject(value),
         "AdminDeviceCapabilitiesSubject" => admin::device_capabilities_subject(value),
         "AdminPinChangeSubject" => policy::pin_change_subject(value),
+        "AdminKeyRotateSubject" => hub_key::key_rotate_subject(value),
         "AdminDataExportSubject" => admin::data_export_subject(value),
         "AdminDataBackupSubject" => admin::data_backup_subject(value),
         "AdminAiConnectSubject" => ai_credential::connect_subject(value),
@@ -614,10 +680,22 @@ pub fn check_schema(name: &str, value: &Value) -> bool {
         "BackupFile" => backup::file(value),
         "BackupPartRequest" => backup::part_request(value),
         "BackupPart" => backup::part(value),
+        "BackupCancelRequest" | "BackupCancelled" | "ExportCancelRequest" | "ExportCancelled" => {
+            backup::cancellation(value)
+        }
         "ExportStatus" => export::status(value),
         "ExportPartRequest" => export::part_request(value),
         "ExportPart" => export::part(value),
-        "ExportCancelRequest" | "ExportCancelled" => export::cancellation(value),
+        "HubKeyRotationsRequest" => hub_key::rotations_request(value),
+        "HubKeyRotations" => hub_key::rotations(value),
+        "PluginDisableRequest" => plugins::disable_request(value).is_some(),
+        "PluginDisabled" => plugins::disabled(value).is_some(),
+        "MessageLinkRequest" => messages::link_request(value),
+        "MessageLink" => messages::link(value),
+        "AttachmentPartRequest" => messages::part_request(value),
+        "AttachmentPart" => messages::part(value),
+        "PluginPackage" => plugins::package(value),
+        "PluginInventory" => plugins::inventory(value),
         _ => false,
     }
 }
@@ -765,8 +843,11 @@ pub fn check_challenge(
                 && s.op == text(request, "id")
                 && s.kind == text(review, "kind")
                 && s.digest == text(review, "digest")
-                && (!["plugin.install", "plugin.upgrade"].contains(&text(review, "kind"))
+                && (!["plugin.install", "plugin.upgrade", "security.key-rotate"]
+                    .contains(&text(review, "kind"))
                     || review["subject"]["epoch"].as_f64() == Some(s.epoch as f64))
+                && (review["kind"] != "security.key-rotate"
+                    || s.hub == text(&review["subject"], "hub"))
                 && (review["kind"] != "security.device-capabilities"
                     || s.device != text(&review["subject"], "device"))
         }
