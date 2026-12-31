@@ -401,13 +401,19 @@ function purgeRawAccount(
 }
 
 /**
- * A run's notes tell what the account's messages say, and the other two hold what the owner allowed
- * model providers for the account. A hub without drafting has none of these tables.
+ * A run's notes tell what the account's messages say, and the others hold what the owner allowed
+ * model providers for the account and which one it uses. A hub without drafting has none of these
+ * tables.
  */
 function purgeDrafting(sql: SqlTransaction, accountId: string): { deleted: number; more: boolean } {
 	let deleted = 0;
 	let more = false;
-	for (const table of ["draft_runs", "native_provider_consents", "native_auto_drafts"]) {
+	for (const table of [
+		"draft_runs",
+		"native_provider_consents",
+		"native_auto_drafts",
+		"ai_account_providers",
+	]) {
 		if (!sql.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name=?", [table]))
 			continue;
 		deleted += sql.run(
