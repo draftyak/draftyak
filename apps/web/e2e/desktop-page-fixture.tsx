@@ -52,7 +52,10 @@ const answers: Partial<Record<DesktopOperation, unknown>> = {
 	listPlugins: pluginList(plugin()),
 	pageAudit: auditPage([auditEvent(9)]),
 	getOwnerSettings: settings,
-	pageAccounts: { accounts: [{ account: mailbox, generation: 1 }], nextId: null },
+	pageAccounts: {
+		accounts: [{ account: mailbox, generation: 1, signInNeeded: null }],
+		nextId: null,
+	},
 	getSchedulingNotice: { acknowledgedAt: 1 },
 	pageScheduledSends: sendsPage([send(1, { notBefore: Date.parse("2036-01-07T15:00:00Z") })]),
 	...mail,
