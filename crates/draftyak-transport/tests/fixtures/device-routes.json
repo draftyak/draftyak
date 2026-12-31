@@ -234,6 +234,60 @@
 		"state": "reserved"
 	},
 	{
+		"contract": "device-api",
+		"id": "hub-key-rotations",
+		"method": "POST",
+		"path": "/device/v1/hub-key/rotations",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "plugin-disable",
+		"method": "POST",
+		"path": "/device/v1/plugins/disable",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "backup-cancel",
+		"method": "POST",
+		"path": "/device/v1/backup/cancel",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "message-link",
+		"method": "POST",
+		"path": "/device/v1/messages/link",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "attachment-part",
+		"method": "POST",
+		"path": "/device/v1/attachments/parts",
+		"capability": "read",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
+		"contract": "device-api",
+		"id": "plugin-package",
+		"method": "GET",
+		"path": "/device/v1/operations/<id>/plugin",
+		"capability": "admin",
+		"confirmation": "confirmed",
+		"state": "reserved"
+	},
+	{
 		"contract": "hub-runtime",
 		"id": "scheduling",
 		"method": "GET",
