@@ -18,7 +18,6 @@ const {
 	heads,
 	itemRow,
 	look,
-	manySends,
 	refusal,
 	resignItem,
 	setWall,
@@ -39,15 +38,11 @@ const { NativeApprovalRestore, resetNativeApprovalStorageForRestoreInTransaction
 );
 const { settleNativeOutboxSends } = await import("../../src/outbox/settle.ts");
 const { claimApprovedSend, readSendClaim } = await import("../../src/outbox/verifier.ts");
-const { ApprovalRows } = await import("../../src/outbox/verifier-rows.ts");
-const { readNativeOutboxOpenPage, voidNativeOutboxItem, voidNativeOutboxItems } = await import(
-	"../../src/outbox/void.ts"
-);
+const { voidNativeOutboxItem } = await import("../../src/outbox/void.ts");
 const { sends } = await import("./settle-fixture.ts");
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Proposal = ReturnType<typeof proposal>;
-type Selector = Parameters<typeof voidNativeOutboxItems>[3];
 type Work<T> = (tx: SqlTransaction, scope: WorkScope) => T;
 const openStates = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "RETRY_WAIT"] as const;
 const fixtures: Fixture[] = [];
@@ -113,10 +108,6 @@ function refused(f: Fixture, work: Work<unknown>): unknown {
 }
 const states = (f: Fixture, ids: readonly string[]) => ids.map((id) => itemRow(f, id).state);
 const stale = expect.objectContaining({ code: "PROPOSAL_STALE" });
-/** The account of an item in this plugin instance. */
-const on = (pluginInstanceId: string) => ({
-	account: (value: Proposal["account"]) => ({ ...value, pluginInstanceId }),
-});
 
 describe.each(openStates)("stopping an item in %s", (state) => {
 	it("ends it, its approvals and its lock for every reason, or nothing when a step fails", async () => {
@@ -240,20 +231,15 @@ function flagsOf(bytes: number) {
 }
 
 describe("an item whose review is as large as a device can read", () => {
-	it("can be stopped for every reason, alone and with the others of its plugin", async () => {
+	it("can be stopped for every reason", async () => {
 		const f = await setup(),
-			pluginInstanceId = newId(f.time.wall),
-			small = proposal(f, on(pluginInstanceId)),
-			room = LIMIT - longestReview(small),
-			large = proposal(f, { ...on(pluginInstanceId), flags: flagsOf(room) }),
+			room = LIMIT - longestReview(proposal(f)),
+			large = proposal(f, { flags: flagsOf(room) }),
 			stops = () =>
-				NATIVE_OUTBOX_VOID_REASONS.map((reason) => [
+				NATIVE_OUTBOX_VOID_REASONS.map((reason) =>
 					undone(f, (tx, scope) => voidNativeOutboxItem(f.target, tx, scope, large.id, reason)),
-					undone(f, (tx, scope) =>
-						voidNativeOutboxItems(f.target, tx, scope, { pluginInstanceId }, reason),
-					),
-				]),
-			all = NATIVE_OUTBOX_VOID_REASONS.map(() => [true, { voided: 2, more: false }]);
+				),
+			all = NATIVE_OUTBOX_VOID_REASONS.map(() => true);
 		expect(longestReview(large)).toBe(LIMIT);
 		expect(() => proposal(f, { flags: flagsOf(room + 1) })).toThrow(stale);
 		expect(stops()).toEqual(all);
@@ -434,19 +420,9 @@ describe("stopping against a claim", () => {
 			);
 			const before = everything(f);
 			expect(
-				f.target.write((tx, scope) => [
-					voidNativeOutboxItem(f.target, tx, scope, item.id, "policy"),
-					voidNativeOutboxItems(
-						f.target,
-						tx,
-						scope,
-						{ accountId: item.binding.accountId },
-						"policy",
-					),
-					voidNativeOutboxItems(f.target, tx, scope, { deviceId: native.idOf(f.device) }, "policy"),
-				]),
+				f.target.write((tx, scope) => voidNativeOutboxItem(f.target, tx, scope, item.id, "policy")),
 				state,
-			).toEqual([false, { voided: 0, more: false }, { voided: 0, more: false }]);
+			).toBe(false);
 			expect(everything(f), state).toEqual(before);
 		}
 	});
@@ -457,7 +433,6 @@ it("refuses a wrong reason, item, transaction, scope or target, and that write n
 		other = await setup(),
 		item = await approve(f, "now"),
 		finished = await approve(f, "now"),
-		{ accountId } = item.binding,
 		{ target } = f;
 	f.target.write((tx, scope) => voidNativeOutboxItem(target, tx, scope, finished.id, "policy"));
 	for (const reason of ["missed", "restored", "not_found", "POLICY", "", undefined, null, {}]) {
@@ -471,81 +446,47 @@ it("refuses a wrong reason, item, transaction, scope or target, and that write n
 			refused(f, (tx, scope) => voidNativeOutboxTarget(target, tx, scope, item.id, wrong)),
 			String(reason),
 		).toBe("PROPOSAL_STALE");
-		expect(
-			refused(f, (tx, scope) =>
-				voidNativeOutboxItems(target, tx, scope, { accountId: newId(f.time.wall) }, wrong),
-			),
-			String(reason),
-		).toBe("PROPOSAL_STALE");
 	}
 	for (const id of [newId(f.time.wall), "not-an-id", undefined])
 		expect(
 			refused(f, (tx, scope) => voidNativeOutboxItem(target, tx, scope, id as never, "policy")),
 		).toBe("PROPOSAL_STALE");
-	let effects = 0;
-	for (const selector of [
+	const call = (target: unknown, ...[tx, scope]: Parameters<Work<unknown>>): unknown =>
+		voidNativeOutboxItem(target, tx, scope, item.id, "policy");
+	// The transaction of the write with another scope, and its scope with another transaction.
+	expect(refused(f, (tx) => call(target, tx, { sql: tx }))).toBe("PROPOSAL_STALE");
+	expect(refused(f, (tx, scope) => call(target, { ...tx }, scope))).toBe("PROPOSAL_STALE");
+	// A target that is not this write's own has no authority over it: nothing happens at all.
+	for (const wrong of [
 		undefined,
 		{},
-		{ accountId, deviceId: native.idOf(f.device) },
-		{ accountId: "not-an-id" },
-		{ userId: native.owner(f.native) },
-		{ toString: accountId },
-		new Proxy({ accountId }, { get: () => effects++ }),
-		Object.defineProperty({}, "accountId", { enumerable: true, get: () => effects++ }),
+		{ ...target },
+		new Proxy(target, {}),
+		Object.create(NativeOutboxProposals.prototype),
+		other.target,
 	]) {
-		const wrong = selector as unknown as Selector;
-		expect(
-			refused(f, (tx, scope) => voidNativeOutboxItems(target, tx, scope, wrong, "policy")),
-		).toBe("PROPOSAL_STALE");
-		expect(() => readNativeOutboxOpenPage(target, wrong)).toThrow(stale);
-	}
-	expect(effects).toBe(0);
-	expect(() => readNativeOutboxOpenPage(target, { accountId }, "not-an-id")).toThrow(stale);
-	expect(() => readNativeOutboxOpenPage({ ...target }, { accountId })).toThrow(stale);
-	const calls: ((target: unknown, ...write: Parameters<Work<unknown>>) => unknown)[] = [
-		(target, tx, scope) => voidNativeOutboxItem(target, tx, scope, item.id, "policy"),
-		(target, tx, scope) => voidNativeOutboxItems(target, tx, scope, { accountId }, "policy"),
-		// An account without items, where no item is left that could refuse.
-		(target, tx, scope) =>
-			voidNativeOutboxItems(target, tx, scope, { accountId: newId(f.time.wall) }, "policy"),
-	];
-	for (const call of calls) {
-		// The transaction of the write with another scope, and its scope with another transaction.
-		expect(refused(f, (tx) => call(target, tx, { sql: tx }))).toBe("PROPOSAL_STALE");
-		expect(refused(f, (tx, scope) => call(target, { ...tx }, scope))).toBe("PROPOSAL_STALE");
-		// A target that is not this write's own has no authority over it: nothing happens at all.
-		for (const wrong of [
-			undefined,
-			{},
-			{ ...target },
-			new Proxy(target, {}),
-			Object.create(NativeOutboxProposals.prototype),
-			other.target,
-		]) {
-			const before = everything(f);
-			f.target.write((tx, scope) => {
-				let code: unknown;
-				try {
-					call(wrong, tx, scope);
-				} catch (error) {
-					({ code } = error as { code: unknown });
-				}
-				if (code !== "PROPOSAL_STALE") throw new Error("DYTEST wrong target accepted");
-			});
-			expect(everything(f)).toEqual(before);
-		}
+		const before = everything(f);
+		f.target.write((tx, scope) => {
+			let code: unknown;
+			try {
+				call(wrong, tx, scope);
+			} catch (error) {
+				({ code } = error as { code: unknown });
+			}
+			if (code !== "PROPOSAL_STALE") throw new Error("DYTEST wrong target accepted");
+		});
+		expect(everything(f)).toEqual(before);
 	}
 	const ended = f.target.write((tx, scope) => ({ tx, scope }));
-	for (const call of calls) expect(() => call(target, ended.tx, ended.scope)).toThrow(stale);
+	expect(() => call(target, ended.tx, ended.scope)).toThrow(stale);
 	expect(stored(f, item.id)?.state).toBe("APPROVED");
 	target.destroy();
-	for (const call of calls) expect(() => call(target, ended.tx, ended.scope)).toThrow(stale);
+	expect(() => call(target, ended.tx, ended.scope)).toThrow(stale);
 });
 
 it("refuses a damaged item, approval, lock or draft and leaves all of it as it is", async () => {
 	const f = await setup(),
-		item = await approve(f, "at"),
-		{ accountId } = item.binding;
+		item = await approve(f, "at");
 	for (const table of ["outbox", "approvals", "native_draft_locks", "native_drafts"]) {
 		const sign = (mac: string | undefined) =>
 				f.native.store.write((tx) => tx.run(`UPDATE main.${table} SET mac=?`, [mac ?? null])),
@@ -553,12 +494,6 @@ it("refuses a damaged item, approval, lock or draft and leaves all of it as it i
 		sign("0".repeat(64));
 		expect(
 			refused(f, (tx, scope) => voidNativeOutboxItem(f.target, tx, scope, item.id, "policy")),
-			table,
-		).toBe("PROPOSAL_STALE");
-		expect(
-			refused(f, (tx, scope) =>
-				voidNativeOutboxItems(f.target, tx, scope, { accountId }, "policy"),
-			),
 			table,
 		).toBe("PROPOSAL_STALE");
 		sign(row?.mac);
@@ -605,213 +540,6 @@ describe("an item that ends in another way", () => {
 		expect([p.id, id].map((old) => approvalRows(f, old)[0]?.void_reason)).toEqual([
 			"policy",
 			"policy",
-		]);
-	});
-});
-
-/** A second device of the owner, copied from the first one with keys of its own. */
-function secondDevice(f: Fixture): string {
-	const id = newId(f.time.wall);
-	f.native.store.write((tx) =>
-		tx.run(
-			`INSERT INTO main.devices SELECT ?,user_id,role,name,?,substr(approval_key,1,36)||substr(approval_key,38)||'A',
- key_class,claim_window,paired_epoch,paired_at,capabilities,confirmed_epoch,confirmed_via,confirmed_preset,confirmed_by,confirmed_at,revoked_at
- FROM main.devices`,
-			[id, "0".repeat(64)],
-		),
-	);
-	return id;
-}
-
-describe("stopping many items", () => {
-	it("stops 250 items of an account in pages, in one write or in several", {
-		timeout: 120_000,
-	}, async () => {
-		const f = await setup(),
-			{ accountId } = proposal(f).binding,
-			many = manySends(f, 250),
-			page: Work<ReturnType<typeof voidNativeOutboxItems>> = (tx, scope) =>
-				voidNativeOutboxItems(
-					f.target,
-					tx,
-					scope,
-					{ accountId: many.accountId },
-					"credential_lost",
-				),
-			left = (tx: SqlTransaction) =>
-				tx.all<{ account_id: string; n: number }>(
-					"SELECT account_id,count(*) AS n FROM main.outbox WHERE state='PENDING_APPROVAL' GROUP BY account_id",
-				);
-		expect(
-			undone(f, (tx, scope) => ({
-				pages: [page(tx, scope), page(tx, scope), page(tx, scope), page(tx, scope)],
-				left: left(tx),
-			})),
-		).toEqual({
-			pages: [
-				{ voided: 100, more: true },
-				{ voided: 100, more: true },
-				{ voided: 50, more: false },
-				{ voided: 0, more: false },
-			],
-			left: [{ account_id: accountId, n: 1 }],
-		});
-		f.target.write((tx, scope) => {
-			for (const id of many.ids.slice(0, 50))
-				voidNativeOutboxItem(f.target, tx, scope, id, "policy");
-		});
-		// Exactly two pages are left, so the second one already knows that it is the last.
-		expect(f.target.write(page)).toEqual({ voided: 100, more: true });
-		expect(f.target.write(page)).toEqual({ voided: 100, more: false });
-		expect(f.native.store.write(left)).toEqual([{ account_id: accountId, n: 1 }]);
-		expect(new Set(states(f, many.ids))).toEqual(new Set(["NEEDS_REAPPROVAL"]));
-	});
-
-	it("lists 101 open items of an account in pages", async () => {
-		const f = await setup(),
-			{ accountId, ids } = manySends(f, 101),
-			sorted = [...ids].sort(),
-			first = readNativeOutboxOpenPage(f.target, { accountId });
-		expect(first).toEqual({ ids: sorted.slice(0, 100), nextCursor: sorted[99] });
-		expect(readNativeOutboxOpenPage(f.target, { accountId }, first.nextCursor)).toEqual({
-			ids: sorted.slice(100),
-			nextCursor: null,
-		});
-	});
-
-	it("finds exactly the open items of an account, a plugin instance or an approving device", async () => {
-		const f = await setup(),
-			plugin = newId(f.time.wall),
-			otherPlugin = newId(f.time.wall),
-			approved = await open(f, "APPROVED", on(plugin)),
-			waiting = await open(f, "RETRY_WAIT", on(otherPlugin)),
-			partly = await open(f, "PENDING_APPROVAL", on(plugin)),
-			untouched = proposal(f, on(otherPlugin)),
-			sending = await approve(f, "now", on(plugin)),
-			second = secondDevice(f),
-			elsewhere = proposal(f, { ...on(otherPlugin), requiredApprovals: 2 });
-		claim(f, sending.input);
-		// The other device gave the first of two approvals here.
-		issue(f, elsewhere.id);
-		const [given] = approvalRows(f, partly.id);
-		f.native.store.write((tx) => {
-			const challenge = tx.get<{ id: string }>(
-				"SELECT id FROM main.approval_challenges WHERE target_id=?",
-				[elsewhere.id],
-			);
-			if (!given || !challenge) throw new Error("DYTEST approval source missing");
-			new ApprovalRows(f.native.store, f.native.audit, f.native.key).insert(
-				tx,
-				{
-					approvalId: newId(f.time.wall),
-					outboxId: elsewhere.id,
-					challengeId: challenge.id,
-					userId: native.owner(f.native),
-					deviceId: second,
-					hub: f.native.identity.hid,
-					epoch: Number(given.epoch),
-					contentHash: elsewhere.record.contentHash,
-					flagsHash: elsewhere.record.flagsHash,
-					flagsAcked: [],
-					targetVersion: elsewhere.record.targetVersion,
-					iat: f.time.wall,
-					notBefore: null,
-					deliverBy: f.time.wall + 86_400_000,
-					approvedAt: f.time.wall,
-				},
-				elsewhere.binding.accountId,
-				elsewhere.record.dataClass,
-			);
-		});
-		const all = [approved, waiting, partly, untouched, sending, elsewhere],
-			before = all.map(({ id }) => itemRow(f, id).state),
-			found = (selector: Selector) =>
-				undone(f, (tx, scope) => {
-					const page = voidNativeOutboxItems(f.target, tx, scope, selector, "approver_revoked"),
-						changed = all.filter(({ id }, index) => f.target.get(tx, id)?.state !== before[index]);
-					return { ...page, changed };
-				});
-		for (const [selector, changed] of [
-			[{ accountId: approved.binding.accountId }, [approved]],
-			[{ accountId: sending.binding.accountId }, []],
-			[{ pluginInstanceId: plugin }, [approved, partly]],
-			[{ pluginInstanceId: otherPlugin }, [waiting, untouched, elsewhere]],
-			[{ deviceId: native.idOf(f.device) }, [approved, waiting, partly]],
-			[{ deviceId: second }, [elsewhere]],
-			[{ accountId: newId(f.time.wall) }, []],
-			[{ pluginInstanceId: newId(f.time.wall) }, []],
-			[{ deviceId: newId(f.time.wall) }, []],
-		] as const) {
-			expect(found(selector), Object.keys(selector)[0]).toEqual({
-				voided: changed.length,
-				more: false,
-				changed,
-			});
-			expect(readNativeOutboxOpenPage(f.target, selector)).toEqual({
-				ids: changed.map(({ id }) => id).sort(),
-				nextCursor: null,
-			});
-		}
-		// An account that is gone still has its row, so its items can be stopped after it.
-		f.native.store.write((tx) =>
-			tx.run("UPDATE main.accounts SET account_json=NULL WHERE plugin_instance_id=?", [plugin]),
-		);
-		expect(found({ pluginInstanceId: plugin }).changed).toEqual([approved, partly]);
-	});
-
-	it("does not stop an item for a device whose approval of it has lapsed", async () => {
-		const f = await setup(),
-			p = await open(f, "PENDING_APPROVAL"),
-			deviceId = native.idOf(f.device),
-			[given] = approvalRows(f, p.id);
-		// As the second approval of an item does it: the first one ends, the item stays open.
-		f.target.write((tx) =>
-			new ApprovalRows(f.native.store, f.native.audit, f.native.key).lapse(
-				tx,
-				p.id,
-				Number(given?.deliver_by),
-				10_000,
-				deviceId,
-			),
-		);
-		expect(approvalRows(f, p.id)).toMatchObject([{ void_reason: "missed" }]);
-		expect(readNativeOutboxOpenPage(f.target, { deviceId }).ids).toEqual([]);
-		expect(
-			f.target.write((tx, scope) =>
-				voidNativeOutboxItems(f.target, tx, scope, { deviceId }, "approver_revoked"),
-			),
-		).toEqual({ voided: 0, more: false });
-		expect(states(f, [p.id])).toEqual(["PENDING_APPROVAL"]);
-	});
-
-	it("undoes the whole page for a damaged item, which can't protect the others one by one", async () => {
-		const f = await setup(),
-			{ accountId, ids } = manySends(f, 4),
-			sorted = [...ids].sort(),
-			damaged = sorted[2] ?? "";
-		f.native.store.write((tx) =>
-			tx.run("UPDATE main.outbox SET mac=? WHERE id=?", ["0".repeat(64), damaged]),
-		);
-		expect(
-			refused(f, (tx, scope) =>
-				voidNativeOutboxItems(f.target, tx, scope, { accountId }, "plugin_quarantined"),
-			),
-		).toBe("PROPOSAL_STALE");
-		expect(new Set(states(f, ids))).toEqual(new Set(["PENDING_APPROVAL"]));
-		const page = readNativeOutboxOpenPage(f.target, { accountId });
-		expect(page).toEqual({ ids: sorted, nextCursor: null });
-		for (const id of page.ids) {
-			const stop: Work<boolean> = (tx, scope) =>
-				voidNativeOutboxItem(f.target, tx, scope, id, "plugin_quarantined");
-			if (id === damaged) expect(refused(f, stop)).toBe("PROPOSAL_STALE");
-			else expect(f.target.write(stop)).toBe(true);
-		}
-		expect(readNativeOutboxOpenPage(f.target, { accountId }).ids).toEqual([damaged]);
-		expect(states(f, sorted)).toEqual([
-			"NEEDS_REAPPROVAL",
-			"NEEDS_REAPPROVAL",
-			"PENDING_APPROVAL",
-			"NEEDS_REAPPROVAL",
 		]);
 	});
 });
