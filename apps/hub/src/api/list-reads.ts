@@ -4,8 +4,14 @@ import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
 import { effectiveCapabilities } from "../authz/decide.ts";
 import type { NativeDevicePeer } from "../authz/native-peer.ts";
 import { type DeviceFacts, DeviceRegistry } from "../identity/devices.ts";
-import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
+import {
+	assertHubSessionAdmission,
+	type HubSession,
+	openNativePlugins,
+} from "../lifecycle/session.ts";
+import { openedNativePluginRegistry, PluginRegistryError } from "../plugins/registry/index.ts";
 import { HubStore, type SqlReader } from "../store/store.ts";
+import { type PluginList, pluginList } from "./list-plugins.ts";
 
 /** A paired device. capabilities is what it may do now, so it is empty until confirmed. */
 export interface DeviceRecord {
@@ -28,6 +34,8 @@ export interface DevicePage {
 }
 export interface NativeListReads {
 	pageDevices(peer: NativeDevicePeer, afterId: string | null): DevicePage;
+	/** Refuses until the session has opened its plugin registry; it never opens it itself. */
+	listPlugins(peer: NativeDevicePeer): PluginList;
 	/** Undefined when beforeId is not the id of an event. */
 	pageAudit(peer: NativeDevicePeer, beforeId: string | null): AuditPage | undefined;
 }
@@ -52,7 +60,7 @@ function recordOf(facts: DeviceFacts): DeviceRecord {
 	});
 }
 
-/** The owner's devices and the audit log, for a device that may administer the hub. */
+/** The owner's devices, the plugins and the audit log, for a device that may administer the hub. */
 export function createNativeListReads(session: HubSession): NativeListReads {
 	assertHubSessionAdmission(session);
 	const { store, audit, devices } = session;
@@ -83,6 +91,15 @@ export function createNativeListReads(session: HubSession): NativeListReads {
 					devices: Object.freeze(records),
 					nextId: page.more ? (records.at(-1)?.id ?? null) : null,
 				});
+			});
+		},
+		listPlugins(peer: NativeDevicePeer): PluginList {
+			return administered(peer, (db) => {
+				// Whoever looks at the plugins again gets another try after an opening that failed.
+				openNativePlugins(session);
+				const registry = openedNativePluginRegistry(session);
+				if (!registry) throw new PluginRegistryError("unavailable");
+				return pluginList(registry, db);
 			});
 		},
 		pageAudit(peer: NativeDevicePeer, beforeId: string | null): AuditPage | undefined {

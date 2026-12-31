@@ -21,6 +21,9 @@ const SETTINGS = OwnerSettings.parse({
 	workingHours: { days: ["tue", "thu"], start: "08:30", end: "16:45" },
 });
 const SETTINGS_JSON = JSON.stringify(SETTINGS);
+/** What the owner lets an AI provider do; the copy moves the rows without reading them. */
+const PROVIDER_TABLES = ["native_provider_consents", "native_auto_drafts"] as const;
+const CHOICE = ["01ARZ3NDEKTSV4RRFFQ69G5FAV", "01ARZ3NDEKTSV4RRFFQ69G5FAW", "{}", "0".repeat(64)];
 
 type Handle = HubStore | SqliteDatabase;
 interface DataFixture {
@@ -157,6 +160,8 @@ function populateSettingsData(source: HubStore): void {
 			DATA_USER_ID,
 			CREATED_AT + 1,
 		]);
+		for (const table of PROVIDER_TABLES)
+			tx.run(`INSERT INTO ${table}(account_id,instance_id,payload,mac) VALUES(?,?,?,?)`, CHOICE);
 	});
 }
 
@@ -165,6 +170,9 @@ function settingsData(source: HubStore) {
 		users: db.all("SELECT id,created_at FROM main.users ORDER BY id"),
 		settings: db.all("SELECT user_id,settings_json FROM main.owner_settings ORDER BY user_id"),
 		notices: db.all("SELECT user_id,acknowledged_at FROM main.scheduling_notices ORDER BY user_id"),
+		choices: PROVIDER_TABLES.map((table) =>
+			db.all(`SELECT account_id,instance_id,payload,mac FROM main.${table}`),
+		),
 		ledger: db.all("SELECT name,timestamp FROM main._migrations_ownersettings ORDER BY name"),
 		lock: db.all("SELECT id,is_locked FROM main._migrations_ownersettings_lock ORDER BY id"),
 	}));
@@ -189,6 +197,7 @@ it("copies populated owner settings into an encrypted image without changing the
 	expect(before.users).toEqual([{ id: DATA_USER_ID, created_at: CREATED_AT }]);
 	expect(before.settings).toEqual([{ user_id: DATA_USER_ID, settings_json: SETTINGS_JSON }]);
 	expect(before.notices).toEqual([{ user_id: DATA_USER_ID, acknowledged_at: CREATED_AT + 1 }]);
+	expect(before.choices.map((rows) => rows.length)).toEqual([1, 1]);
 	expect(before.ledger).toMatchObject([
 		{ name: "0001_owner_settings" },
 		{ name: "0002_scheduling_notice" },

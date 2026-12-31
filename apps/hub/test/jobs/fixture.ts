@@ -23,7 +23,7 @@ export const ACCOUNT: string = testId(1);
 export const OWNER: string = testId(2);
 export const REF: string = testId(3);
 
-export async function fixture(): Promise<{
+export async function fixture(further: Readonly<Record<string, string>> = {}): Promise<{
 	dir: string;
 	filename: string;
 	key: MasterKey;
@@ -33,7 +33,7 @@ export async function fixture(): Promise<{
 	queue: JobQueue;
 	audit: AuditChain;
 	clock: { wall: number; monotonic: number };
-	reopen: () => HubStore;
+	reopen: (file?: string) => HubStore;
 	cleanup: () => void;
 }> {
 	const parent = realpathSync(os.tmpdir());
@@ -62,6 +62,7 @@ export async function fixture(): Promise<{
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
 		state,
+		...further,
 	};
 	const store = new HubStore({
 		filename,
@@ -71,7 +72,7 @@ export async function fixture(): Promise<{
 		migrations: registered,
 	});
 	try {
-		for (const namespace of ["audit", "jobs", "events", "state"]) await store.migrate(namespace);
+		for (const namespace of Object.keys(registered)) await store.migrate(namespace);
 	} catch (error) {
 		store.close();
 		key.destroy();
@@ -98,7 +99,8 @@ export async function fixture(): Promise<{
 		queue,
 		audit,
 		clock,
-		reopen: () => new HubStore({ filename, nativeBinding, masterKey: key, migrations: registered }),
+		reopen: (file = filename) =>
+			new HubStore({ filename: file, nativeBinding, masterKey: key, migrations: registered }),
 		cleanup: () => {
 			store.close();
 			audit.destroy();

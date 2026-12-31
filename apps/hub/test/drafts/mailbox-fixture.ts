@@ -25,6 +25,7 @@ const [
 	{ newId },
 	{ createJsonMemberDecoder, writeJsonMember },
 	{ NativeMetadataStore },
+	{ storeMessageTokens, tokenRows },
 	{ NativeParsedStore },
 	{ NativeRawStore },
 ] = await Promise.all([
@@ -40,6 +41,7 @@ const [
 	import("../../src/kernel/ids.ts"),
 	import("../../src/plugins/broker/blob/index.ts"),
 	import("../../src/sync/apply.ts"),
+	import("../../src/sync/message-tokens.ts"),
 	import("../../src/sync/parsed.ts"),
 	import("../../src/sync/raw-store.ts"),
 ]);
@@ -50,6 +52,8 @@ export interface MailboxParts {
 	readonly devices: DeviceRegistry;
 	readonly key: MasterKey;
 	readonly ownerUserId: string;
+	/** Of the mailbox's plugin, where it matters whether that is on. */
+	readonly pluginInstanceId?: string;
 }
 export interface ReceivedMail {
 	readonly from?: string;
@@ -58,8 +62,9 @@ export interface ReceivedMail {
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
-	/** An earlier message's, to receive that message once more. */
+	/** An earlier message's, to receive that message once more, or again after a resume. */
 	readonly providerId?: string;
+	readonly internalDate?: number;
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -112,6 +117,8 @@ export interface Mailbox {
 		content: DraftContent,
 		options?: Pick<DraftOptions, "author" | "flags">,
 	): NativeRevision;
+	/** Pauses and resumes the account; mail received from then on is stored under new ids. */
+	resume(): void;
 	destroy(): void;
 }
 
@@ -121,7 +128,7 @@ export function mailbox(
 	address = "dytest-owner@example.invalid",
 	mode: Account["mode"] = "full",
 ): Mailbox {
-	const { store, audit, devices, key, ownerUserId } = parts;
+	const { store, audit, devices, key, ownerUserId, pluginInstanceId = newId() } = parts;
 	const database = new WorkDatabase(store);
 	const events = new EventLog(database, systemClock.wallMs);
 	const accounts = new NativeAccounts(database, events, audit, systemClock.wallMs);
@@ -142,7 +149,7 @@ export function mailbox(
 		historyLimitDays: 30,
 		disclosureVersion: 1,
 		createdAt: 1000,
-		pluginInstanceId: newId(),
+		pluginInstanceId,
 		address,
 	};
 	database.write((scope) => accounts.create(scope, account));
@@ -207,17 +214,26 @@ export function mailbox(
 				body ?? "DYTEST original",
 			].join("\r\n"),
 		);
-	const change = (providerId: string, threadId: string, labelIds: readonly string[]) => ({
+	const change = (
+		providerId: string,
+		threadId: string,
+		labelIds: readonly string[],
+		internalDate = 990_000,
+	) => ({
 		kind: "email.message" as const,
 		providerId,
 		threadId,
-		internalDate: 990_000,
+		internalDate,
 		labelIds: [...labelIds],
 		sizeBytes: 123,
 	});
 	const receive = async (mail: ReceivedMail = {}): Promise<NativeParsedRecord> => {
-		const providerId = mail.providerId ?? `DYTEST-${newId()}`;
-		apply([change(providerId, mail.threadId ?? `DYTEST-thread-${newId()}`, ["INBOX", "UNREAD"])]);
+		const {
+			providerId = `DYTEST-${newId()}`,
+			threadId = `DYTEST-thread-${newId()}`,
+			internalDate,
+		} = mail;
+		apply([change(providerId, threadId, ["INBOX", "UNREAD"], internalDate)]);
 		const row = store.read((sql) =>
 			sql.get<{ id: string }>(
 				"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
@@ -299,6 +315,13 @@ export function mailbox(
 					: revisions.appendInTransaction(tx, { ...next, content }),
 			);
 		},
+		resume(): void {
+			for (const status of ["paused", "active"] as const) {
+				const { generation } = ref;
+				database.write((scope) => accounts.replace(scope, { ...account, status }, generation));
+				ref = Object.freeze({ ...ref, generation: generation + 1 });
+			}
+		},
 		destroy(): void {
 			replies.destroy();
 			revisions.destroy();
@@ -313,12 +336,13 @@ export function bindingOf(current: NativeRevision): DraftBinding {
 /** A chat message of another conversation, stored in the shape that the chat store writes. */
 export function storeChatMessage(store: HubStore, userId: string, text: string): string {
 	const [id, accountId, thread] = [newId(), newId(), newId()];
+	const body = cleanText(text);
 	const payload = JSON.stringify({
 		channelId: "C1",
 		ts: "1.1",
 		sentAt: 1,
 		author: { kind: "user", id: "U1" },
-		body: cleanText(text),
+		body,
 	});
 	store.write((tx) => {
 		tx.run(
@@ -329,6 +353,7 @@ export function storeChatMessage(store: HubStore, userId: string, text: string):
 			"INSERT INTO main.chatcontent_messages(id,account_id,generation,user_id,channel_id,ts,thread_ts,conversation_id,sent_at,deleted,payload_json,payload_sha256) VALUES(?,?,1,?,'C1','1.1','1.1',?,1,0,?,?)",
 			[id, accountId, userId, thread, payload, "0".repeat(64)],
 		);
+		storeMessageTokens(tx, "chat", id, tokenRows(body.text));
 	});
 	return thread;
 }

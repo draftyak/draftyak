@@ -8,6 +8,7 @@ import {
 	CredentialRefreshError,
 	type CredentialUse,
 	type CredentialValue,
+	type CredentialVault,
 } from "../../src/credentials/vault.ts";
 import type { TimerClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
@@ -15,6 +16,7 @@ import type { SqlTransaction } from "../../src/store/store.ts";
 import {
 	appValue,
 	cleanupFixtures,
+	type Deferred,
 	deferred,
 	fakeClock,
 	gmail,
@@ -330,6 +332,74 @@ describe("credential vault drain", () => {
 			await Promise.allSettled([pending, queued, draining ?? sibling.drain(), f.vault.drain()]);
 		}
 	});
+	it.each(["refreshed", "restored"] as const)(
+		"joins the exchanges of every facade, those without a caller too, and ends nothing: %s",
+		async (outcome) => {
+			const time = fakeClock(),
+				f = await vaultFixture({ clock: time.clock }),
+				sibling = f.open(),
+				caller = new AbortController(),
+				release = deferred<void>(),
+				exchanges: { context: CredentialUse; answer: Deferred<CredentialValue> }[] = [];
+			let joined = false;
+			const refresh = (_: CredentialValue, context: CredentialUse): Promise<CredentialValue> => {
+					const answer = deferred<CredentialValue>();
+					exchanges.push({ context, answer });
+					return answer.promise;
+				},
+				exchange = (vault: CredentialVault) => {
+					const owner = gmail(),
+						reference = f.create(owner, token(time.state.wall - 1)),
+						request = { requestClass: "read", signal: caller.signal, refresh } as const,
+						call = vault.withCredential(reference, owner, request, () => "DYTEST unused");
+					return { reference, owner, rejection: refused(call) };
+				},
+				finish = (index: number): void => {
+					const { context, answer } = exchanges[index] ?? expect.unreachable();
+					expect(context.signal.aborted).toBe(false);
+					if (outcome === "restored") answer.reject(new CredentialRefreshError("temporary"));
+					else answer.resolve(token(time.state.wall + 3_600_000));
+				};
+			const provided = provider(),
+				providedReference = f.create(provided, keyValue()),
+				use = f.vault.withCredential(
+					providedReference,
+					provided,
+					{ requestClass: "read" },
+					() => release.promise,
+				);
+			try {
+				// A use is no exchange, so nobody waits for it.
+				await f.vault.joinExchanges();
+				const first = exchange(f.vault);
+				const joining = sibling.joinExchanges().then(() => {
+					joined = true;
+				});
+				const second = exchange(sibling);
+				caller.abort();
+				expect(await Promise.all([first.rejection, second.rejection])).toEqual([true, true]);
+				finish(0);
+				await turn();
+				expect(joined).toBe(false);
+				finish(1);
+				await joining;
+				for (const { reference, owner } of [first, second]) {
+					expect(f.row(reference)?.status).toBe("active");
+					expect(f.vault.describe(reference, owner).generation).toBe(
+						outcome === "refreshed" ? 2 : 3,
+					);
+				}
+				release.resolve();
+				await use;
+			} finally {
+				release.resolve();
+				f.vault.destroy();
+				sibling.destroy();
+				for (const { answer } of exchanges) answer.resolve(token());
+				await Promise.allSettled([use, f.vault.drain(), sibling.drain()]);
+			}
+		},
+	);
 	it("refuses a new refresh when its audit clock re-enters destroy", async () => {
 		const time = fakeClock();
 		let armed = false,

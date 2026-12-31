@@ -88,6 +88,36 @@ test("a reply with unsaved text is left only after a question", async ({ page })
 	await expectNewerReply(page);
 });
 
+test("a press asks again before the page hears that Escape closed the question", async ({
+	page,
+}) => {
+	await openReply(page);
+	await draftBody(page).fill("Mine.");
+	await page.evaluate(() => window.review.beginReply());
+	await otherReply(page).press("Enter");
+	const question = page.getByRole("dialog");
+	const stay = question.getByRole("button", { name: /^stay/i });
+	await expect(stay).toBeFocused();
+	const seen = await page.evaluateHandle(() => {
+		const closed: boolean[] = [];
+		const press = ({ target }: Event): void => {
+			closed.push(target instanceof HTMLDialogElement && !target.open);
+			for (const button of document.querySelectorAll("button"))
+				if (button.textContent === "Open the other draft") button.click();
+		};
+		// This comes before the dialog's own listeners.
+		document.addEventListener("close", press, { capture: true, once: true });
+		return closed;
+	});
+	await page.keyboard.press("Escape");
+	await expect.poll(() => seen.jsonValue()).toEqual([true]);
+	await expect(stay).toBeFocused();
+	await expect(draftBody(page)).toHaveValue("Mine.");
+	await page.keyboard.press("Escape");
+	await expect(question).toHaveCount(0);
+	await expect(otherReply(page)).toBeFocused();
+});
+
 test("a send is asked for once, and still nothing on the page approves it", async ({ page }) => {
 	await openReply(page);
 	const ask = page.getByRole("button", { name: "Ask to send now" });
@@ -200,7 +230,9 @@ test("proposals and scheduled sends can be read and inspected, never approved", 
 	await expect(proposals.nth(0).getByText(/DYTEST one/)).toBeVisible();
 	await expect(proposals.nth(0).locator("[data-flag-code=EXTERNAL_LINK]")).toBeVisible();
 	await expect(proposals.nth(1).getByText(/DYTEST channel/)).toBeVisible();
+	await expect(proposals.nth(1)).toContainText("It may already have gone out.");
 	await expect(proposals.nth(2).getByText(/DYTEST/)).toHaveCount(0);
+	await expect(page.getByRole("table")).toContainText("may already have been sent");
 	await expectNoApproval(page);
 
 	const inspect = page.getByRole("table").getByRole("button");
@@ -209,7 +241,7 @@ test("proposals and scheduled sends can be read and inspected, never approved", 
 	await tabTo(page, inspect.nth(1));
 	await page.keyboard.press("Space");
 	expect(await asked(page)).toEqual(
-		// The missed one had the earlier time.
+		// The restored one had the earlier time.
 		[12, 11].map((value) => `inspect ${String(value).padStart(26, "0")}`),
 	);
 });
@@ -224,7 +256,10 @@ test("hostile proposal text stays text", async ({ page }) => {
 	await expect(proposals.nth(0).locator("dd", { hasText: "onerror" })).toHaveText(
 		`${HOSTILE} subject`,
 	);
-	await expect(proposals.nth(0).getByRole("listitem").first()).toContainText(`${HOSTILE} one`);
+	// A file's name spells out a mark that could disguise it.
+	await expect(proposals.nth(0).getByRole("listitem").first()).toContainText(
+		`${HOSTILE.replace("\u202E", "\\u{202E}")} one`,
+	);
 	await expect(proposals.nth(1)).toContainText(`${HOSTILE} channel`);
 	expect(await activeElements(page)).toEqual([]);
 	await expectNoApproval(page);
@@ -248,6 +283,22 @@ test("the reply fits a narrow and a wide window and has no WCAG A or AA violatio
 	await expectAccessible(page);
 });
 
+test("a field is high enough to press in every browser, and a check box keeps its shape", async ({
+	page,
+}) => {
+	await openReply(page);
+	await page.getByText("Choose a time").press("Enter");
+	const size = async (label: string) => {
+		const box = await page.getByLabel(label).boundingBox();
+		if (box === null) throw new Error(`DYTEST missing ${label}`);
+		return box;
+	};
+	for (const label of ["Filter loaded conversations", "Filter revisions", "Local date and time"])
+		expect((await size(label)).height, label).toBeGreaterThanOrEqual(44);
+	const { height, width } = await size("Hold it if a new message arrives");
+	expect(height).toBe(width);
+});
+
 test("a queue that didn't load says so and is loaded again by keyboard", async ({ page }) => {
 	await show(page, { screen: "workspace", queue: "loading" });
 	await expect(page.getByRole("status")).toBeVisible();
@@ -257,6 +308,63 @@ test("a queue that didn't load says so and is loaded again by keyboard", async (
 	await tabTo(page, page.getByRole("button", { name: /retry/i }));
 	await page.keyboard.press("Enter");
 	expect(await asked(page)).toEqual(["retry"]);
+});
+
+/** Lets the hub answer these questions of the view once it has asked them all. */
+async function answer(page: Page, questions: readonly string[], ok = true): Promise<void> {
+	await expect
+		.poll(() => page.evaluate(() => [...window.review.open].toSorted()))
+		.toEqual(questions);
+	await page.evaluate((value) => window.review.answer(value), ok);
+}
+
+test("the review says what it waits for, and keeps rows and keyboard while it reads again", async ({
+	page,
+}) => {
+	const both = ["proposals", "scheduling"];
+	const checking = page.getByText("Checking for changes.");
+	const loading = page.getByRole("status");
+	await show(page, { screen: "view" });
+	await expect(loading).toHaveText(["Loading approval queue.", "Loading scheduled sends."]);
+	await expect(page.getByText(/^(?:No|None)\b/)).toHaveCount(0);
+	await expectAccessible(page);
+	await answer(page, both);
+	const proposal = page.getByRole("article");
+	await expect(proposal).toContainText("Loading the details.");
+	await expect(loading).toHaveCount(0);
+	await answer(page, [`review ${String(1).padStart(26, "0")}`]);
+	await expect(proposal).toContainText("DYTEST body");
+
+	const inspect = page.getByRole("table").getByRole("button");
+	await tabTo(page, inspect);
+	await page.evaluate(() => window.review.refresh());
+	await expect(checking).toBeVisible();
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(inspect).toBeFocused();
+	await answer(page, both, false);
+	await expect(checking).toHaveCount(0);
+	const alerts = page.getByRole("alert");
+	await expect(alerts).toHaveText([
+		"These proposals couldn't be updated and may be out of date.",
+		"The scheduling status couldn't be updated and may be out of date.",
+	]);
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(inspect).toBeFocused();
+	await expectNoApproval(page);
+	await expectAccessible(page);
+
+	const again = page.getByRole("button", { name: "Try again" });
+	await tabTo(page, again);
+	await page.keyboard.press("Enter");
+	await page.keyboard.press("Enter");
+	await expect(checking).toBeVisible();
+	await expect(again).toBeFocused();
+	await answer(page, both);
+	await expect(again).toHaveCount(0);
+	await expect(alerts).toHaveCount(0);
+	await expect(proposal).toContainText("DYTEST body");
+	await expect(page.getByRole("heading", { level: 1, name: "Review workspace" })).toBeFocused();
+	expect(await page.evaluate(() => [...window.review.open])).toEqual([]);
 });
 
 for (const screen of ["composer", "workspace"] as const) {

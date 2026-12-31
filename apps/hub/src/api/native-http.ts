@@ -5,9 +5,14 @@ import {
 	GMAIL_FLOW_REQUEST_BYTES,
 	hasGmailFlowBody,
 } from "../channels/gmail/connection/flow-routes.ts";
+import {
+	DEVICE_CAPABILITIES_REQUEST_BYTES,
+	deviceOfCapabilities,
+} from "./device-capabilities-paths.ts";
 import { draftRequestBytes, draftResponseBytes, isDraftApiPath } from "./draft-paths.ts";
 import { listMaxBytes } from "./list-paths.ts";
 import { isMailPath } from "./mail-paths.ts";
+import { POLICY_BASE, takenBack } from "./policy-paths.ts";
 import {
 	isBodylessSchedulingWrite,
 	SCHEDULED_PAGE_MAX_BYTES,
@@ -60,9 +65,21 @@ export function isNativeHttpPath(path: string | undefined): path is string {
 			path.startsWith("/api/v1/settings?") ||
 			path.startsWith("/api/v1/settings/") ||
 			path.startsWith(SCHEDULING_BASE) ||
+			path.startsWith(POLICY_BASE) ||
 			listMaxBytes(path) !== undefined ||
-			isDraftApiPath(path))
+			isDraftApiPath(path) ||
+			deviceOfCapabilities(path) !== undefined)
 	);
+}
+/** Changes without a body; HTTP clients announce an empty one on every POST and PUT. */
+const isBodylessWrite = (method: string, path: string): boolean =>
+	isBodylessSchedulingWrite(method, path) || takenBack(method, path) !== undefined;
+
+/** The most bytes a change may carry; zero for a request without a body. */
+function bodyLimit(method: string, path: string): number {
+	if (method !== "PUT") return draftRequestBytes(method, path);
+	if (path === "/api/v1/settings") return SETTINGS_BYTES;
+	return deviceOfCapabilities(path) === undefined ? 0 : DEVICE_CAPABILITIES_REQUEST_BYTES;
 }
 
 /** Called only after the existing attachment validates the original HTTP headers. */
@@ -75,9 +92,7 @@ export async function readNativeHttpOperation(
 		throw new NativeHttpRequestError();
 	const maxBytes = hasGmailFlowBody(method, path)
 		? GMAIL_FLOW_REQUEST_BYTES
-		: method === "PUT" && path === "/api/v1/settings"
-			? SETTINGS_BYTES
-			: draftRequestBytes(method, path);
+		: bodyLimit(method, path);
 	const length = request.headers["content-length"];
 	let expected = 0;
 	if (maxBytes > 0) {
@@ -89,7 +104,7 @@ export async function readNativeHttpOperation(
 		)
 			throw new NativeHttpRequestError();
 		expected = Number(length);
-	} else if (length !== undefined && !(length === "0" && isBodylessSchedulingWrite(method, path))) {
+	} else if (length !== undefined && !(length === "0" && isBodylessWrite(method, path))) {
 		// Supplying even zero bytes differs from an absent operation body.
 		throw new NativeHttpRequestError();
 	}

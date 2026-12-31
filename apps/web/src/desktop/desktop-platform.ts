@@ -1,6 +1,12 @@
 import type { DeviceStatus, EventFrame, EventsRequest } from "@draftyak/protocol/device-api";
 import type { SchedulingStatus } from "@draftyak/protocol/hub-runtime";
-import { INBOX_RESPONSE_BYTES, PageCursor } from "@draftyak/protocol/inbox-api";
+import {
+	DRAFT_COMMAND_BYTES,
+	DRAFT_REQUEST_BYTES,
+	DRAFT_RESPONSE_BYTES,
+	INBOX_RESPONSE_BYTES,
+	PageCursor,
+} from "@draftyak/protocol/inbox-api";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import type * as z from "zod";
@@ -20,6 +26,7 @@ import {
 	EventCursor,
 	EventFrameReply,
 	PluginList,
+	RevisionNumber,
 	SchedulingReply,
 } from "./desktop-records.ts";
 
@@ -79,8 +86,24 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	acknowledgeSchedulingNotice: 4096,
 	pageScheduledSends: 262_144,
 	cancelOutboxItem: 4096,
+	listConversationDrafts: DRAFT_RESPONSE_BYTES,
+	getCurrentDraft: DRAFT_RESPONSE_BYTES,
+	pageDraftRevisions: DRAFT_RESPONSE_BYTES,
+	saveDraftRevision: DRAFT_RESPONSE_BYTES,
+	startReplyDraft: DRAFT_RESPONSE_BYTES,
+	discardDraft: DRAFT_RESPONSE_BYTES,
+	requestDraftSend: DRAFT_RESPONSE_BYTES,
+	pageOutboxItems: INBOX_RESPONSE_BYTES,
+	getOutboxItem: INBOX_RESPONSE_BYTES,
 });
-const SETTINGS_BYTES = 4096;
+/** The only requests with a body, and how large each may be. */
+const REQUEST_BYTES: ReadonlyMap<DesktopOperation, number> = new Map([
+	["putOwnerSettings", 4096],
+	["saveDraftRevision", DRAFT_REQUEST_BYTES],
+	["startReplyDraft", DRAFT_COMMAND_BYTES],
+	["discardDraft", DRAFT_COMMAND_BYTES],
+	["requestDraftSend", 1024],
+]);
 /** The typed client's requests by name: the fixed ones, then those with an id and maybe a cursor. */
 const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/settings", "getOwnerSettings"],
@@ -98,6 +121,22 @@ const ID_REQUESTS: ReadonlyMap<RegExp, DesktopOperation> = new Map([
 	[/^GET \/api\/v1\/accounts\?afterId=(.+)$/, "pageAccounts"],
 	[/^GET \/api\/v1\/scheduling\/outbox\?afterId=(.+)$/, "pageScheduledSends"],
 	[/^POST \/api\/v1\/scheduling\/outbox\/(.+)\/cancel$/, "cancelOutboxItem"],
+	[/^GET \/api\/v1\/drafts\?conversationId=(.+)$/, "listConversationDrafts"],
+	[/^GET \/api\/v1\/drafts\/([^/]+)$/, "getCurrentDraft"],
+	[/^GET \/api\/v1\/drafts\/([^/]+)\/revisions(?:\?afterRev=(.+))?$/, "pageDraftRevisions"],
+	[/^POST \/api\/v1\/drafts\/(.+)\/revisions$/, "saveDraftRevision"],
+	[/^POST \/api\/v1\/messages\/(.+)\/drafts$/, "startReplyDraft"],
+	[/^POST \/api\/v1\/drafts\/(.+)\/discard$/, "discardDraft"],
+	[/^POST \/api\/v1\/drafts\/(.+)\/send-requests$/, "requestDraftSend"],
+	[/^GET \/api\/v1\/outbox\?accountId=([^&]+)(?:&before=(.+))?$/, "pageOutboxItems"],
+	[/^GET \/api\/v1\/outbox\/(.+)$/, "getOutboxItem"],
+]);
+/** What names the place where a further page of each list starts. */
+const POSITIONS: ReadonlyMap<DesktopOperation, z.ZodType<string>> = new Map([
+	["pageConversations", PageCursor],
+	["pageMessages", PageCursor],
+	["pageDraftRevisions", RevisionNumber],
+	["pageOutboxItems", Ulid],
 ]);
 const FRAME_LENGTH = 65_536;
 const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
@@ -151,7 +190,7 @@ function targetOf(request: Request): Target {
 			if (
 				id !== undefined &&
 				Ulid.safeParse(id).success &&
-				(before === null || PageCursor.safeParse(before).success)
+				(before === null || POSITIONS.get(operation)?.safeParse(before).success)
 			)
 				return { operation, id, before };
 		}
@@ -244,11 +283,11 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 		fetch: (request: Request) =>
 			own(request.signal, async (active) => {
 				const target = targetOf(request);
+				const limit = REQUEST_BYTES.get(target.operation);
 				let body: Uint8Array | null = null;
-				if (target.operation === "putOwnerSettings") {
+				if (limit !== undefined) {
 					body = new Uint8Array(await request.arrayBuffer());
-					if (body.byteLength === 0 || body.byteLength > SETTINGS_BYTES)
-						return refuse("INVALID_REQUEST");
+					if (body.byteLength === 0 || body.byteLength > limit) return refuse("INVALID_REQUEST");
 				} else if (request.method !== "GET" && (await request.arrayBuffer()).byteLength > 0)
 					return refuse("INVALID_REQUEST");
 				// Reading the body takes a moment, in which the caller can give up.

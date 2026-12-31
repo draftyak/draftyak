@@ -4,7 +4,7 @@ import {
 	DRAFT_RESPONSE_BYTES,
 	INBOX_RESPONSE_BYTES,
 } from "@draftyak/protocol/inbox-api";
-import { DRAFTS_PATH, OUTBOX_PATH } from "./draft-paths.ts";
+import { DRAFTS_PATH, OUTBOX_PATH, SEND_REQUEST_BYTES } from "./draft-paths.ts";
 import { OUTBOX_GET_ROUTE_POLICY } from "./outbox-policy.ts";
 import type { NativeApiErrorCode } from "./router.ts";
 
@@ -17,6 +17,8 @@ const REPLY = "draftyak.inbox-api.ReplyDraftRequest";
 const STARTED = "draftyak.inbox-api.ReplyDraftResult";
 const DISCARD = "draftyak.inbox-api.DraftDiscardRequest";
 const DISCARDED = "draftyak.inbox-api.DraftDiscardResult";
+const SEND = "draftyak.inbox-api.DraftSendRequest";
+const ASKED = "draftyak.inbox-api.DraftSendResult";
 const OUTBOX = "draftyak.inbox-api.OutboxPage";
 const ITEM = "draftyak.entities.OutboxItem";
 export const DRAFT_API_SCHEMA_IDS: readonly string[] = Object.freeze([
@@ -29,6 +31,8 @@ export const DRAFT_API_SCHEMA_IDS: readonly string[] = Object.freeze([
 	STARTED,
 	DISCARD,
 	DISCARDED,
+	SEND,
+	ASKED,
 	OUTBOX,
 	ITEM,
 ]);
@@ -151,6 +155,17 @@ export const DRAFT_API_ROUTES: readonly DescribedDraftRoute[] = Object.freeze([
 			change(DISCARD, DRAFT_COMMAND_BYTES),
 		),
 		description: "Outcome of the discard and the draft as the hub holds it now",
+		parameters: [draftId],
+	},
+	{
+		route: route(
+			"requestDraftSend",
+			`${DRAFTS_PATH}/{draftId}/send-requests`,
+			ASKED,
+			DRAFT_RESPONSE_BYTES,
+			change(SEND, SEND_REQUEST_BYTES),
+		),
+		description: "Send proposal that waits for approval, or why there is none",
 		parameters: [draftId],
 	},
 	{

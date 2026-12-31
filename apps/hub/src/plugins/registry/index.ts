@@ -19,6 +19,7 @@ import {
 	type SqlTransaction,
 } from "../../store/store.ts";
 import {
+	BUNDLED_PLUGIN_IDS,
 	type BundledPluginId,
 	type BundledPluginPin,
 	closeNativePluginInstaller,
@@ -41,6 +42,7 @@ import {
 	pinKey,
 	pins,
 	pluginId,
+	recordedLock,
 	refuse,
 	snapshot,
 } from "./values.ts";
@@ -74,6 +76,16 @@ export interface PluginSelection {
 export interface PluginRecord extends PluginSelection {
 	readonly installed: InstalledPlugin;
 }
+/** What the registry holds of one plugin: its record, a version that waits, or both. */
+export interface PluginListing {
+	readonly pluginId: BundledPluginId;
+	/** One that `get` refuses is listed too. */
+	readonly record: PluginRecord | undefined;
+	/** Whether the running release holds the recorded version. No other one can be started. */
+	readonly held: boolean;
+	/** The versions of this release reserved from the current selection, in the release's order. */
+	readonly waiting: readonly PluginCandidateRecord[];
+}
 export interface PluginRegistryOptions {
 	readonly store: HubStore;
 	readonly database: WorkDatabase;
@@ -91,7 +103,10 @@ export interface PluginRegistry {
 		archive: Uint8Array,
 		expectedGeneration: number,
 	): Promise<PluginRecord>;
-	/** Reserves installed DATA without selecting it or issuing review/activation authority. */
+	/**
+	 * Reserves installed DATA without selecting it or issuing review/activation authority. Damaged files
+	 * of a version that was recorded before are replaced as in `unpackCandidate`.
+	 */
 	reserveBundledCandidate(
 		id: BundledPluginId,
 		version: string,
@@ -106,9 +121,12 @@ export interface PluginRegistry {
 	): PluginCandidateRecord | undefined;
 	/** The candidate already reserved for this version from the current selection, if there is one. */
 	findCandidate(id: BundledPluginId, version: string): PluginCandidateRecord | undefined;
+	/** Whether a reserved candidate's files are all there as they were recorded. Reads no package. */
+	isUnpacked(candidate: PluginCandidateSelection): Promise<boolean>;
 	/**
-	 * Unpacks a reserved candidate again if its folder is gone, and refuses one that has changed. The
-	 * registry keeps what it recorded either way.
+	 * Unpacks a reserved candidate again if its files are gone or damaged. The registry keeps what it
+	 * recorded either way. Damaged files of the selected version are never replaced under it, which
+	 * refuses with `install`; the caller sees to it that no process runs from other ones any more.
 	 */
 	unpackCandidate(
 		candidate: PluginCandidateSelection,
@@ -116,11 +134,16 @@ export interface PluginRegistry {
 	): Promise<PluginCandidateRecord>;
 	/** Selects a reserved candidate at the next generation. That alone never lets it run. */
 	selectCandidate(scope: WorkScope, candidate: PluginCandidateSelection): PluginRecord;
-	/** Refuses a selection from before a restore, and one of a version this app release hasn't got. */
+	/**
+	 * Refuses a selection from before a restore, and with `release` one of a version this app release
+	 * hasn't got.
+	 */
 	get(id: BundledPluginId): PluginRecord | undefined;
 	getInTransaction(scope: WorkScope, id: BundledPluginId): PluginRecord | undefined;
 	/** Such a selection too: it can be switched off, or replaced by a version of this release. */
 	selection(id: BundledPluginId): PluginSelection | undefined;
+	/** Every plugin it holds something of, read inside the caller's own read of this store. */
+	list(sql: SqlReader): readonly PluginListing[];
 	disable(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	quarantine(scope: WorkScope, id: BundledPluginId, expectedGeneration: number): PluginSelection;
 	/** Supported admin authority is unavailable until its owning verifier is merged. */
@@ -190,6 +213,7 @@ export function openNativePluginRegistry(session: unknown): Promise<PluginRegist
 						// The canonical native installer retains failed resources for its close retry.
 					}
 				}
+				if (!owner.value) nativeRegistries.delete(key);
 				throw new PluginRegistryError("unavailable");
 			});
 		owner = { parts, opening, closing: false };
@@ -199,6 +223,13 @@ export function openNativePluginRegistry(session: unknown): Promise<PluginRegist
 	} catch {
 		return Promise.reject(new PluginRegistryError("unavailable"));
 	}
+}
+
+/** The session's registry once it is open. Asking opens nothing. */
+export function openedNativePluginRegistry(session: unknown): PluginRegistry | undefined {
+	const owner =
+		session !== null && typeof session === "object" ? nativeRegistries.get(session) : undefined;
+	return owner?.closing ? undefined : owner?.value;
 }
 
 export function closeNativePluginRegistry(session: unknown): Promise<void> {
@@ -377,8 +408,8 @@ class Records {
 		const found = this.#selected(sql, id, owner);
 		if (!found) return undefined;
 		const { selection, descriptor } = found,
-			pin = this.#pins.get(pinKey(id, selection.version));
-		if (!pin || selection.epoch !== owner.epoch) refuse("data");
+			pin = this.#pins.get(pinKey(id, selection.version)) ?? refuse("release");
+		if (selection.epoch !== owner.epoch) refuse("data");
 		return Object.freeze({
 			...selection,
 			installed: decode(descriptor, id, pin, this.#root),
@@ -460,8 +491,7 @@ class Records {
 			refuse("data");
 		const target = sql.get<VersionRow>(`${VERSION_ROW} WHERE id=?`, [versionId]);
 		if (!target || target.plugin_id !== id || typeof target.version !== "string") refuse("data");
-		const pin = this.#pins.get(pinKey(id, target.version));
-		if (!pin || pin.version !== target.version) refuse("data");
+		const pin = this.#pins.get(pinKey(id, target.version)) ?? refuse("release");
 		const from: PluginCandidatePrior | null = selected
 			? Object.freeze({
 					versionId: selected.versionId,
@@ -541,18 +571,53 @@ class Records {
 	findCandidate(rawId: BundledPluginId, version: string): PluginCandidateRecord | undefined {
 		try {
 			const id = pluginId(rawId);
-			if (typeof version !== "string" || !this.#pins.has(pinKey(id, version))) refuse("input");
-			return storeRead.call(this.#options.store, (sql: SqlReader) => {
-				const owner = this.#owner(sql),
-					identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
-					target = sql.get<VersionRow>(`${VERSION_ROW} WHERE plugin_id=? AND version=?`, [
-						id,
-						version,
-					]);
-				return identity && target
-					? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
-					: undefined;
-			}) as PluginCandidateRecord | undefined;
+			if (typeof version !== "string") refuse("input");
+			return storeRead.call(this.#options.store, (sql: SqlReader) =>
+				this.#waiting(sql, id, version, this.#owner(sql)),
+			) as PluginCandidateRecord | undefined;
+		} catch (error) {
+			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
+		}
+	}
+	#waiting(
+		sql: SqlReader,
+		id: BundledPluginId,
+		version: string,
+		owner: Owner,
+	): PluginCandidateRecord | undefined {
+		const identity = sql.get<IdentityRow>(`${IDENTITY_ROW} WHERE plugin_id=?`, [id]),
+			target = sql.get<VersionRow>(`${VERSION_ROW} WHERE plugin_id=? AND version=?`, [id, version]);
+		if (!this.#pins.has(pinKey(id, version))) refuse(target ? "release" : "input");
+		return identity && target
+			? this.#candidate(sql, ulid(identity.id), ulid(target.id), owner)
+			: undefined;
+	}
+	list(sql: SqlReader): readonly PluginListing[] {
+		try {
+			const owner = this.#owner(sql);
+			const listed = BUNDLED_PLUGIN_IDS.map((pluginId): PluginListing => {
+				const waiting = Object.freeze(
+					[...this.#pins.values()]
+						.filter(({ name }) => name === `@draftyak/${pluginId}`)
+						.map(({ version }) => this.#waiting(sql, pluginId, version, owner))
+						.filter((candidate) => candidate !== undefined),
+				);
+				const found = this.#selected(sql, pluginId, owner);
+				if (!found) return Object.freeze({ pluginId, record: undefined, held: false, waiting });
+				const { selection, descriptor } = found,
+					pin = this.#pins.get(pinKey(pluginId, selection.version)),
+					lock = pin ?? recordedLock(descriptor, pluginId, selection.version);
+				return Object.freeze({
+					pluginId,
+					record: Object.freeze({
+						...selection,
+						installed: decode(descriptor, pluginId, lock, this.#root),
+					}),
+					held: pin !== undefined,
+					waiting,
+				});
+			});
+			return Object.freeze(listed.filter(({ record, waiting }) => record || waiting.length > 0));
 		} catch (error) {
 			throw error instanceof PluginRegistryError ? error : new PluginRegistryError("data");
 		}
@@ -605,12 +670,16 @@ class Records {
 			actor: { kind: "hub", id: null },
 			refs: { plugin: record.id, version: record.versionId },
 		});
+		this.#tell(scope, owner, record.id);
+	}
+	/** Makes an open plugin list load again. */
+	#tell(scope: WorkScope, owner: Owner, registryId: string): void {
 		appendEvent.call(this.#options.events, scope, {
 			userId: owner.id,
 			accountId: null,
 			dataClass: "hub.state",
 			kind: "plugins.changed",
-			ids: [record.id],
+			ids: [registryId],
 		});
 	}
 	stageBundled(
@@ -672,10 +741,7 @@ class Records {
 			const before = preflight();
 			this.#active.add(id);
 			reserved = true;
-			let installed: InstalledPlugin;
-			try {
-				installed = await this.#installer.inspect(id, version, archive);
-			} catch {
+			const same = (): void => {
 				const current = preflight();
 				if (
 					current.owner.id !== before.owner.id ||
@@ -683,7 +749,16 @@ class Records {
 					!sameSelection(current.selected, before.selected)
 				)
 					refuse("conflict");
-				installed = await this.#installer.install(id, version, archive);
+			};
+			let installed: InstalledPlugin;
+			try {
+				installed = await this.#installer.inspect(id, version, archive);
+			} catch {
+				same();
+				installed =
+					this.#isRecorded(id, version) && before.selected?.version !== version
+						? await this.#installer.reinstall(id, version, archive, same)
+						: await this.#installer.install(id, version, archive);
 			}
 			const retained = snapshot(installed, id, lock, this.#root),
 				descriptor = encode(retained);
@@ -736,6 +811,7 @@ class Records {
 					);
 					const candidate = this.#candidate(sql, registryId, versionId, owner);
 					if (!candidate || candidate.id !== candidateId) refuse("data");
+					this.#tell(scope, owner, registryId);
 					return candidate;
 				}),
 			) as PluginCandidateRecord;
@@ -745,6 +821,38 @@ class Records {
 			if (reserved && id !== undefined) this.#active.delete(id);
 		}
 	}
+	#isRecorded(id: BundledPluginId, version: string): boolean {
+		return storeRead.call(
+			this.#options.store,
+			(sql: SqlReader) =>
+				sql.get("SELECT 1 AS found FROM main.plugin_versions WHERE plugin_id=? AND version=?", [
+					id,
+					version,
+				]) !== undefined,
+		) as boolean;
+	}
+	/** Reads a reserved candidate again with each call, and refuses once something has overtaken it. */
+	#reserved({
+		id,
+		registryId,
+		versionId,
+		expectedGeneration,
+	}: PluginCandidateSelection): () => PluginCandidateRecord {
+		return () => {
+			const found = this.getCandidate(registryId, versionId);
+			if (found?.id !== id || found.expectedGeneration !== expectedGeneration) refuse("conflict");
+			return found;
+		};
+	}
+	isUnpacked(candidate: PluginCandidateSelection): Promise<boolean> {
+		return this.#track(this.#isUnpacked(candidate));
+	}
+	async #isUnpacked(candidate: PluginCandidateSelection): Promise<boolean> {
+		const current = this.#reserved(candidate);
+		const intact = await this.#installer.isIntact(current().installed);
+		current();
+		return intact;
+	}
 	unpackCandidate(
 		candidate: PluginCandidateSelection,
 		archive: Uint8Array,
@@ -752,24 +860,21 @@ class Records {
 		return this.#track(this.#unpackCandidate(candidate, archive));
 	}
 	async #unpackCandidate(
-		{ id: candidateId, registryId, versionId, expectedGeneration }: PluginCandidateSelection,
+		candidate: PluginCandidateSelection,
 		archive: Uint8Array,
 	): Promise<PluginCandidateRecord> {
 		let reserved: BundledPluginId | undefined;
 		try {
-			const current = (): PluginCandidateRecord => {
-				const found = this.getCandidate(registryId, versionId);
-				if (found?.id !== candidateId || found.expectedGeneration !== expectedGeneration)
-					refuse("conflict");
-				return found;
-			};
+			const current = this.#reserved(candidate);
 			const { pluginId: id, version, installed: recorded } = current();
 			if (this.#active.has(id)) refuse("conflict");
 			this.#active.add(id);
 			reserved = id;
 			const installed = await this.#installer.inspect(id, version, archive).catch(() => {
 				current();
-				return this.#installer.install(id, version, archive);
+				return this.#installer.reinstall(id, version, archive, () => {
+					if (current().from?.version === version) refuse("install");
+				});
 			});
 			const lock = this.#pins.get(pinKey(id, version)) ?? refuse("data");
 			if (encode(snapshot(installed, id, lock, this.#root)) !== encode(recorded)) refuse("data");
@@ -960,11 +1065,13 @@ async function createPluginRegistry(
 			getCandidate: records.getCandidate.bind(records),
 			getCandidateInTransaction: records.getCandidateInTransaction.bind(records),
 			findCandidate: records.findCandidate.bind(records),
+			isUnpacked: records.isUnpacked.bind(records),
 			unpackCandidate: records.unpackCandidate.bind(records),
 			selectCandidate: records.selectCandidate.bind(records),
 			get: records.get.bind(records),
 			getInTransaction: records.getInTransaction.bind(records),
 			selection: records.selection.bind(records),
+			list: records.list.bind(records),
 			disable: records.disable.bind(records),
 			quarantine: records.quarantine.bind(records),
 			install: records.install.bind(records),

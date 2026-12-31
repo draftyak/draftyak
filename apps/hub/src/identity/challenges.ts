@@ -40,6 +40,18 @@ import {
 } from "../outbox/verifier.ts";
 import type { SendTargetScope } from "../outbox/verifier-types.ts";
 import {
+	abortNativePolicyScope,
+	applyNativePolicyOperation,
+	assertNativePolicyOperations,
+	assertNativePolicyScope,
+	gateNativePolicyOperation,
+	type NativePolicyOperations,
+	ownsNativePolicyOperation,
+	type PolicyPrepared,
+	prepareNativePolicyOperation,
+	writeNativePolicyOperations,
+} from "../policy/operations.ts";
+import {
 	assertStoreTransaction,
 	HubStore,
 	type SqlReader,
@@ -75,6 +87,9 @@ import {
 	BACKUP_CHALLENGE_SQL,
 	backupOperationPinScope,
 	delegatedAdminApproval,
+	PENDING_CHALLENGE_SQL,
+	pinChangePinScope,
+	policyOperationPinScope,
 } from "./challenges-admin.ts";
 import { PairConfirmOperations } from "./challenges-pair-confirm.ts";
 import {
@@ -88,8 +103,14 @@ import {
 } from "./challenges-support.ts";
 import { type DeviceGrant, DeviceRegistry } from "./devices.ts";
 import type { HubIdentity } from "./hub-key.ts";
+import {
+	assertPinChangeOperations,
+	type PinChangeOperations,
+	type PinChangePrepared,
+	pinChangeOperations,
+} from "./pending-admin/pin-change.ts";
 import { assertPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
-import { type PinProof, PinService } from "./pin.ts";
+import { type PinProof, type PinReplacement, PinService } from "./pin.ts";
 
 export { PAIR_CONFIRM_OPERATION_TTL_MS } from "./challenges-pair-confirm.ts";
 export { ChallengeError, type ChallengeErrorCode, type ClockSample } from "./challenges-support.ts";
@@ -190,7 +211,98 @@ export function assertChallengeContext(
 		refuse("UNAVAILABLE");
 	if (tx) assertStoreTransaction(store, tx);
 }
-type NativeAdminIssuer = NativeAccountModeOperations | NativeBackupOperations;
+type NativeAdminIssuer =
+	| NativeAccountModeOperations
+	| NativeBackupOperations
+	| PinChangeOperations
+	| NativePolicyOperations;
+type AdminPrepared = AccountModePrepared | BackupPrepared | PinChangePrepared | PolicyPrepared;
+/** What differs between the issuers of admin operations: their rows, their PIN scope and their calls. */
+interface AdminFamily {
+	readonly kinds: readonly AdminPrepared["fields"]["kind"][];
+	readonly table: string;
+	readonly sql: string;
+	readonly pinScope: (operation: string, nonce: string) => string;
+	readonly assertIssuer: (issuer: unknown, store: HubStore) => void;
+	readonly owns: (issuer: unknown, operationId: string) => boolean;
+	readonly write: <T>(issuer: unknown, work: (tx: SqlTransaction, scope: WorkScope) => T) => T;
+	readonly assertScope: (issuer: unknown, tx: SqlTransaction, scope: WorkScope) => void;
+	readonly abortScope: (issuer: unknown, scope: WorkScope) => void;
+	readonly prepare: (
+		issuer: unknown,
+		tx: SqlTransaction,
+		scope: WorkScope,
+		peer: NativeDevicePeer,
+		operationId: string,
+	) => AdminPrepared;
+	/** Checks that can't wait inside a transaction, after the PIN check and before it starts. */
+	readonly gate?: (issuer: unknown, peer: NativeDevicePeer, operationId: string) => Promise<void>;
+	/** Slow work on the operation's secret, after the PIN check and before the transaction. */
+	readonly hash?: (issuer: unknown, operationId: string) => Promise<PinReplacement>;
+	readonly apply: (
+		issuer: unknown,
+		tx: SqlTransaction,
+		scope: WorkScope,
+		context: AdminAcceptContext,
+		hashed: PinReplacement | undefined,
+	) => void;
+}
+const ACCOUNT_MODE: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["account.mode-full"],
+	table: "main.native_admin_challenges",
+	sql: ADMIN_CHALLENGE_SQL,
+	pinScope: adminOperationPinScope,
+	assertIssuer: assertNativeAdminOperations,
+	owns: ownsNativeAdminOperation,
+	write: writeNativeAdminOperations,
+	assertScope: assertNativeAdminScope,
+	abortScope: abortNativeAdminScope,
+	prepare: prepareNativeAdminOperation,
+	apply: applyNativeAdminOperation,
+});
+const DATA_BACKUP: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["data.backup"],
+	table: "main.native_backup_challenges",
+	sql: BACKUP_CHALLENGE_SQL,
+	pinScope: backupOperationPinScope,
+	assertIssuer: assertNativeBackupOperations,
+	owns: ownsNativeBackupOperation,
+	write: writeNativeBackupOperations,
+	assertScope: assertNativeBackupScope,
+	abortScope: abortNativeBackupScope,
+	prepare: prepareNativeBackupOperation,
+	apply: applyNativeBackupOperation,
+});
+const PIN_CHANGE: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["security.pin-change"],
+	table: "main.pending_admin_challenges",
+	sql: PENDING_CHALLENGE_SQL,
+	pinScope: pinChangePinScope,
+	assertIssuer: assertPinChangeOperations,
+	owns: (issuer, operationId) => pinChangeOperations(issuer).owns(operationId),
+	write: (issuer, work) => pinChangeOperations(issuer).write(work),
+	assertScope: (issuer, tx, scope) => pinChangeOperations(issuer).assertScope(tx, scope),
+	abortScope: (issuer, scope) => pinChangeOperations(issuer).abortScope(scope),
+	prepare: (issuer, tx, scope, peer, operationId) =>
+		pinChangeOperations(issuer).prepare(tx, scope, peer, operationId),
+	hash: (issuer, operationId) => pinChangeOperations(issuer).hash(operationId),
+	apply: (issuer, tx, scope, context, hashed) =>
+		pinChangeOperations(issuer).apply(tx, scope, context, hashed),
+});
+const POLICY: AdminFamily = Object.freeze<AdminFamily>({
+	kinds: ["policy.routing-loosen", "policy.auto-draft-enable"],
+	table: "main.pending_admin_challenges",
+	sql: PENDING_CHALLENGE_SQL,
+	pinScope: policyOperationPinScope,
+	assertIssuer: assertNativePolicyOperations,
+	owns: ownsNativePolicyOperation,
+	write: writeNativePolicyOperations,
+	assertScope: assertNativePolicyScope,
+	abortScope: abortNativePolicyScope,
+	prepare: prepareNativePolicyOperation,
+	gate: gateNativePolicyOperation,
+	apply: applyNativePolicyOperation,
+});
 
 interface OpenChallenge {
 	readonly id: string;
@@ -213,7 +325,7 @@ const coordinators = new WeakMap<HubStore, object>();
 interface AdminContextState {
 	readonly service: object;
 	readonly admin: NativeAdminIssuer;
-	readonly issuerKind: "account" | "backup";
+	readonly family: AdminFamily;
 	readonly store: HubStore;
 	readonly tx: SqlTransaction;
 	readonly scope: WorkScope;
@@ -242,13 +354,8 @@ export function consumeAdminChallengeContext(
 	)
 		refuse("UNAVAILABLE");
 	assertStoreTransaction(state.store, tx);
-	if (state.issuerKind === "backup") {
-		assertNativeBackupOperations(issuer, state.store);
-		assertNativeBackupScope(issuer, tx, scope);
-	} else {
-		assertNativeAdminOperations(issuer, state.store);
-		assertNativeAdminScope(issuer, tx, scope);
-	}
+	state.family.assertIssuer(issuer, state.store);
+	state.family.assertScope(issuer, tx, scope);
 	state.consumed = true;
 	return state.facts;
 }
@@ -288,6 +395,10 @@ export interface ChallengeServiceOptions {
 	readonly admin?: NativeAccountModeOperations;
 	/** A genuine same-store backup issuer; no structural target or callback is accepted. */
 	readonly backup?: NativeBackupOperations;
+	/** The genuine same-store issuer of PIN changes. */
+	readonly pinChange?: PinChangeOperations;
+	/** The genuine same-store policy issuer; it needs `pending`, which names who asked. */
+	readonly policy?: NativePolicyOperations;
 	/** Native composition data only. Absent retained SAS makes pairing review unavailable. */
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Genuine same-store records. When present, every operation challenge needs its requester's. */
@@ -300,8 +411,7 @@ export class ChallengeService {
 	readonly #registry: DeviceRegistry;
 	readonly #authorizer: Authorizer;
 	readonly #send: SendApprovalVerifier;
-	readonly #admin: NativeAccountModeOperations | undefined;
-	readonly #backup: NativeBackupOperations | undefined;
+	readonly #admins: ReadonlyMap<NativeAdminIssuer, AdminFamily>;
 	readonly #pending: PendingAdminRecords | undefined;
 	readonly #clock: Clock;
 	readonly #hub: string;
@@ -319,9 +429,15 @@ export class ChallengeService {
 		const settings = plainRecord(
 			options,
 			["identity", "send"],
-			["clock", "pairConfirmSas", "admin", "backup", "pending"],
+			["clock", "pairConfirmSas", "admin", "backup", "pinChange", "policy", "pending"],
 		) as unknown as ChallengeServiceOptions | undefined;
-		if (!settings) refuse("UNAVAILABLE");
+		if (!settings || (settings.policy !== undefined && settings.pending === undefined))
+			refuse("UNAVAILABLE");
+		const admins = new Map<NativeAdminIssuer, AdminFamily>();
+		if (settings.admin !== undefined) admins.set(settings.admin, ACCOUNT_MODE);
+		if (settings.backup !== undefined) admins.set(settings.backup, DATA_BACKUP);
+		if (settings.pinChange !== undefined) admins.set(settings.pinChange, PIN_CHANGE);
+		if (settings.policy !== undefined) admins.set(settings.policy, POLICY);
 		guard(() => {
 			if (types.isProxy(store) || types.isProxy(audit) || types.isProxy(pins))
 				refuse("UNAVAILABLE");
@@ -329,8 +445,7 @@ export class ChallengeService {
 			registryIdentity.call(registry, settings.identity);
 			assertAuthorizerStore(authorizer, store);
 			assertSendApprovalVerifier(settings.send, store);
-			if (settings.admin !== undefined) assertNativeAdminOperations(settings.admin, store);
-			if (settings.backup !== undefined) assertNativeBackupOperations(settings.backup, store);
+			for (const [issuer, family] of admins) family.assertIssuer(issuer, store);
 			if (settings.pending !== undefined) assertPendingAdminRecords(settings.pending, store);
 			discardPin.call(pins, Object.freeze(Object.create(null)));
 			read.call(store, (db: SqlReader) => verifyAudit.call(audit, db));
@@ -341,8 +456,7 @@ export class ChallengeService {
 		this.#registry = registry;
 		this.#authorizer = authorizer;
 		this.#send = settings.send;
-		this.#admin = settings.admin;
-		this.#backup = settings.backup;
+		this.#admins = admins;
 		this.#pending = settings.pending;
 		this.#clock = settings.clock ?? systemClock;
 		this.#hub = settings.identity.hid;
@@ -369,42 +483,34 @@ export class ChallengeService {
 	}
 	#accepted(kind: unknown): boolean {
 		return kind === "admin.v1"
-			? this.#admin !== undefined || this.#backup !== undefined
+			? this.#admins.size > 0
 			: statementKindDisposition(kind) === "accepted";
 	}
-	#isBackupIssuer(issuer: NativeAdminIssuer): boolean {
-		if (this.#backup !== undefined && issuer === this.#backup) return true;
-		if (this.#admin !== undefined && issuer === this.#admin) return false;
-		return refuse("UNAVAILABLE");
+	#family(issuer: NativeAdminIssuer): AdminFamily {
+		return this.#admins.get(issuer) ?? refuse("UNAVAILABLE");
 	}
 	#ownedAdmin(operationId: string): NativeAdminIssuer {
-		const account = this.#admin !== undefined && ownsNativeAdminOperation(this.#admin, operationId);
-		const backup =
-			this.#backup !== undefined && ownsNativeBackupOperation(this.#backup, operationId);
-		if (account && backup) refuse("UNAVAILABLE");
-		if (backup && this.#backup) return this.#backup;
-		if (account && this.#admin) return this.#admin;
-		return refuse("STALE");
+		const owners = [...this.#admins]
+			.filter(([issuer, family]) => family.owns(issuer, operationId))
+			.map(([issuer]) => issuer);
+		if (owners.length > 1) refuse("UNAVAILABLE");
+		return owners[0] ?? refuse("STALE");
 	}
 	#heldAdmin(item: OpenChallenge): NativeAdminIssuer {
 		if (item.kind !== "admin.v1" || item.admin === undefined) refuse("UNAVAILABLE");
-		this.#isBackupIssuer(item.admin);
+		this.#family(item.admin);
 		return item.admin;
 	}
 	#challengeTable(item: OpenChallenge): string {
-		if (item.kind !== "admin.v1") return "main.approval_challenges";
-		return this.#isBackupIssuer(this.#heldAdmin(item))
-			? "main.native_backup_challenges"
-			: "main.native_admin_challenges";
+		return item.kind === "admin.v1"
+			? this.#family(this.#heldAdmin(item)).table
+			: "main.approval_challenges";
 	}
 	#adminPinScope(item: OpenChallenge, nonce: string): string {
-		return this.#isBackupIssuer(this.#heldAdmin(item))
-			? backupOperationPinScope(item.target, nonce)
-			: adminOperationPinScope(item.target, nonce);
+		return this.#family(this.#heldAdmin(item)).pinScope(item.target, nonce);
 	}
 	#assertAdminScope(issuer: NativeAdminIssuer, tx: SqlTransaction, scope: WorkScope): void {
-		if (this.#isBackupIssuer(issuer)) assertNativeBackupScope(issuer, tx, scope);
-		else assertNativeAdminScope(issuer, tx, scope);
+		this.#family(issuer).assertScope(issuer, tx, scope);
 	}
 	#prepareAdmin(
 		issuer: NativeAdminIssuer,
@@ -412,43 +518,37 @@ export class ChallengeService {
 		scope: WorkScope,
 		peer: NativeDevicePeer,
 		operationId: string,
-	): AccountModePrepared | BackupPrepared {
-		return this.#isBackupIssuer(issuer)
-			? prepareNativeBackupOperation(issuer, tx, scope, peer, operationId)
-			: prepareNativeAdminOperation(issuer, tx, scope, peer, operationId);
+	): AdminPrepared {
+		return this.#family(issuer).prepare(issuer, tx, scope, peer, operationId);
 	}
 	#applyAdmin(
 		issuer: NativeAdminIssuer,
 		tx: SqlTransaction,
 		scope: WorkScope,
 		context: AdminAcceptContext,
+		hashed: PinReplacement | undefined,
 	): void {
-		if (this.#isBackupIssuer(issuer)) applyNativeBackupOperation(issuer, tx, scope, context);
-		else applyNativeAdminOperation(issuer, tx, scope, context);
+		this.#family(issuer).apply(issuer, tx, scope, context, hashed);
 	}
 	#writeAdmin<T>(issuer: NativeAdminIssuer, work: (tx: SqlTransaction, scope: WorkScope) => T): T {
-		const backup = this.#isBackupIssuer(issuer);
+		const family = this.#family(issuer);
 		let callbackFailed = false;
 		let callbackFailure: unknown;
 		try {
-			const perform = (tx: SqlTransaction, scope: WorkScope): T => {
+			return family.write(issuer, (tx: SqlTransaction, scope: WorkScope): T => {
 				try {
 					return work(tx, scope);
 				} catch (error) {
 					callbackFailed = true;
 					callbackFailure = error;
 					try {
-						if (backup) abortNativeBackupScope(issuer, scope);
-						else abortNativeAdminScope(issuer, scope);
+						family.abortScope(issuer, scope);
 					} catch {
 						/* The refusal still throws through the genuine native writer. */
 					}
 					throw error;
 				}
-			};
-			return backup
-				? writeNativeBackupOperations(issuer, perform)
-				: writeNativeAdminOperations(issuer, perform);
+			});
 		} catch (error) {
 			// Preserve the refusal only after the native writer has exited and rolled back.
 			throw callbackFailed ? callbackFailure : error;
@@ -479,7 +579,7 @@ export class ChallengeService {
 		const state: AdminContextState = {
 			service: this,
 			admin,
-			issuerKind: this.#isBackupIssuer(admin) ? "backup" : "account",
+			family: this.#family(admin),
 			store: this.#store,
 			tx,
 			scope,
@@ -623,10 +723,8 @@ export class ChallengeService {
 						}
 					} else if (request.kind === "admin.v1") {
 						const prepared = adminPrepared ?? refuse("UNAVAILABLE");
-						const expectedKind = this.#isBackupIssuer(adminIssuer ?? refuse("UNAVAILABLE"))
-							? "data.backup"
-							: "account.mode-full";
-						if (prepared.fields.op !== request.id || prepared.fields.kind !== expectedKind)
+						const { kinds } = this.#family(adminIssuer ?? refuse("UNAVAILABLE"));
+						if (prepared.fields.op !== request.id || !kinds.includes(prepared.fields.kind))
 							refuse("UNAVAILABLE");
 						fields = prepared.fields;
 						dataClass = DataClass.parse(prepared.dataClass);
@@ -725,14 +823,9 @@ export class ChallengeService {
 				burned_at: number | null;
 				signature: string | null;
 			}
-		>(
-			item.kind === "admin.v1"
-				? this.#isBackupIssuer(this.#heldAdmin(item))
-					? BACKUP_CHALLENGE_SQL
-					: ADMIN_CHALLENGE_SQL
-				: CHALLENGE_SQL,
-			[item.id],
-		);
+		>(item.kind === "admin.v1" ? this.#family(this.#heldAdmin(item)).sql : CHALLENGE_SQL, [
+			item.id,
+		]);
 		if (
 			!row ||
 			row.id !== item.id ||
@@ -806,6 +899,7 @@ export class ChallengeService {
 		if (delegated) return delegated.accept(peer, envelope.data, () => this.#ready());
 		let item: OpenChallenge | undefined;
 		let pin: PinProof | undefined;
+		let hashed: PinReplacement | undefined;
 		let context: SendAcceptContext | undefined;
 		try {
 			const initial = guard(
@@ -850,6 +944,14 @@ export class ChallengeService {
 				await gateSendApproval(this.#send, context);
 				this.#ready();
 			}
+			if (kind === "admin.v1") {
+				const issuer = this.#heldAdmin(held),
+					family = this.#family(issuer);
+				await family.gate?.(issuer, peer, held.target);
+				this.#ready();
+				hashed = await family.hash?.(issuer, held.target);
+				this.#ready();
+			}
 			const apply = (tx: SqlTransaction, scope?: SendTargetScope): Accepted => {
 				this.#ready();
 				assertStoreTransaction(this.#store, tx);
@@ -860,11 +962,10 @@ export class ChallengeService {
 					requireKind.call(this.#authorizer, tx, peer, kind);
 					const prepared = this.#prepareAdmin(issuer, tx, liveScope, peer, held.target);
 					const statement = shape as AdminStatement;
-					const expectedKind = this.#isBackupIssuer(issuer) ? "data.backup" : "account.mode-full";
 					if (
 						prepared.fields.op !== held.target ||
 						prepared.fields.op !== statement.op ||
-						prepared.fields.kind !== expectedKind ||
+						!this.#family(issuer).kinds.includes(prepared.fields.kind) ||
 						prepared.fields.kind !== statement.kind ||
 						prepared.fields.digest !== statement.digest ||
 						prepared.operationVersion !== held.targetVersion ||
@@ -926,7 +1027,7 @@ export class ChallengeService {
 						liveScope,
 					);
 					try {
-						this.#applyAdmin(this.#heldAdmin(held), tx, liveScope, accepted.context);
+						this.#applyAdmin(this.#heldAdmin(held), tx, liveScope, accepted.context, hashed);
 						if (!accepted.state.consumed) refuse("UNAVAILABLE");
 					} finally {
 						adminContexts.delete(accepted.context);
@@ -981,6 +1082,7 @@ export class ChallengeService {
 		} finally {
 			if (context) contexts.delete(context);
 			if (pin) discardPin.call(this.#pins, pin);
+			if (hashed) discardPin.call(this.#pins, hashed);
 			if (item) item.busy = false;
 		}
 	}

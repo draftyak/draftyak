@@ -133,7 +133,8 @@ function answer(raw: unknown): JobAnswer {
 	return { retryInMs: integer(fields(raw, ["retryInMs"]).retryInMs, 0, JOB_MAX_RETRY_MS) };
 }
 
-function captureHandlers(raw: unknown): ReadonlyMap<JobKind, Handler> {
+/** Refuses with SCHEDULER_CONFIG whatever the runner couldn't use as its handlers. */
+export function captureHandlers(raw: unknown): ReadonlyMap<JobKind, Handler> {
 	const given = snapshot(raw, [], JOB_KINDS, "SCHEDULER_CONFIG");
 	const handlers = new Map<JobKind, Handler>();
 	for (const kind of JOB_KINDS) {
@@ -213,6 +214,12 @@ export class JobRunner {
 
 	/** For callers that have just stored a job, or opened the gate. Several calls make one round. */
 	wake(): void {
+		this.#loop.wake();
+	}
+
+	/** A wake that also asks again about the jobs which their own handlers left as they were. */
+	recheck(): void {
+		this.#waits.clear();
 		this.#loop.wake();
 	}
 

@@ -88,6 +88,8 @@ export function seedItem(
 	state: State,
 	device: string,
 	colleague?: Approver,
+	/** The user it is stored for; the hub's owner by default. */
+	userId?: string,
 ): SeededItem {
 	const { store, audit, devices, identity } = hub.session;
 	const revisions = new NativeDraftRevisions(store, audit, hub.transport.key);
@@ -151,7 +153,7 @@ export function seedItem(
 			if (claimed) freeze.consumeInTransaction(tx, proof);
 			const record: NativeProposalRecord = {
 				id: outbox,
-				userId: user,
+				userId: userId ?? user,
 				accountId: binding.accountId,
 				draftId: binding.draftId,
 				dataClass: "slack.content",
@@ -160,7 +162,7 @@ export function seedItem(
 				flags: [],
 				flagsHash: created.flagsHash,
 				requiredApprovals: (colleague ? 2 : 1) + (pending ? 1 : 0),
-				requiredUsers: [user, ...(colleague ? [colleague.user] : [])].sort(),
+				requiredUsers: [userId ?? user, ...(colleague ? [colleague.user] : [])].sort(),
 				undoWindowMs: 0,
 				expiresAt: now + 86_400_000,
 				state,
@@ -182,7 +184,7 @@ export function seedItem(
 			);
 			const row = {
 				id: outbox,
-				user_id: user,
+				user_id: record.userId,
 				account_id: binding.accountId,
 				draft_id: binding.draftId,
 				state,

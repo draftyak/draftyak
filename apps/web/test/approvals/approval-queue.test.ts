@@ -1,6 +1,6 @@
 import { runInNewContext } from "node:vm";
 import type { SendReview } from "@draftyak/protocol/device-api";
-import { OutboxItem } from "@draftyak/protocol/entities/outbox";
+import { OutboxItem, StateReason } from "@draftyak/protocol/entities/outbox";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -224,6 +224,28 @@ describe("ApprovalQueue", () => {
 		expect(screen.getAllByRole("article")).toHaveLength(1);
 		expect(screen.queryByText(OTHER)).toBeNull();
 	});
+
+	it.each(StateReason.options)(
+		"asks for a new approval without a warning only if it surely wasn't sent, for %s",
+		(stateReason) => {
+			const voided = OutboxItem.parse({ ...item(), state: "NEEDS_REAPPROVAL", stateReason });
+			render(createElement(ApprovalQueue, { items: [voided] }));
+			const [reason, next] = [...screen.getByRole("article").querySelectorAll("p")].map(
+				({ textContent }) => textContent,
+			);
+			const twice =
+				"Look among your sent messages before you send it again, so that it doesn't go out twice.";
+			if (stateReason === "restored") {
+				expect(reason).toBe("The hub was restored from a backup");
+				expect(next).toBe(
+					`The hub that you used before may have sent it or may still send it. ${twice}`,
+				);
+			} else if (stateReason === "not_found") {
+				expect(reason).toBe("The hub couldn't confirm whether it was sent");
+				expect(next).toBe(`It may already have gone out. ${twice}`);
+			} else expect(next).toBe("It needs a new approval before it can go out.");
+		},
+	);
 
 	it("takes the schedule from the frozen review and shows it in the owner's zone", () => {
 		vi.stubGlobal("Temporal", nativeTemporal);

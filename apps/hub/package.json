@@ -30,6 +30,7 @@
     "ws": "8.22.0"
   },
   "devDependencies": {
+    "@draftyak/cli": "workspace:*",
     "@draftyak/egress-recorder": "workspace:*",
     "@draftyak/fake-commercial": "workspace:*",
     "@draftyak/fakes": "workspace:*",

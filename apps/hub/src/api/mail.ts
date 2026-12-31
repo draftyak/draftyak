@@ -10,7 +10,6 @@ import {
 	INBOX_RESPONSE_BYTES,
 	MessageBody,
 	MessagePage,
-	PageCursor,
 } from "@draftyak/protocol/inbox-api";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
 import { Authorizer, assertAuthorizerStore } from "../authz/authorizer.ts";
@@ -21,6 +20,13 @@ import { WorkDatabase } from "../jobs/database.ts";
 import { id } from "../jobs/values.ts";
 import { assertHubSessionAdmission, type HubSession } from "../lifecycle/session.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
+import {
+	cursorOf,
+	NEWEST,
+	OUTSIDE_TRASH_AND_SPAM,
+	type Position,
+	positionOf,
+} from "../sync/listing.ts";
 import { projectParsedEmailDisplay, untrustedText } from "../sync/projection.ts";
 import {
 	type MetadataDigestRow,
@@ -64,10 +70,6 @@ export interface NativeMailReads {
 	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | undefined;
 }
 
-interface Position {
-	readonly at: number;
-	readonly id: string;
-}
 interface Thread extends Position {
 	readonly threadId: string;
 }
@@ -108,18 +110,18 @@ const nativeNow = Date.now;
 
 const MAX_LABELS = 256;
 const LISTS = ["from", "replyTo", "to", "cc", "bcc", "attachments"] as const;
-// Sorts after every id, so this position stands before the first row.
-const NEWEST: Position = Object.freeze({ at: Number.MAX_SAFE_INTEGER, id: "~" });
 
 const PARSED = `main.content_parsed_messages p JOIN main.content_messages m
  ON m.id=p.message_id AND m.account_id=p.account_id AND m.generation=p.generation AND m.user_id=p.user_id`;
 // Without a receipt the hub can't say what delivered a message, so it isn't shown.
 const SHOWN = `p.account_id=? AND p.generation=? AND p.user_id=? AND p.plugin_instance_id=? AND p.mode=?
  AND m.received_at IS NOT NULL`;
-const IN_THREAD = `${SHOWN} AND p.thread_id=? AND m.conversation_id=?`;
+// A message that the lists leave out can still be read by its id.
+const LISTED = `${SHOWN} AND ${OUTSIDE_TRASH_AND_SPAM}`;
+const IN_THREAD = `${LISTED} AND p.thread_id=? AND m.conversation_id=?`;
 const CONVERSATIONS = `SELECT at,id,threadId FROM (
  SELECT max(m.internal_date) AS at,m.conversation_id AS id,p.thread_id AS threadId
- FROM ${PARSED} WHERE ${SHOWN} GROUP BY p.thread_id,m.conversation_id)
+ FROM ${PARSED} WHERE ${LISTED} GROUP BY p.thread_id,m.conversation_id)
  WHERE at<? OR (at=? AND id<?) ORDER BY at DESC,id DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
 const MESSAGES = `SELECT m.internal_date AS at,m.id AS id FROM ${PARSED} WHERE ${IN_THREAD}
  AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
@@ -153,19 +155,15 @@ function requestId(value: unknown): string {
 	}
 }
 function position(value: unknown): Position {
-	if (value === null) return NEWEST;
-	const cursor = typeof value === "string" ? PageCursor.safeParse(value) : undefined;
-	const [at, row] = cursor?.success ? cursor.data.split(".") : [];
-	if (row === undefined || !Number.isSafeInteger(Number(at)))
-		throw new MailReadError("INVALID_REQUEST");
-	return { at: Number(at), id: row };
+	const found = positionOf(value);
+	if (found === undefined) throw new MailReadError("INVALID_REQUEST");
+	return found;
 }
 function refused(error: unknown): MailReadError {
 	const own = typeof error === "object" && error !== null ? refusalCodes.get(error) : undefined;
 	if (own !== undefined) return new MailReadError(own);
 	return new MailReadError(deviceApiError(error) === "FORBIDDEN" ? "FORBIDDEN" : "UNAVAILABLE");
 }
-const cursorOf = ({ at, id }: Position): string => `${at}.${id}`;
 const jsonBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), "utf8");
 const scope = (box: Mailbox): readonly (string | number)[] => [
 	box.accountId,

@@ -1,5 +1,4 @@
 import { createHash, createPublicKey, generateKeyPairSync, X509Certificate } from "node:crypto";
-import { fileURLToPath } from "node:url";
 import { types } from "node:util";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { Ulid, UtcMs } from "@draftyak/protocol/scalars";
@@ -22,9 +21,6 @@ import {
 	wrapIdentityKey,
 } from "../hub-key.ts";
 
-export const HUB_KEY_ROTATION_MIGRATIONS: string = fileURLToPath(
-	new URL("./migrations/", import.meta.url),
-);
 export interface RotationClock {
 	wallMs(): number;
 }
@@ -107,6 +103,8 @@ const TAIL_SQL = `${ROW} ORDER BY seq DESC LIMIT 1`;
 const AUDIT_SQL = `SELECT CASE WHEN typeof(seq)='integer' THEN seq ELSE NULL END AS seq,
 	CASE WHEN typeof(refs)='text' AND length(CAST(refs AS BLOB)) BETWEEN 2 AND 4096 THEN refs ELSE NULL END AS refs
 	FROM main.audit_events WHERE action=? AND seq>? ORDER BY seq LIMIT ${PAGE}`;
+const TRACE_SQL = `SELECT 1 AS found FROM main.hub_identity_rotations
+	UNION ALL SELECT 1 FROM main.audit_events WHERE action=? LIMIT 1`;
 
 class RotationError extends Error {}
 const unavailable = (): RotationError => new RotationError(UNAVAILABLE);
@@ -236,10 +234,21 @@ function verifiedChain(db: SqlReader, identityKey: string): readonly RotationRec
 	if (linked < records.length) throw unavailable();
 	return Object.freeze(records);
 }
+function savedChain(db: SqlReader): readonly RotationRecord[] {
+	try {
+		const certificate = savedCertificate(db);
+		if (certificate === undefined) throw unavailable();
+		return verifiedChain(db, certificateKey(certificate));
+	} catch {
+		throw new RotationError(CHAIN_UNAVAILABLE);
+	}
+}
 
 /**
  * Internal native composition only. The caller owns the write transaction and proves the epoch
  * and actor; this core proves no authority and never makes an identity other than a successor.
+ * It opens only on a stored identity that ends its signed chain: a rotation that is not complete
+ * can be neither finished, because only its writer had the successor key, nor taken back.
  */
 export class HubKeyRotation {
 	readonly #store: HubStore;
@@ -263,9 +272,10 @@ export class HubKeyRotation {
 			readStore.call(store, (db: SqlReader) => {
 				db.get("SELECT seq FROM main.hub_identity_rotations LIMIT 1");
 				verifyAudit.call(audit, db);
+				savedChain(db);
 			});
-		} catch {
-			throw new Error(UNAVAILABLE);
+		} catch (error) {
+			throw new Error(error instanceof RotationError ? error.message : UNAVAILABLE);
 		}
 		this.#store = store;
 		this.#masterKey = masterKey;
@@ -323,6 +333,10 @@ export class HubKeyRotation {
 			wrapped?.fill(0);
 		}
 	}
+	/**
+	 * Must be the last write of the caller's transaction. It locks the outgoing identity at once, so
+	 * after a rollback the hub still has that key, but this session can't use it any more.
+	 */
 	commit(tx: SqlTransaction, prepared: PreparedSuccessor, input: RotationInput): RotationRecord {
 		assertStoreTransaction(this.#store, tx);
 		const successor = this.#prepared.get(prepared);
@@ -401,9 +415,7 @@ export class HubKeyRotation {
 		try {
 			if (this.#locked) throw unavailable();
 			verifyAudit.call(this.#audit, db);
-			const certificate = savedCertificate(db);
-			if (certificate === undefined) throw unavailable();
-			return verifiedChain(db, certificateKey(certificate));
+			return savedChain(db);
 		} catch {
 			throw new Error(CHAIN_UNAVAILABLE);
 		}
@@ -412,6 +424,17 @@ export class HubKeyRotation {
 		this.#locked = true;
 		for (const successor of this.#prepared.values()) successor.wrapped.fill(0);
 		this.#prepared.clear();
+	}
+}
+
+/** Refuses a hub that replaced its key and has no identity now: a new one would be unrelated. */
+export function assertIdentityKept(store: HubStore): void {
+	try {
+		readStore.call(store, (db: SqlReader) => {
+			if (savedCertificate(db) === undefined && db.get(TRACE_SQL, [ACTION])) throw unavailable();
+		});
+	} catch {
+		throw new Error(CHAIN_UNAVAILABLE);
 	}
 }
 

@@ -140,8 +140,8 @@ function developerChild() {
 			const params = value.params as Record<string, unknown> | null;
 			if (
 				params?.progressToken !== 1 ||
-				params.total !== 1 ||
-				(params.progress !== 0 && params.progress !== 1)
+				params.total !== undefined ||
+				params.progress !== progress.length
 			) {
 				fail();
 				return;
@@ -282,7 +282,6 @@ function developerChild() {
 			const result = replies.get(1)?.result as Record<string, unknown> | undefined;
 			const content = result?.structuredContent as Record<string, unknown> | undefined;
 			expect(result?.isError === true || content?.kind !== "draft").toBe(true);
-			expect(progress).toEqual([0]);
 			expect(fetches).toHaveLength(1);
 		},
 		async dispose() {
@@ -366,13 +365,14 @@ async function withChild(
 it("cancels a real child pending host response and discards its late reply before an ordered tools barrier", async () => {
 	await withChild(async (child) => {
 		const original = await child.start();
-		expect(child.progress).toEqual([0]);
+		expect(child.progress[0]).toBe(0);
 		await child.rpc({
 			jsonrpc: "2.0",
 			method: "notifications/cancelled",
 			params: { requestId: 1 },
 		});
 		expect(await child.waitForCancel()).toBe(original.id);
+		const reported = child.progress.length;
 		const lateBody = Buffer.from(
 			JSON.stringify({
 				model: MODEL,
@@ -413,6 +413,7 @@ it("cancels a real child pending host response and discards its late reply befor
 		child.assertNoDraftOrCompletion();
 		await child.endInput();
 		expect(child.cancellations).toEqual([original.id]);
+		expect(child.progress).toHaveLength(reported);
 	});
 });
 

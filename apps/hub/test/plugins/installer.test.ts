@@ -188,7 +188,13 @@ describe("bundled plugin installation", () => {
 			await expect(openPluginInstaller(options)).rejects.toEqual(refusal);
 		}
 		const installer = await f.open([item]);
-		expect(Reflect.ownKeys(installer).sort()).toEqual(["close", "inspect", "install"]);
+		expect(Reflect.ownKeys(installer).sort()).toEqual([
+			"close",
+			"inspect",
+			"install",
+			"isIntact",
+			"reinstall",
+		]);
 		expect(Object.isFrozen(installer)).toBe(true);
 	});
 
