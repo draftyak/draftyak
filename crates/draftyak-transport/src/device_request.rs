@@ -309,6 +309,14 @@ pub const PRODUCT_ROUTES: &[ProductRoute] = &[
     ),
     ProductRoute::read("listPlugins", "/api/v1/plugins", &[], LIST_BYTES, None),
     ProductRoute::read(
+        "narrowDeviceCapabilities",
+        "/api/v1/devices/{deviceId}/capabilities",
+        &[Parameter::path("deviceId")],
+        1024,
+        None,
+    )
+    .change("PUT", 1024),
+    ProductRoute::read(
         "pageAccounts",
         "/api/v1/accounts",
         &[Parameter::query("afterId", ParameterForm::Id, false)],
@@ -409,6 +417,22 @@ pub const PRODUCT_ROUTES: &[ProductRoute] = &[
         Some("/messageId"),
     )
     .change("POST", SMALL_BYTES),
+    ProductRoute::read(
+        "stopAutoDraft",
+        "/api/v1/policy/auto-draft/{accountId}/stop",
+        &[Parameter::path("accountId")],
+        SMALL_BYTES,
+        None,
+    )
+    .change("POST", 0),
+    ProductRoute::read(
+        "withdrawProvider",
+        "/api/v1/policy/providers/{accountId}/{instanceId}/withdraw",
+        &[Parameter::path("accountId"), Parameter::path("instanceId")],
+        SMALL_BYTES,
+        None,
+    )
+    .change("POST", 0),
 ];
 fn is_object(bytes: &[u8]) -> bool {
     jcs::parse_strict(bytes).is_ok_and(|value| value.is_object())

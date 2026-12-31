@@ -266,10 +266,11 @@ async fn a_hub_without_its_key_stays_off_until_the_key_is_back() {
     running.quit();
 }
 
-/// A request that the contract admits, about a draft and a message that no new hub has.
+/// A request that the contract admits, about a draft, a message or a device that no new hub has.
 fn body_of(operation: &str) -> Option<&'static [u8]> {
     let text = match operation {
         "discardDraft" => r#"{"expectedRev":1}"#,
+        "narrowDeviceCapabilities" => r#"{"capabilities":["read"]}"#,
         "putOwnerSettings" => SETTINGS,
         "requestDraftSend" => r#"{"expectedRev":1,"schedule":{"kind":"now"}}"#,
         "saveDraftRevision" => {
@@ -295,9 +296,12 @@ async fn the_hub_understands_each_call_of_the_page_and_an_open_stream_never_hold
 
     let mut answered = Vec::new();
     for route in PRODUCT_ROUTES {
-        let about_one = route.parameters.iter().any(|parameter| parameter.required);
-        let id = about_one.then_some(DEVICE);
-        let request = DeviceRequest::product(route.id, id, None, body_of(route.id)).unwrap();
+        let needed = |at: usize| {
+            let parameter = route.parameters.get(at);
+            parameter.is_some_and(|it| it.required).then_some(DEVICE)
+        };
+        let request =
+            DeviceRequest::product(route.id, needed(0), needed(1), body_of(route.id)).unwrap();
         match app.client.request(&request).await {
             Ok(_) => answered.push(route.id),
             Err(error) => assert_eq!(error.code(), "NOT_FOUND", "{}", route.id),
