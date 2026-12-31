@@ -150,6 +150,11 @@ impl Form {
             _ => None,
         })
     }
+
+    /// Whether nothing is left to do in it but to close it.
+    pub fn is_over(&self) -> bool {
+        !self.waiting && self.buttons.iter().all(|button| button.action == "close")
+    }
 }
 
 /// What came with a press: only names that the shown form has, each at most once.
