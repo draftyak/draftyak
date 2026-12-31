@@ -43,11 +43,14 @@ export type DesktopErrorCode =
 
 export class DesktopPlatformError extends Error {
 	readonly code: DesktopErrorCode;
+	/** The hub said so itself. */
+	readonly answered: boolean;
 
-	constructor(code: DesktopErrorCode) {
+	constructor(code: DesktopErrorCode, answered = false) {
 		super("Desktop request failed");
 		this.name = "DesktopPlatformError";
 		this.code = code;
+		this.answered = answered;
 	}
 }
 
@@ -182,8 +185,8 @@ const REVIEW_RESULTS: ReadonlyMap<string, DesktopReviewResult["status"]> = new M
 ]);
 const OPENED: DesktopReviewResult = Object.freeze({ status: "opened", code: null });
 
-function refuse(code: DesktopErrorCode): never {
-	throw new DesktopPlatformError(code);
+function refuse(code: DesktopErrorCode, answered = false): never {
+	throw new DesktopPlatformError(code, answered);
 }
 
 function ownReply(reply: DesktopReply, operation: DesktopOperation): OwnedReply {
@@ -237,7 +240,7 @@ function checked<Value>(schema: z.ZodType<Value>, { status, body }: OwnedReply):
 	if (status !== 200) {
 		const code = FAILURES.get(status);
 		const named = JSON.stringify(value) === JSON.stringify({ code });
-		return refuse(code !== undefined && named ? code : "INVALID_RESPONSE");
+		return code !== undefined && named ? refuse(code, true) : refuse("INVALID_RESPONSE");
 	}
 	const parsed = schema.safeParse(value);
 	return parsed.success ? parsed.data : refuse("INVALID_RESPONSE");
@@ -265,7 +268,7 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 		try {
 			return await action(controller.signal);
 		} catch (error) {
-			if (error instanceof DesktopPlatformError) return refuse(error.code);
+			if (error instanceof DesktopPlatformError) return refuse(error.code, error.answered);
 			return refuse(NATIVE_FAILURES.get(nativeCode(error)) ?? "UNAVAILABLE");
 		} finally {
 			signal.removeEventListener("abort", abort);

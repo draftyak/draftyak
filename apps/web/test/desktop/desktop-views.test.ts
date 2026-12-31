@@ -372,6 +372,25 @@ describe("this hub", () => {
 		expect(await refetch()).toBe(result);
 		expect(screen.getByRole("alert")).toBeTruthy();
 	});
+
+	it("goes on with a hub that has no signed plugins, but not without a hub", async () => {
+		let answers = true;
+		bridge.answer = ({ operation }) => {
+			if (operation === "status") return reply(status);
+			if (answers) return reply({ code: "UNAVAILABLE" }, 503);
+			throw new Error("DYTEST private");
+		};
+		await show("hub");
+		fireEvent.click(screen.getByRole("button", { name: "Plugins" }));
+		await settle();
+		expect(await refetch()).toBe("done");
+		expect(screen.getByRole("alert").textContent).toContain(
+			"This hub does not provide this information yet.",
+		);
+		answers = false;
+		expect(await refetch()).toBe("Desktop refresh unavailable");
+		expect(screen.getByRole("alert").textContent).toContain("The hub is not available.");
+	});
 });
 
 it("aborts and joins its own requests when it closes", async () => {

@@ -264,7 +264,16 @@ export function createDesktopController(options: DesktopControllerOptions): Desk
 			const page = await hub.pageDevices(position, signal);
 			return page.epoch === access.epoch ? { screen, page } : "UNAVAILABLE";
 		}
-		if (screen === "plugins") return { screen, list: await hub.listPlugins(signal) };
+		if (screen === "plugins") {
+			try {
+				return { screen, list: await hub.listPlugins(signal) };
+			} catch (error) {
+				// A hub without signed plugins answers everything but their list.
+				if (!(error instanceof DesktopPlatformError)) throw error;
+				if (error.code !== "UNAVAILABLE" || !error.answered) throw error;
+				return "NOT_PROVIDED";
+			}
+		}
 		if (screen === "audit") return { screen, page: await hub.pageAudit(position, signal) };
 		await settings.refetch(signal);
 		return settingsView();
