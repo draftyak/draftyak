@@ -2,7 +2,9 @@ type Awaitable<Value> = Value | PromiseLike<Value>;
 
 /**
  * Ends what a kind still holds for an instance, and answers with a notice for the owner if something
- * is left. Once the signal aborts nobody waits any more, but an answer given then still counts.
+ * is left. It does so at every call, not only the first time, because the hub keeps a notice only
+ * while it runs. Once the signal aborts nobody waits any more: an answer given then still counts,
+ * unless the hub is closing.
  */
 export type BeforeRemoveHandler<Instance = unknown> = (
 	instance: Instance,
@@ -65,6 +67,20 @@ export interface InstanceLifecycleRegistry<Instance = unknown> {
 
 /** The registering half of one registry, for code that may add callbacks but never run them. */
 export interface InstanceLifecycleRegistrar<Instance = unknown> {
+	/**
+	 * Adds what a module does before an instance goes. It is asked about every instance, also one of
+	 * another kind. It decides by its own rows for the id and the credential they name, never by the
+	 * hub's lookup, which can't tell while the plugins aren't open. If the module itself can't tell,
+	 * it throws, and nothing is deleted.
+	 *
+	 * From the first call for an id on, the module ends a sign-in or a renewal that is under way for
+	 * it and stores no more credentials for it, since the vault takes one for an id without an
+	 * instance. A second call can come while the first still runs, and answers once both are done.
+	 *
+	 * What the module still has to end stands in its own rows, from before it asks the provider until
+	 * that is confirmed or the instance is gone. Until then it gives its notice at every call, also
+	 * after a restart. The owner gets it once.
+	 */
 	registerBeforeRemove(kind: string, handler: BeforeRemoveHandler<Instance>): void;
 	registerInstanceHosts(kind: string, hostsFor: InstanceHostsProvider<Instance>): void;
 }

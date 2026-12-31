@@ -4,11 +4,17 @@ import type { Ulid } from "@draftyak/protocol/scalars";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { InstanceLookup } from "../../src/ai/instances/lookup.ts";
 import type { NewAiInstance } from "../../src/ai/instances/store.ts";
+import type { HubCompositionContext } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import { type HubSession, nativeAiInstances } from "../../src/lifecycle/session.ts";
+import {
+	type HubSession,
+	type HubSessionOptions,
+	nativeAiInstances,
+} from "../../src/lifecycle/session.ts";
 import { hosted, signedIn } from "../ai-providers/instances-fixture.ts";
+import { example, exampleValue } from "../credentials/helpers.ts";
 import { bundle } from "../plugins/installer-fixtures.ts";
-import { type NoteModule, noteModule } from "./composition-helpers.ts";
+import { addNote, type NoteModule, noteModule, notes } from "./composition-helpers.ts";
 import { moduleBundle, ownedSession, pins, signInModule } from "./module-plugin-helpers.ts";
 import { type SessionFixture, sessionFixture } from "./session-helpers.ts";
 
@@ -141,4 +147,38 @@ it("still finds an instance whose removal a callback holds back, and none that i
 	expect(await remove(ownerOf(session), id, allow)).toEqual(["example-notice"]);
 	expect(seen).toEqual([FOUND, FOUND]);
 	expect(lookup(id)).toBeUndefined();
+});
+
+it.each<[string, Partial<HubSessionOptions>]>([
+	["before the plugins are open", { bundles }],
+	["in a hub that has no plugins", {}],
+])("lets a module end what its own rows name %s", async (_name, options) => {
+	const seen: unknown[] = [];
+	const module = signInModule(f, {
+		compose({ lifecycle, lookup, store }) {
+			lifecycle.registerBeforeRemove("example-kind", (instance) => {
+				seen.push([instance, told(lookup, instance)]);
+				return store.read(notes).includes(instance) ? "revoke-unconfirmed" : undefined;
+			});
+		},
+	});
+	const session = await ownedSession(f, { composition: module.composition, ...options });
+	const id = create(session, signedIn()),
+		unused = create(session, signedIn()),
+		keyed = create(session, hosted());
+	const { store, vault } = module.contexts[0] as HubCompositionContext;
+	store.write((tx) => vault.createInTransaction(tx, example(id), exampleValue()));
+	addNote({ store }, id);
+	const { remove, records } = nativeAiInstances(session);
+	const owner = ownerOf(session);
+	expect(await remove(owner, id, allow)).toEqual(["revoke-unconfirmed"]);
+	expect(await remove(owner, unused, allow)).toEqual([]);
+	expect(await remove(owner, keyed, allow)).toEqual([]);
+	expect(seen).toEqual([
+		[id, "PLUGINS_UNAVAILABLE"],
+		[unused, "PLUGINS_UNAVAILABLE"],
+		[keyed, undefined],
+	]);
+	expect(store.read((db) => records.list(db, owner))).toEqual([]);
+	expect(store.read((db) => db.all("SELECT id FROM main.credentials"))).toEqual([]);
 });

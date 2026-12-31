@@ -61,7 +61,8 @@ export interface HubCompositionContext {
 	/**
 	 * Finds the owner's instances that take a credential of the module's own kinds, in any state. It
 	 * throws while the module composes, until the plugins are open, in a store callback and once the
-	 * hub closes. Only a callback before a removal tells the module that an instance goes.
+	 * hub closes: then the hub can't tell, which only a request for a draft or a view may treat as no
+	 * instance. Only a callback before a removal tells the module that one goes.
 	 */
 	readonly lookup: InstanceLookup;
 	readonly adminOps: AdminOpRegistry;
