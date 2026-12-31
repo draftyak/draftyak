@@ -618,9 +618,15 @@ describe("standard output and errors", () => {
 				return startServices(options);
 			},
 		);
-		const hub = launch({ open: async () => context });
+		const open = vi.fn<Open>(async ({ log }) => {
+			const refs = { code: "CONTROL_PLACE_TAKEN" };
+			const entry = { level: "warn", module: "hub", action: "control.open_failed", refs } as const;
+			reports.push(() => log?.(entry));
+			return context;
+		});
+		const hub = launch({ open });
 		hub.stdin.push(initial());
-		await until(() => expect(reports).toHaveLength(2));
+		await until(() => expect(reports).toHaveLength(3));
 		hub.events.emit("uncaughtException", new Error(CANARY));
 		await until(() => expect(close).toHaveBeenCalledTimes(1));
 		for (const report of reports) report();

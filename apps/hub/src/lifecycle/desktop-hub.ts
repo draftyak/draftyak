@@ -131,7 +131,8 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 	}
 	/** The one entry of the hub's own that says why `draftyak` in a terminal finds no hub. */
 	function log({ module, action, refs }: ExtensionLogEntry): void {
-		if (module === "hub" && action === "control.open_failed" && refs.code) say(refs.code);
+		if (failed || module !== "hub" || action !== "control.open_failed") return;
+		if (refs.code) say(refs.code);
 	}
 	async function exit(code: 0 | 1): Promise<void> {
 		try {
