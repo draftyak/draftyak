@@ -347,12 +347,19 @@ describe("the provider of the account", () => {
 		},
 	);
 
-	it("isn't named if the hub can't tell, doesn't answer or names an unknown one", async () => {
+	it.each(["unavailable", "dytest-later"])(
+		"isn't said to get anything while the hub can't tell which one it is (%s)",
+		async (refusal) => {
+			const h = await asked();
+			await reply(h, "route", none(refusal));
+			expect(text()).toContain("Your hub can't tell now which AI provider this account has.");
+			expect(text()).not.toContain(gets);
+			expect(off(askButton())).toBe(false);
+		},
+	);
+
+	it("isn't named if the hub doesn't answer or names an unknown one", async () => {
 		const h = await asked();
-		await reply(h, "route", none("unavailable"));
-		expect(text()).toContain(unnamed);
-		event(h);
-		await answered(h, { current: current(2) });
 		await reply(h, "route", uses(OTHER));
 		expect(text()).toContain(unnamed);
 		event(h);

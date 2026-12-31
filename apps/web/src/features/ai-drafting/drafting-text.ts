@@ -124,10 +124,13 @@ export function askRefusalText(reason: string): string {
 	return known(ASK_REFUSALS, reason) ?? "Nothing was started, for a reason this page doesn't know.";
 }
 
-/** Null if the hub gives no reason, or one that this page doesn't know. */
+/** Null if the hub gives no reason. One that this page doesn't know is told like "unavailable". */
 export function noProviderText(refusal: string | null): string | null {
-	const why = refusal === null ? undefined : known(NO_PROVIDER, refusal);
-	return why === undefined ? null : `${why}, so your hub can't suggest a reply now.`;
+	if (refusal === null) return null;
+	const why = known(NO_PROVIDER, refusal);
+	return why === undefined
+		? "Your hub can't tell now which AI provider this account has."
+		: `${why}, so your hub can't suggest a reply now.`;
 }
 
 /** Null is a run that ended before anything was sent. */
