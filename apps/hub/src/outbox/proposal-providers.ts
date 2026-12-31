@@ -56,10 +56,10 @@ const original = Object.freeze({
 
 /**
  * As RFC 5322, 3.6.4 has it. A mail without a usable id of its own is answered by its thread and
- * its references alone. A long thread keeps its first message and its latest ones. What the owner
- * has sent to the thread since follows the answered mail, as far as there is room.
+ * its references alone. A long thread keeps its first message and its latest ones. Mail that the
+ * owner has sent to the thread since stays out: it may have gone to other people.
  */
-function threading({ threadId, mail, laterOwn }: AnsweredMail): Omit<EmailFacts, "from"> {
+function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> {
 	const own = messageIds(mail.messageId);
 	const answered = messageIds(mail.inReplyTo);
 	const earlier = new Set(messageIds(mail.references));
@@ -71,14 +71,10 @@ function threading({ threadId, mail, laterOwn }: AnsweredMail): Omit<EmailFacts,
 		earlier.add(inReplyTo);
 	}
 	const [first, ...rest] = earlier;
-	const chain = first === undefined ? [] : [first, ...rest.slice(1 - MAX_REFERENCES)];
-	if (inReplyTo === undefined) return { threadId, references: chain };
-	const later = laterOwn.filter((one) => !earlier.has(one));
-	const room = Math.min(later.length, MAX_REFERENCES - chain.length);
 	return {
 		threadId,
-		inReplyTo,
-		references: [...chain, ...later.slice(later.length - room)],
+		...(inReplyTo === undefined ? {} : { inReplyTo }),
+		references: first === undefined ? [] : [first, ...rest.slice(1 - MAX_REFERENCES)],
 	};
 }
 

@@ -70,15 +70,6 @@ const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_chec
  CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
  CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND ${RECEIVED}
  WHERE g.account_id=? AND c.provider_id=?`;
-/** As many as a mail can refer to. */
-const MAX_LATER = 100;
-const LATER_OWN_SQL = `SELECT o.message_id AS id FROM main.content_checkpoints g
- CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
- CROSS JOIN main.content_messages m ON m.conversation_id=c.id
- CROSS JOIN main.content_own_mail o ON o.account_id=m.account_id AND o.provider_id=m.provider_id
- WHERE g.account_id=? AND c.provider_id=? AND o.message_id IS NOT NULL
- AND m.internal_date>(SELECT internal_date FROM main.content_messages WHERE id=?)
- GROUP BY o.message_id ORDER BY max(m.internal_date) DESC,o.message_id LIMIT ${MAX_LATER}`;
 // A mail gets no text any more once its last job failed for good, or once its account changed: then
 // it is stored again under a new id.
 const WAITING_SQL = `SELECT 1 FROM main.content_messages m
@@ -141,8 +132,6 @@ export interface AnsweredMail {
 	readonly mail: ParsedMail;
 	/** The provider's time, in milliseconds, of the newest mail that others sent to the thread. */
 	readonly newestInbound: number | null;
-	/** The Message-IDs of the mail that the owner sent to the thread after this one, oldest first. */
-	readonly laterOwn: readonly string[];
 }
 interface Payload {
 	readonly version: 1;
@@ -504,12 +493,10 @@ export class NativeReplySourceStore {
 			if (tx.get(GONE_SQL, [messageId, threadId, threadId])) refuse();
 			const thread = [source.account.accountId, threadId];
 			const newest = tx.get<{ newest: number | null }>(NEWEST_SQL, thread)?.newest;
-			const later = tx.all<{ id: string }>(LATER_OWN_SQL, [...thread, messageId]);
 			return immutableDraftData({
 				threadId,
 				mail,
 				newestInbound: newest === null ? null : integer(newest),
-				laterOwn: later.map(({ id }) => id).reverse(),
 			});
 		} catch {
 			throw new ReplySourceError();
