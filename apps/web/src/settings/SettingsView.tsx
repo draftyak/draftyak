@@ -4,6 +4,7 @@ import type { ApplicationController } from "../app/application-controller.ts";
 import { OwnerSettingsField } from "./OwnerSettingsField.tsx";
 import { sameSettings } from "./settings-controller.ts";
 import type { OwnerSettingsState } from "./settings-state.ts";
+import "./settings-view.css";
 
 type EditableSettings = Extract<OwnerSettingsState, { status: "ready" | "setup" }>;
 
@@ -119,6 +120,7 @@ function Editor({
 			)}
 			<div
 				ref={editor}
+				className="settings-view__editor"
 				onChange={() => {
 					onTyping();
 					setTyping(base);
@@ -160,6 +162,7 @@ export function SettingsView({ controller }: SettingsViewProps): ReactElement | 
 	if (snapshot.status === "closed" || snapshot.view !== "settings") return null;
 	return (
 		<section
+			className="settings-view"
 			aria-label="Settings"
 			onFocus={() => {
 				focused.current = true;
