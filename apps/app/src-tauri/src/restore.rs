@@ -45,7 +45,7 @@ const RESTORE_FAILED: &str = "RESTORE_FAILED";
 const PROFILE_LOST: &str = "DESKTOP_PROFILE_UNAVAILABLE";
 const FOLDER_UNREADABLE: &str = "HUB_FOLDER_UNREADABLE";
 
-const UNFINISHED: &str = "restoring-hub";
+pub(crate) const UNFINISHED: &str = "restoring-hub";
 const FINISHED: &str = "restored-hub";
 /// Holds the lock of a running hub. Every hub makes its own.
 const LOCK_FOLDER: &str = "run";

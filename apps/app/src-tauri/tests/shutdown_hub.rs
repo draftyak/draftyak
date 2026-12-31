@@ -203,26 +203,29 @@ fn one_app_that_stays_is_reported_although_the_others_went() {
 #[cfg(windows)]
 #[test]
 fn a_hub_that_outlives_its_app_is_waited_for() {
-    let base = Base::new();
-    drop(base.app("draftyak"));
-    let run = base.0.join("draftyak").join("run");
-    fs::create_dir(&run).expect("create the hub's folder");
-    let hub = fs::File::create(run.join("hub.lock")).expect("hold the hub's lock");
-    let stays = base
-        .shut_down(&EVERY, SOON)
-        .expect_err("the hub still runs");
-    assert_eq!(stays.code(), "HUB_STOP_UNCONFIRMED");
-    thread::scope(|scope| {
-        let ended = scope.spawn(move || {
-            thread::sleep(WORK);
-            let ended = Instant::now();
-            drop(hub);
-            ended
+    // The second one was being made from a backup.
+    for data in ["", "restoring-hub"] {
+        let base = Base::new();
+        drop(base.app("draftyak"));
+        let run = base.0.join("draftyak").join(data).join("run");
+        fs::create_dir_all(&run).expect("create the hub's folder");
+        let hub = fs::File::create(run.join("hub.lock")).expect("hold the hub's lock");
+        let stays = base
+            .shut_down(&EVERY, SOON)
+            .expect_err("the hub still runs");
+        assert_eq!(stays.code(), "HUB_STOP_UNCONFIRMED");
+        thread::scope(|scope| {
+            let ended = scope.spawn(move || {
+                thread::sleep(WORK);
+                let ended = Instant::now();
+                drop(hub);
+                ended
+            });
+            assert_eq!(base.shut_down(&EVERY, PATIENCE), Ok(()));
+            let returned = Instant::now();
+            assert!(ended.join().expect("the hub ends") <= returned);
         });
-        assert_eq!(base.shut_down(&EVERY, PATIENCE), Ok(()));
-        let returned = Instant::now();
-        assert!(ended.join().expect("the hub ends") <= returned);
-    });
+    }
 }
 
 #[test]
