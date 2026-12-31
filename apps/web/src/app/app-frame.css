@@ -97,14 +97,15 @@
 	pointer-events: none;
 }
 
-.app-frame__skip-link:focus-visible,
-.app-frame__nav-button:focus-visible {
-	outline: 0.2rem solid currentColor;
-	outline-offset: 0.25rem;
-}
-
 .app-frame__main:focus {
 	outline: none;
+}
+
+.app-frame__skip-link:focus-visible,
+.app-frame__nav-button:focus-visible,
+.app-frame__main[data-skipped-to]:focus {
+	outline: 0.2rem solid currentColor;
+	outline-offset: 0.25rem;
 }
 
 .app-frame__main,

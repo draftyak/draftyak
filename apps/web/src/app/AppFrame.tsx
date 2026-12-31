@@ -1,4 +1,5 @@
 import {
+	type FocusEvent,
 	type MouseEvent,
 	type ReactElement,
 	type ReactNode,
@@ -49,6 +50,7 @@ export function AppFrame({
 	const generation = useRef(0);
 	const currentBinding = useRef<NavigationBinding | null>(null);
 	const [navigationError, setNavigationError] = useState(false);
+	const [skipped, setSkipped] = useState(false);
 	const validView = views.some(({ view }) => view === activeView);
 
 	useLayoutEffect(() => {
@@ -84,7 +86,13 @@ export function AppFrame({
 			return;
 		}
 		event.preventDefault();
+		setSkipped(true);
 		mainRef.current?.focus();
+	}
+
+	function leaveContent(event: FocusEvent<HTMLElement>): void {
+		// It still has the focus when only the window goes to the back.
+		if (document.activeElement !== event.currentTarget) setSkipped(false);
 	}
 
 	return (
@@ -117,6 +125,8 @@ export function AppFrame({
 				ref={mainRef}
 				tabIndex={-1}
 				aria-label="Workspace"
+				data-skipped-to={skipped ? "" : undefined}
+				onBlur={leaveContent}
 			>
 				<div className="app-frame__feedback">
 					{navigationError && <p role="alert">Navigation unavailable. Try again.</p>}

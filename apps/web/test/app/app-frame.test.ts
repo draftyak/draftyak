@@ -375,6 +375,23 @@ describe("AppFrame", () => {
 		expect(input.onNavigate).not.toHaveBeenCalled();
 	});
 
+	it("marks the content for as long as the focus that the skip link gave it stays there", () => {
+		render(view(props()));
+		const main = screen.getByRole("main", { name: "Workspace" });
+		const marked = () => main.hasAttribute("data-skipped-to");
+		act(() => main.focus());
+		expect(marked()).toBe(false);
+		fireEvent.click(screen.getByRole("link", { name: "Skip to content" }));
+		expect(marked()).toBe(true);
+		// What the window tells its focused element when another window comes to the front.
+		fireEvent.focusOut(main);
+		expect(marked()).toBe(true);
+		act(() => screen.getByRole("button", { name: "Review" }).focus());
+		expect(marked()).toBe(false);
+		act(() => main.focus());
+		expect(marked()).toBe(false);
+	});
+
 	it("gives separate frame instances distinct skip targets", () => {
 		render(createElement(Fragment, null, view(props()), view(props({ activeView: "review" }))));
 		const mains = screen.getAllByRole("main", { name: "Workspace" });
