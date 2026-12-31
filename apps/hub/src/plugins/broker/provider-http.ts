@@ -139,15 +139,21 @@ function untilAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 	});
 }
 
+/** So far apart, the pieces of a ten-minute answer stay below MAX_PROVIDER_STREAM_EVENTS. */
+export const JOIN_MS = 100;
+
 /**
- * Hands on what arrives. What comes while a piece is being delivered is joined into the next one,
- * so that one check covers all of it. Once that holds MAX_INLINE_BYTES, the sender has to wait. A
- * response that breaks off throws after what it brought.
+ * Hands on what arrives. What comes while a piece is being delivered, or within JOIN_MS after it was
+ * taken, is joined into the next one, so that one check covers all of it. MAX_INLINE_BYTES and the
+ * end of the response don't wait. Once that much is held, the sender has to. A response that breaks
+ * off throws after what it brought.
  */
 async function* joinedPieces(response: IncomingMessage): AsyncGenerator<Buffer, void> {
 	let held: Buffer[] = [];
 	let size = 0;
 	let open = true;
+	let due = true;
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let change = Promise.withResolvers<void>();
 	const changed = (): void => {
 		change.resolve();
@@ -181,9 +187,15 @@ async function* joinedPieces(response: IncomingMessage): AsyncGenerator<Buffer, 
 	void reading.catch(() => undefined);
 	try {
 		while (true) {
-			while (open && held.length === 0) await change.promise;
+			while (open && (held.length === 0 || (!due && size < MAX_INLINE_BYTES))) await change.promise;
 			if (held.length === 0) break;
 			const piece = Buffer.concat(take());
+			due = false;
+			clearTimeout(timer);
+			timer = setTimeout(() => {
+				due = true;
+				changed();
+			}, JOIN_MS);
 			try {
 				yield piece;
 			} finally {
@@ -192,6 +204,7 @@ async function* joinedPieces(response: IncomingMessage): AsyncGenerator<Buffer, 
 		}
 		await reading;
 	} finally {
+		clearTimeout(timer);
 		response.destroy();
 		take();
 	}

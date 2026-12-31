@@ -5,12 +5,18 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
 import { Readable } from "node:stream";
 import { setTimeout as pause, setImmediate as turn } from "node:timers/promises";
-import type { HostStreamChunk } from "@draftyak/protocol/host-channel";
+import {
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+	HOST_MAX_STREAM_BYTES,
+	type HostStreamChunk,
+} from "@draftyak/protocol/host-channel";
 import { MAX_INLINE_BYTES } from "@draftyak/protocol/normalized-change";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { MAX_PROVIDER_STREAM_EVENTS } from "../../../src/ai/providers/streaming.ts";
 import { createBuiltinAiProfileRegistry } from "../../../src/plugins/broker/ai/index.ts";
 import {
 	createProviderHttpBroker,
+	JOIN_MS,
 	ProviderHttpError,
 	type ProviderHttpStream,
 } from "../../../src/plugins/broker/provider-http.ts";
@@ -18,6 +24,7 @@ import { compatibleDraft } from "./provider-fixture.ts";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
+	vi.useRealTimers();
 	for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
@@ -137,6 +144,53 @@ it("ends long before its time is up when small pieces come faster than the check
 	]);
 	expect(scene.passed.map(({ done }) => done)).toEqual([false, false, false, true]);
 	expect(now).toBe(2_000);
+});
+
+it("joins small pieces for a tenth of a second, so that ten minutes of them aren't too many", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const scene = await answering(() => {});
+	scene.stream.start();
+	const pieces = Array.from({ length: 20 }, (_, index) => `data: ${index}\n\n`);
+	for (const piece of pieces) {
+		await scene.send(piece);
+		await vi.advanceTimersByTimeAsync(20);
+	}
+	await scene.end();
+	await scene.stream.completion;
+	expect(scene.passed.map(text)).toEqual([
+		pieces[0],
+		pieces.slice(1, 5).join(""),
+		pieces.slice(5, 10).join(""),
+		pieces.slice(10, 15).join(""),
+		pieces.slice(15).join(""),
+		"",
+	]);
+	const most = HOST_DRAFT_TOTAL_TIMEOUT_MS / JOIN_MS + HOST_MAX_STREAM_BYTES / MAX_INLINE_BYTES + 2;
+	expect(most).toBeLessThan(MAX_PROVIDER_STREAM_EVENTS);
+});
+
+it("holds up neither a piece after a pause, nor a full one, nor the last", async () => {
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	const scene = await answering(() => {});
+	scene.stream.start();
+	const pieces = ["first", "after a pause", "x".repeat(MAX_INLINE_BYTES), "last"];
+	const passed = async (count: number): Promise<void> => {
+		while (scene.passed.length < count) await turn();
+		for (let turns = 0; turns < 5; turns++) await turn();
+		expect(scene.passed.map(text)).toEqual(pieces.slice(0, count));
+	};
+	await scene.send("first");
+	await passed(1);
+	await vi.advanceTimersByTimeAsync(JOIN_MS);
+	await scene.send("after a pause");
+	await passed(2);
+	await scene.send("x".repeat(MAX_INLINE_BYTES));
+	await passed(3);
+	await scene.send("last");
+	await passed(3);
+	await scene.end();
+	await scene.stream.completion;
+	expect(scene.passed.map(text)).toEqual([...pieces, ""]);
 });
 
 it("hands on the same bytes in the same order, never more than 64 KiB at a time", async () => {
