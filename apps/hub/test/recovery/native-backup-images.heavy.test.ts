@@ -331,7 +331,8 @@ it("holds what a draft answers and none of the hub's synced mail, raw bytes or c
 it("holds a composed module's tables and no credential of its kinds", async () => {
 	let module: NoteModule | undefined;
 	const f = await fixture((storage) => {
-		module = noteModule(storage, { credentialKinds: exampleKinds().kinds });
+		const { kinds } = exampleKinds("example-kind", ["responses-plan-v1"]);
+		module = noteModule(storage, { credentialKinds: kinds });
 		return module.composition;
 	});
 	const context = module?.contexts[0];

@@ -294,7 +294,7 @@ describe("a backup image", () => {
 });
 
 describe("a restore", () => {
-	const kinds = exampleKinds().kinds;
+	const { kinds } = exampleKinds("example-kind", ["responses-plan-v1"]);
 	const owners = { active: example(), ended: example(), builtin: provider() };
 	const references: Record<string, string> = {};
 	const archives: AuthorityResetFixture[] = [];

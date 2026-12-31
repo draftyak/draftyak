@@ -7,7 +7,7 @@ import {
 import type { InstanceLookup } from "../ai/instances/lookup.ts";
 import type { AuditChain } from "../audit/chain.ts";
 import { type AdminOps, createAdminOps } from "../authz/admin-ops.ts";
-import { CredentialKindRegistry } from "../credentials/registry.ts";
+import { CredentialKindRegistry, findProfileCredentialKind } from "../credentials/registry.ts";
 import { CredentialVault } from "../credentials/vault.ts";
 import { MODULE_TIMEOUT_MS } from "../extensions/registry.ts";
 import { dataMember, isPlainFunction } from "../extensions/values.ts";
@@ -24,6 +24,7 @@ import type {
 } from "../kernel/composition.ts";
 import type { MasterKey } from "../kernel/master-key.ts";
 import type { AiProfileRegistry } from "../plugins/broker/ai/profile-registry.ts";
+import { builtinRegistrations } from "../plugins/broker/ai/verifiers.ts";
 import { captureEgressPolicy } from "../plugins/broker/network/index.ts";
 import type { HubStore } from "../store/store.ts";
 
@@ -62,6 +63,9 @@ const refused = (): TypeError => new TypeError("Composed module refused");
 const unknownInstance = (): Error =>
 	Object.assign(new Error("Unknown AI instance"), { code: "NOT_FOUND" });
 const closeKinds = CredentialKindRegistry.prototype.close;
+/** A kind for one of the hub's own profiles would answer for instances that have an API key. */
+const takesOwnProfile = (kinds: CredentialKindRegistry): boolean =>
+	builtinRegistrations.some(({ profile }) => findProfileCredentialKind(kinds, profile));
 
 /**
  * Builds the services a module is lent, for this session only, and composes it. A failure, or no
@@ -72,9 +76,10 @@ export async function composeModule(
 	composition: HubComposition,
 	{ store, audit, devices, pins, masterKey, clock, lookup }: SessionParts,
 ): Promise<ComposedModule> {
+	const { credentialKinds } = composition;
 	const lifecycle = createInstanceLifecycleRegistry<Ulid>();
 	const { registerBeforeRemove, registerInstanceHosts } = lifecycle;
-	const vault = new CredentialVault(store, audit, masterKey, clock, composition.credentialKinds);
+	const vault = new CredentialVault(store, audit, masterKey, clock, credentialKinds);
 	const adminOps = createAdminOps({ store, audit, devices, pins, clock });
 	const context: HubCompositionContext = Object.freeze({
 		store,
@@ -116,7 +121,7 @@ export async function composeModule(
 	};
 	try {
 		const answer = await withDeadline(clock, MODULE_TIMEOUT_MS, () => composition.compose(context));
-		closeKinds.call(composition.credentialKinds);
+		closeKinds.call(credentialKinds);
 		const composed: unknown = answer.ok ? answer.value : undefined;
 		if (composed === null || typeof composed !== "object") throw refused();
 		const method = <Name extends Exclude<keyof HubComposed, "registry">>(name: Name) => {
@@ -125,6 +130,7 @@ export async function composeModule(
 			return ((...input: unknown[]) => Reflect.apply(value, composed, input)) as HubComposed[Name];
 		};
 		closeComposed = method("close");
+		if (takesOwnProfile(credentialKinds)) throw refused();
 		const closeCall = method("closeCall");
 		const openWindow = whileOpen(method("approvalWindow"));
 		const readState = method("readState");
@@ -163,7 +169,7 @@ export async function composeModule(
 					whileOpen(lifecycle.destinationData)(instance, pluginEgress),
 			}),
 		});
-		return Object.freeze({ services, credentialKinds: composition.credentialKinds, close });
+		return Object.freeze({ services, credentialKinds, close });
 	} catch {
 		await close();
 		throw refused();

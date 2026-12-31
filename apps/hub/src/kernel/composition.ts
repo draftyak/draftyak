@@ -145,7 +145,10 @@ export interface HubComposition {
 	readonly entry: HubCompositionEntry;
 	/** Admitted beside the hub's own bundled plugins, in this session only. */
 	readonly plugins?: readonly HubCompositionPlugin[];
-	/** Takes the module's kinds until compose ends; those it holds then keep answering. */
+	/**
+	 * Takes the module's kinds until compose ends; those it holds then keep answering. One for a
+	 * profile of the hub's own ends the hub's open.
+	 */
 	readonly credentialKinds: CredentialKindRegistry;
 	/**
 	 * No answer within ten seconds counts as a failure, and a failure ends the hub's open. A later

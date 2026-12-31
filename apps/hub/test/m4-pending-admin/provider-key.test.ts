@@ -11,12 +11,11 @@ import type { ServiceFixture } from "./service-fixture.ts";
 requireLoopbackNetworkGuard();
 const { count, envelope, refusal, refusalOf, refused, row } = await import("./fixture.ts");
 const { native, serviceFixture } = await import("./service-fixture.ts");
-const { configuration, hosted, local, MESSAGES } = await import(
+const { configuration, hosted, local, MESSAGES, signedIn } = await import(
 	"../ai-providers/instances-fixture.ts"
 );
-const { exampleKind, holdsAny, provider } = await import("../credentials/helpers.ts");
-const { noteModule } = await import("../lifecycle/composition-helpers.ts");
-const { CredentialKindRegistry } = await import("../../src/credentials/registry.ts");
+const { holdsAny, provider } = await import("../credentials/helpers.ts");
+const { signInModule } = await import("../lifecycle/module-plugin-helpers.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { nativeAiInstances, nativeApprovals, nativeDeviceAuthority } = await import(
@@ -318,15 +317,7 @@ describe("who may give a key to which provider", () => {
 		expect(refusal(() => ask(service, f.device, operation))).toEqual(stale);
 	});
 
-	const composed = () =>
-		setup(undefined, (files) => {
-			const credentialKinds = new CredentialKindRegistry();
-			credentialKinds.registerCredentialKind(
-				"example-kind",
-				exampleKind(["responses-api-v1"]).registration,
-			);
-			return noteModule(files, { credentialKinds }).composition;
-		});
+	const composed = () => setup(undefined, (files) => signInModule(files).composition);
 	it.each<[string, NewAiInstance, (() => Promise<ServiceFixture>)?]>([
 		["on this computer, which would get it unencrypted", local()],
 		[
@@ -338,16 +329,7 @@ describe("who may give a key to which provider", () => {
 		],
 		["whose plugin the hub doesn't have", hosted({ pluginId: "dytest-other-plugin" })],
 		["whose plugin serves another profile", hosted({ pluginId: "ai-chat-completions" })],
-		[
-			"that signs in by a way of its own",
-			hosted({
-				pluginId: "ai-responses-api",
-				profile: "responses-api-v1",
-				endpoint: "https://api.openai.com/v1/responses",
-				settings: {},
-			}),
-			composed,
-		],
+		["that signs in by a way of its own", signedIn(), composed],
 	])("isn't one %s", async (_name, input, create = setup) => {
 		const f = await create();
 		const service = f.create();

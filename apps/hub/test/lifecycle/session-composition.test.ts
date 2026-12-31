@@ -11,7 +11,10 @@ import {
 	type AdminOps,
 	runCliAdminOp,
 } from "../../src/authz/admin-ops.ts";
-import { findProfileCredentialKind } from "../../src/credentials/registry.ts";
+import {
+	CredentialKindRegistry,
+	findProfileCredentialKind,
+} from "../../src/credentials/registry.ts";
 import { systemClock, type TimerClock } from "../../src/kernel/clock.ts";
 import type {
 	HubApprovalWindow,
@@ -26,7 +29,10 @@ import { newId } from "../../src/kernel/ids.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
 import { type HubSession, HubSessionError } from "../../src/lifecycle/session.ts";
 import type { HubSessionComposition } from "../../src/lifecycle/session-composition.ts";
-import { createBuiltinAiProfileRegistry } from "../../src/plugins/broker/ai/index.ts";
+import {
+	builtinRegistrations,
+	createBuiltinAiProfileRegistry,
+} from "../../src/plugins/broker/ai/index.ts";
 import { HUB_DENIED_PORTS } from "../../src/plugins/broker/network/index.ts";
 import type { ProviderHttpBroker } from "../../src/plugins/broker/provider-http.ts";
 import type { GuardedProviderBroker } from "../../src/plugins/broker/provider-production.ts";
@@ -103,6 +109,10 @@ const lockHeld = (): boolean => {
 const ANY_IDS = "security.key-rotate";
 const runOp = (adminOps: AdminOps): Promise<AdminOpResult> =>
 	runCliAdminOp(adminOps, { kind: ANY_IDS, ids: [newId()], pin: native.PIN });
+/** The one profile that no plugin of the hub's own has. */
+const FREE: AiProfile = "responses-plan-v1";
+const add = (kinds: CredentialKindRegistry, ...profiles: readonly AiProfile[]): void =>
+	kinds.registerCredentialKind("example-kind", exampleKind(profiles).registration);
 /** A session with an owner and a PIN, so that its operations run. */
 const owned = async (composition: HubComposition): Promise<HubSession> => {
 	const key = f.key();
@@ -304,27 +314,33 @@ describe("opening", () => {
 		);
 	});
 
-	it("takes credential kinds until the module is composed, and keeps those it has", async () => {
-		const { kinds } = exampleKinds();
-		// The registry is the module's own object: a close it adds must not leave it open.
-		Object.defineProperty(kinds, "close", { value: () => undefined });
-		const add = (kind: string, profile: AiProfile): void =>
-			kinds.registerCredentialKind(kind, exampleKind([profile]).registration);
+	it.each([
+		["before", true],
+		["while", false],
+	])("keeps a credential kind added %s the module is composed", async (_name, early) => {
+		const kinds = new CredentialKindRegistry();
+		if (early) add(kinds, FREE);
 		const { composition } = noteModule(f, {
 			credentialKinds: kinds,
-			compose: () => add("second-kind", "messages-api-v1"),
+			compose() {
+				if (!early) add(kinds, FREE);
+			},
 		});
 		const session = await f.open({ composition });
-		expect(() => add("late-kind", "responses-plan-v1")).toThrow(
-			"Credential kind registration refused",
-		);
-		expect(findProfileCredentialKind(kinds, "responses-plan-v1")).toBeUndefined();
-		expect(findProfileCredentialKind(kinds, "messages-api-v1")?.kind).toBe("second-kind");
+		expect(findProfileCredentialKind(kinds, FREE)?.kind).toBe("example-kind");
 		const { vault } = services(session);
-		for (const kind of ["example-kind", "second-kind"])
-			session.store.write((tx) =>
-				vault.createInTransaction(tx, example(newId(), kind), exampleValue()),
-			);
+		session.store.write((tx) => vault.createInTransaction(tx, example(), exampleValue()));
+	});
+
+	it("takes no credential kind once the module is composed", async () => {
+		const kinds = new CredentialKindRegistry();
+		// The registry is the module's own object: a close it adds must not leave it open.
+		Object.defineProperty(kinds, "close", { value: () => undefined });
+		await f.open({ composition: noteModule(f, { credentialKinds: kinds }).composition });
+		for (const profile of [FREE, "messages-api-v1"] as const) {
+			expect(() => add(kinds, profile)).toThrow("Credential kind registration refused");
+			expect(findProfileCredentialKind(kinds, profile)).toBeUndefined();
+		}
 	});
 
 	it("gives each session a registrar and an operation registry of its own", async () => {
@@ -419,10 +435,31 @@ describe("a module that fails to compose", () => {
 		expect(session.store.read(notes)).toEqual([]);
 	});
 
+	it.each(builtinRegistrations.map(({ profile }) => profile))(
+		"closes the hub and refuses the open when it has a credential kind for the hub's own %s",
+		async (profile) => {
+			for (const early of [true, false]) {
+				const kinds = new CredentialKindRegistry();
+				if (early) add(kinds, profile);
+				const module = noteModule(f, {
+					credentialKinds: kinds,
+					compose() {
+						if (!early) add(kinds, FREE, profile);
+					},
+				});
+				const key = f.key();
+				const error = await refusal(f.open({ masterKey: key, composition: module.composition }));
+				expect(error.code).toBe("COMPOSITION_UNAVAILABLE");
+				expect(module.closes).toHaveLength(1);
+				await expectNothingOpen(key, only(module.contexts));
+			}
+		},
+	);
+
 	it("closes the hub and refuses the open when it takes longer than ten seconds", async () => {
 		const passed = deferred<void>();
 		const { clock, waits } = timedClock((ms) => (ms === 10_000 ? passed.promise : undefined));
-		const { kinds } = exampleKinds();
+		const { kinds } = exampleKinds("example-kind", [FREE]);
 		const module = noteModule(f, {
 			credentialKinds: kinds,
 			compose() {
@@ -534,7 +571,7 @@ describe("a module that fails to compose", () => {
 		const alive: unknown[] = [],
 			owner = example();
 		const module = noteModule(f, {
-			credentialKinds: exampleKinds().kinds,
+			credentialKinds: exampleKinds("example-kind", [FREE]).kinds,
 			compose() {
 				faults.lostFolder = true;
 			},
@@ -563,7 +600,7 @@ describe("closing", () => {
 		const ending = deferred<void>(),
 			owner = example();
 		const module = noteModule(f, {
-			credentialKinds: exampleKinds().kinds,
+			credentialKinds: exampleKinds("example-kind", [FREE]).kinds,
 			async close(context) {
 				await ending.promise;
 				addNote(context, "DYTEST last");
