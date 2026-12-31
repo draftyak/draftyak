@@ -3,6 +3,7 @@ import path from "node:path";
 import { reservedWord, workspacePackageDirs } from "../../../reserved-tests.ts";
 import { changedApplication, heavyApplications } from "./app-heavy.ts";
 import { appendSummary, cliArgs, git, revision, runCli, setOutputs } from "./lib.ts";
+import type { Branch } from "./reserved-inventory.ts";
 import { parseYaml, type Yaml } from "./yaml.ts";
 
 export interface Areas {
@@ -222,18 +223,28 @@ const productFolder = /^(?:apps|crates|docs|packages|plugins)\//;
 const packageSettings =
 	/(?:^|\/)(?:package\.json|turbo\.json|tsconfig[^/]*\.json|cargo\.(?:toml|lock)|\.[^/]+)$/i;
 
-// Whether the gate's slow tests (tools/verify/vitest.config.ts) run: on push and dispatch, when no
-// diff gave the files, and for a change to anything they read, which is every file but documents and
-// product code, and in product code a reserved path, a reserved control, a package's settings and
-// each file that tools/verify names, such as one whose reviewed reason a test checks. The gate
-// itself checks every job's checkout either way, so the one case that reads the whole real tree,
-// product code and all, isn't repeated for any other change.
+// A forward brings one milestone's commits to the next, from a branch of this repository named
+// sync-<child>-from-<parent>-<date>. The child then moves on that run alone, so the gate's slow
+// tests run for it whatever it changes. Anyone can give a fork's branch such a name, so there the
+// name says nothing.
+export const isForward = (branch: Branch): boolean =>
+	!!branch.baseRepo &&
+	branch.headRepo === branch.baseRepo &&
+	(branch.headRef ?? "").startsWith("sync-");
+
+// Whether the gate's slow tests (tools/verify/vitest.config.ts) run: on push and dispatch, for a
+// forward, when no diff gave the files, and for a change to anything they read, which is every file
+// but documents and product code, and in product code a reserved path, a reserved control, a
+// package's settings and each file that tools/verify names, such as one whose reviewed reason a test
+// checks. The gate itself checks every job's checkout either way, so the one case that reads the
+// whole real tree, product code and all, isn't repeated for any other change.
 export function gateTests(
 	event: string,
 	files: readonly string[] | null,
 	named: (file: string) => boolean,
+	forward: boolean,
 ): boolean {
-	if (event !== "pull_request" || files === null || files.length === 0) return true;
+	if (event !== "pull_request" || forward || files === null || files.length === 0) return true;
 	return files.some(
 		(file) =>
 			reservedWord.test(file) ||
@@ -710,7 +721,16 @@ function main(argv: readonly string[]): number {
 			? "advisory: no reserved path, reserved control, package or crate a reserved one uses, root script or tool pin changed"
 			: `required ${reasons[reason]}`;
 	console.log(`changes: the reserved suites are ${reserved}`);
-	const withGateTests = gateTests(event ?? "", origin === "diff" ? files : null, namedByGate(root));
+	const withGateTests = gateTests(
+		event ?? "",
+		origin === "diff" ? files : null,
+		namedByGate(root),
+		isForward({
+			headRef: process.env.HEAD_REF,
+			headRepo: process.env.HEAD_REPO,
+			baseRepo: process.env.BASE_REPO,
+		}),
+	);
 	const gateLine = withGateTests
 		? "The gate's slow tests run."
 		: "The gate's slow tests are left out: nothing they read changed.";

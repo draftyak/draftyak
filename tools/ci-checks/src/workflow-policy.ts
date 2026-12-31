@@ -2042,6 +2042,9 @@ const ciCommands: Record<string, readonly YamlMap[]> = {
 			env: {
 				BASE_SHA: `\${{ github.event.pull_request.base.sha || github.event.before }}`,
 				HEAD_SHA: `\${{ github.event.pull_request.head.sha || github.sha }}`,
+				BASE_REPO: `\${{ github.repository }}`,
+				HEAD_REPO: `\${{ github.event.pull_request.head.repo.full_name }}`,
+				HEAD_REF: `\${{ github.event.pull_request.head.ref }}`,
 			},
 			run: "node tools/ci-checks/src/changes.ts",
 		},
