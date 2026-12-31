@@ -638,6 +638,35 @@ describe("a child that doesn't play by the rules", () => {
 		expect(child.exitCode !== null || child.signalCode !== null).toBe(true);
 	});
 
+	it("is refused what it asks for a listener that the hub never issued, and nothing else", async () => {
+		const server = await modelServer([good(), good()]);
+		// The real plugin, whose first request leaves twice: first in the name of a listener.
+		const twice = `
+			const { stdout } = process, write = stdout.write.bind(stdout);
+			stdout.write = (line, done) => {
+				if (line.includes('"host/fetch"')) {
+					stdout.write = write;
+					const listener = { version: 1, id: "A".repeat(43) };
+					write(line[0] + JSON.stringify({ ...JSON.parse(line.slice(1)), id: "DYTEST-named", listener }) + "\\n");
+				}
+				return write(line, done);
+			};
+		`;
+		const { child, drafting } = open(`${server.origin}/v1/chat/completions`, {
+			args: [...FLAGS, "--import", `data:text/javascript,${encodeURIComponent(twice)}`, ENTRY],
+		});
+		const written = vi.spyOn(child.stdin, "write");
+		const run = ask(drafting);
+		await run.result;
+		const answers = written.mock.calls
+			.map(([bytes]) => Buffer.from(bytes as Uint8Array).toString("utf8"))
+			.filter((line) => line.includes("DYTEST-named"))
+			.map((line) => JSON.parse(line.slice(1)));
+		expect(answers).toMatchObject([{ id: "DYTEST-named", error: { data: { code: "DENIED" } } }]);
+		expect(server.received).toHaveLength(1);
+		expect(f.run(run.runId)).toMatchObject({ state: "SUCCEEDED", attempts: 1 });
+	});
+
 	it("counts as silent when it reports the progress of another call", async () => {
 		const report = JSON.stringify({
 			jsonrpc: "2.0",
