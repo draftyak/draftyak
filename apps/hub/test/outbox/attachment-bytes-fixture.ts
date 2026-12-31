@@ -18,6 +18,7 @@ const [
 	{ newId },
 	{ HUB_NAMESPACES },
 	{ HubStore },
+	{ CONTENT_MIGRATIONS },
 	{ RAW_CONTENT_MIGRATIONS, NativeRawStore },
 	{ createJsonMemberDecoder, writeJsonMember },
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
@@ -34,6 +35,7 @@ const [
 	import("../../src/kernel/ids.ts"),
 	import("../../src/kernel/namespaces.ts"),
 	import("../../src/store/store.ts"),
+	import("../../src/sync/apply.ts"),
 	import("../../src/sync/raw-store.ts"),
 	import("../../src/plugins/broker/blob/index.ts"),
 	import("../authz/native-fixture.ts"),
@@ -84,6 +86,7 @@ export async function fixture(): Promise<NativeRawFixture> {
 				([name]) => !["audit", "core", "devices"].includes(name),
 			),
 		),
+		content: CONTENT_MIGRATIONS,
 		rawcontent: RAW_CONTENT_MIGRATIONS,
 	};
 	const native = await nativeFixture(extraMigrations);
@@ -138,7 +141,7 @@ export async function fixture(): Promise<NativeRawFixture> {
 					nativeBinding,
 					masterKey: native.key,
 					migrations: registerRaw
-						? { ...HUB_NAMESPACES, rawcontent: RAW_CONTENT_MIGRATIONS }
+						? { ...HUB_NAMESPACES, content: CONTENT_MIGRATIONS, rawcontent: RAW_CONTENT_MIGRATIONS }
 						: HUB_NAMESPACES,
 				});
 				native.identity = await HubIdentity.loadOrCreate(native.store, native.key);

@@ -415,7 +415,7 @@ describe("an unfinished pass", () => {
 
 describe("fences around a check", () => {
 	it("removes nothing when the account is replaced while Gmail is being asked", async () => {
-		const { box, sync, check, journal, expired } = await setup();
+		const { box, sync, check, journal, ids, later, expired } = await setup();
 		await expired(mail(1));
 		await sync();
 		const call = hold(box);
@@ -429,10 +429,15 @@ describe("fences around a check", () => {
 		expect((await running).worked).toBe(false);
 		expect(box.rows("SELECT id FROM content_messages")).toHaveLength(4);
 		expect((await check(before)).worked).toBe(false);
-		// The pass was made for the account as it was, so it says nothing about the new one.
-		expect((await check(box.ref({ generation: 2 }))).worked).toBe(false);
-		expect(journal()).toBeUndefined();
 		expect(box.bodyCalls).toHaveLength(1);
+		// The new connection goes on with the same stored mail, once it has caught up.
+		box.f.generation = 2;
+		expect((await check()).worked).toBe(false);
+		await later(60_000);
+		box.bodyAnswers.push(GONE, GONE, GONE);
+		for (let step = 0; step < 4; step++) expect(await check()).toEqual(DONE);
+		expect(ids()).toEqual(["DYTEST-m1"]);
+		expect(journal()).toMatchObject({ completedAt: expect.any(Number), removed: 3, kept: 0 });
 	});
 
 	it("removes nothing once the process has been replaced", async () => {

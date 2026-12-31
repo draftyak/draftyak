@@ -800,7 +800,7 @@ DYTEST offer</a> until Sunday</td></tr>\r\n`;
 			expect([table, t.count(table)]).toEqual([table, 0]);
 	});
 
-	it("clears the text and bytes that an earlier connection of the account left", async () => {
+	it("clears the text and bytes that an earlier copy of the mailbox left", async () => {
 		const t = await setup();
 		t.box.bodyAnswers.push(answer(1));
 		await t.open(t.id(1));
@@ -809,6 +809,13 @@ DYTEST offer</a> until Sunday</td></tr>\r\n`;
 		f.generation = f.database.write((scope) =>
 			f.accounts.replace(scope, f.account, f.generation),
 		).generation;
+		// Earlier versions of the hub stored a mailbox anew after each sign-in.
+		f.store.write((sql) =>
+			sql.run(
+				`INSERT INTO content_checkpoints(account_id,generation,user_id,plugin_instance_id,mode,cursor,revision)
+ SELECT account_id,generation+1,user_id,plugin_instance_id,mode,cursor,revision FROM content_checkpoints`,
+			),
+		);
 		await t.sweep();
 		for (const table of [
 			"gmail_bodies",

@@ -17,6 +17,7 @@ import {
 import { NativeSyncCursors } from "../../sync/cursors.ts";
 import { NativeSyncEngine } from "../../sync/engine.ts";
 import { checkedSyncPage } from "../../sync/pages.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import {
 	type GmailChannelError,
 	type GmailSyncServices,
@@ -108,7 +109,7 @@ function target(
  (SELECT max(p.id) FROM main.content_messages p
   WHERE p.account_id=m.account_id AND p.generation=m.generation AND p.id<m.id) AS afterId
  FROM main.content_messages m WHERE m.id=? AND m.account_id=? AND m.generation=? AND m.user_id=?`,
-			[id(messageId), ref.accountId, ref.generation, ownerId],
+			[id(messageId), ref.accountId, storedAs(sql, ref).generation, ownerId],
 		);
 		if (row === undefined) return "missing";
 		const account = getAccount.call(accounts, scope, ownerId, ref.accountId)?.account;

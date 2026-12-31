@@ -2,6 +2,8 @@ import type { SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { PluginErrorCode } from "@draftyak/protocol/errors";
 import { id, integer } from "../../jobs/values.ts";
 import type { SqlReader, SqlTransaction } from "../../store/store.ts";
+import type { MetadataAccountRef } from "../../sync/account-ref.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 
 export type GmailPageFault = "PAGE_INVALID" | "HISTORY_REGRESSED";
 
@@ -142,15 +144,12 @@ export function gmailInStep({ stopCode, syncedAt }: GmailSyncState, now: number)
 }
 
 /** Whether the mailbox is being listed. Storing a change of one message would start that over. */
-export function gmailListingOpen(
-	sql: SqlReader,
-	{ accountId, generation }: Omit<GmailSyncPosition, "userId">,
-): boolean {
+export function gmailListingOpen(sql: SqlReader, account: MetadataAccountRef): boolean {
 	return (
 		sql.get(
-			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND generation=? AND status='active'
+			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND generation>=? AND status='active'
  AND request_mode<>'delta' LIMIT 1`,
-			[id(accountId), integer(generation, 1)],
+			[id(account.accountId), storedAs(sql, account).generation],
 		) !== undefined
 	);
 }

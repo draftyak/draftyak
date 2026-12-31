@@ -1,6 +1,9 @@
+import { NativeAccounts } from "../../accounts/records.ts";
 import { MAX_WAIT_MS } from "../../kernel/clock.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import { NativeSyncCursors } from "../../sync/cursors.ts";
+import { presentScope } from "../../sync/parsed.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import type { GmailBodies } from "./body.ts";
 import type { GmailAccountTask, GmailTaskStep } from "./job.ts";
 import { type GmailSyncServices, transact } from "./sync-binding.ts";
@@ -26,6 +29,7 @@ interface Round {
 }
 
 const current = NativeSyncCursors.prototype.current;
+const getAccount = NativeAccounts.prototype.get;
 
 const DAY_MS = 86_400_000;
 const LOOK_MS = 60_000;
@@ -85,10 +89,11 @@ export class GmailBodyReread implements GmailAccountTask {
 
 	/** Goes on with the last look until the mailbox has changed or another one is due. */
 	#look(account: MetadataAccountRef): Round {
-		const { clock, cursors, database } = this.#services;
+		const { accounts, clock, cursors, database } = this.#services;
 		const { accountId, generation } = account;
 		return transact(database, (scope, sql) => {
-			const { revision } = current.call(cursors, scope, account).checkpoint;
+			const { checkpoint, ownerId } = current.call(cursors, scope, account);
+			const { revision } = checkpoint;
 			const now = clock.monotonicMs();
 			const last = this.#rounds.get(accountId);
 			const known = last?.generation === generation ? last : undefined;
@@ -96,14 +101,18 @@ export class GmailBodyReread implements GmailAccountTask {
 				return known;
 			const before = known?.failed;
 			const limit = this.#batch + (before?.size ?? 0);
+			const record = getAccount.call(accounts, scope, ownerId, accountId);
+			if (record === undefined) throw new Error("Gmail account is gone");
+			// A text that was read before the account itself changed, such as its mode, counts as lost.
 			const messages = sql.all<Message>(
 				`SELECT m.id AS id,m.label_json AS labels FROM main.gmail_bodies b
  JOIN main.content_messages m ON m.id=b.message_id AND m.account_id=b.account_id AND m.generation=b.generation
  JOIN main.rawcontent_objects o ON o.id=b.raw_ref AND o.state='committed'
  WHERE b.account_id=? AND b.generation=? AND b.eviction_id IS NULL
- AND NOT EXISTS(SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=b.message_id)
+ AND NOT EXISTS(SELECT 1 FROM main.content_parsed_messages p INDEXED BY content_parsed_search_page
+  WHERE p.scope_token=? AND p.message_id=b.message_id)
  ORDER BY m.internal_date DESC,m.id DESC LIMIT ?`,
-				[accountId, generation, limit],
+				[accountId, storedAs(sql, account).generation, presentScope(sql, account, record), limit],
 			);
 			const failed = new Map<string, Failure>();
 			const left: Message[] = [];

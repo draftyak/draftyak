@@ -18,6 +18,7 @@ import type { JsonMemberWriter } from "../plugins/broker/blob/projection.ts";
 import type { SqlReader, SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "./apply.ts";
 import { NativeSyncCursors, type SyncScan } from "./cursors.ts";
+import { storedAs } from "./stored-as.ts";
 
 /** The last complete pass over an account's configured history, and what became of the rest. */
 export interface GmailRescan {
@@ -92,10 +93,10 @@ export function deleteGmailRescan(sql: SqlTransaction, accountId: string): numbe
 }
 
 /** The date of the oldest stored mail, or later than any mail when there is none. */
-function oldestMail(sql: SqlReader, { accountId, generation }: MetadataAccountRef): number {
+function oldestMail(sql: SqlReader, account: MetadataAccountRef): number {
 	const oldest = sql.get<{ at: number | null }>(
 		"SELECT min(internal_date) AS at FROM main.content_messages WHERE account_id=? AND generation=?",
-		[accountId, generation],
+		[account.accountId, storedAs(sql, account).generation],
 	);
 	return oldest?.at ?? Number.MAX_SAFE_INTEGER;
 }
@@ -126,7 +127,7 @@ export function recordGmailRescan(
   SELECT o.provider_id FROM main.sync_page_observations o
   JOIN main.sync_scan_pages p ON p.scan_id=o.scan_id AND p.ordinal=o.page_ordinal
   WHERE o.scan_id=? AND p.resync_count=? AND o.kind='email.message')`,
-		[accountId, generation, since, id(scan.scanId), scan.resyncCount],
+		[accountId, storedAs(sql, account).generation, since, id(scan.scanId), scan.resyncCount],
 	).changes;
 	const older = oldestMail(sql, account);
 	const { changes } = sql.run(
@@ -155,7 +156,23 @@ export function recordGmailRescan(
 	if (changes !== 1) refuse();
 }
 
-/** The notes to go on with now, or how long to wait. Those of an earlier connection are dropped. */
+/** The checks of an earlier sign-in go on: they ask about the same stored messages. */
+function goesOn(
+	sql: SqlReader,
+	scan: GmailRescanNotes,
+	account: MetadataAccountRef,
+	ownerId: string,
+): boolean {
+	return (
+		scan.userId === ownerId &&
+		scan.generation >= storedAs(sql, account).generation &&
+		scan.generation <= account.generation &&
+		scan.pluginInstanceId === account.pluginInstanceId &&
+		scan.ownerEpoch <= account.ownerEpoch
+	);
+}
+
+/** The notes to go on with now, or how long to wait. Those of another account are dropped. */
 export function openGmailRescan(
 	{ clock, cursors }: GmailSyncServices,
 	scope: WorkScope,
@@ -166,13 +183,7 @@ export function openGmailRescan(
 	const { ownerId } = current.call(cursors, scope, account);
 	const scan = row(sql, accountId);
 	if (scan === undefined) return idle(MAX_WAIT_MS);
-	if (
-		scan.userId !== ownerId ||
-		scan.generation !== generation ||
-		scan.pluginInstanceId !== account.pluginInstanceId ||
-		scan.ownerEpoch !== account.ownerEpoch ||
-		scan.mode !== account.mode
-	) {
+	if (!goesOn(sql, scan, account, ownerId)) {
 		deleteGmailRescan(sql, accountId);
 		return idle(MAX_WAIT_MS);
 	}
@@ -289,14 +300,14 @@ export class GmailRescanCheck implements GmailAccountTask {
 			const scan = openGmailRescan(this.#services, scope, sql, account);
 			if ("worked" in scan) return scan;
 			if (this.#older !== (scan.olderSince !== null)) return idle(MAX_WAIT_MS);
-			const { accountId, generation } = account;
+			const { accountId } = account;
 			const { scanId } = scan;
 			const next = sql.get<{ messageId: string; tries: number; stored: number }>(
 				`SELECT c.message_id AS messageId,c.tries,m.id IS NOT NULL AS stored
  FROM main.gmail_rescan_checks c
  LEFT JOIN main.content_messages m ON m.id=c.message_id AND m.account_id=c.account_id AND m.generation=?
  WHERE c.account_id=? ORDER BY c.tries,c.message_id LIMIT 1`,
-				[generation, accountId],
+				[storedAs(sql, account).generation, accountId],
 			);
 			if (next) {
 				const { messageId, stored, tries } = next;

@@ -15,9 +15,19 @@ const { DESKTOP_CLIENT, HOUR, inMinutes, isExchange, isSend, MINUTE, RuntimeHub,
 const { GmailReadBudget, sharedGmailReadBudget } = await import(
 	"../../src/channels/gmail/sync-budget.ts"
 );
+const { NativeAccounts } = await import("../../src/accounts/records.ts");
+const { GmailBodies } = await import("../../src/channels/gmail/body.ts");
 const { advanceGmailSyncState } = await import("../../src/channels/gmail/cursor.ts");
 const { openGmailSendChannel } = await import("../../src/channels/gmail/send-runtime.ts");
+const { gmailSyncServices } = await import("../../src/channels/gmail/sync-binding.ts");
+const { NativeMailIngestor } = await import("../../src/content/ingest.ts");
+const { EventLog } = await import("../../src/events/log.ts");
+const { WorkDatabase } = await import("../../src/jobs/database.ts");
+const { JobQueue } = await import("../../src/jobs/queue.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { NativeMetadataStore } = await import("../../src/sync/apply.ts");
+const { NativeParsedStore } = await import("../../src/sync/parsed.ts");
+const { NativeRawStore } = await import("../../src/sync/raw-store.ts");
 
 const PERSONAL = "dytest-owner@gmail.com";
 const WORK = "dytest-owner@work.example";
@@ -38,6 +48,35 @@ function revokeToken({ account }: ConnectedMailbox): void {
 		const { reference } = vault.describeBindingInTransaction(tx, owner);
 		vault.invalidateInTransaction(tx, reference, owner, "revoke");
 	});
+}
+/** The worker's hourly look for texts that the mailbox no longer needs. This one was just read. */
+function clearTexts({ account, messageId }: ConnectedMailbox, generation: number): void {
+	const { clock, run } = hub,
+		{ audit, store } = run.parts,
+		{ registry: devices } = run.native,
+		database = new WorkDatabase(store),
+		now = () => clock.wall,
+		events = new EventLog(database, now),
+		accounts = new NativeAccounts(database, events, audit, now),
+		jobs = new JobQueue(database, events, clock),
+		metadata = new NativeMetadataStore(database, accounts, devices, jobs, events, clock),
+		raw = new NativeRawStore(database, accounts, devices, clock),
+		parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw),
+		channel = { sync: vi.fn(), body: vi.fn() },
+		parts = { database, accounts, devices, jobs, metadata, clock, channel },
+		ingestor = new NativeMailIngestor(database, parsed),
+		bodies = new GmailBodies({ services: gmailSyncServices(parts), raw, parsed, ingestor }),
+		{ id: accountId, mode, pluginInstanceId } = account,
+		ownerEpoch = devices.currentState().epoch;
+	store.write((tx) =>
+		tx.run(
+			`INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at)
+ SELECT m.id,m.account_id,m.generation,o.id,?,? FROM main.content_messages m
+ JOIN main.rawcontent_objects o ON o.account_id=m.account_id WHERE m.id=?`,
+			[clock.wall, clock.wall, messageId],
+		),
+	);
+	while (bodies.evict({ accountId, generation, pluginInstanceId, ownerEpoch, mode }));
 }
 afterEach(async () => {
 	await hub.close();
@@ -134,6 +173,19 @@ describe("an approved reply of the running hub", () => {
 		expect(hub.state(item)).toEqual({ state: "SENT", reason: null });
 		expect(hub.google.sends()).toHaveLength(1);
 	});
+
+	it("goes out after a new sign-in, which keeps the mail that it answers", async () => {
+		const mailbox = only(await open({ address: WORK }));
+		await hub.start();
+		const schedule = inMinutes(2),
+			item = await hub.approve(mailbox, schedule),
+			generation = hub.change(mailbox, {});
+		hub.signIn(mailbox);
+		clearTexts(mailbox, generation);
+		await hub.passUntil(schedule.notBefore + MINUTE);
+		expect(hub.state(item)).toEqual({ state: "SENT", reason: null });
+		expect(hub.google.sends()).toHaveLength(1);
+	});
 });
 
 describe("an exchange of a token that fails for a while", () => {
@@ -227,13 +279,13 @@ describe("the day's count of a mailbox", () => {
 		store(work, 1_150);
 		expect(advice(work)).toEqual(near(1_600, 2_000));
 
-		// The account is connected again: nothing of the earlier connection counts any more.
+		// The account is connected again: its mail counts once the new connection has read the changes.
 		hub.change(personal, { status: "paused" });
 		const generation = hub.change(personal, { status: "active" });
-		store(personal, 420, { generation });
+		store(personal, 5);
 		expect(advice(personal)).toEqual(NOTHING);
 		finishListing(personal, generation);
-		expect(advice(personal)).toEqual(near(420, 500));
+		expect(advice(personal)).toEqual(near(455, 500));
 	});
 
 	it("is left open when the hub has stored more mail than it can count", async () => {

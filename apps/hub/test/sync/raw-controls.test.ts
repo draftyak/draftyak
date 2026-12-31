@@ -210,6 +210,7 @@ describe("native raw currentness between independent short transactions", () => 
 			await refused(writing.write(new Uint8Array([6]), live()));
 			await refused(committing.commit(live()));
 			denied((scope) => f.model.read(scope, f.ref(), blob));
+			denied((scope) => f.model.readKept(scope, f.ref(), blob));
 			denied((scope) =>
 				f.model.read(
 					scope,
@@ -222,6 +223,29 @@ describe("native raw currentness between independent short transactions", () => 
 			expect(committed()).toBe(1);
 		},
 	);
+
+	it("reads for an export after a lost sign-in until the deadline, and never while disconnecting", async () => {
+		const blob = await project(f, new Uint8Array([1, 2, 3]));
+		const kept = (): readonly number[] => [
+			...f.database.write((scope) => f.model.readKept(scope, f.ref(), blob)).bytes,
+		];
+		expect(kept()).toEqual([1, 2, 3]);
+		f.database.write((scope) =>
+			f.accounts.loseCredentials(scope, f.account.userId, f.account.id, f.clock.wall + 1000),
+		);
+		expect(kept()).toEqual([1, 2, 3]);
+		denied((scope) => f.model.read(scope, f.ref(), blob));
+		f.clock.wall += 1000;
+		denied((scope) => f.model.readKept(scope, f.ref(), blob));
+		// A later generation never owned the blob, so only the status can refuse it here.
+		f.store.write((tx) =>
+			tx.run(
+				"UPDATE main.accounts SET account_json=json_set(account_json,'$.status','disconnecting','$.deletionDeadline',NULL) WHERE id=?",
+				[f.account.id],
+			),
+		);
+		denied((scope) => f.model.readKept(scope, f.ref(), blob));
+	});
 
 	it("fences a captured writer and read after a genuine native epoch transition", async () => {
 		const blob = await project(f, new Uint8Array([1]));

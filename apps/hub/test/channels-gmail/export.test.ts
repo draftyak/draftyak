@@ -208,7 +208,13 @@ it("writes every stored body exactly, and every message's metadata, for the reci
 		format: "mboxrd",
 		untrusted: true,
 	});
-	expect(lines.at(-1)).toEqual({ v: 1, kind: "complete", messages: 7, mboxRecords: 6 });
+	expect(lines.at(-1)).toEqual({
+		v: 1,
+		kind: "complete",
+		messages: 7,
+		mboxRecords: 6,
+		unreadable: 0,
+	});
 	let record = 0;
 	expect(lines.slice(1, -1)).toEqual(
 		order.map((messageId) => {
@@ -263,6 +269,20 @@ it("goes through more messages than one page holds", async () => {
 	).toEqual(texts.sort());
 }, 60_000);
 
+it("exports the mail from before a new sign-in as well", async () => {
+	const account = f.mailbox(),
+		secrets = [canary(), canary(), canary()];
+	for (const [index, secret] of secrets.entries()) await f.mail(account, `m-${index}`, secret);
+	f.change(account, {});
+	secrets.push(canary());
+	await f.mail(account, "m-3", secrets.at(-1) as string);
+	const result = await exporter(account).run(signal());
+	expect(result).toMatchObject({ messages: 4, bodies: 4 });
+	const { mbox, lines } = read(result);
+	expect(secrets.filter((secret) => mbox.includes(secret))).toEqual(secrets);
+	expect(lines.at(-1)).toMatchObject({ kind: "complete", messages: 4, mboxRecords: 4 });
+});
+
 it("takes only a native recipient and a real private folder", async () => {
 	const account = f.mailbox(),
 		file = path.join(root, "file"),
@@ -290,6 +310,30 @@ it("takes only a native recipient and a real private folder", async () => {
 	expect(new Set(audited())).toEqual(new Set(["gmail.export.started", "gmail.export.failed"]));
 });
 
+it("exports a mailbox whose sign-in was lost, until the day its data is deleted", async () => {
+	const account = f.mailbox(),
+		secret = canary();
+	await f.mail(account, "one", secret);
+	f.database.write((scope) =>
+		f.accounts.loseCredentials(scope, account.userId, account.id, f.time.wall + 60_000),
+	);
+	const { mbox } = read(await exporter(account).run(signal()));
+	expect(mbox.includes(secret)).toBe(true);
+	const late = exporter(account, { bodies: afterFirstPage(() => f.advance(60_000)) });
+	await expect(late.run(signal())).rejects.toThrow(refused(UNAVAILABLE));
+	expect(readdirSync(folder)).toHaveLength(2);
+});
+
+it("exports a mailbox that is paused, with all the mail from before", async () => {
+	const account = f.mailbox(),
+		secret = canary();
+	await f.mail(account, "one", secret);
+	f.metadataOf(account, "two");
+	const result = await exporter(f.change(account, { status: "paused" })).run(signal());
+	expect(result).toMatchObject({ messages: 2, bodies: 1 });
+	expect(read(result).mbox.includes(secret)).toBe(true);
+});
+
 it("stops and removes its files once the approved account state is gone", async () => {
 	for (const change of [
 		(account: EmailAccount) => f.change(account, { alias: "dytest-renamed" }),
@@ -304,6 +348,69 @@ it("stops and removes its files once the approved account state is gone", async 
 		await expect(running.run(signal())).rejects.toThrow(refused(UNAVAILABLE));
 		expect(readdirSync(folder)).toEqual([]);
 		expect(audited().slice(-2)).toEqual(["gmail.export.started", "gmail.export.failed"]);
+	}
+});
+
+it.each([
+	[
+		"other bytes",
+		"UPDATE main.rawcontent_chunks SET bytes=zeroblob(length(bytes)) WHERE object_id=?",
+	],
+	["a missing part", "DELETE FROM main.rawcontent_chunks WHERE object_id=? AND seq=1"],
+	["another digest", `UPDATE main.rawcontent_objects SET sha256='${"0".repeat(64)}' WHERE id=?`],
+])(
+	"leaves out a stored body with %s, names its message and exports the others",
+	async (_name, damage) => {
+		const account = f.mailbox(),
+			bodies = new Map<string, Buffer>();
+		for (const name of ["one", "two", "three"]) {
+			const bytes = Buffer.concat([Buffer.from(`Subject: ${name}\n\n`), randomBytes(100_000)]);
+			bodies.set(await stored(account, name, bytes), bytes);
+		}
+		const [damaged] = [...bodies.keys()].sort().slice(1);
+		f.store.write((sql) =>
+			sql.run(damage, [
+				sql.get<{ ref: string }>(
+					"SELECT raw_ref AS ref FROM main.gmail_bodies WHERE message_id=?",
+					[damaged as string],
+				)?.ref as string,
+			]),
+		);
+		const result = await exporter(account).run(signal());
+		expect(result).toMatchObject({ messages: 3, bodies: 2, unreadable: 1 });
+		const { mbox, lines } = read(result);
+		const mails = lines.filter(({ kind }) => kind === "message");
+		expect(
+			mails.map(({ messageId, mboxRecord, unreadable }) => [messageId, mboxRecord, unreadable]),
+		).toEqual(
+			[...bodies.keys()]
+				.sort()
+				.map((id, index) => [
+					id,
+					id === damaged ? null : index === 0 ? 1 : 2,
+					id === damaged ? true : undefined,
+				]),
+		);
+		expect(records(mbox).map(({ raw }) => sha256(raw))).toEqual(
+			mails.filter(({ mboxRecord }) => mboxRecord !== null).map(({ rawSha256 }) => rawSha256),
+		);
+		expect(lines.at(-1)).toMatchObject({ kind: "complete", mboxRecords: 2, unreadable: 1 });
+	},
+);
+
+it("stops at a damaged body once the approval or the account has changed", async () => {
+	for (const change of [
+		(account: EmailAccount) => f.change(account, { alias: "dytest-renamed" }),
+		(account: EmailAccount) => f.change(account, { status: "disconnecting" }),
+	]) {
+		const account = f.mailbox({ alias: canary() });
+		const { rawRef } = await f.mail(account, "one", canary());
+		f.store.write((sql) =>
+			sql.run("DELETE FROM main.rawcontent_chunks WHERE object_id=?", [rawRef]),
+		);
+		const running = exporter(account, { bodies: afterFirstPage(() => change(account)) });
+		await expect(running.run(signal())).rejects.toThrow(refused(UNAVAILABLE));
+		expect(readdirSync(folder)).toEqual([]);
 	}
 });
 
@@ -612,23 +719,17 @@ it("lists a message without its body when that is deleted first", async () => {
 	});
 });
 
-it("refuses stored bytes that changed and another account's body", async () => {
+it("refuses another account's body", async () => {
 	const account = f.mailbox(),
 		other = f.mailbox({ alias: "dytest-other", address: "dytest-second@example.invalid" }),
-		mail = await f.mail(account, "one", canary()),
 		foreign = await f.mail(other, "two", canary());
+	await f.mail(account, "one", canary());
 	const wrong: GmailBodyIndex = {
 		page: (...args) => f.bodies.page(...args).map((body) => ({ ...body, rawRef: foreign.rawRef })),
 	};
 	await expect(exporter(account, { bodies: wrong }).run(signal())).rejects.toThrow(
 		refused(UNAVAILABLE),
 	);
-	f.store.write((sql) =>
-		sql.run("UPDATE main.rawcontent_chunks SET bytes=zeroblob(length(bytes)) WHERE object_id=?", [
-			mail.rawRef,
-		]),
-	);
-	await expect(exporter(account).run(signal())).rejects.toThrow(refused(UNAVAILABLE));
 	expect(readdirSync(folder)).toEqual([]);
 });
 

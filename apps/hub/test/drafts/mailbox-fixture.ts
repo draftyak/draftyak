@@ -62,7 +62,7 @@ export interface ReceivedMail {
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
-	/** An earlier message's, to receive that message once more, or again after a resume. */
+	/** An earlier message's, to receive that message once more. */
 	readonly providerId?: string;
 	readonly internalDate?: number;
 	/** The labels in the provider's own answer with the bytes, when the hub asked for this mail. */
@@ -110,7 +110,7 @@ export interface Mailbox {
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
 	/** The stored message as the hub reads it now. */
 	read(record: NativeParsedRecord): NativeParsedRecord | undefined;
-	/** As the owner's change of the mode does it: every message has to be received again after it. */
+	/** As the owner's change of the mode does it: every text has to be read again after it. */
 	changeMode(mode: Account["mode"]): void;
 	/** The provider reports the message as deleted. */
 	remove(record: NativeParsedRecord): void;
@@ -121,8 +121,10 @@ export interface Mailbox {
 		content: DraftContent,
 		options?: Pick<DraftOptions, "author" | "flags">,
 	): NativeRevision;
-	/** Pauses and resumes the account; mail received from then on is stored under new ids. */
+	/** Pauses and resumes the account, which raises its generation as a new sign-in does. */
 	resume(): void;
+	/** Begins a new, empty copy of the mailbox, as earlier versions of the hub did after a change. */
+	startOver(): void;
 	destroy(): void;
 }
 
@@ -250,8 +252,8 @@ export function mailbox(
 		apply([change(providerId, threadId, ["INBOX", "UNREAD"], internalDate)]);
 		const row = store.read((sql) =>
 			sql.get<{ id: string }>(
-				"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
-				[account.id, ref.generation, providerId],
+				"SELECT id FROM main.content_messages WHERE account_id=? AND provider_id=? ORDER BY generation DESC",
+				[account.id, providerId],
 			),
 		);
 		if (!row) throw new Error("DYTEST mailbox message missing");
@@ -336,6 +338,16 @@ export function mailbox(
 				database.write((scope) => accounts.replace(scope, { ...account, status }, generation));
 				ref = Object.freeze({ ...ref, generation: generation + 1 });
 			}
+		},
+		startOver(): void {
+			store.write((tx) =>
+				tx.run(
+					`INSERT INTO main.content_checkpoints(account_id,generation,user_id,plugin_instance_id,mode,cursor,revision)
+ SELECT account_id,?,user_id,plugin_instance_id,?,cursor,revision FROM main.content_checkpoints
+ WHERE account_id=? ORDER BY generation DESC LIMIT 1`,
+					[ref.generation, ref.mode, account.id],
+				),
+			);
 		},
 		destroy(): void {
 			replies.destroy();

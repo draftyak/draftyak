@@ -213,7 +213,7 @@ describe("a search", () => {
 		}
 	});
 
-	it("stays inside the account, its owner and its current generation", async () => {
+	it("stays inside the account, its owner and the current copy of its mailbox", async () => {
 		const [mine, other] = [await f.mailbox(), await f.mailbox()];
 		const seed = { thread: "a", mail: text("needle") };
 		const own = mine.seed([{ ...seed, at: 1 }]);
@@ -223,6 +223,8 @@ describe("a search", () => {
 		expect(() => other.search("needle")).toThrow("Parsed content unavailable");
 		expect(found(mine)).toEqual(own);
 		await mine.renew();
+		expect(found(mine)).toEqual(own);
+		await mine.renewEmpty();
 		const next = mine.seed([{ ...seed, at: 0 }]);
 		expect(found(mine)).toEqual(next);
 		const stored = f.session.store.read((sql) =>

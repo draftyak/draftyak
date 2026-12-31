@@ -12,6 +12,7 @@ import type { SqlReader } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import { NativeSyncCursors } from "../../sync/cursors.ts";
 import { SYNC_PRUNE_ROWS } from "../../sync/jobs.ts";
+import { STORED_GENERATION } from "../../sync/stored-as.ts";
 import type { GmailBodyResult } from "./body.ts";
 import { GmailAccountClients } from "./connection/account-clients.ts";
 import { readGmailSyncState } from "./cursor.ts";
@@ -52,7 +53,8 @@ const MAX_READ = 1_000;
 
 const READ = `UPDATE main.gmail_bodies SET accessed_at=? WHERE message_id=? AND eviction_id IS NULL
  AND abs(?-accessed_at)>=${HOUR_MS}`;
-const MESSAGE = "SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=?";
+const MESSAGE = `SELECT m.account_id AS accountId FROM main.content_messages m
+ JOIN main.accounts a ON a.id=m.account_id AND m.generation=${STORED_GENERATION} WHERE m.id=?`;
 // Also true while the plugin is off: its calls are refused then, and go on once it is on again.
 const GMAIL_INSTANCE =
 	"SELECT 1 FROM main.plugin_instances WHERE id=? AND plugin_id='channel-gmail'";
@@ -213,14 +215,9 @@ export function gmailChannelService(parts: ChannelServiceParts): ChannelService 
 		const message = store.read(
 			(sql) =>
 				activePluginInstance(sql, "channel-gmail") &&
-				sql.get<{ accountId: string; generation: number }>(MESSAGE, [messageId]),
+				sql.get<{ accountId: string }>(MESSAGE, [messageId]),
 		);
-		const account = workers
-			.running()
-			.find(
-				({ accountId, generation }) =>
-					accountId === message?.accountId && generation === message.generation,
-			);
+		const account = workers.running().find(({ accountId }) => accountId === message?.accountId);
 		const asked = account && opening(account, messageId);
 		if (!asked) return false;
 		// It is still fetched when the one who asked has left, and is there for the next try.

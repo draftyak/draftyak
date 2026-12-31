@@ -245,7 +245,6 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				});
 			},
 			metadataOf(account: EmailAccount, providerId: string): string {
-				const { generation } = f.ref(account);
 				apply(f, account, {
 					kind: "email.message",
 					providerId,
@@ -256,8 +255,8 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 				});
 				const id = f.store.read((sql) =>
 					sql.get<{ id: string }>(
-						"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
-						[account.id, generation, providerId],
+						"SELECT id FROM main.content_messages WHERE account_id=? AND provider_id=? ORDER BY generation DESC",
+						[account.id, providerId],
 					),
 				)?.id;
 				if (!id) throw new Error("Fixture message is missing");
@@ -318,12 +317,11 @@ export async function lifecycleFixture(): Promise<LifecycleFixture> {
 			},
 			forget: (account, providerId) => apply(f, account, { kind: "email.deleted", providerId }),
 			keep(account: EmailAccount, messageId: string, rawRef: string): void {
-				const { generation } = f.ref(account);
 				f.store.write((sql) =>
 					sql.run(
 						`INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at)
- VALUES(?,?,?,?,?,?)`,
-						[messageId, account.id, generation, rawRef, time.wall, time.wall],
+ SELECT id,account_id,generation,?,?,? FROM main.content_messages WHERE id=? AND account_id=?`,
+						[rawRef, time.wall, time.wall, messageId, account.id],
 					),
 				);
 			},

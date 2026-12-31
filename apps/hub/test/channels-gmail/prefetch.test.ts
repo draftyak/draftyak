@@ -333,9 +333,29 @@ describe("an account that changes", () => {
 		f.generation = changed.generation;
 		t.box.clock.advance(60_000);
 		await t.sync(mail(3));
-		t.box.bodyAnswers.push(answer);
+		t.box.bodyAnswers.push(answer, answer, answer);
 		await t.run();
-		expect(t.fetched()).toEqual(["m1", "m3"]);
-		expect(t.journal()).toHaveLength(1);
+		expect(t.fetched()).toEqual(["m1", "m1", "m2", "m3"]);
+		// The attempt that was broken off counts for the message, which stays.
+		expect(t.journal()).toEqual([
+			{ attempts: 2, nextAt: null },
+			{ attempts: 1, nextAt: null },
+			{ attempts: 1, nextAt: null },
+		]);
+	});
+
+	it("asks for no message again once it is signed in again", async () => {
+		const t = await setup({ changes: [mail(1), mail(2), mail(3)], limit: 2 });
+		const { f } = t.box;
+		t.box.bodyAnswers.push(answer, answer);
+		await t.run();
+		const signedIn = f.database.write((scope) =>
+			f.accounts.replace(scope, f.account, f.generation),
+		);
+		f.generation = signedIn.generation;
+		await t.sync(mail(1), mail(2), mail(3));
+		await t.run();
+		expect(t.fetched()).toEqual(["m1", "m2"]);
+		expect(t.journal()).toHaveLength(2);
 	});
 });

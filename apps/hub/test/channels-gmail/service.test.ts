@@ -581,6 +581,25 @@ describe("the mailboxes of a hub", () => {
 		expect(h.stops()).toContain(null);
 	});
 
+	it("keep the mail and the texts of one that is signed in again, and bring only what is new", async () => {
+		const h = await harness();
+		const account = h.connect();
+		h.gmail.pages.push(page("gh1.p.100", [h.mail(1), h.mail(2)]), page("gh1.p.110", [h.mail(3)]));
+		const services = h.start();
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2)));
+		const settled = services.watch();
+		h.change(account, {}, true);
+		settled();
+		await h.until(() => expect(h.texts()).toEqual(names(1, 2, 3)));
+		// The hourly clean-up takes nothing of the mail from before.
+		h.clock.advance(HOUR);
+		await h.pass(MINUTE);
+		expect(h.asked().slice(0, 3)).toEqual(["initial", "delta gh1.p.100", "delta gh1.p.110"]);
+		expect([h.messages(), h.texts()]).toEqual([names(1, 2, 3), names(1, 2, 3)]);
+		expect(h.gmail.calls.filter(({ tool }) => tool !== "channel_sync")).toHaveLength(3);
+		expect(h.troubles).toEqual([]);
+	});
+
 	it("start nothing before the hub has an owner", async () => {
 		const storage = sessionFixture("draftyak-gmail-service-");
 		cleanups.push(() => storage.remove());

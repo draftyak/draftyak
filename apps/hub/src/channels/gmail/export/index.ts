@@ -11,7 +11,7 @@ import { fields, id, integer } from "../../../jobs/values.ts";
 import type { Clock } from "../../../kernel/clock.ts";
 import { newId } from "../../../kernel/ids.ts";
 import type { SqlTransaction } from "../../../store/store.ts";
-import type { MetadataAccountRef } from "../../../sync/account-ref.ts";
+import { keepsMail, type MetadataAccountRef } from "../../../sync/account-ref.ts";
 import { type NativeMessageMetadata, NativeMetadataStore } from "../../../sync/apply.ts";
 import { NativeRawStore, type RawContentSlice } from "../../../sync/raw-store.ts";
 import { GMAIL_BODY_PAGE, type GmailBodyIndex, gmailBodyPage } from "../body-index.ts";
@@ -62,6 +62,8 @@ export interface GmailExportResult {
 	readonly messages: number;
 	/** Messages whose body is stored here; Gmail alone has the others, and they are listed without one. */
 	readonly bodies: number;
+	/** Messages whose stored body is damaged. The metadata names each, and the mbox leaves it out. */
+	readonly unreadable: number;
 	readonly files: readonly { readonly name: string; readonly bytes: number }[];
 }
 export type GmailExportErrorCode =
@@ -92,13 +94,14 @@ interface Entry {
 	/** The raw object of its stored body, if there is one. */
 	readonly rawRef: string | undefined;
 }
-const STORED = "SELECT 1 FROM main.rawcontent_objects WHERE id=? AND state='committed'";
+const STORED =
+	"SELECT account_id AS accountId,user_id AS userId FROM main.rawcontent_objects WHERE id=? AND state='committed'";
 const write = WorkDatabase.prototype.write;
 const sqlFor = WorkDatabase.prototype.sql;
 const getAccount = NativeAccounts.prototype.get;
 const registryState = DeviceRegistry.prototype.state;
-const readMessages = NativeMetadataStore.prototype.messages;
-const readRaw = NativeRawStore.prototype.read;
+const readMessages = NativeMetadataStore.prototype.keptMessages;
+const readRaw = NativeRawStore.prototype.readKept;
 const appendAudit = AuditChain.prototype.append;
 const exporting = new WeakSet<WorkDatabase>();
 
@@ -129,7 +132,7 @@ function failure(error: unknown, stopped: boolean): GmailExportErrorCode {
 }
 
 /**
- * One export of the mail that is stored here, into two age-encrypted files: every stored body as
+ * One export of the mail that is stored here, into two age-encrypted files: every readable body as
  * mbox and every message's metadata as JSON lines. Nothing is fetched, and no plaintext reaches a
  * disk. The caller keeps the store open until close() resolves.
  */
@@ -154,6 +157,7 @@ export class GmailMailboxExport {
 	#startedFor: string | undefined;
 	#messages = 0;
 	#stored = 0;
+	#unreadable = 0;
 	#metadataBytes = 0;
 	constructor(options: GmailExportOptions, grant: GmailExportGrant) {
 		try {
@@ -220,7 +224,7 @@ export class GmailMailboxExport {
 				!record ||
 				record.generation !== ref.generation ||
 				record.account.channel !== "email" ||
-				record.account.status !== "active" ||
+				!keepsMail(record.account, integer(this.#clock.wallMs())) ||
 				record.account.mode !== ref.mode ||
 				record.account.pluginInstanceId !== ref.pluginInstanceId
 			)
@@ -263,18 +267,23 @@ export class GmailMailboxExport {
 			return messages.map((message) => ({ message, rawRef: refs.get(message.id) }));
 		});
 	}
-	/** The whole body, or null when it was deleted after its page was read. */
-	async #body(rawRef: string): Promise<Buffer | null> {
+	/** The whole body, or whether it was deleted after its page was read or its bytes are damaged. */
+	async #body(rawRef: string): Promise<Buffer | "deleted" | "unreadable"> {
 		const parts: Uint8Array[] = [];
 		let offset: number | null = 0,
 			total = 0,
-			sha256 = "";
+			sha256 = "",
+			// What fails meanwhile are the stored bytes, and not the approval or the account.
+			reading = false;
 		try {
 			while (offset !== null) {
 				const from: number = offset;
-				const next = this.#transaction(({ scope, sql }) => {
-					if (!sql.get(STORED, [rawRef])) return undefined;
+				const next = this.#transaction(({ scope, sql, userId }) => {
+					const body = sql.get<{ accountId: string; userId: string }>(STORED, [rawRef]);
+					if (!body) return undefined;
+					if (body.accountId !== this.#account.accountId || body.userId !== userId) refuse();
 					let at: number | null = from;
+					reading = true;
 					for (let slices = 0; at !== null && slices < SLICES; slices++) {
 						const slice: RawContentSlice = readRaw.call(
 							this.#raw,
@@ -289,18 +298,23 @@ export class GmailMailboxExport {
 						sha256 = slice.sha256;
 						at = slice.nextOffset;
 					}
+					reading = false;
 					return at;
 				});
-				if (next === undefined) return null;
+				if (next === undefined) return "deleted";
 				offset = next;
 				await nextTurn();
 			}
+			reading = true;
 			const bytes = Buffer.concat(parts);
 			if (bytes.length !== total || digest(bytes) !== sha256) {
 				bytes.fill(0);
 				refuse();
 			}
 			return bytes;
+		} catch (error) {
+			if (!reading) throw error;
+			return this.#transaction(({ sql }) => (sql.get(STORED, [rawRef]) ? "unreadable" : "deleted"));
 		} finally {
 			for (const part of parts) part.fill(0);
 		}
@@ -311,7 +325,9 @@ export class GmailMailboxExport {
 			const page = this.#page(afterId);
 			for (const { message, rawRef } of page) {
 				if (++this.#messages > this.#limits.maxMessages) refuse("GMAIL_EXPORT_LIMIT");
-				const raw = rawRef === undefined ? null : await this.#body(rawRef);
+				const body = rawRef === undefined ? null : await this.#body(rawRef),
+					raw = typeof body === "string" ? null : body;
+				if (body === "unreadable") this.#unreadable++;
 				try {
 					if (raw && ++this.#stored > this.#limits.maxBodies) refuse("GMAIL_EXPORT_LIMIT");
 					await this.#describe({
@@ -327,6 +343,7 @@ export class GmailMailboxExport {
 						mboxRecord: raw ? this.#stored : null,
 						rawBytes: raw ? raw.length : null,
 						rawSha256: raw ? digest(raw) : null,
+						...(body === "unreadable" && { unreadable: true }),
 					});
 					if (raw)
 						yield {
@@ -389,6 +406,7 @@ export class GmailMailboxExport {
 			kind: "complete",
 			messages: this.#messages,
 			mboxRecords: this.#stored,
+			unreadable: this.#unreadable,
 		});
 		await this.#mbox.finish();
 		await this.#metadata.finish();
@@ -406,6 +424,7 @@ export class GmailMailboxExport {
 			exportId: this.#exportId,
 			messages: this.#messages,
 			bodies: this.#stored,
+			unreadable: this.#unreadable,
 			files: Object.freeze(
 				[this.#mbox, this.#metadata].map(({ name, size }) => Object.freeze({ name, bytes: size })),
 			),

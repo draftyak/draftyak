@@ -286,7 +286,12 @@ describe("what a search finds", () => {
 			scan(mode, status);
 			expect(state(), `${mode} ${status}`).toEqual([300, done]);
 		}
+		// A new sign-in goes on with the changes, or starts a first listing over that wasn't done.
+		await box.renew();
+		expect(state()).toEqual([300, true]);
 		scan("initial", "active", 2);
+		expect(state()).toEqual([300, false]);
+		scan("delta", "active", 2);
 		expect(state()).toEqual([300, true]);
 	});
 });
@@ -366,6 +371,8 @@ describe("pages of a search", () => {
 		expect(ask(box.id, "needle", cursor)).toEqual(INVALID);
 		restored = false;
 		await box.renew();
+		expect(search(box.id, "needle", cursor).hits).toHaveLength(1);
+		await box.renewEmpty();
 		expect(ask(box.id, "needle", cursor)).toEqual(INVALID);
 	});
 });
@@ -380,12 +387,14 @@ describe("accounts and rights", () => {
 			expect(post({ accountId, query: "needle", before: null })).toEqual(NOT_FOUND);
 	});
 
-	it("keeps two accounts apart, and an account's generations", async () => {
+	it("keeps two accounts apart, and an account's copies of its mailbox", async () => {
 		const [mine, other] = [await f.mailbox(), await f.mailbox()];
 		const seed = { thread: "a", at: 1, mail: text("needle") };
 		const [own, others] = [mine.seed([seed]), other.seed([seed])];
 		expect([found(mine, "needle"), found(other, "needle")]).toEqual([own, others]);
 		await mine.renew();
+		expect([found(mine, "needle"), found(other, "needle")]).toEqual([own, others]);
+		await mine.renewEmpty();
 		expect(search(mine.id, "needle")).toMatchObject({ hits: [], oldestAt: null });
 		expect(found(other, "needle")).toEqual(others);
 	});

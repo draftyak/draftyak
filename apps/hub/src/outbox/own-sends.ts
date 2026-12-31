@@ -4,6 +4,7 @@ import type { WorkDatabase } from "../jobs/database.ts";
 import type { Clock } from "../kernel/clock.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../store/store.ts";
 import { saveVerifiedSend } from "../sync/own-mail.ts";
+import { STORED_GENERATION } from "../sync/stored-as.ts";
 import type { SendTicketStorage } from "./ticket-storage.ts";
 
 /** Few, because each attempt is authenticated together with its whole request. */
@@ -20,7 +21,7 @@ const UNRECORDED = `SELECT r.attempt_id AS id FROM main.native_gmail_send_receip
  AND NOT EXISTS (SELECT 1 FROM main.content_own_mail o WHERE o.kind='verified-send' AND o.proof=r.attempt_id)
  ORDER BY r.attempt_id DESC LIMIT ${PAGE}`;
 const COPY = `SELECT m.id,m.conversation_id AS conversationId,m.user_id AS userId
- FROM main.accounts a JOIN main.content_messages m ON m.account_id=a.id AND m.generation=a.generation
+ FROM main.accounts a JOIN main.content_messages m ON m.account_id=a.id AND m.generation=${STORED_GENERATION}
  WHERE a.id=? AND m.provider_id=?`;
 
 export interface OwnSendParts {

@@ -13,7 +13,7 @@ import {
 	type Provenance,
 } from "@draftyak/protocol/entities/common";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
-import { NativeAccounts } from "../accounts/records.ts";
+import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
 import { DeviceRegistry } from "../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { type JobLease, JobQueue } from "../jobs/queue.ts";
@@ -33,6 +33,7 @@ import {
 import { messageMetadataDigest, readMetadataReceipt } from "./receipt.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
 import { SEARCH, scopeStart, searchMatch, searchWords } from "./search.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const MAX_PARSED_JSON_BYTES = 4_194_304;
 export const MAX_PARSED_ACCOUNT_BYTES = 67_108_864;
@@ -130,6 +131,7 @@ function refuse(): never {
 function digest(value: string | Uint8Array): string {
 	return createHash("sha256").update(value).digest("hex");
 }
+const digestOf = (account: AccountRecord["account"]): string => digest(JSON.stringify(account));
 function sha(value: unknown): string {
 	if (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value)) refuse();
 	return value;
@@ -359,6 +361,8 @@ interface Message {
 	receivedAt: number | null;
 }
 interface Context {
+	/** The account as the mail here names it. */
+	stored: MetadataAccountRef;
 	checkpoint: MetadataCheckpoint;
 	ownerId: string;
 	ownerAddress: string;
@@ -368,9 +372,21 @@ const mailboxOf = (
 	{ accountId }: MetadataAccountRef,
 	{ ownerAddress: address }: Context,
 ): OwnMailbox => ({ accountId, address });
-function parsedScope(input: MetadataAccountRef, context: Context): string {
-	return `${scopeStart({ ...input, userId: context.ownerId })}${context.accountDigest}`;
+function parsedScope(context: Pick<Context, "stored" | "ownerId" | "accountDigest">): string {
+	const { stored, ownerId, accountDigest } = context;
+	return `${scopeStart({ ...stored, userId: ownerId })}${accountDigest}`;
 }
+/** The scope token of each text that was read for the account as it is now. */
+export const presentScope = (
+	sql: SqlTransaction,
+	ref: MetadataAccountRef,
+	{ account }: AccountRecord,
+): string =>
+	parsedScope({
+		stored: storedAs(sql, ref),
+		ownerId: account.userId,
+		accountDigest: digestOf(account),
+	});
 /** What a page shows of a mail's header. 0009_search_headers.sql fills older rows the same way. */
 function searchedHeader(mail: ParsedMail): { subject: string; addresses: string } {
 	// SQLite counts a text only up to a NUL, but its index holds all of it.
@@ -493,19 +509,20 @@ export class NativeParsedStore {
 		}
 		if (checkpoint.cursor === null || checkpoint.revision < 1) refuse();
 		return {
+			stored: storedAs(sql, input),
 			checkpoint,
 			ownerId: id(state.ownerUserId),
 			ownerAddress: record.account.address,
-			accountDigest: digest(JSON.stringify(record.account)),
+			accountDigest: digestOf(record.account),
 		};
 	}
 	#message(
 		sql: SqlTransaction,
-		input: MetadataAccountRef,
-		ownerId: string,
+		{ stored, ownerId }: Context,
 		messageId: string,
 	): Message | undefined {
-		const row = sql.get<Message>(MESSAGE, [messageId, input.accountId, input.generation, ownerId]);
+		const { accountId, generation, pluginInstanceId } = stored;
+		const row = sql.get<Message>(MESSAGE, [messageId, accountId, generation, ownerId]);
 		if (!row) return undefined;
 		id(row.messageId);
 		id(row.conversationId);
@@ -516,7 +533,7 @@ export class NativeParsedStore {
 		text(row.labelJson, 131_841, 2);
 		const labels: unknown = JSON.parse(row.labelJson);
 		for (const item of array(labels, 256)) visible(item);
-		readMetadataReceipt(row, input.pluginInstanceId);
+		readMetadataReceipt(row, pluginInstanceId);
 		return row;
 	}
 	#rawMeta(
@@ -554,7 +571,7 @@ export class NativeParsedStore {
 	}
 	#check(scope: WorkScope, sql: SqlTransaction, state: SourceState): void {
 		const context = this.#context(scope, sql, state.ref),
-			message = this.#message(sql, state.ref, context.ownerId, state.message.messageId);
+			message = this.#message(sql, context, state.message.messageId);
 		const currentRaw = this.#rawMeta(scope, state.ref, state.raw);
 		if (
 			context.ownerId !== state.context.ownerId ||
@@ -580,7 +597,7 @@ export class NativeParsedStore {
 				key = id(messageId),
 				object = blob(raw),
 				context = this.#context(scope, sql, account),
-				message = this.#message(sql, account, context.ownerId, key);
+				message = this.#message(sql, context, key);
 			if (!message) refuse();
 			const job = fields(fields(lease, ["job"]).job, JOB_FIELDS);
 			if (
@@ -673,7 +690,8 @@ export class NativeParsedStore {
 		const state = this.#sourceFor(scope, source);
 		try {
 			return this.#work(scope, (sql) => {
-				const mail = parsed(value);
+				const mail = parsed(value),
+					{ stored } = state.context;
 				// SQLite counts a text only up to a NUL, so the column's limit wouldn't hold behind one.
 				if (mail.body.text.includes("\0")) refuse();
 				this.#check(scope, sql, state);
@@ -687,7 +705,7 @@ export class NativeParsedStore {
 				);
 				const total = sql.get<{ count: number; bytes: number | null }>(
 					"SELECT count(*) AS count,sum(length(CAST(parsed_json AS BLOB))) AS bytes FROM main.content_parsed_messages WHERE account_id=? AND generation=?",
-					[state.ref.accountId, state.ref.generation],
+					[stored.accountId, stored.generation],
 				);
 				if (
 					!total ||
@@ -700,11 +718,11 @@ export class NativeParsedStore {
 				const header = searchedHeader(mail);
 				const params = [
 					state.message.messageId,
-					state.ref.accountId,
-					state.ref.generation,
+					stored.accountId,
+					stored.generation,
 					state.context.ownerId,
-					state.ref.pluginInstanceId,
-					state.ref.mode,
+					stored.pluginInstanceId,
+					stored.mode,
 					state.message.providerId,
 					state.message.threadId,
 					state.context.accountDigest,
@@ -716,7 +734,7 @@ export class NativeParsedStore {
 					state.rawBytes,
 					json,
 					digest(json),
-					parsedScope(state.ref, state.context),
+					parsedScope(state.context),
 					header.subject,
 					header.addresses,
 					mail.body.text,
@@ -786,7 +804,7 @@ export class NativeParsedStore {
 		context: Context,
 		row: StoredRow,
 	): NativeParsedRecord | undefined {
-		const message = this.#message(sql, input, context.ownerId, id(row.messageId));
+		const message = this.#message(sql, context, id(row.messageId));
 		if (
 			!message ||
 			row.accountDigest !== context.accountDigest ||
@@ -806,8 +824,7 @@ export class NativeParsedStore {
 		const raw = blob({ ref: row.rawRef }),
 			current = this.#rawMeta(scope, input, raw),
 			mail = parsed(JSON.parse(row.json));
-		if (row.scopeToken !== parsedScope(input, context) || row.cleanedBody !== mail.body.text)
-			refuse();
+		if (row.scopeToken !== parsedScope(context) || row.cleanedBody !== mail.body.text) refuse();
 		if (
 			current.rawBytes !== row.rawBytes ||
 			current.rawSha256 !== row.rawSha256 ||
@@ -838,16 +855,17 @@ export class NativeParsedStore {
 	): NativeParsedRecord | undefined {
 		return this.#work(scope, (sql) => {
 			const account = ref(input),
-				context = this.#context(scope, sql, account);
+				context = this.#context(scope, sql, account),
+				{ stored } = context;
 			const row = sql.get<StoredRow>(
 				`${STORED} WHERE message_id=? AND account_id=? AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=?`,
 				[
 					id(messageId),
-					account.accountId,
-					account.generation,
+					stored.accountId,
+					stored.generation,
 					context.ownerId,
-					account.pluginInstanceId,
-					account.mode,
+					stored.pluginInstanceId,
+					stored.mode,
 				],
 			);
 			return row ? this.#record(scope, sql, account, context, row) : undefined;
@@ -856,19 +874,19 @@ export class NativeParsedStore {
 	/** A message's stored bytes, to parse it again without a download when its text is gone. */
 	storedRaw(scope: WorkScope, input: MetadataAccountRef, messageId: string): BlobRef | undefined {
 		return this.#work(scope, (sql) => {
-			const account = ref(input),
-				context = this.#context(scope, sql, account);
+			const context = this.#context(scope, sql, ref(input)),
+				{ stored } = context;
 			const row = sql.get<BlobRef>(
 				`SELECT r.id AS ref FROM main.content_messages m JOIN main.rawcontent_objects r
  ON r.id=m.raw_ref AND r.account_id=m.account_id AND r.generation=m.generation AND r.user_id=m.user_id
  WHERE m.id=? AND m.account_id=? AND m.generation=? AND m.user_id=? AND r.plugin_instance_id=? AND r.mode=? AND r.state='committed'`,
 				[
 					id(messageId),
-					account.accountId,
-					account.generation,
+					stored.accountId,
+					stored.generation,
 					context.ownerId,
-					account.pluginInstanceId,
-					account.mode,
+					stored.pluginInstanceId,
+					stored.mode,
 				],
 			);
 			return row ? blob(row) : undefined;
@@ -889,6 +907,7 @@ export class NativeParsedStore {
 		return this.#work(scope, (sql) => {
 			const account = ref(input),
 				context = this.#context(scope, sql, account),
+				{ stored } = context,
 				count = integer(scanLimit, 1, PARSED_READ_LIMIT);
 			const records: NativeParsedRecord[] = [];
 			const rows = sql.all<StoredRow>(
@@ -896,11 +915,11 @@ export class NativeParsedStore {
  AND (message_id=? OR EXISTS(SELECT 1 FROM main.content_messages m WHERE m.id=content_parsed_messages.message_id AND ${OUTSIDE_TRASH_AND_SPAM}))
  ORDER BY message_id LIMIT ?`,
 				[
-					account.accountId,
-					account.generation,
+					stored.accountId,
+					stored.generation,
 					context.ownerId,
-					account.pluginInstanceId,
-					account.mode,
+					stored.pluginInstanceId,
+					stored.mode,
 					visible(threadId),
 					afterId === null ? "" : id(afterId),
 					answeredId === null ? null : id(answeredId),
@@ -937,7 +956,7 @@ export class NativeParsedStore {
 				from = positionOf(before) ?? refuse(),
 				maximum = integer(scanLimit, 1, PARSED_SEARCH_SCAN_LIMIT),
 				context = this.#context(scope, sql, account),
-				token = parsedScope(account, context);
+				token = parsedScope(context);
 			const coverage: NativeParsedSearchPage["coverage"] = Object.freeze({
 				state: "unknown",
 				reason: "provider-history-unproven",
@@ -958,7 +977,7 @@ export class NativeParsedStore {
 				token,
 				searchMatch(token, words),
 				account.accountId,
-				account.generation,
+				context.stored.generation,
 				context.ownerId,
 				from.at,
 				from.at,
@@ -1008,8 +1027,8 @@ export class NativeParsedStore {
 		limit: number = PARSED_CLEANUP_LIMIT,
 	): ParsedCleanupProgress {
 		return this.#work(scope, (sql) => {
-			const account = ref(input),
-				context = this.#context(scope, sql, account),
+			const context = this.#context(scope, sql, ref(input)),
+				{ accountId, generation } = context.stored,
 				count = integer(limit, 1, PARSED_CLEANUP_LIMIT);
 			const rows = sql.all<{
 				messageId: string;
@@ -1022,18 +1041,12 @@ export class NativeParsedStore {
  EXISTS(SELECT 1 FROM main.rawcontent_objects r WHERE r.id=p.raw_ref AND r.account_id=p.account_id AND r.generation=p.generation AND r.user_id=p.user_id
  AND r.plugin_instance_id=p.plugin_instance_id AND r.mode=p.mode AND r.state='committed' AND r.byte_count=p.raw_bytes AND r.sha256=p.raw_sha256) AS rawValid
  FROM main.content_parsed_messages p WHERE p.account_id=? AND p.generation=? AND p.user_id=? AND p.message_id>? ORDER BY p.message_id LIMIT ?`,
-				[
-					account.accountId,
-					account.generation,
-					context.ownerId,
-					afterId === null ? "" : id(afterId),
-					count + 1,
-				],
+				[accountId, generation, context.ownerId, afterId === null ? "" : id(afterId), count + 1],
 			);
 			const page = rows.slice(0, count);
 			let deleted = 0;
 			for (const row of page) {
-				const message = this.#message(sql, account, context.ownerId, id(row.messageId));
+				const message = this.#message(sql, context, id(row.messageId));
 				if (
 					!message ||
 					row.rawValid !== 1 ||
@@ -1042,7 +1055,7 @@ export class NativeParsedStore {
 				)
 					deleted += sql.run(
 						"DELETE FROM main.content_parsed_messages WHERE message_id=? AND account_id=? AND generation=? AND user_id=?",
-						[row.messageId, account.accountId, account.generation, context.ownerId],
+						[row.messageId, accountId, generation, context.ownerId],
 					).changes;
 			}
 			clearRemovedTexts(sql);

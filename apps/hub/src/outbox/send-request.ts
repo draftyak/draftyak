@@ -15,6 +15,7 @@ import type { WorkScope } from "../jobs/database.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
+import { storedAs } from "../sync/stored-as.ts";
 import {
 	NATIVE_OUTBOX_DEFAULT_TTL_MS,
 	NATIVE_OUTBOX_DEFAULT_UNDO_MS,
@@ -104,14 +105,15 @@ function holdsBytes(
 	{ account, generation }: AccountRecord,
 	{ blobId, size, sha256 }: DraftAttachment,
 ): boolean {
+	const stored = storedAs(tx, { accountId: account.id, generation, mode: account.mode });
 	return (
 		tx.get(STORED, [
 			blobId,
 			account.userId,
 			account.id,
-			generation,
+			stored.generation,
 			account.pluginInstanceId,
-			account.mode,
+			stored.mode,
 			size,
 			sha256,
 		]) !== undefined

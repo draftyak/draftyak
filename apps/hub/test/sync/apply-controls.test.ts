@@ -190,6 +190,24 @@ describe("native metadata transaction and current account controls", () => {
 		},
 	);
 
+	it("lists for an export what the hub keeps without a sync, until its deadline or the deletion", () => {
+		const list = (generation: number) =>
+			f.database.write((scope) => f.model.keptMessages(scope, f.ref({ generation })));
+		for (const changes of [
+			{ status: "paused" },
+			{ status: "credential_lost", deletionDeadline: f.clock.wall + 60_000 },
+		] as const)
+			expect(list(replace(changes))).toEqual([]);
+		for (const changes of [
+			{ status: "credential_lost", deletionDeadline: f.clock.wall },
+			{ status: "disconnecting", deletionDeadline: null },
+		] as const) {
+			const generation = replace(changes);
+			expect(() => list(generation)).toThrow(NativeSyncError);
+			expect(() => list(generation - 1)).toThrow(NativeSyncError);
+		}
+	});
+
 	it("refuses an expired credential-loss deadline at the current generation", () => {
 		const generation = replace({ status: "credential_lost", deletionDeadline: f.clock.wall });
 		denied(f.lease(), f.page(undefined, { generation }));

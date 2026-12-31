@@ -165,25 +165,25 @@ describe("the clean-up behind ended scans", () => {
 	it("removes the scans of an account's earlier generation, but nothing of another account", async () => {
 		const s = await setup();
 		s.run("first", [1], [2]);
+		const last = s.run("second", [3]);
 		const other = s.f.email();
 		s.f.database.write((scope) => s.f.accounts.create(scope, other));
 		const mine = s.f.account;
 		const { generation } = s.f;
 		s.f.account = other;
 		s.f.generation = 1;
-		s.run("theirs", [1]);
-		const theirs = s.run("theirs-too", [2]);
+		const theirs = [s.run("theirs", [1]), s.run("theirs-too", [2])];
 		s.f.account = mine;
 		s.f.generation = s.f.database.write((scope) =>
 			s.f.accounts.replace(scope, { ...mine, alias: "dytest-renamed" }, generation),
 		).generation;
 		s.prune();
-		expect(
-			s.all("SELECT DISTINCT account_id AS id FROM main.sync_scans").map((row) => row),
-		).toEqual([{ id: other.id }]);
-		expect(scans(s)).toHaveLength(2);
-		expect(scans(s).at(-1)).toBe(theirs.scanId);
-		expect(counts(s)).toEqual([2, 2, 2, 2, 2, 2]);
+		// The next scan goes on from where the last one ended, which stays until then.
+		expect(scans(s)).toEqual([last, ...theirs].map(({ scanId }) => scanId));
+		const next = s.run("third", [4]);
+		s.prune();
+		expect(scans(s)).toEqual([...theirs, next].map(({ scanId }) => scanId));
+		expect(counts(s)).toEqual([3, 3, 3, 3, 3, 3]);
 	});
 
 	it("removes ended jobs that lead nowhere, but none that is open or belongs to a message", async () => {

@@ -18,6 +18,7 @@ import {
 } from "../../sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MAX_BYTES } from "../../sync/raw-store.ts";
 import { clearRemovedTexts } from "../../sync/removed-texts.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import {
 	applyGmailRead,
 	GMAIL_BODY_TOTAL_MS,
@@ -459,24 +460,18 @@ export class GmailBodies implements GmailAccountTask {
 			}
 			if (row?.evictionId) return { kind: "evicting" };
 			if (row && this.#arriving.has(row.rawRef)) return { kind: "absent" };
+			const { generation, mode } = storedAs(sql, account);
 			const message = sql.get<{ sizeBytes: number | null }>(
 				`SELECT size_bytes AS sizeBytes FROM main.content_messages
  WHERE id=? AND account_id=? AND generation=? AND user_id=?`,
-				[messageId, account.accountId, account.generation, ownerId],
+				[messageId, account.accountId, generation, ownerId],
 			);
 			if (!message) return unavailable("missing");
 			if (row) {
 				const saved = sql.get(
 					`SELECT 1 FROM main.rawcontent_objects WHERE id=? AND state='committed' AND account_id=?
  AND generation=? AND user_id=? AND plugin_instance_id=? AND mode=?`,
-					[
-						row.rawRef,
-						account.accountId,
-						account.generation,
-						ownerId,
-						account.pluginInstanceId,
-						account.mode,
-					],
+					[row.rawRef, account.accountId, generation, ownerId, account.pluginInstanceId, mode],
 				);
 				if (saved) return { kind: "raw", rawRef: row.rawRef, ownerId, unfinished: row.unfinished };
 				// Its bytes never arrived completely; what did arrive expires on its own.
@@ -506,7 +501,7 @@ export class GmailBodies implements GmailAccountTask {
 			sql.run(
 				`INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at,eviction_id)
  VALUES(?,?,?,?,?,?,NULL)`,
-				[messageId, account.accountId, account.generation, rawRef, now, now],
+				[messageId, account.accountId, storedAs(sql, account).generation, rawRef, now, now],
 			);
 			return { rawRef, writer };
 		});
@@ -591,7 +586,7 @@ export class GmailBodies implements GmailAccountTask {
 			const used = sql.get<{ records: number; bytes: number }>(
 				`SELECT count(*) AS records,coalesce(sum(length(CAST(parsed_json AS BLOB))),0) AS bytes
  FROM main.content_parsed_messages WHERE account_id=? AND generation=?`,
-				[account.accountId, account.generation],
+				[account.accountId, storedAs(sql, account).generation],
 			);
 			let { records, bytes } = used ?? refuse();
 			const oldest = sql.all<BodyRow>(
@@ -626,7 +621,7 @@ export class GmailBodies implements GmailAccountTask {
 
 	#evict(account: MetadataAccountRef, messageId?: string): boolean {
 		const { raw, services } = this.#options;
-		const { accountId, generation } = account;
+		const { accountId } = account;
 		return transact(services.database, (scope, sql) => {
 			current.call(services.cursors, scope, account);
 			const started = sql.get<BodyRow>(
@@ -636,15 +631,15 @@ export class GmailBodies implements GmailAccountTask {
 			);
 			if (started) return this.#remove(sql, account, started);
 			if (messageId !== undefined) return false;
-			// Bodies of deleted messages, or of an earlier connection, have nothing left to belong to.
+			// Bodies of deleted messages, or of an earlier copy of the mailbox, belong to nothing any more.
 			const orphan = sql.get<BodyRow>(
 				`${BODY} b WHERE b.account_id=? AND (b.generation<>? OR NOT EXISTS(
   SELECT 1 FROM main.content_messages m
   WHERE m.id=b.message_id AND m.account_id=b.account_id AND m.generation=b.generation)) LIMIT 1`,
-				[accountId, generation],
+				[accountId, storedAs(sql, account).generation],
 			);
 			if (orphan) {
-				// The message of an earlier connection is still stored, so nothing else removes its text.
+				// The message of an earlier copy is still stored, so nothing else removes its text.
 				sql.run("DELETE FROM main.content_parsed_messages WHERE message_id=? AND account_id=?", [
 					orphan.messageId,
 					accountId,

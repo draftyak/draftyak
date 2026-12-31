@@ -16,6 +16,7 @@ const { deviceFixture, FLOW, kept, NEW_MAILBOX, NOTHING, refused, VERSIONS } = a
 	"./device-fixture.ts"
 );
 const { MAILBOX, SOCKET_WAIT } = await import("./google-fixture.ts");
+const { mailSource } = await import("../../api/mail-fixture.ts");
 
 const OTHER_MAILBOX = "second@draftyak.example";
 const READ_ONLY = { ...NEW_MAILBOX, mode: "read_only", alias: "reading" };
@@ -171,6 +172,33 @@ describe("a Gmail account from the app's sign-in to the owner's PIN", () => {
 			clients: 2,
 			clientSecrets: 2,
 		});
+	});
+});
+
+describe("the stored mail of a mailbox that is signed in again", () => {
+	it("stays as it was, whatever the mode, and is never shown in another mailbox", async () => {
+		const { accountId } = await f.connect(READ_ONLY);
+		for (const namespace of ["content", "rawcontent"]) await f.session.store.migrate(namespace);
+		const box = await mailSource(f.session).mailbox(accountId);
+		box.seed([
+			{ thread: "DYTEST-one", at: 1 },
+			{ thread: "DYTEST-two", at: 2 },
+		]);
+		const list = (id = accountId) =>
+			f.call(f.desktop, "GET", `/api/v1/conversations?accountId=${id}`);
+		const before = await list();
+		expect(before).toMatchObject({ status: "200", value: { conversations: [{}, {}] } });
+		for (const mode of ["read_only", "full", "full"]) {
+			expect((await f.connect(again(accountId, mode))).phase).toBe("connected");
+			expect(await list(), mode).toEqual(before);
+		}
+		await f.restart();
+		expect(await list()).toEqual(before);
+
+		answerAs(OTHER_MAILBOX);
+		const other = await f.connect({ ...NEW_MAILBOX, alias: "two" });
+		expect((await list(other.accountId)).value).toMatchObject({ conversations: [] });
+		expect(await list()).toEqual(before);
 	});
 });
 

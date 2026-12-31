@@ -47,6 +47,7 @@ import {
 	typedMatch,
 } from "../sync/search.ts";
 import { placeFinder, type SearchedTexts } from "../sync/search-place.ts";
+import { storedAs } from "../sync/stored-as.ts";
 import {
 	type MailSearchHit,
 	type MailSearchPage,
@@ -102,7 +103,7 @@ export interface NativeMailReads {
 interface Thread extends Position {
 	readonly threadId: string;
 }
-/** The account's current record; a stored row that differs in any of it is never shown. */
+/** The account as its stored mail names it; a row that differs in any of it is never shown. */
 interface Mailbox extends OwnMailbox {
 	readonly generation: number;
 	readonly userId: string;
@@ -196,7 +197,7 @@ const HEAD = `SELECT ${METADATA},m.head_json AS json FROM ${MAILBOX}
 const WITHOUT_TEXT = `SELECT 1 FROM ${MAILBOX} WHERE ${RECEIVED} AND p.message_id IS NULL AND m.id=?`;
 // A first listing that is done waits for what comes next, and everything later only adds to it.
 const LISTED_ONCE = `SELECT request_mode='delta' OR status='waiting' AS done FROM main.sync_scans
- WHERE account_id=? AND user_id=? AND generation=? ORDER BY id DESC LIMIT 1`;
+ WHERE account_id=? AND user_id=? AND generation>=? ORDER BY generation DESC,id DESC LIMIT 1`;
 
 function unavailable(): never {
 	throw new MailReadError("UNAVAILABLE");
@@ -242,20 +243,21 @@ function hasMail(sql: SqlReader): boolean {
 	);
 }
 
-/** Undefined for an account whose data is being deleted: none of it is shown any more. */
-function mailbox({ account, generation }: AccountRecord): Mailbox | undefined {
+/** Undefined without any mail, or while the account's data is being deleted: none is shown then. */
+function mailbox(sql: SqlReader, { account, generation }: AccountRecord): Mailbox | undefined {
 	if (account.channel !== "email") return unavailable();
 	const { status, deletionDeadline } = account;
 	if (status === "disconnecting") return undefined;
 	if (deletionDeadline !== null && deletionDeadline <= nativeNow()) return undefined;
-	return {
+	if (!hasMail(sql)) return undefined;
+	return storedAs(sql, {
 		accountId: account.id,
 		generation,
 		userId: account.userId,
 		pluginInstanceId: account.pluginInstanceId,
 		mode: account.mode,
 		address: account.address,
-	};
+	});
 }
 
 /** The digest binds the parsed copy to this message as it is stored now. */
@@ -525,7 +527,7 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 		): { readonly row: R; readonly box: Mailbox } | undefined {
 			const row = hasMail(sql) ? sql.get<R>(query, [requested, owner]) : undefined;
 			const record = row === undefined ? undefined : account(sql, owner, row.accountId);
-			const box = record === undefined ? undefined : mailbox(record);
+			const box = record === undefined ? undefined : mailbox(sql, record);
 			if (row === undefined || box?.generation !== row.generation) return undefined;
 			return { row, box };
 		}
@@ -537,8 +539,8 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 				return answer(peer, (sql, owner) => {
 					const record = account(sql, owner, selected);
 					if (record === undefined) return undefined;
-					const box = mailbox(record);
-					if (box === undefined || !hasMail(sql))
+					const box = mailbox(sql, record);
+					if (box === undefined)
 						return Object.freeze({ accountId: selected, conversations: [], nextBefore: null });
 					const { rows, nextBefore } = fill(
 						sql.all<Thread>(CONVERSATIONS, [...scope(box), from.at, from.id]),
@@ -597,10 +599,9 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 				return answer(peer, (sql, owner, epoch) => {
 					const record = account(sql, owner, selected);
 					if (record === undefined) return undefined;
-					const box = mailbox(record);
+					const box = mailbox(sql, record);
 					const nothing = { accountId: selected, hits: [], oldestAt: null, complete: false };
-					if (box === undefined || !hasMail(sql))
-						return Object.freeze({ ...nothing, nextBefore: null });
+					if (box === undefined) return Object.freeze({ ...nothing, nextBefore: null });
 					const seal = mailSearchSeal([epoch, ...scope(box), ...words]);
 					if (from.seal !== null && from.seal !== seal) throw new MailReadError("INVALID_REQUEST");
 					const start = scopeStart(box);

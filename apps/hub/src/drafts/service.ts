@@ -21,6 +21,7 @@ import type { MetadataAccountRef } from "../sync/apply.ts";
 import { OUTSIDE_TRASH_AND_SPAM } from "../sync/listing.ts";
 import { RECEIVED } from "../sync/own-mail.ts";
 import { NativeParsedStore } from "../sync/parsed.ts";
+import { storedAs } from "../sync/stored-as.ts";
 import { computeDraftFlags, computeReplyFlags } from "./draft-flags.ts";
 import { normalizeDraftContent } from "./normalize.ts";
 import { NativeReplySourceStore } from "./reply-source.ts";
@@ -188,26 +189,22 @@ export class NativeDraftService {
 			conversationId: string;
 		}>(MESSAGE, [messageId, owner.userId]);
 		if (row === undefined) return undefined;
-		const { accountId, generation, providerId, conversationId } = row;
+		const { accountId, providerId, conversationId } = row;
 		const record = original.account.call(this.#stores.accounts, tx, owner.userId, accountId);
-		if (record === undefined || record.generation !== generation) return undefined;
-		const { account } = record;
-		if (account.channel !== "email") refuse();
-		const { pluginInstanceId, mode, address } = account;
-		return {
-			messageId,
-			providerId,
-			conversationId,
-			account: { accountId, generation, pluginInstanceId, ownerEpoch: owner.epoch, mode },
-			ownAddress: address,
-		};
+		if (record === undefined) return undefined;
+		if (record.account.channel !== "email") refuse();
+		const { address, mode, pluginInstanceId } = record.account;
+		const { generation } = record;
+		const account = { accountId, generation, pluginInstanceId, ownerEpoch: owner.epoch, mode };
+		if (storedAs(tx, account).generation !== row.generation) return undefined;
+		return { messageId, providerId, conversationId, account, ownAddress: address };
 	}
 	/** A reply to the owner's own mail answers the thread's newest mail of somebody else, if any. */
 	#answering(scope: WorkScope, tx: SqlTransaction, owner: Owner, named: Stored): Stored {
 		const { account, conversationId, messageId } = named;
 		const record = original.readParsed.call(this.#stores.parsed, scope, account, messageId);
 		if (record?.mail.direction !== "outbound") return named;
-		const { accountId, generation } = account;
+		const { accountId, generation } = storedAs(tx, account);
 		const row = tx.get<{ id: string }>(NEWEST_RECEIVED, [conversationId, accountId, generation]);
 		return (row && this.#stored(tx, owner, row.id)) ?? named;
 	}

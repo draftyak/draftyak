@@ -5,6 +5,7 @@ import { MAX_WAIT_MS, nextTick } from "../../kernel/clock.ts";
 import type { SqlTransaction } from "../../store/store.ts";
 import type { MetadataAccountRef } from "../../sync/apply.ts";
 import { NativeSyncCursors } from "../../sync/cursors.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import type { GmailBodies, GmailBodyFetch } from "./body.ts";
 import { gmailInStep, readGmailSyncState } from "./cursor.ts";
 import type { GmailAccountTask, GmailTaskStep } from "./job.ts";
@@ -81,17 +82,18 @@ export class GmailPrefetch implements GmailAccountTask {
 	 */
 	#next(account: MetadataAccountRef): Fetch | number {
 		const { accounts, clock, cursors, database } = this.#services;
-		const { accountId, generation } = account;
+		const { accountId } = account;
 		return transact(database, (scope, sql) => {
 			const { ownerId } = current.call(cursors, scope, account);
-			const key = { accountId, userId: ownerId, generation };
+			const key = { accountId, userId: ownerId, generation: account.generation };
 			const now = integer(clock.wallMs());
 			if (!gmailInStep(readGmailSyncState(sql, key), now)) return MAX_WAIT_MS;
 			const limit = getAccount.call(accounts, scope, ownerId, accountId)?.account.historyLimitDays;
 			const since = Math.max(0, now - Math.min(GMAIL_PREFETCH_DAYS, integer(limit, 1)) * DAY_MS);
+			const stored = storedAs(sql, account);
 			sql.run(
 				"DELETE FROM main.gmail_prefetch WHERE account_id=? AND (generation<>? OR internal_date<?)",
-				[accountId, generation, since],
+				[accountId, stored.generation, since],
 			);
 			const open = sql.get<{ messageId: string; attempts: number; nextAt: number }>(
 				`SELECT message_id AS messageId,attempts,next_at AS nextAt FROM main.gmail_prefetch
@@ -109,7 +111,7 @@ export class GmailPrefetch implements GmailAccountTask {
 				}
 				this.#write(sql, messageId, attempts, null);
 			}
-			const messageId = this.#start(sql, account, ownerId, since, now);
+			const messageId = this.#start(sql, stored, ownerId, since, now);
 			return messageId === undefined ? MAX_WAIT_MS : { messageId, attempt: 1 };
 		});
 	}

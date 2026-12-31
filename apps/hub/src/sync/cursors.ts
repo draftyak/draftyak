@@ -8,6 +8,7 @@ import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import type { SqlTransaction, SqlValue } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const SYNC_MAX_PAGES = 4096;
 export interface SyncScanRef extends MetadataAccountRef {
@@ -138,7 +139,7 @@ const ROW = `SELECT CASE WHEN data_class='gmail.metadata'
 		number("a.job_created_at", "anchorJobCreatedAt"),
  ].join(",")} FROM main.sync_scans LEFT JOIN main.sync_scan_anchors a ON a.scan_id=sync_scans.id`;
 /** Of an account's scans the one whose last page wrote the checkpoint. */
-const WRITER = "generation=? AND revision=? AND ordinal>0";
+const WRITER = "generation>=? AND revision=? AND ordinal>0";
 function stored(raw: ScanRow): StoredScan {
 	if (
 		raw.valid !== 1 ||
@@ -371,7 +372,7 @@ export class NativeSyncCursors {
 		const brokenOff = sql.get(
 			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND user_id=? AND ${WRITER}
  AND request_mode<>'delta' AND status<>'waiting' LIMIT 1`,
-			[ref.accountId, current.ownerId, ref.generation, current.checkpoint.revision],
+			[ref.accountId, current.ownerId, storedAs(sql, ref).generation, current.checkpoint.revision],
 		);
 		return brokenOff === undefined ? "delta" : "initial";
 	}
@@ -848,7 +849,7 @@ export class NativeSyncCursors {
 			const ended = sql.all<Record<"scanId" | "generation" | "jobId", unknown>>(
 				`SELECT id AS scanId,generation,job_id AS jobId FROM main.sync_scans
  WHERE account_id=? AND user_id=? AND status<>'active' AND NOT(${WRITER}) ORDER BY generation,id LIMIT ?`,
-				[ref.accountId, ownerId, ref.generation, checkpoint.revision, most],
+				[ref.accountId, ownerId, storedAs(sql, ref).generation, checkpoint.revision, most],
 			);
 			for (const row of ended) {
 				if (left === 0) break;

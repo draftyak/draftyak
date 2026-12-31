@@ -19,6 +19,7 @@ const { newId } = await import("../../src/kernel/ids.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
 const { checkClaimWindow, secondClock } = await import("../../src/outbox/scheduler-rules.ts");
 const { SendTicketStorage } = await import("../../src/outbox/ticket-storage.ts");
+const { CONTENT_MIGRATIONS } = await import("../../src/sync/apply.ts");
 const { NativeRawStore, RAW_CONTENT_MIGRATIONS } = await import("../../src/sync/raw-store.ts");
 
 export type Channel = "email" | "chat";
@@ -58,6 +59,7 @@ export async function portFixture(
 			...more,
 			credentials: path.resolve(import.meta.dirname, "../../src/credentials/migrations"),
 			tickets: path.resolve(import.meta.dirname, "../../src/outbox/migrations"),
+			content: CONTENT_MIGRATIONS,
 			rawcontent: RAW_CONTENT_MIGRATIONS,
 			gmailsends: path.resolve(
 				import.meta.dirname,

@@ -189,11 +189,12 @@ const renewals: Readonly<Record<string, () => Promise<Renewal>>> = {
 		};
 		return { of: box, mail, again };
 	},
-	"its mailbox got full access": async () => {
+	"its mailbox was stored anew with full access": async () => {
 		const of = connect(`dytest-${newId()}@example.invalid`, "read_only");
 		const mail = await of.receive();
 		const again = async (): Promise<NativeParsedRecord> => {
 			of.changeMode("full");
+			of.startOver();
 			const now = await of.receive({ providerId: mail.providerId, threadId: mail.threadId });
 			expect(now.messageId).not.toBe(mail.messageId);
 			expect(now.conversationId).not.toBe(mail.conversationId);
@@ -526,6 +527,24 @@ describe("starting a reply", () => {
 		expect(second.revision.content).toEqual(first.revision.content);
 		expect(saved(first).draft.state).toBe("discarded");
 		expect(start(now, "reply", by, of)).toEqual(existing(now, second));
+	});
+	it.each<[string, (of: Mailbox) => void, boolean]>([
+		["a new sign-in", (of) => of.resume(), true],
+		["one that also gives full access", (of) => of.changeMode("full"), false],
+	])("keeps an open reply and answers other mail after %s", async (_name, signIn, textCounts) => {
+		const of = connect(`dytest-${newId()}@example.invalid`, "read_only");
+		const by = service(of);
+		const [mail, other] = [await of.receive(), await of.receive()];
+		const open = started(mail, "reply", by, of);
+		signIn(of);
+		expect(start(mail, "reply", by, of)).toEqual(existing(mail, open));
+		if (!textCounts) {
+			expect(start(other, "reply", by, of)).toBeUndefined();
+			for (const record of [mail, other]) await of.reparse(record);
+			expect(start(mail, "reply", by, of)).toEqual(existing(mail, open));
+		}
+		const { conversationId } = started(other, "reply", by, of).draft;
+		expect(conversationId).toBe(other.conversationId);
 	});
 	it("gives two requests at the same time one draft", async () => {
 		const mail = await box.receive();

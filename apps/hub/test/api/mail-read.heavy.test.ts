@@ -547,21 +547,24 @@ describe("mail whose text was removed again", () => {
 		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
 	});
 
-	it("isn't shown for another generation, mode or plugin instance of the account", async () => {
+	it("isn't shown for another plugin instance, nor from an earlier copy of the mailbox", async () => {
 		const plugin = newId();
 		for (const change of [
-			"generation=2",
-			"account_json=json_set(account_json,'$.mode','read_only')",
-			`plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`,
+			async ({ id }: Mailbox) =>
+				changeAccount(
+					id,
+					`plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`,
+				),
+			(box: Mailbox) => box.renewEmpty(),
 		]) {
 			const box = await f.mailbox();
 			const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
 			const conversationId = onlyConversation(box);
 			remove(id);
 			expect(onlyConversation(box)).toBe(conversationId);
-			changeAccount(box.id, change);
-			expect(conversations(box.id).conversations, change).toEqual([]);
-			expect(get(messagesPath(conversationId)), change).toEqual(NOT_FOUND);
+			await change(box);
+			expect(conversations(box.id).conversations).toEqual([]);
+			expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
 		}
 	});
 
@@ -762,6 +765,31 @@ describe("pages", () => {
 	});
 });
 
+describe("mail from before a new sign-in", () => {
+	it.each([
+		["the same access", "generation=2"],
+		["another access", "generation=2,account_json=json_set(account_json,'$.mode','read_only')"],
+	])("is shown as before, with %s", async (_, change) => {
+		const box = await f.mailbox();
+		const [first, second] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2 },
+		]) as [string, string];
+		f.session.store.write((tx) => {
+			keepMessageHead(tx, first);
+			tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [first]);
+		});
+		const list = conversations(box.id);
+		const id = onlyConversation(box);
+		const page = messages(id);
+		const body = messageBody(second);
+		changeAccount(box.id, change);
+		expect(conversations(box.id)).toEqual(list);
+		expect(messages(id)).toEqual(page);
+		expect(messageBody(second)).toEqual(body);
+	});
+});
+
 describe("what looks the same as an unknown id", () => {
 	const nothing = (box: Mailbox, conversationId: string, messageId: string): void => {
 		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
@@ -834,20 +862,22 @@ describe("what looks the same as an unknown id", () => {
 	});
 
 	it.each([
-		["generation", "generation=2"],
-		["mode", "account_json=json_set(account_json,'$.mode','read_only')"],
-		["plugin instance", "PLUGIN"],
-	])("mail that was stored for another %s of the account", async (_, change) => {
+		[
+			"for another plugin instance of the account",
+			async ({ id }: Mailbox) => {
+				const plugin = newId();
+				changeAccount(
+					id,
+					`plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`,
+				);
+			},
+		],
+		["in an earlier copy of the mailbox", (box: Mailbox) => box.renewEmpty()],
+	])("mail that was stored %s", async (_, change) => {
 		const box = await f.mailbox();
 		const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
 		const conversationId = onlyConversation(box);
-		const plugin = newId();
-		changeAccount(
-			box.id,
-			change === "PLUGIN"
-				? `plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`
-				: change,
-		);
+		await change(box);
 		expect(conversations(box.id)).toEqual({
 			accountId: box.id,
 			conversations: [],

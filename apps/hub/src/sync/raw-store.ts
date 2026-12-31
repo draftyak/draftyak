@@ -13,7 +13,8 @@ import { newId } from "../kernel/ids.ts";
 import type { JsonMemberMessage } from "../plugins/broker/blob/decoder.ts";
 import type { JsonMemberWriter } from "../plugins/broker/blob/projection.ts";
 import type { SqlTransaction } from "../store/store.ts";
-import type { MetadataAccountRef } from "./account-ref.ts";
+import { keepsMail, type MetadataAccountRef } from "./account-ref.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const RAW_CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -197,6 +198,8 @@ interface WriterState {
 	readonly blobId: string;
 	readonly ownerId: string;
 	readonly ref: MetadataAccountRef;
+	/** The account as the row names it. */
+	readonly stored: MetadataAccountRef;
 	readonly expiresAt: number;
 	readonly startsAt: number;
 	readonly ttlMs: number;
@@ -260,7 +263,7 @@ export class NativeRawStore {
 		if (!state.bootstrapDone || state.ownerUserId === null) refuse();
 		return id(state.ownerUserId);
 	}
-	#account(scope: WorkScope, sql: SqlTransaction, ref: MetadataAccountRef): string {
+	#account(scope: WorkScope, sql: SqlTransaction, ref: MetadataAccountRef, kept = false): string {
 		const state = registryState.call(this.#devices, sql);
 		if (!state.bootstrapDone || state.ownerUserId === null || state.epoch !== ref.ownerEpoch)
 			refuse();
@@ -272,8 +275,8 @@ export class NativeRawStore {
 			current.account.userId !== state.ownerUserId ||
 			current.account.pluginInstanceId !== ref.pluginInstanceId ||
 			current.account.mode !== ref.mode ||
-			current.account.status !== "active" ||
-			(current.account.deletionDeadline !== null && current.account.deletionDeadline <= now)
+			(!kept && current.account.status !== "active") ||
+			!keepsMail(current.account, now)
 		)
 			refuse();
 		return id(state.ownerUserId);
@@ -289,15 +292,15 @@ export class NativeRawStore {
 			refuse();
 		return row;
 	}
-	#matches(row: ObjectRow, ownerId: string, ref: MetadataAccountRef): void {
+	#matches(row: ObjectRow, ownerId: string, stored: MetadataAccountRef): void {
 		// Creation epoch fences an unfinished writer. Retained bytes are data; a read
 		// separately proves the live epoch/bootstrap and current account generation.
 		if (
 			row.userId !== ownerId ||
-			row.accountId !== ref.accountId ||
-			row.generation !== ref.generation ||
-			row.pluginInstanceId !== ref.pluginInstanceId ||
-			row.mode !== ref.mode
+			row.accountId !== stored.accountId ||
+			row.generation !== stored.generation ||
+			row.pluginInstanceId !== stored.pluginInstanceId ||
+			row.mode !== stored.mode
 		)
 			refuse();
 	}
@@ -359,6 +362,7 @@ export class NativeRawStore {
 			const startsAt = monotonic(this.#clock.monotonicMs());
 			if (!this.#free(sql, ref.accountId)) refuse();
 			const blobId = newId(createdAt);
+			const stored = storedAs(sql, ref);
 			sql.run(
 				`INSERT INTO main.rawcontent_objects
  (id,user_id,account_id,generation,plugin_instance_id,mode,owner_epoch,state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256)
@@ -366,11 +370,11 @@ export class NativeRawStore {
 				[
 					blobId,
 					ownerId,
-					ref.accountId,
-					ref.generation,
-					ref.pluginInstanceId,
-					ref.mode,
-					ref.ownerEpoch,
+					stored.accountId,
+					stored.generation,
+					stored.pluginInstanceId,
+					stored.mode,
+					stored.ownerEpoch,
 					createdAt,
 					createdAt + ttl,
 					maxBytes,
@@ -381,6 +385,7 @@ export class NativeRawStore {
 				blobId,
 				ownerId,
 				ref,
+				stored,
 				expiresAt: createdAt + ttl,
 				startsAt,
 				ttlMs: ttl,
@@ -409,7 +414,7 @@ export class NativeRawStore {
 					if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
 					const row = this.#object(sql, state.blobId);
 					if (!row) refuse();
-					this.#matches(row, state.ownerId, state.ref);
+					this.#matches(row, state.ownerId, state.stored);
 					if (
 						row.state !== "staged" ||
 						row.ownerEpoch !== state.ref.ownerEpoch ||
@@ -486,7 +491,7 @@ export class NativeRawStore {
 							const row = this.#object(sql, state.blobId);
 							if (!row || row.state !== "staged" || row.ownerEpoch !== state.ref.ownerEpoch)
 								refuse();
-							this.#matches(row, state.ownerId, state.ref);
+							this.#matches(row, state.ownerId, state.stored);
 						}),
 					);
 					for (let offset = 0; offset < bytes.length; ) {
@@ -524,7 +529,7 @@ export class NativeRawStore {
 							if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
 							const row = this.#object(sql, state.blobId);
 							if (!row) refuse();
-							this.#matches(row, state.ownerId, state.ref);
+							this.#matches(row, state.ownerId, state.stored);
 							if (
 								row.state !== "staged" ||
 								row.ownerEpoch !== state.ref.ownerEpoch ||
@@ -567,7 +572,7 @@ export class NativeRawStore {
 				const sql = sqlFor.call(this.#database, scope);
 				const row = this.#object(sql, state.blobId);
 				if (!row) return false;
-				this.#matches(row, state.ownerId, state.ref);
+				this.#matches(row, state.ownerId, state.stored);
 				if (row.ownerEpoch !== state.ref.ownerEpoch) refuse();
 				return this.#remove(sql, state.blobId).more;
 			}) as boolean;
@@ -600,13 +605,33 @@ export class NativeRawStore {
 		offset: number = 0,
 		maxBytes: number = RAW_CONTENT_CHUNK_BYTES,
 	): RawContentSlice {
+		return this.#read(scope, input, blob, offset, maxBytes, false);
+	}
+	/** Like `read`, for the owner's export: also when the account syncs no more but its mail is kept. */
+	readKept(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		blob: BlobRef,
+		offset: number = 0,
+		maxBytes: number = RAW_CONTENT_CHUNK_BYTES,
+	): RawContentSlice {
+		return this.#read(scope, input, blob, offset, maxBytes, true);
+	}
+	#read(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		blob: BlobRef,
+		offset: number,
+		maxBytes: number,
+		kept: boolean,
+	): RawContentSlice {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input),
-				ownerId = this.#account(scope, sql, ref);
+				ownerId = this.#account(scope, sql, ref, kept);
 			const blobId = id(fields(blob, ["ref"]).ref);
 			const row = this.#object(sql, blobId);
 			if (!row || row.state !== "committed" || !/^[0-9a-f]{64}$/.test(row.sha256)) refuse();
-			this.#matches(row, ownerId, ref);
+			this.#matches(row, ownerId, storedAs(sql, ref));
 			if (row.chunkCount !== Math.ceil(row.byteCount / RAW_CONTENT_CHUNK_BYTES)) refuse();
 			const layout = sql.get<{
 				count: number;

@@ -3,6 +3,7 @@ import { EventLog } from "../../events/log.ts";
 import { WorkDatabase } from "../../jobs/database.ts";
 import { newId } from "../../kernel/ids.ts";
 import type { SendChannelParts } from "../../lifecycle/send-path.ts";
+import { storedAs } from "../../sync/stored-as.ts";
 import { GmailAccountClients } from "./connection/account-clients.ts";
 import type { GmailCredentialDeadline } from "./connection/google-credentials.ts";
 import { readGmailSyncState } from "./cursor.ts";
@@ -61,12 +62,13 @@ export function openGmailSendChannel(parts: SendChannelParts): GmailSendChannel 
 			return store.write((tx) => {
 				const record = accounts.getInTransaction(tx, ownerUserId, accountId);
 				if (record?.account.channel !== "email") return undefined;
-				const { generation } = record,
-					state = readGmailSyncState(tx, { accountId, userId: ownerUserId, generation });
+				const { account, generation } = record,
+					state = readGmailSyncState(tx, { accountId, userId: ownerUserId, generation }),
+					stored = storedAs(tx, { accountId, generation, mode: account.mode });
 				if (state.syncedAt === null) return undefined;
 				// An id starts with the time the hub stored the mail, which is after it was sent.
 				const first = newId(Math.max(0, since - CLOCK_SKEW_MS)).slice(0, 10),
-					range = [accountId, generation, first];
+					range = [accountId, stored.generation, first];
 				if (tx.get(`SELECT 1 ${STORED} ORDER BY id LIMIT 1 OFFSET ?`, [...range, MAX_STORED]))
 					return undefined;
 				return tx

@@ -4,6 +4,7 @@ import { fields, id, integer } from "../jobs/values.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
 import { OUTSIDE_TRASH_AND_SPAM } from "./listing.ts";
 import { type NativeParsedRecord, NativeParsedStore, TEXT_FAILED } from "./parsed.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const MAX_THREAD_PROJECTION_BYTES = 4_194_304;
 export const MAX_THREAD_PROJECTION_ROWS = 100;
@@ -191,16 +192,15 @@ export class NativeThreadReader {
 		answeredId: string,
 	): NativeThreadGap | null {
 		const shown = JSON.stringify(messages.map(({ messageId }) => messageId));
-		const failed = sqlFor
-			.call(this.#database, scope)
-			.get<{ failed: number | null }>(GAP, [
-				conversationId,
-				account.accountId,
-				account.generation,
-				threadId,
-				shown,
-				answeredId,
-			])?.failed;
+		const sql = sqlFor.call(this.#database, scope);
+		const failed = sql.get<{ failed: number | null }>(GAP, [
+			conversationId,
+			account.accountId,
+			storedAs(sql, account).generation,
+			threadId,
+			shown,
+			answeredId,
+		])?.failed;
 		if (failed === undefined || failed === null) return null;
 		return failed === 1 ? "unreadable" : "waiting";
 	}

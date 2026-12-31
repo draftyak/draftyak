@@ -15,6 +15,7 @@ import {
 	NativeParsedStore,
 	TEXT_FAILED,
 } from "../sync/parsed.ts";
+import { STORED_GENERATION } from "../sync/stored-as.ts";
 import {
 	captureDraftBinding,
 	type DraftBinding,
@@ -55,8 +56,8 @@ const SOURCE_FIELDS = [
 const MAIL_SQL = `SELECT CASE WHEN typeof(p.parsed_json)='text' AND length(CAST(p.parsed_json AS BLOB)) BETWEEN 1 AND ${MAX_PARSED_JSON_BYTES} THEN p.parsed_json END AS json
  FROM main.content_parsed_messages p JOIN main.content_messages m ON m.id=p.message_id
  WHERE p.message_id=? AND m.conversation_id=?`;
-// These row fields choose ids only; the draft and its link are then authenticated. An account change
-// or a move to another thread gives a message new ids in the hub, but never at its provider.
+// These row fields choose ids only; the draft and its link are then authenticated. A move to another
+// thread gives a message another conversation in the hub, but never another id at its provider.
 const OPEN_REPLY_SQL = `SELECT d.id AS draftId,
   json_extract(d.payload,'$.draft.conversationId') AS conversationId
  FROM main.native_reply_sources AS s JOIN main.native_drafts AS d ON d.id=s.draft_id
@@ -70,20 +71,19 @@ const NEWEST_SQL = `SELECT max(m.internal_date) AS newest FROM main.content_chec
  CROSS JOIN main.content_conversations c ON c.account_id=g.account_id AND c.generation=g.generation
  CROSS JOIN main.content_messages m ON m.conversation_id=c.id AND ${RECEIVED}
  WHERE g.account_id=? AND c.provider_id=?`;
-// A mail gets no text any more once its last job failed for good, or once its account changed: then
-// it is stored again under a new id.
+// A mail gets no text any more once its last job failed for good, or in an earlier copy of the mailbox.
 const WAITING_SQL = `SELECT 1 FROM main.content_messages m
- JOIN main.accounts a ON a.id=m.account_id AND a.generation=m.generation
+ JOIN main.accounts a ON a.id=m.account_id AND m.generation=${STORED_GENERATION}
  WHERE m.id=? AND m.conversation_id=?
  AND NOT EXISTS (SELECT 1 FROM main.content_parsed_messages p WHERE p.message_id=m.id)
  AND NOT (${TEXT_FAILED})`;
-// The account's present generation has the thread, or all mail since before this one, but not the
+// The mailbox as it is stored now has the thread, or all mail since before this one, but not the
 // mail: it was deleted at the provider, or moved, while the account was paused.
 const GONE_SQL = `SELECT 1 FROM main.content_messages old JOIN main.accounts a ON a.id=old.account_id
  WHERE old.id=? AND NOT EXISTS(SELECT 1 FROM main.content_messages m JOIN main.content_conversations c ON c.id=m.conversation_id
-  WHERE m.account_id=a.id AND m.generation=a.generation AND m.provider_id=old.provider_id AND c.provider_id=?)
- AND (EXISTS(SELECT 1 FROM main.content_conversations c WHERE c.account_id=a.id AND c.generation=a.generation AND c.provider_id=?)
-  OR EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.account_id=a.id AND s.generation=a.generation
+  WHERE m.account_id=a.id AND m.generation=${STORED_GENERATION} AND m.provider_id=old.provider_id AND c.provider_id=?)
+ AND (EXISTS(SELECT 1 FROM main.content_conversations c WHERE c.account_id=a.id AND c.generation=${STORED_GENERATION} AND c.provider_id=?)
+  OR EXISTS(SELECT 1 FROM main.sync_scans s WHERE s.account_id=a.id AND s.generation>=${STORED_GENERATION}
    AND s.status='waiting' AND s.request_mode<>'delta' AND s.since<=old.internal_date))`;
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
