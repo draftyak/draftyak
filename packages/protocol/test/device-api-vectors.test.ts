@@ -6,6 +6,7 @@ import type { ApiCase } from "../scripts/vectors/device-api/cases.ts";
 import {
 	checkApiError,
 	checkApiErrorBytes,
+	checkAttachmentPart,
 	checkBackupFile,
 	checkBackupPart,
 	checkChallenge,
@@ -13,6 +14,10 @@ import {
 	checkExportPart,
 	checkExportStatus,
 	checkFrameLength,
+	checkHubKeyChain,
+	checkMessageLink,
+	checkPluginDisabled,
+	checkPluginPackage,
 	checkRouteLength,
 	checkRouteRequest,
 	checkRouteRequestBytes,
@@ -79,10 +84,23 @@ function evaluate(vector: ApiCase): boolean {
 		case "export-status":
 			return checkExportStatus(
 				vector.status,
-				vector.context as { operation: string; device: string },
+				vector.context as { operation: string; device: string; channel: "email" | "chat" },
 			);
 		case "export-part":
 			return checkExportPart(vector.part, vector.request, vector.status);
+		case "hub-key-chain":
+			return checkHubKeyChain(
+				vector.rotations,
+				vector.context as { hub: string; epoch: number; server: string },
+			);
+		case "plugin-disabled":
+			return checkPluginDisabled(vector.answer, vector.request);
+		case "plugin-package":
+			return checkPluginPackage(vector.answer, vector.review);
+		case "message-link":
+			return checkMessageLink(vector.answer, vector.request);
+		case "attachment-part":
+			return checkAttachmentPart(vector.part, vector.request, vector.size as number);
 		case "stream":
 			return checkEventStream(vector.frames as unknown[]);
 		case "length":

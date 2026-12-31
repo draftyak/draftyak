@@ -20,6 +20,8 @@ export const backupValues: Readonly<Record<string, unknown>> = {
 	BackupFile: ready,
 	BackupPartRequest: { id: ready.id, offset: 0 },
 	BackupPart: answer,
+	BackupCancelRequest: { id: ready.id },
+	BackupCancelled: { id: ready.id },
 };
 
 /** A case with `dataBytes` stands for a part whose data is that many zero bytes. */
@@ -160,6 +162,24 @@ export function backupCases(): ApiCase[] {
 		part("a-file-in-preparation", 0, PART, false, { file: preparing }),
 		part("an-invalid-file", 0, PART, false, { file: { ...ready, path: "backup.dyb" } }),
 		part("an-invalid-request", 0, PART, false, { request: { id: ready.id, offset: 0, size: 1 } }),
+		...(["request", "response"] as const).flatMap((action) =>
+			(
+				[
+					["without-id", {}],
+					["lower-case-id", { id: ready.id.toLowerCase() }],
+					["with-device", { id: ready.id, device: ready.device }],
+					["with-offset", { id: ready.id, offset: 0 }],
+					["with-pin", { id: ready.id, pin: "123456" }],
+					["two-operations", { id: [ready.id, SNAPSHOT_IDS.login] }],
+				] as const
+			).map(([label, value]) => ({
+				id: `backup-cancel-${action === "request" ? action : "answer"}-${label}`,
+				action,
+				route: "backup-cancel",
+				value,
+				valid: false,
+			})),
+		),
 	];
 }
 
@@ -169,7 +189,7 @@ export const generate = (): VectorFile[] => [
 		content: {
 			format: "draftyak.vectors.device-api.v1",
 			description:
-				"Delivery of a finished backup in parts to the device that signed it. A case with dataBytes stands for a part whose data is that many zero bytes.",
+				"Delivery of a finished backup in parts to the device that signed it, and its cancellation. A case with dataBytes stands for a part whose data is that many zero bytes.",
 			cases: backupCases(),
 		},
 	},

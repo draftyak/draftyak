@@ -441,7 +441,8 @@ export class NativeDraftRevisions {
 			| "outbox.refused"
 			| "outbox.unknown"
 			| "outbox.not_found"
-			| "outbox.voided",
+			| "outbox.voided"
+			| "outbox.damaged",
 		outboxId: string,
 		by: "hub" | "cli" = "hub",
 	): DraftAuditReceipt {
@@ -459,6 +460,7 @@ export class NativeDraftRevisions {
 				"outbox.unknown",
 				"outbox.not_found",
 				"outbox.voided",
+				"outbox.damaged",
 			].includes(action) ||
 			!Ulid.safeParse(outboxId).success ||
 			// The hub's own computer can only withdraw a send.

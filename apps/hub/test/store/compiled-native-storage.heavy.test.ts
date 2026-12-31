@@ -206,7 +206,7 @@ function stageRuntimePackage(
 		name === "protocol"
 			? { zod: "4.6.7" }
 			: name === "extensions"
-				? { "@draftyak/protocol": "workspace:*", hono: "4.13.13" }
+				? { "@draftyak/protocol": "workspace:*", hono: "4.13.28" }
 				: name === "mime"
 					? { "@draftyak/protocol": "workspace:*", nodemailer: "10.1.4" }
 					: name === "content"

@@ -20,6 +20,7 @@ const actions = [
 	"outbox.unknown",
 	"outbox.not_found",
 	"outbox.voided",
+	"outbox.damaged",
 	"outbox.cancelled",
 ] as const;
 const fixtures: {

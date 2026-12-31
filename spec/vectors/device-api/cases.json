@@ -887,6 +887,44 @@
       "valid": false
     },
     {
+      "id": "BackupCancelRequest-base",
+      "action": "schema",
+      "schema": "BackupCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupCancelRequest-unknown-member",
+      "action": "schema",
+      "schema": "BackupCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupCancelled-base",
+      "action": "schema",
+      "schema": "BackupCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "BackupCancelled-unknown-member",
+      "action": "schema",
+      "schema": "BackupCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
       "id": "ExportStatus-base",
       "action": "schema",
       "schema": "ExportStatus",
@@ -1021,6 +1059,278 @@
       "schema": "ExportCancelled",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotationsRequest-base",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "valid": true
+    },
+    {
+      "id": "HubKeyRotationsRequest-unknown-member",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotations-base",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "valid": true
+    },
+    {
+      "id": "HubKeyRotations-unknown-member",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisableRequest-base",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginDisableRequest-unknown-member",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisabled-base",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginDisabled-unknown-member",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginPackage-base",
+      "action": "schema",
+      "schema": "PluginPackage",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9"
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginPackage-unknown-member",
+      "action": "schema",
+      "schema": "PluginPackage",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginInventory-base",
+      "action": "schema",
+      "schema": "PluginInventory",
+      "value": {
+        "name": "@example/chat",
+        "version": "1.2.3",
+        "integrity": "sha512-DYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTAw==",
+        "entry": "dist/index.mjs",
+        "files": [
+          {
+            "path": "dist/index.mjs",
+            "bytes": 1200,
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "path": "draftyak.plugin.json",
+            "bytes": 900,
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "path": "package.json",
+            "bytes": 300,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "id": "PluginInventory-unknown-member",
+      "action": "schema",
+      "schema": "PluginInventory",
+      "value": {
+        "name": "@example/chat",
+        "version": "1.2.3",
+        "integrity": "sha512-DYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTAw==",
+        "entry": "dist/index.mjs",
+        "files": [
+          {
+            "path": "dist/index.mjs",
+            "bytes": 1200,
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "path": "draftyak.plugin.json",
+            "bytes": 900,
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "path": "package.json",
+            "bytes": 300,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ],
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "MessageLinkRequest-base",
+      "action": "schema",
+      "schema": "MessageLinkRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "MessageLinkRequest-unknown-member",
+      "action": "schema",
+      "schema": "MessageLinkRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "MessageLink-base",
+      "action": "schema",
+      "schema": "MessageLink",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c"
+      },
+      "valid": true
+    },
+    {
+      "id": "MessageLink-unknown-member",
+      "action": "schema",
+      "schema": "MessageLink",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c",
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPartRequest-base",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "AttachmentPartRequest-unknown-member",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "unexpected": true
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPart-base",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "AttachmentPart-unknown-member",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
         "unexpected": true
       },
       "valid": false
@@ -4018,7 +4328,7 @@
           "01JAZ3W3B6Q8M2V0G5T9K00099"
         ]
       },
-      "valid": true
+      "valid": false
     },
     {
       "id": "OperationRequest-data.export",
@@ -4912,6 +5222,41 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-count-0",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": []
+      },
+      "valid": true
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-count-1",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-count-2",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K00000",
+          "01JAZ3W3B6Q8M2V0G5T9K00001"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-count-0",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5216,6 +5561,17 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-with-address",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [],
+        "address": "192.168.1.20:8443"
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-with-address",
       "action": "schema",
       "schema": "OperationRequest",
@@ -5462,6 +5818,19 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "security.pin-change",
+        "ids": [],
+        "addresses": [
+          "192.168.1.20:8443"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-with-addresses",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
         "ids": [],
         "addresses": [
           "192.168.1.20:8443"
@@ -5756,6 +6125,21 @@
       "valid": false
     },
     {
+      "id": "OperationRequest-security.key-rotate-with-capabilities",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
+        "ids": [],
+        "capabilities": [
+          "read",
+          "draft",
+          "organize"
+        ]
+      },
+      "valid": false
+    },
+    {
       "id": "OperationRequest-data.export-with-capabilities",
       "action": "schema",
       "schema": "OperationRequest",
@@ -6024,6 +6408,17 @@
       "schema": "OperationRequest",
       "value": {
         "kind": "security.pin-change",
+        "ids": [],
+        "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
+      },
+      "valid": false
+    },
+    {
+      "id": "OperationRequest-security.key-rotate-with-recipient",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "security.key-rotate",
         "ids": [],
         "recipient": "age1qqqsyqcyq5rqwzqfpg9scrgwpugpzysnzs23v9ccrydpk8qarc0savhh7m"
       },
@@ -7449,6 +7844,26 @@
       "valid": false
     },
     {
+      "id": "BackupCancelRequest-sas-member",
+      "action": "schema",
+      "schema": "BackupCancelRequest",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "BackupCancelled-sas-member",
+      "action": "schema",
+      "schema": "BackupCancelled",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
       "id": "ExportStatus-sas-member",
       "action": "schema",
       "schema": "ExportStatus",
@@ -7516,6 +7931,147 @@
       "schema": "ExportCancelled",
       "value": {
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotationsRequest-sas-member",
+      "action": "schema",
+      "schema": "HubKeyRotationsRequest",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "HubKeyRotations-sas-member",
+      "action": "schema",
+      "schema": "HubKeyRotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisableRequest-sas-member",
+      "action": "schema",
+      "schema": "PluginDisableRequest",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginDisabled-sas-member",
+      "action": "schema",
+      "schema": "PluginDisabled",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginPackage-sas-member",
+      "action": "schema",
+      "schema": "PluginPackage",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "PluginInventory-sas-member",
+      "action": "schema",
+      "schema": "PluginInventory",
+      "value": {
+        "name": "@example/chat",
+        "version": "1.2.3",
+        "integrity": "sha512-DYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTDYTESTAw==",
+        "entry": "dist/index.mjs",
+        "files": [
+          {
+            "path": "dist/index.mjs",
+            "bytes": 1200,
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+          },
+          {
+            "path": "draftyak.plugin.json",
+            "bytes": 900,
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          {
+            "path": "package.json",
+            "bytes": 300,
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+          }
+        ],
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "MessageLinkRequest-sas-member",
+      "action": "schema",
+      "schema": "MessageLinkRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "MessageLink-sas-member",
+      "action": "schema",
+      "schema": "MessageLink",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c",
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPartRequest-sas-member",
+      "action": "schema",
+      "schema": "AttachmentPartRequest",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "sas": "004917"
+      },
+      "valid": false
+    },
+    {
+      "id": "AttachmentPart-sas-member",
+      "action": "schema",
+      "schema": "AttachmentPart",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ",
         "sas": "004917"
       },
       "valid": false
@@ -18154,6 +18710,1452 @@
       "valid": false
     },
     {
+      "id": "access-hub-key-rotations-allowed",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-hub-key-rotations-role",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-known",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-revoked",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-pending",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-old-epoch",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-no-capabilities",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-hub-key-rotations-capability-alone",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-hub-key-rotations-other-capabilities",
+      "action": "access",
+      "route": "hub-key-rotations",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-hub-key-rotations-request-1024",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-hub-key-rotations-request-1025",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-hub-key-rotations-response-4096",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "response",
+      "length": 4096,
+      "valid": true
+    },
+    {
+      "id": "cap-hub-key-rotations-response-4097",
+      "action": "cap",
+      "route": "hub-key-rotations",
+      "direction": "response",
+      "length": 4097,
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-allowed",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-disable-role",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-known",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-revoked",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-pending",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-old-epoch",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-no-capabilities",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-disable-capability-alone",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-disable-other-capabilities",
+      "action": "access",
+      "route": "plugin-disable",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-disable-request-1024",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-disable-request-1025",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-disable-response-1024",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-disable-response-1025",
+      "action": "cap",
+      "route": "plugin-disable",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-allowed",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-cancel-role",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-known",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-revoked",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-pending",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-old-epoch",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-no-capabilities",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-backup-cancel-capability-alone",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-backup-cancel-other-capabilities",
+      "action": "access",
+      "route": "backup-cancel",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-backup-cancel-request-1024",
+      "action": "cap",
+      "route": "backup-cancel",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-cancel-request-1025",
+      "action": "cap",
+      "route": "backup-cancel",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-backup-cancel-response-1024",
+      "action": "cap",
+      "route": "backup-cancel",
+      "direction": "response",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-backup-cancel-response-1025",
+      "action": "cap",
+      "route": "backup-cancel",
+      "direction": "response",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "access-message-link-allowed",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-message-link-role",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-known",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-revoked",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-pending",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-old-epoch",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-no-capabilities",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-message-link-capability-alone",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-message-link-other-capabilities",
+      "action": "access",
+      "route": "message-link",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-message-link-request-1024",
+      "action": "cap",
+      "route": "message-link",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-message-link-request-1025",
+      "action": "cap",
+      "route": "message-link",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-message-link-response-8192",
+      "action": "cap",
+      "route": "message-link",
+      "direction": "response",
+      "length": 8192,
+      "valid": true
+    },
+    {
+      "id": "cap-message-link-response-8193",
+      "action": "cap",
+      "route": "message-link",
+      "direction": "response",
+      "length": 8193,
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-allowed",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-attachment-part-role",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-known",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-revoked",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-pending",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-old-epoch",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-no-capabilities",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-attachment-part-capability-alone",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-attachment-part-other-capabilities",
+      "action": "access",
+      "route": "attachment-part",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-attachment-part-request-1024",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "request",
+      "length": 1024,
+      "valid": true
+    },
+    {
+      "id": "cap-attachment-part-request-1025",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "request",
+      "length": 1025,
+      "valid": false
+    },
+    {
+      "id": "cap-attachment-part-response-1048576",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-attachment-part-response-1048577",
+      "action": "cap",
+      "route": "attachment-part",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-allowed",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-package-role",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "host:sms",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-known",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": false,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-revoked",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": true,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-pending",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": null,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-old-epoch",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 0,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-no-capabilities",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "operation": {
+        "kind": "pair-confirm",
+        "preset": "desktop"
+      },
+      "valid": false
+    },
+    {
+      "id": "access-plugin-package-capability-alone",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": true
+    },
+    {
+      "id": "access-plugin-package-other-capabilities",
+      "action": "access",
+      "route": "plugin-package",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": false
+      },
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-package-request-0",
+      "action": "cap",
+      "route": "plugin-package",
+      "direction": "request",
+      "length": 0,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-package-request-1",
+      "action": "cap",
+      "route": "plugin-package",
+      "direction": "request",
+      "length": 1,
+      "valid": false
+    },
+    {
+      "id": "cap-plugin-package-response-1048576",
+      "action": "cap",
+      "route": "plugin-package",
+      "direction": "response",
+      "length": 1048576,
+      "valid": true
+    },
+    {
+      "id": "cap-plugin-package-response-1048577",
+      "action": "cap",
+      "route": "plugin-package",
+      "direction": "response",
+      "length": 1048577,
+      "valid": false
+    },
+    {
       "id": "access-status-pending-device",
       "action": "access",
       "route": "status",
@@ -21114,6 +23116,416 @@
         "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
       },
       "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-hub-key-rotations-base",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-hub-key-rotations-received-1024",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-hub-key-rotations-received-1025",
+      "action": "request",
+      "route": "hub-key-rotations",
+      "value": {
+        "hub": "5cd252fb0ce8932436faf8ccd1040981b89ee4ad6b9fe9e2a2b7e71aacb27cd3"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-hub-key-rotations-base",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "valid": true
+    },
+    {
+      "id": "response-hub-key-rotations-received-4096",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "padToBytes": 4096,
+      "valid": true
+    },
+    {
+      "id": "response-hub-key-rotations-received-4097",
+      "action": "response",
+      "route": "hub-key-rotations",
+      "value": {
+        "rotations": [
+          {
+            "oldKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q",
+            "statement": "eyJlcG9jaCI6MSwiaHViIjoiNWNkMjUyZmIwY2U4OTMyNDM2ZmFmOGNjZDEwNDA5ODFiODllZTRhZDZiOWZlOWUyYTJiN2U3MWFhY2IyN2NkMyIsImlhdCI6MTc5MjM0MjgwMDAwMCwia2V5VXNlIjoiaWRlbnRpdHkiLCJuZXdLZXkiOiJNRmt3RXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUVmUEo3R0kwRFQzNktVamdEQkxVYXc4Q0phZUozOGhzMXBndElfRWRtbVhnSGQxVVEyNDdRUUNrOW1zYWZkRERidW4ydDVqenBnaW1lQkxlZEluaHowUSIsInYiOjF9",
+            "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          }
+        ],
+        "more": false
+      },
+      "padToBytes": 4097,
+      "valid": false
+    },
+    {
+      "id": "request-plugin-disable-base",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "request-plugin-disable-received-1024",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-plugin-disable-received-1025",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-plugin-disable-base",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": true
+    },
+    {
+      "id": "response-plugin-disable-received-1024",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-plugin-disable-received-1025",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-backup-cancel-base",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "request-backup-cancel-received-1024",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-backup-cancel-received-1025",
+      "action": "request",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-backup-cancel-base",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-backup-cancel-received-1024",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "response-backup-cancel-received-1025",
+      "action": "response",
+      "route": "backup-cancel",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "request-message-link-base",
+      "action": "request",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3
+      },
+      "valid": true
+    },
+    {
+      "id": "request-message-link-received-1024",
+      "action": "request",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-message-link-received-1025",
+      "action": "request",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-message-link-base",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-message-link-received-8192",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c"
+      },
+      "padToBytes": 8192,
+      "valid": true
+    },
+    {
+      "id": "response-message-link-received-8193",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b=c"
+      },
+      "padToBytes": 8193,
+      "valid": false
+    },
+    {
+      "id": "request-attachment-part-base",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "valid": true
+    },
+    {
+      "id": "request-attachment-part-received-1024",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "padToBytes": 1024,
+      "valid": true
+    },
+    {
+      "id": "request-attachment-part-received-1025",
+      "action": "request",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0
+      },
+      "padToBytes": 1025,
+      "valid": false
+    },
+    {
+      "id": "response-attachment-part-base",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-attachment-part-received-1048576",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-attachment-part-received-1048577",
+      "action": "response",
+      "route": "attachment-part",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "offset": 0,
+        "data": "RFlURVNULWF0dGFjaG1lbnQ"
+      },
+      "padToBytes": 1048577,
+      "valid": false
+    },
+    {
+      "id": "request-plugin-package-absent",
+      "action": "request",
+      "route": "plugin-package",
+      "present": false,
+      "valid": true
+    },
+    {
+      "id": "request-plugin-package-body-null",
+      "action": "request",
+      "route": "plugin-package",
+      "value": null,
+      "valid": false
+    },
+    {
+      "id": "request-plugin-package-body-[object Object]",
+      "action": "request",
+      "route": "plugin-package",
+      "value": {},
+      "valid": false
+    },
+    {
+      "id": "request-plugin-package-empty-received-body",
+      "action": "request",
+      "route": "plugin-package",
+      "receivedHex": "",
+      "valid": false
+    },
+    {
+      "id": "response-plugin-package-base",
+      "action": "response",
+      "route": "plugin-package",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9"
+      },
+      "valid": true
+    },
+    {
+      "id": "response-plugin-package-received-1048576",
+      "action": "response",
+      "route": "plugin-package",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9"
+      },
+      "padToBytes": 1048576,
+      "valid": true
+    },
+    {
+      "id": "response-plugin-package-received-1048577",
+      "action": "response",
+      "route": "plugin-package",
+      "value": {
+        "id": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "manifest": "eyJhdXRoIjp7ImtpbmQiOiJ0b2tlbi1wYXN0ZSIsInJlcXVpcmVkR3JhbnRlZFNjb3BlcyI6W10sInNjb3BlcyI6W119LCJjb250cmFjdCI6eyJleHRlbnNpb24iOiJpby5naXRodWIuZHJhZnR5YWsvY2hhbm5lbCIsInZlcnNpb24iOjF9LCJjcmVkZW50aWFscyI6eyJtb2RlIjoiYnJva2VyZWQiLCJ1cmxTZWNyZXRzIjpbXX0sImRhdGFDbGFzc2VzIjpbImNvbW11bml0eS5jb250ZW50Il0sImVncmVzcyI6eyJydWxlcyI6W3siY2xhc3MiOiJzZW5kIiwiaG9zdCI6ImNoYXQuZXhhbXBsZS5jb20iLCJtYXhCeXRlcyI6MzI3NjgsIm1ldGhvZCI6IlBPU1QiLCJwYXRoVGVtcGxhdGUiOiIvdjEvY2hhbm5lbHMve2NoYXQuY2hhbm5lbElkfS9tZXNzYWdlcyIsInF1ZXJ5Ijp7InJlcGx5IjoiY2hhdC50aHJlYWRUcyJ9LCJ0aW1lb3V0TXMiOjEwMDAwfV19LCJpZCI6IkBleGFtcGxlL2NoYXQiLCJpc29sYXRpb24iOiJzdGFuZGFyZCIsImtpbmQiOiJjaGFubmVsIiwibGljZW5zZSI6IkFwYWNoZS0yLjAiLCJwZXJtaXNzaW9ucyI6e30sInJ1bnRpbWUiOiJub2RlIiwic2RrIjoiMS4wLjAiLCJzZW5kIjp7ImNvbnN0YW50cyI6eyJtc2d0eXBlIjoibS50ZXh0In0sInJlbmRlciI6Impzb24tdGVtcGxhdGUiLCJ0ZW1wbGF0ZSI6eyJib2R5Ijp7ImZvb3RlciI6eyJiaW5kIjoiYm9keS5mb290ZXIifSwidGV4dCI6eyJiaW5kIjoiYm9keS50ZXh0In0sInR5cGUiOnsiY29uc3QiOiJtc2d0eXBlIn19LCJoZWFkZXJzIjp7ImNvbnRlbnQtdHlwZSI6ImFwcGxpY2F0aW9uL2pzb24ifSwicGF0aCI6WyJ2MSIsImNoYW5uZWxzIix7ImJpbmQiOiJjaGF0LmNoYW5uZWxJZCJ9LCJtZXNzYWdlcyJdLCJxdWVyeSI6eyJyZXBseSI6eyJiaW5kIjoiY2hhdC50aHJlYWRUcyJ9fSwicnVsZSI6MH19LCJ2ZXJzaW9uIjoiMS4yLjMifQ",
+        "inventory": "eyJlbnRyeSI6ImRpc3QvaW5kZXgubWpzIiwiZmlsZXMiOlt7ImJ5dGVzIjoxMjAwLCJwYXRoIjoiZGlzdC9pbmRleC5tanMiLCJzaGEyNTYiOiIxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIn0seyJieXRlcyI6OTAwLCJwYXRoIjoiZHJhZnR5YWsucGx1Z2luLmpzb24iLCJzaGEyNTYiOiIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyIn0seyJieXRlcyI6MzAwLCJwYXRoIjoicGFja2FnZS5qc29uIiwic2hhMjU2IjoiMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMyJ9XSwiaW50ZWdyaXR5Ijoic2hhNTEyLURZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVERZVEVTVEF3PT0iLCJuYW1lIjoiQGV4YW1wbGUvY2hhdCIsInZlcnNpb24iOiIxLjIuMyJ9"
+      },
+      "padToBytes": 1048577,
       "valid": false
     },
     {

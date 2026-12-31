@@ -1,0 +1,1194 @@
+{
+  "format": "draftyak.vectors.device-api.v1",
+  "description": "Switching a plugin off: the selection that the person saw, the answer at the next generation, and which answer belongs to which request.",
+  "cases": [
+    {
+      "id": "plugin-disable-request-without-registryId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-without-versionId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-without-registryGeneration",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-equal-ids",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-ids-of-another-plugin",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disable-request-lower-case-registryId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-short-registryId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "1JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-null-registryId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": null,
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-list-as-registryId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+        ],
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-lower-case-versionId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01jaz3w3b6q8m2v0g5t9k4x7rm",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-short-versionId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "1JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-null-versionId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": null,
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-list-as-versionId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-ids-as-list",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-positional",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": [
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        4
+      ],
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-pin",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-pluginId",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "pluginId": "channel-gmail"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-name",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "name": "DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-version",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "version": "1.0.0"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-path",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "path": "C:/DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-address",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "address": "owner@example.test"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-accounts",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "accounts": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-state",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "state": "disabled"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-intent",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "intent": "disable"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-with-reason",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "reason": "plugin_quarantined"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-smallest",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 1
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disable-request-generation-below-the-smallest",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-largest",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740990
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disable-request-generation-above-the-largest",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740991
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-negative",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": -1
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-fraction",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4.5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-text",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": "4"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-null",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": null
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-generation-list",
+      "action": "request",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": [
+          4
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-received-integral",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a342e307d",
+      "valid": true
+    },
+    {
+      "id": "plugin-disable-request-received-exponent",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a3465307d",
+      "valid": true
+    },
+    {
+      "id": "plugin-disable-request-received-fraction",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a342e357d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-received-unsafe",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a393030373139393235343734303939327d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-received-repeated",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a342c22726567697374727947656e65726174696f6e223a347d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-request-received-another-registry-id",
+      "action": "request",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a342c2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524b227d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-without-registryId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-without-versionId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-without-registryGeneration",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-equal-ids",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-ids-of-another-plugin",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-lower-case-registryId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01jaz3w3b6q8m2v0g5t9k4x7rj",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-short-registryId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "1JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-null-registryId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": null,
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-list-as-registryId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ"
+        ],
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-lower-case-versionId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01jaz3w3b6q8m2v0g5t9k4x7rm",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-short-versionId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "1JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-null-versionId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": null,
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-list-as-versionId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-ids-as-list",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ],
+        "registryGeneration": 5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-positional",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": [
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        5
+      ],
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-pin",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-pluginId",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "pluginId": "channel-gmail"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-name",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "name": "DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-version",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "version": "1.0.0"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-path",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "path": "C:/DYTEST"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-address",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "address": "owner@example.test"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-accounts",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "accounts": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RD"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-state",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "state": "disabled"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-intent",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "intent": "disable"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-with-reason",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "reason": "plugin_quarantined"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-smallest",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 2
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-generation-below-the-smallest",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 1
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-largest",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740991
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-generation-above-the-largest",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740992
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-negative",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": -1
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-fraction",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4.5
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-text",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": "4"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-null",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": null
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-generation-list",
+      "action": "response",
+      "route": "plugin-disable",
+      "value": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": [
+          4
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-received-integral",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a352e307d",
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-received-exponent",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a3565307d",
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-received-fraction",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a352e357d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-received-unsafe",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a393030373139393235343734303939327d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-received-repeated",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a352c22726567697374727947656e65726174696f6e223a357d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-received-another-registry-id",
+      "action": "response",
+      "route": "plugin-disable",
+      "receivedHex": "7b2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524a222c2276657273696f6e4964223a2230314a415a335733423651384d325630473554394b345837524d222c22726567697374727947656e65726174696f6e223a352c2272656769737472794964223a2230314a415a335733423651384d325630473554394b345837524b227d",
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-its-request",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-for-the-smallest-generation",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 2
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 1
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-for-the-largest-generation",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740991
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 9007199254740990
+      },
+      "valid": true
+    },
+    {
+      "id": "plugin-disabled-for-another-plugin",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-another-version",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RK",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-ids-in-the-wrong-order",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-the-asked-generation",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-the-generation-before",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 3
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-a-later-generation",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 6
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-an-answer-with-state",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5,
+        "state": "disabled"
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-an-answer-with-equal-ids",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-equal-ids",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-a-request-with-pin",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4,
+        "pin": "123456"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-generation-zero",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 1
+      },
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 0
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-no-answer",
+      "action": "plugin-disabled",
+      "answer": null,
+      "request": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 4
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disabled-for-no-request",
+      "action": "plugin-disabled",
+      "answer": {
+        "registryId": "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+        "versionId": "01JAZ3W3B6Q8M2V0G5T9K4X7RM",
+        "registryGeneration": 5
+      },
+      "request": null,
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-as-operation",
+      "action": "schema",
+      "schema": "OperationRequest",
+      "value": {
+        "kind": "plugin.disable",
+        "ids": [
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RJ",
+          "01JAZ3W3B6Q8M2V0G5T9K4X7RM"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-access-operation",
+      "action": "access",
+      "route": "new-operation",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": true
+      },
+      "operation": {
+        "kind": "plugin.disable"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-access-review",
+      "action": "access",
+      "route": "operation-review",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": true
+      },
+      "operation": {
+        "kind": "plugin.disable"
+      },
+      "valid": false
+    },
+    {
+      "id": "plugin-disable-access-challenge",
+      "action": "access",
+      "route": "challenge",
+      "peer": {
+        "role": "device",
+        "known": true,
+        "revoked": false,
+        "epoch": 1,
+        "confirmedEpoch": 1,
+        "capabilities": [
+          "read",
+          "draft",
+          "organize",
+          "approve",
+          "admin"
+        ],
+        "sidecarClaim": false,
+        "bootstrapDone": true
+      },
+      "operation": {
+        "kind": "plugin.disable"
+      },
+      "valid": false
+    }
+  ]
+}

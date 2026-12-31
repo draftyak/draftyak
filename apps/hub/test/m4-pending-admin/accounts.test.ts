@@ -1,3 +1,5 @@
+import { copyFileSync } from "node:fs";
+import path from "node:path";
 import { inspect } from "node:util";
 import type { OperationRequest, SignedEnvelope } from "@draftyak/protocol/device-api";
 import type { Account } from "@draftyak/protocol/entities/account";
@@ -24,7 +26,6 @@ const { FakeClock, settle } = await import("../kernel/fake-clock.ts");
 const { NativeAccounts } = await import("../../src/accounts/records.ts");
 const { Authorizer } = await import("../../src/authz/authorizer.ts");
 const { CredentialVault } = await import("../../src/credentials/vault.ts");
-const { NativeDraftRevisions } = await import("../../src/drafts/revisions.ts");
 const { EventLog } = await import("../../src/events/log.ts");
 const { createNativeApprovalsHandle } = await import(
 	"../../src/identity/native-account-approvals.ts"
@@ -35,9 +36,8 @@ const { createPendingAdminService } = await import("../../src/identity/pending-a
 const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { checkWait } = await import("../../src/kernel/clock.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
-const { NativeOutboxProposals, returnRevokedNativeOutboxInTransaction } = await import(
-	"../../src/outbox/propose.ts"
-);
+const { openEncrypted } = await import("../../src/store/open.ts");
+const { nativeBinding } = await import("../store/helpers.ts");
 const { checkChallenge } = await import("@draftyak/protocol/device-api");
 
 const ADDRESS = "dytest-kestrel@example.invalid";
@@ -86,7 +86,7 @@ afterEach(async () => {
 
 /** Stands in for a channel: one finished sign-in, and a purge that goes on after its account is gone. */
 function channel(f: Pick<ServiceFixture, "session" | "key" | "time" | "clock" | "device">) {
-	const { store, audit, devices, identity } = f.session;
+	const { store, audit, devices } = f.session;
 	const wall = (): number => f.time.wall;
 	const { ownerUserId, epoch } = devices.currentState();
 	const owner = ownerUserId ?? expect.unreachable("DYTEST owner missing");
@@ -94,13 +94,6 @@ function channel(f: Pick<ServiceFixture, "session" | "key" | "time" | "clock" | 
 	const accounts = new NativeAccounts(database, new EventLog(database, wall), audit, wall);
 	const authorizer = new Authorizer(devices);
 	const vault = new CredentialVault(store, audit, f.key, f.clock);
-	const revisions = new NativeDraftRevisions(store, audit, f.key, f.clock);
-	const outbox = new NativeOutboxProposals(
-		...([store, audit, f.key, revisions, devices] as const),
-		authorizer,
-		identity,
-		f.clock,
-	);
 	const write = <T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T =>
 		database.write((scope) => work(scope, database.sql(scope)));
 	const signIn = { peer: f.device.peer, version: 1, expiresAt: wall() + 600_000 };
@@ -163,10 +156,6 @@ function channel(f: Pick<ServiceFixture, "session" | "key" | "time" | "clock" | 
 		beginInTransaction(scope, { accountId, generation }) {
 			const { account: found } = saved(scope, accountId);
 			accounts.replace(scope, { ...found, status: "disconnecting" }, generation);
-			const sql = database.sql(scope);
-			const approved = "SELECT id FROM main.outbox WHERE account_id=? AND state='APPROVED'";
-			const ids = sql.all<{ id: string }>(approved, [accountId]).map(({ id }) => id);
-			returnRevokedNativeOutboxInTransaction(outbox, sql, ids, wall());
 		},
 		async run(accountId, signal) {
 			const stopped = new Promise((resolve) =>
@@ -208,6 +197,36 @@ function takenBack<T>(
 
 const connecting = (id: string): OperationRequest => ({ kind: "account.connect", ids: [id] });
 const disconnecting = (id: string): OperationRequest => ({ kind: "account.disconnect", ids: [id] });
+const message = (f: ServiceFixture, id: string) =>
+	f.session.store.read((db) =>
+		db.get<{ state: string }>("SELECT * FROM main.outbox WHERE id=?", [id]),
+	);
+/** Another program at work in the hub's files, or in a copy of them. */
+function elsewhere<T>(
+	f: ServiceFixture,
+	work: (db: ReturnType<typeof openEncrypted>) => T,
+	filename: string = f.files.database,
+): T {
+	const db = openEncrypted({ filename, nativeBinding }, f.key);
+	try {
+		return work(db);
+	} finally {
+		db.close();
+	}
+}
+const change = (f: ServiceFixture, sql: string): void => elsewhere(f, (db) => void db.exec(sql));
+/** Every row of every table. */
+const contents = (f: ServiceFixture, filename?: string): unknown =>
+	elsewhere(
+		f,
+		(db) =>
+			(
+				db
+					.prepare("SELECT name FROM main.sqlite_schema WHERE type='table' ORDER BY name")
+					.all() as { name: string }[]
+			).map(({ name }) => [name, db.prepare(`SELECT * FROM main."${name}" ORDER BY 1`).all()]),
+		filename,
+	);
 /** What the approval window does: request, review, check the challenge against it, sign. */
 function approval(
 	f: ServiceFixture,
@@ -507,7 +526,8 @@ describe("disconnecting an account", () => {
 
 		expect(await accept()).toEqual({ kind: "admin.v1", id });
 		expect(f.account(accountId).status).toBe("disconnecting");
-		expect(f.outbox(outbox).state).toBe("NEEDS_REAPPROVAL");
+		expect(f.outbox(outbox).state).toBe("CANCELLED");
+		expect(f.auditLog()).not.toContain("outbox.damaged");
 		expect(row(f, id)?.consumed_at).toBe(f.time.wall);
 		expect(f.auditLog()).toContain("admin.account_disconnect.approved");
 		resolve();
@@ -515,13 +535,110 @@ describe("disconnecting an account", () => {
 		expect(refusal(() => service.open(f.device.peer, disconnecting(accountId)))).toEqual(NOT_FOUND);
 	});
 
-	it("changes nothing when the channel leaves a waiting message or the account, or fails", async () => {
+	it.each([
+		["text", "payload='{}'"],
+		["tag", `mac='${"0".repeat(64)}'`],
+		["state", "state='SCHEDULED'"],
+	])("isn't held up by a waiting message with a changed %s", async (_name, change) => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const service = f.create({ disconnect: () => disconnect });
+		const [mine = "", other = ""] = [f.propose(), f.propose()];
+		const accountId = f.outbox(mine).snapshot.account;
+		f.session.store.write((tx) => tx.run(`UPDATE main.outbox SET ${change}`));
+		const [before, others] = [message(f, mine), message(f, other)];
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		expect(message(f, mine)).toEqual({ ...before, state: "CANCELLED" });
+		expect(message(f, other)).toEqual(others);
+		const log = f.auditLog().split("\n");
+		for (const action of ["outbox.damaged", "outbox.cancelled"])
+			expect(
+				log.filter((line) => line.includes(`"${action}"`)),
+				action,
+			).toEqual([expect.stringContaining(mine)]);
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+	});
+
+	it("goes through with the end of a damaged message, or neither of them", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		const waiting = f.propose();
+		const accountId = f.outbox(waiting).snapshot.account;
+		f.session.store.write((tx) => tx.run("UPDATE main.outbox SET payload='{}'"));
+		const files: string[] = [];
+		let before: unknown;
+		const write: AccountDisconnectPort["write"] = (work) => {
+			before = contents(f);
+			return disconnect.write((scope, sql) => {
+				const done = work(scope, sql);
+				// What stays on the disk of a hub that is killed at this moment.
+				const copy = path.join(f.files.scratch(), "draftyak.db");
+				for (const suffix of ["", "-wal"])
+					copyFileSync(`${f.files.database}${suffix}`, `${copy}${suffix}`);
+				files.push(copy);
+				return done;
+			});
+		};
+		const service = f.create({ disconnect: () => ({ ...disconnect, write }) });
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		change(
+			f,
+			`CREATE TRIGGER dytest_fault BEFORE INSERT ON audit_events
+ WHEN NEW.action='admin.account_disconnect.approved' BEGIN SELECT RAISE(ABORT,'DYTEST'); END`,
+		);
+		expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+		expect(files).toEqual([]);
+		expect(contents(f)).toEqual(before);
+		change(f, "DROP TRIGGER dytest_fault");
+
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		expect(files).toHaveLength(1);
+		expect(contents(f, files[0])).toEqual(before);
+		expect(message(f, waiting)).toMatchObject({ state: "CANCELLED" });
+		await expect.poll(() => purge.steps).toEqual([`run ${accountId}`, `gone ${accountId}`]);
+	});
+
+	it("is refused while the account has a message that nothing can end", async () => {
+		const f = await setup();
+		const { disconnect, purge } = channel(f);
+		let before: unknown;
+		const write: AccountDisconnectPort["write"] = (work) => {
+			before = contents(f);
+			return disconnect.write(work);
+		};
+		const service = f.create({ disconnect: () => ({ ...disconnect, write }) });
+		const waiting = f.propose();
+		const accountId = f.outbox(waiting).snapshot.account;
+		const { id, accept } = approval(f, service, disconnecting(accountId));
+		for (const [fault, repair] of [
+			[
+				"PRAGMA ignore_check_constraints=ON;UPDATE outbox SET state='DYTEST'",
+				"UPDATE outbox SET state='PENDING_APPROVAL'",
+			],
+			[
+				`CREATE TRIGGER dytest_fault AFTER UPDATE ON outbox WHEN NEW.state='CANCELLED'
+ BEGIN UPDATE outbox SET state='APPROVED' WHERE id=NEW.id; END`,
+				"DROP TRIGGER dytest_fault",
+			],
+		] as const) {
+			change(f, fault);
+			expect(await refusalOf(accept())).toEqual(UNAVAILABLE);
+			expect(contents(f)).toEqual(before);
+			change(f, repair);
+		}
+		expect(f.account(accountId).status).toBe("active");
+		expect(purge.steps).toEqual([]);
+		expect(await accept()).toEqual({ kind: "admin.v1", id });
+		expect(f.outbox(waiting).state).toBe("CANCELLED");
+	});
+
+	it("changes nothing when the channel leaves the account, or fails", async () => {
 		const f = await setup();
 		const { disconnect, purge } = channel(f);
 		const waiting = f.outbox(f.propose());
 		const faults: [string, Partial<AccountDisconnectPort>][] = [
-			[waiting.snapshot.account, {}],
-			[f.createAccount(), { beginInTransaction: () => {} }],
+			[waiting.snapshot.account, { beginInTransaction: () => {} }],
 			[f.createAccount(), { write: () => undefined as never }],
 			[
 				f.createAccount(),
