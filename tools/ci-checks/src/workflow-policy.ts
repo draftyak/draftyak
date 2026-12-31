@@ -2648,7 +2648,7 @@ const rustChecks: readonly YamlMap[] = [
 	{ if: cratesSelected, run: "cargo fetch --locked --manifest-path crates/Cargo.toml" },
 	{
 		if: cratesSelected,
-		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth",
+		run: "sudo apt-get update && sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb xauth dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0",
 	},
 	{
 		id: "desktop-app",

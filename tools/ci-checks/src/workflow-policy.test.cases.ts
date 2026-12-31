@@ -2187,6 +2187,7 @@ describe("workflow policy", () => {
 		["Rust checks replacement", "verify.ts --profile rust", "verify.ts --profile default"],
 		["Rust checks online", "          CARGO_NET_OFFLINE: 'true'\n", ""],
 		["Rust checks without a screen", "xvfb-run --auto-servernum node tools", "node tools"],
+		["no way to look at the app's window", " python3-gi gir1.2-atspi-2.0", ""],
 		[
 			"unlocked Rust download",
 			"cargo fetch --locked --manifest-path",
