@@ -84,7 +84,7 @@ function evaluate(vector: ApiCase): boolean {
 		case "export-status":
 			return checkExportStatus(
 				vector.status,
-				vector.context as { operation: string; device: string },
+				vector.context as { operation: string; device: string; channel: "email" | "chat" },
 			);
 		case "export-part":
 			return checkExportPart(vector.part, vector.request, vector.status);

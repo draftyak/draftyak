@@ -680,6 +680,116 @@
       "valid": true
     },
     {
+      "id": "message-link-address-three-dots",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/..."
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-three-dots-before-a-name",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/...b"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-two-dots-before-a-name",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/..b"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-one-dot-before-a-name",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/.well-known/x"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-dots-after-a-name",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a../b."
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-dots-between-slashes-in-the-query",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a?b/../c/%2e"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-dots-between-slashes-in-the-fragment",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a#b/../c/."
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-escaped-percent-before-2e",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/%252e/b"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-apostrophe-in-the-path",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a'b"
+      },
+      "valid": true
+    },
+    {
+      "id": "message-link-address-apostrophe-in-the-fragment",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/?a#'"
+      },
+      "valid": true
+    },
+    {
       "id": "message-link-address-empty",
       "action": "response",
       "route": "message-link",
@@ -1479,6 +1589,182 @@
         "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
         "link": 3,
         "address": "https://news.example.test/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-dots",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/../b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-dot",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/./b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-dots-first",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/../b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-dot-first",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/./b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-dots-at-the-end",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/.."
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-dot-at-the-end",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/."
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-dots-before-the-query",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/..?b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-dot-before-the-fragment",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/.#b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-escaped-dots",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/%2e%2e/b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-two-escaped-dots-in-either-case",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/%2E%2e/b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-dot-and-escaped-dot",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/.%2E/b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-escaped-dot-and-dot",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/%2e./b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-escaped-dot",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/a/%2e/b"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-one-escaped-dot-at-the-end",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/%2E"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-apostrophe-in-the-query",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/?q='x'"
+      },
+      "valid": false
+    },
+    {
+      "id": "message-link-address-apostrophe-after-a-second-question-mark",
+      "action": "response",
+      "route": "message-link",
+      "value": {
+        "messageId": "01JAZ3W3B6Q8M2V0G5T9K4X7RS",
+        "link": 3,
+        "address": "https://news.example.test/?a?'#b"
       },
       "valid": false
     },

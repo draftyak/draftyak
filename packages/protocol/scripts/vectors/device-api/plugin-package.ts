@@ -249,6 +249,7 @@ export function packageCases(): ApiCase[] {
 	const manifest = (label: string, value: unknown, to: ObjectValue = {}, valid = false): void =>
 		changed(`manifest-${label}`, { manifest: canonicalize(value) }, to, valid);
 	manifest("with-another-license", { ...packagedManifest, license: "MIT" }, {}, true);
+	manifest("that-breaks-its-own-contract", { ...packagedManifest, dytest: 1 }, {}, true);
 	manifest("of-another-plugin", { ...packagedManifest, id: "@example/other" });
 	manifest("without-id", without(packagedManifest, "id"));
 	manifest("of-another-version", { ...packagedManifest, version: "1.2.4" });

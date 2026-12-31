@@ -210,15 +210,27 @@ export function exportCases(): ApiCase[] {
 	] as const)
 		status(`ready-${label}`, { ...ready, remainingMs }, valid);
 
-	const owner = { operation: ready.id, device: ready.device };
+	const owner = { operation: ready.id, device: ready.device, channel: "email" };
 	for (const [label, value] of Object.entries({ preparing, ready, chat, failed })) {
-		bound(`its-device-${label}`, value, owner, true);
-		bound(`another-device-${label}`, value, { ...owner, device: SNAPSHOT_IDS.candidate });
-		bound(`another-operation-${label}`, value, { ...owner, operation: SNAPSHOT_IDS.login });
+		const own = { ...owner, channel: value === chat ? "chat" : "email" };
+		bound(`its-device-${label}`, value, own, true);
+		bound(`another-device-${label}`, value, { ...own, device: SNAPSHOT_IDS.candidate });
+		bound(`another-operation-${label}`, value, { ...own, operation: SNAPSHOT_IDS.login });
 	}
-	bound("swapped-ids", ready, { operation: owner.device, device: owner.operation });
-	bound("no-device", ready, { operation: owner.operation });
-	bound("no-operation", ready, { device: owner.device });
+	bound("swapped-ids", ready, { ...owner, operation: owner.device, device: owner.operation });
+	for (const member of Object.keys(owner)) bound(`no-${member}`, ready, without(owner, member));
+	// The files and the counts are those of the account's channel.
+	const everyBody = { bodies: counts.messages };
+	for (const [label, value, channel, valid] of [
+		["mail-files-of-a-chat-account", { ...ready, ...everyBody }, "chat", false],
+		["the-chat-file-of-a-mail-account", chat, "email", false],
+		["a-mail-account-with-every-body", { ...ready, ...everyBody }, "email", true],
+		["a-chat-account-in-preparation", { ...preparing, ...everyBody }, "chat", true],
+		["a-chat-account-in-preparation-without-a-body", preparing, "chat", false],
+		["a-chat-account-that-failed", failed, "chat", true],
+		["an-unknown-channel", failed, "sms", false],
+	] as const)
+		bound(label, value, { ...owner, channel }, valid);
 	bound("an-extra-member", ready, { ...owner, hub: "a".repeat(64) });
 	bound("a-status-without-device", without(ready, "device"), owner);
 	bound("an-invalid-status", { ...ready, files: [metadata, mbox] }, owner);

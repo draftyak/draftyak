@@ -43,6 +43,9 @@ describe("the address of a link over the device API", () => {
 			"HTTPS://News.Example.test",
 			"https://news.example.test:443/",
 			"https://news.example.test/a/../b",
+			"https://news.example.test/a/%2E%2e/b",
+			"https://news.example.test/a/.",
+			"https://news.example.test/?q='x'",
 			"https:\\\\news.example.test\\b",
 			"http://192.0.2.10:80",
 			"http://3221225994/",
@@ -52,10 +55,11 @@ describe("the address of a link over the device API", () => {
 		]) {
 			const { href } = new URL(written);
 			expect(href, written).not.toBe(written);
+			expect(takes(written), written).toBe(false);
 			expect(takes(href), written).toBe(true);
 		}
 	});
-	it("leads a browser to the host and port that a person reads in it", () => {
+	it("leads a browser to exactly the page that a person reads in it", () => {
 		let accepted = 0;
 		fc.assert(
 			fc.property(changedLinkAddress, (address) => {
@@ -63,8 +67,8 @@ describe("the address of a link over the device API", () => {
 				accepted++;
 				// A browser refuses some names, such as one with broken Punycode.
 				if (!URL.canParse(address)) return;
-				const { origin, username, password } = new URL(address);
-				expect(address.startsWith(`${origin}/`), address).toBe(true);
+				const { href, username, password } = new URL(address);
+				expect(href).toBe(address);
 				expect(username + password, address).toBe("");
 			}),
 			{ numRuns: 5_000 },

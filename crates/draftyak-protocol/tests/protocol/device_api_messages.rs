@@ -24,6 +24,8 @@ fn a_links_address_is_one_that_a_browser_takes_as_it_stands() {
         "http://192.0.2.10/",
         "http://192.0.2.10.example.test/",
         "https://[2001:db8::10]:8443/",
+        "https://news.example.test/.well-known/...?a/../b#/./c",
+        "https://news.example.test/a'b?c#'",
     ] {
         assert!(takes(address), "{address}");
     }
@@ -47,6 +49,12 @@ fn a_links_address_is_one_that_a_browser_takes_as_it_stands() {
         "https://news.example.1/",
         "file:///C:/DYTEST",
         "javascript:alert(1)//",
+        "https://news.example.test/a/../b",
+        "https://news.example.test/a/.%2E/b",
+        "https://news.example.test/a/%2e?b",
+        "https://news.example.test/a/..",
+        "https://news.example.test/.#a",
+        "https://news.example.test/?q='x'",
     ] {
         assert!(!takes(address), "{address}");
     }
