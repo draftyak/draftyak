@@ -535,6 +535,16 @@ describe("proposal restore in the original native write", () => {
 		expect(before.rows).toHaveLength(damaged.length);
 		const named = (tx: SqlTransaction) => damagedNativeOutboxForRestoreInTransaction(f.target, tx);
 		expect(f.store.write(named)).toBeUndefined();
+		// Asked for one at a time, it goes through all of them.
+		const visited: string[] = [];
+		for (let after: string | undefined = ""; after !== undefined; ) {
+			const from: string = after;
+			after = f.store.write((tx) =>
+				damagedNativeOutboxForRestoreInTransaction(f.target, tx, from, 1),
+			)?.after;
+			if (after !== undefined) visited.push(after);
+		}
+		expect(visited).toEqual([...damaged, ...sound.map(({ id }) => id)].sort());
 		f.wall = NOW + 86_400_000;
 		const restore = () => f.store.write((tx) => reductions.map((reduce) => reduce(f.target, tx)));
 		expect(restore()).toEqual([1, 1]);

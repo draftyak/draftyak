@@ -40,7 +40,7 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import { requireNativeOutboxCancelPermission } from "./cancel-permission.ts";
-import { endOfDamaged } from "./damaged-end.ts";
+import { CHECKED_AT_ONCE, endOfDamaged } from "./damaged-end.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import { sendEnding } from "./settle.ts";
 import { readSendAttemptInTransaction } from "./ticket-storage.ts";
@@ -924,9 +924,14 @@ export class NativeOutboxProposals {
 	}
 	/**
 	 * Names the first item that would make a restore of a backup made now refuse, as a ref of the log.
-	 * An item whose id can't be read has no name. Reads only.
+	 * An item whose id can't be read has no name. One call looks only at the next few after `after`,
+	 * and says in its answer where to go on. Reads only.
 	 */
-	damagedForRestoreInTransaction(tx: SqlTransaction): { readonly outbox?: string } | undefined {
+	damagedForRestoreInTransaction(
+		tx: SqlTransaction,
+		after = "",
+		limit: number = CHECKED_AT_ONCE,
+	): { readonly outbox?: string; readonly after?: string } | undefined {
 		this.#restoreReader(tx);
 		const refuses = (outboxId: string): boolean => {
 			try {
@@ -942,10 +947,15 @@ export class NativeOutboxProposals {
 			}
 		};
 		// Asked twice, because a read that failed only once looks like damage.
-		for (const { id: outboxId } of tx.all<{ id: string }>("SELECT id FROM main.outbox ORDER BY id"))
+		const items = tx.all<{ id: string }>(
+			"SELECT id FROM main.outbox WHERE id>? ORDER BY id LIMIT ?",
+			[after, limit],
+		);
+		for (const { id: outboxId } of items)
 			if (refuses(outboxId) && refuses(outboxId))
 				return Ulid.safeParse(outboxId).success ? { outbox: outboxId } : {};
-		return undefined;
+		const last = items[limit - 1];
+		return last && { after: last.id };
 	}
 	/**
 	 * Restriction only; the caller's own native write has just taken the approver's right. Says how
@@ -2363,12 +2373,14 @@ export function expireNativeOutboxPendingForRestoreInTransaction(
 ): number {
 	return apply(original.expirePendingForRestoreInTransaction, actual(target), [tx]);
 }
-/** Whether a restore of a backup made now would refuse a message, and which one comes first. */
+/** Whether a restore of a backup made now would refuse one of the next messages, and which first. */
 export function damagedNativeOutboxForRestoreInTransaction(
 	target: unknown,
 	tx: SqlTransaction,
-): { readonly outbox?: string } | undefined {
-	return apply(original.damagedForRestoreInTransaction, actual(target), [tx]);
+	after?: string,
+	limit?: number,
+): { readonly outbox?: string; readonly after?: string } | undefined {
+	return apply(original.damagedForRestoreInTransaction, actual(target), [tx, after, limit]);
 }
 /**
  * Returns the named items for a new approval, in the write that takes the right from the device that

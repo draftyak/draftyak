@@ -700,6 +700,10 @@ describe("approval storage restore in the original native write", () => {
 		});
 		const before = f.snapshot();
 		expect(f.damagedForBackup()).toBeUndefined();
+		const next = (after: string) =>
+			f.db.write((tx) => api.damagedNativeApprovalForRestoreInTransaction(f.reducer, tx, after, 1));
+		const first = next("")?.after ?? expect.unreachable("DYTEST approval missing");
+		expect([next(first), next(live.id)]).toEqual([{ after: live.id }, undefined]);
 		const reset = () =>
 			f.db.write((tx) => api.resetNativeApprovalStorageForRestoreInTransaction(f.reducer, tx));
 		expect(reset()).toBe(1);

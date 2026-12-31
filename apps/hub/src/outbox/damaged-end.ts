@@ -1,6 +1,9 @@
 import { AuditChain } from "../audit/chain.ts";
 import type { SqlReader } from "../store/store.ts";
 
+/** How many messages or approvals one step of a backup's check reads. The hub answers nobody during one. */
+export const CHECKED_AT_ONCE = 32;
+
 const lookup = AuditChain.prototype.lookup;
 const LAST_TWO =
 	"SELECT action FROM main.audit_events NOT INDEXED WHERE action LIKE ? AND json_extract(refs,?)=? ORDER BY seq DESC LIMIT 2";
