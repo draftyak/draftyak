@@ -192,6 +192,12 @@ export const clauses: readonly Clause[] = [
 				"detects row tampering and truncation against the committed head",
 				"rejects the wrong HMAC key and arbitrary content metadata",
 			),
+			hub(
+				"audit/checked-rows-model",
+				"answers as one that reads every row (history 1)",
+				"answers as one that reads every row (history 2)",
+				"answers as one that reads every row (history 3)",
+			),
 		],
 		[
 			"bounded",
@@ -1308,6 +1314,7 @@ export const clauses: readonly Clause[] = [
 		hub(
 			"recovery/native-backup-images.heavy",
 			"produces immutable digest metadata and ciphertext recoverable only by the original Store key",
+			"reads the whole audit log before it copies it, and the copy's too, whatever was checked before",
 		),
 		hub(
 			"recovery/native-backup-preparation.heavy",
@@ -1332,9 +1339,12 @@ export const clauses: readonly Clause[] = [
 		"Approval property model: valid/forged/replayed/expired/revoked/wrong-PIN/epoch/time statements",
 		{
 			item: "M2.21",
-			gap: "no test runs random histories of proposals and statements against the verifier",
-			files: ["apps/hub/test/model/approval-commands.test.ts"],
+			gap: "a run plays only twelve random histories of approvals: no workflow plays 500 of them, and no nightly run 10,000",
 		},
+		hub(
+			"model/approval-commands",
+			"stores after every step of a random approval history what the rules say",
+		),
 		hub(
 			"outbox/verifier",
 			"stores the owner vote without passing a two-user threshold or counting it twice",
@@ -1583,6 +1593,11 @@ export const clauses: readonly Clause[] = [
 		[
 			"Audit tampering detected",
 			hub("store/audit", "detects row tampering and truncation against the committed head"),
+			hub(
+				"audit/checked-rows",
+				"that another program made between two transactions",
+				"that something wrote into the file past SQLite",
+			),
 		],
 		[
 			"no SQLite header",
@@ -1676,7 +1691,15 @@ export const clauses: readonly Clause[] = [
 	),
 	waiting(
 		"Older whole-file rollback and restored scheduled items never send",
-		{ item: "M2.21", gap: "no test puts an older copy of the whole database back" },
+		{
+			item: "M2.21",
+			gap: "the tests that put an older copy of the whole database back look only at the store and its audit log, not at what the hub would send then",
+		},
+		hub(
+			"audit/checked-rows",
+			"is found in one transaction when the whole file is set back or swapped",
+			"is found in two transactions when the whole file is set back or swapped",
+		),
 		hub(
 			"recovery/native-restore-install.heavy",
 			"holds nothing approved, claimable or connected from the archive",
@@ -1834,6 +1857,7 @@ export const clauses: readonly Clause[] = [
 				"plugins/activation/service",
 				"needs the review, a fresh file check and the owner's approval, in that order",
 				"refuses a file changed after the review",
+				"can't be switched on or run, even with every row of one that is on",
 			),
 			hub(
 				"installer/native-app-admission.heavy",
