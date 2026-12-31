@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { stopNativeOutboxItems } from "../../../src/outbox/void.ts";
-import type { SwitchedOffInstance } from "../../../src/plugins/activation/index.ts";
+import { endNativePluginSends } from "../../../src/outbox/void-triggers.ts";
 import {
 	type Fixture,
 	fixture as outboxFixture,
@@ -179,10 +178,7 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 			});
 			const [f] = hubs.slice(-1);
 			if (!f) throw new Error("DYTEST outbox missing");
-			const stopped: unknown[] = [];
-			world.switchedOff = ({ pluginInstanceId }: SwitchedOffInstance) => {
-				stopped.push(stopNativeOutboxItems(f.target, { pluginInstanceId }, "plugin_quarantined"));
-			};
+			world.switchedOff = endNativePluginSends(f.target).switchedOff;
 			await world.switchOn(gmail);
 			const instance = world.active(gmail);
 			if (!instance) throw new Error("DYTEST plugin off");
@@ -194,12 +190,12 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 					const { state, payload } = itemRow(f, id);
 					return [state, (JSON.parse(String(payload)) as { stateReason: unknown }).stateReason];
 				});
-			return { world, f, instance, mine, stopped, states };
+			return { world, f, instance, mine, states };
 		}
 		const quarantined = ["NEEDS_REAPPROVAL", "plugin_quarantined"];
 
 		it("stop exactly those of that plugin", async () => {
-			const { world, f, instance, mine, stopped, states } = await sending();
+			const { world, f, instance, mine, states } = await sending();
 			const items = [
 				proposal(f, mine),
 				await approve(f, "now", mine),
@@ -210,7 +206,6 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 
 			world.switchOff("quarantine", gmail, 1);
 			const after = [quarantined, quarantined, ["APPROVED", null]];
-			expect(stopped).toEqual([{ voided: 2, damaged: 0 }]);
 			expect(states(items)).toEqual(after);
 			await world.switchOn(gmail);
 			expect(world.active(gmail)).toEqual({ ...instance, generation: 3 });
@@ -218,14 +213,13 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 		});
 
 		it("don't keep the plugin off because of a damaged one, which still can't be sent", async () => {
-			const { world, f, mine, stopped, states } = await sending();
+			const { world, f, mine, states } = await sending();
 			const damaged = await approve(f, "now", mine);
 			const other = await approve(f, "now", mine);
 			f.native.store.write((sql) =>
 				sql.run("UPDATE main.outbox SET mac=? WHERE id=?", ["0".repeat(64), damaged.id]),
 			);
 			world.switchOff("disable", gmail, 1);
-			expect(stopped).toEqual([{ voided: 1, damaged: 1 }]);
 			await world.switchOn(gmail);
 			expect(world.active(gmail)?.generation).toBe(3);
 			expect(states([damaged, other])).toEqual([["APPROVED", null], quarantined]);
@@ -233,13 +227,12 @@ describe("the services behind a plugin's accounts", { concurrent: false }, () =>
 		});
 
 		it("keep the plugin off for as long as they can't be stopped", async () => {
-			const { world, f, mine, stopped, states } = await sending();
+			const { world, f, mine, states } = await sending();
 			const items = [await approve(f, "now", mine)];
 			const generation = () => world.registry.get(gmail.id)?.generation;
 			withFault(f, "UPDATE ON main.outbox", () => world.switchOff("disable", gmail, 1));
-			expect([generation(), stopped, states(items)]).toEqual([2, [], [["APPROVED", null]]]);
+			expect([generation(), states(items)]).toEqual([2, [["APPROVED", null]]]);
 			await world.switchOn(gmail);
-			expect(stopped).toEqual([{ voided: 1, damaged: 0 }]);
 			expect(states(items)).toEqual([quarantined]);
 		});
 	});
