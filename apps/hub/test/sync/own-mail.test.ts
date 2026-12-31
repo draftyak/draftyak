@@ -323,6 +323,15 @@ describe("a thread with the owner's own mail", () => {
 		});
 	});
 
+	it.each(["Reply-To", "Cc"])("doesn't take a Kelvin sign in %s for a k", async (field) => {
+		open();
+		const [to, other] = ["kim@example.invalid", "\u212Aim@example.invalid"];
+		expect(other.toLowerCase()).toBe(to);
+		const { messageId } = await receive("own", 1000, { ...SENT, to });
+		await receive("newest", 2000, { from: to, headers: [`${field}: ${other}`] });
+		expect(started(messageId, "reply-all").revision.content).toMatchObject({ to: [to], cc: [] });
+	});
+
 	it("passes over newer mail that lies in the trash or in spam", async () => {
 		open();
 		const own = await receive("own", 1000, SENT);
