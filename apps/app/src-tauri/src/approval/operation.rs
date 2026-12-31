@@ -128,7 +128,7 @@ impl Kind {
             Self::BindAddressAdd => "Open an address for devices",
             Self::AdvertisedAddressesSet => "Set the addresses in pairing codes",
             Self::DeviceCapabilities => "Give a device more rights",
-            Self::DataExport => "Export a mailbox",
+            Self::DataExport => "Export an account",
             Self::DataBackup => "Back up this hub",
             Self::PluginInstall => "Install a plugin",
             Self::PluginUpgrade => "Update a plugin",
@@ -179,7 +179,7 @@ impl Kind {
             }
             Self::AdvertisedAddressesSet => "New pairing codes follow this setting now.",
             Self::DeviceCapabilities => "The device has the rights that were shown.",
-            Self::DataExport => "The hub accepted this and prepares the two files.",
+            Self::DataExport => "The hub accepted this and prepares the export.",
             Self::DataBackup => {
                 "The hub accepted this and makes the backup. DraftYak asks where to save it once it \
                  is ready."
@@ -498,7 +498,7 @@ impl Operation {
             Kind::BindAddressAdd => network::open_address(subject)?,
             Kind::AdvertisedAddressesSet => network::code_addresses(subject)?,
             Kind::DeviceCapabilities => more_rights(subject, clock)?,
-            Kind::DataExport => export::mailbox(subject)?,
+            Kind::DataExport => export::account(subject)?,
             Kind::DataBackup if subject["scope"] == "backup" => vec![Block::Text {
                 text: "The hub makes one encrypted backup of all that it keeps itself, such as \
                        accounts, devices, drafts and settings. Your mail and chats aren't in it: a \
