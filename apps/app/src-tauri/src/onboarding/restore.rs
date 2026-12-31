@@ -364,7 +364,7 @@ impl Panel for RestorePanel {
                     vec![text(if stopping {
                         "DraftYak stops and clears what it had begun."
                     } else {
-                        "DraftYak checks the whole backup and makes your hub from it. A large backup takes some minutes. Leave this window open: if you close it, DraftYak stops and changes nothing."
+                        "DraftYak checks the whole backup and makes your hub from it. A large backup takes some minutes. Leave this window open: if you close it, DraftYak stops and clears what it had begun."
                     })],
                     vec![Button {
                         enabled: !stopping,

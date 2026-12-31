@@ -411,7 +411,7 @@ async fn the_owner_can_call_it_off_at_every_step() {
     );
     again(change(&mut stopped).await);
     assert_eq!(shown(&stopped)["title"], "Open your backup");
-    assert!(problem(&stopped).contains("nothing was changed"));
+    assert!(problem(&stopped).contains("cleared what it had begun"));
     assert!(computer.is_untouched());
 
     // Another matter took the window, or its owner closed it.
