@@ -30,7 +30,10 @@ const INVALID = error(400, "INVALID_REQUEST");
 const FORBIDDEN = error(403, "FORBIDDEN");
 const NOT_FOUND = error(404, "NOT_FOUND");
 const UNAVAILABLE = error(503, "UNAVAILABLE");
-const propose = (text = `DYTEST ${randomUUID()}`): NativeProposalRecord =>
+// Letters only: a random id's digits can pass for a card number, which adds a flag.
+const letters = (): string =>
+	randomUUID().replace(/\d/g, (digit) => "ghijklmnop".charAt(Number(digit)));
+const propose = (text = `DYTEST ${letters()}`): NativeProposalRecord =>
 	api.propose(api.box.create(emailContent({ body: text }), { flags: [FLAG] }));
 const item = (record: NativeProposalRecord): object => ({
 	id: record.id,
