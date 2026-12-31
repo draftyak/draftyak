@@ -403,11 +403,14 @@ export function consumingSpikes(
 
 // A spike's notes and evidence, which its unit tests read, whatever their type: a change to that spike.
 const spikeRecords = /^spikes\/[^/]+\/(?:notes|evidence)\//i;
-// Markdown and the community files without an extension, but for a spike's notes and evidence. A
-// reserved path counts only as Markdown, so any other change to one runs the full CI, the reserved job
-// included.
+// The pages that a unit test reads: tools/verify compares this one with its map of M2's tests.
+const testedPages = new Set(["docs/roadmap/m2.md"]);
+// Markdown and the community files without an extension, but for a spike's notes and evidence and the
+// tested pages. A reserved path counts only as Markdown, so any other change to one runs the full CI,
+// the reserved job included.
 export function isDocs(file: string): boolean {
 	if (spikeRecords.test(file)) return false;
+	if (testedPages.has(file)) return false;
 	if (/\.md$/i.test(file)) return true;
 	if (reservedWord.test(file)) return false;
 	return communityFiles.has(file);
