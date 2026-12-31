@@ -77,7 +77,9 @@ export interface NativeBackupFixture {
 }
 
 /** A genuine original Session and real TLS owner; synthetic account DATA confers no authority. */
-export async function nativeBackupFixture(): Promise<NativeBackupFixture> {
+export async function nativeBackupFixture(
+	channel: "email" | "chat" = "email",
+): Promise<NativeBackupFixture> {
 	const storage = sessionFixture("draftyak-native-backup-");
 	const key = storage.key();
 	let wall = Date.now(),
@@ -190,7 +192,6 @@ export async function nativeBackupFixture(): Promise<NativeBackupFixture> {
 				id: newId(wall),
 				userId: native.owner(connected),
 				pluginInstanceId: newId(wall),
-				channel: "email",
 				alias: "dytest-backup",
 				mode: "read_only",
 				status: "active",
@@ -198,7 +199,9 @@ export async function nativeBackupFixture(): Promise<NativeBackupFixture> {
 				historyLimitDays: 30,
 				disclosureVersion: 1,
 				createdAt: wall,
-				address: "dytest-backup@example.invalid",
+				...(channel === "email"
+					? { channel, address: "dytest-backup@example.invalid" }
+					: { channel, teamId: "DYTEST-team", selfUserId: "DYTEST-user" }),
 			}),
 		);
 		const open = (): BackupReview => {

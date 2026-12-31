@@ -120,14 +120,39 @@ describe("Gmail polling retry DATA", () => {
 		}
 	});
 
-	it("does not mistake local quota bounds or other error codes for polling rate limits", () => {
+	it("waits as long as it may after an exceeded limit, and longer if the provider says so", () => {
+		for (const attempt of [1, 7]) {
+			expect(planGmailPollRetry({ code: "QUOTA_EXCEEDED" }, { ...initial, attempt })).toEqual({
+				kind: "retry",
+				delayMs: 900_000,
+				retryAtMs: 901_000,
+			});
+		}
+		expect(
+			planGmailPollRetry({ code: "QUOTA_EXCEEDED", retryAfterMs: 2_000_000 }, initial),
+		).toEqual({ kind: "retry", delayMs: 2_000_000, retryAtMs: 2_001_000 });
+		expect(
+			planGmailPollRetry({ code: "QUOTA_EXCEEDED" }, initial, { maxBackoffMs: 45_000 }),
+		).toEqual({ kind: "retry", delayMs: 45_000, retryAtMs: 46_000 });
+		expect(planGmailPollRetry({ code: "QUOTA_EXCEEDED" }, { ...initial, attempt: 8 })).toEqual({
+			kind: "stop",
+			reason: "attempts-exhausted",
+		});
+	});
+
+	it("takes no refusal of Google for the end of a sign-in", () => {
+		for (const code of ["AUTH_EXPIRED", "PERMISSION_DENIED"] as const)
+			for (const attempt of [1, 2, 7, 8])
+				expect(planGmailPollRetry({ code }, { ...initial, attempt })).toEqual(
+					planGmailPollRetry(transient, { ...initial, attempt }),
+				);
+	});
+
+	it("does not mistake other error codes for polling limits", () => {
 		const codes: ErrorData["code"][] = [
-			"AUTH_EXPIRED",
 			"AUTH_REVOKED",
-			"QUOTA_EXCEEDED",
 			"CURSOR_EXPIRED",
 			"NOT_FOUND",
-			"PERMISSION_DENIED",
 			"INVALID_INPUT",
 			"UNSUPPORTED",
 			"SEND_REJECTED",
@@ -257,7 +282,7 @@ describe("Gmail polling retry DATA", () => {
 		const options = Object.freeze({ maxAttempts: 8, maxBackoffMs: 900_000 });
 		const result = planGmailPollRetry(error, state, options);
 		expect(Object.isFrozen(result)).toBe(true);
-		expect(Object.isFrozen(planGmailPollRetry({ code: "QUOTA_EXCEEDED" }, state))).toBe(true);
+		expect(Object.isFrozen(planGmailPollRetry({ code: "AUTH_REVOKED" }, state))).toBe(true);
 		const restoredError: ErrorData = JSON.parse(JSON.stringify(error));
 		const restoredState: State = JSON.parse(JSON.stringify(state));
 		expect(planGmailPollRetry(restoredError, restoredState, { ...options })).toEqual(result);

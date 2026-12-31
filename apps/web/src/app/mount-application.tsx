@@ -8,6 +8,7 @@ import { createReviewController } from "../approvals/review-controller.ts";
 import { createDraftController } from "../composer/draft-controller.ts";
 import { createConversationController } from "../conversation/conversation-controller.ts";
 import { createConversationsController } from "../inbox/conversations-controller.ts";
+import { createMailSearchController } from "../inbox/mail-search-controller.ts";
 import { createEventSession } from "../platform/event-session.ts";
 import { createHubConnection } from "../platform/hub-connection.ts";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
@@ -39,13 +40,14 @@ export function mountApplication(
 	const mail: MailControllers = Object.freeze({
 		conversations: createConversationsController(client),
 		conversation: createConversationController(client),
+		search: createMailSearchController(client),
 		drafts,
 		review: createReviewController({
 			client,
 			...createReviewReaders({ platform: hub.platform, baseUrl }),
 		}),
 	});
-	const parts = [mail.conversations, mail.conversation, drafts, mail.review];
+	const parts = [mail.conversations, mail.conversation, mail.search, drafts, mail.review];
 	const guard = createAddressGuard({
 		ask: askForAddress,
 		shown: () => ({
@@ -76,12 +78,13 @@ export function mountApplication(
 	/** A hidden view can't follow the choice, and it shouldn't go on reading another account. */
 	function leaveFormerAccount(): void {
 		const accountId = chosen.getSnapshot()?.account.id ?? null;
-		const { conversations, conversation, review } = mail;
+		const { conversations, conversation, search, review } = mail;
 		if (conversations.getSnapshot().accountId !== accountId) {
 			conversations.selectAccount(null);
 			conversation.open(null);
 			drafts.open(null, null);
 		}
+		if (search.getSnapshot().accountId !== accountId) search.selectAccount(null);
 		if (review.getSnapshot().accountId !== accountId) review.select(null);
 	}
 

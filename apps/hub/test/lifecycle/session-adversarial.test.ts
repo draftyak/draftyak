@@ -313,13 +313,16 @@ describe("first run", () => {
 				["gmailcredentials"],
 				["gmailpoll"],
 				["gmailconnections"],
+				["gmailsends"],
 				["contacts"],
 				["draftruns"],
 				["providerconsents"],
 				["hubkeys"],
+				["gmailretention"],
 				["content"],
 				["rawcontent"],
 				["chatcontent"],
+				["gmailsync"],
 			]);
 		} finally {
 			spy.mockRestore();

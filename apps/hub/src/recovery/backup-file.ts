@@ -30,10 +30,10 @@ const typedArray = Object.getPrototypeOf(Uint8Array.prototype);
 const byteLength = Object.getOwnPropertyDescriptor(typedArray, "byteLength")?.get;
 const backing = Object.getOwnPropertyDescriptor(typedArray, "buffer")?.get;
 const setBytes = Uint8Array.prototype.set;
-const same = (a: BigIntStats, b: BigIntStats): boolean =>
+export const same = (a: BigIntStats, b: BigIntStats): boolean =>
 	a.dev === b.dev && a.ino === b.ino && a.ino !== 0n;
 
-function folderName(value: unknown): string {
+export function folderName(value: unknown): string {
 	if (
 		typeof value !== "string" ||
 		!value.isWellFormed() ||
@@ -54,7 +54,7 @@ function privateMode(info: BigIntStats, mode: bigint): boolean {
 	);
 }
 
-function directory(folder: string, previous?: BigIntStats): BigIntStats {
+export function directory(folder: string, previous?: BigIntStats): BigIntStats {
 	const info = lstatSync(folder, { bigint: true });
 	if (
 		!info.isDirectory() ||
@@ -69,7 +69,7 @@ function directory(folder: string, previous?: BigIntStats): BigIntStats {
 	return info;
 }
 
-function regular(info: BigIntStats): void {
+export function regular(info: BigIntStats): void {
 	if (
 		!info.isFile() ||
 		info.isSymbolicLink() ||
@@ -80,7 +80,7 @@ function regular(info: BigIntStats): void {
 		throw new RecoveryCapsuleFileError();
 }
 
-function absent(filename: string): void {
+export function absent(filename: string): void {
 	try {
 		lstatSync(filename);
 	} catch (error) {

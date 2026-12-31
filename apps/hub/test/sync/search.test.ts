@@ -95,7 +95,84 @@ describe("a search", () => {
 			"alpha'; DROP TABLE content_parsed_messages; --",
 		])
 			expect(found(box, query), query).toEqual([]);
-		expect(found(box, Array.from({ length: 128 }, () => "o").join(" "))).toEqual([]);
+	});
+
+	it("takes at most 32 words, or 16 parts of words such as addresses", async () => {
+		const box = await f.mailbox();
+		const letters = (count: number, between: string): string =>
+			Array(count).fill("o").join(between);
+		const [id] = box.seed([{ thread: "a", at: 1, mail: text(letters(200, " ")) }]);
+		for (const query of [
+			letters(32, " "),
+			letters(16, "."),
+			`${letters(8, "-")} ${letters(8, "@")}`,
+			`${letters(16, " ")} ${letters(8, ".")}`,
+		])
+			expect(found(box, query), query).toEqual([id]);
+		for (const query of [
+			letters(33, " "),
+			letters(17, "."),
+			`${letters(16, ".")} o`,
+			letters(128, "."),
+		])
+			expect(() => box.search(query), query).toThrow("Parsed content unavailable");
+	});
+
+	it("finds the words on both sides of a NUL in a header", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([
+			{
+				thread: "a",
+				at: 1,
+				mail: {
+					subject: "alpha\0beta",
+					from: [{ address: "sender@mail.invalid", name: "\0gamma\0delta" }],
+				},
+			},
+		]) as [string];
+		for (const query of ["alpha", "beta", "gamma", "delta"])
+			expect(found(box, query), query).toEqual([id]);
+		// Where the text goes on after a NUL, SQLite no longer counts it.
+		expect(
+			f.session.store.read((sql) =>
+				sql.get(
+					"SELECT instr(subject,char(0)) AS subject,instr(addresses,char(0)) AS addresses FROM main.content_parsed_messages WHERE message_id=?",
+					[id],
+				),
+			),
+		).toEqual({ subject: 0, addresses: 0 });
+	});
+
+	it("leaves out a mail without a record of what delivered it, like every list", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([{ thread: "a", at: 1, mail: text("needle") }]) as [string];
+		const old = newId();
+		f.session.store.write((tx) => {
+			const row = (table: string, key: string): Record<string, string | number | null> =>
+				tx.get(`SELECT * FROM main.${table} WHERE ${key}=?`, [id]) ?? {};
+			const { seq: _, ...parsed } = row("content_parsed_messages", "message_id");
+			const mail = row("content_messages", "id");
+			for (const [table, values] of [
+				[
+					"content_messages",
+					{
+						...mail,
+						id: old,
+						provider_id: "DYTEST-old",
+						received_at: null,
+						ingress_source_id: null,
+					},
+				],
+				["content_parsed_messages", { ...parsed, message_id: old, provider_id: "DYTEST-old" }],
+			] as const)
+				tx.run(
+					`INSERT INTO main.${table}(${Object.keys(values).join()}) VALUES(${Object.keys(values)
+						.map(() => "?")
+						.join()})`,
+					Object.values(values),
+				);
+		});
+		expect(found(box)).toEqual([id]);
 	});
 
 	it("finds nothing for a word in which the index knows no letter", async () => {
@@ -136,7 +213,7 @@ describe("a search", () => {
 		}
 	});
 
-	it("stays inside the account, its owner and its current generation", async () => {
+	it("stays inside the account, its owner and the current copy of its mailbox", async () => {
 		const [mine, other] = [await f.mailbox(), await f.mailbox()];
 		const seed = { thread: "a", mail: text("needle") };
 		const own = mine.seed([{ ...seed, at: 1 }]);
@@ -146,6 +223,8 @@ describe("a search", () => {
 		expect(() => other.search("needle")).toThrow("Parsed content unavailable");
 		expect(found(mine)).toEqual(own);
 		await mine.renew();
+		expect(found(mine)).toEqual(own);
+		await mine.renewEmpty();
 		const next = mine.seed([{ ...seed, at: 0 }]);
 		expect(found(mine)).toEqual(next);
 		const stored = f.session.store.read((sql) =>

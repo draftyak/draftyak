@@ -10,6 +10,13 @@ import {
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { Ulid } from "@draftyak/protocol/scalars";
 import type * as z from "zod";
+import {
+	AccountPage,
+	answersStart,
+	GmailFlowStart,
+	GmailFlowStatus,
+	MailboxPage,
+} from "../gmail-connection/gmail-records.ts";
 import type { SpaPlatform } from "../platform/spa-platform.ts";
 import type {
 	DesktopBridge,
@@ -38,7 +45,10 @@ export type DesktopErrorCode =
 	| "FORBIDDEN"
 	| "NOT_FOUND"
 	| "INVALID_RESPONSE"
-	| "UNAVAILABLE";
+	/** The hub answered that it cannot do this now, as a locked hub does. */
+	| "UNAVAILABLE"
+	/** No answer came back from the hub at all. */
+	| "UNREACHABLE";
 
 export class DesktopPlatformError extends Error {
 	readonly code: DesktopErrorCode;
@@ -50,7 +60,7 @@ export class DesktopPlatformError extends Error {
 	}
 }
 
-export type DesktopReviewResult = "opened" | "FORBIDDEN" | "STALE" | "UNAVAILABLE";
+export type DesktopReviewResult = "opened" | "FORBIDDEN" | "NOT_PROVIDED" | "STALE" | "UNAVAILABLE";
 
 /** Reads for the desktop screens. Every answer is checked DATA about the hub, never authority. */
 export interface DesktopHub {
@@ -59,6 +69,12 @@ export interface DesktopHub {
 	pageDevices(afterId: string | null, signal: AbortSignal): Promise<DevicePage>;
 	listPlugins(signal: AbortSignal): Promise<PluginList>;
 	pageAudit(beforeId: string | null, signal: AbortSignal): Promise<AuditPage>;
+	pageAccounts(afterId: string | null, signal: AbortSignal): Promise<AccountPage>;
+	pageMailboxes(afterId: string | null, signal: AbortSignal): Promise<MailboxPage>;
+	/** This device's newest sign-in, also once it ended; null when it has none. */
+	gmailFlow(signal: AbortSignal): Promise<GmailFlowStatus | null>;
+	startGmailFlow(start: GmailFlowStart, signal: AbortSignal): Promise<GmailFlowStatus>;
+	cancelGmailFlow(flowId: string, signal: AbortSignal): Promise<GmailFlowStatus>;
 	openReview(review: DesktopReview, signal: AbortSignal): Promise<DesktopReviewResult>;
 }
 
@@ -80,7 +96,9 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	pageConversations: INBOX_RESPONSE_BYTES,
 	pageMessages: INBOX_RESPONSE_BYTES,
 	getMessageBody: INBOX_RESPONSE_BYTES,
+	searchMail: INBOX_RESPONSE_BYTES,
 	pageAccounts: 1_048_576,
+	pageMailboxes: 16_384,
 	getAccount: 1_048_576,
 	getSchedulingNotice: 4096,
 	acknowledgeSchedulingNotice: 4096,
@@ -95,10 +113,14 @@ const REPLY_BYTES: Readonly<Record<DesktopOperation, number>> = Object.freeze({
 	requestDraftSend: DRAFT_RESPONSE_BYTES,
 	pageOutboxItems: INBOX_RESPONSE_BYTES,
 	getOutboxItem: INBOX_RESPONSE_BYTES,
+	startGmailFlow: 4096,
+	getGmailFlow: 4096,
+	cancelGmailFlow: 4096,
 });
 /** The only requests with a body, and how large each may be. */
 const REQUEST_BYTES: ReadonlyMap<DesktopOperation, number> = new Map([
 	["putOwnerSettings", 4096],
+	["searchMail", 4096],
 	["saveDraftRevision", DRAFT_REQUEST_BYTES],
 	["startReplyDraft", DRAFT_COMMAND_BYTES],
 	["discardDraft", DRAFT_COMMAND_BYTES],
@@ -109,6 +131,7 @@ const REQUESTS: ReadonlyMap<string, DesktopOperation> = new Map([
 	["GET /api/v1/settings", "getOwnerSettings"],
 	["PUT /api/v1/settings", "putOwnerSettings"],
 	["GET /api/v1/accounts", "pageAccounts"],
+	["POST /api/v1/search", "searchMail"],
 	["GET /api/v1/scheduling/notice", "getSchedulingNotice"],
 	["PUT /api/v1/scheduling/notice", "acknowledgeSchedulingNotice"],
 	["GET /api/v1/scheduling/outbox", "pageScheduledSends"],
@@ -147,6 +170,8 @@ const FAILURES: ReadonlyMap<number, DesktopErrorCode> = new Map([
 ]);
 const REVIEW_RESULTS: ReadonlyMap<unknown, DesktopReviewResult> = new Map([
 	["opened", "opened"],
+	// The request itself was checked here, so what the hub refuses is its kind.
+	["INVALID_REQUEST", "NOT_PROVIDED"],
 	["FORBIDDEN", "FORBIDDEN"],
 	["POLICY_DENIED", "FORBIDDEN"],
 	["NOT_FOUND", "STALE"],
@@ -249,7 +274,12 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 		body: Uint8Array | null,
 		active: AbortSignal,
 	): Promise<OwnedReply> {
-		const reply = await bridge.request(Object.freeze({ operation, id, before, body }), active);
+		let reply: DesktopReply;
+		try {
+			reply = await bridge.request(Object.freeze({ operation, id, before, body }), active);
+		} catch {
+			return refuse(active.aborted ? "UNAVAILABLE" : "UNREACHABLE");
+		}
 		return active.aborted ? refuse("UNAVAILABLE") : ownReply(reply, operation);
 	}
 
@@ -273,6 +303,32 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 		listPlugins: (signal: AbortSignal) => read("listPlugins", null, PluginList, signal),
 		pageAudit: (beforeId: string | null, signal: AbortSignal) =>
 			read("pageAudit", beforeId, AuditPage, signal),
+		pageAccounts: (afterId: string | null, signal: AbortSignal) =>
+			read("pageAccounts", afterId, AccountPage, signal),
+		pageMailboxes: (afterId: string | null, signal: AbortSignal) =>
+			read("pageMailboxes", afterId, MailboxPage, signal),
+		gmailFlow: (signal: AbortSignal) =>
+			read("getGmailFlow", null, GmailFlowStatus, signal).catch((error: unknown) => {
+				if (error instanceof DesktopPlatformError && error.code === "NOT_FOUND") return null;
+				throw error;
+			}),
+		startGmailFlow: (start: GmailFlowStart, signal: AbortSignal) =>
+			own(signal, async (active) => {
+				const request = GmailFlowStart.safeParse(start);
+				if (!request.success) return refuse("INVALID_REQUEST");
+				const body = new TextEncoder().encode(JSON.stringify(request.data));
+				const reply = await invoke(
+					{ operation: "startGmailFlow", id: null, before: null },
+					body,
+					active,
+				);
+				const flow = checked(GmailFlowStatus, reply);
+				return answersStart(request.data, flow) ? flow : refuse("INVALID_RESPONSE");
+			}),
+		cancelGmailFlow: async (flowId: string, signal: AbortSignal) => {
+			const flow = await read("cancelGmailFlow", flowId, GmailFlowStatus, signal);
+			return flow.id === flowId ? flow : refuse("INVALID_RESPONSE");
+		},
 		openReview: (review: DesktopReview, signal: AbortSignal) =>
 			own(signal, async (active) => {
 				const request = DesktopReviewRequest.safeParse(review);

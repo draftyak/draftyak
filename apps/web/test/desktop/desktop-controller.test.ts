@@ -110,7 +110,7 @@ describe("reading a desktop screen", () => {
 		["a route the hub does not have", 404, "NOT_PROVIDED"],
 		["a refusal", 403, "FORBIDDEN"],
 		["a hub that is not ready", 503, "UNAVAILABLE"],
-		["no answer", undefined, "UNAVAILABLE"],
+		["no answer", undefined, "UNREACHABLE"],
 		["an answer outside its contract", { plugins: [{ id: id(1) }] }, "INVALID_DATA"],
 	])("fails closed on %s and recovers on request", async (_name, answer, failure) => {
 		const input = fixture();
@@ -131,7 +131,7 @@ describe("reading a desktop screen", () => {
 		expect(await until(input.controller, "failed")).toMatchObject({
 			access: null,
 			view: null,
-			failure: "UNAVAILABLE",
+			failure: "UNREACHABLE",
 		});
 	});
 

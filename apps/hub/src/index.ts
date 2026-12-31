@@ -76,13 +76,48 @@ export { AuthzError, type AuthzErrorCode, deviceApiError } from "./authz/errors.
 export { type NativeDevicePeer, NativeDeviceTls } from "./authz/native-peer.ts";
 export { cliConfirmPinScope, pairConfirmPinScope, revokePinScope } from "./authz/scopes.ts";
 export {
+	type GmailBodyIndex,
+	type GmailMailbox,
+	type StoredGmailBody,
+	storedGmailBodies,
+} from "./channels/gmail/body-index.ts";
+export {
 	GMAIL_CREDENTIAL_MIGRATIONS,
 	GMAIL_DELETION_DELAY_MS,
 	type GmailCredentialDeadline,
 	type GmailCredentialOptions,
 	GmailCredentials,
+	type GmailRevocation,
 	type GoogleDesktopClient,
 } from "./channels/gmail/connection/google-credentials.ts";
+export {
+	GmailExportError,
+	type GmailExportErrorCode,
+	type GmailExportGrant,
+	type GmailExportLimits,
+	type GmailExportOptions,
+	type GmailExportResult,
+	GmailMailboxExport,
+} from "./channels/gmail/export/index.ts";
+export {
+	GMAIL_REVOKE_RETRY_MS,
+	GmailAccountPurge,
+	type GmailAccountPurgeOptions,
+	type GmailAccountWork,
+	type GmailDisconnect,
+	type GmailDisconnectPreview,
+	GmailPurgeError,
+	type GmailPurgeErrorCode,
+	type GmailPurgePhase,
+	type GmailPurgeRevocation,
+} from "./channels/gmail/local-purge.ts";
+export {
+	type GmailAccountBackup,
+	type GmailAccountBackups,
+	type GmailAccountData,
+	type GmailPurgeCounts,
+	gmailAccountData,
+} from "./channels/gmail/local-purge-data.ts";
 export { NativeContacts, NativeContactsError } from "./contacts/service.ts";
 export * from "./content/ingest.ts";
 export {
@@ -463,7 +498,13 @@ export {
 	prepareNativeBackup,
 	resetNativeBackupAuthority,
 } from "./recovery/backup-restore.ts";
-export { HubStore, type SqlReader, type SqlTransaction, type StoreOptions } from "./store/store.ts";
+export {
+	HubStore,
+	type SqlReader,
+	type SqlTransaction,
+	type StoreOptions,
+	type StoreReclaim,
+} from "./store/store.ts";
 export * from "./sync/apply.ts";
 export * from "./sync/chat-store.ts";
 export * from "./sync/cursors.ts";

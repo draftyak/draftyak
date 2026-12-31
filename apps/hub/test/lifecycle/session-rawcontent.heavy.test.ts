@@ -29,6 +29,7 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 		"content_conversations",
 		"content_message_tokens",
 		"content_messages",
+		"content_own_mail",
 		"content_pages",
 		"content_parsed_fts",
 		"content_parsed_messages",
@@ -45,6 +46,14 @@ const TABLES: Readonly<Record<ContentNamespace, readonly string[]>> = {
 		"chatcontent_message_tokens",
 		"chatcontent_messages",
 		"chatcontent_threads",
+	],
+	gmailsync: [
+		"committed_body_evictions",
+		"gmail_bodies",
+		"gmail_prefetch",
+		"gmail_rescan_checks",
+		"gmail_rescans",
+		"gmail_sync_state",
 	],
 };
 const USER = newId(1);

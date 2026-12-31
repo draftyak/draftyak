@@ -1,3 +1,4 @@
+import { Buffer } from "node:buffer";
 import { checkedParsedMail, type ParsedMail } from "@draftyak/content";
 import {
 	MAX_EMAIL_LIST_ITEMS,
@@ -44,6 +45,8 @@ export type ParsedEmailDisplayFields = Readonly<
 		| "attachmentsTruncated"
 	>
 >;
+
+const LISTS = ["from", "replyTo", "to", "cc", "bcc", "attachments"] as const;
 
 export class NativeProjectionError extends Error {
 	readonly code = "PROJECTION_UNAVAILABLE";
@@ -111,4 +114,29 @@ export function projectParsedEmailDisplay(mail: ParsedMail): ParsedEmailDisplayF
 	} catch {
 		throw new NativeProjectionError();
 	}
+}
+
+/** Display fields that were stored as JSON. */
+export function storedEmailDisplay(value: unknown): ParsedEmailDisplayFields {
+	const result = displayFields.safeParse(value);
+	if (!result.success) throw new NativeProjectionError();
+	return Object.freeze(result.data);
+}
+
+/** The contract lets a smaller budget keep fewer items, as long as the row says so. */
+export function fittedLists<T extends Pick<EmailMessage, (typeof LISTS)[number]>>(
+	full: T,
+	maxBytes: number,
+): T {
+	let row = full;
+	let keep = MAX_EMAIL_LIST_ITEMS;
+	while (keep > 0 && Buffer.byteLength(JSON.stringify(row), "utf8") > maxBytes) {
+		keep = Math.floor(keep / 2);
+		const cut = LISTS.filter((list) => full[list].length > keep).flatMap((list) => [
+			[list, full[list].slice(0, keep)],
+			[`${list}Truncated`, true],
+		]);
+		row = { ...full, ...Object.fromEntries(cut) };
+	}
+	return row;
 }

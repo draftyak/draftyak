@@ -204,7 +204,7 @@ it("takes an account to full mode once, with every step on its own connection", 
 	expect(shown).toMatchObject({
 		id,
 		kind: "account.mode-full",
-		subject: { account, address: "dytest-owner@example.invalid" },
+		subject: { account, channel: "chat", teamId: "DYTEST-team" },
 	});
 	const wanted = { kind: "admin.v1", id } as const;
 	const challenge = async (): Promise<Challenge> => {

@@ -426,9 +426,14 @@ describe("native Gmail receipt completion", () => {
 			});
 		},
 	);
-	it("keeps a mismatched metadata response UNKNOWN and never retries", async () => {
+	it.each([
+		["of another message", metadata("DYTEST-other")],
+		["without the label of sent mail", metadata().replace('"SENT",', "")],
+		["of a draft", metadata().replace('"SENT"', '"SENT","DRAFT"')],
+		["of mail that is scheduled in Gmail", metadata().replace('"SENT"', '"SENT","SCHEDULED"')],
+	])("keeps a metadata response %s UNKNOWN and never retries", async (_name, answer) => {
 		const f = await fixture(),
-			upstream = await f.server({ metadata: metadata("DYTEST-other") }),
+			upstream = await f.server({ metadata: answer }),
 			transport = f.transport();
 		await hooksModule.withNetworkTestHooks(upstream.hooks, async () => {
 			const observation = pending(

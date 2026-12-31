@@ -9,7 +9,7 @@ import type {
 	ChannelServicesFault,
 	ChannelServicesOptions,
 } from "../../src/lifecycle/channel-services.ts";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import type { HubSession, HubSessionOptions } from "../../src/lifecycle/session.ts";
 import type { ChannelPageAnswer, ChannelPort } from "../../src/sync/jobs.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 
@@ -19,11 +19,13 @@ const [
 	{ newId },
 	{ MasterKey },
 	{ ChannelServicesError, createChannelServices },
-	{ nativeMailServices },
+	{ nativeApprovals, nativeMailServices },
 	{ createHubLifecycle, HUB_DRAIN_MS },
 	{ FakeClock, settle },
 	{ emailMessage },
 	{ MAIL_KEY, mailHub },
+	{ RETRY_PAUSE_MS },
+	{ HubStore },
 ] = await Promise.all([
 	import("../../src/credentials/vault.ts"),
 	import("../../src/kernel/ids.ts"),
@@ -34,9 +36,20 @@ const [
 	import("../kernel/fake-clock.ts"),
 	import("../sync/apply-fixture.ts"),
 	import("./mail-services-fixture.ts"),
+	import("../../src/plugins/activation/runtime.ts"),
+	import("../../src/store/store.ts"),
 ]);
 
 const CANARY = "DYTEST-PRIVATE-CHANNEL";
+const GMAIL_PLUGIN = {
+	id: "channel-gmail",
+	package: {
+		name: "@draftyak/channel-gmail",
+		version: "1.0.0",
+		integrity: `sha512-${Buffer.alloc(64).toString("base64")}`,
+		entry: "index.mjs",
+	},
+} as const;
 const MINUTE = 60_000;
 const name = (n: number): string => `DYTEST-message-${n}`;
 const names = (...numbers: number[]): string[] => numbers.map(name);
@@ -162,9 +175,13 @@ async function harness() {
 			]),
 		);
 	};
-	const launch = async (options: Partial<ChannelServicesOptions> = {}, locked = false) => {
+	const launch = async (
+		options: Partial<ChannelServicesOptions> = {},
+		locked = false,
+		more: Pick<HubSessionOptions, "bundles" | "log"> = {},
+	) => {
 		const masterKey = new MasterKey(Buffer.alloc(32, MAIL_KEY));
-		const session = await hub.open({ clock, masterKey });
+		const session = await hub.open({ clock, masterKey, ...more });
 		hub.session = session;
 		const lifecycle = createHubLifecycle({ clock });
 		cleanups.push(() => lifecycle.stop("shutdown"));
@@ -729,6 +746,33 @@ describe("trouble with one channel", () => {
 		await expect(plugins.start("channel-slack")).rejects.toMatchObject({
 			name: "PluginActivationError",
 		});
+	});
+
+	it("starts no plugin while the hub can't answer it", async () => {
+		const h = await harness();
+		const email = fakeService();
+		const said: string[] = [];
+		const { session, start } = await h.launch({}, false, {
+			bundles: [GMAIL_PLUGIN],
+			log: ({ action }) => said.push(action),
+		});
+		// The approvals are there. Only what would answer the plugin can't be built.
+		nativeApprovals(session).get();
+		start({ channels: { email: email.create } });
+		const { plugins } = email.create.mock.calls[0]?.[0] ?? expect.unreachable();
+		const locked = vi.spyOn(HubStore.prototype, "assertMasterKey").mockImplementation(() => {
+			throw new Error(CANARY);
+		});
+		await expect(plugins.start("channel-gmail")).rejects.toThrow();
+		expect(said).toEqual(["plugins.host_failed"]);
+		expect(h.troubles).toEqual(["CHANNEL_PLUGINS_UNAVAILABLE"]);
+
+		locked.mockRestore();
+		await h.pass(RETRY_PAUSE_MS);
+		// Now it opens them, and finds that this hub has none of their files.
+		await expect(plugins.start("channel-gmail")).rejects.toThrow("PLUGINS_UNAVAILABLE");
+		expect(said).toEqual(["plugins.host_failed", "plugins.open_failed"]);
+		expect(h.troubles).toHaveLength(1);
 	});
 
 	it("says once that it fails, until it works again", async () => {

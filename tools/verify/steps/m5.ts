@@ -24,9 +24,34 @@ export const suites: readonly Suite[] = Object.freeze([
 		file: "test/channels-gmail/credentials/default-native-storage.heavy.test.ts",
 	},
 	{
+		id: "gmail-plugin-channel",
+		folder: "apps/hub",
+		file: "test/channels-gmail/plugin-channel.heavy.test.ts",
+	},
+	{
 		id: "gmail-receipt-backup",
 		folder: "apps/hub",
 		file: "test/recovery/gmail-receipt-backup.heavy.test.ts",
+	},
+	{
+		id: "gmail-connect",
+		folder: "apps/hub",
+		file: "test/channels-gmail/connection/device-connect.heavy.test.ts",
+	},
+	{
+		id: "gmail-initial-scale",
+		folder: "plugins/channel-gmail",
+		file: "test/initial-scale.heavy.test.ts",
+	},
+	{
+		id: "gmail-send-runtime",
+		folder: "apps/hub",
+		file: "test/channels-gmail/send-runtime.heavy.test.ts",
+	},
+	{
+		id: "gmail-purge-canary",
+		folder: "apps/hub",
+		file: "test/channels-gmail/local-purge-canary.heavy.test.ts",
 	},
 	{ id: "scheduler", folder: "apps/hub", file: "test/outbox/scheduler.heavy.test.ts" },
 ]);

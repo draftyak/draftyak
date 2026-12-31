@@ -30,6 +30,7 @@
     "ws": "8.23.4"
   },
   "devDependencies": {
+    "@draftyak/channel-gmail": "workspace:*",
     "@draftyak/cli": "workspace:*",
     "@draftyak/egress-recorder": "workspace:*",
     "@draftyak/fake-commercial": "workspace:*",

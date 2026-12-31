@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import type { BigIntStats } from "node:fs";
+import {
+	type BigIntStats,
+	lstatSync,
+	mkdtempSync,
+	readdirSync,
+	rmdirSync,
+	unlinkSync,
+} from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DATABASE_FILE_SUFFIXES, flushDirectory } from "../store/durable-file.ts";
@@ -13,6 +20,16 @@ export const STAGED_IMAGE = "image.db";
 // In the order of removal: a stage that still holds anything then holds the image.
 const STAGED_FILES = DATABASE_FILE_SUFFIXES.map((suffix) => `${STAGED_IMAGE}${suffix}`).reverse();
 
+const BACKUP_FOLDER = ".backup-image-";
+// mkdtemp adds six letters or digits.
+const BACKUP_FOLDER_NAME = /^\.backup-image-[0-9A-Za-z]{6}$/;
+/** Everything a backup puts into its own folder. */
+export const BACKUP_FILES: ReadonlySet<string> = new Set(
+	["template.db", "content.db", "image.db"].flatMap((name) =>
+		DATABASE_FILE_SUFFIXES.map((suffix) => name + suffix),
+	),
+);
+
 interface Entry {
 	readonly path: string;
 	readonly stat: BigIntStats;
@@ -24,7 +41,7 @@ export interface RestoreLeftover {
 	readonly stage: Entry | undefined;
 }
 
-// The restore replaces every error with its own fixed one.
+// The callers replace every error with a fixed one of their own.
 function refuse(): never {
 	throw new Error("Restore destination refused");
 }
@@ -114,4 +131,54 @@ export async function clearRestoreLeftover(
 		await fs.rmdir(stage.path);
 		flushDirectory(destination);
 	}
+}
+
+/** The names of the folders that backups in this process still use. */
+const running = new Set<string>();
+/** Makes a backup's own folder, which is in use until `removeBackupFolder` took it away. */
+export function createBackupFolder(folder: string): string {
+	const directory = mkdtempSync(path.join(folder, BACKUP_FOLDER));
+	running.add(path.basename(directory));
+	return directory;
+}
+export function removeBackupFolder(directory: string): void {
+	rmdirSync(directory);
+	running.delete(path.basename(directory));
+}
+function removeAbandoned(directory: string): void {
+	if (!lstatSync(directory).isDirectory()) refuse();
+	const copies = readdirSync(directory)
+		.filter((name) => BACKUP_FILES.has(name))
+		.map((name) => path.join(directory, name));
+	for (const copy of copies) {
+		const stat = lstatSync(copy);
+		// Under a second name the copy would live on.
+		if (!stat.isFile() || stat.nlink !== 1) refuse();
+	}
+	for (const copy of copies) unlinkSync(copy);
+	flushDirectory(directory);
+	try {
+		rmdirSync(directory);
+	} catch {
+		/* Something else is in it, but no copy any more. */
+	}
+}
+/**
+ * Removes the copies of the database that interrupted backups left in the hub's folder. The caller
+ * holds the folder's lock. Returns false while a running backup has its own copy there, which stays.
+ * Throws for a copy that can't be removed, once all others are gone.
+ */
+export function clearBackupLeftovers(folder: string): boolean {
+	const names = readdirSync(folder).filter((name) => BACKUP_FOLDER_NAME.test(name)),
+		abandoned = names.filter((name) => !running.has(name));
+	let refused = false;
+	for (const name of abandoned)
+		try {
+			removeAbandoned(path.join(folder, name));
+		} catch {
+			refused = true;
+		}
+	if (abandoned.length > 0) flushDirectory(folder);
+	if (refused) refuse();
+	return abandoned.length === names.length;
 }

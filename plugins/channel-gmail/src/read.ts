@@ -1,4 +1,5 @@
 import { types } from "node:util";
+import { gmailLimit, limitTextSignal } from "@draftyak/gmail-mutations";
 import { MessageRef } from "@draftyak/protocol/channel-v1";
 import type { ProbeResult } from "@draftyak/protocol/extension";
 import { HOST_REQUEST_TIMEOUT_MS } from "@draftyak/protocol/host-channel";
@@ -13,6 +14,7 @@ import { HostError, type HostResponse, type PluginContext, PluginError } from "@
 import {
 	GMAIL_API_BASE,
 	GMAIL_JSON_MAX_CHUNKS,
+	gmailDateSearch,
 	gmailMessageUrl,
 	gmailPathId,
 	gmailSentUrl,
@@ -20,7 +22,6 @@ import {
 } from "./boundary.ts";
 import { decodeGmailMetadata } from "./decode.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
-import { gmailLimit, limitTextSignal } from "./limits.ts";
 
 const MAX_METADATA_BYTES = 4 * 1024 * 1024;
 export type GmailMessageBody = Extract<MessageBody, { readonly kind: "email.message" }> & {
@@ -305,12 +306,7 @@ async function profilePosition(
 	const response = await fetchResponse(context, new URL(`${GMAIL_API_BASE}/profile`), signal);
 	await checked(response, signal);
 	const document = await jsonDocument(response, signal, MAX_INLINE_BYTES);
-	const data = historyRecord(copyHistoryData(document.data), [
-		"emailAddress",
-		"messagesTotal",
-		"threadsTotal",
-		"historyId",
-	]);
+	const data = historyRecord(copyHistoryData(document.data));
 	if (
 		typeof data.emailAddress !== "string" ||
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII controls in provider addresses.
@@ -351,9 +347,10 @@ function messageId(message: MessageRef): string {
 async function metadataResponse(
 	context: PluginContext,
 	id: string,
+	format: "minimal" | "metadata",
 	signal: AbortSignal,
 ): Promise<HostResponse> {
-	const response = await fetchResponse(context, gmailMessageUrl(id, "metadata"), signal);
+	const response = await fetchResponse(context, gmailMessageUrl(id, format), signal);
 	await checked(response, signal);
 	return response;
 }
@@ -368,6 +365,7 @@ function metadataData(data: unknown, id: string): ReturnType<typeof decodeGmailM
 function metadataReadData<T>(
 	context: PluginContext,
 	message: MessageRef,
+	format: "minimal" | "metadata",
 	options: { readonly maxBytes?: number },
 	project: (data: unknown, message: EmailMessageChange, bytesRead: number) => T,
 ): Promise<T> {
@@ -390,7 +388,7 @@ function metadataReadData<T>(
 	}
 	if (maximum === 0) return Promise.reject(new PluginError("QUOTA_EXCEEDED"));
 	return operation(context, async (signal) => {
-		const response = await metadataResponse(context, id, signal);
+		const response = await metadataResponse(context, id, format, signal);
 		const document = await jsonDocument(response, signal, maximum);
 		const metadata = metadataData(document.data, id);
 		const result = EmailMessageChange.safeParse({
@@ -431,7 +429,7 @@ export function fetchGmailMetadata(
 	message: MessageRef,
 	options: { readonly maxBytes?: number } = {},
 ): Promise<GmailMetadataResult> {
-	return metadataReadData(context, message, options, (_data, message, bytesRead) =>
+	return metadataReadData(context, message, "minimal", options, (_data, message, bytesRead) =>
 		Object.freeze({ message, bytesRead }),
 	);
 }
@@ -442,7 +440,7 @@ export function fetchGmailSendReceiptData(
 	message: MessageRef,
 	options: { readonly maxBytes?: number } = {},
 ): Promise<GmailSendReceiptData> {
-	return metadataReadData(context, message, options, (data, message, bytesRead) =>
+	return metadataReadData(context, message, "metadata", options, (data, message, bytesRead) =>
 		Object.freeze({ message, messageIdHeader: receiptMessageIdHeader(data), bytesRead }),
 	);
 }
@@ -459,7 +457,7 @@ export function fetchGmailBody(
 		return Promise.reject(new PluginError("INVALID_INPUT"));
 	}
 	return operation(context, async (signal) => {
-		const response = await metadataResponse(context, id, signal);
+		const response = await metadataResponse(context, id, "minimal", signal);
 		const metadata = metadataData(await jsonBody(response, signal, MAX_METADATA_BYTES), id);
 		const raw = await fetchResponse(context, gmailMessageUrl(id, "raw"), signal, true);
 		await checked(raw, signal);
@@ -538,14 +536,22 @@ export function fetchGmailMessagePageData(
 		readonly maxResults?: number;
 		readonly pageToken?: string;
 		readonly maxBytes?: number;
+		/** Limits by date, in epoch seconds. Whether Gmail includes a limit itself isn't documented. */
+		readonly after?: number;
+		readonly before?: number;
 	} = {},
 ): Promise<GmailMessagePageData> {
-	let maxResults: number, maximum: number, pageToken: string | undefined;
+	let maxResults: number,
+		maximum: number,
+		pageToken: string | undefined,
+		search: string | undefined;
 	try {
 		const settings = historyRecord(copyHistoryData(options), [
 			"maxResults",
 			"pageToken",
 			"maxBytes",
+			"after",
+			"before",
 		]);
 		const requested = Object.hasOwn(settings, "maxResults") ? settings.maxResults : 500;
 		const bytes = Object.hasOwn(settings, "maxBytes") ? settings.maxBytes : MAX_METADATA_BYTES;
@@ -566,12 +572,15 @@ export function fetchGmailMessagePageData(
 		maxResults = requested;
 		maximum = bytes;
 		if (Object.hasOwn(settings, "pageToken")) pageToken = messagePageToken(settings.pageToken);
+		if (Object.hasOwn(settings, "after") || Object.hasOwn(settings, "before"))
+			search = gmailDateSearch(settings.after as number, settings.before as number | undefined);
 	} catch {
 		return Promise.reject(new PluginError("INVALID_INPUT"));
 	}
 	if (maximum === 0) return Promise.reject(new PluginError("QUOTA_EXCEEDED"));
 	const url = new URL(`${GMAIL_API_BASE}/messages`);
 	url.searchParams.set("maxResults", String(maxResults));
+	if (search !== undefined) url.searchParams.set("q", search);
 	if (pageToken !== undefined) url.searchParams.set("pageToken", pageToken);
 	return messagePage(context, url, maxResults, maximum);
 }

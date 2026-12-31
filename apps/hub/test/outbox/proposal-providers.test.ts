@@ -251,13 +251,27 @@ describe("an e-mail's facts", () => {
 		await box.reparse(changed, { headers, body: "DYTEST something else" });
 		expect(drafts.map((draft) => facts(draft))).toEqual([undefined, undefined]);
 	});
-	it("are unknown once a resumed account's mail has the thread without the answered mail", async () => {
+	it("stay known in a resumed account's thread until the answered mail is deleted", async () => {
+		const box = openMailbox();
+		const mail = { threadId: "DYTEST-kept", headers: ["Message-ID: <a@example.org>"] };
+		const answered = await box.receive(mail);
+		const draft = box.answer(answered);
+		const before = facts(draft);
+		expect(before).toBeDefined();
+		box.resume();
+		await box.receive(mail);
+		expect(facts(draft)).toEqual(before);
+		box.remove(answered);
+		expect(facts(draft)).toBeUndefined();
+	});
+	it("are unknown once a new copy of the mailbox has the thread without the answered mail", async () => {
 		const box = openMailbox();
 		const mail = { threadId: "DYTEST-gone", headers: ["Message-ID: <a@example.org>"] };
 		const answered = await box.receive(mail);
 		const draft = box.answer(answered);
 		const before = facts(draft);
 		box.resume();
+		box.startOver();
 		await box.receive();
 		expect(facts(draft)).toEqual(before);
 		await box.receive(mail);
@@ -268,13 +282,14 @@ describe("an e-mail's facts", () => {
 		box.remove(answered);
 		expect(facts(draft)).toBeUndefined();
 	});
-	it("are unknown once a resumed account's mail was all read without the answered mail", async () => {
+	it("are unknown once a new copy of the mailbox was all read without the answered mail", async () => {
 		const box = openMailbox();
 		const internalDate = 5_000;
 		const headers = ["Message-ID: <a@example.org>"];
 		const draft = box.answer(await box.receive({ headers, internalDate }));
 		const before = facts(draft);
 		box.resume();
+		box.startOver();
 		const known = (scan: Record<string, SqlValue>): boolean => {
 			const { id: account_id, userId: user_id, pluginInstanceId, mode } = box.account;
 			const row = {
@@ -625,7 +640,7 @@ describe("a draft's flags", () => {
 		chat.apply({ kind: "chat.deleted", channelId: "C-DYTEST", ts: ROOT });
 		expect(both()).toEqual([false, false]);
 	});
-	it("don't take the draft's own thread for another one after its account was resumed", async () => {
+	it("don't take the draft's own thread for another one in a new copy of the mailbox", async () => {
 		const [box, chat] = [openMailbox(), chatRoom(partsOf(native))];
 		const [order, desk] = ["Order 5550001234", "Desk 5550005678"];
 		const mail = async (): Promise<NativeRevision> =>
@@ -637,6 +652,7 @@ describe("a draft's flags", () => {
 		};
 		const [mails, posts] = [[await mail()], [post()]];
 		box.resume();
+		box.startOver();
 		chat.resume();
 		mails.push(await mail());
 		posts.push(post());

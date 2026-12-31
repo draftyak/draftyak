@@ -152,8 +152,8 @@ describe("Gmail polling completion DATA", () => {
 		expect(result).toMatchObject({ phase: "waiting", nextDueMs: 190_000 });
 	});
 
-	it("maps quota and permanent errors to policy-stop without a retry", () => {
-		for (const code of ["QUOTA_EXCEEDED", "AUTH_EXPIRED", "SEND_UNCERTAIN"] as const) {
+	it("maps permanent errors to policy-stop without a retry", () => {
+		for (const code of ["UNSUPPORTED", "AUTH_REVOKED", "SEND_UNCERTAIN"] as const) {
 			const snapshot = running();
 			const transition = completeGmailPolling(snapshot, report(snapshot, error(code)));
 			expect(transition).not.toHaveProperty("completionCode");

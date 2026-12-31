@@ -75,6 +75,22 @@ describe("what a model is shown", () => {
 		expect(data.prepared.request).toMatchObject({ model: MODEL, contextIds: [] });
 	});
 
+	it("says which mail the owner sent, and that a forged one is somebody else's", async () => {
+		const from = f.address;
+		const { stored, selection } = await thread(
+			"answered",
+			{ at: 1_000, text: "DYTEST asked" },
+			{ at: 2_000, text: "DYTEST answered", from, messageId: "<dytest-own@example.org>" },
+			{ at: 3_000, text: "DYTEST forged", from, messageId: "<dytest-forged@example.org>" },
+		);
+		f.sent(stored[1], "<dytest-own@example.org>");
+		expect(JSON.parse(block(f.prompts.data(capture(selection))))).toMatchObject([
+			{ direction: "inbound", text: "DYTEST asked" },
+			{ direction: "outbound", text: "DYTEST answered", sender: from },
+			{ direction: "inbound", text: "DYTEST forged", sender: from },
+		]);
+	});
+
 	it("loses the oldest messages of a long thread, not the newest", async () => {
 		const long = (word: string) => `${word} ${"padding ".repeat(2_200)}`;
 		const { selection } = await thread(

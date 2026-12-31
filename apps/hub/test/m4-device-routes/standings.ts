@@ -47,7 +47,8 @@ export interface PreparedStandings {
 	readonly ids: Readonly<Record<Exclude<Standing, "unknown">, string>>;
 }
 
-async function pair(
+/** Lets a device in through the owner's pairing window; it still waits for its confirmation. */
+export async function pair(
 	session: Awaited<ReturnType<SessionFixture["open"]>>,
 	native: NativeFixture,
 	opener: TestDevice,
@@ -66,11 +67,11 @@ async function pair(
 	}
 }
 
-async function confirm(
+export async function confirm(
 	native: NativeFixture,
 	approver: TestDevice,
 	candidate: TestDevice,
-	preset: "mobile" | "cli",
+	preset: "desktop" | "mobile" | "cli",
 ): Promise<void> {
 	const nonce = randomBytes(16).toString("base64url");
 	const at = Date.now();

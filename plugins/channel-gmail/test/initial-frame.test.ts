@@ -14,14 +14,14 @@ const labels = Array.from(
 	{ length: 128 },
 	(_, n) => `L${String(n).padStart(3, "0")}_${"x".repeat(251)}`,
 );
+/** The position of the first page, and what will be looked at again. */
+const listed = new RegExp(`^gh1\\.l\\.[\\w-]+\\.gh1\\.p\\.${frontier}$`);
 type Mode = "initial" | "resync";
-type Mutation = "order" | "labels" | "successor" | "end" | "token";
 
-function mailbox(count: number, leadingPages = 0, trailingPage = false) {
-	const ids = Array.from({ length: count }, (_, n) => `m${n}`);
+function mailbox(count: number) {
+	const ids = Array.from({ length: count }, (_, n) => `m${String(n).padStart(2, "0")}`);
 	const paths: string[] = [];
-	const tokens: (string | null)[] = [];
-	let mutation: Mutation | undefined;
+	let changed = false;
 
 	async function call(mode: Mode, cursor?: string, cutoff = since) {
 		// Each call uses a fresh SDK and host. The request carries the only continuation state.
@@ -40,43 +40,20 @@ function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 					historyId: frontier,
 				};
 			} else if (url.pathname === messagesPath) {
-				expect(url.searchParams.get("maxResults")).toBe("500");
-				expect(url.searchParams.has("q")).toBe(false);
-				const token = url.searchParams.get("pageToken");
-				tokens.push(token);
-				const position = token === null ? 0 : Number(token.slice(1));
-				if (position < leadingPages) {
-					expect(token).toBe(position === 0 ? null : `p${position}`);
-					body = { messages: [], nextPageToken: `p${position + 1}` };
-				} else if (trailingPage && token?.startsWith("after")) body = { messages: [] };
-				else {
-					expect(token).toBe(leadingPages ? `p${leadingPages}` : null);
-					const order = mutation === "order" ? [...ids].reverse() : ids;
-					const refs = ["old-before", ...order, "old-after"].map((id) => ({
-						id,
-						threadId: `t-${id}`,
-					}));
-					body = {
-						messages: refs,
-						...(mutation === "successor"
-							? { nextPageToken: "changed" }
-							: trailingPage && mutation !== "end"
-								? { nextPageToken: mutation === "token" ? `after${tokens.length}` : "after" }
-								: {}),
-					};
-				}
+				expect([...url.searchParams]).toEqual([
+					["maxResults", "500"],
+					["q", `after:${Math.floor(since / 1_000) - 86_401}`],
+				]);
+				const listed = ["old", ...(changed ? ids.toReversed() : ids)];
+				body = { messages: listed.map((id) => ({ id, threadId: `t-${id}` })) };
 			} else {
 				const id = url.pathname.slice(messagesPath.length + 1);
-				expect([...ids, "old-before", "old-after"]).toContain(id);
+				expect([...ids, "old"]).toContain(id);
 				body = {
 					id,
 					threadId: `t-${id}`,
-					internalDate: String(id.startsWith("old-") ? since - 1 : since),
-					labelIds: id.startsWith("old-")
-						? []
-						: mutation === "labels" && id === ids[0]
-							? ["changed"]
-							: labels,
+					internalDate: String(id === "old" ? since - 1 : since),
+					labelIds: changed ? ["changed"] : labels,
 					sizeEstimate: 42,
 				};
 			}
@@ -120,16 +97,17 @@ function mailbox(count: number, leadingPages = 0, trailingPage = false) {
 		return SyncPage.parse(answer.structuredContent);
 	}
 	return {
-		ids,
+		expected: ids.toReversed(),
 		paths,
-		tokens,
 		call,
 		page,
-		change: (value?: Mutation) => {
-			mutation = value;
+		change: () => {
+			changed = true;
 		},
 	};
 }
+const providerIds = (page: SyncPage) =>
+	page.changes.map((row) => row.kind === "email.message" && row.providerId);
 
 describe("initial Gmail pages on the SDK transport", () => {
 	it.each(["initial", "resync"] as const)(
@@ -139,106 +117,49 @@ describe("initial Gmail pages on the SDK transport", () => {
 				const fixture = mailbox(count);
 				const first = await fixture.page(mode);
 				expect(first.more).toBe(count === 32);
-				const final = first.more ? await fixture.page(mode, first.cursor) : first;
-				const changes = first.more ? [...first.changes, ...final.changes] : final.changes;
-				expect(changes.map((row) => row.kind === "email.message" && row.providerId)).toEqual(
-					fixture.ids,
+				const final = first.more ? await fixture.page(mode, first.cursor) : undefined;
+				expect([...providerIds(first), ...(final ? providerIds(final) : [])]).toEqual(
+					fixture.expected,
 				);
-				expect(final.more).toBe(false);
-				expect(final.cursor).toBe(`gh1.p.${frontier}`);
+				expect(final?.more ?? first.more).toBe(false);
+				expect((final ?? first).cursor).toMatch(listed);
 				expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 			}
 		},
 	);
 
-	it.each(["order", "labels", "end"] as const)(
-		"refuses changed %s and remains resumable on the original page",
-		async (mutation) => {
-			const fixture = mailbox(32, 1, true);
-			const first = await fixture.page("initial");
-			expect(first.cursor).toMatch(/^gi1\.c\./);
-			const prefix = await fixture.page("initial", first.cursor);
-			expect(prefix.cursor).toMatch(/^gi1\.s\./);
-			fixture.change(mutation);
-			const refused = await fixture.call("initial", prefix.cursor);
-			expect(refused.isError).toBe(true);
-			expect(refused.structuredContent).toMatchObject({ code: "CURSOR_EXPIRED" });
-			fixture.change();
-			const suffix = await fixture.page("initial", prefix.cursor);
-			expect(
-				[...prefix.changes, ...suffix.changes].map(
-					(row) => row.kind === "email.message" && row.providerId,
-				),
-			).toEqual(fixture.ids);
-			expect(suffix.cursor).toMatch(/^gi1\.c\./);
-			const last = await fixture.page("initial", suffix.cursor);
-			expect(last).toEqual({ changes: [], more: false, cursor: `gh1.p.${frontier}` });
-			expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
-		},
-	);
-
-	it("continues with the newest token when the provider issues one on every read", async () => {
-		const fixture = mailbox(32, 0, true);
-		fixture.change("token");
-		const prefix = await fixture.page("initial");
-		expect(prefix.cursor).toMatch(/^gi1\.s\./);
-		const suffix = await fixture.page("initial", prefix.cursor);
-		expect(suffix.cursor).toMatch(/^gi1\.c\./);
-		expect(
-			[...prefix.changes, ...suffix.changes].map(
-				(row) => row.kind === "email.message" && row.providerId,
-			),
-		).toEqual(fixture.ids);
-		const last = await fixture.page("initial", suffix.cursor);
-		expect(last).toEqual({ changes: [], more: false, cursor: `gh1.p.${frontier}` });
-		expect(fixture.tokens).toEqual([null, null, "after2"]);
-	});
-
-	it("signals changed replay before the page-64 successor quota, then finishes the original", async () => {
-		const fixture = mailbox(32, 63);
-		let first = await fixture.page("resync");
-		for (let i = 1; i < 63; i++) first = await fixture.page("resync", first.cursor);
-		const prefix = await fixture.page("resync", first.cursor);
-		expect(prefix.cursor).toMatch(/^gi1\.s\./);
-		fixture.change("successor");
-		const refused = await fixture.call("resync", prefix.cursor);
-		expect(refused.isError).toBe(true);
-		expect(refused.structuredContent).toMatchObject({ code: "CURSOR_EXPIRED" });
+	it("goes on behind a full frame although the order and the labels have changed", async () => {
+		const fixture = mailbox(40);
+		const first = await fixture.page("initial");
+		expect(first.changes).toHaveLength(31);
 		fixture.change();
-		const last = await fixture.page("resync", prefix.cursor);
-		expect(last.cursor).toBe(`gh1.p.${frontier}`);
+		const last = await fixture.page("initial", first.cursor);
+		expect([...providerIds(first), ...providerIds(last)]).toEqual(fixture.expected);
+		expect(last.changes[0]).toMatchObject({ labelIds: ["changed"] });
+		// The same page once more, as after a crash before it was stored.
+		expect(await fixture.page("initial", first.cursor)).toEqual(last);
 		expect(last.more).toBe(false);
-		expect(
-			[...prefix.changes, ...last.changes].map(
-				(row) => row.kind === "email.message" && row.providerId,
-			),
-		).toEqual(fixture.ids);
 	});
 
-	it("advances repeated slices of one provider page without losing or duplicating messages", async () => {
+	it("advances through many frames without losing or duplicating messages", async () => {
 		const fixture = mailbox(96);
 		let result = await fixture.page("initial");
-		const cursors: string[] = [];
-		const ids: string[] = [];
-		for (;;) {
-			for (const row of result.changes) {
-				if (row.kind !== "email.message") throw new Error("Unexpected Gmail change");
-				ids.push(row.providerId);
-			}
-			if (!result.more) break;
-			expect(result.cursor).toMatch(/^gi1\.s\./);
-			expect(cursors).not.toContain(result.cursor);
-			cursors.push(result.cursor);
-			expect(cursors.length).toBeLessThan(96);
+		const cursors = new Set<string>();
+		const ids = providerIds(result);
+		while (result.more) {
+			expect(result.cursor).toMatch(/^gi1\.w\./);
+			expect(cursors.has(result.cursor)).toBe(false);
+			cursors.add(result.cursor);
 			result = await fixture.page("initial", result.cursor);
+			ids.push(...providerIds(result));
 		}
-		expect(cursors.length).toBeGreaterThanOrEqual(2);
-		expect(ids).toEqual(fixture.ids);
-		expect(result.cursor).toBe(`gh1.p.${frontier}`);
+		expect(cursors.size).toBe(3);
+		expect(ids).toEqual(fixture.expected);
+		expect(result.cursor).toMatch(listed);
 		expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 	});
 
-	it("rejects a slice for another mode or cutoff before issuing any read", async () => {
+	it("rejects a continuation for another mode or cutoff before issuing any read", async () => {
 		const fixture = mailbox(32);
 		const first = await fixture.page("resync");
 		const existing = fixture.paths.length;

@@ -66,16 +66,19 @@ const expectedFolders = [
 	["gmailcredentials", "channels/gmail/connection/credential-migrations"],
 	["gmailpoll", "channels/gmail/poll-journal-migrations"],
 	["gmailconnections", "channels/gmail/connection/connection-migrations"],
+	["gmailsends", "channels/gmail/sent-evidence-migrations"],
 	["contacts", "contacts/migrations"],
 	["draftruns", "ai/run-migrations"],
 	["providerconsents", "policy/consent-migrations"],
 	["hubkeys", "identity/hub-key-rotation/migrations"],
+	["gmailretention", "channels/gmail/retention-migrations"],
 ] as const;
 const namespaces = expectedFolders.map(([namespace]) => namespace);
 const expectedContentFolders = [
 	["content", "sync/migrations"],
 	["rawcontent", "sync/raw-migrations"],
 	["chatcontent", "sync/chat-migrations"],
+	["gmailsync", "channels/gmail/sync-migrations"],
 ] as const;
 const contentNamespaces = expectedContentFolders.map(([namespace]) => namespace);
 const FOLDERS: Readonly<Record<string, string>> = { ...HUB_NAMESPACES, ...CONTENT_NAMESPACES };
@@ -116,11 +119,13 @@ const requiredAssets = [
 	"channels/gmail/connection/credential-migrations/0001_credentials.sql",
 	"channels/gmail/poll-journal-migrations/0001_poll_journal.sql",
 	"channels/gmail/connection/connection-migrations/0001_connections.sql",
+	"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
 	"contacts/migrations/0001_known_contacts.sql",
 	"ai/run-migrations/0001_native_draft_runs.sql",
 	"policy/consent-migrations/0001_native_provider_consents.sql",
 	"policy/consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	"channels/gmail/retention-migrations/0001_disconnect.sql",
 ].map((file) => path.join(source, file));
 const contentAssets = [
 	"sync/migrations/0001_content.sql",
@@ -133,10 +138,17 @@ const contentAssets = [
 	"sync/migrations/0008_message_tokens.sql",
 	"sync/migrations/0009_search_headers.sql",
 	"sync/migrations/0010_removed_texts.sql",
+	"sync/migrations/0013_own_mail.sql",
+	"sync/migrations/0014_message_heads.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
+	"sync/raw-migrations/0003_sent_id.sql",
 	"sync/chat-migrations/0001_chat.sql",
 	"sync/chat-migrations/0002_message_tokens.sql",
+	"channels/gmail/sync-migrations/0001_sync_state.sql",
+	"channels/gmail/sync-migrations/0002_rescans.sql",
+	"channels/gmail/sync-migrations/0003_bodies.sql",
+	"channels/gmail/sync-migrations/0004_prefetch.sql",
 ].map((file) => path.join(source, file));
 const allAssets = [...requiredAssets, ...contentAssets];
 const laterAssets = [
@@ -202,7 +214,7 @@ it("checks every required asset and migrates every namespace exactly once", asyn
 	expect(new Set(calls).size).toBe(namespaces.length);
 });
 
-it("keeps synced content in its own list of three namespaces, which no backup is built from", () => {
+it("keeps synced content in its own list of four namespaces, which no backup is built from", () => {
 	expect(Object.keys(CONTENT_NAMESPACES)).toEqual(contentNamespaces);
 	expect(
 		Object.entries(CONTENT_NAMESPACES).map(([namespace, folder]) => [

@@ -8,7 +8,7 @@ import { DeviceRegistry } from "../../src/identity/devices.ts";
 import { HubIdentity } from "../../src/identity/hub-key.ts";
 import { PinService } from "../../src/identity/pin.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
-import { HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
+import { CONTENT_NAMESPACES, HUB_NAMESPACES } from "../../src/kernel/namespaces.ts";
 import { NativeOutboxProposals, type NativeProposalRecord } from "../../src/outbox/propose.ts";
 import { readExpiryCandidatePage } from "../../src/outbox/scheduler-expiry-candidates.ts";
 import { openEncrypted, type SqliteDatabase } from "../../src/store/open.ts";
@@ -26,6 +26,7 @@ export const FOLDERS: Readonly<Record<string, string>> = Object.freeze({
 	content: CONTENT_MIGRATIONS,
 	rawcontent: RAW_CONTENT_MIGRATIONS,
 	chatcontent: CHAT_CONTENT_MIGRATIONS,
+	gmailsync: CONTENT_NAMESPACES.gmailsync,
 });
 /** A namespace's migrations by the names the migrator records. */
 export const delivered = (namespace: string): string[] =>
@@ -195,6 +196,15 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 		content_conversations: [{ ...scope, id: id(10), user_id: userId, provider_id: thread }],
 		content_messages: [message(20), message(21), message(22)],
 		content_message_tokens: [{ message_id: id(20), token: "dytest@example.invalid" }],
+		content_own_mail: [
+			{
+				account_id: accountId,
+				provider_id: "DYTEST-message-21",
+				kind: "verified-send",
+				proof: id(70),
+				message_id: "<dytest@example.invalid>",
+			},
+		],
 		content_pages: [{ ...scope, ...cursor, job_id: id(30), payload_digest: sha("page") }],
 		// Stored newest first: 0005 numbers the rows by message id, not by the order they came in. The
 		// long body makes its UTF-8 walk cross several 1,024-digit chunks inside multi-byte text.
@@ -202,6 +212,17 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 			parsed(21, ""),
 			parsed(20, `${"DYTEST Grüße 😀 ".repeat(200)}${canaries.body}`),
 		]).toReversed(),
+		// A deleted text that the search index still has.
+		content_parsed_removed: [
+			{
+				seq: 9,
+				account_id: accountId,
+				scope_token: "DYTEST-scope",
+				subject: "DYTEST removed subject",
+				addresses: "DYTEST removed addresses",
+				cleaned_body: "DYTEST removed body",
+			},
+		],
 		sync_scans: [
 			{
 				...owner,
@@ -266,6 +287,7 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 				byte_count: canaries.raw.length,
 				chunk_count: 1,
 				sha256: sha(canaries.raw),
+				sent_id: "DYTEST-message-20",
 			},
 		],
 		rawcontent_chunks: [
@@ -289,6 +311,54 @@ function syntheticRows(userId: string, deviceId: string, canaries: Canaries): Ro
 			{ ...channel, id: id(82), ts: "1.2", deleted: 1 },
 		],
 		chatcontent_message_tokens: [{ message_id: id(81), token: "dytest@example.invalid" }],
+		gmail_sync_state: [
+			{ ...scope, user_id: userId, history_id: "1000", synced_at: T0, stop_code: null },
+		],
+		gmail_rescans: [
+			{
+				...owner,
+				owner_epoch: 0,
+				scan_id: id(31),
+				since: T0,
+				scanned_at: T0,
+				attempts: 0,
+				next_at: 0,
+				removed: 0,
+				kept: 0,
+				completed_at: null,
+			},
+		],
+		gmail_rescan_checks: [{ account_id: accountId, message_id: id(21) }],
+		gmail_bodies: [
+			{
+				...scope,
+				message_id: id(20),
+				raw_ref: id(40),
+				fetched_at: T0,
+				accessed_at: T0,
+				eviction_id: id(41),
+			},
+		],
+		committed_body_evictions: [
+			{
+				...owner,
+				eviction_id: id(41),
+				message_id: id(20),
+				raw_ref: id(40),
+				owner_epoch: 0,
+				raw_sha256: sha(canaries.raw),
+				raw_bytes: canaries.raw.length,
+				chunk_count: 1,
+				raw_created_at: T0,
+				raw_expires_at: T0 + 60_000,
+				raw_max_bytes: 1024,
+				phase: "discarding",
+				refetch_state: "pending",
+			},
+		],
+		gmail_prefetch: [
+			{ ...scope, message_id: id(20), internal_date: T0 + 20, attempts: 1, next_at: null },
+		],
 	};
 }
 
@@ -354,6 +424,8 @@ function plant(db: SqliteDatabase, rows: Rows): void {
 				`INSERT INTO "${table}"(${names}) VALUES(${names.map(() => "?")}) ${conflict}`,
 			).run(...names.map((name) => row[name]));
 		}
+		if (table === "content_parsed_removed")
+			db.exec("INSERT INTO content_parsed_fts(content_parsed_fts) VALUES('rebuild')");
 	}
 }
 
@@ -445,7 +517,12 @@ export async function scheduledHub(): Promise<ScheduledHub> {
 						? { ...latest, credentials: plaintextCredentials(canaries.token) }
 						: latest;
 				return inspect(filename, key, (db) => {
-					db.transaction(() => plant(db, planted))();
+					db.transaction(() => {
+						plant(db, planted);
+						// Content's 0010 keeps a removed text until the search index has let go of it.
+						if (tableNames(db).includes("content_parsed_removed"))
+							db.prepare("DELETE FROM content_parsed_messages WHERE message_id=?").run(id(21));
+					})();
 					const rows = allRows(db);
 					const tables = (namespace: string): string[] =>
 						(made.get(namespace) ?? []).filter((table) => Object.hasOwn(rows, table));

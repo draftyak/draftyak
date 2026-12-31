@@ -16,6 +16,7 @@ import {
 	type MetadataAccountRef,
 	NativeMetadataStore,
 } from "../../src/sync/apply.ts";
+import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { type NativeParsedSearchPage, NativeParsedStore } from "../../src/sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import { type NativeThreadProjection, NativeThreadReader } from "../../src/sync/thread.ts";
@@ -24,6 +25,7 @@ import {
 	type SessionFixture,
 	sessionFixture,
 } from "../lifecycle/session-helpers.ts";
+import { startCopy } from "../sync/start-copy.ts";
 import { type NativeApiFixture, openNativeApi } from "./native-api-fixture.ts";
 
 /** Marks what no answer may contain. */
@@ -41,6 +43,7 @@ export interface MailSeed {
 }
 export interface Mailbox {
 	readonly id: string;
+	readonly address: string;
 	/** The plugin instance that delivers its mail. */
 	readonly plugin: string;
 	readonly rawRef: string;
@@ -48,16 +51,21 @@ export interface Mailbox {
 	seed(messages: readonly MailSeed[]): string[];
 	/** Stores a message's new labels the way a sync does. */
 	relabel(messageId: string, labels: readonly string[]): void;
+	/** Records the receipt of the hub's own send with this Message-ID. */
+	sent(messageId: string, header: string): void;
 	search(query: string, before?: string | null, limit?: number): NativeParsedSearchPage;
 	/** A provider thread as a prompt gets it. */
 	thread(threadId: string, answeredId?: string): NativeThreadProjection;
-	/** Starts the account's next generation, which keeps nothing of this one. */
+	/** Signs the mailbox in again: the account gets its next generation and keeps its mail. */
 	renew(): Promise<void>;
+	/** The same as earlier versions of the hub did it: with a new, empty copy of the mailbox. */
+	renewEmpty(): Promise<void>;
 	/** Hands the account and its stored mail to another user. */
 	give(userId: string): void;
 }
 export interface MailSource {
-	mailbox(): Promise<Mailbox>;
+	/** A new mailbox, or one that the owner has connected already. */
+	mailbox(accountId?: string): Promise<Mailbox>;
 	chat(): string;
 }
 export type MailFixture = NativeApiFixture & MailSource;
@@ -145,11 +153,19 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 		chat() {
 			return create({ channel: "chat", teamId: "DYTEST-team", selfUserId: "DYTEST-user" }).id;
 		},
-		async mailbox(): Promise<Mailbox> {
-			const account = create({ channel: "email", address: `dytest-${count}@example.invalid` });
+		async mailbox(accountId = ""): Promise<Mailbox> {
+			const owner = devices.currentState().ownerUserId ?? "";
+			const known =
+				accountId === ""
+					? undefined
+					: database.write((scope) => accounts.get(scope, owner, accountId));
+			const account =
+				known?.account ?? create({ channel: "email", address: `dytest-${count}@example.invalid` });
+			if (account.channel !== "email") throw new Error("Synthetic account is no mailbox");
+			const { address } = account;
 			let ref: MetadataAccountRef = {
 				accountId: account.id,
-				generation: 1,
+				generation: known?.generation ?? 1,
 				pluginInstanceId: account.pluginInstanceId,
 				ownerEpoch: store.read((sql) => devices.state(sql).epoch),
 				mode: account.mode,
@@ -207,8 +223,20 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 					database.write((scope) => parsed.readSource(scope, source, 0, 65_536));
 				database.write((scope) => parsed.commit(scope, source, mail));
 			};
+			const renew = async (empty: boolean): Promise<void> => {
+				ref = database.write((scope) => {
+					const current = accounts.get(scope, account.userId, account.id);
+					if (!current) throw new Error("Synthetic account is missing");
+					const { generation } = accounts.replace(scope, current.account, current.generation);
+					const next = { ...ref, generation };
+					if (empty) startCopy(database.sql(scope), next);
+					return next;
+				});
+				blob = await project();
+			};
 			return {
 				id: account.id,
+				address,
 				plugin: account.pluginInstanceId,
 				rawRef: blob.ref,
 				give(userId) {
@@ -245,19 +273,23 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 					if (!row) throw new Error("Synthetic mail is missing");
 					sync([{ kind: "email.labels", ...row, labelIds: [...labels] }]);
 				},
+				sent(messageId, messageIdHeader) {
+					const saved = store.write((tx) => {
+						const row = tx.get<{ providerId: string }>(
+							"SELECT provider_id AS providerId FROM main.content_messages WHERE id=?",
+							[messageId],
+						);
+						const send = { accountId: account.id, attemptId: newId(), messageIdHeader };
+						return row !== undefined && saveVerifiedSend(tx, { ...send, ...row });
+					});
+					if (!saved) throw new Error("Synthetic receipt was not recorded");
+				},
 				search: (query, before = null, limit = 100) =>
 					database.write((scope) => parsed.search(scope, ref, query, before, limit)),
 				thread: (threadId, answeredId) =>
 					database.write((scope) => threads.read(scope, ref, threadId, null, 100, answeredId)),
-				async renew() {
-					ref = database.write((scope) => {
-						const current = accounts.get(scope, account.userId, account.id);
-						if (!current) throw new Error("Synthetic account is missing");
-						const next = accounts.replace(scope, current.account, current.generation);
-						return { ...ref, generation: next.generation };
-					});
-					blob = await project();
-				},
+				renew: () => renew(false),
+				renewEmpty: () => renew(true),
 				seed(messages) {
 					const seeds = messages.map((seed) => ({
 						...seed,

@@ -171,6 +171,9 @@ const folders = [
 	["channels/gmail/connection/credential-migrations", "credential-migrations"],
 	["channels/gmail/poll-journal-migrations", "poll-journal-migrations"],
 	["channels/gmail/connection/connection-migrations", "connection-migrations"],
+	["channels/gmail/sent-evidence-migrations", "sent-evidence-migrations"],
+	["channels/gmail/retention-migrations", "gmail-retention-migrations"],
+	["channels/gmail/sync-migrations", "gmail-sync-migrations"],
 ] as const;
 interface Owned {
 	readonly root: string;
@@ -354,6 +357,8 @@ async function prepare(configured: boolean): Promise<Built> {
 
 		exports: false,
 		report: false,
+		// As in tsdown.hub.config.ts: css-tree's default build reads its grammar from node_modules.
+		alias: { "css-tree": "css-tree/dist/csstree.esm" },
 		noExternal: [/.*/],
 		sourcemap: false,
 		outputOptions: { entryFileNames: "entry.mjs", codeSplitting: false },

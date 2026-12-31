@@ -239,7 +239,7 @@ describe("fake device native approval primitives", () => {
 	);
 
 	it("refuses a confirmed non-approver at admin open and issue before PIN work", async () => {
-		const f = await originalSessionAdminFixture();
+		const f = await originalSessionAdminFixture("chat");
 		const reader = await connectFakeDevice(f.native);
 		f.clients.push(reader.client);
 		const windows = await nativePairingWindows(f.originalSession);

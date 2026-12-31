@@ -73,11 +73,30 @@ describe("Gmail limit answers", () => {
 		expect(gmailLimit(403, null, body, now)).toEqual({ limit: "mail-sending" });
 	});
 
+	it("reads the first hundred detailed errors only", () => {
+		const errors = Array.from({ length: 99 }, () => ({ reason: "forbidden" }));
+		const limited = { reason: "rateLimitExceeded" };
+		expect(gmailLimit(403, null, { error: { errors: [...errors, limited] } }, now)).toEqual({
+			limit: "rate",
+		});
+		const later = [...errors, errors[0], limited];
+		expect(gmailLimit(403, null, { error: { errors: later } }, now)).toBeUndefined();
+	});
+
 	it.each(["forbidden", "insufficientPermissions", "domainPolicy", "RATELIMITEXCEEDED"])(
 		"leaves a 403 for %s a refusal whatever its text says",
 		(reason) => {
 			const body = answer("Mail sending: too many concurrent requests", reason);
 			expect(gmailLimit(403, "60", body, now)).toBeUndefined();
+		},
+	);
+
+	it.each(["dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded"])(
+		"takes a 403 for %s as a limit",
+		(reason) => {
+			expect(gmailLimit(403, null, answer("Limit Exceeded", reason), now)).toEqual({
+				limit: "rate",
+			});
 		},
 	);
 
@@ -99,6 +118,8 @@ describe("Gmail limit answers", () => {
 				return undefined;
 			},
 		});
+		const revoked = Proxy.revocable([], {});
+		revoked.revoke();
 		for (const body of [
 			undefined,
 			null,
@@ -110,6 +131,9 @@ describe("Gmail limit answers", () => {
 			{ error: { message: 7, errors: [null, "rateLimitExceeded", [{ reason: "x" }]] } },
 			active,
 			proxy,
+			{ error: proxy },
+			{ error: { errors: revoked.proxy } },
+			{ error: { errors: [proxy] } },
 		]) {
 			expect(gmailLimit(403, "60", body, now)).toBeUndefined();
 			expect(gmailLimit(429, "60", body, now)).toEqual({ limit: "rate", retryAfterMs: 60_000 });

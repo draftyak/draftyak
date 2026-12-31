@@ -23,7 +23,7 @@ async function run() {
 	const namespaces = [
 		"audit", "core", "devices", "jobs", "events", "revisions", "credentials", "tickets", "accounts", "pluginregistry", "pluginactivation",
 		"outbox", "challenges", "verifier", "admin", "adminchallenges", "backup",
-		"backupops", "backupchallenges", "ownersettings", "gmailcredentials", "gmailpoll", "gmailconnections",
+		"backupops", "backupchallenges", "ownersettings", "gmailcredentials", "gmailpoll", "gmailconnections", "gmailsends",
 	];
 	const approvalTables = [
 		"outbox", "approval_challenges", "pair_confirm_operations", "approvals", "native_admin_operations", "native_admin_challenges",
@@ -151,7 +151,7 @@ async function run() {
 					"device_authority", "devices", "jobs", "jobs_meta", "events", "event_meta", "native_drafts",
 					"native_draft_revisions", "native_draft_locks", "credentials", "native_send_attempts", "native_gmail_send_receipts", "native_slack_send_receipts", "accounts",
 					"plugin_versions", "plugin_generations", "plugin_registry_identities", "plugin_candidates", "plugin_instances", "native_backup_recovery",
-					...approvalTables, "owner_settings", "gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients",
+					...approvalTables, "owner_settings", "gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "native_gmail_sends",
 				]) {
 					assert.ok(ordinal("audit_meta") < ordinal(name), "Audit schema must migrate first");
 					assert.ok(ordinal("audit_events") < ordinal(name), "Audit events must migrate first");
@@ -159,7 +159,7 @@ async function run() {
 						assert.ok(ordinal(coreTable) < ordinal(name), "Core schema must precede component schemas");
 					}
 				}
-				assert.equal(namespaces.length, 23);
+				assert.equal(namespaces.length, 24);
 				assert.deepEqual(
 					rows.map(({ name }) => name).filter((name) => name.startsWith("_migrations_")).sort(),
 					namespaces.flatMap((namespace) => [`_migrations_${namespace}`, `_migrations_${namespace}_lock`]).sort(),
@@ -181,7 +181,7 @@ async function run() {
 							: namespace === "core" || namespace === "revisions" || namespace === "pluginregistry" || namespace === "ownersettings" ? 2 : 1);
 					appliedMigrations += applied;
 				}
-				assert.equal(appliedMigrations, 33);
+				assert.equal(appliedMigrations, 34);
 				assert.equal(sql.get("SELECT count(*) AS n FROM audit_meta").n, 1);
 				assert.equal(sql.get("SELECT count(*) AS n FROM hub_meta").n, 1);
 				const core = sql.get("SELECT singleton,identity_wrapped,statement_wrapped,identity_cert FROM hub_meta");

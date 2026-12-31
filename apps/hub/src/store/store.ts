@@ -45,6 +45,13 @@ export interface SqlTransaction extends SqlReader {
 		bindings?: readonly SqlValue[],
 	): { changes: number; lastInsertRowid: number | bigint };
 }
+export const RECLAIM_MAX_PAGES = 8_192;
+export interface StoreReclaim {
+	/** Pages this pass returned to the file system. */
+	readonly reclaimed: number;
+	/** Free pages still inside the file. */
+	readonly remaining: number;
+}
 export interface StoreOptions extends OpenOptions {
 	readonly masterKey: MasterKey;
 	/**
@@ -332,7 +339,7 @@ export class HubStore {
 	/**
 	 * Runs several migrate() calls as one upgrade. The first with files to apply takes the only
 	 * snapshot, before any change; it is removed again if the whole upgrade changed nothing. Until
-	 * the end, write() and the snapshot methods refuse.
+	 * the end, write(), reclaim() and the snapshot methods refuse.
 	 */
 	async upgrade(work: (store: HubStore) => Promise<void>): Promise<void> {
 		if (this.#closed || this.#busy || this.#upgrade)
@@ -439,6 +446,19 @@ export class HubStore {
 		if (this.#closed || this.#busy) throw new Error("Database is unavailable or already in use");
 		if (this.#snapshots !== undefined) throw new SnapshotError("options");
 		this.#snapshots = snapshotSettings(options);
+	}
+	/** One bounded write that shrinks the file; deleted text leaves the -wal at the next checkpoint(). */
+	reclaim(maxPages: number = 1_024): StoreReclaim {
+		if (!Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > RECLAIM_MAX_PAGES)
+			throw new RangeError("Database reclaim page limit is invalid");
+		// A write like every other, so that no later look takes it for a foreign change.
+		return this.#scope(true, () => {
+			const free = (): number => this.#db.pragma("main.freelist_count", { simple: true }) as number;
+			const before = free();
+			if (before > 0) this.#db.pragma(`main.incremental_vacuum(${maxPages})`);
+			const remaining = free();
+			return Object.freeze({ reclaimed: before - remaining, remaining });
+		});
 	}
 	/** Removes pre-migration snapshots older than the retention period; returns the count. */
 	expireSnapshots(): number {

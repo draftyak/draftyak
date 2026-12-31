@@ -1,6 +1,6 @@
 import { createApiClient } from "@draftyak/client";
 import type { DeviceStatus } from "@draftyak/protocol/device-api";
-import type { Account } from "@draftyak/protocol/entities/account";
+import type { Account, ChatAccount, EmailAccount } from "@draftyak/protocol/entities/account";
 import type { AuditEvent } from "@draftyak/protocol/entities/audit";
 import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Message } from "@draftyak/protocol/entities/message";
@@ -29,6 +29,12 @@ import type {
 	PluginList,
 	PluginRecord,
 } from "../../src/desktop/desktop-records.ts";
+import type {
+	AccountPage,
+	GmailFlowStatus,
+	MailboxPage,
+	MailboxRecord,
+} from "../../src/gmail-connection/gmail-records.ts";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 export const digest = (value: number): string => value.toString(16).padStart(64, "0");
@@ -112,7 +118,7 @@ export function auditPage(events: readonly AuditEvent[], nextId: string | null =
 	return { events, nextId };
 }
 
-export const mailbox: Account = {
+export const inboxMailbox: Account = {
 	id: id(7),
 	userId: id(8),
 	alias: "dytest",
@@ -133,7 +139,7 @@ export function conversation(value: number): Conversation {
 	return {
 		channel: "email",
 		id: id(value),
-		accountId: mailbox.id,
+		accountId: inboxMailbox.id,
 		workspaceId: null,
 		assigneeUserId: null,
 		archived: false,
@@ -148,11 +154,11 @@ export function message(value: number, conversationNumber: number): Message {
 	return {
 		channel: "email",
 		id: id(value),
-		accountId: mailbox.id,
+		accountId: inboxMailbox.id,
 		conversationId: id(conversationNumber),
 		direction: "inbound",
 		sentAt: value,
-		provenance: { via: "plugin", sourceId: mailbox.pluginInstanceId, receivedAt: value },
+		provenance: { via: "plugin", sourceId: inboxMailbox.pluginInstanceId, receivedAt: value },
 		providerRef: { messageId: `dytest-message-${value}`, threadId: "dytest-thread" },
 		from: [{ address: untrusted(`dytest-sender-${value}@example.invalid`), name: null }],
 		replyTo: [],
@@ -170,7 +176,7 @@ export function messageBody(value: number, conversationNumber: number): MessageB
 	return {
 		messageId: id(value),
 		conversationId: id(conversationNumber),
-		accountId: mailbox.id,
+		accountId: inboxMailbox.id,
 		body: {
 			text: `DYTEST body ${value}`,
 			removals: { hidden: 0, invisible: 0, quoted: 0, truncated: 0, uris: 0 },
@@ -179,6 +185,61 @@ export function messageBody(value: number, conversationNumber: number): MessageB
 		},
 		bodyRefusal: null,
 		attachments: [],
+	};
+}
+
+export function mailbox(value: number, changes: Partial<EmailAccount> = {}): EmailAccount {
+	return {
+		channel: "email",
+		id: id(value),
+		userId: id(8),
+		alias: `dytest-${value}`,
+		mode: "full",
+		status: "active",
+		deletionDeadline: null,
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		createdAt: 1_750_000_000_000 + value,
+		pluginInstanceId: id(9),
+		address: `dytest-${value}@example.invalid`,
+		...changes,
+	};
+}
+export function accountPage(
+	accounts: readonly (EmailAccount | ChatAccount)[],
+	nextId: string | null = null,
+): AccountPage {
+	return { accounts: accounts.map((account) => ({ account, generation: 1 })), nextId };
+}
+/** What the hub says of a mailbox's mail: that it is up to date, unless a test changes it. */
+export function mailRecord(value: number, changes: Partial<MailboxRecord> = {}): MailboxRecord {
+	return { accountId: id(value), generation: 1, syncedAt: Date.now(), stopCode: null, ...changes };
+}
+export function mailboxPage(
+	mailboxes: readonly MailboxRecord[],
+	nextId: string | null = null,
+): MailboxPage {
+	return { mailboxes, nextId };
+}
+/** A new mailbox's sign-in that has just started. */
+export function gmailFlow(changes: Partial<GmailFlowStatus> = {}): GmailFlowStatus {
+	return {
+		id: id(60),
+		phase: "awaiting-client",
+		accountId: id(61),
+		reconnect: false,
+		alias: "gmail-1",
+		mode: "full",
+		historyLimitDays: 30,
+		disclosureVersion: 1,
+		clientId: null,
+		address: null,
+		createdAt: 1_750_000_100_000,
+		expiresAt: 1_750_000_700_000,
+		remainingMs: 600_000,
+		reason: null,
+		cleanup: "none",
+		...changes,
 	};
 }
 
@@ -252,7 +313,11 @@ export interface DesktopFixture {
 	/** Holds an operation's answers until the returned function runs. */
 	readonly hold: (operation: DesktopOperation) => () => void;
 }
-const REFUSALS: Readonly<Record<number, string>> = { 403: "FORBIDDEN", 404: "NOT_FOUND" };
+const REFUSALS: Readonly<Record<number, string>> = {
+	400: "INVALID_REQUEST",
+	403: "FORBIDDEN",
+	404: "NOT_FOUND",
+};
 const opened: DesktopFixture[] = [];
 /** The real controller, platform and typed client over a scripted native bridge. */
 export function desktopFixture(): DesktopFixture {
@@ -260,6 +325,9 @@ export function desktopFixture(): DesktopFixture {
 		status,
 		scheduling,
 		pageDevices: devicePage([device(1), device(2)]),
+		pageAccounts: accountPage([mailbox(50)]),
+		pageMailboxes: mailboxPage([mailRecord(50)]),
+		getGmailFlow: 404,
 		listPlugins: pluginList(plugin()),
 		pageAudit: auditPage([auditEvent(9)]),
 		getOwnerSettings: settings,

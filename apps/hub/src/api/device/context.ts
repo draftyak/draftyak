@@ -51,6 +51,7 @@ import {
 	type HubSessionOptions,
 	nativeDeviceAuthority,
 	nativeGmailSignIn,
+	nativeNetworkPolicy,
 	nativePairingWindows,
 	openHubSession,
 	openNativePlugins,
@@ -69,6 +70,7 @@ import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
 import { dispatchAuthorityDeviceRequest, isAuthorityDeviceRequest } from "./authority-routes.ts";
 import { createNativeEventWebSocket, type NativeEventWebSocket } from "./events-websocket.ts";
+import { fetchMissingText, finalAnswer } from "./missing-text.ts";
 import {
 	captureNativeOutboxFooterPolicy,
 	createNativeOutboxReadContext,
@@ -128,7 +130,9 @@ export interface NativeDeviceApiContext extends NativeDeviceContext {
 	 * Starts sending approved items, once for this session. close() ends it before the session.
 	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
 	 */
-	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
+	startSending(
+		options: Omit<SendPathOptions, "session" | "masterKey" | "providers" | "networkPolicy">,
+	): SendPath;
 	/** Starts what the channels do in the background, under the same conditions. */
 	startServices(options: Omit<ChannelServicesOptions, "session" | "masterKey">): ChannelServices;
 }
@@ -524,18 +528,28 @@ function dispatch(
 function dispatchApi(
 	owner: Owner,
 	peer: NativeDevicePeer,
+	socket: TLSSocket,
 	request: NativeHttpOperation,
 	publish: (response: NativeHttpResponse) => void,
 	deadline: number,
 ): Promise<void> {
+	const { method, path, body } = request;
+	const answer = (): NativeHttpResponse => {
+		admitted(owner);
+		if (performance.now() >= deadline) return unavailable();
+		return (owner.api ?? unavailable()).dispatch(peer, method, path, body);
+	};
 	admitted(owner);
 	return track(
 		owner,
 		Promise.resolve().then(() => {
-			admitted(owner);
-			if (performance.now() >= deadline) return unavailable();
-			const api = owner.api ?? unavailable();
-			publish(api.dispatch(peer, request.method, request.path, request.body));
+			const first = answer();
+			const { status } = first;
+			const fetched = fetchMissingText(owner.services, { path, status }, socket, deadline);
+			// After the wait the device's rights and the text are read anew.
+			return fetched
+				? fetched.then(() => publish(finalAnswer(answer())))
+				: publish(finalAnswer(first));
 		}),
 	);
 }
@@ -705,6 +719,7 @@ async function openContext(
 						session,
 						masterKey: api.masterKey ?? unavailable(),
 						providers: owner.facts.providers,
+						networkPolicy: nativeNetworkPolicy(session),
 					});
 					return owner.sending;
 				},
@@ -740,7 +755,7 @@ async function openContext(
 						},
 						(method, target) => (owner.gate ?? unavailable())(peer, method, target),
 						(operation, publish, deadline) =>
-							dispatchApi(owner, peer, operation, publish, deadline),
+							dispatchApi(owner, peer, socket, operation, publish, deadline),
 						(host) => namesDeviceListener(session, peer, host),
 					);
 					return;

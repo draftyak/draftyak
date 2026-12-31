@@ -3,6 +3,8 @@ import {
 	CONVERSATION_MESSAGES_PATH,
 	CONVERSATIONS_PATH,
 	isMailPath,
+	MAIL_SEARCH_PATH,
+	MAIL_SEARCH_REQUEST_BYTES,
 	MESSAGE_BODY_PATH,
 } from "./mail-paths.ts";
 import {
@@ -17,9 +19,8 @@ import {
 } from "./openapi.ts";
 
 type ParameterName = "accountId" | "conversationId" | "messageId" | "before";
-export interface MailOpenApiOperation
-	extends Omit<NativeApiOpenApiOperation, "parameters" | "requestBody"> {
-	parameters: ReadonlyArray<{
+export interface MailOpenApiOperation extends Omit<NativeApiOpenApiOperation, "parameters"> {
+	parameters?: ReadonlyArray<{
 		name: ParameterName;
 		in: "path" | "query";
 		required: boolean;
@@ -33,6 +34,8 @@ export interface MailOpenApiDocument extends Omit<NativeApiOpenApiDocument, "pat
 const CONVERSATION_PAGE = "draftyak.inbox-api.ConversationPage";
 const MESSAGE_PAGE = "draftyak.inbox-api.MessagePage";
 const MESSAGE_BODY = "draftyak.inbox-api.MessageBody";
+const SEARCH_REQUEST = "draftyak.native.MailSearchRequest";
+const SEARCH_PAGE = "draftyak.native.MailSearchPage";
 const PAGE_CURSOR = "draftyak.inbox-api.PageCursor";
 const OPERATIONS = [
 	{
@@ -62,6 +65,13 @@ const OPERATIONS = [
 		description: "Message body and attachment list",
 		parameters: [{ name: "messageId", in: "path", required: true }],
 	},
+	{
+		operationId: "searchMail",
+		path: MAIL_SEARCH_PATH,
+		schemaRef: SEARCH_PAGE,
+		description: "Mail that has every word of the query, the newest first, without trash and spam",
+		request: { schemaRef: SEARCH_REQUEST, maxBytes: MAIL_SEARCH_REQUEST_BYTES },
+	},
 ] as const;
 const REFUSALS = [
 	{ status: 400, code: "INVALID_REQUEST" },
@@ -75,11 +85,11 @@ function refuse(): never {
 }
 
 function checkedRoutes(routes: readonly unknown[]): void {
-	const expected = OPERATIONS.map(({ operationId, path, schemaRef }) => ({
+	const expected = OPERATIONS.map(({ operationId, path, schemaRef, ...rest }) => ({
 		operationId,
-		method: "GET",
+		method: "request" in rest ? "POST" : "GET",
 		path,
-		request: { schemaRef: null, maxBytes: 0 },
+		request: "request" in rest ? rest.request : { schemaRef: null, maxBytes: 0 },
 		response: { schemaRef, maxBytes: INBOX_RESPONSE_BYTES },
 		errors: REFUSALS,
 		security: { nativeOnly: true, capability: "read" },
@@ -94,7 +104,7 @@ function projected(input: Record<string, unknown>): {
 	readonly id: Record<string, unknown>;
 	readonly cursor: Record<string, unknown>;
 } {
-	const ids = [CONVERSATION_PAGE, MESSAGE_PAGE, MESSAGE_BODY];
+	const ids = [CONVERSATION_PAGE, MESSAGE_PAGE, MESSAGE_BODY, SEARCH_REQUEST, SEARCH_PAGE];
 	if (Object.keys(input).length !== ids.length || ids.some((id) => !Object.hasOwn(input, id)))
 		return refuse();
 	const page = record(input[CONVERSATION_PAGE]);
@@ -125,7 +135,7 @@ export function withMailOperations(
 		);
 		const mail = projected(record(copyJson(mailSchemas)));
 		const paths: MailOpenApiDocument["paths"] = { ...document.paths };
-		for (const { operationId, path, schemaRef, description, parameters } of OPERATIONS) {
+		for (const { operationId, path, schemaRef, description, ...rest } of OPERATIONS) {
 			const responses: MailOpenApiOperation["responses"] = {
 				"200": {
 					description,
@@ -138,18 +148,37 @@ export function withMailOperations(
 				},
 				...errorResponses(REFUSALS),
 			};
-			paths[path] = {
-				get: {
-					operationId,
-					"x-draftyak-native-only": true,
-					"x-draftyak-capability": "read",
-					parameters: parameters.map((parameter) => ({
-						...parameter,
-						schema: record(copyJson(parameter.name === "before" ? mail.cursor : mail.id)),
-					})),
-					responses,
-				},
-			};
+			const operation = {
+				operationId,
+				"x-draftyak-native-only": true,
+				"x-draftyak-capability": "read",
+				responses,
+			} as const;
+			paths[path] =
+				"request" in rest
+					? {
+							post: {
+								...operation,
+								requestBody: {
+									required: true,
+									content: {
+										"application/json": {
+											schema: { $ref: `#/components/schemas/${rest.request.schemaRef}` },
+											"x-draftyak-max-bytes": rest.request.maxBytes,
+										},
+									},
+								},
+							},
+						}
+					: {
+							get: {
+								...operation,
+								parameters: rest.parameters.map((parameter) => ({
+									...parameter,
+									schema: record(copyJson(parameter.name === "before" ? mail.cursor : mail.id)),
+								})),
+							},
+						};
 		}
 		return {
 			...document,

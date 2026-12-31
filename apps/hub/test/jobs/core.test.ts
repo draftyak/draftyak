@@ -545,3 +545,54 @@ it("releases a job to run at once after a backward wall jump, but never after it
 	expect(() => f.database.write((s) => f.queue.release(s, second))).toThrow(WorkError);
 	expect(state()).toBe("RUNNING");
 });
+
+it("starts a job that nothing put off at once, although the clock was set back", () => {
+	enqueue();
+	f.clock.wall -= 5_000;
+	const first = claim();
+	f.clock.wall += 20_000;
+	f.database.write((s) => f.queue.fail(s, first, 0));
+	f.clock.wall -= 20_000;
+	const second = claim();
+	expect(second.job.attempts).toBe(2);
+	f.database.write((s) => f.queue.fail(s, second, 1_000));
+	f.clock.wall += 999;
+	expect(f.database.write((s) => f.queue.claim(s, ACCOUNT))).toBeUndefined();
+	f.clock.wall++;
+	expect(claim().job.attempts).toBe(3);
+});
+
+it("waits for a lease from before the clock was set back only as long as for a new one", () => {
+	const OTHER = testId(20);
+	enqueue();
+	enqueue(input(11, { accountId: OTHER }));
+	const lost = claim();
+	const other = claim(OTHER);
+	f.clock.wall -= 600_000;
+	let monotonic = 7_000;
+	const next = new JobQueue(f.database, f.events, {
+		wallMs: () => f.clock.wall,
+		monotonicMs: () => monotonic,
+	});
+	const recover = (accountId?: string): number =>
+		f.database.write((s) => next.recover(s, accountId));
+	expect(recover()).toBe(0);
+	monotonic += JOB_LEASE_MS - 1;
+	const kept = f.database.write((s) => f.queue.renew(s, other));
+	expect([recover(OTHER), recover(), state(), state(testId(11))]).toEqual([
+		0,
+		0,
+		"RUNNING",
+		"RUNNING",
+	]);
+	monotonic++;
+	expect([recover(OTHER), recover(), state(), state(testId(11))]).toEqual([
+		0,
+		1,
+		"PENDING",
+		"RUNNING",
+	]);
+	expect(() => f.database.write((s) => f.queue.complete(s, lost))).toThrow(WorkError);
+	f.database.write((s) => f.queue.complete(s, kept));
+	expect(claim().job.attempts).toBe(2);
+});

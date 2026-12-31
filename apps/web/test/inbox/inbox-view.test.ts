@@ -1,5 +1,5 @@
 import { setImmediate as yieldEventLoop } from "node:timers/promises";
-import { ApiClientError } from "@draftyak/client";
+import { ApiClientError, type ApiMailSearchHit, type ApiMailSearchPage } from "@draftyak/client";
 import { Account } from "@draftyak/protocol/entities/account";
 import { Conversation } from "@draftyak/protocol/entities/conversation";
 import { Message } from "@draftyak/protocol/entities/message";
@@ -14,6 +14,10 @@ import type {
 	InboxWorkspaceAccounts,
 	InboxWorkspaceComposer,
 } from "../../src/inbox/InboxWorkspace.tsx";
+import {
+	createMailSearchController,
+	SEARCH_PAUSE_MS,
+} from "../../src/inbox/mail-search-controller.ts";
 
 const id = (value: number): string => String(value).padStart(26, "0");
 const text = (value: string) => ({ untrusted: true, text: value });
@@ -404,6 +408,285 @@ describe("inbox view", () => {
 	});
 });
 
+describe("searching the mail", () => {
+	type Place = NonNullable<ApiMailSearchHit["place"]>;
+	/** Mail 101 belongs to conversation 1, and so on. */
+	function hit(value: number, place: Partial<Place> | null = {}): ApiMailSearchHit {
+		return {
+			messageId: id(value),
+			sentAt: value * 10,
+			conversation: conversation(value % 100, {
+				lastMessageAt: 9000,
+			}) as ApiMailSearchHit["conversation"],
+			place: place && {
+				field: "text",
+				before: "The ",
+				match: "parcel",
+				after: ` of mail ${value}`,
+				untrusted: true,
+				...place,
+			},
+		};
+	}
+	const page = (
+		hits: readonly ApiMailSearchHit[],
+		changes: Partial<ApiMailSearchPage> = {},
+	): ApiMailSearchPage => ({
+		accountId: FIRST,
+		hits: [...hits],
+		nextBefore: null,
+		oldestAt: 1000,
+		complete: true,
+		...changes,
+	});
+	const field = (): HTMLElement => screen.getByRole("searchbox", { name: "Search mail" });
+	const results = (): HTMLElement[] =>
+		within(screen.getByRole("list", { name: "Search results" })).getAllByRole("button");
+	const status = (): string => {
+		const region = screen.getByRole("region", { name: "Search results" });
+		return within(region).getAllByRole("status")[0]?.textContent ?? "";
+	};
+
+	/** A search whose answers are given in advance, one for each question. */
+	async function searching(
+		answers: (ApiMailSearchPage | Error)[],
+		overrides: Partial<InboxViewProps> = {},
+	): Promise<Harness & { readonly questions: unknown[] }> {
+		const questions: unknown[] = [];
+		const search = createMailSearchController({
+			async searchMail(accountId, query, before) {
+				questions.push([accountId, query, before]);
+				const next = answers.shift() ?? new Error("Nothing more to answer");
+				if (next instanceof Error) throw next;
+				return next;
+			},
+		});
+		closings.push(() => search.close());
+		const h = mount({ search, ...overrides });
+		return Object.assign(h, { questions });
+	}
+	async function type(value: string): Promise<void> {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			fireEvent.change(field(), { target: { value } });
+			await act(async () => {
+				vi.advanceTimersByTime(SEARCH_PAUSE_MS);
+				await yieldEventLoop();
+			});
+		} finally {
+			vi.useRealTimers();
+		}
+	}
+
+	it("finds a mail, opens it at its message and brings the list back", async () => {
+		const h = await searching([page([hit(202), hit(101)])]);
+		await h.answer("list", conversations([conversation(2), conversation(1)]));
+		expect(screen.queryByRole("searchbox", { name: "Filter loaded conversations" })).toBeNull();
+		field().focus();
+		await type("parcel");
+		expect(h.questions).toEqual([[FIRST, "parcel", null]]);
+		expect(status()).toBe("2 mails found");
+		expect(screen.queryByRole("list", { name: "Conversations" })).toBeNull();
+		expect(results().map((element) => element.textContent)).toEqual([
+			"Conversation 2The parcel of mail 2021970-01-01 00:00:02 UTC",
+			"Conversation 1The parcel of mail 1011970-01-01 00:00:01 UTC",
+		]);
+		expect(results()[1]?.querySelector("mark")?.textContent).toBe("parcel");
+		expect(document.activeElement).toBe(field());
+
+		press(results()[1] as HTMLElement);
+		await h.answer("messages", messages([message(201), message(101)]));
+		await h.answer("body", body(101));
+		expect(screen.getByText("Body 101")).toBeDefined();
+		expect(results().map((element) => element.getAttribute("aria-current"))).toEqual([
+			null,
+			"true",
+		]);
+
+		field().focus();
+		fireEvent.keyDown(field(), { key: "Escape" });
+		expect(document.activeElement).toBe(field());
+		expect((field() as HTMLInputElement).value).toBe("");
+		expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
+		expect(rowNames()).toEqual(["Conversation 2", "Conversation 1"]);
+		expect(row(1).getAttribute("aria-current")).toBe("true");
+		expect(screen.getByText("Body 101")).toBeDefined();
+	});
+
+	it("goes back from the conversation to what was found", async () => {
+		const h = await searching([page([hit(202), hit(101)])]);
+		await h.answer("list", conversations([conversation(2)]));
+		await type("parcel");
+		press(results()[1] as HTMLElement);
+		await h.answer("messages", messages([message(101)]));
+		await h.answer("body", body(101));
+		press(button("Back to inbox"));
+		expect(document.activeElement).toBe(results()[1]);
+		expect(screen.getByText("Choose a conversation")).toBeDefined();
+		expect(status()).toBe("2 mails found");
+	});
+
+	it("moves between the mails by the arrow keys", async () => {
+		const h = await searching([page([hit(303), hit(202), hit(101)])]);
+		await h.answer("list", conversations([conversation(1)]));
+		await type("parcel");
+		const [first, second, third] = results() as [HTMLElement, HTMLElement, HTMLElement];
+		first.focus();
+		for (const [key, target] of [
+			["ArrowDown", second],
+			["ArrowDown", third],
+			["ArrowDown", third],
+			["ArrowUp", second],
+			["Home", first],
+			["ArrowUp", first],
+			["End", third],
+		] as const) {
+			fireEvent.keyDown(document.activeElement as Element, { key });
+			expect(document.activeElement).toBe(target);
+		}
+		fireEvent.keyDown(third, { key: "Home", ctrlKey: true });
+		expect(document.activeElement).toBe(third);
+	});
+
+	it("keeps what a mail says as text, and says where the words stand", async () => {
+		const hostile = { before: HOSTILE, match: HOSTILE, after: HOSTILE };
+		const h = await searching([
+			page([
+				hit(303, hostile),
+				hit(202, { field: "people", before: "", match: "Zoë", after: " z@example.invalid" }),
+				hit(101, { field: "subject", before: "Re: ", match: "parcel", after: "" }),
+			]),
+		]);
+		await h.answer("list", conversations([conversation(1)]));
+		await type("parcel");
+		const [first, second, third] = results();
+		expect(first?.textContent).toContain(`${HOSTILE}${HOSTILE}${HOSTILE}`);
+		expect(h.container.querySelector("img,a,b,script,iframe,object,embed,form,[style]")).toBeNull();
+		expect(second?.textContent).toContain("Name or address: Zoë z@example.invalid");
+		expect(third?.textContent).toContain("Subject: Re: parcel");
+	});
+
+	it("adds older mail below", async () => {
+		const older = `2020.${id(202)}.${"0".repeat(32)}`;
+		const h = await searching([page([hit(202)], { nextBefore: older }), page([hit(101)])]);
+		await h.answer("list", conversations([conversation(1)]));
+		await type("parcel");
+		expect(status()).toBe("The newest 1 mail found");
+		await act(async () => {
+			press(button("Show more results"));
+			await yieldEventLoop();
+		});
+		expect(h.questions.at(-1)).toEqual([FIRST, "parcel", older]);
+		expect(status()).toBe("2 mails found");
+		expect(screen.queryByRole("button", { name: "Show more results" })).toBeNull();
+		// The button is gone. Another Enter must not end the search.
+		expect(document.activeElement).toBe(results()[0]);
+	});
+
+	it("says what was searched, and what may be missing", async () => {
+		const h = await searching([
+			page([], { complete: false }),
+			page([], { oldestAt: null }),
+			new ApiClientError("INVALID_REQUEST"),
+			new ApiClientError("NOT_FOUND"),
+			page([hit(101, null)]),
+		]);
+		await h.answer("list", conversations([conversation(1)]));
+		await type("none");
+		expect(status()).toBe("No mail found.");
+		expect(screen.getByText(/still loading older mail/)).toBeDefined();
+		expect(
+			screen.getByText(
+				"Your hub searches the mail whose text it keeps, back to 1970-01-01 00:00:01 UTC, " +
+					"without trash and spam. It finds other mail from the list again once you open it.",
+			),
+		).toBeDefined();
+		await type("nothing");
+		expect(
+			screen.getByText(
+				"Your hub keeps no text of this account's mail, so it has nothing to search.",
+			),
+		).toBeDefined();
+		expect(screen.queryByText(/still loading older mail/)).toBeNull();
+		await type("..");
+		expect(status()).toBe("Type a letter or a number to search.");
+		await type("too many");
+		expect(status()).toBe("That's too much for one search. Try fewer words.");
+		await type("unknown");
+		expect(status()).toBe("The search isn't available.");
+		await act(async () => {
+			press(button("Search again"));
+			await yieldEventLoop();
+		});
+		expect(status()).toBe("1 mail found");
+		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Search results" }));
+		press(button("Clear search"));
+		expect(document.activeElement).toBe(field());
+		expect(rowNames()).toEqual(["Conversation 1"]);
+	});
+
+	it("asks before it leaves a reply, but not within the open conversation", async () => {
+		const confirmLeave = vi.fn(async () => false);
+		const h = await searching([page([hit(202), hit(102), hit(101)])], { confirmLeave });
+		await h.answer("list", conversations([conversation(2), conversation(1)]));
+		fireEvent.click(row(2));
+		await act(yieldEventLoop);
+		expect(h.requests.at(-1)?.kind).toBe("list");
+		confirmLeave.mockResolvedValue(true);
+		fireEvent.click(row(2));
+		await h.answer("messages", messages([message(202), message(102)]));
+		await h.answer("body", body(202));
+		confirmLeave.mockClear();
+		confirmLeave.mockResolvedValue(false);
+
+		await type("parcel");
+		press(results()[1] as HTMLElement);
+		await h.answer("body", body(102));
+		expect(screen.getByText("Body 102")).toBeDefined();
+		expect(confirmLeave).not.toHaveBeenCalled();
+		press(results()[2] as HTMLElement);
+		await act(yieldEventLoop);
+		expect(confirmLeave).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("Body 102")).toBeDefined();
+		expect(screen.getByRole("heading", { name: "Conversation 2" })).toBeDefined();
+	});
+
+	it("starts empty with another account, and leaves chat its filter", async () => {
+		const chat = Account.parse({
+			channel: "chat",
+			id: SECOND,
+			userId: id(800),
+			alias: "team-chat",
+			mode: "full",
+			status: "active",
+			deletionDeadline: null,
+			historyLimitDays: 30,
+			disclosureVersion: 1,
+			createdAt: 0,
+			pluginInstanceId: id(801),
+			teamId: "DYTEST-team",
+			selfUserId: "DYTEST-user",
+		});
+		const h = await searching([page([hit(101)])], {
+			accounts: { status: "ready", items: [account(), chat] },
+		});
+		await h.answer("list", conversations([conversation(1)]));
+		await type("parcel");
+		expect(results()).toHaveLength(1);
+		press(button(/team-chat/));
+		expect(screen.queryByRole("searchbox", { name: "Search mail" })).toBeNull();
+		expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
+		await h.answer("list", { accountId: SECOND, conversations: [], nextBefore: null });
+		expect(screen.getByRole("searchbox", { name: "Filter loaded conversations" })).toBeDefined();
+		expect(screen.getByText(/those of the last 30 days and new ones/)).toBeDefined();
+		expect(screen.queryByText(/only in Gmail/)).toBeNull();
+		press(button(/work-mail/));
+		await h.answer("list", conversations([conversation(1)]));
+		expect((field() as HTMLInputElement).value).toBe("");
+		expect(h.questions).toHaveLength(1);
+	});
+});
+
 describe("message bodies", () => {
 	async function openedWith(answer: MessageBody | Error): Promise<Harness> {
 		const h = mount();
@@ -477,6 +760,18 @@ describe("pages and refreshes on screen", () => {
 		await h.answer("list", conversations([conversation(1)]));
 		expect(screen.queryByRole("button", { name: "Show more conversations" })).toBeNull();
 		expect(document.activeElement).toBe(screen.getByRole("region", { name: "Inbox" }));
+	});
+
+	it("says at the end of the list which mail is only in Gmail", async () => {
+		const sentence =
+			"Some mail is only in Gmail: what was more than seven days old when your hub found it, " +
+			"mail over 5 MB, and what goes beyond 1,000 mails or 256 MB in a week.";
+		const h = mount();
+		await h.answer("list", conversations([conversation(2)], `20.${id(2)}`));
+		expect(screen.queryByText(sentence)).toBeNull();
+		press(button("Show more conversations"));
+		await h.answer("list", conversations([conversation(1)]));
+		expect(screen.getByText(sentence)).toBeDefined();
 	});
 
 	it("puts older messages above and hands the focus to the open one at the end", async () => {
@@ -640,7 +935,7 @@ describe("accounts", () => {
 		[
 			"empty",
 			{},
-			"This account has no messages yet: those of the last 30 days and new ones appear here by themselves.",
+			"This account has no messages yet: those of the last 7 days and new ones appear here by themselves.",
 		],
 		[
 			"empty one-day",

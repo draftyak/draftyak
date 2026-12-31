@@ -43,9 +43,15 @@ export function flowOutcome(
 	return sql.get(`SELECT phase,cleanup FROM ${TABLE} WHERE id=?`, [flowId]);
 }
 
-/** Adds a live flow in place of the same device's earlier one. Generations never repeat. */
+/**
+ * Adds a live flow in place of the same device's earlier one. Generations never repeat: the audit
+ * log also counts the flows that the purge of an account has deleted.
+ */
 export function insertFlow(sql: SqlTransaction, flow: NewFlow): FlowRow {
-	const last = sql.get<{ last: number | null }>(`SELECT max(generation) AS last FROM ${TABLE}`);
+	const last = sql.get<{ last: number }>(
+		`SELECT max(coalesce(max(generation),0),(SELECT count(*) FROM main.audit_events
+		 WHERE action='gmail.connect.started')) AS last FROM ${TABLE}`,
+	);
 	const generation = (last?.last ?? 0) + 1;
 	sql.run(
 		`INSERT INTO ${TABLE}(id,generation,live,user_id,device_id,account_id,reconnect,alias,mode,
@@ -116,21 +122,33 @@ export function failFlow(
 	);
 }
 
+/** False when the row says so already. */
 export function settleFlow(
 	sql: SqlTransaction,
 	flowId: string,
 	cleanup: Exclude<GmailFlowCleanup, "pending">,
-): void {
-	sql.run(`UPDATE ${TABLE} SET cleanup=? WHERE id=? AND phase='failed'`, [cleanup, flowId]);
+): boolean {
+	return (
+		sql.run(`UPDATE ${TABLE} SET cleanup=? WHERE id=? AND phase='failed' AND cleanup<>?`, [
+			cleanup,
+			flowId,
+			cleanup,
+		]).changes === 1
+	);
 }
 
-export type LeftFlow = Pick<FlowRow, "id" | "accountId" | "cleanup"> & {
+/** Part of an account's purge. A flow still under way ends by itself once its account is going. */
+export function purgeFlows(sql: SqlTransaction, accountId: string): void {
+	sql.run(`DELETE FROM ${TABLE} WHERE account_id=?`, [accountId]);
+}
+
+export type LeftFlow = Pick<FlowRow, "id" | "userId" | "accountId" | "cleanup"> & {
 	readonly reason: GmailFlowReason;
 };
 /** Ends the flow and the open cleanup an earlier process left behind, and returns their rows. */
 export function interruptFlows(sql: SqlTransaction): readonly LeftFlow[] {
 	const left = sql.all<LeftFlow>(
-		`SELECT id,account_id AS accountId,coalesce(reason,'interrupted') AS reason,
+		`SELECT id,user_id AS userId,account_id AS accountId,coalesce(reason,'interrupted') AS reason,
 		 CASE phase WHEN 'open' THEN 'none' ELSE 'unconfirmed' END AS cleanup
 		 FROM ${TABLE} WHERE live=1 OR cleanup='pending' ORDER BY generation`,
 	);

@@ -75,13 +75,16 @@ const namespaces = [
 	"gmailcredentials",
 	"gmailpoll",
 	"gmailconnections",
+	"gmailsends",
 	"contacts",
 	"draftruns",
 	"providerconsents",
 	"hubkeys",
+	"gmailretention",
 	"content",
 	"rawcontent",
 	"chatcontent",
+	"gmailsync",
 ] as const;
 const schemaFiles: Readonly<Record<string, number>> = {
 	core: 2,
@@ -93,9 +96,10 @@ const schemaFiles: Readonly<Record<string, number>> = {
 	pendingadmin: 2,
 	ownersettings: 2,
 	providerconsents: 2,
-	content: 10,
-	rawcontent: 2,
+	content: 12,
+	rawcontent: 3,
 	chatcontent: 2,
+	gmailsync: 4,
 };
 const sqlAssets = [
 	"store/migrations/audit/0001_chain.sql",
@@ -134,11 +138,13 @@ const sqlAssets = [
 	"credential-migrations/0001_credentials.sql",
 	"poll-journal-migrations/0001_poll_journal.sql",
 	"connection-migrations/0001_connections.sql",
+	"sent-evidence-migrations/0001_gmail_sends.sql",
 	"contacts/migrations/0001_known_contacts.sql",
 	"ai/run-migrations/0001_native_draft_runs.sql",
 	"consent-migrations/0001_native_provider_consents.sql",
 	"consent-migrations/0002_policy_approvals.sql",
 	"identity/hub-key-rotation/migrations/0001_rotations.sql",
+	"gmail-retention-migrations/0001_disconnect.sql",
 	"sync/migrations/0001_content.sql",
 	"sync/migrations/0002_parsed.sql",
 	"sync/migrations/0003_sync.sql",
@@ -149,10 +155,17 @@ const sqlAssets = [
 	"sync/migrations/0008_message_tokens.sql",
 	"sync/migrations/0009_search_headers.sql",
 	"sync/migrations/0010_removed_texts.sql",
+	"sync/migrations/0013_own_mail.sql",
+	"sync/migrations/0014_message_heads.sql",
 	"sync/raw-migrations/0001_raw.sql",
 	"sync/raw-migrations/0002_account_purge.sql",
+	"sync/raw-migrations/0003_sent_id.sql",
 	"chat-migrations/0001_chat.sql",
 	"chat-migrations/0002_message_tokens.sql",
+	"gmail-sync-migrations/0001_sync_state.sql",
+	"gmail-sync-migrations/0002_rescans.sql",
+	"gmail-sync-migrations/0003_bodies.sql",
+	"gmail-sync-migrations/0004_prefetch.sql",
 ] as const;
 let built: BuiltCopy | undefined;
 let copyLocation: { directory: string; parent: string } | undefined;
@@ -304,8 +317,8 @@ function inspect(f: Fixture, store: Store) {
 			expect(count).toBe(schemaFiles[namespace] ?? 1);
 			return [namespace, count] as const;
 		});
-		expect(migrations).toHaveLength(32);
-		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(55);
+		expect(migrations).toHaveLength(35);
+		expect(migrations.reduce((sum, [, n]) => sum + (n ?? 0), 0)).toBe(64);
 		expect(sql.get("SELECT count(*) AS n FROM gmail_credentials")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM gmail_poll_journal")).toEqual({ n: 0 });
 		expect(sql.get("SELECT count(*) AS n FROM credentials")).toEqual({ n: 0 });

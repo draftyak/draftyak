@@ -22,16 +22,17 @@ const options = {
 const secret = () => `DYTEST-${randomBytes(20).toString("hex")}`;
 const account = { ownerKind: "account", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA0", kind: "gmail-oauth" };
 const provider = { ownerKind: "provider", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA1", kind: "provider-key" };
-const second = { ownerKind: "account", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA2", kind: "gmail-oauth" };
-const failedSave = { ownerKind: "account", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA3", kind: "gmail-oauth" };
+const second = { ownerKind: "account", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA2", kind: "slack-token" };
+const failedSave = { ownerKind: "account", ownerId: "01ARZ3NDEKTSV4RRFFQ69G5FA3", kind: "slack-token" };
 const expired = { kind: "gmail-oauth", accessToken: secret(), refreshToken: secret(), expiresAt: 0 };
 const rotated = {
 	kind: "gmail-oauth", accessToken: secret(), refreshToken: expired.refreshToken, expiresAt: Date.now() + 3_600_000,
 };
-const expiring = { kind: "gmail-oauth", accessToken: secret(), refreshToken: secret(), expiresAt: Date.now() + 600_000 };
+const expiring = { kind: "slack-token", accessToken: secret(), expiresAt: Date.now() + 600_000 };
+const replaced = { kind: "slack-token", accessToken: secret(), expiresAt: Date.now() + 3_600_000 };
 const providerKey = { kind: "provider-key", key: secret() };
 const secrets = [
-	expired.accessToken, expired.refreshToken, rotated.accessToken, expiring.accessToken, expiring.refreshToken,
+	expired.accessToken, expired.refreshToken, rotated.accessToken, expiring.accessToken, replaced.accessToken,
 	providerKey.key,
 ];
 let store, vault;
@@ -50,7 +51,7 @@ try {
 		refresh: async (value, use) => {
 			refreshes++;
 			assert.deepEqual(value, expired);
-			assert.equal(use.generation, 2);
+			assert.equal(use.generation, 1);
 			return rotated;
 		},
 	}, (value, use) => {
@@ -77,7 +78,7 @@ try {
 	await store.migrate("fault");
 	let uses = 0;
 	await assert.rejects(vault.withCredential(failedSaveRef, failedSave, {
-		requestClass: "read", refreshAheadMs: 900_000, refresh: async () => rotated,
+		requestClass: "read", refreshAheadMs: 900_000, refresh: async () => replaced,
 	}, () => { uses++; }), { code: "CREDENTIAL_UNAVAILABLE" });
 	assert.equal(uses, 0);
 	// An early refresh the hub never finishes cannot restore prior authority after reopen.
@@ -104,20 +105,20 @@ try {
 		await assert.rejects(vault.withCredential(ref, owner, { requestClass: "read" }, () => { uses++; }), { code: "CREDENTIAL_UNAVAILABLE" });
 	}
 	assert.equal(uses, 0);
-	answer({ ...rotated });
+	answer({ ...replaced });
 	assert.equal(await interrupted, true);
 	store.write(tx => {
-		vault.replaceInTransaction(tx, secondRef, second, rotated);
-		vault.replaceInTransaction(tx, failedSaveRef, failedSave, rotated);
+		vault.replaceInTransaction(tx, secondRef, second, replaced);
+		vault.replaceInTransaction(tx, failedSaveRef, failedSave, replaced);
 	});
-	assert.deepEqual(await vault.withCredential(secondRef, second, { requestClass: "read" }, value => value), rotated);
+	assert.deepEqual(await vault.withCredential(secondRef, second, { requestClass: "read" }, value => value), replaced);
 	assert.equal(await vault.withCredential(providerRef, provider, { requestClass: "read" }, value => value.key), providerKey.key);
 	const rows = store.read(db => [reference, providerRef, secondRef].map(id =>
 		db.get("SELECT kind,data_class,status,generation,value FROM main.credentials WHERE id=?", [id])));
 	assert.deepEqual(rows.map(row => [row.kind, row.data_class, row.status, row.generation, row.value?.[0] ?? null]), [
 		["gmail-oauth", "credentials", "revoked", 3, null],
 		["provider-key", "credentials", "active", 1, 1],
-		["gmail-oauth", "credentials", "active", 5, 1],
+		["slack-token", "slack.metadata", "active", 5, 1],
 	]);
 	for (const row of rows) for (const text of secrets) assert.equal(Buffer.from(row.value ?? []).includes(text), false);
 	const actions = store.read(db => db.all("SELECT action FROM main.audit_events ORDER BY seq")).map(row => row.action);

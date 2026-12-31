@@ -205,7 +205,7 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 
 	const kept = cleanups.length;
 	const mailbox = await mailboxOf(f, hub);
-	const accountId = mailbox.createAccount("full", pluginInstanceId);
+	const accountId = mailbox.createAccount("full", "email", pluginInstanceId);
 	const mine = mailbox.propose([], accountId);
 	const other = mailbox.propose();
 
@@ -305,7 +305,10 @@ it("stops a plugin's messages when a version with another surface is approved", 
 	});
 	const { activations } = await switchOn(hub, f.device);
 	const mailbox = await mailboxOf(f, hub);
-	const mine = mailbox.propose([], mailbox.createAccount("full", instanceOf(hub).pluginInstanceId));
+	const mine = mailbox.propose(
+		[],
+		mailbox.createAccount("full", "email", instanceOf(hub).pluginInstanceId),
+	);
 	const other = mailbox.propose();
 	const { registryId, versionId } = await activations.stage(newer.id, newer.version);
 	expect(mailbox.outbox(mine).state).toBe("PENDING_APPROVAL");
@@ -326,7 +329,7 @@ it("stops a mailbox's messages when a read of its plugin finds the sign-in refus
 	const { vault } = nativeChannelHost(hub.session);
 	const items: string[] = [];
 	for (const failure of ["temporary", "invalid_grant"] as const) {
-		const owner = signInOf(mailbox.createAccount("full", pluginInstanceId));
+		const owner = signInOf(mailbox.createAccount("full", "email", pluginInstanceId));
 		items.push(mailbox.propose([], owner.ownerId));
 		const reference = hub.session.store.write((tx) =>
 			vault.createInTransaction(tx, owner, token()),
@@ -355,7 +358,7 @@ it("keeps a plugin off that misused its access while that couldn't be saved", as
 	const { activations, activation, process, run, pid } = await switchOn(hub, f.device);
 	const kept = cleanups.length;
 	const mailbox = await mailboxOf(f, hub);
-	const accountId = mailbox.createAccount("full", instanceOf(hub).pluginInstanceId);
+	const accountId = mailbox.createAccount("full", "email", instanceOf(hub).pluginInstanceId);
 	nativeChannelHost(hub.session).processes.add({
 		process,
 		...fullAccount(accountId),

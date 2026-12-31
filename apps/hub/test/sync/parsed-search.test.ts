@@ -11,6 +11,7 @@ import {
 	NativeParsedError,
 } from "../../src/sync/parsed.ts";
 import { emailMessage, fixture, type NativeParsedFixture } from "./parsed-fixture.ts";
+import { startCopy } from "./start-copy.ts";
 
 // The fixture uses real native storage, jobs, Raw admission and scopes. What a search finds and
 // in which order is tested with whole mailboxes in search.test.ts.
@@ -294,15 +295,24 @@ describe("native parsed search DATA", () => {
 		);
 	});
 
-	it("refuses a first hit that fits stored JSON but cannot fit its whole search envelope", async () => {
-		const record = await stored("oversizedneedle", undefined, (mail) =>
+	it("goes past a mail that alone is larger than a page", async () => {
+		const at = emailMessage().internalDate,
+			older = await stored("oversizedneedle", undefined, undefined, at - 1),
+			largest = await stored("oversizedneedle", undefined, (mail) =>
 				largeData(mail, MAX_PARSED_JSON_BYTES),
 			),
+			newer = await stored("oversizedneedle", undefined, undefined, at + 1),
 			f = owned();
-		expect(Buffer.byteLength(JSON.stringify(record.mail), "utf8")).toBe(MAX_PARSED_JSON_BYTES);
-		expect(() =>
-			f.database.write((scope) => f.model.search(scope, f.ref(), "oversizedneedle")),
-		).toThrow(NativeParsedError);
+		expect(Buffer.byteLength(JSON.stringify(largest.mail), "utf8")).toBe(MAX_PARSED_JSON_BYTES);
+		let before: string | null = null;
+		for (const record of [newer, largest, older]) {
+			const page = f.database.write((scope) =>
+				f.model.search(scope, f.ref(), "oversizedneedle", before),
+			);
+			expect(page.records.map(({ messageId }) => messageId)).toEqual([record.messageId]);
+			before = page.nextBefore;
+			expect(before === null).toBe(record === older);
+		}
 	});
 });
 
@@ -554,6 +564,7 @@ describe("native parsed purge barrier DATA", () => {
 		await storedForPurgeGeneration(firstRef, 1001, 500);
 		const secondRef = replacePurgeAccount("active");
 		expect(secondRef.generation).toBe(firstRef.generation + 1);
+		f.database.write((scope) => startCopy(f.database.sql(scope), secondRef));
 		await storedForPurgeGeneration(secondRef, 1);
 		const beforeParsed = purgeParsedSnapshot(),
 			beforeRaw = purgeRawSnapshot();

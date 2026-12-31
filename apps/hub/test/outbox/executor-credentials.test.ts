@@ -69,18 +69,56 @@ describe("a token that ends before a send could be over", () => {
 			{ kind: "refused", reason: "state" },
 		],
 		[
-			"without a clear end",
+			"without a clear end, as that costs a mailbox nothing",
 			() => new Error("DYTEST-exchange"),
-			{ kind: "refused", reason: "state" },
+			{ kind: "busy", retryInMs: 15_000 },
 		],
 	])("is answered as the claim would when the exchange fails %s", async (_, failure, answer) => {
 		const item = await approved(p, "now", "email");
-		renewToken(p, item, 30_000);
+		renewToken(p, item, -1_000);
 		await expect(
 			portWith(() => Promise.reject(failure())).refresh(accountOf(item), signal),
 		).resolves.toEqual(answer);
 		expect(await refused(p, () => claimItem(p, item))).toEqual(answer);
 		expect(itemRow(p.f, item.id).state).toBe("APPROVED");
+	});
+
+	it("is left to the claim when the exchange fails while a mailbox's token still lasts", async () => {
+		const item = await approved(p, "now", "email");
+		renewToken(p, item, 30_000);
+		await expect(
+			portWith(() => Promise.reject(new CredentialRefreshError("temporary"))).refresh(
+				accountOf(item),
+				signal,
+			),
+		).resolves.toBeUndefined();
+		expect(await refused(p, () => claimItem(p, item))).toEqual({
+			kind: "busy",
+			retryInMs: 15_000,
+		});
+	});
+
+	it("is lost without a clear end for a chat account, whose exchange may have used it up", async () => {
+		const item = await approved(p, "now", "chat"),
+			{ store, vault } = p.options,
+			owner = credentialOf(item);
+		store.write((tx) =>
+			vault.replaceInTransaction(
+				tx,
+				vault.describeBindingInTransaction(tx, owner).reference,
+				owner,
+				{ kind: "slack-token", accessToken: "DYTEST-ending", expiresAt: Date.now() + 30_000 },
+			),
+		);
+		const chat = () => Promise.reject(new Error("DYTEST-exchange")),
+			gone = { kind: "refused", reason: "state" };
+		await expect(
+			createNativeCredentialRefresh({ store, vault, exchanges: { chat } }).refresh(
+				accountOf(item),
+				signal,
+			),
+		).resolves.toEqual(gone);
+		expect(await refused(p, () => claimItem(p, item))).toEqual(gone);
 	});
 
 	it("is exchanged to the end once that has begun, whatever the signal says", async () => {
@@ -139,7 +177,7 @@ describe("a token that ends before a send could be over", () => {
 			{ store, vault } = p.options,
 			failing: CredentialRefresh = () => Promise.reject(new CredentialRefreshError("temporary")),
 			account = accountOf(item);
-		renewToken(p, item, 30_000);
+		renewToken(p, item, -1_000);
 		vi.spyOn(vault, "refreshStateInTransaction")
 			.mockReturnValueOnce("due")
 			.mockReturnValueOnce("running");

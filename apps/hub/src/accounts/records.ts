@@ -274,6 +274,36 @@ export class NativeAccounts {
 			return Object.freeze({ account: value, generation: next });
 		});
 	}
+	/**
+	 * The provider refused the account's sign-in for good. That is no new connection, so the
+	 * generation stays, and with it the stored mail until the deadline. Whatever else uses the
+	 * account asks for its status first.
+	 */
+	loseCredentials(
+		scope: WorkScope,
+		userId: string,
+		accountId: string,
+		deletionDeadline: number,
+	): AccountRecord {
+		return this.#mutate(scope, (sql) => {
+			const row = read(sql, userId, accountId);
+			if (!row || row.json === null) throw unavailable();
+			const { account: previous, generation } = snapshot(row);
+			if (previous.status !== "active" && previous.status !== "paused") throw unavailable();
+			const value = account({ ...previous, status: "credential_lost", deletionDeadline });
+			if (
+				sql.run("UPDATE main.accounts SET account_json=? WHERE id=? AND generation=?", [
+					JSON.stringify(value),
+					value.id,
+					generation,
+				]).changes !== 1
+			)
+				throw unavailable();
+			this.#changed(scope, sql, value, "account.changed");
+			this.#endSends(sql, value.id);
+			return Object.freeze({ account: value, generation });
+		});
+	}
 	/** Restriction only; original native fields and the same transaction remain owned here. */
 	restrictForRestoreInTransaction(tx: SqlTransaction): number {
 		try {

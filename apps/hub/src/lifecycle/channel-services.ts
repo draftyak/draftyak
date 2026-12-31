@@ -29,11 +29,12 @@ import type { ChannelPort, SyncJobsError } from "../sync/jobs.ts";
 import type { NativeMailServices } from "../sync/native-mail-services.ts";
 import { createLifecycleJobRunner } from "./job-runner.ts";
 import { nativeSyncPaused } from "./native-runtime-state.ts";
-import { LOG_END, NO_EXTRA_LIMITS } from "./send-path.ts";
+import { LOG_END } from "./send-path.ts";
 import {
 	type HubSession,
 	nativeChannelHost,
 	nativeMailServices,
+	nativeNetworkPolicy,
 	nativePluginActivations,
 } from "./session.ts";
 import { HUB_DRAIN_MS, type HubLifecycle } from "./state.ts";
@@ -64,7 +65,11 @@ export type ChannelServicesFault =
 	 * A service failed when it was woken, said once until a wake gets through, or when it ended. Or
 	 * the end ran out of time: an account whose token exchange was cut has to be signed in again.
 	 */
-	| "CHANNEL_SERVICE_FAILED";
+	| "CHANNEL_SERVICE_FAILED"
+	/** An account gets no new messages until the owner connects it again. Said once for each stop. */
+	| "CHANNEL_MAILBOX_STOPPED"
+	/** Nothing got through to an account for hours, said once until something does. */
+	| "CHANNEL_MAILBOX_BEHIND";
 
 /** What a channel does by itself, such as looking for new mail. It works from the moment it is built. */
 export interface ChannelService {
@@ -80,6 +85,13 @@ export interface ChannelService {
 	 * or gone. The hub wakes a service after its start, too, and often there is nothing to do.
 	 */
 	wake(accountId?: string): void;
+	/**
+	 * Fetches the text of one of the channel's messages that isn't stored yet, and says whether it is
+	 * now. It waits no longer than the signal and the service last.
+	 */
+	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
+	/** Somebody read a stored text. A channel that removes texts nobody reads keeps it then. */
+	opened?(messageId: string): void;
 	/** Idempotent: starts nothing any more, cuts what runs and resolves once all of it has ended. */
 	stop(): void | Promise<void>;
 }
@@ -99,6 +111,7 @@ export interface ChannelServiceParts {
 	readonly masterKey: MasterKey;
 	readonly accounts: NativeAccounts;
 	readonly devices: DeviceRegistry;
+	readonly identity: HubSession["identity"];
 	/** The session's one set. Its stores and queues only work with each other. */
 	readonly mail: NativeMailServices;
 	readonly plugins: ChannelPlugins;
@@ -144,6 +157,10 @@ export interface ChannelServices {
 	 * are then woken if an account was connected, changed or removed in between.
 	 */
 	watch(): () => void;
+	/** Lets the message's channel fetch its text, and says whether it is stored now. Never rejects. */
+	open?(messageId: string, signal: AbortSignal): Promise<boolean>;
+	/** Tells the services that a stored text was read. */
+	opened?(messageId: string): void;
 	/**
 	 * Starts nothing any more, cuts what runs and waits until all of it has ended. A token exchange
 	 * gets some seconds of its own before it is cut. Call it as soon as the lifecycle stops. Its stop
@@ -236,9 +253,10 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 	async function activations(): Promise<PluginActivations> {
 		try {
 			if (ending) refuseActivation();
-			// Without the host nothing answers a process, so none may start. It is asked for each time, as
-			// a session gets one only after its owner has confirmed the desktop.
-			nativeChannelHost(session);
+			// Without the host nothing answers a process, so none may start. Asking for a part of it makes
+			// the hub build it. That happens each time, as a session gets one only after its owner has
+			// confirmed the desktop.
+			void nativeChannelHost(session).tickets;
 			const opened = await nativePluginActivations(session);
 			noPlugins = false;
 			return opened;
@@ -291,10 +309,11 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			masterKey,
 			accounts: mail.accounts,
 			devices,
+			identity: session.identity,
 			mail,
 			plugins,
 			ownerUserId,
-			networkPolicy: NO_EXTRA_LIMITS,
+			networkPolicy: nativeNetworkPolicy(session),
 			clock,
 			gate: {
 				state: () => (lifecycle.state === "ready" && !ending ? "running" : "paused"),
@@ -409,5 +428,18 @@ export function createChannelServices(options: ChannelServicesOptions): ChannelS
 			wake();
 		};
 	}
-	return Object.freeze({ wake, watch, close });
+	async function open(messageId: string, signal: AbortSignal): Promise<boolean> {
+		for (const { service } of services) {
+			if (ending || signal.aborted) return false;
+			const asked = Promise.try(() => service.open?.(messageId, signal));
+			if ((await asked.catch(() => false)) === true) return true;
+		}
+		return false;
+	}
+	function opened(messageId: string): void {
+		if (ending) return;
+		for (const { service } of services)
+			void Promise.try(() => service.opened?.(messageId)).catch(ignore);
+	}
+	return Object.freeze({ wake, watch, open, opened, close });
 }

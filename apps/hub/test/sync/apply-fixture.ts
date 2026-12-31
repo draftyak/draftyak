@@ -16,7 +16,7 @@ const [
 	{ WorkDatabase },
 	{ JobQueue },
 	{ newId },
-	{ HUB_NAMESPACES },
+	{ CONTENT_NAMESPACES, HUB_NAMESPACES },
 	{ HubStore },
 	{ CONTENT_MIGRATIONS, NativeMetadataStore },
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
@@ -111,6 +111,7 @@ export async function fixture(rawMigrations?: string): Promise<NativeApplyFixtur
 			),
 		),
 		content: CONTENT_MIGRATIONS,
+		gmailsync: CONTENT_NAMESPACES.gmailsync,
 		...(rawMigrations === undefined ? {} : { rawcontent: rawMigrations }),
 	};
 	const native = await nativeFixture(extraMigrations);
@@ -189,6 +190,7 @@ export async function fixture(rawMigrations?: string): Promise<NativeApplyFixtur
 					masterKey: native.key,
 					migrations: {
 						...HUB_NAMESPACES,
+						gmailsync: CONTENT_NAMESPACES.gmailsync,
 						...(registerContent ? { content: CONTENT_MIGRATIONS } : {}),
 						...(rawMigrations === undefined ? {} : { rawcontent: rawMigrations }),
 					},

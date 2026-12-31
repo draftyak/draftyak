@@ -30,8 +30,12 @@ import { WorkDatabase } from "../../../src/jobs/database.ts";
 import { JOB_MIGRATIONS } from "../../../src/jobs/queue.ts";
 import { newId } from "../../../src/kernel/ids.ts";
 import { MasterKey } from "../../../src/kernel/master-key.ts";
-import { withNetworkTestHooks } from "../../../src/plugins/broker/network/test-context.ts";
+import {
+	type NetworkTestHooks,
+	withNetworkTestHooks,
+} from "../../../src/plugins/broker/network/test-context.ts";
 import { HubStore } from "../../../src/store/store.ts";
+import { fakeClock } from "../../credentials/helpers.ts";
 import { createTlsFixture } from "../../plugins/broker/tls-fixture.ts";
 import { migrations, nativeBinding } from "../../store/helpers.ts";
 
@@ -48,6 +52,9 @@ const OWNER = newId(),
 const BINDING = { ownerKind: "account" as const, ownerId: ACCOUNT, kind: "gmail-oauth" as const };
 const SECRET = "DYTEST-client-secret";
 const policy = { deniedAddresses: [], deniedPorts: [] };
+const SECOND = 1_000,
+	MINUTE = 60 * SECOND;
+type Mode = "normal" | "lost" | "hang" | "cut" | "stall" | "oversize" | "malformed";
 type Tokens = { access_token: string; refresh_token: string; expires_in: number };
 const defer = () => {
 	let resolve: () => void = () => undefined;
@@ -73,7 +80,9 @@ async function closedLoopbackPort(): Promise<number> {
 			);
 	}
 }
-async function fixture(rotate = true, timeoutMs = 5000) {
+/** Google keeps a refresh token as it is unless the fixture has it changed with each exchange. */
+async function fixture(rotate = false, lifeMs = 0) {
+	const time = fakeClock(Date.now());
 	const fake = createGoogleOAuthFake({
 		rotateRefreshTokens: rotate,
 		clients: [
@@ -105,8 +114,11 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 	const original = (await exchange.json()) as Tokens;
 	expect(exchange.status).toBe(200);
 	let requests = 0,
-		mode: "normal" | "lost" | "hang" | "oversize" | "redirect" | "malformed" = "normal";
-	let reply: { status: number; body: string } | undefined, clientFailure: Error | undefined;
+		mode: Mode = "normal",
+		network: NetworkTestHooks = {},
+		timeoutMs = 5000;
+	let reply: { status: number; body: string; headers: Record<string, string> } | undefined,
+		clientFailure: Error | undefined;
 	let entered = defer(),
 		release: ReturnType<typeof defer> | undefined;
 	const server = createServer({ cert: tls.cert, key: tls.key }, async (req, res) => {
@@ -117,7 +129,7 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 		if (release) await release.promise;
 		if (mode === "hang") return;
 		if (reply) {
-			res.writeHead(reply.status, { "content-type": "application/json" });
+			res.writeHead(reply.status, { "content-type": "application/json", ...reply.headers });
 			res.end(reply.body);
 			return;
 		}
@@ -131,12 +143,17 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 			res.destroy();
 			return;
 		}
-		if (mode === "redirect") {
-			res.writeHead(302, { location: "https://other.example/token" });
-			res.end();
+		const responseBody = Buffer.from(await response.arrayBuffer());
+		if (mode === "cut" || mode === "stall") {
+			res.writeHead(200, {
+				"content-type": "application/json",
+				"content-length": responseBody.length,
+			});
+			res.write(responseBody.subarray(0, 40), () => {
+				if (mode === "cut") res.destroy();
+			});
 			return;
 		}
-		const responseBody = Buffer.from(await response.arrayBuffer());
 		res.writeHead(response.status, { "content-type": "application/json" });
 		res.end(
 			mode === "oversize"
@@ -164,6 +181,7 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
 		credentials: path.resolve(import.meta.dirname, "../../../src/credentials/migrations"),
+		accounts: path.resolve(import.meta.dirname, "../../../src/accounts/migrations"),
 		gmailcredentials: GMAIL_CREDENTIAL_MIGRATIONS,
 	};
 	const options = { filename, nativeBinding, masterKey: key, migrations: { ...registered, fault } };
@@ -189,19 +207,24 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 	});
 	for (const namespace of Object.keys(registered)) await store.migrate(namespace);
 	let database = new WorkDatabase(store),
-		events = new EventLog(database, Date.now),
-		vault = new CredentialVault(store, audit, key);
+		events = new EventLog(database, time.clock.wallMs),
+		vault = new CredentialVault(store, audit, key, time.clock);
 	const makeAdapter = () =>
 		new GmailCredentials({
 			store,
 			database,
 			events,
+			audit,
+			withOutbox: () => {
+				throw new Error("DYTEST no outbox");
+			},
 			vault,
 			clientFor: () => {
 				if (clientFailure) throw clientFailure;
 				return { clientId: GOOGLE_OAUTH_CLIENT_ID, clientSecret: SECRET };
 			},
 			egressPolicy: policy,
+			now: time.clock.wallMs,
 			timeoutMs,
 		});
 	let adapter = makeAdapter();
@@ -211,7 +234,7 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 			kind: "gmail-oauth",
 			accessToken: original.access_token,
 			refreshToken: original.refresh_token,
-			expiresAt: 0,
+			expiresAt: time.state.wall + lifeMs,
 		}),
 	);
 	const run = <T>(work: () => T): T =>
@@ -223,19 +246,24 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 					return [{ address: "93.184.216.34", family: 4 }];
 				},
 				dial: () => ({ address: "127.0.0.1", family: 4, port: targetPort }),
+				...network,
 			},
 			work,
 		);
-	const use = (requestClass: "read" | "send" = "read", signal?: AbortSignal) =>
+	const use = (
+		requestClass: "read" | "send" = "read",
+		options: { readonly signal?: AbortSignal; readonly refreshAheadMs?: number } = {},
+	) =>
 		run(() =>
 			vault.withCredential(
 				reference,
 				BINDING,
-				{ requestClass, refresh: adapter.refresh, ...(signal ? { signal } : {}) },
+				{ requestClass, refresh: adapter.refresh, ...options },
 				(value) => (value.kind === "gmail-oauth" ? value.accessToken : ""),
 			),
 		);
 	return {
+		...time,
 		fake,
 		original,
 		get store() {
@@ -256,17 +284,46 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 		reference,
 		run,
 		use,
+		/** A read that renews the token five minutes before it ends. */
+		early: () => use("read", { refreshAheadMs: 5 * MINUTE }),
+		network: (hooks: NetworkTestHooks) => {
+			network = hooks;
+		},
+		/** Google doesn't answer, or not to the end, and the adapter gives up before long. */
+		silence: (next: "hang" | "stall") => {
+			mode = next;
+			timeoutMs = 1500;
+			adapter = makeAdapter();
+		},
+		/** Nothing is wrong any more. */
+		repair: () => {
+			network = {};
+			mode = "normal";
+			reply = undefined;
+			clientFailure = undefined;
+			targetPort = address.port;
+			timeoutMs = 5000;
+			adapter = makeAdapter();
+		},
+		/** What a failure may not change: the tokens, the dates and what the app was told. */
+		kept: () =>
+			store.read((db) => [
+				db.all("SELECT * FROM main.credentials"),
+				db.all("SELECT * FROM main.gmail_credentials"),
+				db.all("SELECT * FROM main.audit_events"),
+				db.all("SELECT * FROM main.events"),
+			]),
 		filename,
 		fault,
 		requests: () => requests,
-		targetPort: (port = address.port) => {
+		targetPort: (port: number) => {
 			targetPort = port;
 		},
-		mode: (next: typeof mode) => {
+		mode: (next: Mode) => {
 			mode = next;
 		},
-		reply: (status: number, body: unknown) => {
-			reply = { status, body: JSON.stringify(body) };
+		reply: (status: number, body: unknown, headers: Record<string, string> = {}) => {
+			reply = { status, body: typeof body === "string" ? body : JSON.stringify(body), headers };
 		},
 		clientFailure: (error: Error) => {
 			clientFailure = error;
@@ -284,7 +341,7 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 					kind: "gmail-oauth",
 					accessToken,
 					refreshToken: "DYTEST-reconnected-refresh",
-					expiresAt: Date.now() + 60_000,
+					expiresAt: time.state.wall + MINUTE,
 				}),
 			),
 		hold: () => {
@@ -298,8 +355,8 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 			store = new HubStore(options);
 			stores.push(store);
 			database = new WorkDatabase(store);
-			events = new EventLog(database, Date.now);
-			vault = new CredentialVault(store, audit, key);
+			events = new EventLog(database, time.clock.wallMs);
+			vault = new CredentialVault(store, audit, key, time.clock);
 			vaults.push(vault);
 			adapter = makeAdapter();
 			return vault;
@@ -307,23 +364,138 @@ async function fixture(rotate = true, timeoutMs = 5000) {
 	};
 }
 
-async function expectClosedAcrossReopen(f: Awaited<ReturnType<typeof fixture>>) {
-	expect(f.row()?.status).toBe("refreshing");
-	expect(() => f.vault.describe(f.reference, BINDING)).toThrow("Credential unavailable");
-	const row = f.row(),
-		requests = f.requests();
-	f.reopen();
-	expect(f.row()).toEqual(row);
-	expect(() => f.vault.describe(f.reference, BINDING)).toThrow("Credential unavailable");
-	await expect(f.use()).rejects.toThrow("Credential unavailable");
-	expect(f.requests()).toBe(requests);
-	expect(f.adapter.deadline(ACCOUNT)).toBeNull();
-	f.replace();
-	expect(f.vault.describe(f.reference, BINDING).generation).toBeGreaterThan(row?.generation ?? 0);
-	await expect(f.use()).resolves.toBe("DYTEST-reconnected");
-}
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const token = (body: object = {}) => ({
+	access_token: "DYTEST-next",
+	token_type: "Bearer",
+	expires_in: 3599,
+	...body,
+});
+/** What can go wrong with an exchange, and how many of its requests reach Google. */
+type Fault = [string, number, (f: Fixture) => unknown];
+const faults: readonly Fault[] = [
+	[
+		"DNS doesn't answer",
+		0,
+		(f) => f.network({ resolve: () => Promise.reject(new Error("DYTEST-dns")) }),
+	],
+	[
+		"DNS names a computer in the own network",
+		0,
+		(f) => f.network({ resolve: async () => [{ address: "192.168.1.1", family: 4 }] }),
+	],
+	["the connection is refused", 0, async (f) => f.targetPort(await closedLoopbackPort())],
+	["the certificate is another one", 0, (f) => f.network({ ca: "" })],
+	["the connection ends before the answer", 1, (f) => f.mode("lost")],
+	["no answer comes in time", 1, (f) => f.silence("hang")],
+	["the answer breaks off", 1, (f) => f.mode("cut")],
+	["the answer stops in the middle", 1, (f) => f.silence("stall")],
+	["the answer is too long", 1, (f) => f.mode("oversize")],
+	["the answer has no token", 1, (f) => f.mode("malformed")],
+	["the answer isn't JSON", 1, (f) => f.reply(200, "DYTEST")],
+	["the answer is compressed", 1, (f) => f.reply(200, token(), { "content-encoding": "gzip" })],
+	["the token ends at once", 1, (f) => f.reply(200, token({ expires_in: 0 }))],
+	["the token is of another type", 1, (f) => f.reply(200, token({ token_type: "MAC" }))],
+	["it leads elsewhere", 1, (f) => f.reply(302, "", { location: "https://other.example/token" })],
+	[
+		"a proxy answers with a page",
+		1,
+		(f) => f.reply(502, "<html>DYTEST</html>", { "content-type": "text/html" }),
+	],
+	...(
+		[
+			[500, "internal_failure"],
+			[503, "server_error"],
+			[429, "temporarily_unavailable"],
+			[400, "temporarily_unavailable"],
+			[400, "invalid_request"],
+			[400, "unauthorized_client"],
+			[401, "invalid_client"],
+			[401, "invalid_grant"],
+			[200, "invalid_grant"],
+		] as const
+	).map(
+		([status, error]): Fault => [
+			`Google answers ${status} ${error}`,
+			1,
+			(f) => f.reply(status, { error }),
+		],
+	),
+	["a refusal brings a token", 1, (f) => f.reply(400, { ...token(), error: "invalid_grant" })],
+	[
+		"the hub can't tell its Google app",
+		0,
+		(f) => f.clientFailure(new CredentialRefreshError("invalid_grant")),
+	],
+];
 
 describe("native Gmail credential refresh", () => {
+	it.each(faults)("costs the mailbox nothing when %s", async (_, reaching, fail) => {
+		const f = await fixture(false, 4 * MINUTE),
+			before = f.kept();
+		await fail(f);
+		// The token lasts four more minutes.
+		expect(await Promise.all([f.early(), f.early(), f.early()])).toEqual(
+			Array.from({ length: 3 }, () => f.original.access_token),
+		);
+		expect(f.requests()).toBe(reaching);
+		f.advance(4 * MINUTE);
+		await expect(f.early()).rejects.toThrow("Credential unavailable");
+		expect(f.requests()).toBe(2 * reaching);
+		expect(f.kept()).toEqual(before);
+		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
+		f.repair();
+		await expect(f.early()).rejects.toThrow("Credential unavailable");
+		f.advance(10 * SECOND);
+		const next = await f.early();
+		expect(f.fake.accessGrant(next)).toBeDefined();
+		expect(f.requests()).toBe(2 * reaching + 1);
+		expect(f.row()).toMatchObject({ status: "active", generation: 2 });
+	});
+	it.each([
+		[429, "120", '{"error":"temporarily_unavailable"}', "application/json", 120 * SECOND],
+		[503, "90", "<html>DYTEST</html>", "text/html", 90 * SECOND],
+		[503, "1", '{"error":"server_error"}', "application/json", 5 * SECOND],
+		[503, "999999999999999999999", '{"error":"server_error"}', "application/json", 5 * SECOND],
+	])("leaves Google alone after a %i for as long as it asks (%s)", async (...answer) => {
+		const [status, asked, body, type, wait] = answer,
+			f = await fixture();
+		f.reply(status, body, { "retry-after": asked, "content-type": type });
+		await expect(f.use()).rejects.toThrow("Credential unavailable");
+		f.repair();
+		f.advance(wait - 1);
+		await expect(f.use()).rejects.toThrow("Credential unavailable");
+		expect(f.requests()).toBe(1);
+		f.advance(1);
+		expect(f.fake.accessGrant(await f.use())).toBeDefined();
+	});
+	it.each([1, 3599, 31_536_000, 1e15])(
+		"believes no token that lives longer than an hour (%i s)",
+		async (seconds) => {
+			const f = await fixture(),
+				lives = Math.min(seconds * SECOND, 60 * MINUTE);
+			f.reply(200, token({ expires_in: seconds }));
+			await expect(f.use()).resolves.toBe("DYTEST-next");
+			f.repair();
+			f.advance(lives - 1);
+			await expect(f.use()).resolves.toBe("DYTEST-next");
+			expect(f.requests()).toBe(1);
+			f.advance(1);
+			await expect(f.use()).resolves.not.toBe("DYTEST-next");
+			expect(f.requests()).toBe(2);
+		},
+	);
+	it.each([
+		["alone", {}],
+		["with a description", { error_description: "Token has been expired or revoked." }],
+		["with members of its own", { error_subtype: "invalid_rapt", error_uri: "https://x.example" }],
+	])("ends the sign-in when Google says invalid_grant (%s)", async (_, more) => {
+		const f = await fixture();
+		f.reply(400, { error: "invalid_grant", ...more });
+		await expect(f.use()).rejects.toThrow("Credential unavailable");
+		expect(f.adapter.deadline(ACCOUNT)?.invalidAt).toBe(f.state.wall);
+		expect(f.row()).toMatchObject({ status: "revoked", cleared: 1, generation: 2 });
+	});
 	it.each([true, false])(
 		"serializes refresh and persists rotation=%s before another use",
 		async (rotate) => {
@@ -345,16 +517,13 @@ describe("native Gmail credential refresh", () => {
 		await expect(f.use("send")).rejects.toThrow("Credential unavailable");
 		expect(f.requests()).toBe(0);
 	});
-	it("restores a fresh generation after a real connection refusal before sending the token body", async () => {
+	it("hands no request to a connection that is refused", async () => {
 		const f = await fixture();
 		f.targetPort(await closedLoopbackPort());
 		const end = vi.spyOn(ClientRequest.prototype, "end"),
 			emit = vi.spyOn(ClientRequest.prototype, "emit");
 		try {
-			const waiting = [f.use(), f.use(), f.use()].map((pending) =>
-				expect(pending).rejects.toThrow("Credential unavailable"),
-			);
-			await Promise.all(waiting);
+			await expect(f.use()).rejects.toThrow("Credential unavailable");
 			const codes = emit.mock.calls.flatMap(([event, error]) =>
 				event === "error" && error instanceof Error
 					? [Object.getOwnPropertyDescriptor(error, "code")?.value]
@@ -362,29 +531,11 @@ describe("native Gmail credential refresh", () => {
 			);
 			expect(codes).toEqual(["ECONNREFUSED"]);
 			expect(end.mock.calls.length).toBe(0);
-			expect(f.requests()).toBe(0);
-			expect(f.row()).toMatchObject({ status: "active", generation: 3, cleared: 0 });
-			expect(f.vault.describe(f.reference, BINDING).generation).toBe(3);
-			expect(f.adapter.deadline(ACCOUNT)).toBeNull();
 		} finally {
 			end.mockRestore();
 			emit.mockRestore();
-			f.targetPort();
 		}
-		await expect(f.use()).resolves.not.toBe(f.original.access_token);
-		expect(f.requests()).toBe(1);
-		expect(f.vault.describe(f.reference, BINDING).generation).toBe(4);
 	});
-	it.each(["lost", "hang", "oversize", "redirect", "malformed"] as const)(
-		"fails closed for %s without an accidental deletion deadline",
-		async (mode) => {
-			const f = await fixture(true, mode === "hang" ? 100 : 5000);
-			f.mode(mode);
-			await expect(f.use()).rejects.toThrow("Credential unavailable");
-			expect(f.adapter.deadline(ACCOUNT)).toBeNull();
-			await expectClosedAcrossReopen(f);
-		},
-	);
 	it.each(["revoke", "disconnect", "delete"] as const)(
 		"cannot restore credentials after racing %s",
 		async (reason) => {
@@ -410,7 +561,7 @@ describe("native Gmail credential refresh", () => {
 		const f = await fixture(),
 			controller = new AbortController();
 		const held = f.hold(),
-			pending = f.use("read", controller.signal);
+			pending = f.use("read", { signal: controller.signal });
 		const observed = expect(pending).rejects.toThrow("Credential unavailable");
 		await held.entered;
 		controller.abort();
@@ -420,25 +571,31 @@ describe("native Gmail credential refresh", () => {
 		expect(f.requests()).toBe(1);
 		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
 	});
-	it("keeps an interrupted exchange unavailable after store reopen until authorized replacement", async () => {
+	it("exchanges again at once after the hub stopped in the middle of an exchange", async () => {
 		const f = await fixture(),
 			held = f.hold(),
+			before = f.kept(),
 			pending = f.use(),
 			observed = expect(pending).rejects.toThrow("Credential unavailable");
 		await held.entered;
 		f.vault.destroy();
 		await observed;
 		held.release();
-		await expectClosedAcrossReopen(f);
+		f.reopen();
+		expect(f.kept()).toEqual(before);
+		expect(f.fake.accessGrant(await f.use())).toBeDefined();
+		expect(f.requests()).toBe(2);
+		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
 	});
 	it("starts an ID-only deadline only for hub-observed invalid_grant and clears it atomically on reconnect", async () => {
 		const f = await fixture();
 		f.fake.enqueueTokenError({ error: "invalid_grant", grantType: "refresh_token" });
-		const before = Date.now();
 		await expect(f.use()).rejects.toThrow("Credential unavailable");
 		const deadline = f.adapter.deadline(ACCOUNT);
-		expect(deadline?.invalidAt).toBeGreaterThanOrEqual(before);
-		expect((deadline?.deleteAt ?? 0) - (deadline?.invalidAt ?? 0)).toBe(30 * 24 * 60 * 60_000);
+		expect(deadline).toEqual({
+			invalidAt: f.state.wall,
+			deleteAt: f.state.wall + 30 * 24 * 60 * MINUTE,
+		});
 		expect(f.row()).toMatchObject({ status: "revoked", cleared: 1 });
 		const revoked = f.row();
 		f.reopen();
@@ -463,7 +620,7 @@ describe("native Gmail credential refresh", () => {
 				kind: "gmail-oauth",
 				accessToken: "DYTEST-reconnected",
 				refreshToken: "DYTEST-reconnected-refresh",
-				expiresAt: Date.now() + 60_000,
+				expiresAt: f.state.wall + MINUTE,
 			}),
 		);
 		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
@@ -475,67 +632,6 @@ describe("native Gmail credential refresh", () => {
 		expect(
 			events.events.every((event) => event.kind === "accounts.changed" && event.ids[0] === ACCOUNT),
 		).toBe(true);
-	});
-	it("temporary endpoint errors restore a fresh generation for a later read retry", async () => {
-		const f = await fixture();
-		f.fake.enqueueTokenError({ error: "temporarily_unavailable", grantType: "refresh_token" });
-		await expect(f.use()).rejects.toThrow("Credential unavailable");
-		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
-		expect(f.row()).toMatchObject({ status: "active", generation: 3 });
-		expect(f.vault.describe(f.reference, BINDING).generation).toBe(3);
-		await expect(f.use()).resolves.not.toBe(f.original.access_token);
-		expect(f.vault.describe(f.reference, BINDING).generation).toBe(4);
-		expect(f.requests()).toBe(2);
-	});
-	it.each([
-		{ status: 429, error: "temporarily_unavailable" },
-		{ status: 503, error: "server_error" },
-	])(
-		"restores only a committed temporary $status failure and fails all its waiters",
-		async ({ status, error }) => {
-			const f = await fixture(),
-				held = f.hold();
-			f.reply(status, { error });
-			const waiting = [f.use(), f.use(), f.use()].map((pending) =>
-				expect(pending).rejects.toThrow("Credential unavailable"),
-			);
-			await held.entered;
-			expect(f.row()).toMatchObject({ status: "refreshing", generation: 2 });
-			held.release();
-			await Promise.all(waiting);
-			expect(f.requests()).toBe(1);
-			expect(f.row()).toMatchObject({ status: "active", generation: 3 });
-			f.reopen();
-			expect(f.vault.describe(f.reference, BINDING).generation).toBe(3);
-			expect(f.adapter.deadline(ACCOUNT)).toBeNull();
-			f.reply(200, {
-				access_token: "DYTEST-retried",
-				refresh_token: "DYTEST-retried-refresh",
-				token_type: "Bearer",
-				expires_in: 3600,
-			});
-			await expect(f.use()).resolves.toBe("DYTEST-retried");
-			expect(f.vault.describe(f.reference, BINDING).generation).toBe(4);
-			expect(f.requests()).toBe(2);
-		},
-	);
-	it.each([
-		{ status: 503, body: { error: "unknown" } },
-		{ status: 429, body: { error: "temporarily_unavailable", access_token: "DYTEST-mixed" } },
-		{ status: 400, body: { error: "temporarily_unavailable" } },
-		{ status: 200, body: { error: "invalid_grant" } },
-	])("keeps unclassified $status envelopes unavailable across reopen", async ({ status, body }) => {
-		const f = await fixture();
-		f.reply(status, body);
-		await expect(f.use()).rejects.toThrow("Credential unavailable");
-		await expectClosedAcrossReopen(f);
-	});
-	it("does not turn a client lookup's branded error into refresh recovery", async () => {
-		const f = await fixture();
-		f.clientFailure(new CredentialRefreshError("temporary"));
-		await expect(f.use()).rejects.toThrow("Credential unavailable");
-		expect(f.requests()).toBe(0);
-		await expectClosedAcrossReopen(f);
 	});
 	it("rejects partial persisted deadlines", async () => {
 		const f = await fixture();
@@ -555,7 +651,7 @@ describe("native Gmail credential refresh", () => {
 						kind: "gmail-oauth",
 						accessToken: "DYTEST-duplicate",
 						refreshToken: "DYTEST-duplicate-refresh",
-						expiresAt: Date.now() + 60_000,
+						expiresAt: f.state.wall + MINUTE,
 					});
 				} catch {
 					/* A partial module operation must still abort the enclosing scope. */
@@ -578,7 +674,7 @@ describe("native Gmail credential refresh", () => {
 				kind: "gmail-oauth",
 				accessToken: "DYTEST-fresh",
 				refreshToken: "DYTEST-fresh-refresh",
-				expiresAt: Date.now() + 60_000,
+				expiresAt: f.state.wall + MINUTE,
 			}),
 		);
 		held.release();
@@ -647,12 +743,19 @@ describe("native Gmail credential refresh", () => {
 		await f.store.migrate("fault");
 		held.release();
 		await observed;
-		await expectClosedAcrossReopen(f);
+		expect(f.row()).toMatchObject({ status: "active", generation: 1 });
+		expect(f.adapter.deadline(ACCOUNT)).toBeNull();
 		const events = f.database.write((scope) =>
 			f.events.page(scope, { userId: OWNER, afterSeq: 0 }),
 		);
-		// Creation and the authorized replacement commit; the failed deadline notification does not.
-		expect(events.events).toHaveLength(2);
+		// Only the creation is there. The refusal is heard again at the next exchange.
+		expect(events.events).toHaveLength(1);
+		f.store.write((tx) => tx.run("INSERT INTO main.gmail_fault_parent(id) VALUES(1)"));
+		f.fake.enqueueTokenError({ error: "invalid_grant", grantType: "refresh_token" });
+		f.advance(5 * SECOND);
+		await expect(f.use()).rejects.toThrow("Credential unavailable");
+		expect(f.adapter.deadline(ACCOUNT)?.invalidAt).toBe(f.state.wall);
+		expect(f.row()).toMatchObject({ status: "revoked", generation: 2 });
 	});
 	it("never exposes a successful refresh after its persistence write fails", async () => {
 		const f = await fixture(),
@@ -660,22 +763,24 @@ describe("native Gmail credential refresh", () => {
 		const pending = f.use(),
 			observed = expect(pending).rejects.toThrow("Credential unavailable");
 		await held.entered;
-		const refreshing = f.row();
-		expect(refreshing?.status).toBe("refreshing");
 		writeFileSync(
 			path.join(f.fault, "0001_failure.sql"),
 			`
 		CREATE TABLE gmail_fault_parent(id INTEGER PRIMARY KEY) STRICT;
 		CREATE TABLE gmail_fault_child(id INTEGER REFERENCES gmail_fault_parent(id) DEFERRABLE INITIALLY DEFERRED) STRICT;
-		CREATE TRIGGER gmail_refresh_failure AFTER UPDATE ON credentials WHEN NEW.status='active' AND NEW.generation=${refreshing?.generation}
+		CREATE TRIGGER gmail_refresh_failure AFTER UPDATE ON credentials WHEN NEW.generation=2
 		BEGIN INSERT INTO gmail_fault_child(id) VALUES(1); END;
 		`,
 		);
 		await f.store.migrate("fault");
 		held.release();
 		await observed;
-		expect(f.row()?.cleared).toBe(1);
-		await expectClosedAcrossReopen(f);
+		expect(f.row()).toMatchObject({ status: "active", generation: 1 });
+		f.reopen();
+		await expect(f.use("send")).rejects.toThrow("Credential unavailable");
+		f.store.write((tx) => tx.run("INSERT INTO main.gmail_fault_parent(id) VALUES(1)"));
+		expect(f.fake.accessGrant(await f.use())).toBeDefined();
+		expect(f.row()).toMatchObject({ status: "active", generation: 2 });
 	});
 	it("redacts adapter JSON, audit, events and encrypted database files", async () => {
 		const f = await fixture();

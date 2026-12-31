@@ -7,6 +7,7 @@ export const CONTENT_ROW_TABLES = [
 	"content_conversations",
 	"content_messages",
 	"content_message_tokens",
+	"content_own_mail",
 	"content_pages",
 	"content_parsed_messages",
 	"content_parsed_removed",
@@ -22,12 +23,18 @@ export const CONTENT_ROW_TABLES = [
 	"chatcontent_threads",
 	"chatcontent_messages",
 	"chatcontent_message_tokens",
+	"gmail_sync_state",
+	"gmail_rescans",
+	"gmail_rescan_checks",
+	"gmail_bodies",
+	"committed_body_evictions",
+	"gmail_prefetch",
 ] as const;
 
 const DIGEST = "a".repeat(64);
 const hex = (text: string): string => Buffer.from(text).toString("hex");
 
-/** SQL DATA of a hub that has synced: one row in each content table, with the marker in all of them. */
+/** SQL DATA of a hub that has synced: one row in each content table, with the marker in all that hold text. */
 export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 	const put = (name: string, row: Readonly<Record<string, SqlValue>>): void => {
 		const columns = Object.keys(row);
@@ -60,8 +67,16 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		conversation_id: conversation,
 		internal_date: 1000,
 		label_json: JSON.stringify([marker]),
+		head_json: JSON.stringify([marker]),
 	});
 	put("content_message_tokens", { message_id: message, token: marker });
+	put("content_own_mail", {
+		account_id: account.account_id,
+		provider_id: marker,
+		kind: "provider-sent",
+		proof: DIGEST,
+		message_id: `<${marker}@example.invalid>`,
+	});
 	put("content_pages", {
 		...account,
 		job_id: job,
@@ -167,6 +182,7 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		byte_count: marker.length,
 		chunk_count: 1,
 		sha256: DIGEST,
+		sent_id: marker,
 	});
 	put("rawcontent_chunks", { object_id: raw, seq: 0, bytes: Buffer.from(marker), sha256: DIGEST });
 
@@ -199,6 +215,53 @@ export function insertSyncedContent(sql: SqlTransaction, marker: string): void {
 		payload_sha256: DIGEST,
 	});
 	put("chatcontent_message_tokens", { message_id: chatMessage, token: marker });
+
+	put("gmail_sync_state", {
+		...account,
+		...user,
+		history_id: "18446744073709551615",
+		synced_at: 1000,
+	});
+	put("gmail_rescans", {
+		...account,
+		...user,
+		...plugin,
+		owner_epoch: 1,
+		scan_id: scan,
+		since: 1000,
+		scanned_at: 2000,
+		attempts: 1,
+		next_at: 3000,
+		removed: 0,
+		kept: 0,
+	});
+	put("gmail_rescan_checks", { account_id: account.account_id, message_id: message });
+	put("gmail_bodies", {
+		message_id: message,
+		...account,
+		raw_ref: raw,
+		fetched_at: 1000,
+		accessed_at: 2000,
+		eviction_id: thread,
+	});
+	put("committed_body_evictions", {
+		eviction_id: thread,
+		message_id: message,
+		raw_ref: raw,
+		...account,
+		...user,
+		...plugin,
+		owner_epoch: 1,
+		raw_sha256: DIGEST,
+		raw_bytes: marker.length,
+		chunk_count: 1,
+		raw_created_at: 1000,
+		raw_expires_at: 2000,
+		raw_max_bytes: 65_536,
+		phase: "discarding",
+		refetch_state: "pending",
+	});
+	put("gmail_prefetch", { message_id: message, ...account, internal_date: 1000, attempts: 1 });
 }
 
 /** SQL DATA of the record of what this draft answers; its first revision must exist. */

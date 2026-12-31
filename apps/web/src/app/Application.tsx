@@ -20,6 +20,7 @@ import {
 import type { AccountsRecord } from "../inbox/accounts-controller.ts";
 import type { ConversationsController } from "../inbox/conversations-controller.ts";
 import { createListPlace, type ListPlace } from "../inbox/list-place.ts";
+import type { MailSearchController } from "../inbox/mail-search-controller.ts";
 import type { EventSession } from "../platform/event-session.ts";
 import type { HubConnection } from "../platform/hub-connection.ts";
 import { SettingsView } from "../settings/SettingsView.tsx";
@@ -37,6 +38,7 @@ import "./application.css";
 export interface MailControllers {
 	readonly conversations: ConversationsController;
 	readonly conversation: ConversationController;
+	readonly search: MailSearchController;
 	readonly drafts: DraftController;
 	readonly review: ReviewController;
 }

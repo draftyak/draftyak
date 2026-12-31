@@ -18,6 +18,7 @@ import {
 	type SyncScan,
 	type SyncScanRef,
 } from "./cursors.ts";
+import { storedAs } from "./stored-as.ts";
 
 const sqlFor = WorkDatabase.prototype.sql;
 const abort = WorkDatabase.prototype.abort;
@@ -286,12 +287,16 @@ export class NativeSyncPages {
 			)
 				refuse();
 			const changes = page.changes.map(emailChange);
+			const stored = storedAs(sql, ref);
 			const before = new Map<string, MessageIdentity | undefined>();
 			const firstDeletion = new Map<string, number>();
 			const lastDeletion = new Map<string, number>();
 			for (const [index, change] of changes.entries()) {
 				if (!before.has(change.providerId))
-					before.set(change.providerId, this.#message(sql, ref, scan.ownerId, change.providerId));
+					before.set(
+						change.providerId,
+						this.#message(sql, stored, scan.ownerId, change.providerId),
+					);
 				if (change.kind === "email.deleted") {
 					if (!firstDeletion.has(change.providerId)) firstDeletion.set(change.providerId, index);
 					lastDeletion.set(change.providerId, index);
@@ -327,11 +332,11 @@ export class NativeSyncPages {
 				const last = lastDeletion.get(change.providerId);
 				let identity: MessageIdentity | undefined;
 				if (first === undefined) {
-					identity = this.#message(sql, ref, scan.ownerId, change.providerId);
+					identity = this.#message(sql, stored, scan.ownerId, change.providerId);
 				} else if (index <= first) {
 					identity = before.get(change.providerId);
 				} else if (last !== undefined && index > last) {
-					identity = this.#message(sql, ref, scan.ownerId, change.providerId);
+					identity = this.#message(sql, stored, scan.ownerId, change.providerId);
 				}
 				const threadId = change.kind === "email.deleted" ? null : change.threadId;
 				const messageId =

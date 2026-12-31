@@ -56,6 +56,7 @@ async function sqlFixture(): Promise<SqlFixture> {
 		audit: path.join(migrations, "audit"),
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
+		accounts: path.resolve(import.meta.dirname, "../../src/accounts/migrations"),
 		content: path.resolve(import.meta.dirname, "../../src/sync/migrations"),
 		rawcontent: path.resolve(import.meta.dirname, "../../src/sync/raw-migrations"),
 		bodyevictions: journal,

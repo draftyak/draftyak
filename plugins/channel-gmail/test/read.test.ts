@@ -167,7 +167,7 @@ function streaming(
 }
 
 describe("Gmail fixed read DATA through the real SDK wire", () => {
-	it("requests metadata then host raw extraction and returns only a validated MessageBody", async () => {
+	it("requests labels and date, then host raw extraction, and returns only a validated MessageBody", async () => {
 		const f = wire((request) => (request.saveAs ? referenceReply() : jsonReply(metadata())));
 		try {
 			const result = await body(f);
@@ -193,7 +193,7 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 			).toEqual([
 				{
 					method: "GET",
-					url: `${BASE}/messages/${ID}?format=metadata`,
+					url: `${BASE}/messages/${ID}?format=minimal`,
 					saveAs: undefined,
 					stream: true,
 				},
@@ -334,6 +334,7 @@ describe("Gmail fixed read DATA through the real SDK wire", () => {
 		[403, "forbidden", "PERMISSION_DENIED"],
 		[403, "rateLimitExceeded", "RATE_LIMITED"],
 		[403, "userRateLimitExceeded", "RATE_LIMITED"],
+		[403, "dailyLimitExceeded", "RATE_LIMITED"],
 		[404, undefined, "NOT_FOUND"],
 		[429, undefined, "RATE_LIMITED"],
 		[503, undefined, "TRANSIENT"],

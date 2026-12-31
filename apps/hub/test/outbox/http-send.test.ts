@@ -914,6 +914,8 @@ describe("ticket-gated native HTTP send observations", () => {
 		[403, "EXPIRED", "EXPIRED"],
 		[400, "EXPIRED", "UNKNOWN"],
 		[402, "FAILED", "UNKNOWN"],
+		[401, "FAILED", "FAILED"],
+		[413, "FAILED", "FAILED"],
 		[408, "FAILED", "UNKNOWN"],
 		[409, "FAILED", "UNKNOWN"],
 		[410, "FAILED", "UNKNOWN"],

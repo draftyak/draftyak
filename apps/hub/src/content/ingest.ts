@@ -9,9 +9,11 @@ import {
 	parseMailInWorker,
 } from "@draftyak/content";
 import type { BlobRef } from "@draftyak/protocol/normalized-change";
+import { NativeContacts } from "../contacts/service.ts";
 import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import type { JobLease } from "../jobs/queue.ts";
 import type { MetadataAccountRef } from "../sync/apply.ts";
+import { isProviderSent } from "../sync/own-mail.ts";
 import {
 	type NativeParsedRecord,
 	type NativeParsedSource,
@@ -24,6 +26,8 @@ import {
 } from "../sync/raw-store.ts";
 
 const write = WorkDatabase.prototype.write;
+const sqlFor = WorkDatabase.prototype.sql;
+const recordSentMail = NativeContacts.prototype.recordSentMail;
 const capture = NativeParsedStore.prototype.capture;
 const readSource = NativeParsedStore.prototype.readSource;
 const ownerAddress = NativeParsedStore.prototype.ownerAddress;
@@ -56,11 +60,13 @@ function live(signal: AbortSignal | undefined): void {
 export class NativeMailIngestor {
 	readonly #database: WorkDatabase;
 	readonly #parsed: NativeParsedStore;
+	readonly #contacts: NativeContacts | undefined;
 	#active = 0;
 
-	constructor(database: WorkDatabase, parsed: NativeParsedStore) {
+	constructor(database: WorkDatabase, parsed: NativeParsedStore, contacts?: NativeContacts) {
 		this.#database = database;
 		this.#parsed = parsed;
+		this.#contacts = contacts;
 	}
 	#write<T>(work: (scope: WorkScope) => T): T {
 		return write.call(this.#database, work) as T;
@@ -79,6 +85,23 @@ export class NativeMailIngestor {
 			owned.slice?.bytes.fill(0);
 			throw error;
 		}
+	}
+	/**
+	 * Stores the mail and, if the provider says that the owner sent it, whom it went to. The HTML
+	 * stays in the raw bytes alone: here it would take the room that the texts of other mail need.
+	 */
+	#commit(
+		account: MetadataAccountRef,
+		source: NativeParsedSource,
+		{ untrustedHtml: _html, ...mail }: ParsedMail,
+	): NativeParsedRecord {
+		return this.#write((scope) => {
+			const record = commit.call(this.#parsed, scope, source, mail);
+			const sql = sqlFor.call(this.#database, scope);
+			if (this.#contacts && isProviderSent(sql, account.accountId, record.providerId))
+				recordSentMail.call(this.#contacts, scope, account, record.mail);
+			return record;
+		});
 	}
 
 	async ingest(
@@ -189,7 +212,7 @@ export class NativeMailIngestor {
 			}
 			if (currentHash.digest("hex") !== expectedHash) refuse();
 			live(signal);
-			return this.#write((scope) => commit.call(this.#parsed, scope, currentSource, mail));
+			return this.#commit(account, currentSource, mail);
 		} catch {
 			if (source !== undefined) {
 				try {

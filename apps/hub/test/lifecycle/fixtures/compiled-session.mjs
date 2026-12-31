@@ -31,13 +31,16 @@ const migrations = [
 	["gmailcredentials", ["0001_credentials"]],
 	["gmailpoll", ["0001_poll_journal"]],
 	["gmailconnections", ["0001_connections"]],
+	["gmailsends", ["0001_gmail_sends"]],
 	["contacts", ["0001_known_contacts"]],
 	["draftruns", ["0001_native_draft_runs"]],
 	["providerconsents", ["0001_native_provider_consents", "0002_policy_approvals"]],
 	["hubkeys", ["0001_rotations"]],
-	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts"]],
-	["rawcontent", ["0001_raw", "0002_account_purge"]],
+	["gmailretention", ["0001_disconnect"]],
+	["content", ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail", "0014_message_heads"]],
+	["rawcontent", ["0001_raw", "0002_account_purge", "0003_sent_id"]],
 	["chatcontent", ["0001_chat", "0002_message_tokens"]],
+	["gmailsync", ["0001_sync_state", "0002_rescans", "0003_bodies", "0004_prefetch"]],
 ];
 const businessTables = [
 	"audit_meta", "audit_events", "hub_meta", "hub_identity_rotations", "users", "approval_pins", "jobs", "jobs_meta",
@@ -49,13 +52,13 @@ const businessTables = [
 	"native_backup_operations", "native_backup_challenges",
 	"native_runtime_settings", "owner_settings", "native_reply_sources", "known_contacts", "draft_runs", "scheduling_notices", "device_listener_binds", "device_listener_advertised",
 	"native_provider_consents", "native_auto_drafts",
-	"content_checkpoints", "content_conversations", "content_messages", "content_message_tokens", "content_pages", "content_parsed_messages", "content_parsed_removed",
+	"content_checkpoints", "content_conversations", "content_messages", "content_message_tokens", "content_own_mail", "content_pages", "content_parsed_messages", "content_parsed_removed",
 	"content_parsed_fts", "content_parsed_fts_config", "content_parsed_fts_data", "content_parsed_fts_docsize",
 	"content_parsed_fts_idx", "sync_scans", "sync_scan_pages", "sync_page_observations", "sync_scan_anchors",
 	"rawcontent_objects", "rawcontent_chunks",
 	"chatcontent_checkpoints", "chatcontent_channels", "chatcontent_threads", "chatcontent_messages",
 	"chatcontent_message_tokens",
-	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients",
+	"gmail_credentials", "gmail_poll_journal", "gmail_connection_flows", "gmail_account_clients", "gmail_disconnects", "gmail_sync_state", "gmail_rescans", "gmail_rescan_checks", "gmail_bodies", "committed_body_evictions", "gmail_prefetch", "native_gmail_sends",
 ].sort();
 let phase = "admission";
 
@@ -63,7 +66,7 @@ async function main() {
 	assert.equal(process.permission?.has("net"), false);
 	const [nativeBinding, mode, hub] = process.argv.slice(2);
 	assert.equal(typeof nativeBinding, "string");
-	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-slack-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-contacts", "missing-draftruns", "missing-providerconsents", "missing-hubkeys", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent"].includes(mode));
+	assert.ok(["positive", "missing-audit", "missing-credentials", "missing-sealed-credentials", "invalid-credentials", "missing-revision-immutability", "missing-devices", "invalid-devices", "missing-gmail-receipts", "missing-slack-receipts", "missing-accounts", "missing-pluginregistry", "missing-pluginactivation", "missing-outbox", "missing-challenges", "missing-verifier", "missing-admin", "missing-adminchallenges", "missing-pendingadmin", "missing-backup", "missing-backupops", "missing-backupchallenges", "missing-ownersettings", "missing-replysources", "missing-contacts", "missing-draftruns", "missing-providerconsents", "missing-hubkeys", "missing-content", "invalid-content", "missing-rawcontent", "missing-chatcontent", "missing-gmailsync"].includes(mode));
 	assert.equal(typeof hub, "string");
 	for (const denied of ["src/store/migrations/audit/0001_chain.sql", "dist/index.mjs"]) {
 		assert.throws(() => readFileSync(path.join(hub, denied)), { code: "ERR_ACCESS_DENIED" });
@@ -116,6 +119,7 @@ async function main() {
 				: mode === "invalid-content" ? "sync/migrations/0006_metadata_receipt.sql"
 				: mode === "missing-rawcontent" ? "sync/raw-migrations/0002_account_purge.sql"
 				: mode === "missing-chatcontent" ? "chat-migrations/0001_chat.sql"
+				: mode === "missing-gmailsync" ? "gmail-sync-migrations/0001_sync_state.sql"
 				: mode.endsWith("devices") ? "devices-migrations/0001_devices.sql"
 					: "credentials/migrations/0001_credentials.sql");
 	const heldAsset = path.join(import.meta.dirname, "held-schema.sql");

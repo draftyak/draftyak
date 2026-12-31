@@ -16,7 +16,6 @@ import {
 	nativePluginInputs,
 } from "../lifecycle/native-session-context.ts";
 import {
-	captureEgressPolicy,
 	createPinnedHttpsConnection,
 	type PinnedHttpsConnection,
 	resolveEgress,
@@ -138,7 +137,6 @@ const offsetGetter = Object.getOwnPropertyDescriptor(typedArray, "byteOffset")?.
 const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
 const domErrorName = Object.getOwnPropertyDescriptor(DOMException.prototype, "name")?.get;
 const originalAbort = AbortController.prototype.abort;
-const policy = captureEgressPolicy({ deniedAddresses: [], deniedPorts: [] });
 
 function stateOf(value: unknown): State {
 	if (!value || typeof value !== "object" || types.isProxy(value)) unavailable();
@@ -411,9 +409,10 @@ async function network(attempt: Attempt): Promise<void> {
 	attempt.token = undefined;
 	startTimer(attempt);
 	admitted(attempt);
-	const pin = await resolveEgress("slack.com", 443, policy, attempt.abort.signal);
+	const { networkPolicy } = attempt.state.parts;
+	const pin = await resolveEgress("slack.com", 443, networkPolicy, attempt.abort.signal);
 	admitted(attempt);
-	const connection = createPinnedHttpsConnection("slack.com", 443, pin, policy);
+	const connection = createPinnedHttpsConnection("slack.com", 443, pin, networkPolicy);
 	attempt.connection = connection;
 	const received = Promise.withResolvers<void>();
 	void received.promise.catch(() => undefined);

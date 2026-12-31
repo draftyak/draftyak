@@ -77,7 +77,7 @@ it("has no browser login, consent, agent, tool, host, mobile, MCP or issuer rout
 	).toEqual(["/device/v1/login", "/device/v1/consents", "/device/v1/agent-sessions"]);
 });
 
-it("has no mail route but the two lists and one message's body, and none that changes mail", () => {
+it("has no mail route but the two lists, the search and one message's body, and none that changes mail", () => {
 	const id = "01JAZ3W3B6Q8M2V0G5T9K4X7RH";
 	const before = `before=0.${id}`;
 	for (const target of [
@@ -102,7 +102,6 @@ it("has no mail route but the two lists and one message's body, and none that ch
 		`/api/v1/messages/${id}/headers`,
 		`/api/v1/messages/${id}/attachments`,
 		`/api/v1/accounts/${id}/conversations`,
-		"/api/v1/search",
 	])
 		for (const method of METHODS)
 			expect(decideDeviceRequest(strongest, method, target), `${method} ${target}`).toBe(
@@ -184,7 +183,7 @@ it("has no draft or outbox route that approves, sends or cancels", () => {
 			);
 });
 
-it("publishes only the settings, device, plugin, audit, mail, account, sign-in, scheduling, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
+it("publishes only the settings, device, plugin, audit, mail, search, account, sign-in, scheduling, draft, outbox, policy and device rights routes, for devices, in its API description", () => {
 	const document = JSON.parse(
 		readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 	) as {
@@ -209,6 +208,7 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"GET /api/v1/drafts read",
 		"GET /api/v1/drafts/{draftId} read",
 		"GET /api/v1/drafts/{draftId}/revisions read",
+		"GET /api/v1/mailboxes read",
 		"GET /api/v1/messages/{messageId}/body read",
 		"GET /api/v1/outbox read",
 		"GET /api/v1/outbox/{outboxId} read",
@@ -225,6 +225,7 @@ it("publishes only the settings, device, plugin, audit, mail, account, sign-in, 
 		"POST /api/v1/policy/auto-draft/{accountId}/stop admin",
 		"POST /api/v1/policy/providers/{accountId}/{instanceId}/withdraw admin",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
+		"POST /api/v1/search read",
 		"PUT /api/v1/devices/{deviceId}/capabilities admin",
 		"PUT /api/v1/scheduling/notice admin",
 		"PUT /api/v1/settings admin",

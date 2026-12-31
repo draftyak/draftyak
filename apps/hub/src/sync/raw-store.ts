@@ -10,9 +10,11 @@ import { WorkDatabase, type WorkScope } from "../jobs/database.ts";
 import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
+import type { JsonMemberMessage } from "../plugins/broker/blob/decoder.ts";
 import type { JsonMemberWriter } from "../plugins/broker/blob/projection.ts";
 import type { SqlTransaction } from "../store/store.ts";
-import type { MetadataAccountRef } from "./account-ref.ts";
+import { keepsMail, type MetadataAccountRef } from "./account-ref.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const RAW_CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -23,6 +25,7 @@ export const RAW_CONTENT_MIGRATIONS: string = fileURLToPath(
 export const RAW_CONTENT_CHUNK_BYTES = 65_536;
 export const RAW_CONTENT_MAX_BYTES: number = HOST_JSON_MEMBER_MAX_DECODED_BYTES;
 export const RAW_CONTENT_STAGING_MS = 60_000;
+export const RAW_CONTENT_STREAM_MS = 600_000;
 const MAX_TIME = 0xffffffffffff;
 const DELETE_BATCH = 64;
 const SEARCH_BATCH = 2_048;
@@ -34,13 +37,19 @@ const BEGUN = `SELECT id FROM main.rawcontent_objects
 const EXPIRED = `SELECT id FROM main.rawcontent_objects
  WHERE user_id=? AND state='staged' AND (expires_at<=? OR created_at>?)
  ORDER BY expires_at,id LIMIT ?`;
+// A damaged draft or link keeps every object that its text shows, and doesn't stop the search.
+const DAMAGED = `WITH damaged AS MATERIALIZED (
+ SELECT payload FROM main.native_draft_revisions WHERE NOT json_valid(payload)
+ UNION ALL SELECT payload FROM main.native_reply_sources WHERE NOT json_valid(payload))`;
 // Everything that can refer to stored bytes has to be listed here. A parsed row repeats the
-// reference of its message.
-const UNREFERENCED = `SELECT o.id,o.expires_at AS expiresAt,CASE
+// reference of its message, and an eviction names bytes that are already on their way out.
+const UNREFERENCED = `${DAMAGED} SELECT o.id,o.expires_at AS expiresAt,CASE
  WHEN EXISTS(SELECT 1 FROM main.content_messages AS m WHERE m.account_id=o.account_id AND m.raw_ref=o.id) THEN 0
+ WHEN EXISTS(SELECT 1 FROM main.gmail_bodies AS b WHERE b.raw_ref=o.id) THEN 0
  WHEN o.id IN (SELECT ref_id FROM main.jobs WHERE state IN ('PENDING','RUNNING')) THEN 0
- WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(r.payload) AS v WHERE length(v.atom)=26) THEN 0
- WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(s.payload) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_draft_revisions AS r,json_tree(CASE WHEN json_valid(r.payload) THEN r.payload END) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN o.id IN (SELECT v.atom FROM main.native_reply_sources AS s,json_tree(CASE WHEN json_valid(s.payload) THEN s.payload END) AS v WHERE length(v.atom)=26) THEN 0
+ WHEN EXISTS(SELECT 1 FROM damaged AS d WHERE instr(d.payload,o.id)>0) THEN 0
  ELSE 1 END AS unreferenced
  FROM main.rawcontent_objects AS o
  WHERE o.user_id=? AND o.state='committed' AND o.expires_at<=? AND (o.expires_at,o.id)>(?,?)
@@ -62,6 +71,10 @@ const byteOffset = Object.getOwnPropertyDescriptor(typedArray, "byteOffset")?.ge
 export interface RawWriteLimits {
 	readonly maxBytes?: number;
 	readonly ttlMs?: number;
+}
+export interface RawStreamLimits extends RawWriteLimits {
+	/** Lets every write start `ttlMs` again, so that only silence ends the writer before this time. */
+	readonly totalMs?: number;
 }
 export interface RawContentSlice {
 	readonly bytes: Uint8Array;
@@ -129,6 +142,13 @@ function copyBytes(value: Uint8Array): Uint8Array {
 	Uint8Array.prototype.set.call(result, view);
 	return result;
 }
+/** The id of a mail that has gone out, so of no draft and of none that waits for its time. */
+function sentId(message: JsonMemberMessage | undefined): string | null {
+	const labels = message?.labelIds ?? [];
+	const sent =
+		labels.includes("SENT") && !labels.includes("DRAFT") && !labels.includes("SCHEDULED");
+	return message !== undefined && sent ? message.id : null;
+}
 interface ObjectRow {
 	valid: number;
 	userId: string;
@@ -178,12 +198,16 @@ interface WriterState {
 	readonly blobId: string;
 	readonly ownerId: string;
 	readonly ref: MetadataAccountRef;
+	/** The account as the row names it. */
+	readonly stored: MetadataAccountRef;
 	readonly expiresAt: number;
 	readonly startsAt: number;
-	readonly endsAt: number;
+	readonly ttlMs: number;
+	readonly lastsUntil: number;
 	readonly maxBytes: number;
 	readonly pending: Uint8Array;
 	readonly hash: Hash;
+	endsAt: number;
 	used: number;
 	total: number;
 	persisted: number;
@@ -239,7 +263,7 @@ export class NativeRawStore {
 		if (!state.bootstrapDone || state.ownerUserId === null) refuse();
 		return id(state.ownerUserId);
 	}
-	#account(scope: WorkScope, sql: SqlTransaction, ref: MetadataAccountRef): string {
+	#account(scope: WorkScope, sql: SqlTransaction, ref: MetadataAccountRef, kept = false): string {
 		const state = registryState.call(this.#devices, sql);
 		if (!state.bootstrapDone || state.ownerUserId === null || state.epoch !== ref.ownerEpoch)
 			refuse();
@@ -251,8 +275,8 @@ export class NativeRawStore {
 			current.account.userId !== state.ownerUserId ||
 			current.account.pluginInstanceId !== ref.pluginInstanceId ||
 			current.account.mode !== ref.mode ||
-			current.account.status !== "active" ||
-			(current.account.deletionDeadline !== null && current.account.deletionDeadline <= now)
+			(!kept && current.account.status !== "active") ||
+			!keepsMail(current.account, now)
 		)
 			refuse();
 		return id(state.ownerUserId);
@@ -268,15 +292,15 @@ export class NativeRawStore {
 			refuse();
 		return row;
 	}
-	#matches(row: ObjectRow, ownerId: string, ref: MetadataAccountRef): void {
+	#matches(row: ObjectRow, ownerId: string, stored: MetadataAccountRef): void {
 		// Creation epoch fences an unfinished writer. Retained bytes are data; a read
 		// separately proves the live epoch/bootstrap and current account generation.
 		if (
 			row.userId !== ownerId ||
-			row.accountId !== ref.accountId ||
-			row.generation !== ref.generation ||
-			row.pluginInstanceId !== ref.pluginInstanceId ||
-			row.mode !== ref.mode
+			row.accountId !== stored.accountId ||
+			row.generation !== stored.generation ||
+			row.pluginInstanceId !== stored.pluginInstanceId ||
+			row.mode !== stored.mode
 		)
 			refuse();
 	}
@@ -285,15 +309,40 @@ export class NativeRawStore {
 		const now = monotonic(this.#clock.monotonicMs());
 		if (state.phase !== "open" || now < state.startsAt || now >= state.endsAt) refuse();
 	}
+	/** The stored row keeps its first date, which only counts once this process is gone. */
+	#prolong(state: WriterState): void {
+		const now = monotonic(this.#clock.monotonicMs());
+		state.endsAt = Math.min(state.lastsUntil, now + state.ttlMs);
+		this.#open.set(state.blobId, state.endsAt);
+	}
+	#free(sql: SqlTransaction, accountId: string): boolean {
+		return (
+			sql.all(
+				"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') LIMIT 5",
+			).length < 4 &&
+			sql.all(
+				"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') AND account_id=? LIMIT 3",
+				[accountId],
+			).length < 2
+		);
+	}
+	/** Whether the account may begin one more object now, or too many are still on their way. */
+	hasRoom(scope: WorkScope, input: MetadataAccountRef): boolean {
+		return this.#work(scope, (sql) => {
+			const ref = reference(input);
+			this.#account(scope, sql, ref);
+			return this.#free(sql, ref.accountId);
+		});
+	}
 	begin(
 		scope: WorkScope,
 		input: MetadataAccountRef,
-		limits: RawWriteLimits = {},
+		limits: RawStreamLimits = {},
 	): JsonMemberWriter {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input);
 			const ownerId = this.#account(scope, sql, ref);
-			const options = fields(limits, [], ["maxBytes", "ttlMs"]);
+			const options = fields(limits, [], ["maxBytes", "ttlMs", "totalMs"]);
 			const maxBytes = integer(
 				options.maxBytes === undefined ? RAW_CONTENT_MAX_BYTES : options.maxBytes,
 				0,
@@ -304,19 +353,16 @@ export class NativeRawStore {
 				1,
 				RAW_CONTENT_STAGING_MS,
 			);
+			const total = integer(
+				options.totalMs === undefined ? ttl : options.totalMs,
+				ttl,
+				RAW_CONTENT_STREAM_MS,
+			);
 			const createdAt = integer(this.#clock.wallMs(), 0, MAX_TIME - RAW_CONTENT_STAGING_MS);
 			const startsAt = monotonic(this.#clock.monotonicMs());
-			if (
-				sql.all(
-					"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') LIMIT 5",
-				).length >= 4 ||
-				sql.all(
-					"SELECT id FROM main.rawcontent_objects WHERE state IN ('staged','discarding') AND account_id=? LIMIT 3",
-					[ref.accountId],
-				).length >= 2
-			)
-				refuse();
+			if (!this.#free(sql, ref.accountId)) refuse();
 			const blobId = newId(createdAt);
+			const stored = storedAs(sql, ref);
 			sql.run(
 				`INSERT INTO main.rawcontent_objects
  (id,user_id,account_id,generation,plugin_instance_id,mode,owner_epoch,state,created_at,expires_at,max_bytes,byte_count,chunk_count,sha256)
@@ -324,11 +370,11 @@ export class NativeRawStore {
 				[
 					blobId,
 					ownerId,
-					ref.accountId,
-					ref.generation,
-					ref.pluginInstanceId,
-					ref.mode,
-					ref.ownerEpoch,
+					stored.accountId,
+					stored.generation,
+					stored.pluginInstanceId,
+					stored.mode,
+					stored.ownerEpoch,
 					createdAt,
 					createdAt + ttl,
 					maxBytes,
@@ -339,8 +385,11 @@ export class NativeRawStore {
 				blobId,
 				ownerId,
 				ref,
+				stored,
 				expiresAt: createdAt + ttl,
 				startsAt,
+				ttlMs: ttl,
+				lastsUntil: startsAt + total,
 				endsAt: startsAt + ttl,
 				maxBytes,
 				pending: new Uint8Array(RAW_CONTENT_CHUNK_BYTES),
@@ -365,7 +414,7 @@ export class NativeRawStore {
 					if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
 					const row = this.#object(sql, state.blobId);
 					if (!row) refuse();
-					this.#matches(row, state.ownerId, state.ref);
+					this.#matches(row, state.ownerId, state.stored);
 					if (
 						row.state !== "staged" ||
 						row.ownerEpoch !== state.ref.ownerEpoch ||
@@ -435,13 +484,14 @@ export class NativeRawStore {
 					await Promise.resolve();
 					this.#live(state);
 					signal(abortSignal);
+					if (bytes.length > 0) this.#prolong(state);
 					write.call(this.#database, (scope) =>
 						this.#work(scope, (sql) => {
 							if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
 							const row = this.#object(sql, state.blobId);
 							if (!row || row.state !== "staged" || row.ownerEpoch !== state.ref.ownerEpoch)
 								refuse();
-							this.#matches(row, state.ownerId, state.ref);
+							this.#matches(row, state.ownerId, state.stored);
 						}),
 					);
 					for (let offset = 0; offset < bytes.length; ) {
@@ -465,7 +515,7 @@ export class NativeRawStore {
 					state.busy = false;
 				}
 			},
-			commit: async (abortSignal: AbortSignal): Promise<BlobRef> => {
+			commit: async (abortSignal: AbortSignal, message?: JsonMemberMessage): Promise<BlobRef> => {
 				try {
 					if (state.busy || state.phase !== "open") refuse();
 					signal(abortSignal);
@@ -479,7 +529,7 @@ export class NativeRawStore {
 							if (this.#account(scope, sql, state.ref) !== state.ownerId) refuse();
 							const row = this.#object(sql, state.blobId);
 							if (!row) refuse();
-							this.#matches(row, state.ownerId, state.ref);
+							this.#matches(row, state.ownerId, state.stored);
 							if (
 								row.state !== "staged" ||
 								row.ownerEpoch !== state.ref.ownerEpoch ||
@@ -490,8 +540,8 @@ export class NativeRawStore {
 								refuse();
 							if (
 								sql.run(
-									"UPDATE main.rawcontent_objects SET state='committed',sha256=? WHERE id=? AND state='staged'",
-									[sha256, state.blobId],
+									"UPDATE main.rawcontent_objects SET state='committed',sha256=?,sent_id=? WHERE id=? AND state='staged'",
+									[sha256, sentId(message), state.blobId],
 								).changes !== 1
 							)
 								refuse();
@@ -522,7 +572,7 @@ export class NativeRawStore {
 				const sql = sqlFor.call(this.#database, scope);
 				const row = this.#object(sql, state.blobId);
 				if (!row) return false;
-				this.#matches(row, state.ownerId, state.ref);
+				this.#matches(row, state.ownerId, state.stored);
 				if (row.ownerEpoch !== state.ref.ownerEpoch) refuse();
 				return this.#remove(sql, state.blobId).more;
 			}) as boolean;
@@ -555,13 +605,33 @@ export class NativeRawStore {
 		offset: number = 0,
 		maxBytes: number = RAW_CONTENT_CHUNK_BYTES,
 	): RawContentSlice {
+		return this.#read(scope, input, blob, offset, maxBytes, false);
+	}
+	/** Like `read`, for the owner's export: also when the account syncs no more but its mail is kept. */
+	readKept(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		blob: BlobRef,
+		offset: number = 0,
+		maxBytes: number = RAW_CONTENT_CHUNK_BYTES,
+	): RawContentSlice {
+		return this.#read(scope, input, blob, offset, maxBytes, true);
+	}
+	#read(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		blob: BlobRef,
+		offset: number,
+		maxBytes: number,
+		kept: boolean,
+	): RawContentSlice {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input),
-				ownerId = this.#account(scope, sql, ref);
+				ownerId = this.#account(scope, sql, ref, kept);
 			const blobId = id(fields(blob, ["ref"]).ref);
 			const row = this.#object(sql, blobId);
 			if (!row || row.state !== "committed" || !/^[0-9a-f]{64}$/.test(row.sha256)) refuse();
-			this.#matches(row, ownerId, ref);
+			this.#matches(row, ownerId, storedAs(sql, ref));
 			if (row.chunkCount !== Math.ceil(row.byteCount / RAW_CONTENT_CHUNK_BYTES)) refuse();
 			const layout = sql.get<{
 				count: number;

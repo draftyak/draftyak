@@ -7,6 +7,8 @@ import {
 	NativeDeviceContextError,
 	openNativeDeviceApi,
 } from "../api/device/context.ts";
+import { openGmailSendChannel } from "../channels/gmail/send-runtime.ts";
+import { gmailChannelService } from "../channels/gmail/service.ts";
 import type { ExtensionLogEntry } from "../extensions/registry.ts";
 import { systemClock, type TimerClock, withDeadline } from "../kernel/clock.ts";
 import {
@@ -16,6 +18,11 @@ import {
 } from "../kernel/sidecar-input.ts";
 import { openSidecarOutput, SidecarOutputError } from "../kernel/sidecar-output.ts";
 import { HOLD_RETRY_MS } from "../outbox/scheduler-rules.ts";
+import {
+	type EgressPolicy,
+	isTestNetwork,
+	startupEgressPolicy,
+} from "../plugins/broker/network/index.ts";
 import { type ChannelServices, ChannelServicesError } from "./channel-services.ts";
 import { checkLaunch, type LaunchInput, StartupRefusal } from "./preflight.ts";
 import { RestoreStartError, restoreFromBackup } from "./restore-start.ts";
@@ -29,7 +36,6 @@ import { createHubLifecycle, type HubLifecycle, HubLifecycleError } from "./stat
 const STDERR_FLUSH_MS = 500;
 
 const DEVICE_API = {
-	testUpstreams: false,
 	runtimeMode: "sidecar",
 	// The desktop app adds nothing below what the owner wrote.
 	footerPolicy: Object.freeze({ footer: "" }),
@@ -66,6 +72,8 @@ export interface DesktopHubOptions extends LaunchInput {
 	readonly open?: typeof openNativeDeviceApi;
 	/** Runs before the hub opens, and only when the first frame names a backup file. */
 	readonly restore?: typeof restoreFromBackup;
+	/** Only a hub under test passes one, which leads to its fake servers. The entry of a build doesn't. */
+	readonly networkPolicy?: EgressPolicy;
 }
 
 /** Only our own errors carry a fixed code; any other could hold a path or private text. */
@@ -182,14 +190,15 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		// Taken only here: until now the receiver held them all, and it erases them at any stop.
 		const { masterKey, bootstrapSecret, recoveryCode, restore } = input.takeInitial();
 		try {
+			const networkPolicy = startupEgressPolicy(options);
 			if (restore) {
 				await restoreBackup({ folder, nativeBinding: binding, masterKey, restore, stopping });
 				// A stop that has begun takes no further stop step, so nothing may open after it.
 				if (stopping()) throw new HubLifecycleError("HUB_STOPPING");
 			}
 			const opening = open(
-				{ folder, nativeBinding: binding, masterKey, clock, lifecycle, log },
-				Object.freeze({ ...DEVICE_API, version }),
+				{ folder, nativeBinding: binding, masterKey, clock, lifecycle, log, networkPolicy },
+				Object.freeze({ ...DEVICE_API, version, testUpstreams: isTestNetwork(networkPolicy) }),
 				bootstrapSecret,
 				recoveryCode,
 			);
@@ -243,13 +252,17 @@ export async function runDesktopHub(options: DesktopHubOptions): Promise<void> {
 		};
 		let sending: SendPath | undefined;
 		let services: ChannelServices | undefined;
-		void started(() => context.startSending({ ...shared, keepAwake }))
+		void started(() =>
+			context.startSending({ ...shared, keepAwake, channels: { email: openGmailSendChannel } }),
+		)
 			.then((path) => {
 				sending = path;
 				return terminal.then(() => path.drain());
 			})
 			.catch(ignore);
-		void started(() => context.startServices(shared))
+		void started(() =>
+			context.startServices({ ...shared, channels: { email: gmailChannelService } }),
+		)
 			.then((channels) => {
 				services = channels;
 				return terminal.then(() => channels.close());

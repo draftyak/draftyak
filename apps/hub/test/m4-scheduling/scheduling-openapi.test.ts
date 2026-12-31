@@ -22,8 +22,11 @@ const document = JSON.parse(
 	readFileSync(new URL("../../openapi.json", import.meta.url), "utf8"),
 ) as NativeApiOpenApiDocument;
 
-const mailSchemas = new Set<string>(
-	NATIVE_MAIL_API_ROUTE_DESCRIPTORS.map(({ response }) => response.schemaRef),
+const mailSchemas = new Set<string | null>(
+	NATIVE_MAIL_API_ROUTE_DESCRIPTORS.flatMap(({ request, response }) => [
+		request.schemaRef,
+		response.schemaRef,
+	]),
 );
 
 /** The document's own schemas in the form the export passes in: references inside each schema. */

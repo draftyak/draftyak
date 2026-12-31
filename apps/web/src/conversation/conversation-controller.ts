@@ -45,7 +45,8 @@ export type ConversationSnapshot =
 export interface ConversationController {
 	readonly getSnapshot: () => ConversationSnapshot;
 	readonly subscribe: (listener: () => void) => () => void;
-	readonly open: (conversation: Conversation | null) => void;
+	/** Opens the newest message, or the given one, for which it reads older pages if it has to. */
+	readonly open: (conversation: Conversation | null, messageId?: string) => void;
 	readonly selectMessage: (messageId: string) => void;
 	readonly loadOlder: () => void;
 	readonly retry: () => void;
@@ -74,8 +75,9 @@ export function createConversationController(client: ConversationClient): Conver
 	/** Complete bodies of the open conversation. */
 	const bodies = new Map<string, MessageBody>();
 	let conversation: Conversation | null = null;
-	/** Nothing was shown yet, so the newest message opens by itself. */
+	/** Nothing was shown yet, so a message opens by itself: the wanted one, or else the newest. */
 	let fresh = true;
+	let wanted: string | undefined;
 	let body: MessageBodyState | null = null;
 	let active: BodyRequest | undefined;
 	let closing: Promise<void> | undefined;
@@ -120,8 +122,15 @@ export function createConversationController(client: ConversationClient): Conver
 		if (state.status === "ready") {
 			const [newest] = state.rows;
 			if (fresh && newest !== undefined) {
-				fresh = false;
-				choose(newest.id);
+				const reached = wanted === undefined || state.rows.some((message) => message.id === wanted);
+				if (reached || state.older === "none" || state.older === "failed") {
+					fresh = false;
+					choose(reached && wanted !== undefined ? wanted : newest.id);
+				} else if (state.older === "idle") {
+					// This comes back here for each state of the older page.
+					pages.loadOlder();
+					return;
+				}
 			} else if (!state.rows.some((message) => message.id === body?.messageId)) choose(null);
 		} else if (state.status !== "loading") forget();
 		store.publish(snapshot());
@@ -156,8 +165,7 @@ export function createConversationController(client: ConversationClient): Conver
 			active = undefined;
 			settle();
 			if (closing !== undefined) return;
-			const wanted = !request.abort.signal.aborted && body?.messageId === messageId;
-			if (wanted) {
+			if (!request.abort.signal.aborted && body?.messageId === messageId) {
 				if (next.status === "ready" && next.message.bodyRefusal === null)
 					bodies.set(messageId, next.message);
 				body = Object.freeze(next);
@@ -182,9 +190,17 @@ export function createConversationController(client: ConversationClient): Conver
 		}
 	}
 
-	function open(next: Conversation | null): void {
-		if (closing !== undefined || next?.id === conversation?.id) return;
+	function open(next: Conversation | null, messageId?: string): void {
+		if (closing !== undefined) return;
+		if (next?.id === conversation?.id) {
+			if (messageId === undefined) return;
+			wanted = messageId;
+			fresh = true;
+			messagesChanged();
+			return;
+		}
 		conversation = next;
+		wanted = messageId;
 		forget();
 		pages.open(next?.id ?? null);
 	}
@@ -198,6 +214,7 @@ export function createConversationController(client: ConversationClient): Conver
 			!state.rows.some((message) => message.id === messageId)
 		)
 			return;
+		fresh = false;
 		choose(messageId);
 		store.publish(snapshot());
 	}

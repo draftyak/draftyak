@@ -10,6 +10,7 @@ import type { HubStore } from "../../src/store/store.ts";
 import type { MetadataAccountRef } from "../../src/sync/apply.ts";
 import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
+import { startCopy } from "../sync/start-copy.ts";
 
 requireLoopbackNetworkGuard();
 const [
@@ -62,9 +63,11 @@ export interface ReceivedMail {
 	readonly headers?: readonly string[];
 	readonly body?: string;
 	readonly threadId?: string;
-	/** An earlier message's, to receive that message once more, or again after a resume. */
+	/** An earlier message's, to receive that message once more. */
 	readonly providerId?: string;
 	readonly internalDate?: number;
+	/** The labels in the provider's own answer with the bytes, when the hub asked for this mail. */
+	readonly filedAs?: readonly string[];
 }
 export type EmailContent = Extract<DraftContent, { channel: "email" }>;
 
@@ -106,7 +109,9 @@ export interface Mailbox {
 	/** Drops the message's parsed row, as another date does, until it is parsed again. */
 	unparse(record: NativeParsedRecord): void;
 	reparse(record: NativeParsedRecord, mail?: ReceivedMail): Promise<NativeParsedRecord>;
-	/** As the owner's change of the mode does it: every message has to be received again after it. */
+	/** The stored message as the hub reads it now. */
+	read(record: NativeParsedRecord): NativeParsedRecord | undefined;
+	/** As the owner's change of the mode does it: every text has to be read again after it. */
 	changeMode(mode: Account["mode"]): void;
 	/** The provider reports the message as deleted. */
 	remove(record: NativeParsedRecord): void;
@@ -117,8 +122,10 @@ export interface Mailbox {
 		content: DraftContent,
 		options?: Pick<DraftOptions, "author" | "flags">,
 	): NativeRevision;
-	/** Pauses and resumes the account; mail received from then on is stored under new ids. */
+	/** Pauses and resumes the account, which raises its generation as a new sign-in does. */
 	resume(): void;
+	/** Begins a new, empty copy of the mailbox, as earlier versions of the hub did after a change. */
+	startOver(): void;
 	destroy(): void;
 }
 
@@ -181,17 +188,27 @@ export function mailbox(
 			}),
 		);
 	};
-	const parse = async (messageId: string, bytes: Uint8Array): Promise<NativeParsedRecord> => {
+	const parse = async (
+		messageId: string,
+		providerId: string,
+		mail: ReceivedMail,
+	): Promise<NativeParsedRecord> => {
+		const bytes = mailBytes(mail),
+			{ filedAs: labelIds } = mail;
 		const writer = database.write((scope) => raw.begin(scope, ref));
 		const decoder = createJsonMemberDecoder("raw");
 		const document = new TextEncoder().encode(
-			JSON.stringify({ raw: Buffer.from(bytes).toString("base64url") }),
+			JSON.stringify({
+				...(labelIds && { id: providerId, labelIds }),
+				raw: Buffer.from(bytes).toString("base64url"),
+			}),
 		);
 		async function* entity(): AsyncGenerator<Uint8Array> {
 			decoder.countCompressed(document.byteLength);
 			yield document;
 		}
-		const blob = await writeJsonMember(decoder, entity(), writer, new AbortController().signal);
+		const { signal } = new AbortController();
+		const blob = await writeJsonMember(decoder, entity(), writer, signal, providerId);
 		const handle = lease(messageId);
 		const source = database.write((scope) => parsed.capture(scope, handle, ref, messageId, blob));
 		for (let pass = 0; pass < 2; pass++)
@@ -199,8 +216,8 @@ export function mailbox(
 				const at: number = offset;
 				offset = database.write((scope) => parsed.readSource(scope, source, at)).nextOffset;
 			}
-		const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
-		return database.write((scope) => parsed.commit(scope, source, mail));
+		const result = await parseMail(bytes, { provider: "generic", ownerAddresses: [address] });
+		return database.write((scope) => parsed.commit(scope, source, result));
 	};
 	const mailBytes = ({ from, to, subject, headers = [], body }: ReceivedMail) =>
 		new TextEncoder().encode(
@@ -236,12 +253,12 @@ export function mailbox(
 		apply([change(providerId, threadId, ["INBOX", "UNREAD"], internalDate)]);
 		const row = store.read((sql) =>
 			sql.get<{ id: string }>(
-				"SELECT id FROM main.content_messages WHERE account_id=? AND generation=? AND provider_id=?",
-				[account.id, ref.generation, providerId],
+				"SELECT id FROM main.content_messages WHERE account_id=? AND provider_id=? ORDER BY generation DESC",
+				[account.id, providerId],
 			),
 		);
 		if (!row) throw new Error("DYTEST mailbox message missing");
-		return parse(row.id, mailBytes(mail));
+		return parse(row.id, providerId, mail);
 	};
 	const create = (
 		content: DraftContent,
@@ -276,7 +293,8 @@ export function mailbox(
 				tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [record.messageId]),
 			);
 		},
-		reparse: (record, mail = {}) => parse(record.messageId, mailBytes(mail)),
+		reparse: (record, mail = {}) => parse(record.messageId, record.providerId, mail),
+		read: (record) => database.write((scope) => parsed.read(scope, ref, record.messageId)),
 		changeMode(next): void {
 			const { generation } = database.write((scope) =>
 				accounts.replace(scope, { ...account, mode: next }, ref.generation),
@@ -321,6 +339,9 @@ export function mailbox(
 				database.write((scope) => accounts.replace(scope, { ...account, status }, generation));
 				ref = Object.freeze({ ...ref, generation: generation + 1 });
 			}
+		},
+		startOver(): void {
+			store.write((tx) => startCopy(tx, ref));
 		},
 		destroy(): void {
 			replies.destroy();

@@ -203,18 +203,29 @@ function standard(page: unknown = { messages: [ref("one")] }): Reply {
 		return json(metadata(decodeURIComponent(url.pathname.slice(LIST.length + 1))));
 	};
 }
-function rewritten(cursor: string, change: (value: Record<string, unknown>) => void): string {
-	const value = JSON.parse(
-		Buffer.from(cursor.split(".")[2] ?? "", "base64url").toString("utf8"),
-	) as Record<string, unknown>;
+const stamp = (text: string): string =>
+	createHash("sha256").update("gmail-initial-data-v1\0").update(text).digest("base64url");
+/**
+ * The continuation as Gmail DATA: mode, since, position, first end, window end, length, last id and
+ * where the second look begins.
+ */
+const data = (cursor: string): string =>
+	Buffer.from(cursor.split(".")[2] ?? "", "base64url").toString("utf8");
+const signed = (text: string): string =>
+	`gi1.w.${Buffer.from(text).toString("base64url")}.${stamp(text)}`;
+function rewritten(cursor: string, change: (value: unknown[]) => void): string {
+	const value = JSON.parse(data(cursor)) as unknown[];
 	change(value);
-	const text = canonicalize(value);
-	const stamp = createHash("sha256")
-		.update("gmail-initial-data-v1\0")
-		.update(text)
-		.digest("base64url");
-	return `gi1.c.${Buffer.from(text).toString("base64url")}.${stamp}`;
+	return signed(canonicalize(value));
 }
+/** A page that ended after its first message, so that its cursor is somewhere in the middle. */
+const half = (reads: { left: number }): Reply => {
+	const reply = standard({ messages: [ref("one"), ref("two")] });
+	return (request, fixture) =>
+		new URL(request.url).pathname.startsWith(`${LIST}/`) && reads.left-- <= 0
+			? { status: 503, headers: [], body: { base64: "" } }
+			: reply(request, fixture);
+};
 
 describe("Gmail initial/resync metadata DATA pages", () => {
 	it.each(["initial", "resync"] as const)(
@@ -233,8 +244,8 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 					const page = await f.run({ mode, since: SINCE });
 					expect(
 						page.changes.map((change) => change.kind === "email.message" && change.providerId),
-					).toEqual(["edge", "new"]);
-					expect(page.cursor).toBe("gh1.p.18446744073709551615");
+					).toEqual(["new", "edge"]);
+					expect(page.cursor).toMatch(/^gh1\.l\.[\w-]+\.gh1\.p\.18446744073709551615$/);
 					expect(page.more).toBe(false);
 					expect(requests.output.safeParse(page).success).toBe(true);
 					expect(Object.isFrozen(page) && Object.isFrozen(page.changes)).toBe(true);
@@ -244,64 +255,51 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 						PROFILE,
 						LIST,
 						`${LIST}/old`,
-						`${LIST}/edge`,
 						`${LIST}/new`,
+						`${LIST}/edge`,
 					]);
 				},
 			),
 	);
 
 	it.each(["initial", "resync"] as const)(
-		"continues %s through empty and old-only pages without certifying the estimate",
-		(mode) =>
-			owned(
-				(request) => {
-					const url = new URL(request.url),
-						token = url.searchParams.get("pageToken");
-					if (url.pathname === PROFILE) return json(profile());
-					if (url.pathname === LIST)
-						return json(
-							token === null
-								? { messages: [ref("old")], nextPageToken: "page-one", resultSizeEstimate: 999999 }
-								: token === "page-one"
-									? { messages: [], nextPageToken: "page-two" }
-									: { messages: [ref("new")] },
-						);
-					const id = url.pathname.slice(LIST.length + 1);
-					return json(metadata(id, id === "old" ? SINCE - 1 : SINCE));
-				},
-				async (f) => {
-					const first = await f.run({ mode, since: SINCE });
-					expect(first.changes).toEqual([]);
-					expect(first.more).toBe(true);
-					const second = await f.run({ mode, since: SINCE, cursor: first.cursor });
-					expect(second.changes).toEqual([]);
-					expect(second.more).toBe(true);
-					const third = await f.run({ mode, since: SINCE, cursor: second.cursor });
-					expect(third.changes).toHaveLength(1);
-					expect(third.more).toBe(false);
-					expect(third.cursor).toBe("gh1.p.1000");
-					expect(f.calls.filter((call) => new URL(call.url).pathname === PROFILE)).toHaveLength(1);
-					expect(
-						f.calls
-							.filter((call) => new URL(call.url).pathname === LIST)
-							.map((call) => new URL(call.url).searchParams.get("pageToken")),
-					).toEqual([null, "page-one", "page-two"]);
-				},
-			),
+		"continues %s behind the last message that it read, with the first provider position",
+		(mode) => {
+			const reads = { left: 1 };
+			return owned(half(reads), async (f) => {
+				const first = await f.run({ mode, since: SINCE });
+				expect(first).toMatchObject({ changes: [{ providerId: "two" }], more: true });
+				reads.left = 1;
+				const last = await f.run({ mode, since: SINCE, cursor: first.cursor });
+				expect(last).toMatchObject({ changes: [{ providerId: "one" }], more: false });
+				expect(last.cursor).toMatch(/^gh1\.l\.[\w-]+\.gh1\.p\.1000$/);
+				expect(f.calls.map((call) => new URL(call.url).pathname)).toEqual([
+					PROFILE,
+					LIST,
+					`${LIST}/two`,
+					`${LIST}/one`,
+					LIST,
+					`${LIST}/one`,
+				]);
+			});
+		},
 	);
 
 	it("returns an empty provider page without inventing deletions or whole-scan evidence", () =>
 		owned(standard({ resultSizeEstimate: 100000 }), async (f) => {
 			const page = await f.run({ mode: "initial", since: SINCE });
-			expect(page).toEqual({ changes: [], cursor: "gh1.p.1000", more: false });
+			expect(page).toEqual({
+				changes: [],
+				cursor: expect.stringMatching(/^gh1\.l\.[\w-]+\.gh1\.p\.1000$/),
+				more: false,
+			});
 			expect(f.calls).toHaveLength(2);
 		}));
 
 	it.each(["mode", "since"] as const)(
 		"refuses a continuation with a mismatched %s before I/O",
 		(field) =>
-			owned(standard({ messages: [], nextPageToken: "next" }), async (f) => {
+			owned(half({ left: 1 }), async (f) => {
 				const page = await f.run({ mode: "initial", since: SINCE });
 				const count = f.calls.length;
 				await refuses(
@@ -316,81 +314,51 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 			}),
 	);
 
-	it.each([
-		[
-			"version",
-			(value: Record<string, unknown>) => {
-				value.v = 2;
-			},
-		],
-		[
-			"history leading zero",
-			(value: Record<string, unknown>) => {
-				value.historyId = "01000";
-			},
-		],
-		[
-			"history overflow",
-			(value: Record<string, unknown>) => {
-				value.historyId = "18446744073709551616";
-			},
-		],
-		[
-			"unknown field",
-			(value: Record<string, unknown>) => {
-				value.completeScan = true;
-			},
-		],
-		[
-			"control token",
-			(value: Record<string, unknown>) => {
-				value.pageToken = "next\n";
-			},
-		],
-		[
-			"invalid seen value",
-			(value: Record<string, unknown>) => {
-				value.seen = ["not-a-digest"];
-			},
-		],
-		[
-			"oversized seen ledger",
-			(value: Record<string, unknown>) => {
-				value.seen = Array.from({ length: 63 }, (_, i) => String(i).padStart(43, "A"));
-			},
-		],
-	] as const)("rejects canonical but malformed continuation DATA: %s", (_name, change) =>
-		owned(standard({ messages: [], nextPageToken: "next" }), async (f) => {
+	it.each<[string, number, unknown]>([
+		["history leading zero", 2, "01000"],
+		["history overflow", 2, "18446744073709551616"],
+		["window behind the last day", 4, Math.floor(SINCE / 1_000) - 86_400],
+		["window past the first one", 4, 9_999_999_999],
+		["part of a second", 4, Math.floor(SINCE / 1_000) + 0.5],
+		["empty window", 5, 0],
+		["endless window", 5, 10_000_000_000],
+		["path as an id", 6, ".."],
+		["control character in an id", 6, "one\n"],
+		["number as an id", 6, 1],
+		["second look before all time", 7, -1],
+		["second look after all time", 7, 10_000_000_000],
+		["part of a second in the second look", 7, 0.5],
+		["unknown field", 8, true],
+	])("rejects canonical but malformed continuation DATA: %s", (_name, index, value) =>
+		owned(half({ left: 1 }), async (f) => {
 			const first = await f.run({ mode: "initial", since: SINCE });
-			await refuses(
-				f.run({ mode: "initial", since: SINCE, cursor: rewritten(first.cursor, change) }),
-				"CURSOR_EXPIRED",
-			);
-			expect(f.calls).toHaveLength(2);
+			const cursor = rewritten(first.cursor, (fields) => {
+				fields[index] = value;
+			});
+			const count = f.calls.length;
+			await refuses(f.run({ mode: "initial", since: SINCE, cursor }), "CURSOR_EXPIRED");
+			expect(f.calls).toHaveLength(count);
+			// The same way of writing it is accepted as long as nothing in it has changed.
+			expect(rewritten(first.cursor, () => {})).toBe(first.cursor);
 		}),
 	);
 
-	it.each(["digest", "base64", "duplicate", "whitespace"] as const)(
+	it.each(["digest", "base64", "whitespace", "other kind", "more parts"] as const)(
 		"rejects noncanonical or inconsistent continuation bytes: %s",
 		(kind) =>
-			owned(standard({ messages: [], nextPageToken: "next" }), async (f) => {
-				const first = await f.run({ mode: "initial", since: SINCE });
-				let cursor = first.cursor;
-				if (kind === "digest") cursor = cursor.slice(0, -1) + (cursor.endsWith("A") ? "B" : "A");
-				else if (kind === "base64") {
-					const parts = cursor.split(".");
-					cursor = `gi1.c.${parts[2]}=.${parts[3]}`;
-				} else {
-					const text = Buffer.from(cursor.split(".")[2] ?? "", "base64url").toString("utf8");
-					const altered = kind === "duplicate" ? text.replace('"v":1', '"v":1,"v":1') : ` ${text}`;
-					const stamp = createHash("sha256")
-						.update("gmail-initial-data-v1\0")
-						.update(altered)
-						.digest("base64url");
-					cursor = `gi1.c.${Buffer.from(altered).toString("base64url")}.${stamp}`;
-				}
-				await refuses(f.run({ mode: "initial", since: SINCE, cursor }), "CURSOR_EXPIRED");
-				expect(f.calls).toHaveLength(2);
+			owned(half({ left: 1 }), async (f) => {
+				const { cursor } = await f.run({ mode: "initial", since: SINCE });
+				const parts = cursor.split(".");
+				const altered = {
+					digest: cursor.slice(0, -1) + (cursor.endsWith("A") ? "B" : "A"),
+					base64: `gi1.w.${parts[2]}=.${parts[3]}`,
+					whitespace: signed(` ${data(cursor)}`),
+					"other kind": cursor.replace("gi1.w.", "gi1.c."),
+					"more parts": `${cursor}.${parts[3]}`,
+				}[kind];
+				const count = f.calls.length;
+				await refuses(f.run({ mode: "initial", since: SINCE, cursor: altered }), "CURSOR_EXPIRED");
+				expect(f.calls).toHaveLength(count);
 			}),
 	);
 
@@ -434,69 +402,44 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 			expect(f.calls).toHaveLength(0);
 		}));
 
-	it("refuses repeated provider tokens before hydrating another message", () =>
-		owned(
-			(request) => {
-				const url = new URL(request.url);
-				if (url.pathname === PROFILE) return json(profile());
-				if (url.pathname === LIST)
-					return json({
-						messages: url.searchParams.has("pageToken") ? [ref("unread")] : [],
-						nextPageToken: "same",
-					});
-				return json(metadata("unread"));
-			},
-			async (f) => {
-				const first = await f.run({ mode: "initial", since: SINCE });
-				await refuses(
-					f.run({ mode: "initial", since: SINCE, cursor: first.cursor }),
-					"CURSOR_EXPIRED",
-				);
-				expect(f.calls.map((call) => new URL(call.url).pathname)).toEqual([PROFILE, LIST, LIST]);
-			},
-		));
-
-	it("refuses a multi-page token cycle", () =>
-		owned(
-			(request) => {
-				const url = new URL(request.url);
-				if (url.pathname === PROFILE) return json(profile());
-				return json({
-					messages: [],
-					nextPageToken: url.searchParams.get("pageToken") === "a" ? "b" : "a",
-				});
-			},
-			async (f) => {
-				const a = await f.run({ mode: "initial", since: SINCE });
-				const b = await f.run({ mode: "initial", since: SINCE, cursor: a.cursor });
-				await refuses(f.run({ mode: "initial", since: SINCE, cursor: b.cursor }), "CURSOR_EXPIRED");
-				expect(f.calls).toHaveLength(4);
-			},
-		));
-
-	it("refuses a provider continuation that cannot fit the existing protocol cursor", () =>
-		owned(standard({ messages: [ref("unread")], nextPageToken: '"'.repeat(2048) }), async (f) => {
-			await refuses(f.run({ mode: "initial", since: SINCE }), "QUOTA_EXCEEDED");
-			expect(f.calls).toHaveLength(2);
+	it("shortens the time it asks for instead of keeping provider tokens", () =>
+		owned(standard({ messages: [ref("unread")], nextPageToken: "next" }), async (f) => {
+			const first = await f.run({ mode: "initial", since: SINCE });
+			expect(first).toMatchObject({ changes: [], more: true });
+			expect(f.calls.map((call) => new URL(call.url).pathname)).toEqual([
+				PROFILE,
+				...Array.from({ length: 8 }, () => LIST),
+			]);
+			const spans = f.calls
+				.slice(1)
+				.map((call) => Object.fromEntries(new URL(call.url).searchParams));
+			expect(spans.every((query) => !Object.hasOwn(query, "pageToken"))).toBe(true);
+			const starts = spans.map(({ q }) => Number(/^after:([0-9]+)$/.exec(q ?? "")?.[1]));
+			expect(starts).toEqual(starts.toSorted((a, b) => a - b));
+			expect(new Set(starts).size).toBe(8);
+			const second = await f.run({ mode: "initial", since: SINCE, cursor: first.cursor });
+			expect(second).toMatchObject({ changes: [], more: true });
+			expect(second.cursor).not.toBe(first.cursor);
 		}));
 
-	it("does not read beyond the bounded provider-page ledger", () =>
-		owned(
-			(request) => {
-				const url = new URL(request.url);
-				if (url.pathname === PROFILE) return json(profile());
-				const index = Number(url.searchParams.get("pageToken") ?? 0);
-				return json({ messages: [], nextPageToken: String(index + 1) });
-			},
-			async (f) => {
-				let cursor: string | undefined;
-				for (let index = 0; index < 63; index++)
-					cursor = (await f.run({ mode: "initial", since: SINCE, ...(cursor ? { cursor } : {}) }))
-						.cursor;
-				await refuses(f.run({ mode: "initial", since: SINCE, cursor }), "QUOTA_EXCEEDED");
-				expect(f.calls.filter((call) => new URL(call.url).pathname === LIST)).toHaveLength(64);
-			},
-		));
+	it("gives up when a single second holds more than one page may list", () =>
+		owned(standard({ messages: [ref("unread")], nextPageToken: "next" }), async (f) => {
+			const second = Math.floor(SINCE / 1_000);
+			const text = canonicalize(["initial", SINCE, "1000", second + 9, second, 1, "", 0]);
+			await refuses(
+				f.run({ mode: "initial", since: SINCE, cursor: signed(text) }),
+				"QUOTA_EXCEEDED",
+			);
+			const queries = f.calls.map((call) => new URL(call.url).searchParams);
+			expect(queries).toHaveLength(8);
+			expect(new Set(queries.map((query) => query.get("q")))).toEqual(
+				new Set([`after:${second - 2} before:${second + 1}`]),
+			);
+			expect(queries.map((query) => query.get("pageToken"))).toEqual([
+				null,
+				...Array.from({ length: 7 }, () => "next"),
+			]);
+		}));
 
 	it("keeps page wire-byte accounting across filtered and emitted metadata", () => {
 		const list = { messages: [ref("old"), ref("new")] },
@@ -511,9 +454,11 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 			},
 			async (f) => {
 				const page = await f.run({ mode: "initial", since: SINCE }, { maxBytes: limit });
-				expect(page.changes).toHaveLength(1);
+				expect(page).toMatchObject({ changes: { length: 1 }, more: false });
+				const short = await f.run({ mode: "initial", since: SINCE }, { maxBytes: limit - 1 });
+				expect(short).toMatchObject({ changes: [], more: true });
 				await refuses(
-					f.run({ mode: "initial", since: SINCE }, { maxBytes: limit - 1 }),
+					f.run({ mode: "initial", since: SINCE, cursor: short.cursor }, { maxBytes: limit - 201 }),
 					"QUOTA_EXCEEDED",
 				);
 			},

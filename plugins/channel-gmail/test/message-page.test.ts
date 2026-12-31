@@ -284,6 +284,27 @@ describe("Gmail bounded default-scope message page DATA", () => {
 		}
 	});
 
+	it("asks for the mail between two times in epoch seconds", async () => {
+		const f = wire(() => reply(encode({})));
+		try {
+			await fetchGmailMessagePageData(f.context, { maxResults: 5, after: 0 });
+			await fetchGmailMessagePageData(f.context, { after: 10, before: 20, pageToken: "next" });
+			expect(f.requests.map(({ url }) => [...new URL(url).searchParams])).toEqual([
+				[
+					["maxResults", "5"],
+					["q", "after:0"],
+				],
+				[
+					["maxResults", "500"],
+					["q", "after:10 before:20"],
+					["pageToken", "next"],
+				],
+			]);
+		} finally {
+			f.close();
+		}
+	});
+
 	it("preserves provider order, shared threads and detached frozen rows", async () => {
 		const document = { messages: [row("DYTEST-z"), row("DYTEST-a")] },
 			f = wire(() => reply(encode(document)));
@@ -373,6 +394,11 @@ describe("Gmail bounded default-scope message page DATA", () => {
 		{ pageToken: "has space" },
 		{ pageToken: "snow\u2603" },
 		{ maxResults: 1, q: "after:1" },
+		{ before: 1 },
+		{ after: -1 },
+		{ after: 1.5 },
+		{ after: "1 OR in:sent" },
+		{ after: 1, before: Number.NaN },
 		{ since: 0 },
 		{ includeSpamTrash: true },
 	])("refuses invalid or extra caller options %j before GET", async (options) => {

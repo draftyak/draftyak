@@ -36,6 +36,7 @@ Authorizer.prototype.assertCurrentGrant = function (...input) {
 };
 const { createNativeApiRouter } = await import("../../src/api/router.ts");
 const { MAIL_ROW_BYTES } = await import("../../src/api/mail.ts");
+const { keepMessageHead } = await import("../../src/sync/message-head.ts");
 
 let f: MailFixture;
 let owner: TestDevice;
@@ -233,6 +234,37 @@ describe("what is shown", () => {
 				},
 			],
 		});
+	});
+
+	it("shows a mail as the owner's once the hub knows that it sent it, not by its labels", async () => {
+		const box = await f.mailbox();
+		const from = [{ address: box.address, name: "DYTEST Owner" }];
+		const labels = ["SENT"];
+		const header = "<dytest-own@example.org>";
+		const [asked, own, forged] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2, labels, mail: { from, messageId: header } },
+			{ thread: "a", at: 3, labels, mail: { from, messageId: "<dytest-forged@example.org>" } },
+		]) as [string, string, string];
+		const conversationId = onlyConversation(box);
+		const directions = (): [string, string][] =>
+			(messages(conversationId).messages as EmailMessage[]).map(({ id, direction }) => [
+				id,
+				direction,
+			]);
+		expect(directions()).toEqual(
+			expect.arrayContaining([asked, own, forged].map((id) => [id, "inbound"])),
+		);
+		box.sent(own, header);
+		const shown = directions();
+		expect(shown).toHaveLength(3);
+		expect(shown).toEqual(
+			expect.arrayContaining([
+				[asked, "inbound"],
+				[own, "outbound"],
+				[forged, "inbound"],
+			]),
+		);
 	});
 
 	it("keeps hostile subjects and names as data and cuts them to their limits", async () => {
@@ -437,6 +469,150 @@ describe("mail in the trash or marked as spam", () => {
 	});
 });
 
+describe("mail whose text was removed again", () => {
+	/** Removes the texts of messages the way an eviction does. */
+	const remove = (...ids: string[]): void =>
+		f.session.store.write((tx) => {
+			for (const id of ids) {
+				keepMessageHead(tx, id);
+				tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [id]);
+			}
+		});
+
+	it("stays in the lists as it was, only without the start of its text", async () => {
+		const box = await f.mailbox();
+		const files = [{ filename: "a.pdf", mimeType: "a/b", size: 7, sha256: "a".repeat(64) }];
+		const [first, second, other] = box.seed([
+			{ thread: "a", at: 1000, labels: ["INBOX"], mail: { subject: "First", attachments: files } },
+			{ thread: "a", at: 3000, labels: ["INBOX", "UNREAD"], mail: { subject: "Re: First" } },
+			{ thread: "b", at: 2000, mail: { subject: "Other" } },
+			{ thread: "a", at: 9000, mail: false },
+		]) as [string, string, string];
+		const list = conversations(box.id);
+		const id = list.conversations[0]?.id as string;
+		const page = messages(id);
+		expect(page.messages).toHaveLength(2);
+		remove(first, other);
+		expect(conversations(box.id)).toEqual(list);
+		const [newer, older] = page.messages;
+		const cut = { ...older, snippet: { untrusted: true, text: "" } };
+		expect(messages(id).messages).toEqual([newer, cut]);
+		expect(cut).toMatchObject({ subject: { text: "First" }, attachments: [{ size: 7 }] });
+		expect(get(bodyPath(first))).toEqual(NOT_FOUND);
+		expect(messageBody(second).messageId).toBe(second);
+		remove(second);
+		expect(conversations(box.id)).toEqual(list);
+		expect(messages(id).messages.map((row) => row.id)).toEqual([second, first]);
+	});
+
+	it("is still the owner's own when the hub had sent it", async () => {
+		const box = await f.mailbox();
+		const header = "<dytest-own@example.org>";
+		const mail = { from: [{ address: box.address }], messageId: header };
+		const [asked, own] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2, labels: ["SENT"], mail },
+		]) as [string, string];
+		box.sent(own, header);
+		remove(asked, own);
+		expect(messages(onlyConversation(box)).messages).toMatchObject([
+			{ id: own, direction: "outbound" },
+			{ id: asked, direction: "inbound" },
+		]);
+	});
+
+	it("follows its labels, and leaves the lists in the trash", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([{ thread: "a", at: 1, labels: ["INBOX", "UNREAD"] }]) as [string];
+		const conversationId = onlyConversation(box);
+		remove(id);
+		box.relabel(id, ["STARRED"]);
+		expect(conversations(box.id).conversations).toMatchObject([
+			{ id: conversationId, read: true, archived: true, labelIds: ["STARRED"] },
+		]);
+		box.relabel(id, ["TRASH"]);
+		expect(conversations(box.id).conversations).toEqual([]);
+		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
+	});
+
+	it("isn't shown any more once Gmail reports another size for it", async () => {
+		const box = await f.mailbox();
+		const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
+		remove(id);
+		const conversationId = onlyConversation(box);
+		f.session.store.write((tx) =>
+			tx.run("UPDATE main.content_messages SET size_bytes=size_bytes+1 WHERE id=?", [id]),
+		);
+		expect(conversations(box.id).conversations).toEqual([]);
+		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
+	});
+
+	it("isn't shown for another plugin instance, nor from an earlier copy of the mailbox", async () => {
+		const plugin = newId();
+		for (const change of [
+			async ({ id }: Mailbox) =>
+				changeAccount(
+					id,
+					`plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`,
+				),
+			(box: Mailbox) => box.renewEmpty(),
+		]) {
+			const box = await f.mailbox();
+			const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
+			const conversationId = onlyConversation(box);
+			remove(id);
+			expect(onlyConversation(box)).toBe(conversationId);
+			await change(box);
+			expect(conversations(box.id).conversations).toEqual([]);
+			expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
+		}
+	});
+
+	it("keeps the names of a mail to very many people within a limit, and says so", async () => {
+		const box = await f.mailbox();
+		const people = Array.from({ length: 120 }, (_, index) => ({
+			address: `person-${index}@example.invalid`,
+			name: "\u{1F9A9}".repeat(256),
+		}));
+		const [id] = box.seed([
+			{ thread: "a", at: 1, mail: { subject: "\u0001".repeat(2000), to: people, cc: people } },
+		]) as [string];
+		remove(id);
+		const [message] = messages(onlyConversation(box)).messages as EmailMessage[];
+		expect(message?.from).toHaveLength(1);
+		expect(message?.subject.text).toHaveLength(2000);
+		for (const list of ["to", "cc"] as const) {
+			expect(message?.[list].length).toBeGreaterThan(0);
+			expect(message?.[`${list}Truncated`]).toBe(true);
+		}
+	});
+
+	it("keeps its place in long lists", async () => {
+		const box = await f.mailbox();
+		const ids = box.seed(
+			Array.from({ length: 160 }, (_, index) => ({
+				thread: `t${index % 80}`,
+				at: 1000 + (index % 3),
+				...(index % 4 === 3 && { mail: false as const }),
+			})),
+		);
+		const rows = allConversations(box.id);
+		expect(rows.map((page) => page.length)).toEqual([50, 10]);
+		const thread = rows.flat().find(({ threadId }) => threadId === "t1")?.id as string;
+		const list = allMessages(thread)
+			.flat()
+			.map(({ id }) => id);
+		expect(list).toHaveLength(2);
+		remove(...ids.filter((_, index) => index % 4 === 1));
+		expect(allConversations(box.id)).toEqual(rows);
+		expect(
+			allMessages(thread)
+				.flat()
+				.map(({ id }) => id),
+		).toEqual(list);
+	});
+});
+
 describe("pages", () => {
 	it("walks 120 conversations of three milliseconds without a gap or a repeat", async () => {
 		const box = await f.mailbox();
@@ -589,6 +765,31 @@ describe("pages", () => {
 	});
 });
 
+describe("mail from before a new sign-in", () => {
+	it.each([
+		["the same access", "generation=2"],
+		["another access", "generation=2,account_json=json_set(account_json,'$.mode','read_only')"],
+	])("is shown as before, with %s", async (_, change) => {
+		const box = await f.mailbox();
+		const [first, second] = box.seed([
+			{ thread: "a", at: 1 },
+			{ thread: "a", at: 2 },
+		]) as [string, string];
+		f.session.store.write((tx) => {
+			keepMessageHead(tx, first);
+			tx.run("DELETE FROM main.content_parsed_messages WHERE message_id=?", [first]);
+		});
+		const list = conversations(box.id);
+		const id = onlyConversation(box);
+		const page = messages(id);
+		const body = messageBody(second);
+		changeAccount(box.id, change);
+		expect(conversations(box.id)).toEqual(list);
+		expect(messages(id)).toEqual(page);
+		expect(messageBody(second)).toEqual(body);
+	});
+});
+
 describe("what looks the same as an unknown id", () => {
 	const nothing = (box: Mailbox, conversationId: string, messageId: string): void => {
 		expect(get(messagesPath(conversationId))).toEqual(NOT_FOUND);
@@ -661,20 +862,22 @@ describe("what looks the same as an unknown id", () => {
 	});
 
 	it.each([
-		["generation", "generation=2"],
-		["mode", "account_json=json_set(account_json,'$.mode','read_only')"],
-		["plugin instance", "PLUGIN"],
-	])("mail that was stored for another %s of the account", async (_, change) => {
+		[
+			"for another plugin instance of the account",
+			async ({ id }: Mailbox) => {
+				const plugin = newId();
+				changeAccount(
+					id,
+					`plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`,
+				);
+			},
+		],
+		["in an earlier copy of the mailbox", (box: Mailbox) => box.renewEmpty()],
+	])("mail that was stored %s", async (_, change) => {
 		const box = await f.mailbox();
 		const [id] = box.seed([{ thread: "a", at: 1 }]) as [string];
 		const conversationId = onlyConversation(box);
-		const plugin = newId();
-		changeAccount(
-			box.id,
-			change === "PLUGIN"
-				? `plugin_instance_id='${plugin}',account_json=json_set(account_json,'$.pluginInstanceId','${plugin}')`
-				: change,
-		);
+		await change(box);
 		expect(conversations(box.id)).toEqual({
 			accountId: box.id,
 			conversations: [],

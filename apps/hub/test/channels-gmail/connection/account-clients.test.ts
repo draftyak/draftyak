@@ -6,12 +6,7 @@ import {
 	GmailAccountClients,
 } from "../../../src/channels/gmail/connection/account-clients.ts";
 import { GMAIL_CREDENTIAL_MIGRATIONS } from "../../../src/channels/gmail/connection/google-credentials.ts";
-import {
-	authorizationUrl,
-	createFlowProof,
-	type GmailFlowClient,
-} from "../../../src/channels/gmail/connection/google-oauth.ts";
-import { GoogleSignInRequests } from "../../../src/channels/gmail/connection/google-requests.ts";
+import type { GmailFlowClient } from "../../../src/channels/gmail/connection/google-oauth.ts";
 import { CredentialVault } from "../../../src/credentials/vault.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../../src/events/log.ts";
 import { WorkDatabase } from "../../../src/jobs/database.ts";
@@ -22,8 +17,8 @@ import {
 	CLIENT_SECRET,
 	createGoogleFixture,
 	type GoogleFixture,
+	type GoogleStep,
 	PUBLIC_POLICY,
-	REDIRECT,
 } from "./google-fixture.ts";
 
 const HUB = { kind: "hub", id: null } as const;
@@ -41,6 +36,7 @@ beforeEach(async () => {
 	f = await fixture({
 		jobs: JOB_MIGRATIONS,
 		events: EVENT_MIGRATIONS,
+		accounts: path.resolve(import.meta.dirname, "../../../src/accounts/migrations"),
 		credentials: path.resolve(import.meta.dirname, "../../../src/credentials/migrations"),
 		gmailcredentials: GMAIL_CREDENTIAL_MIGRATIONS,
 		gmailconnections: GMAIL_CONNECTION_MIGRATIONS,
@@ -52,6 +48,10 @@ beforeEach(async () => {
 		vault,
 		database,
 		events: new EventLog(database, Date.now),
+		audit: f.audit,
+		withOutbox: () => {
+			throw new Error("DYTEST no outbox");
+		},
 		egressPolicy: PUBLIC_POLICY,
 	});
 });
@@ -72,33 +72,16 @@ const secrets = (): number =>
 	);
 /** A mailbox with an expired access token that this client got from the fake. */
 async function mailbox(client: GmailFlowClient): Promise<string> {
-	const proof = createFlowProof();
-	const url = authorizationUrl({
-		clientId: client.clientId,
-		redirectUri: REDIRECT,
-		mode: "full",
-		proof,
-	});
-	const code = (await google.consent(url)).searchParams.get("code") as string;
-	const answer = await google.run(() =>
-		new GoogleSignInRequests(PUBLIC_POLICY).exchange(
-			{ client, code, verifier: proof.verifier, redirectUri: REDIRECT },
-			new AbortController().signal,
-		),
-	);
-	if (answer.kind !== "granted") throw new Error("No tokens");
-	const { accessToken, refreshToken } = answer.grant;
+	const tokens = await google.signIn(client);
 	const accountId = newId();
 	database.write((scope) => {
 		clients.credentials.createInTransaction(scope, accountId, newId(), {
 			kind: "gmail-oauth",
-			accessToken,
-			refreshToken,
+			...tokens,
 			expiresAt: 0,
 		});
 		clients.bindInTransaction(scope, accountId, client, HUB);
 	});
-	google.requests.length = 0;
 	return accountId;
 }
 function use(accountId: string): Promise<string> {
@@ -217,5 +200,87 @@ describe("a mailbox's own Google client", () => {
 		).toThrow("DYTEST rolled back");
 		expect(f.store.read((sql) => clients.relation(sql, accountId, FIRST.clientId))).toBe("own");
 		expect(secrets()).toBe(1);
+	});
+});
+
+describe("ending a mailbox's access at Google", () => {
+	const end = (accountId: string, signal = new AbortController().signal) =>
+		google.run(() => clients.credentials.revoke(accountId, signal));
+	const UNKNOWN: GoogleStep = { kind: "reply", status: 400, body: '{"error":"invalid_token"}' };
+	const credentials = () =>
+		f.store.read((sql) => sql.all("SELECT * FROM main.credentials ORDER BY id"));
+
+	it("asks with the refresh token and needs no new access token for it", async () => {
+		const accountId = await mailbox(FIRST),
+			before = credentials();
+		expect(await end(accountId)).toBe("revoked");
+		expect(google.requests).toEqual([
+			{ path: "/revoke", method: "POST", body: expect.stringMatching(/^token=[^&]+$/) },
+		]);
+		// Asked again, as after a lost answer, Google no longer knows the token.
+		expect(await end(accountId)).toBe("revoked");
+		expect(google.requests).toHaveLength(2);
+		// The token stays until the account's data is deleted.
+		expect(credentials()).toEqual(before);
+	});
+
+	it.each<[string, GoogleStep]>([
+		["a server error", { kind: "reply", status: 503, body: '{"error":"server_error"}' }],
+		["too many requests", { kind: "reply", status: 429, body: '{"error":"invalid_token"}' }],
+		["another refusal", { kind: "reply", status: 400, body: '{"error":"invalid_request"}' }],
+		["a refusal that is no object", { kind: "reply", status: 400, body: "null" }],
+		["a redirect", { kind: "reply", status: 302, body: "{}", headers: { location: "/token" } }],
+		[
+			"a web page",
+			{ kind: "reply", status: 200, body: "", headers: { "content-type": "text/html" } },
+		],
+		["an endless answer", { kind: "reply", status: 200, body: JSON.stringify("x".repeat(24_577)) }],
+		["a broken connection", { kind: "lost" }],
+	])("claims nothing after %s", async (_, step) => {
+		const accountId = await mailbox(FIRST);
+		google.next("/revoke", step);
+		expect(await end(accountId)).toBe("failed");
+		expect(google.requests).toHaveLength(1);
+	});
+
+	it("claims nothing when Google can't be reached or the hub stops waiting", async () => {
+		const accountId = await mailbox(FIRST);
+		google.down = true;
+		expect(await end(accountId)).toBe("failed");
+		expect(google.requests).toEqual([]);
+		google.down = false;
+		google.next("/revoke", { kind: "hang" });
+		const stop = new AbortController(),
+			waiting = end(accountId, stop.signal);
+		await expect.poll(() => google.requests.length).toBe(1);
+		stop.abort();
+		expect(await waiting).toBe("failed");
+		expect(await end(accountId, stop.signal)).toBe("failed");
+		expect(google.requests).toHaveLength(1);
+	});
+
+	it("uses the token of a refresh that was cut off, which is still the stored one", async () => {
+		const [ended, forgotten] = [await mailbox(FIRST), await mailbox(FIRST)];
+		for (const accountId of [ended, forgotten]) {
+			google.next("/token", { kind: "lost" });
+			await expect(use(accountId)).rejects.toThrow();
+		}
+		google.requests.splice(0);
+		expect(await end(ended)).toBe("revoked");
+		google.next("/revoke", UNKNOWN);
+		expect(await end(forgotten)).toBe("revoked");
+		expect(google.requests).toHaveLength(2);
+	});
+
+	it("asks nothing without a token, or once Google refused it", async () => {
+		const [refused, emptied] = [await mailbox(FIRST), await mailbox(FIRST)];
+		google.next("/token", { kind: "reply", status: 400, body: '{"error":"invalid_grant"}' });
+		await expect(use(refused)).rejects.toThrow();
+		google.requests.splice(0);
+		expect(await end(refused)).toBe("revoked");
+		f.store.write((sql) => vault.revokeForRestoreInTransaction(sql));
+		expect(await end(emptied)).toBe("unavailable");
+		expect(await end(newId())).toBe("unavailable");
+		expect(google.requests).toEqual([]);
 	});
 });

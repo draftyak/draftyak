@@ -758,15 +758,17 @@ describe("a request while mail waits for its parser", () => {
 		box.unparse(await box.receive());
 		refusedAs(draft, "MAIL_MISSING");
 	});
-	it("calls it missing in another conversation, and after its account changed", async () => {
+	it("calls it missing in another conversation, and in an earlier copy of the mailbox", async () => {
 		const [moved, old] = [await box.receive({ headers }), await box.receive({ headers })];
 		const drafts = [save(box.answer(moved)), save(box.answer(old))] as const;
 		box.relabel(moved, ["INBOX"], "DYTEST-elsewhere");
 		refusedAs(drafts[0], "MAIL_MISSING");
 		box.unparse(old);
 		refusedAs(drafts[1], "MAIL_PROCESSING");
-		// The hub stores it again, under a new id.
 		box.resume();
+		refusedAs(drafts[1], "MAIL_PROCESSING");
+		// The hub stores it again there, under a new id.
+		box.startOver();
 		refusedAs(drafts[1], "MAIL_MISSING");
 	});
 });

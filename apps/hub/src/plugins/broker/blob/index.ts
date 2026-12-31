@@ -4,6 +4,7 @@ export {
 	type JsonMemberCounters,
 	type JsonMemberDecoder,
 	type JsonMemberLimits,
+	type JsonMemberMessage,
 } from "./decoder.ts";
 export {
 	admitJsonMemberFetch,

@@ -6,8 +6,10 @@ import { JOB_LEASE_MS, type JobLease, JobQueue } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { NativeSyncError } from "../../src/sync/apply.ts";
+import { saveVerifiedSend } from "../../src/sync/own-mail.ts";
 import { nativeBinding } from "../store/helpers.ts";
 import { emailMessage, fixture } from "./apply-fixture.ts";
+import { startCopy } from "./start-copy.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Page = ReturnType<Fixture["page"]>;
@@ -189,6 +191,24 @@ describe("native metadata transaction and current account controls", () => {
 		},
 	);
 
+	it("lists for an export what the hub keeps without a sync, until its deadline or the deletion", () => {
+		const list = (generation: number) =>
+			f.database.write((scope) => f.model.keptMessages(scope, f.ref({ generation })));
+		for (const changes of [
+			{ status: "paused" },
+			{ status: "credential_lost", deletionDeadline: f.clock.wall + 60_000 },
+		] as const)
+			expect(list(replace(changes))).toEqual([]);
+		for (const changes of [
+			{ status: "credential_lost", deletionDeadline: f.clock.wall },
+			{ status: "disconnecting", deletionDeadline: null },
+		] as const) {
+			const generation = replace(changes);
+			expect(() => list(generation)).toThrow(NativeSyncError);
+			expect(() => list(generation - 1)).toThrow(NativeSyncError);
+		}
+	});
+
 	it("refuses an expired credential-loss deadline at the current generation", () => {
 		const generation = replace({ status: "credential_lost", deletionDeadline: f.clock.wall });
 		denied(f.lease(), f.page(undefined, { generation }));
@@ -365,9 +385,19 @@ describe("native metadata purge controls", () => {
 		f.database.write((scope) => f.model.applyPage(scope, first, f.page([emailMessage()])));
 		const generation = replace({ mode: "read_only" });
 		const secondRef = f.ref({ generation, mode: "read_only" });
+		f.store.write((sql) => startCopy(sql, secondRef));
 		const second = f.lease();
 		f.database.write((scope) =>
-			f.model.applyPage(scope, second, f.page([emailMessage("DYTEST-generation-2")], secondRef)),
+			f.model.applyPage(
+				scope,
+				second,
+				f.page([emailMessage("DYTEST-generation-2")], {
+					...secondRef,
+					expectedCursor: "DYTEST-cursor-1",
+					expectedRevision: 1,
+					cursor: "DYTEST-cursor-2",
+				}),
+			),
 		);
 		const other = f.email();
 		f.database.write((scope) => f.accounts.create(scope, other));
@@ -436,6 +466,30 @@ describe("native metadata purge controls", () => {
 			expect(
 				f.store.read((sql) => sql.all(`SELECT account_id AS accountId FROM main.${table}`)),
 			).toEqual([{ accountId: other }]);
+	});
+
+	it("deletes what it knows of the account's own mail in bounded steps, and no other's", () => {
+		const other = f.email();
+		f.database.write((scope) => f.accounts.create(scope, other));
+		f.store.write((sql) => {
+			for (const accountId of [other.id, ...Array<string>(501).fill(f.account.id)])
+				saveVerifiedSend(sql, {
+					accountId,
+					attemptId: newId(),
+					providerId: `DYTEST-${newId()}`,
+					messageIdHeader: "<dytest-own@example.invalid>",
+				});
+		});
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const purge = (lease: JobLease) =>
+			f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation })));
+		const first = purge(f.lease("retention"));
+		expect(first).toMatchObject({ deleted: 500, more: true });
+		if (!first.lease) throw new Error("Native purge continuation lease unavailable");
+		expect(purge(first.lease)).toEqual({ deleted: 1, more: false, lease: null });
+		expect(
+			f.store.read((sql) => sql.all("SELECT account_id AS accountId FROM main.content_own_mail")),
+		).toEqual([{ accountId: other.id }]);
 	});
 
 	it("works in a hub without drafting", () => {

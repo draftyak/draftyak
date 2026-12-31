@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs, {
 	chmodSync,
 	copyFileSync,
+	linkSync,
 	lstatSync,
 	mkdirSync,
 	readdirSync,
@@ -290,7 +291,12 @@ describe("without an upgrade", () => {
 	it("copies before a later migration of the session, and removes that copy on request", async () => {
 		const session = await openWithoutLast();
 		expect(session.store.removeSnapshots()).toBe(0);
-		expect(await session.store.migrate(LAST)).toEqual(["0001_chat", "0002_message_tokens"]);
+		expect(await session.store.migrate(LAST)).toEqual([
+			"0001_sync_state",
+			"0002_rescans",
+			"0003_bodies",
+			"0004_prefetch",
+		]);
 		expect(namespaces(copies())).toEqual([LAST]);
 		expect(session.store.removeSnapshots()).toBe(1);
 		expect(copies()).toEqual([]);
@@ -492,5 +498,60 @@ describe("expiry", () => {
 		fault.mockRestore();
 		await openAndClose();
 		expect(copies()).toEqual(names.filter((name) => name !== expired));
+	});
+});
+
+describe("a copy that an interrupted backup left", () => {
+	const NAME = ".backup-image-a1B2c3";
+	const leave = (): string => {
+		const copy = path.join(f.folder, NAME, "image.db");
+		mkdirSync(path.dirname(copy), { mode: 0o700 });
+		writeFileSync(copy, "DYTEST-PRIVATE", { mode: 0o600 });
+		return copy;
+	};
+
+	it("is removed before an upgrade that needs its room", async () => {
+		await earlierHub();
+		leave();
+		const copy = fs.copyFileSync;
+		vi.spyOn(fs, "copyFileSync").mockImplementation((source, target, mode) => {
+			if (listing(f.folder).includes(NAME)) diskFull();
+			copy(source, target, mode);
+		});
+		await openAndClose();
+		expect(listing(f.folder)).toEqual(["draftyak.db", "run", "snapshots"]);
+		expect(namespaces(copies())).toEqual([FIRST]);
+	});
+
+	it("is removed although old copies can't be", async () => {
+		await (await openWithoutLast()).close();
+		writeFileSync(folder(), "");
+		leave();
+		const logged: ExtensionLogEntry[] = [];
+		await (await openWithoutLast({ log: (entry) => logged.push(entry) })).close();
+		expect(logged).toEqual([EXPIRY_FAILED]);
+		expect(listing(f.folder)).toEqual(["draftyak.db", "run", "snapshots"]);
+	});
+
+	it("that can't be removed stops no start, and goes with a later one", async () => {
+		const hubId = await earlierHub();
+		const second = path.join(f.scratch(), "second-name");
+		linkSync(leave(), second);
+		const session = await f.open({ clock });
+		expect(session.hubId).toBe(hubId);
+		await session.close();
+		expect(listing(path.join(f.folder, NAME))).toEqual(["image.db"]);
+		rmSync(second);
+		await openAndClose();
+		expect(listing(f.folder)).toEqual(["draftyak.db", "run", "snapshots"]);
+	});
+
+	it("stays with a wrong key, and where the hub's own database is lost", async () => {
+		await earlierHub();
+		leave();
+		expect((await refusal(f.open({ clock, masterKey: f.otherKey() }))).code).toBe("UNLOCK_REFUSED");
+		rmSync(f.database);
+		expect((await refusal(f.open({ clock }))).code).toBe("HUB_STATE_INCOMPLETE");
+		expect(listing(path.join(f.folder, NAME))).toEqual(["image.db"]);
 	});
 });

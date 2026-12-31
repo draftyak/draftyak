@@ -12,9 +12,11 @@ export {
 	egressHost,
 	egressPort,
 	HUB_DENIED_PORTS,
+	isTestNetwork,
 	type PinnedAddress,
 	resolveEgress,
 	resolveEgressAnswers,
+	startupEgressPolicy,
 	validateEgressAnswers,
 } from "./addresses.ts";
 export { classifyEndpoint, type EndpointClassification } from "./endpoint.ts";

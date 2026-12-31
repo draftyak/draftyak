@@ -23,6 +23,8 @@ import {
 	exampleValue,
 	fakeClock,
 	gmail,
+	slack,
+	slackValue,
 	token,
 	type VaultFixture,
 	vaultFixture,
@@ -99,7 +101,7 @@ describe("revocable credential reads", () => {
 		const { f, state, advance } = await clocked();
 		const entries = (
 			[
-				[gmail(), token(state.wall)],
+				[slack(), slackValue(state.wall)],
 				[example(), exampleValue(state.wall)],
 			] as const
 		).map(([owner, value]) => ({ owner, value, reference: f.create(owner, value) }));
@@ -796,7 +798,12 @@ describe("refresh start", () => {
 			expect(result).toBeInstanceOf(CredentialError);
 			expect(calls).toBe(1);
 			expect(order).toEqual(["refresh", "abort"]);
-			for (let i = 0; i < 20 && f.row(reference)?.status !== "active"; i++) await turn();
+			// Until then the value of a kind whose exchange may be repeated stays active.
+			const saved = () => {
+				const row = f.row(reference);
+				return row?.status === "active" && row.generation === 2;
+			};
+			for (let i = 0; i < 20 && !saved(); i++) await turn();
 			expect(f.row(reference)).toMatchObject({ status: "active", generation: 2 });
 			await expect(
 				f.vault.withCredential(reference, owner, { requestClass: "read" }, (value) => value),

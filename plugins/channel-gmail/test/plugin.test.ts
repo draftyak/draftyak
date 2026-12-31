@@ -118,10 +118,79 @@ describe("Gmail plugin against a mailbox", () => {
 		expect(await call("channel_body_fetch", { message })).toMatchObject({ message: unlabelled });
 	});
 
+	it("lists and opens a message with thousands of header lines", async () => {
+		const headers = Array.from({ length: 7_000 }, (_, at) => ({
+			name: "X-DYTEST",
+			value: `${at}`,
+		}));
+		const upstream = createFake(
+			{
+				async fetch(request) {
+					const { pathname, searchParams } = new URL(request.url);
+					const id = pathname.split("/").at(-1) ?? "";
+					if (id === "profile")
+						return Response.json({
+							emailAddress: "dytest@draftyak.example",
+							messagesTotal: 4,
+							threadsTotal: 1,
+							historyId: "1000",
+						});
+					if (id === "messages")
+						return Response.json({
+							messages: ["m0", "m1", "m2", "m3"].map((id) => ({ id, threadId: THREAD })),
+						});
+					const format = searchParams.get("format");
+					if (format === "raw")
+						return Response.json({ id, raw: Buffer.from(reply).toString("base64url") });
+					return Response.json({
+						id,
+						threadId: THREAD,
+						labelIds: ["INBOX"],
+						internalDate: String(NOW),
+						...(id === "m2" && format !== "minimal" ? { payload: { headers } } : {}),
+					});
+				},
+			},
+			{ host: GMAIL_HOST },
+		);
+		const hub = createMockHub({
+			mode: "in-memory",
+			plugin: gmailPlugin("full"),
+			upstreams: [upstream],
+			account: { id: ACCOUNT, mode: "full" },
+		});
+		onTestFinished(() => hub.close());
+		const listed = await hub.call("channel_sync", initial);
+		expect(listed.structuredContent).toMatchObject({ changes: { length: 4 }, more: false });
+		const message = { kind: "email", providerId: "m2" };
+		const opened = await hub.call("channel_body_fetch", { message });
+		expect(opened.structuredContent).toMatchObject({ message: { providerId: "m2" } });
+	});
+
 	it("tells the hub how long Gmail asks change polling to wait", async () => {
 		const { backend, delta } = await open();
 		backend.faults.add({ kind: "rate-limit", retryAfter: 7_200 });
 		expect(await delta()).toEqual({ code: "RATE_LIMITED", retryAfterMs: 7_200_000 });
+	});
+
+	it("says why a change of labels stopped and how many messages were changed", async () => {
+		const { backend, call } = await open();
+		const archive = (...ids: string[]) =>
+			call("channel_mutate", {
+				op: "archive",
+				messages: ids.map((providerId) => ({ kind: "email", providerId })),
+			});
+		const path = /\/older\/modify$/;
+		backend.faults.add({ kind: "rate-limit", retryAfter: 60, path });
+		expect(await archive("question", "older")).toEqual({
+			code: "RATE_LIMITED",
+			retryAfterMs: 60_000,
+			detail: "confirmed 1",
+		});
+		expect(backend.message("question").labelIds).toEqual([]);
+		expect(backend.message("older").labelIds).toEqual(["INBOX"]);
+		expect(await archive("older")).toEqual({});
+		expect(await archive("missing", "older")).toEqual({ code: "NOT_FOUND" });
 	});
 });
 

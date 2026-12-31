@@ -14,8 +14,11 @@ import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
+import { keepsMail } from "./account-ref.ts";
+import { forgetOwnMail, purgeOwnMail } from "./own-mail.ts";
 import { firstMetadataReceipt, readMetadataReceipt } from "./receipt.ts";
 import { clearRemovedTexts } from "./removed-texts.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -401,6 +404,13 @@ function purgeRawAccount(
 }
 
 /**
+ * A reply draft's link to its message names the account only in its payload. A damaged link names
+ * nobody, and must not stop the purge of any account.
+ */
+const LINKED_ACCOUNT =
+	"CASE WHEN json_valid(payload) THEN json_extract(payload,'$.binding.accountId') END";
+
+/**
  * A run's notes tell what the account's messages say, and the other two hold what the owner allowed
  * model providers for the account. A hub without drafting has none of these tables.
  */
@@ -464,7 +474,7 @@ export class NativeMetadataStore {
 		scope: WorkScope,
 		sql: SqlTransaction,
 		ref: MetadataAccountRef,
-		purging = false,
+		use: "sync" | "export" | "purge" = "sync",
 	): AccountRecord {
 		const state = registryState.call(this.#registry, sql);
 		if (!state.bootstrapDone || state.ownerUserId === null || state.epoch !== ref.ownerEpoch)
@@ -478,15 +488,10 @@ export class NativeMetadataStore {
 			record.account.pluginInstanceId !== ref.pluginInstanceId ||
 			record.account.mode !== ref.mode ||
 			record.account.channel !== "email" ||
-			record.account.status !== (purging ? "disconnecting" : "active")
+			(use !== "export" && record.account.status !== (use === "purge" ? "disconnecting" : "active"))
 		)
 			refuse();
-		if (
-			!purging &&
-			record.account.deletionDeadline !== null &&
-			record.account.deletionDeadline <= at
-		)
-			refuse();
+		if (use !== "purge" && !keepsMail(record.account, at)) refuse();
 		for (const table of ["content_messages", "content_conversations", "content_checkpoints"]) {
 			// Account identities never transfer owners. Indexed disjoint ranges catch
 			// corrupt ownership across every generation without scanning its inbox.
@@ -564,7 +569,7 @@ export class NativeMetadataStore {
 		return this.#work(scope, (sql) => {
 			const ref = reference(snapshot(input));
 			const record = this.#account(scope, sql, ref);
-			return this.#checkpoint(sql, ref, record.account.userId);
+			return this.#checkpoint(sql, storedAs(sql, ref), record.account.userId);
 		});
 	}
 	conversation(
@@ -583,7 +588,7 @@ export class NativeMetadataStore {
  CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id,
  CASE WHEN typeof(provider_id)='text' AND length(CAST(provider_id AS BLOB)) BETWEEN 1 AND 256 THEN provider_id END AS threadId
  FROM main.content_conversations WHERE id=? AND user_id=? AND account_id=? AND generation=?`,
-				[selected, record.account.userId, ref.accountId, ref.generation],
+				[selected, record.account.userId, ref.accountId, storedAs(sql, ref).generation],
 			);
 			if (!row) return undefined;
 			if (row.valid !== 1) refuse();
@@ -615,15 +620,34 @@ export class NativeMetadataStore {
 		afterId: string | null = null,
 		limit = 100,
 	): readonly NativeMessageMetadata[] {
+		return this.#list(scope, input, afterId, limit, "sync");
+	}
+	/** Like `messages`, for the owner's export: also when the account syncs no more but its mail is kept. */
+	keptMessages(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		afterId: string | null = null,
+		limit = 100,
+	): readonly NativeMessageMetadata[] {
+		return this.#list(scope, input, afterId, limit, "export");
+	}
+	#list(
+		scope: WorkScope,
+		input: MetadataAccountRef,
+		afterId: string | null,
+		limit: number,
+		use: "sync" | "export",
+	): readonly NativeMessageMetadata[] {
 		return this.#work(scope, (sql) => {
 			const ref = reference(snapshot(input));
-			const record = this.#account(scope, sql, ref);
+			const record = this.#account(scope, sql, ref, use);
+			const { generation } = storedAs(sql, ref);
 			const after = afterId === null ? "" : id(afterId);
 			return Object.freeze(
 				sql
 					.all<MessageRow>(
 						`${MESSAGES} WHERE m.user_id=? AND m.account_id=? AND m.generation=? AND m.id>? ORDER BY m.id LIMIT ?`,
-						[record.account.userId, ref.accountId, ref.generation, after, integer(limit, 1, 100)],
+						[record.account.userId, ref.accountId, generation, after, integer(limit, 1, 100)],
 					)
 					.map((row) => message(row, ref.pluginInstanceId)),
 			);
@@ -635,7 +659,9 @@ export class NativeMetadataStore {
 			const record = this.#account(scope, sql, value);
 			const owner = record.account.userId;
 			const jobId = this.#lease(lease, record, "sync");
-			const current = this.#checkpoint(sql, value, owner);
+			const stored = storedAs(sql, value);
+			const { generation } = stored;
+			const current = this.#checkpoint(sql, stored, owner);
 			if (
 				current.cursor !== value.expectedCursor ||
 				current.revision !== value.expectedRevision ||
@@ -654,15 +680,16 @@ export class NativeMetadataStore {
 			for (const change of value.changes) {
 				const previous = sql.get<MessageRow>(
 					`${MESSAGES} WHERE m.user_id=? AND m.account_id=? AND m.generation=? AND m.provider_id=?`,
-					[owner, value.accountId, value.generation, change.providerId],
+					[owner, value.accountId, generation, change.providerId],
 				);
 				const before = previous ? message(previous, record.account.pluginInstanceId) : undefined;
 				if (change.kind === "email.deleted") {
 					if (before && previous) {
 						sql.run(
 							"DELETE FROM main.content_messages WHERE id=? AND account_id=? AND generation=?",
-							[before.id, value.accountId, value.generation],
+							[before.id, value.accountId, generation],
 						);
+						forgetOwnMail(sql, value.accountId, before.providerId);
 						changed.add(before.id);
 						threads.add(id(previous.conversationId));
 					}
@@ -671,13 +698,13 @@ export class NativeMetadataStore {
 				if (change.kind === "email.labels" && !before) continue;
 				let conversation = sql.get<{ id: string; userId: string }>(
 					"SELECT CASE WHEN length(CAST(id AS BLOB))=26 THEN id END AS id, CASE WHEN length(CAST(user_id AS BLOB))=26 THEN user_id END AS userId FROM main.content_conversations WHERE account_id=? AND generation=? AND provider_id=?",
-					[value.accountId, value.generation, change.threadId],
+					[value.accountId, generation, change.threadId],
 				);
 				if (!conversation) {
 					conversation = { id: newId(), userId: owner };
 					sql.run(
 						"INSERT INTO main.content_conversations(id,user_id,account_id,generation,provider_id) VALUES(?,?,?,?,?)",
-						[conversation.id, owner, value.accountId, value.generation, change.threadId],
+						[conversation.id, owner, value.accountId, generation, change.threadId],
 					);
 				}
 				if (conversation.userId !== owner) refuse();
@@ -715,7 +742,7 @@ export class NativeMetadataStore {
 						next.id,
 						owner,
 						value.accountId,
-						value.generation,
+						generation,
 						next.providerId,
 						conversation.id,
 						next.internalDate,
@@ -735,10 +762,10 @@ export class NativeMetadataStore {
  ON CONFLICT(account_id,generation) DO UPDATE SET cursor=excluded.cursor,revision=excluded.revision`,
 				[
 					value.accountId,
-					value.generation,
+					generation,
 					owner,
 					value.pluginInstanceId,
-					value.mode,
+					stored.mode,
 					value.cursor,
 					revision,
 				],
@@ -763,12 +790,13 @@ export class NativeMetadataStore {
 	purge(scope: WorkScope, lease: JobLease, input: MetadataAccountRef): MetadataPurgeProgress {
 		return this.#work(scope, (sql) => {
 			const ref = reference(snapshot(input));
-			const record = this.#account(scope, sql, ref, true);
+			const record = this.#account(scope, sql, ref, "purge");
 			this.#lease(lease, record, "retention");
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
 			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
 			const drafting = purgeDrafting(sql, ref.accountId);
-			let deleted = raw.deleted + contacts.deleted + drafting.deleted;
+			const own = purgeOwnMail(sql, ref.accountId, CONTENT_PURGE_BATCH);
+			let deleted = raw.deleted + contacts.deleted + drafting.deleted + own.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -823,18 +851,16 @@ export class NativeMetadataStore {
 				).changes;
 			}
 			clearRemovedTexts(sql, ref.accountId);
-			// A reply draft's link to its message names the account only in its payload.
 			deleted += sql.run(
 				`DELETE FROM main.native_reply_sources WHERE draft_id IN
  (SELECT draft_id FROM main.native_reply_sources
-  WHERE json_extract(payload,'$.binding.accountId')=? ORDER BY draft_id LIMIT ?)`,
+  WHERE ${LINKED_ACCOUNT}=? ORDER BY draft_id LIMIT ?)`,
 				[ref.accountId, CONTENT_PURGE_BATCH],
 			).changes;
 			const linksMore =
-				sql.get(
-					"SELECT 1 FROM main.native_reply_sources WHERE json_extract(payload,'$.binding.accountId')=? LIMIT 1",
-					[ref.accountId],
-				) !== undefined;
+				sql.get(`SELECT 1 FROM main.native_reply_sources WHERE ${LINKED_ACCOUNT}=? LIMIT 1`, [
+					ref.accountId,
+				]) !== undefined;
 			const metadataMore = [
 				"sync_page_observations",
 				"sync_scan_pages",
@@ -849,7 +875,8 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || contacts.more || drafting.more || metadataMore || linksMore;
+			const more =
+				raw.more || contacts.more || drafting.more || own.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);

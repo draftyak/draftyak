@@ -90,6 +90,11 @@ function copyAttachments(
 	}
 }
 
+/** The text a recipient reads, also used to recognise the message among sent mail. */
+export function gmailMessageText(body: CurrentSendSnapshotV1["body"]): string {
+	return body.text + (body.footer === "" ? "" : `\n${body.footer}`);
+}
+
 /** Gmail wire DATA only. The native caller retains the claim stamp and all send authority. */
 export async function renderGmailRequest(raw: unknown): Promise<RenderedSend> {
 	let attachments: readonly Uint8Array[] = [];
@@ -109,7 +114,7 @@ export async function renderGmailRequest(raw: unknown): Promise<RenderedSend> {
 			cc: snapshot.email.cc.map((address) => ({ address })),
 			bcc: snapshot.email.bcc.map((address) => ({ address })),
 			subject: snapshot.email.subject,
-			text: snapshot.body.text + (snapshot.body.footer === "" ? "" : `\n${snapshot.body.footer}`),
+			text: gmailMessageText(snapshot.body),
 			...(snapshot.email.inReplyTo === undefined ? {} : { inReplyTo: snapshot.email.inReplyTo }),
 			references: snapshot.email.references,
 			attachments: snapshot.attachments.map((item, index) => {

@@ -20,6 +20,7 @@ export {
 	channelRequestHeaders,
 	METHOD_OVERRIDE_HEADERS,
 } from "./headers.ts";
+export { isGmailLabelChange } from "./label-change.ts";
 export {
 	CHANNEL_METHODS,
 	type ChannelClassDenial,

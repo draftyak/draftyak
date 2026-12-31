@@ -88,7 +88,7 @@ export function selectedRestoreArtifact(
 	}
 	const ready = Promise.resolve().then(async () => {
 		try {
-			opening = nativeBackupFixture();
+			opening = nativeBackupFixture("chat");
 			const f = await opening;
 			fixture = f;
 			await openNativeBackupRecovery(f.session).enroll(code);

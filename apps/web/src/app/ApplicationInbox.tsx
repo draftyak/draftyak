@@ -35,7 +35,7 @@ export function ApplicationInbox({
 	controller,
 	account,
 	chooseAccount,
-	mail: { conversations, conversation, drafts },
+	mail: { conversations, conversation, search, drafts },
 }: ApplicationViewProps): ReactElement {
 	const { accountDirectory } = controller;
 	const directory = useSyncExternalStore(accountDirectory.subscribe, accountDirectory.getSnapshot);
@@ -63,6 +63,7 @@ export function ApplicationInbox({
 						onSelectAccount={chooseAccount}
 						conversations={conversations}
 						conversation={conversation}
+						search={search}
 						composer={composer}
 						confirmLeave={drafts.confirmLeave}
 					/>

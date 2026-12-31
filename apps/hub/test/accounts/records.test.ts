@@ -252,6 +252,48 @@ describe("native encrypted account records and lifecycle notifications", () => {
 		f.database.write((scope) => f.accounts.create(scope, { ...invalid, deletionDeadline: 3000 }));
 		expect(f.count()).toEqual([1, 1, 1]);
 	});
+	it("gives a lost sign-in its deadline without a new generation, and only once", () => {
+		const active = email(),
+			paused = { ...chat(), status: "paused" as const },
+			lose = (accountId: string, deadline = 5000, userId = owner) =>
+				f.database.write((scope) => f.accounts.loseCredentials(scope, userId, accountId, deadline));
+		f.database.write((scope) => {
+			f.accounts.create(scope, active);
+			f.accounts.create(scope, paused);
+			f.accounts.replace(scope, active, 1);
+		});
+		for (const [value, generation] of [
+			[active, 2],
+			[paused, 1],
+		] as const) {
+			const before = f.count(),
+				lost = {
+					account: { ...value, status: "credential_lost", deletionDeadline: 5000 },
+					generation,
+				};
+			for (const refused of [
+				() => lose(value.id, 5000, newId()),
+				() => lose(newId()),
+				() => lose(value.id, 1.5),
+				() => lose(value.id, null as never),
+			])
+				expect(refused).toThrow(AccountError);
+			expect(f.count()).toEqual(before);
+			expect(lose(value.id)).toEqual(lost);
+			expect(f.database.write((scope) => f.accounts.get(scope, owner, value.id))).toEqual(lost);
+			// Its audit entry and its notice.
+			expect(f.count()).toEqual(before.map((n, index) => (n ?? 0) + (index === 0 ? 0 : 1)));
+			// A later refusal doesn't move the deadline.
+			expect(() => lose(value.id, 9000)).toThrow(AccountError);
+		}
+		const { id } = active;
+		f.database.write((scope) =>
+			f.accounts.replace(scope, { ...active, status: "disconnecting" as const }, 2),
+		);
+		expect(() => lose(id)).toThrow(AccountError);
+		f.database.write((scope) => f.accounts.retire(scope, owner, id, 3));
+		expect(() => lose(id)).toThrow(AccountError);
+	});
 	it("never invokes getters or Proxy traps and rejects undeclared fields", () => {
 		let called = false;
 		const getter = Object.defineProperty(email(), "alias", {

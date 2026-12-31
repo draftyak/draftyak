@@ -69,6 +69,12 @@ const DELIVERED: ReadonlyMap<string, string> = new Map([
 		"gmailconnections",
 		delivered("channels/gmail/connection/connection-migrations", "connection-migrations"),
 	],
+	["gmailsync", delivered("channels/gmail/sync-migrations", "gmail-sync-migrations")],
+	[
+		"gmailretention",
+		delivered("channels/gmail/retention-migrations", "gmail-retention-migrations"),
+	],
+	["gmailsends", delivered("channels/gmail/sent-evidence-migrations", "sent-evidence-migrations")],
 	["contacts", delivered("contacts/migrations", "contacts/migrations")],
 	["draftruns", delivered("ai/run-migrations", "ai/run-migrations")],
 	[

@@ -5,6 +5,7 @@ import { closeNativeSlackConnectProbeForSession } from "../identity/native-slack
 import { closeNativeAppAdmission } from "../installer/native-app-admission.ts";
 import type { WorkDatabase } from "../jobs/database.ts";
 import type { TimerClock } from "../kernel/clock.ts";
+import type { EgressPolicy } from "../plugins/broker/network/index.ts";
 import { type BundledPluginPin, closeNativePluginInstaller } from "../plugins/installer/index.ts";
 import { closeNativePluginRegistry } from "../plugins/registry/index.ts";
 import type { HubStore } from "../store/store.ts";
@@ -21,6 +22,7 @@ export interface NativePluginSessionParts {
 	readonly directory: string;
 	readonly nativeBinding: string;
 	readonly bundles: readonly BundledPluginPin[];
+	readonly networkPolicy: EgressPolicy;
 	readonly clock: TimerClock;
 }
 

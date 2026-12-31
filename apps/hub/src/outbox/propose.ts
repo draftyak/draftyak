@@ -42,7 +42,7 @@ import {
 import { requireNativeOutboxCancelPermission } from "./cancel-permission.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import { sendEnding } from "./settle.ts";
-import { readSendAttemptInTransaction } from "./ticket-storage.ts";
+import { readSendAttemptInTransaction, type SendAttemptState } from "./ticket-storage.ts";
 import { consumeVerifiedSendApproval, spendSealedApprovals } from "./verifier.ts";
 import { ApprovalRows } from "./verifier-rows.ts";
 import type {
@@ -133,6 +133,11 @@ export interface NativeOutboxCancellation {
 	readonly cancelled: boolean;
 	readonly record: NativeProposalRecord;
 }
+export interface NativeOutboxAccountWithdrawal {
+	readonly withdrawn: readonly string[];
+	/** Where the next call continues, or null at the end of the account's items. */
+	readonly afterId: string | null;
+}
 interface Row {
 	id: string;
 	user_id: string;
@@ -220,6 +225,22 @@ const moves = {
 	"outbox.unknown": { from: ["SENDING"], state: "UNKNOWN", reasons: [null] },
 	"outbox.not_found": { from: ["UNKNOWN"], state: "NEEDS_REAPPROVAL", reasons: ["not_found"] },
 } as const satisfies Record<string, Move>;
+const WITHDRAW_BATCH = 32;
+// These columns only find candidates. The target authenticates each item before it changes one.
+const WITHDRAWABLE = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS BLOB))=26 THEN id END AS id
+ FROM main.outbox WHERE account_id=? AND id COLLATE BINARY>?
+ AND state IN ('PENDING_APPROVAL','APPROVED','SCHEDULED','RETRY_WAIT')
+ ORDER BY id COLLATE BINARY LIMIT ?`;
+// With max(), SQLite takes the action from the row that has the highest seq.
+const LAST_ATTEMPTS = `SELECT json_extract(refs,'$.outbox') AS id,action,max(seq) AS seq
+ FROM main.audit_events WHERE action LIKE 'send.%'
+ AND json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)) GROUP BY 1`;
+/** How the audit log ends a send attempt that delivered nothing. */
+const unsent = new Set(
+	(["FAILED", "NEEDS_REAPPROVAL", "EXPIRED"] satisfies SendAttemptState[]).map(
+		(state) => `send.${state.toLowerCase()}`,
+	),
+);
 const owners = new WeakMap<object, HubStore>();
 const apply = Reflect.apply;
 const accountGet = NativeAccounts.prototype.getInTransaction;
@@ -462,6 +483,11 @@ function claimFacts(
 		notBefore: value.notBefore,
 		deliverBy: value.deliverBy,
 	});
+}
+/** How the unsent items of an account end, or undefined while it may still send them. */
+function withdrawalOf(account: Account): "outbox.cancelled" | "outbox.voided" | undefined {
+	if (account.status === "disconnecting" || account.mode !== "full") return "outbox.cancelled";
+	return account.status === "credential_lost" ? "outbox.voided" : undefined;
 }
 /** Counts current users, never devices; the owner and every required user must be present. */
 export function tallyApprovals(
@@ -2035,6 +2061,53 @@ export class NativeOutboxProposals {
 			return { item: saved.record, changed: true };
 		});
 	}
+	/**
+	 * Restriction only: ends the unsent items of an account that may no longer send, one batch in
+	 * each call. The stored account decides how: a disconnecting or read-only one cancels them, a
+	 * lost credential asks for a new approval. An item that is being sent stays as it is, and so does
+	 * one that a send attempt may have delivered, whatever its own state says.
+	 */
+	withdrawAccount(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		accountId: string,
+		afterId: string | null,
+		limit: number,
+	): NativeOutboxAccountWithdrawal {
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const { ownerUserId } = registry.state.call(this.#registry, tx),
+				stored: AccountRecord | undefined = apply(accountGet, this.#accounts, [
+					tx,
+					ownerUserId ?? refused(),
+					id(accountId),
+				]),
+				action = (stored && withdrawalOf(stored.account)) ?? refused("POLICY_DENIED"),
+				reason = action === "outbox.voided" ? "credential_lost" : "policy",
+				ids = tx
+					.all<{ id: string | null }>(WITHDRAWABLE, [
+						accountId,
+						afterId === null ? "" : id(afterId),
+						limit,
+					])
+					.map((row) => id(row.id)),
+				attempted = new Set(
+					tx
+						.all<{ id: string; action: string }>(LAST_ATTEMPTS, [JSON.stringify(ids)])
+						.filter((attempt) => !unsent.has(attempt.action))
+						.map((attempt) => attempt.id),
+				),
+				withdrawn = ids.filter((outboxId) => !attempted.has(outboxId));
+			for (const outboxId of withdrawn) {
+				const loaded = this.#load(tx, outboxId) ?? refused();
+				this.#end(scope, loaded, action, reason, this.#now());
+			}
+			return Object.freeze({
+				withdrawn: Object.freeze(withdrawn),
+				afterId: ids.length === limit ? (ids.at(-1) ?? null) : null,
+			});
+		});
+	}
 	/** Restriction only: the original receiver supplies clock, authentication and transaction. */
 	expireMissed(outboxId: string): boolean {
 		return this.#sweep(outboxId, (tx, scope, loaded) => {
@@ -2106,6 +2179,7 @@ const original = Object.freeze({
 	voidItem: NativeOutboxProposals.prototype.voidItem,
 	isDamaged: NativeOutboxProposals.prototype.isDamaged,
 	settle: NativeOutboxProposals.prototype.settle,
+	withdrawAccount: NativeOutboxProposals.prototype.withdrawAccount,
 	expireMissed: NativeOutboxProposals.prototype.expireMissed,
 	expirePending: NativeOutboxProposals.prototype.expirePending,
 	cancelFromCli: NativeOutboxProposals.prototype.cancelFromCli,
@@ -2265,6 +2339,24 @@ export function cancelNativeOutboxFromCli(
 	outboxId: string,
 ): NativeOutboxCancellation | undefined {
 	return original.cancelFromCli.call(actual(target), outboxId);
+}
+/**
+ * Restriction only, in a write that another module of this store opened. The account's stored state
+ * decides the outcome and whether it is allowed. A refusal undoes all of that write. One damaged item
+ * refuses its whole page: then ask for a `single` item in each write, so that it can't protect others.
+ */
+export function withdrawNativeOutboxAccountInTransaction(
+	target: unknown,
+	tx: SqlTransaction,
+	accountId: string,
+	afterId: string | null = null,
+	single = false,
+): NativeOutboxAccountWithdrawal {
+	const receiver = actual(target),
+		limit = single ? 1 : WITHDRAW_BATCH;
+	return original.join.call(receiver, tx, (joined: SqlTransaction, scope: WorkScope) =>
+		original.withdrawAccount.call(receiver, joined, scope, accountId, afterId, limit),
+	) as NativeOutboxAccountWithdrawal;
 }
 /** Fixed restore reduction only; this entry creates no scope, transaction or approval authority. */
 export function resetNativeOutboxProposalsForRestoreInTransaction(

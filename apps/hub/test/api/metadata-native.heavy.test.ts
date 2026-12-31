@@ -20,6 +20,7 @@ const [
 	{ canonicalize },
 	{ signStatement },
 	{ pairConfirmPinScope, revokePinScope },
+	{ mailSource },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
 	import("../../src/api/router.ts"),
@@ -34,6 +35,7 @@ const [
 	import("@draftyak/protocol/jcs"),
 	import("@draftyak/protocol/sign"),
 	import("../../src/authz/scopes.ts"),
+	import("./mail-fixture.ts"),
 ]);
 
 const fixtures = new Set<OriginalSessionAdminFixture>();
@@ -204,12 +206,14 @@ it("serves all four metadata operations using the original Session and real TLS 
 		"pageConversations",
 		"pageDevices",
 		"pageDraftRevisions",
+		"pageMailboxes",
 		"pageMessages",
 		"pageOutboxItems",
 		"pageScheduledSends",
 		"putOwnerSettings",
 		"requestDraftSend",
 		"saveDraftRevision",
+		"searchMail",
 		"startGmailFlow",
 		"startReplyDraft",
 		"stopAutoDraft",
@@ -463,9 +467,10 @@ it("refuses every mail read from the moment its Session starts to close", async 
 	const value = await fixture();
 	const session = value.originalSession;
 	const router = createNativeApiRouter(session);
+	const { id: mailbox } = await mailSource(session).mailbox();
 	const read = (): NativeApiResponse[] =>
 		[
-			`/api/v1/conversations?accountId=${value.account.account.id}`,
+			`/api/v1/conversations?accountId=${mailbox}`,
 			`/api/v1/conversations/${newId()}/messages`,
 			`/api/v1/messages/${newId()}/body`,
 		].map((path) => router.dispatch(value.device.peer, "GET", path, undefined));

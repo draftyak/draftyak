@@ -46,6 +46,12 @@ export const suites: readonly Suite[] = [
 		entry: "/scheduling.html",
 	},
 	{
+		name: "accounts",
+		vite: "../vite.accounts-e2e.config.ts",
+		playwright: "./accounts.playwright.config.ts",
+		entry: "/accounts.html",
+	},
+	{
 		name: "app",
 		vite: "../vite.app-e2e.config.ts",
 		playwright: "./app.playwright.config.ts",

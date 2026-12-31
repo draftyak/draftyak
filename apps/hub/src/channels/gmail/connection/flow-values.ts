@@ -6,6 +6,12 @@ import { isAccountMode } from "./google-oauth.ts";
 /** The whole flow, from start to the owner's approval, on the wall and the monotonic clock. */
 export const GMAIL_FLOW_TTL_MS = 600_000;
 
+/** How many days back the first sync of a new account may be set to reach. */
+export const GMAIL_HISTORY_DAYS: Readonly<{ min: number; max: number }> = Object.freeze({
+	min: 7,
+	max: 90,
+});
+
 export type GmailFlowErrorCode =
 	| "INVALID_REQUEST"
 	| "FORBIDDEN"
@@ -118,7 +124,7 @@ export function readFlowStart(raw: unknown): GmailFlowStart {
 			...consent,
 			accountId: null,
 			alias: alias ?? null,
-			historyLimitDays: integer(historyLimitDays, 1, 365),
+			historyLimitDays: integer(historyLimitDays, GMAIL_HISTORY_DAYS.min, GMAIL_HISTORY_DAYS.max),
 		});
 	} catch {
 		return refuseFlow("INVALID_REQUEST");

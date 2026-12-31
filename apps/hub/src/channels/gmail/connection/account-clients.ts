@@ -9,7 +9,9 @@ import type {
 import { CredentialError } from "../../../credentials/vault.ts";
 import type { WorkDatabase, WorkScope } from "../../../jobs/database.ts";
 import { id } from "../../../jobs/values.ts";
-import type { HubStore, SqlReader } from "../../../store/store.ts";
+import type { HubStore, SqlReader, SqlTransaction } from "../../../store/store.ts";
+import type { GmailMailbox } from "../body-index.ts";
+import { purgeFlows } from "./flow-rows.ts";
 import {
 	type GmailCredentialOptions,
 	GmailCredentials,
@@ -143,6 +145,15 @@ export class GmailAccountClients {
 		sql.run("DELETE FROM main.gmail_account_clients WHERE account_id=?", [accountId]);
 		if (row.secretRef !== null)
 			this.#vault.purgeInTransaction(sql, row.secretRef, secretOwner(accountId), actor);
+	}
+
+	/** What the sign-in keeps beside the tokens, deleted in a write that another module opened. */
+	purge(sql: SqlTransaction, { accountId }: GmailMailbox): boolean {
+		this.#database.join(sql, (scope) => {
+			this.removeInTransaction(scope, accountId);
+			purgeFlows(this.#database.sql(scope), accountId);
+		});
+		return false;
 	}
 
 	toJSON(): string {

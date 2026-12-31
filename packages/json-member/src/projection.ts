@@ -11,6 +11,7 @@ import {
 	type JsonMember,
 	type JsonMemberDecoder,
 	type JsonMemberLimits,
+	type JsonMemberMessage,
 	jsonMemberLimit,
 } from "./decoder.ts";
 import { JsonMemberRefusal, type JsonMemberRefusalCode } from "./refusal.ts";
@@ -31,7 +32,8 @@ export interface JsonMemberRequest {
  */
 export interface JsonMemberWriter {
 	write(bytes: Uint8Array, signal: AbortSignal): Promise<void>;
-	commit(signal: AbortSignal): Promise<BlobRef>;
+	/** `message` is what the provider says about the message that it was asked for. */
+	commit(signal: AbortSignal, message?: JsonMemberMessage): Promise<BlobRef>;
 	abort(): Promise<void>;
 }
 
@@ -128,7 +130,12 @@ function captureWriter(writer: JsonMemberWriter): JsonMemberWriter {
 	return Object.freeze({
 		write: (bytes: Uint8Array, signal: AbortSignal) =>
 			Reflect.apply(write, writer, [bytes, signal]) as Promise<void>,
-		commit: (signal: AbortSignal) => Reflect.apply(commit, writer, [signal]) as Promise<BlobRef>,
+		commit: (signal: AbortSignal, message?: JsonMemberMessage) =>
+			Reflect.apply(
+				commit,
+				writer,
+				message === undefined ? [signal] : [signal, message],
+			) as Promise<BlobRef>,
 		abort: () => Reflect.apply(abort, writer, []) as Promise<void>,
 	});
 }
@@ -178,13 +185,15 @@ function step<T>(
  * Content-Encoding; a transport that also decompresses calls `decoder.countCompressed` for the
  * bytes it receives. Returns the committed reference only after the whole document validated and
  * storage committed. On any refusal the writer is aborted, no reference is returned and the
- * entity's iterator is closed.
+ * entity's iterator is closed. `messageId` is the message that the request named: only an answer
+ * with this very id tells the writer how the provider labels it.
  */
 export async function writeJsonMember(
 	decoder: JsonMemberDecoder,
 	entity: AsyncIterable<Uint8Array>,
 	writer: JsonMemberWriter,
 	signal: AbortSignal,
+	messageId?: string,
 ): Promise<BlobRef> {
 	const target = captureWriter(writer);
 	let iterator: AsyncIterator<Uint8Array> | undefined;
@@ -204,7 +213,14 @@ export async function writeJsonMember(
 				await step(() => target.write(decoded, signal), "STORAGE_FAILED", decoder, signal);
 		}
 		decoder.end();
-		const committed = await step(() => target.commit(signal), "STORAGE_FAILED", decoder, signal);
+		const answer = messageId === undefined ? undefined : decoder.message();
+		const message = answer?.id === messageId ? answer : undefined;
+		const committed = await step(
+			() => target.commit(signal, message),
+			"STORAGE_FAILED",
+			decoder,
+			signal,
+		);
 		const ref = BlobRef.safeParse(committed);
 		if (!ref.success) return refuse("STORAGE_FAILED");
 		return Object.freeze({ ref: ref.data.ref });

@@ -14,12 +14,10 @@ import {
 	cleanupFixtures,
 	deferred,
 	fakeClock,
-	gmail,
 	keptValue,
 	sealWith,
 	slack,
 	slackValue,
-	token,
 	unsealWith,
 	type VaultFixture,
 	vaultFixture,
@@ -31,7 +29,7 @@ const WINDOW = 15 * MINUTE;
 async function clocked() {
 	const time = fakeClock();
 	const f = await vaultFixture({ clock: time.clock });
-	const until = (ms: number) => token(time.state.wall + ms);
+	const until = (ms: number) => slackValue(time.state.wall + ms);
 	return { ...time, f, until };
 }
 const audited = (f: VaultFixture): string[] =>
@@ -52,7 +50,7 @@ function exchange() {
 describe("refresh failure policy", () => {
 	it("keeps the previous value sealed for the next generation and unusable during the exchange", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(10 * MINUTE),
 			reference = f.create(owner, current),
 			rotated = until(60 * MINUTE),
@@ -87,7 +85,7 @@ describe("refresh failure policy", () => {
 	});
 	it("says whether a send has to wait for a refresh, which it doesn't once that was cut off", async () => {
 		const { f, until, advance } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			other = f.open(),
 			pending = exchange(),
 			state = (binding: CredentialBinding = owner) =>
@@ -126,7 +124,7 @@ describe("refresh failure policy", () => {
 	});
 	it("restores the previous value after a temporary failure and fails the callers waiting on it", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(10 * MINUTE),
 			reference = f.create(owner, current),
 			pending = exchange();
@@ -177,7 +175,7 @@ describe("refresh failure policy", () => {
 	});
 	it("revokes the credential when the adapter reports invalid_grant", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			reference = f.create(owner, until(0)),
 			pending = exchange();
 		const callers = [0, 1].map(() =>
@@ -211,7 +209,7 @@ describe("refresh failure policy", () => {
 	it("keeps interrupted refreshes unavailable across reopens until authorized replacement", async () => {
 		const { f, until, advance, waits } = await clocked();
 		const entry = () => {
-			const owner = gmail(),
+			const owner = slack(),
 				value = until(10 * MINUTE);
 			return { owner, value, reference: f.create(owner, value) };
 		};
@@ -335,8 +333,8 @@ describe("refresh failure policy", () => {
 		],
 	])("treats %s as an unclassified failure", async (_, thrown) => {
 		const f = await vaultFixture(),
-			owner = gmail(),
-			current = token(),
+			owner = slack(),
+			current = slackValue(0),
 			reference = f.create(owner, current);
 		const failure = await f.vault
 			.withCredential(
@@ -372,8 +370,8 @@ describe("refresh failure policy", () => {
 		async (change) => {
 			for (const failure of ["temporary", "invalid_grant"] as const) {
 				const f = await vaultFixture(),
-					owner = gmail(),
-					reference = f.create(owner, token()),
+					owner = slack(),
+					reference = f.create(owner, slackValue(0)),
 					pending = exchange();
 				const result = f.vault
 					.withCredential(
@@ -386,7 +384,7 @@ describe("refresh failure policy", () => {
 				await pending.started.promise;
 				f.store.write((tx) => {
 					if (change === "replace")
-						f.vault.replaceInTransaction(tx, reference, owner, token(Date.now() + MINUTE));
+						f.vault.replaceInTransaction(tx, reference, owner, slackValue(Date.now() + MINUTE));
 					else if (change === "purge") f.vault.purgeInTransaction(tx, reference, owner);
 					else f.vault.invalidateInTransaction(tx, reference, owner, change);
 				});
@@ -403,7 +401,7 @@ describe("refresh failure policy", () => {
 		"finishes the exchange of a caller that stopped waiting (%s)",
 		async (outcome) => {
 			const { f, until, advance } = await clocked(),
-				owner = gmail(),
+				owner = slack(),
 				current = until(0),
 				reference = f.create(owner, current),
 				pending = exchange(),
@@ -466,7 +464,7 @@ describe("refresh failure policy", () => {
 	);
 	it("ends a destroyed facade's exchange and refuses its kept value after reopen", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(10 * MINUTE),
 			reference = f.create(owner, current),
 			pending = exchange(),
@@ -520,8 +518,8 @@ describe("refresh failure policy", () => {
 	it("leaves a row that changed outside this vault during the exchange as it is", async () => {
 		for (const failure of ["temporary", "invalid_grant"] as const) {
 			const f = await vaultFixture(),
-				owner = gmail(),
-				reference = f.create(owner, token()),
+				owner = slack(),
+				reference = f.create(owner, slackValue(0)),
 				pending = exchange();
 			const result = f.vault
 				.withCredential(

@@ -83,7 +83,25 @@ const REQUESTS: Readonly<Record<string, (port: number) => string>> = {
 	reveal: (port) => http(port, "POST", "/pair/v1/reveal", [], "{}"),
 	putOwnerSettings: (port) => http(port, "PUT", "/api/v1/settings", [], SETTINGS),
 	pageConversations: (port) => http(port, "GET", `/api/v1/conversations?accountId=${ID}`),
+	searchMail: (port) =>
+		http(
+			port,
+			"POST",
+			"/api/v1/search",
+			[],
+			`{"accountId":"${ID}","before":null,"query":"DYTEST"}`,
+		),
 	getAccount: (port) => http(port, "GET", "/api/v1/accounts/not-an-id"),
+	startGmailFlow: (port) =>
+		http(
+			port,
+			"POST",
+			"/api/v1/accounts/gmail/flow/start",
+			[],
+			'{"disclosureVersion":1,"historyLimitDays":30,"mode":"read_only"}',
+		),
+	cancelGmailFlow: (port) =>
+		http(port, "POST", "/api/v1/accounts/gmail/flow/cancel", [], `{"flowId":"${ID}"}`),
 	listConversationDrafts: (port) => http(port, "GET", `/api/v1/drafts?conversationId=${ID}`),
 	saveDraftRevision: (port) => http(port, "POST", `/api/v1/drafts/${ID}/revisions`, [], REVISION),
 	startReplyDraft: (port) =>
@@ -153,9 +171,11 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	// This hub has no plugin release, so there is no registry to list.
 	listPlugins: forDesktop("503 UNAVAILABLE"),
 	pageAudit: forDesktop("200"),
+	pageMailboxes: forRead("200"),
 	pageConversations: forRead("404 NOT_FOUND"),
 	pageMessages: forRead("404 NOT_FOUND"),
 	getMessageBody: forRead("404 NOT_FOUND"),
+	searchMail: forRead("404 NOT_FOUND"),
 	pageAccounts: forRead("200"),
 	getAccount: forRead("400 INVALID_REQUEST"),
 	getSchedulingNotice: forRead("200"),
@@ -168,9 +188,10 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 		"403 FORBIDDEN",
 		"404 NOT_FOUND",
 	],
-	startGmailFlow: absent,
-	getGmailFlow: absent,
-	cancelGmailFlow: absent,
+	// The Gmail plugin isn't switched on here.
+	startGmailFlow: forDesktop("503 UNAVAILABLE"),
+	getGmailFlow: forDesktop("404 NOT_FOUND"),
+	cancelGmailFlow: forDesktop("404 NOT_FOUND"),
 	listConversationDrafts: forRead("200"),
 	getCurrentDraft: forRead("404 NOT_FOUND"),
 	pageDraftRevisions: forRead("404 NOT_FOUND"),

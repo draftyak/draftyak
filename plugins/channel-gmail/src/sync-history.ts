@@ -8,56 +8,60 @@ import {
 } from "@draftyak/protocol/normalized-change";
 import { Base64Url } from "@draftyak/protocol/scalars";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
-import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
+import {
+	decodeLook,
+	encodeLook,
+	type GmailLook,
+	laterLook,
+	lookAgain,
+	lookDue,
+} from "./history/look.ts";
+import {
+	copyHistoryData,
+	type HistoryPart,
+	historyDecimal,
+	historyProviderId,
+	historyRecord,
+} from "./history/page.ts";
 import { readHistoryPage } from "./history/read.ts";
 
 type DeltaRequest = Extract<SyncRequest, { mode: "delta" }>;
 interface Position {
 	readonly start: string;
+	/** Set when more changes follow the start. */
+	readonly onward?: true;
 	readonly watermark?: string;
 	readonly pageToken?: string;
+	/** How much of the first change after the start is given out, if a page can't hold all of it. */
+	readonly part?: HistoryPart;
+	/** What a listing may have missed, which is looked for before the changes go on. */
+	readonly look?: GmailLook;
 }
-interface SnapshotReference {
+/** A page that is given out in slices. */
+interface PageReference {
 	readonly nonce: string;
+	/** Tells whether the page is still the same when it is read again. */
 	readonly digest: string;
+	/** The cursor that the page was read with. A later process can read the page again with it. */
+	readonly input: string;
+}
+interface SliceReference extends PageReference {
 	readonly offset: number;
 }
-interface RecordBody {
-	readonly v: 1;
-	readonly scope: string;
-	readonly nonce: string;
-	readonly input: string;
+/** What a page holds, and where the changes go on after it. */
+interface Page {
+	readonly changes: readonly Change[];
 	readonly successor: string;
 	readonly more: boolean;
-	readonly count: number;
-	readonly changesDigest: string;
 }
-interface RetainedRecord extends RecordBody {
+interface Snapshot extends Page {
 	readonly digest: string;
-}
-interface Snapshot {
-	readonly changes: readonly Change[];
-	readonly count: number;
-	readonly digest: string;
-	readonly bytes: number;
 }
 const PREFIX = "gh1";
 const MAX_TOKEN_BYTES = 2048;
 const PAGE_CHANGES = 7;
-const MAX_RECORD_BYTES = 8192;
 const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const snapshots = new Map<string, Snapshot>();
-const recordKeys = [
-	"v",
-	"scope",
-	"nonce",
-	"input",
-	"successor",
-	"more",
-	"count",
-	"changesDigest",
-	"digest",
-];
 
 function expired(): never {
 	throw new PluginError("CURSOR_EXPIRED");
@@ -86,21 +90,58 @@ function providerToken(value: string): string {
 function position(historyId: string): string {
 	return `${PREFIX}.p.${historyDecimal(historyId)}`;
 }
+/** Goes on after a page's last record, without a page token that Gmail may forget. */
+function onward(historyId: string): string {
+	return `${PREFIX}.n.${historyDecimal(historyId)}`;
+}
 function continuation(start: string, watermark: string, token: string): string {
 	const encoded = Buffer.from(providerToken(token), "utf8").toString("base64url");
 	const cursor = `${PREFIX}.c.${historyDecimal(start)}.${historyDecimal(watermark)}.${encoded}`;
 	if (!Cursor.safeParse(cursor).success) expired();
 	return cursor;
 }
+/** Goes on within the first change after a position. */
+function within({ done, record }: HistoryPart, cursor: string): string {
+	const encoded = Buffer.from(canonicalize([record, done]), "utf8").toString("base64url");
+	const value = `${PREFIX}.o.${encoded}.${cursor}`;
+	if (!Cursor.safeParse(value).success) expired();
+	return value;
+}
+function partCursor(value: string, encoded: string, cursor: string): Position {
+	const rest = plainCursor(cursor);
+	const data: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+	if (!Array.isArray(data)) expired();
+	const part = { record: historyDecimal(data[0]), done: historyProviderId(data[1]) };
+	if (rest.look !== undefined || rest.part !== undefined) expired();
+	if (!rest.onward && rest.pageToken === undefined) expired();
+	if (BigInt(part.record) <= BigInt(rest.start) || within(part, cursor) !== value) expired();
+	return Object.freeze({ ...rest, part });
+}
+function withLook(look: GmailLook, cursor: string): string {
+	const value = `${PREFIX}.l.${encodeLook(look)}.${cursor}`;
+	if (!Cursor.safeParse(value).success) expired();
+	return value;
+}
 function plainCursor(value: string): Position {
 	try {
 		if (!Cursor.safeParse(value).success) expired();
 		const parts = value.split(".");
 		if (parts[0] !== PREFIX) expired();
+		if (parts[1] === "l") {
+			const rest = plainCursor(parts.slice(3).join("."));
+			if (rest.look !== undefined) expired();
+			return Object.freeze({ ...rest, look: decodeLook(parts[2] ?? "") });
+		}
+		if (parts[1] === "o") return partCursor(value, parts[2] ?? "", parts.slice(3).join("."));
 		if (parts[1] === "p" && parts.length === 3) {
 			const start = historyDecimal(parts[2]);
 			if (position(start) !== value) expired();
 			return Object.freeze({ start });
+		}
+		if (parts[1] === "n" && parts.length === 3) {
+			const start = historyDecimal(parts[2]);
+			if (onward(start) !== value) expired();
+			return Object.freeze({ start, onward: true });
 		}
 		if (parts[1] !== "c" || parts.length !== 5) expired();
 		const start = historyDecimal(parts[2]);
@@ -117,15 +158,17 @@ function plainCursor(value: string): Position {
 		expired();
 	}
 }
-function readCursor(value: string): Position | SnapshotReference {
+function readCursor(value: string): Position | SliceReference {
 	if (!value.startsWith(`${PREFIX}.s.`)) return plainCursor(value);
 	try {
 		if (!Cursor.safeParse(value).success) expired();
-		const parts = value.split(".");
-		if (parts.length !== 5 || !/^[1-9][0-9]{0,2}$/.test(parts[4] ?? "")) expired();
-		const offset = Number(parts[4]);
+		const [, , salt, digest, slice = "", ...rest] = value.split(".");
+		if (!/^[1-9][0-9]{0,2}$/.test(slice)) expired();
+		const offset = Number(slice),
+			input = rest.join(".");
 		if (offset >= MAX_CHANGES || offset % PAGE_CHANGES !== 0) expired();
-		return Object.freeze({ nonce: nonce(parts[2]), digest: hex(parts[3]), offset });
+		plainCursor(input);
+		return Object.freeze({ nonce: nonce(salt), digest: hex(digest), offset, input });
 	} catch {
 		expired();
 	}
@@ -158,85 +201,6 @@ function scope(context: PluginContext): string {
 	// This namespaces untrusted DATA, not native account or instance authority.
 	return hash("DraftYak Gmail history cache scope v1", { plugin, account });
 }
-function slot(): string {
-	return "gh1.snapshot.v1";
-}
-function recordDigest(value: RecordBody): string {
-	return hash("DraftYak Gmail retained history v1", value);
-}
-function makeRecord(body: RecordBody): RetainedRecord {
-	const value = Object.freeze({ ...body, digest: recordDigest(body) });
-	if (Buffer.byteLength(canonicalize(value)) > MAX_RECORD_BYTES) expired();
-	return value;
-}
-function parseRecord(
-	raw: unknown,
-	cacheScope: string,
-	reference: SnapshotReference,
-): RetainedRecord {
-	try {
-		const data = historyRecord(copyHistoryData(raw), recordKeys);
-		if (
-			Object.keys(data).length !== recordKeys.length ||
-			data.v !== 1 ||
-			data.scope !== cacheScope ||
-			typeof data.input !== "string" ||
-			typeof data.successor !== "string" ||
-			typeof data.more !== "boolean" ||
-			typeof data.count !== "number" ||
-			!Number.isInteger(data.count) ||
-			data.count <= PAGE_CHANGES ||
-			data.count > MAX_CHANGES
-		)
-			expired();
-		const input = plainCursor(data.input),
-			successor = plainCursor(data.successor);
-		if (
-			data.more
-				? successor.pageToken === undefined || successor.start !== input.start
-				: successor.pageToken !== undefined
-		)
-			expired();
-		const finalWatermark = data.more ? successor.watermark : successor.start;
-		if (
-			finalWatermark === undefined ||
-			BigInt(finalWatermark) < BigInt(input.start) ||
-			(input.watermark !== undefined && BigInt(finalWatermark) > BigInt(input.watermark))
-		)
-			expired();
-		const body: RecordBody = {
-			v: 1,
-			scope: cacheScope,
-			nonce: nonce(data.nonce),
-			input: data.input,
-			successor: data.successor,
-			more: data.more,
-			count: data.count,
-			changesDigest: hex(data.changesDigest),
-		};
-		const record = makeRecord(body);
-		if (
-			hex(data.digest) !== record.digest ||
-			record.nonce !== reference.nonce ||
-			record.digest !== reference.digest ||
-			reference.offset >= record.count
-		)
-			expired();
-		return record;
-	} catch {
-		expired();
-	}
-}
-async function currentRecord(
-	context: PluginContext,
-	cacheScope: string,
-	reference: SnapshotReference,
-): Promise<RetainedRecord> {
-	live(context);
-	const raw = await context.kv.get(slot());
-	live(context);
-	return parseRecord(raw, cacheScope, reference);
-}
 function freezeData<T>(value: T): T {
 	if (value && typeof value === "object") {
 		for (const child of Object.values(value)) freezeData(child);
@@ -244,7 +208,7 @@ function freezeData<T>(value: T): T {
 	}
 	return value;
 }
-function captureChanges(input: readonly Change[]): Snapshot {
+function capture({ changes: input, more, successor }: Page): Snapshot {
 	try {
 		const copied = copyHistoryData(input);
 		if (!Array.isArray(copied) || copied.length > MAX_CHANGES) expired();
@@ -253,24 +217,21 @@ function captureChanges(input: readonly Change[]): Snapshot {
 			if (!parsed.success) expired();
 			return freezeData(parsed.data);
 		});
-		const text = canonicalize(changes),
-			bytes = Buffer.byteLength(text);
-		if (bytes > MAX_SNAPSHOT_BYTES) expired();
+		if (Buffer.byteLength(canonicalize(changes)) > MAX_SNAPSHOT_BYTES) expired();
 		return Object.freeze({
 			changes: Object.freeze(changes),
-			count: changes.length,
 			digest: hash("DraftYak Gmail normalized changes v1", changes),
-			bytes,
+			successor,
+			more,
 		});
 	} catch {
 		expired();
 	}
 }
-function memoryKey(record: RetainedRecord): string {
-	return `${record.scope}:${record.nonce}:${record.digest}`;
+function memoryKey(context: PluginContext, { digest, input, nonce: salt }: PageReference): string {
+	return [scope(context), salt, digest, input].join(":");
 }
-function remember(record: RetainedRecord, snapshot: Snapshot): void {
-	const key = memoryKey(record);
+function remember(key: string, snapshot: Snapshot): void {
 	snapshots.delete(key);
 	snapshots.set(key, snapshot);
 	while (snapshots.size > 2) {
@@ -279,20 +240,14 @@ function remember(record: RetainedRecord, snapshot: Snapshot): void {
 		snapshots.delete(oldest);
 	}
 }
-function remembered(record: RetainedRecord): Snapshot | undefined {
-	const value = snapshots.get(memoryKey(record));
-	if (value) remember(record, value);
+function remembered(key: string): Snapshot | undefined {
+	const value = snapshots.get(key);
+	if (value) remember(key, value);
 	return value;
 }
-function snapshotCursor(record: RetainedRecord, offset: number): string {
-	const cursor = `${PREFIX}.s.${record.nonce}.${record.digest}.${offset}`;
-	if (
-		offset <= 0 ||
-		offset >= record.count ||
-		offset % PAGE_CHANGES !== 0 ||
-		!Cursor.safeParse(cursor).success
-	)
-		expired();
+function sliceCursor({ digest, input, nonce: salt }: PageReference, offset: number): string {
+	const cursor = `${PREFIX}.s.${salt}.${digest}.${offset}.${input}`;
+	if (!Cursor.safeParse(cursor).success) expired();
 	return cursor;
 }
 function output(
@@ -309,23 +264,18 @@ function output(
 }
 function slice(
 	context: PluginContext,
-	record: RetainedRecord,
-	snapshot: Snapshot,
+	reference: PageReference,
+	{ changes, more, successor }: Snapshot,
 	offset: number,
 ): SyncPage {
-	if (
-		snapshot.count !== record.count ||
-		snapshot.digest !== record.changesDigest ||
-		offset >= snapshot.count
-	)
-		expired();
-	const end = Math.min(offset + PAGE_CHANGES, snapshot.count),
-		complete = end === snapshot.count;
+	if (offset >= changes.length) expired();
+	const end = Math.min(offset + PAGE_CHANGES, changes.length),
+		complete = end === changes.length;
 	return output(
 		context,
-		Object.freeze(snapshot.changes.slice(offset, end)),
-		complete ? record.successor : snapshotCursor(record, end),
-		complete ? record.more : true,
+		Object.freeze(changes.slice(offset, end)),
+		complete ? successor : sliceCursor(reference, end),
+		complete ? more : true,
 	);
 }
 
@@ -338,6 +288,62 @@ export function gmailHistoryCursor(historyId: string): string {
 	}
 }
 
+/** Where a listing's changes begin, with the look that it still needs. */
+export function gmailListedCursor(historyId: string, look: GmailLook): string {
+	return withLook(look, gmailHistoryCursor(historyId));
+}
+
+async function read(context: PluginContext, from: Position): Promise<Page> {
+	const { look, pageToken, part, start } = from;
+	const result = await readHistoryPage(context, {
+		startHistoryId: start,
+		...(pageToken === undefined ? {} : { pageToken }),
+		...(part === undefined ? {} : { part }),
+	});
+	live(context);
+	const historyId = historyDecimal(result.historyId);
+	const watermark =
+		from.watermark !== undefined && BigInt(from.watermark) < BigInt(historyId)
+			? from.watermark
+			: historyId;
+	let successor = position(watermark);
+	if (result.more) {
+		const token = result.nextPageToken ?? (result.part ? pageToken : undefined);
+		if (result.lastId !== null) successor = onward(result.lastId);
+		else if (token !== undefined) successor = continuation(start, watermark, token);
+		else if (result.part) successor = onward(start);
+		else throw new PluginError("TRANSIENT");
+		if (result.part) successor = within(result.part, successor);
+	}
+	if (look) successor = withLook(laterLook(look), successor);
+	return { changes: result.changes, successor, more: result.more };
+}
+
+/** A page of the second look. The changes follow it, so it never ends at a final position. */
+async function readLook(
+	context: PluginContext,
+	look: GmailLook,
+	cursor: string,
+): Promise<SyncPage> {
+	const { changes, left } = await lookAgain(context, look);
+	const next = cursor.slice(withLook(look, "").length).replace(`${PREFIX}.p.`, `${PREFIX}.n.`);
+	return output(context, changes, left ? withLook(left, next) : next, true);
+}
+
+/** The first part of a provider page. Many changes are retained and given out in slices. */
+function begin(context: PluginContext, input: string, page: Page): SyncPage {
+	if (page.changes.length <= PAGE_CHANGES)
+		return output(context, page.changes, page.successor, page.more);
+	const snapshot = capture(page);
+	const reference: PageReference = {
+		nonce: randomBytes(32).toString("base64url"),
+		digest: snapshot.digest,
+		input,
+	};
+	remember(memoryKey(context, reference), snapshot);
+	return slice(context, reference, snapshot, 0);
+}
+
 /** Bounded ordered DATA pages; retained cursor and cache values carry no native apply authority. */
 export async function syncGmailHistory(
 	context: PluginContext,
@@ -347,66 +353,21 @@ export async function syncGmailHistory(
 		state = readCursor(encoded);
 	try {
 		live(context);
-		if ("offset" in state) {
-			const cacheScope = scope(context),
-				record = await currentRecord(context, cacheScope, state);
-			live(context);
-			let snapshot = remembered(record);
-			if (!snapshot) {
-				const original = plainCursor(record.input);
-				const replay = await readHistoryPage(context, {
-					startHistoryId: original.start,
-					...(original.pageToken === undefined ? {} : { pageToken: original.pageToken }),
-				});
-				live(context);
-				snapshot = captureChanges(replay.changes);
-				if (snapshot.count !== record.count || snapshot.digest !== record.changesDigest) expired();
-				// Re-read after awaited I/O. This observes overwrites, not a KV transaction/CAS.
-				await currentRecord(context, cacheScope, state);
-				live(context);
-				remember(record, snapshot);
-			}
-			return slice(context, record, snapshot, state.offset);
+		if (!("offset" in state)) {
+			if (state.look && lookDue(state.look)) return await readLook(context, state.look, encoded);
+			return begin(context, encoded, await read(context, state));
 		}
-		const result = await readHistoryPage(context, {
-			startHistoryId: state.start,
-			...(state.pageToken === undefined ? {} : { pageToken: state.pageToken }),
-		});
-		live(context);
-		const historyId = historyDecimal(result.historyId);
-		const watermark =
-			state.watermark !== undefined && BigInt(state.watermark) < BigInt(historyId)
-				? state.watermark
-				: historyId;
-		if (result.more !== (result.nextPageToken !== null)) throw new PluginError("TRANSIENT");
-		const successor = result.more
-			? continuation(state.start, watermark, result.nextPageToken as string)
-			: position(watermark);
-		if (result.changes.length <= PAGE_CHANGES)
-			return output(context, result.changes, successor, result.more);
-		const snapshot = captureChanges(result.changes),
-			cacheScope = scope(context);
-		const record = makeRecord({
-			v: 1,
-			scope: cacheScope,
-			nonce: randomBytes(32).toString("base64url"),
-			input: encoded,
-			successor,
-			more: result.more,
-			count: snapshot.count,
-			changesDigest: snapshot.digest,
-		});
-		live(context);
-		await context.kv.set(slot(), record);
-		live(context);
-		await currentRecord(context, cacheScope, {
-			nonce: record.nonce,
-			digest: record.digest,
-			offset: PAGE_CHANGES,
-		});
-		live(context);
-		remember(record, snapshot);
-		return slice(context, record, snapshot, 0);
+		const key = memoryKey(context, state);
+		let snapshot = remembered(key);
+		if (!snapshot) {
+			// The process that read the page has ended, so the page is read again.
+			const page = await read(context, plainCursor(state.input));
+			snapshot = capture(page);
+			// A page that has changed since is given out again from its start.
+			if (snapshot.digest !== state.digest) return begin(context, state.input, page);
+			remember(key, snapshot);
+		}
+		return slice(context, state, snapshot, state.offset);
 	} catch (error) {
 		if (context.signal.aborted) throw new PluginError("TRANSIENT");
 		if (error instanceof PluginError) throw error;

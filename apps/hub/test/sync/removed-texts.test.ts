@@ -1,3 +1,4 @@
+import type { ParsedMail } from "@draftyak/content";
 import type { EmailMessageChange } from "@draftyak/protocol/normalized-change";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emailMessage, fixture, type NativeParsedFixture } from "./parsed-fixture.ts";
@@ -24,7 +25,10 @@ afterEach(async () => {
 });
 
 /** Receives a mail with the longest text, in which the word is the only one of its kind. */
-async function receive(word: string): Promise<EmailMessageChange> {
+async function receive(
+	word: string,
+	header: Partial<ParsedMail> = {},
+): Promise<EmailMessageChange> {
 	const change = { ...emailMessage(`DYTEST-${word}`), threadId: `DYTEST-thread-${word}` };
 	f.apply([change]);
 	const messageId = f.store.read((sql) =>
@@ -40,7 +44,7 @@ async function receive(word: string): Promise<EmailMessageChange> {
 	const source = f.capture(messageId, await f.project(bytes));
 	for (let pass = 0; pass < 2; pass++) f.scan(source).fill(0);
 	const mail = await parseMail(bytes, { provider: "generic", ownerAddresses: [f.account.address] });
-	f.database.write((scope) => f.model.commit(scope, source, mail));
+	f.database.write((scope) => f.model.commit(scope, source, { ...mail, ...header }));
 	return change;
 }
 async function receiveMany(count: number): Promise<readonly EmailMessageChange[]> {
@@ -76,6 +80,35 @@ describe("the texts of deleted mails", () => {
 
 		f.apply([]);
 		expect([waiting(), indexed()]).toEqual([0, 0]);
+		check();
+	});
+
+	it("leave no word behind in the index's own pages", async () => {
+		const held = (word: string): boolean =>
+			f.store
+				.read((sql) =>
+					sql.all<{ block: Uint8Array }>("SELECT block FROM main.content_parsed_fts_data"),
+				)
+				.some(({ block }) => Buffer.from(block).includes(word));
+		await receive("aardvark");
+		const mail = await receive("zebrafinch", { subject: "quokkasubject" });
+		expect(["aardvark", "zebrafinch", "quokkasubject"].map(held)).toEqual([true, true, true]);
+		f.apply([deleted(mail)]);
+		expect([waiting(), indexed()]).toEqual([0, 1]);
+		expect(["aardvark", "zebrafinch", "quokkasubject"].map(held)).toEqual([true, false, false]);
+		check();
+	});
+
+	it("are short steps too when a name begins with a NUL", async () => {
+		const names = Array.from({ length: 100 }, () => ({
+			address: "somebody@example.invalid",
+			name: "\0".padEnd(256, "n"),
+		}));
+		const mails: EmailMessageChange[] = [];
+		for (const word of ["first", "second", "third", "fourth"])
+			mails.push(await receive(word, { from: names, to: names, cc: names }));
+		f.apply(mails.map(deleted));
+		expect([waiting(), indexed()]).toEqual([3, 3]);
 		check();
 	});
 

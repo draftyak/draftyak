@@ -137,8 +137,11 @@ const assets = [
 	["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
 	["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
 	["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
+	["sync/migrations/0013_own_mail.sql", "sync/migrations/0013_own_mail.sql"],
+	["sync/migrations/0014_message_heads.sql", "sync/migrations/0014_message_heads.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
+	["sync/raw-migrations/0003_sent_id.sql", "sync/raw-migrations/0003_sent_id.sql"],
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
 	["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
@@ -162,6 +165,21 @@ const assets = [
 		"channels/gmail/connection/connection-migrations/0001_connections.sql",
 		"connection-migrations/0001_connections.sql",
 	],
+	[
+		"channels/gmail/sent-evidence-migrations/0001_gmail_sends.sql",
+		"sent-evidence-migrations/0001_gmail_sends.sql",
+	],
+	[
+		"channels/gmail/retention-migrations/0001_disconnect.sql",
+		"gmail-retention-migrations/0001_disconnect.sql",
+	],
+	[
+		"channels/gmail/sync-migrations/0001_sync_state.sql",
+		"gmail-sync-migrations/0001_sync_state.sql",
+	],
+	["channels/gmail/sync-migrations/0002_rescans.sql", "gmail-sync-migrations/0002_rescans.sql"],
+	["channels/gmail/sync-migrations/0003_bodies.sql", "gmail-sync-migrations/0003_bodies.sql"],
+	["channels/gmail/sync-migrations/0004_prefetch.sql", "gmail-sync-migrations/0004_prefetch.sql"],
 ] as const;
 // Each namespace has a folder of its own.
 const folders = [...new Set(assets.map(([source]) => path.posix.dirname(source)))];

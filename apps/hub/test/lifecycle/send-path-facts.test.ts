@@ -12,6 +12,8 @@ import type { ChannelServiceParts } from "../../src/lifecycle/channel-services.t
 import type { SendPath } from "../../src/lifecycle/send-path.ts";
 import type { HubLifecycle } from "../../src/lifecycle/state.ts";
 import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
+import type { HubStore } from "../../src/store/store.ts";
+import type { NativeParsedRecord } from "../../src/sync/parsed.ts";
 import type { Mailbox } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeChannel as Channel } from "./send-path-fixture.ts";
@@ -28,10 +30,12 @@ const [
 	{ CredentialRefreshError, CredentialVault },
 	{ ChallengeService },
 	{ systemClock },
+	{ newId },
 	{ createHubLifecycle },
 	{ createNativeProposalProviders },
 	{ destroyNativeOutboxProposals, NativeOutboxProposals },
 	{ SendApprovalVerifier },
+	{ saveVerifiedSend },
 	{ bootstrap, owner, PIN },
 	{ emailContent, mailbox },
 	{ FakeClock, settle },
@@ -45,10 +49,12 @@ const [
 	import("../../src/credentials/vault.ts"),
 	import("../../src/identity/challenges.ts"),
 	import("../../src/kernel/clock.ts"),
+	import("../../src/kernel/ids.ts"),
 	import("../../src/lifecycle/state.ts"),
 	import("../../src/outbox/proposal-providers.ts"),
 	import("../../src/outbox/propose.ts"),
 	import("../../src/outbox/verifier.ts"),
+	import("../../src/sync/own-mail.ts"),
 	import("../authz/native-fixture.ts"),
 	import("../drafts/mailbox-fixture.ts"),
 	import("../kernel/fake-clock.ts"),
@@ -62,7 +68,29 @@ const SECOND = 1000;
 const MINUTE = 60 * SECOND;
 const POLICY = Object.freeze({ footer: "DYTEST footer" });
 const NOW: Schedule = { kind: "now" };
+/** In some minutes, unless somebody else writes to the thread before. */
+function later(): Schedule {
+	const zone = "America/Chicago",
+		notBefore = Math.ceil(Date.now() / MINUTE + 5) * MINUTE;
+	return {
+		kind: "at",
+		notBefore,
+		zone,
+		localWallTime: renderLocalWallTime(notBefore, zone),
+		latenessSec: 900,
+		holdIfNewInbound: true,
+	};
+}
 const MAIL = { threadId: "DYTEST-thread", headers: ["Message-ID: <one@example.org>"] };
+const OWNER = "dytest-owner@example.invalid";
+const RECIPIENT = "sender@example.invalid";
+/** The copy of what the fake channel sends, as the sync finds it in the mailbox. */
+const COPY = {
+	providerId: "DYTEST-provider-message",
+	from: OWNER,
+	to: RECIPIENT,
+	headers: ["Message-ID: <dytest-sent@example.org>"],
+};
 
 let fixture: SessionFixture;
 let running: HubLifecycle | undefined;
@@ -78,7 +106,7 @@ afterEach(async () => {
 /** Asks for the send of a reply and approves it, both as the owner's device does, in one session. */
 async function approvedReply(
 	schedule: Schedule,
-	after: (box: Mailbox) => unknown = () => {},
+	after: (box: Mailbox, store: HubStore) => unknown = () => {},
 ): Promise<NativeProposalRecord> {
 	const key = fixture.key();
 	const session = await fixture.open({ masterKey: key });
@@ -147,7 +175,7 @@ async function approvedReply(
 		if (!parsed) throw new Error("DYTEST statement missing");
 		const signature = signStatement(kind, parsed, privateKey);
 		await challenges.accept(peer, kind, { statement, signature, pin: PIN });
-		await after(box);
+		await after(box, store);
 		return stored(id);
 	} finally {
 		challenges.lock();
@@ -185,6 +213,7 @@ async function stop(): Promise<void> {
 interface Sending {
 	readonly path: SendPath;
 	readonly channel: Channel;
+	readonly store: HubStore;
 	state(): { readonly state: unknown; readonly reason: unknown };
 	/** Lets time pass in short steps, so that every wait on the way ends at its own moment. */
 	pass(ms: number): Promise<void>;
@@ -197,6 +226,7 @@ async function startSending(
 	const { context, lifecycle } = await open(footerPolicy);
 	const clock = new FakeClock((notBefore ?? Number.NaN) + SECOND);
 	let channel: Channel | undefined;
+	let store: HubStore | undefined;
 	let state: Sending["state"] | undefined;
 	const path = context.startSending({
 		lifecycle,
@@ -204,6 +234,7 @@ async function startSending(
 		channels: {
 			email(parts) {
 				channel = new FakeChannel(parts);
+				({ store } = parts);
 				state = () => {
 					const record = parts.outbox.write((tx) => parts.outbox.get(tx, id));
 					return { state: record?.state, reason: record?.stateReason };
@@ -212,10 +243,11 @@ async function startSending(
 			},
 		},
 	});
-	if (!channel || !state) throw new Error("DYTEST channel missing");
+	if (!channel || !store || !state) throw new Error("DYTEST channel missing");
 	return {
 		path,
 		channel,
+		store,
 		state,
 		async pass(ms) {
 			for (let left = ms; left > 0; left -= SECOND) {
@@ -225,6 +257,16 @@ async function startSending(
 		},
 	};
 }
+/** What the hub has learned from its own sends. */
+const learned = (store: HubStore): { mail: unknown[]; contacts: unknown[] } =>
+	store.read((sql) => ({
+		mail: sql.all("SELECT kind,provider_id AS id,message_id AS messageId FROM content_own_mail"),
+		contacts: sql.all("SELECT address_norm AS address,first_kind AS kind FROM known_contacts"),
+	}));
+const FROM_THE_SEND = {
+	mail: [{ kind: "verified-send", id: COPY.providerId, messageId: "<dytest-sent@example.org>" }],
+	contacts: [{ address: RECIPIENT, kind: "verified-send" }],
+};
 /** Whether each key is erased that was derived for drafts since the last clear. */
 const erased = (): boolean[] =>
 	derive.mock.results
@@ -266,18 +308,74 @@ describe("an approved reply", () => {
 		expect(state()).toEqual({ state: "APPROVED", reason: null });
 	});
 
+	it.each([
+		["at once", () => NOW],
+		["at its time", later],
+	])("is sent %s although the owner has written to its thread again", async (_name, schedule) => {
+		const messageIdHeader = "<two@example.org>";
+		const item = await approvedReply(schedule(), async (box, store) => {
+			const { providerId } = await box.receive({
+				threadId: MAIL.threadId,
+				from: OWNER,
+				to: RECIPIENT,
+				headers: [`Message-ID: ${messageIdHeader}`],
+				internalDate: 991_000,
+			});
+			const send = { accountId: box.account.id, attemptId: newId(), providerId, messageIdHeader };
+			expect(store.write((tx) => saveVerifiedSend(tx, send))).toBe(true);
+		});
+		const { path, channel, state, pass } = await startSending(item, POLICY);
+		await pass(MINUTE);
+		expect(path.holds()).toEqual([]);
+		expect(channel.requests).toEqual([item.id]);
+		expect(state()).toEqual({ state: "SENT", reason: null });
+	});
+
+	it("makes its copy the owner's mail and its recipient known, with the outcome", async () => {
+		let copy: NativeParsedRecord | undefined;
+		const item = await approvedReply(NOW, async (box) => {
+			copy = await box.receive(COPY);
+		});
+		expect(copy?.mail.direction).toBe("inbound");
+		const { store, state, pass } = await startSending(item, POLICY);
+		expect(learned(store)).toEqual({ mail: [], contacts: [] });
+		const events = (): unknown[] =>
+			store.read((sql) =>
+				sql.all("SELECT kind FROM events WHERE ids IN (?,?) ORDER BY seq", [
+					JSON.stringify([copy?.messageId]),
+					JSON.stringify([copy?.conversationId]),
+				]),
+			);
+		const before = events();
+		await pass(MINUTE);
+		expect(state()).toEqual({ state: "SENT", reason: null });
+		expect(learned(store)).toEqual(FROM_THE_SEND);
+		expect(events()).toEqual([
+			...before,
+			{ kind: "messages.changed" },
+			{ kind: "threads.changed" },
+		]);
+	});
+
+	it("is learned from later, when an earlier version of the hub sent it", async () => {
+		const item = await approvedReply(NOW);
+		const first = await startSending(item, POLICY);
+		await first.pass(MINUTE);
+		first.store.write((tx) => {
+			for (const table of ["content_own_mail", "known_contacts"]) tx.run(`DELETE FROM ${table}`);
+		});
+		await first.pass(MINUTE);
+		expect(learned(first.store)).toEqual({ mail: [], contacts: [] });
+		await stop();
+
+		const next = await startSending(item, POLICY);
+		await next.pass(MINUTE);
+		expect(learned(next.store)).toEqual(FROM_THE_SEND);
+		expect(next.channel.requests).toEqual([]);
+	});
+
 	it("needs a new approval once its thread has a newer mail", async () => {
-		const zone = "America/Chicago";
-		const notBefore = Math.ceil(Date.now() / MINUTE + 5) * MINUTE;
-		const schedule: Schedule = {
-			kind: "at",
-			notBefore,
-			zone,
-			localWallTime: renderLocalWallTime(notBefore, zone),
-			latenessSec: 900,
-			holdIfNewInbound: true,
-		};
-		const item = await approvedReply(schedule, (box) =>
+		const item = await approvedReply(later(), (box) =>
 			box.receive({ ...MAIL, internalDate: 991_000 }),
 		);
 		const { channel, state, pass } = await startSending(item, POLICY);

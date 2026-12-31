@@ -71,7 +71,7 @@ function serve(files: SessionFixture, providerInstances: ProviderInstances): Pro
 async function start() {
 	const p: PolicyFixture = await policyFixture();
 	closing.push(() => p.f.files.remove());
-	const accounts = { email: p.f.createAccount(), chat: p.chatAccount() };
+	const accounts = { email: p.f.createAccount("read_only", "email"), chat: p.chatAccount() };
 	await p.retire();
 	return { p, accounts, owner: p.f.device, hub: await serve(p.f.files, p.providers.instances) };
 }

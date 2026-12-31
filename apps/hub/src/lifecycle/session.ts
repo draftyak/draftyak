@@ -23,6 +23,7 @@ import { AuditChain } from "../audit/chain.ts";
 import { accountPorts, type ChannelAccounts } from "../channels/account-ports.ts";
 import {
 	createNativeGmailSignInHandle,
+	gmailAccounts,
 	type NativeGmailSignInHandle,
 } from "../channels/gmail/connection/native-sign-in.ts";
 import type { GmailSignIn } from "../channels/gmail/connection/sign-in.ts";
@@ -71,6 +72,11 @@ import {
 	type NativePluginRuntime,
 } from "../plugins/activation/runtime.ts";
 import type { PluginActivations } from "../plugins/activation/service.ts";
+import {
+	type EgressPolicy,
+	isTestNetwork,
+	startupEgressPolicy,
+} from "../plugins/broker/network/index.ts";
 import type { BundledPluginPin } from "../plugins/installer/index.ts";
 import { rootDirectory } from "../plugins/installer/tree.ts";
 import { openNativePluginRegistry, type PluginRegistry } from "../plugins/registry/index.ts";
@@ -102,6 +108,7 @@ import { startMaintenance } from "./maintenance.ts";
 import { drainNativePlugins, type NativePluginSessionParts } from "./native-session-context.ts";
 import { StartupRefusal } from "./preflight.ts";
 import type { HubLifecycle } from "./state.ts";
+import { markTestHub, type OtherHubsFolder, otherHubsFolder } from "./test-hub.ts";
 
 export type HubSessionErrorCode =
 	| "SESSION_OPTIONS"
@@ -109,6 +116,7 @@ export type HubSessionErrorCode =
 	| "SESSION_UNAVAILABLE"
 	| "HUB_STATE_INCOMPLETE"
 	| "FIRST_RUN_INTERRUPTED"
+	| OtherHubsFolder
 	| "UNLOCK_REFUSED"
 	| "STORE_UNAVAILABLE"
 	| "AUDIT_UNAVAILABLE"
@@ -144,6 +152,8 @@ export interface HubSessionOptions {
 	readonly bundles?: readonly BundledPluginPin[];
 	/** The running hub's. With it the session does its daily maintenance while the hub is ready. */
 	readonly lifecycle?: Pick<HubLifecycle, "state">;
+	/** What every part of the hub may connect to. Only a hub under test passes one. */
+	readonly networkPolicy?: EgressPolicy;
 }
 
 /** The unlocked hub's services. JSON and inspection show none of them. */
@@ -182,6 +192,7 @@ interface Settings {
 	readonly log: HubSessionOptions["log"];
 	readonly bundles: readonly BundledPluginPin[] | undefined;
 	readonly lifecycle: HubSessionOptions["lifecycle"];
+	readonly networkPolicy: EgressPolicy;
 }
 interface Parts {
 	readonly store: HubStore;
@@ -446,7 +457,7 @@ function approvalPorts(
 ): NativeApprovalPorts {
 	return {
 		pairConfirmSas: nativePairingSas(session),
-		...accountPorts(channels),
+		...accountPorts([gmailAccounts(() => nativeGmailSignIn(session)), ...channels]),
 		...(bundles && { plugins: () => nativePluginActivations(session) }),
 	};
 }
@@ -505,6 +516,11 @@ export function nativeDeviceAuthority(session: unknown): NativeDeviceAuthority {
 	return facade;
 }
 
+/** Deep consuming seam: everything in this hub that opens a connection asks for this policy. */
+export function nativeNetworkPolicy(session: unknown): EgressPolicy {
+	return sessionOwner(session, "open").config.networkPolicy;
+}
+
 /** Deep consuming seam; the original Session keeps the one Gmail sign-in and closes it. */
 export function nativeGmailSignIn(session: unknown): GmailSignIn {
 	const owner = sessionOwner(session, "open");
@@ -512,6 +528,7 @@ export function nativeGmailSignIn(session: unknown): GmailSignIn {
 		owner.parts,
 		owner.config.masterKey,
 		owner.config.clock,
+		owner.config.networkPolicy,
 	);
 	return owner.gmailSignIn.get();
 }
@@ -644,6 +661,7 @@ export function nativePluginSession(
 				directory,
 				nativeBinding: owner.config.nativeBinding,
 				bundles: owner.config.bundles,
+				networkPolicy: owner.config.networkPolicy,
 				clock: owner.config.clock,
 			});
 		}
@@ -684,20 +702,13 @@ function offeredKey(options: unknown): unknown {
 }
 
 function settings(options: unknown): Settings {
-	const {
-		folder,
-		nativeBinding,
-		masterKey,
-		clock = systemClock,
-		log,
-		bundles,
-		lifecycle,
-	} = inertRecord(
+	const given = inertRecord(
 		options,
 		["folder", "nativeBinding", "masterKey"],
-		["clock", "log", "bundles", "lifecycle"],
+		["clock", "log", "bundles", "lifecycle", "networkPolicy"],
 		"config",
 	);
+	const { folder, nativeBinding, masterKey, clock = systemClock, log, bundles, lifecycle } = given;
 	if (
 		types.isProxy(masterKey) ||
 		!(masterKey instanceof MasterKey) ||
@@ -726,6 +737,7 @@ function settings(options: unknown): Settings {
 		log: log as Settings["log"],
 		bundles: bundles === undefined ? RELEASE_BUNDLES : snapshotPins(bundles),
 		lifecycle: lifecycle as Settings["lifecycle"],
+		networkPolicy: startupEgressPolicy(given),
 	};
 }
 
@@ -1176,11 +1188,13 @@ function session(
  * Opens the hub in its data folder and owns the master key from the call on. A missing database is
  * created only in a folder without other hub state, and an existing one is never created again. A
  * missing or unreadable schema file refuses before a database is created or opened. An interrupted
- * first run or a wrong key refuses before any migration, deletes nothing and creates no identity.
- * Reopening a hub first removes copies older than seven days from `snapshots/`. An upgrade then
- * copies the existing database there once, before its first change; a failed copy refuses. A
- * damaged audit log refuses, and so does an identity that doesn't end its own rotations: nothing
- * can finish or undo those. One that is gone after a rotation is never replaced by a new one.
+ * first run or a wrong key refuses before any migration, deletes nothing and creates no identity,
+ * and so does the folder of a test hub for any other hub, and the other way round.
+ * Reopening a hub first removes copies older than seven days from `snapshots/`, and those that an
+ * interrupted backup left. An upgrade then copies the existing database there once, before its first
+ * change; a failed copy refuses. A damaged audit log refuses, and so does an identity that doesn't
+ * end its own rotations: nothing can finish or undo those. One that is gone after a rotation is
+ * never replaced by a new one.
  */
 export async function openHubSession(options: HubSessionOptions): Promise<HubSession> {
 	const offered = offeredKey(options);
@@ -1191,7 +1205,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		erase(offered);
 		throw new HubSessionError("SESSION_OPTIONS");
 	}
-	const { folder, nativeBinding, masterKey, clock, log } = config;
+	const { folder, nativeBinding, masterKey, clock, log, networkPolicy } = config;
 	for (const pending of unclosed)
 		if (!pending.store || tryClose(pending.store)) {
 			try {
@@ -1219,6 +1233,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		// Authenticate the offered native key before admission creates any filesystem state.
 		const checkedKey = deriveKey.call(masterKey, "db");
 		checkedKey.fill(0);
+		const test = isTestNetwork(networkPolicy);
 		try {
 			admission = admitDataFolder(folder, { nativeBinding });
 		} catch (error) {
@@ -1243,6 +1258,8 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		const snapshots = { directory: path.join(folder, SNAPSHOTS), create: true, clock };
 		// An interrupted first run has no identity yet, and nothing worth a copy.
 		const established = existing && hasIdentity(store);
+		const otherHubs = existing && otherHubsFolder(store, { test, established });
+		if (otherHubs) throw new HubSessionError(otherHubs);
 		if (established) {
 			store.enableSnapshots(snapshots);
 			// Before migrating: an upgrade may need their room, and a refused one must not keep them.
@@ -1261,6 +1278,7 @@ export async function openHubSession(options: HubSessionOptions): Promise<HubSes
 		} finally {
 			auditKey.fill(0);
 		}
+		if (test) markTestHub(store, audit, clock);
 		code = "IDENTITY_UNAVAILABLE";
 		assertIdentityKept(store);
 		identity = await HubIdentity.loadOrCreate(store, masterKey);

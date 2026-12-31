@@ -27,6 +27,8 @@ const DENIAL_CODES = [
 	"headers_invalid",
 	"method_override",
 	"account_read_only",
+	// Recorded by the transport for the body of an organize request, never by this policy.
+	"label_change",
 	"ticket_missing",
 	"ticket_off_profile",
 	"ticket_unknown",
@@ -43,6 +45,8 @@ const DENIAL_CODES = [
 	"ticket_unavailable",
 	// Recorded by the guard of a provider request made outside an owner action, never by this policy.
 	"on_demand",
+	// Recorded when the channel refuses a read that this policy allows.
+	"channel_refused",
 	// Recorded in place of an instance's further denials in one hour, never by this policy.
 	"more_unrecorded",
 	"more_than_100",

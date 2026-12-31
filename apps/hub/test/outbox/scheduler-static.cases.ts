@@ -46,11 +46,14 @@ export function schedulerStaticCases(): void {
 			}
 		});
 
-		it("mints broker Date samples only in scheduler-rules.ts", () => {
+		it("mints broker Date samples only in scheduler-rules.ts, for the hub's own Gmail reads", () => {
 			const minting = sources(src)
 				.filter((file) => readFileSync(file, "utf8").includes("observeBrokerDate"))
 				.map(relative);
-			expect(minting).toEqual(["outbox/scheduler-rules.ts"]);
+			expect(minting.sort()).toEqual([
+				"channels/gmail/readback-http.ts",
+				"outbox/scheduler-rules.ts",
+			]);
 		});
 
 		it("keeps the rules pure and the loop independent of the store", () => {

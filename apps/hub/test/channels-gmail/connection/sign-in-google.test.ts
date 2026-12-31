@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { GmailFlowClient } from "../../../src/channels/gmail/connection/google-oauth.ts";
 import { GoogleSignInRequests } from "../../../src/channels/gmail/connection/google-requests.ts";
+import type { WorkScope } from "../../../src/jobs/database.ts";
 import {
 	createGoogleFixture,
 	type GoogleFixture,
@@ -117,7 +118,27 @@ describe("a sign-in against the Google fakes", () => {
 		},
 	);
 
-	it("finishes a running refresh when a second sign-in is refused at its last step", async () => {
+	it.each([
+		[
+			"at its last step",
+			(complete: (scope: WorkScope) => void) => {
+				vi.spyOn(s.f.audit, "append").mockImplementationOnce(() => {
+					throw new Error("DYTEST store failure");
+				});
+				s.signIn.write(complete);
+			},
+			"UNAVAILABLE",
+		],
+		[
+			"by whoever asked for it, after its last step",
+			(complete: (scope: WorkScope) => void) =>
+				s.signIn.write((scope) => {
+					complete(scope);
+					throw new Error("DYTEST late refusal");
+				}),
+			"DYTEST late refusal",
+		],
+	])("finishes a running refresh when a second sign-in is refused %s", async (...[, run, code]) => {
 		const { accountId } = await consented();
 		s.complete(s.approval(s.review()));
 		await settle();
@@ -130,10 +151,8 @@ describe("a sign-in against the Google fakes", () => {
 		const tokens = await google.run(async () => {
 			const refreshing = s.tokens(accountId, s.signIn.clients.refresh);
 			await expect.poll(() => google.requests.length, SOCKET_WAIT).toBe(sent + 1);
-			vi.spyOn(s.f.audit, "append").mockImplementationOnce(() => {
-				throw new Error("DYTEST store failure");
-			});
-			expect(() => s.complete(s.approval(review))).toThrow("UNAVAILABLE");
+			const context = s.approval(review);
+			expect(() => run((scope) => s.signIn.complete(scope, context))).toThrow(code);
 			answer.resolve();
 			return refreshing;
 		});

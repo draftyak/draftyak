@@ -164,6 +164,16 @@ const triggers = {
 		end: lost,
 		run: account({ status: "credential_lost", deletionDeadline: 4_000_000_000_000 }),
 	},
+	"the provider refuses the account's sign-in for good": {
+		end: lost,
+		run: ({ accounts, p }, scope, { binding }) =>
+			accounts.loseCredentials(
+				scope,
+				native.owner(p.f.native),
+				binding.accountId,
+				4_000_000_000_000,
+			),
+	},
 	"the credential is revoked": { end: lost, run: invalidated("revoke") },
 	"the credential is disconnected": { end: lost, run: invalidated("disconnect") },
 	"the credential is deleted": { end: lost, run: invalidated("delete") },

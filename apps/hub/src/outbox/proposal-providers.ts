@@ -1,4 +1,3 @@
-import { isMessageId } from "@draftyak/mime";
 import type { Account } from "@draftyak/protocol/entities/account";
 import { oneLine } from "@draftyak/protocol/entities/common";
 import type { ChatDraftContent } from "@draftyak/protocol/entities/draft";
@@ -24,6 +23,7 @@ import { assertStoreTransaction, type SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/account-ref.ts";
 import { NativeMetadataStore } from "../sync/apply.ts";
 import { type NativeChatConversation, NativeChatStore } from "../sync/chat-store.ts";
+import { messageIds } from "../sync/own-mail.ts";
 import { NativeParsedStore } from "../sync/parsed.ts";
 import { NativeRawStore } from "../sync/raw-store.ts";
 import type { NativeProposalFacts, NativeProposalProviders } from "./propose.ts";
@@ -54,16 +54,10 @@ const original = Object.freeze({
 	destroyRevisions: NativeDraftRevisions.prototype.destroy,
 });
 
-/** The usable ids in a header, without the comments that may stand between them. */
-const messageIds = (header = ""): readonly string[] =>
-	header
-		.replace(/\([^()]*\)/g, " ")
-		.match(/<[^<>\s]+>/g)
-		?.filter(isMessageId) ?? [];
-
 /**
  * As RFC 5322, 3.6.4 has it. A mail without a usable id of its own is answered by its thread and
- * its references alone. A long thread keeps its first message and its latest ones.
+ * its references alone. A long thread keeps its first message and its latest ones. Mail that the
+ * owner has sent to the thread since stays out: it may have gone to other people.
  */
 function threading({ threadId, mail }: AnsweredMail): Omit<EmailFacts, "from"> {
 	const own = messageIds(mail.messageId);
@@ -203,8 +197,8 @@ export function createNativeProposalProviders(
 			if (from.account.channel !== "email") return undefined;
 			const answered = conversationId === null ? null : original.answered.call(replies, tx, bound);
 			const thread = answered === null ? { references: [] } : threading(answered);
-			const inboundWatermark =
-				answered === null ? null : watermarkMicros("email", String(answered.newestInbound));
+			const newest = answered?.newestInbound ?? null;
+			const inboundWatermark = newest === null ? null : watermarkMicros("email", String(newest));
 			if (inboundWatermark === undefined) return undefined;
 			return {
 				...common,

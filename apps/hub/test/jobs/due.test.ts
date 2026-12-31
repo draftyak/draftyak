@@ -133,6 +133,19 @@ describe("JobQueue.due", () => {
 		expect(taken.filter((id) => id === undefined).length).toBeGreaterThan(8);
 	});
 
+	it("names a job that nothing put off although the clock was set back, and no time for it", () => {
+		add(100);
+		f.clock.wall += 20_000;
+		fail(claim(), 0);
+		add(110, { accountId: OTHER });
+		add(120, { accountId: THIRD });
+		fail(claim(THIRD), 5_000);
+		f.clock.wall -= 20_000;
+		expect(ids(due())).toEqual([testId(100), testId(110)]);
+		expect(due().nextAt).toBe(f.clock.wall + 25_000);
+		expect([claim(), claim(OTHER)].map(({ job }) => job.id)).toEqual([testId(100), testId(110)]);
+	});
+
 	it("doesn't let an account with a thousand due jobs hide the others", () => {
 		f.database.write((scope) => {
 			for (let n = 0; n < 1_000; n++) f.queue.enqueue(scope, input(1_000 + n));
@@ -170,7 +183,8 @@ describe("JobQueue.due", () => {
 		f.clock.wall = start + 1_000 + JOB_LEASE_MS;
 		expect(due()).toMatchObject({ jobs: [{ accountId: ACCOUNT }], nextAt: f.clock.wall });
 		f.database.write((scope) => f.queue.recover(scope));
-		expect(ids(due())).toEqual([testId(101), testId(110)]);
+		// Taken back, a job is as due as it was, and so before one that was put off since.
+		expect(ids(due())).toEqual([testId(110), testId(101)]);
 		expect(due().nextAt).toBe(start + 50_000);
 	});
 

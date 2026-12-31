@@ -8,7 +8,7 @@ import {
 	type GmailFlowClientRequest,
 	type GmailFlowRelayRequest,
 } from "@draftyak/protocol/oauth-relay";
-import { NativeAccounts } from "../../../accounts/records.ts";
+import { type EndAccountSends, NativeAccounts } from "../../../accounts/records.ts";
 import type { AuditChain } from "../../../audit/chain.ts";
 import type { Authorizer } from "../../../authz/authorizer.ts";
 import { AuthzError } from "../../../authz/errors.ts";
@@ -20,9 +20,10 @@ import type { DeviceGrant } from "../../../identity/devices.ts";
 import { WorkDatabase, type WorkScope } from "../../../jobs/database.ts";
 import { MAX_WAIT_MS, systemClock, type TimerClock } from "../../../kernel/clock.ts";
 import { newId } from "../../../kernel/ids.ts";
+import { endNativeAccountSends } from "../../../outbox/void-triggers.ts";
 import type { EgressPolicy } from "../../../plugins/broker/network/index.ts";
 import type { HubStore, SqlReader, SqlTransaction } from "../../../store/store.ts";
-import { GmailAccountClients } from "./account-clients.ts";
+import { type GmailAccountClientOptions, GmailAccountClients } from "./account-clients.ts";
 import { FlowAccounts, type GmailInstallation } from "./flow-accounts.ts";
 import {
 	connectFlow,
@@ -78,6 +79,7 @@ export interface GmailSignInOptions {
 	readonly authorizer: Authorizer;
 	readonly google: Pick<GoogleSignInRequests, "exchange" | "address" | "revoke">;
 	readonly egressPolicy: EgressPolicy;
+	readonly withOutbox: GmailAccountClientOptions["withOutbox"];
 	/** A flow can't end in a connection without both of these, so none starts without them. */
 	readonly installations?: GmailInstallations | undefined;
 	readonly approvals?: GmailConnectApprovals | undefined;
@@ -173,36 +175,47 @@ export class GmailSignIn {
 	readonly #clock: TimerClock;
 	readonly #database: WorkDatabase;
 	readonly #accounts: FlowAccounts;
+	readonly #events: EventLog;
+	/** What `complete` leaves for the end of the transaction it ran in. */
+	readonly #last = new WeakMap<WorkScope, () => void>();
 	readonly #closing = new AbortController();
 	readonly #tasks = new Set<Promise<void>>();
 	/** Each connected mailbox's client, and the refresh built on it. */
 	readonly clients: GmailAccountClients;
 	#flow: Flow | undefined;
+	/** Set during the acceptance of a sign-in that takes the right to send from an account. */
+	#endSends: EndAccountSends | undefined;
 
 	constructor(options: GmailSignInOptions) {
-		const { store, vault, audit, egressPolicy, clock = systemClock } = options;
+		const { store, vault, audit, egressPolicy, withOutbox, clock = systemClock } = options;
 		const now = (): number => clock.wallMs();
 		this.#options = Object.freeze({ ...options });
 		this.#clock = clock;
 		this.#database = new WorkDatabase(store);
 		const events = new EventLog(this.#database, now);
+		this.#events = events;
 		this.clients = new GmailAccountClients({
 			store,
 			vault,
 			database: this.#database,
 			events,
+			audit,
+			withOutbox,
 			egressPolicy,
 			now,
 		});
 		this.#accounts = new FlowAccounts(
 			this.#database,
-			new NativeAccounts(this.#database, events, audit, now),
+			new NativeAccounts(this.#database, events, audit, now, (sql, accountId) =>
+				(this.#endSends ?? refuseFlow("UNAVAILABLE"))(sql, accountId),
+			),
 			this.clients,
 		);
-		this.write((_scope, sql) => {
+		this.#write((scope, sql) => {
 			for (const left of interruptFlows(sql)) {
 				if (left.reason === "interrupted") this.#audit(sql, left, "ended.interrupted", HUB);
 				if (left.cleanup !== "none") this.#audit(sql, left, `cleanup.${left.cleanup}`, HUB);
+				this.#changed(scope, left);
 			}
 		});
 	}
@@ -210,8 +223,11 @@ export class GmailSignIn {
 	start(peer: NativeDevicePeer, raw: unknown): GmailFlowStatus {
 		const input = readFlowStart(raw);
 		return this.#run(() => {
+			// Messages that were left waiting end only for a device that may connect accounts.
+			this.#options.store.read((sql) => this.#admit(sql, peer));
+			this.clients.credentials.endLeftSends();
 			const previous = this.#flow;
-			const flow = this.write((scope, sql): Flow => {
+			const flow = this.#write((scope, sql): Flow => {
 				const grant = this.#admit(sql, peer);
 				const { installations, approvals } = this.#options;
 				const installation = approvals && installations?.current(sql);
@@ -219,7 +235,7 @@ export class GmailSignIn {
 				if (previous !== undefined) {
 					// Until a revoke has been answered it could also end what a new flow is given.
 					if (isLive(previous) || previous.busy) return refuseFlow("UNAVAILABLE");
-					if (!previous.saved) this.#saveEnd(sql, previous);
+					if (!previous.saved) this.#saveEnd(scope, sql, previous);
 				}
 				const createdAt = this.#clock.wallMs();
 				const { deviceId, userId } = grant;
@@ -232,6 +248,7 @@ export class GmailSignIn {
 					expiresAt: createdAt + GMAIL_FLOW_TTL_MS,
 				});
 				this.#audit(sql, row, "started", { kind: "device", id: deviceId });
+				this.#changed(scope, row);
 				return {
 					row,
 					device: grant,
@@ -342,11 +359,16 @@ export class GmailSignIn {
 		return this.#run(() => this.#authorization(flow));
 	}
 
+	/** Also after the flow ended: whoever still asks for its approval learns that it is stale. */
+	keeps(accountId: string): boolean {
+		return this.#flow?.row.accountId === accountId;
+	}
+
 	/** What `account.connect` asks the owner to approve for the flow's account. */
 	review(peer: NativeDevicePeer, accountId: string): GmailConnectReview {
 		return this.#run(() => {
 			const flow = this.#flow;
-			const found = this.write((scope, sql) => {
+			const found = this.#write((scope, sql) => {
 				const grant = this.#admit(sql, peer);
 				if (flow?.row.accountId !== accountId || !sameDevice(flow.device, grant))
 					return refuseFlow("NOT_FOUND");
@@ -373,16 +395,28 @@ export class GmailSignIn {
 		});
 	}
 
-	/** The transaction an approval is accepted in, so that `complete` can share it. */
+	/**
+	 * The transaction an approval is accepted in, so that `complete` can share it. What still waits to
+	 * be sent from an account that may only read from now on ends in it.
+	 */
 	write<T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T {
-		return this.#database.write((scope) => work(scope, this.#database.sql(scope)));
+		const row = this.#flow?.row;
+		if (row === undefined || row.reconnect === 0 || row.mode === "full") return this.#write(work);
+		return this.#options.withOutbox((outbox) => {
+			this.#endSends = endNativeAccountSends(outbox);
+			try {
+				return this.#write(work);
+			} finally {
+				this.#endSends = undefined;
+			}
+		});
 	}
 
 	/**
 	 * Turns the approved flow into the connection: account, tokens and client in the caller's
 	 * transaction, or none of them. Everything the owner approved is worked out again here.
-	 * This has to be the last step of that transaction: replacing the tokens stops a refresh that
-	 * is running, and a later failure would roll the tokens back but not the refresh.
+	 * The tokens follow when the caller is done: replacing them stops a refresh that is running, and
+	 * a later refusal would roll the tokens back but not the refresh.
 	 */
 	complete(scope: WorkScope, context: AdminAcceptContext): void {
 		try {
@@ -417,8 +451,13 @@ export class GmailSignIn {
 			this.#audit(sql, row, "connected", actor);
 			if (cleanup !== "none") this.#audit(sql, row, `cleanup.${cleanup}`, HUB);
 			this.#checkApprover(sql, flow, facts.peer);
-			// Last, after everything that can refuse the approval.
-			this.#accounts.storeTokens(scope, row, tokens);
+			this.#last.set(scope, () => {
+				try {
+					this.#accounts.storeTokens(scope, row, tokens);
+				} catch (error) {
+					throw flowError(error);
+				}
+			});
 			flow.committing = true;
 			queueMicrotask(() => this.#confirm(flow));
 		} catch (error) {
@@ -446,6 +485,13 @@ export class GmailSignIn {
 		return "[REDACTED]";
 	}
 
+	#write<T>(work: (scope: WorkScope, sql: SqlTransaction) => T): T {
+		return this.#database.write((scope) => {
+			const result = work(scope, this.#database.sql(scope));
+			this.#last.get(scope)?.();
+			return result;
+		});
+	}
 	#run<T>(work: () => T): T {
 		try {
 			if (this.#closing.signal.aborted) return refuseFlow("UNAVAILABLE");
@@ -524,6 +570,17 @@ export class GmailSignIn {
 		});
 	}
 
+	/** Tells the app to ask again. The flow's account may not exist yet, so only the ids name it. */
+	#changed(scope: WorkScope, row: Pick<FlowRow, "userId" | "accountId">): void {
+		this.#events.append(scope, {
+			userId: row.userId,
+			accountId: null,
+			dataClass: "gmail.metadata",
+			kind: "accounts.changed",
+			ids: [row.accountId],
+		});
+	}
+
 	#authorization(flow: Flow): GmailFlowAuthorization {
 		const { row, client, redirectUri, proof } = flow;
 		if (
@@ -593,10 +650,12 @@ export class GmailSignIn {
 		to: "exchanging" | "review",
 	): GmailFlowReason | undefined {
 		try {
-			return this.write((scope, sql) => {
+			return this.#write((scope, sql) => {
 				const reason = this.#blocked(scope, sql, flow);
 				if (reason !== undefined) return reason;
-				return moveFlow(sql, flow.row.id, from, to) ? undefined : "store-failed";
+				if (!moveFlow(sql, flow.row.id, from, to)) return "store-failed";
+				this.#changed(scope, flow.row);
+				return undefined;
 			});
 		} catch {
 			return "store-failed";
@@ -673,7 +732,7 @@ export class GmailSignIn {
 	}
 	#save(flow: Flow): void {
 		try {
-			this.write((_scope, sql) => this.#saveEnd(sql, flow));
+			this.#write((scope, sql) => this.#saveEnd(scope, sql, flow));
 			flow.saved = true;
 		} catch {
 			flow.saved = false;
@@ -687,15 +746,17 @@ export class GmailSignIn {
 		flow.url = undefined;
 		flow.tokens = undefined;
 	}
-	#saveEnd(sql: SqlTransaction, flow: Flow): void {
+	#saveEnd(scope: WorkScope, sql: SqlTransaction, flow: Flow): void {
 		const { row, reason, cleanup } = flow;
 		if (reason === null) return;
-		if (failFlow(sql, row.id, reason, cleanup)) {
+		let changed = failFlow(sql, row.id, reason, cleanup);
+		if (changed) {
 			const actor = reason === "cancelled" ? ({ kind: "device", id: row.deviceId } as const) : HUB;
 			this.#audit(sql, row, `ended.${reason}`, actor);
-		} else if (cleanup !== "pending") settleFlow(sql, row.id, cleanup);
+		} else if (cleanup !== "pending") changed = settleFlow(sql, row.id, cleanup);
 		if (cleanup !== "pending" && cleanup !== "none")
 			this.#audit(sql, row, `cleanup.${cleanup}`, HUB);
+		if (changed) this.#changed(scope, row);
 	}
 	/** Revokes what a failed new connection was given, unless a connected mailbox can depend on it. */
 	async #settle(flow: Flow): Promise<void> {
@@ -706,7 +767,7 @@ export class GmailSignIn {
 		else {
 			let cleanup: GmailFlowCleanup = "unconfirmed";
 			try {
-				const sharing = this.write((scope) =>
+				const sharing = this.#write((scope) =>
 					this.#accounts.sharing(scope, row, client.clientId, address),
 				);
 				if (sharing !== undefined) cleanup = sharing;
@@ -759,7 +820,7 @@ export class GmailSignIn {
 			if (this.#remainingMs(flow) === 0) return this.#end(flow, "expired");
 			let reason: GmailFlowReason | undefined;
 			try {
-				reason = this.write((scope, sql) => this.#blocked(scope, sql, flow));
+				reason = this.#write((scope, sql) => this.#blocked(scope, sql, flow));
 			} catch {
 				reason = "store-failed";
 			}

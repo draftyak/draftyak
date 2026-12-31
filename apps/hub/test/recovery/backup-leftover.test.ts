@@ -18,9 +18,12 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import {
+	clearBackupLeftovers,
 	clearRestoreLeftover,
+	createBackupFolder,
 	inspectRestoreDestination,
 	newRestoreStageName,
+	removeBackupFolder,
 } from "../../src/recovery/backup-leftover.ts";
 
 afterEach(() => {
@@ -245,4 +248,104 @@ it("removes mk.recovery first, and is accepted again wherever it stops", async (
 		"image.db",
 		STAGE,
 	]);
+});
+
+const COPY = ".backup-image-a1B2c3";
+const OTHERS = [".backup-image-000000", ".backup-image-zZ9y8X"];
+const image: Tree = { "image.db": "image", "image.db-wal": "wal" };
+const within = (folder: string, held: Tree): Tree =>
+	Object.fromEntries(Object.entries(held).map(([name, content]) => [`${folder}/${name}`, content]));
+/** A hub, and a restore's stage, which only the next restore may remove. */
+const hub: Tree = { ...complete, "draftyak.db": "database", "snapshots/": "" };
+
+it("removes every copy that interrupted backups left, and nothing else", () => {
+	const near: Tree = {
+		".backup-image-a1B2c/image.db": "too short",
+		".backup-image-a1B2c34/image.db": "too long",
+		".backup-image-a1B2c_/image.db": "another sign",
+		"old.backup-image-a1B2c3/image.db": "a prefix",
+	};
+	const files = ["template.db", "content.db", "image.db"].flatMap((name) =>
+		["", "-wal", "-shm", "-journal"].map((suffix) => [name + suffix, "copy"]),
+	);
+	const folder = destination({
+		...hub,
+		...near,
+		...within(COPY, Object.fromEntries(files)),
+		// Cut short while it was being made, and while it was being removed.
+		[`${OTHERS[0]}/`]: "",
+		[`${OTHERS[1]}/content.db-wal`]: "wal",
+	});
+	const kept = contents(destination({ ...hub, ...near }));
+	for (let pass = 0; pass < 2; pass++) {
+		expect(clearBackupLeftovers(folder)).toBe(true);
+		expect(contents(folder)).toEqual(kept);
+	}
+});
+
+it("leaves a running backup's copy alone until that backup is over", () => {
+	const folder = destination({ ...hub, ...within(COPY, image) });
+	const running = createBackupFolder(folder);
+	put(running, "image.db", "image");
+	const kept = contents(
+		destination({ ...hub, ...within(path.basename(running), { "image.db": "image" }) }),
+	);
+	expect(clearBackupLeftovers(folder)).toBe(false);
+	expect(() => removeBackupFolder(running)).toThrow();
+	expect(clearBackupLeftovers(folder)).toBe(false);
+	expect(contents(folder)).toEqual(kept);
+	rmSync(path.join(running, "image.db"));
+	removeBackupFolder(running);
+	expect(clearBackupLeftovers(folder)).toBe(true);
+	expect(contents(folder)).toEqual(contents(destination(hub)));
+});
+
+it("removes what a backup was making when the hub stopped", async () => {
+	const folder = destination(hub);
+	put(createBackupFolder(folder), "image.db", "image");
+	vi.resetModules();
+	const restarted = await import("../../src/recovery/backup-leftover.ts");
+	expect(restarted.clearBackupLeftovers).not.toBe(clearBackupLeftovers);
+	expect(restarted.clearBackupLeftovers(folder)).toBe(true);
+	expect(contents(folder)).toEqual(contents(destination(hub)));
+});
+
+it.each([".DS_Store", "more/image.db"])("removes a copy beside a foreign %s", (name) => {
+	const foreign: Tree = { [name]: "foreign" };
+	const folder = destination({ ...hub, ...within(COPY, { ...image, ...foreign }) });
+	expect(clearBackupLeftovers(folder)).toBe(true);
+	expect(contents(folder)).toEqual(contents(destination({ ...hub, ...within(COPY, foreign) })));
+});
+
+it.each<[string, (folder: string) => void]>([
+	[
+		"whose copy has a second name",
+		(folder) => linkSync(path.join(folder, COPY, "image.db"), path.join(folder, "second-name")),
+	],
+	["with a folder in place of a copy", (folder) => put(folder, `${COPY}/template.db/`, "")],
+	[
+		"that is a file",
+		(folder) => {
+			renameSync(path.join(folder, COPY), path.join(folder, "elsewhere"));
+			put(folder, COPY, "file");
+		},
+	],
+])("reports a backup's folder %s and removes all others", (_name, change) => {
+	const folder = destination({ ...hub, ...within(COPY, image) });
+	change(folder);
+	const kept = contents(folder);
+	for (const other of OTHERS)
+		for (const [name, content] of Object.entries(within(other, image))) put(folder, name, content);
+	expect(() => clearBackupLeftovers(folder)).toThrow("Restore destination refused");
+	expect(contents(folder)).toEqual(kept);
+});
+
+it("reports a backup's folder that is a link, and touches nothing behind it", () => {
+	const folder = destination({ ...hub, ...within(COPY, image) });
+	const outside = path.join(path.dirname(folder), "outside");
+	renameSync(path.join(folder, COPY), outside);
+	symlinkSync(outside, path.join(folder, COPY), "junction");
+	expect(() => clearBackupLeftovers(folder)).toThrow("Restore destination refused");
+	expect(contents(outside)).toEqual(image);
+	expect(lstatSync(path.join(folder, COPY)).isSymbolicLink()).toBe(true);
 });

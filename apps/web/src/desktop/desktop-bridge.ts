@@ -10,7 +10,10 @@ export type DesktopOperation =
 	| "pageConversations"
 	| "pageMessages"
 	| "getMessageBody"
+	| "searchMail"
 	| "pageAccounts"
+	/** How current the mail of each Gmail mailbox is. */
+	| "pageMailboxes"
 	| "getAccount"
 	| "getSchedulingNotice"
 	| "acknowledgeSchedulingNotice"
@@ -24,7 +27,11 @@ export type DesktopOperation =
 	| "discardDraft"
 	| "requestDraftSend"
 	| "pageOutboxItems"
-	| "getOutboxItem";
+	| "getOutboxItem"
+	/** The native app then carries the sign-in on itself: client file, browser and callback. */
+	| "startGmailFlow"
+	| "getGmailFlow"
+	| "cancelGmailFlow";
 
 export interface DesktopCall {
 	readonly operation: DesktopOperation;
@@ -35,7 +42,10 @@ export interface DesktopCall {
 	 * for a draft's revisions, the number of the one before it. Null for every other call.
 	 */
 	readonly before: string | null;
-	/** Owner settings or a change to a draft as the typed client serialized it; null otherwise. */
+	/**
+	 * Owner settings, a search or a change to a draft as the typed client serialized it, or a Gmail
+	 * sign-in's choices as JSON; null for every other operation.
+	 */
 	readonly body: Uint8Array | null;
 }
 
@@ -54,6 +64,10 @@ export type DesktopReview =
 	| {
 			readonly kind: "plugin.install" | "plugin.upgrade";
 			readonly ids: readonly [plugin: string, version: string];
+	  }
+	| {
+			readonly kind: "account.connect" | "account.disconnect";
+			readonly ids: readonly [account: string];
 	  };
 
 /**
@@ -61,6 +75,10 @@ export type DesktopReview =
  * the native work and its cleanup end, also once its signal has aborted.
  */
 export interface DesktopBridge {
+	/**
+	 * Fails when the hub takes too long. After a minute the page goes on without the answer to a
+	 * sign-in's start or cancellation.
+	 */
 	request(call: DesktopCall, signal: AbortSignal): Promise<DesktopReply>;
 	/** Passes on each event frame as received text. */
 	subscribe(

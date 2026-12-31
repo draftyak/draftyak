@@ -14,11 +14,10 @@ import {
 	cleanupFixtures,
 	deferred,
 	fakeClock,
-	gmail,
 	keptValue,
 	keyValue,
 	slack,
-	token,
+	slackValue,
 	vaultFixture,
 } from "./helpers.ts";
 
@@ -27,7 +26,7 @@ const MINUTE = 60_000;
 async function clocked() {
 	const time = fakeClock();
 	const f = await vaultFixture({ clock: time.clock });
-	const until = (ms: number) => token(time.state.wall + ms);
+	const until = (ms: number) => slackValue(time.state.wall + ms);
 	return { ...time, f, until };
 }
 const counting = (next: () => CredentialValue) => {
@@ -44,7 +43,7 @@ const counting = (next: () => CredentialValue) => {
 describe("early refresh on an injected clock", () => {
 	it("refreshes a read inside its window and leaves values outside it alone", async () => {
 		const { f, until, advance } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(20 * MINUTE),
 			reference = f.create(owner, current),
 			rotated = until(60 * MINUTE),
@@ -107,7 +106,7 @@ describe("early refresh on an injected clock", () => {
 	});
 	it("refuses malformed windows and refreshed values that are already expired", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(MINUTE),
 			reference = f.create(owner, current),
 			adapter = counting(() => until(0));
@@ -137,7 +136,7 @@ describe("early refresh on an injected clock", () => {
 		"lets a use of a value that has not expired run on while an early refresh is %s",
 		async (outcome) => {
 			const { f, until } = await clocked(),
-				owner = gmail(),
+				owner = slack(),
 				reference = f.create(owner, until(20 * MINUTE)),
 				started = deferred<void>(),
 				gate = deferred<void>(),
@@ -182,7 +181,7 @@ describe("early refresh on an injected clock", () => {
 	);
 	it("ends uses of a value that has not expired when an early refresh gets invalid_grant", async () => {
 		const { f, until } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			reference = f.create(owner, until(20 * MINUTE)),
 			started = deferred<void>(),
 			gate = deferred<void>();
@@ -220,7 +219,7 @@ describe("early refresh on an injected clock", () => {
 	});
 	it("still ends uses of a value that has expired when its refresh starts", async () => {
 		const { f, until, advance } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			reference = f.create(owner, until(MINUTE)),
 			started = deferred<void>(),
 			gate = deferred<void>(),
@@ -253,7 +252,7 @@ describe("early refresh on an injected clock", () => {
 describe("refresh failures and limits", () => {
 	it("ends a refresh that never settles at its time limit and releases the credential", async () => {
 		const { f, until, advance, waits } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(0),
 			reference = f.create(owner, current),
 			started = deferred<void>();
@@ -308,7 +307,7 @@ describe("refresh failures and limits", () => {
 	});
 	it("keeps the time limit when the wall clock moves back", async () => {
 		const { f, until, advance, state } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(0),
 			reference = f.create(owner, current),
 			started = deferred<void>();
@@ -335,7 +334,7 @@ describe("refresh failures and limits", () => {
 	});
 	it("keeps the time limit on the wall clock when the monotonic clock stalls", async () => {
 		const { f, until, state, fire } = await clocked(),
-			owner = gmail(),
+			owner = slack(),
 			current = until(0),
 			reference = f.create(owner, current),
 			started = deferred<void>();
@@ -390,8 +389,8 @@ describe("refresh failures and limits", () => {
 						: time.clock.after(ms, signal),
 			};
 			const f = await vaultFixture({ clock }),
-				owner = gmail(),
-				current = token(time.state.wall),
+				owner = slack(),
+				current = slackValue(time.state.wall),
 				reference = f.create(owner, current),
 				started = deferred<void>();
 			let signal: AbortSignal | undefined;
@@ -439,10 +438,10 @@ describe("refresh failures and limits", () => {
 			after: time.clock.after,
 		};
 		const f = await vaultFixture({ clock }),
-			owner = gmail(),
-			current = token(time.state.wall),
+			owner = slack(),
+			current = slackValue(time.state.wall),
 			reference = f.create(owner, current),
-			adapter = counting(() => token(time.state.wall + 60 * MINUTE));
+			adapter = counting(() => slackValue(time.state.wall + 60 * MINUTE));
 		armed = true;
 		const failure = await f.vault
 			.withCredential(
@@ -460,8 +459,8 @@ describe("refresh failures and limits", () => {
 	});
 	it("fails every caller queued behind a failing refresh and runs the adapter once", async () => {
 		const f = await vaultFixture(),
-			owner = gmail(),
-			current = token(),
+			owner = slack(),
+			current = slackValue(0),
 			reference = f.create(owner, current),
 			started = deferred<void>(),
 			gate = deferred<CredentialValue>();
@@ -494,13 +493,13 @@ describe("refresh failures and limits", () => {
 	});
 	it("lets two credentials refresh at the same time", async () => {
 		const f = await vaultFixture(),
-			first = gmail(),
-			second = gmail(),
-			firstRef = f.create(first, token()),
-			secondRef = f.create(second, token()),
+			first = slack(),
+			second = slack(),
+			firstRef = f.create(first, slackValue(0)),
+			secondRef = f.create(second, slackValue(0)),
 			firstStarted = deferred<void>(),
 			firstGate = deferred<CredentialValue>(),
-			rotated = token(Date.now() + 60 * MINUTE);
+			rotated = slackValue(Date.now() + 60 * MINUTE);
 		const pending = f.vault.withCredential(
 			firstRef,
 			first,
@@ -522,24 +521,24 @@ describe("refresh failures and limits", () => {
 				(value) => value,
 			),
 		).resolves.toEqual(rotated);
-		const last = token(Date.now() + 60 * MINUTE);
+		const last = slackValue(Date.now() + 60 * MINUTE);
 		firstGate.resolve(last);
 		await expect(pending).resolves.toEqual(last);
 	});
 	it.each([
 		["a value of another kind", () => keyValue()],
-		["an extra key", () => ({ ...token(Date.now() + MINUTE), scope: "DYTEST" })],
+		["an extra key", () => ({ ...slackValue(Date.now() + MINUTE), scope: "DYTEST" })],
+		["a missing key", () => ({ kind: "slack-token", accessToken: canary() })],
 		[
-			"a missing key",
-			() => ({ kind: "gmail-oauth", accessToken: canary(), expiresAt: Date.now() + MINUTE }),
+			"a control character",
+			() => ({ ...slackValue(Date.now() + MINUTE), accessToken: "DYTEST\n" }),
 		],
-		["a control character", () => ({ ...token(Date.now() + MINUTE), accessToken: "DYTEST\n" })],
-		["an expiry in the past", () => token(Date.now() - 1)],
+		["an expiry in the past", () => slackValue(Date.now() - 1)],
 		["a non-object", () => "DYTEST"],
 	])("installs no refreshed value with %s", async (_, next) => {
 		const f = await vaultFixture(),
-			owner: CredentialBinding = gmail(),
-			current = token(),
+			owner: CredentialBinding = slack(),
+			current = slackValue(0),
 			reference = f.create(owner, current);
 		const failure = await f.vault
 			.withCredential(
@@ -557,11 +556,11 @@ describe("refresh failures and limits", () => {
 	});
 	it("never reads an accessor on a refreshed value", async () => {
 		const f = await vaultFixture(),
-			owner = gmail(),
-			reference = f.create(owner, token());
+			owner = slack(),
+			reference = f.create(owner, slackValue(0));
 		let reads = 0;
 		const value = Object.defineProperty(
-			{ kind: "gmail-oauth", accessToken: canary(), refreshToken: canary() },
+			{ kind: "slack-token", accessToken: canary() },
 			"expiresAt",
 			{
 				get() {

@@ -1,5 +1,6 @@
 import { CurrentDraft } from "@draftyak/protocol/draft-read";
 import { Account } from "@draftyak/protocol/entities/account";
+import { EmailConversation } from "@draftyak/protocol/entities/conversation";
 import { OutboxItem, OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import { OwnerSettings } from "@draftyak/protocol/entities/settings";
 import {
@@ -14,6 +15,7 @@ import {
 	DraftSaveResult,
 	DraftSendRequest,
 	DraftSendResult,
+	INBOX_PAGE_ITEMS,
 	INBOX_RESPONSE_BYTES,
 	MessageBody,
 	MessagePage,
@@ -38,6 +40,8 @@ export interface ApiTransport {
 export type ApiConversationPage = ConversationPage;
 export type ApiMessagePage = MessagePage;
 export type ApiMessageBody = MessageBody;
+export type ApiMailSearchPage = components["schemas"]["draftyak.native.MailSearchPage"];
+export type ApiMailSearchHit = ApiMailSearchPage["hits"][number];
 
 export type ApiOwnerSettings = components["schemas"]["draftyak.entities.OwnerSettings"];
 export type ApiAccountRecord = components["schemas"]["draftyak.native.AccountRecord"];
@@ -99,6 +103,16 @@ export interface ApiClient {
 		options?: ApiCallOptions,
 	): Promise<ApiMessagePage>;
 	getMessageBody(messageId: string, options?: ApiCallOptions): Promise<ApiMessageBody>;
+	/**
+	 * The mail that has every word of the query, the newest first. An older page of the same query
+	 * starts at the nextBefore of the page before it. The query is sent in the body alone.
+	 */
+	searchMail(
+		accountId: string,
+		query: string,
+		before?: string | null,
+		options?: ApiCallOptions,
+	): Promise<ApiMailSearchPage>;
 	getOwnerSettings(options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	putOwnerSettings(value: unknown, options?: ApiCallOptions): Promise<ApiOwnerSettings>;
 	getAccount(accountId: string, options?: ApiCallOptions): Promise<ApiAccountRecord>;
@@ -157,6 +171,7 @@ export interface ApiClient {
 }
 
 const SETTINGS_BYTES = 4096;
+const SEARCH_REQUEST_BYTES = 4096;
 const ACCOUNT_BYTES = 1_048_576;
 const SCHEDULING_BYTES = 4096;
 const SCHEDULED_SENDS_BYTES = 262_144;
@@ -296,6 +311,77 @@ function messagePage(
 	if (page.conversationId !== conversationId || !continues(rows, before, page.nextBefore))
 		return fail("CLIENT_INVALID_RESPONSE");
 	return page;
+}
+
+/** A cursor of a search is one of a list, and then the seal of its query. */
+const SEAL = /\.[0-9a-f]{32}$/;
+function searchCursor(value: unknown, code: ApiClientErrorCode): string | null {
+	if (value === null) return null;
+	return typeof value === "string" &&
+		SEAL.test(value) &&
+		PageCursor.safeParse(value.replace(SEAL, "")).success
+		? value
+		: fail(code);
+}
+
+function instant(value: unknown): number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+		? value
+		: fail("CLIENT_INVALID_RESPONSE");
+}
+
+function searchPlace(value: unknown): ApiMailSearchHit["place"] {
+	if (value === null) return null;
+	const place = fields(value, ["field", "before", "match", "after", "untrusted"]);
+	const text = (part: unknown): string =>
+		typeof part === "string" && part.length <= 256 ? part : fail("CLIENT_INVALID_RESPONSE");
+	const field = (["text", "people", "subject"] as const).find((name) => name === place.field);
+	if (field === undefined || place.untrusted !== true) return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		field,
+		before: text(place.before),
+		match: text(place.match),
+		after: text(place.after),
+		untrusted: true,
+	};
+}
+
+function searchHit(value: unknown, accountId: string): ApiMailSearchHit {
+	const hit = fields(value, ["messageId", "sentAt", "conversation", "place"]);
+	const conversation = EmailConversation.parse(hit.conversation);
+	const sentAt = instant(hit.sentAt);
+	if (conversation.accountId !== accountId || (conversation.lastMessageAt ?? -1) < sentAt)
+		return fail("CLIENT_INVALID_RESPONSE");
+	return {
+		messageId: identifier(hit.messageId, "CLIENT_INVALID_RESPONSE"),
+		sentAt,
+		conversation: conversation as ApiMailSearchHit["conversation"],
+		place: searchPlace(hit.place),
+	};
+}
+
+function searchPage(value: unknown, accountId: string, before: string | null): ApiMailSearchPage {
+	const page = fields(value, ["accountId", "hits", "nextBefore", "oldestAt", "complete"]);
+	const { complete } = page;
+	if (
+		page.accountId !== accountId ||
+		typeof complete !== "boolean" ||
+		!Array.isArray(page.hits) ||
+		page.hits.length > INBOX_PAGE_ITEMS
+	)
+		return fail("CLIENT_INVALID_RESPONSE");
+	const hits = page.hits.map((hit: unknown) => searchHit(hit, accountId));
+	const nextBefore = searchCursor(page.nextBefore, "CLIENT_INVALID_RESPONSE");
+	const rows = hits.map(({ messageId, sentAt }) => ({ id: messageId, at: sentAt }));
+	const inOrder = rows.every((row, index) => {
+		const newer = rows[index - 1];
+		return newer === undefined || row.at < newer.at || (row.at === newer.at && row.id < newer.id);
+	});
+	const place = (cursor: string | null): string | null => cursor?.replace(SEAL, "") ?? null;
+	if (!inOrder || !continues(rows, place(before), place(nextBefore)))
+		return fail("CLIENT_INVALID_RESPONSE");
+	const oldestAt = page.oldestAt === null ? null : instant(page.oldestAt);
+	return { accountId, hits, nextBefore, oldestAt, complete };
 }
 
 function messageBody(value: unknown, messageId: string): ApiMessageBody {
@@ -754,6 +840,38 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
 					client.GET("/api/v1/messages/{messageId}/body", {
 						...(signal === undefined ? {} : { signal }),
 						params: { path: { messageId: id } },
+					}),
+			);
+		},
+		async searchMail(
+			accountId: string,
+			query: string,
+			before: string | null = null,
+			callOptions?: ApiCallOptions,
+		): Promise<ApiMailSearchPage> {
+			const id = identifier(accountId, "CLIENT_INVALID_REQUEST");
+			const from = searchCursor(before, "CLIENT_INVALID_REQUEST");
+			if (typeof query !== "string" || query === "") return fail("CLIENT_INVALID_REQUEST");
+			const prepared = { accountId: id, query, before: from };
+			let body: string;
+			try {
+				body = canonicalize(prepared);
+			} catch {
+				return fail("CLIENT_INVALID_REQUEST");
+			}
+			if (encoder.encode(body).byteLength > SEARCH_REQUEST_BYTES)
+				return fail("CLIENT_INVALID_REQUEST");
+			return request(
+				INBOX_RESPONSE_BYTES,
+				(value) => searchPage(value, id, from),
+				true,
+				callOptions,
+				(client, signal) =>
+					client.POST("/api/v1/search", {
+						...(signal === undefined ? {} : { signal }),
+						body: prepared,
+						bodySerializer: () => body,
+						headers: { "content-type": "application/json" },
 					}),
 			);
 		},

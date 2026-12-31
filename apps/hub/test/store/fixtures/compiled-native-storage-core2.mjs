@@ -34,16 +34,19 @@ const migrations = {
 	gmailcredentials: ["0001_credentials"],
 	gmailpoll: ["0001_poll_journal"],
 	gmailconnections: ["0001_connections"],
+	gmailsends: ["0001_gmail_sends"],
 	contacts: ["0001_known_contacts"],
 	draftruns: ["0001_native_draft_runs"],
 	providerconsents: ["0001_native_provider_consents", "0002_policy_approvals"],
 	hubkeys: ["0001_rotations"],
-	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts"],
-	rawcontent: ["0001_raw", "0002_account_purge"],
+	gmailretention: ["0001_disconnect"],
+	content: ["0001_content", "0002_parsed", "0003_sync", "0004_sync_anchors", "0005_parsed_search", "0006_metadata_receipt", "0007_keep_parsed", "0008_message_tokens", "0009_search_headers", "0010_removed_texts", "0013_own_mail", "0014_message_heads"],
+	rawcontent: ["0001_raw", "0002_account_purge", "0003_sent_id"],
 	chatcontent: ["0001_chat", "0002_message_tokens"],
+	gmailsync: ["0001_sync_state", "0002_rescans", "0003_bodies", "0004_prefetch"],
 };
 const namespaces = Object.keys(migrations);
-const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_message_tokens,chatcontent_messages,chatcontent_threads,content_checkpoints,content_conversations,content_message_tokens,content_messages,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,content_parsed_removed,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,draft_runs,event_meta,events,gmail_account_clients,gmail_connection_flows,gmail_credentials,gmail_poll_journal,hub_identity_rotations,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_auto_drafts,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_provider_consents,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,pending_admin_challenges,pending_admin_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,scheduling_notices,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
+const business = "accounts,approval_challenges,approval_pins,approvals,audit_events,audit_meta,chatcontent_channels,chatcontent_checkpoints,chatcontent_message_tokens,chatcontent_messages,chatcontent_threads,committed_body_evictions,content_checkpoints,content_conversations,content_message_tokens,content_messages,content_own_mail,content_pages,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,content_parsed_messages,content_parsed_removed,credentials,device_authority,device_listener_advertised,device_listener_binds,device_recovery,devices,draft_runs,event_meta,events,gmail_account_clients,gmail_bodies,gmail_connection_flows,gmail_credentials,gmail_disconnects,gmail_poll_journal,gmail_prefetch,gmail_rescan_checks,gmail_rescans,gmail_sync_state,hub_identity_rotations,hub_meta,jobs,jobs_meta,known_contacts,native_admin_challenges,native_admin_operations,native_auto_drafts,native_backup_challenges,native_backup_operations,native_backup_recovery,native_draft_locks,native_draft_revisions,native_drafts,native_gmail_send_receipts,native_gmail_sends,native_provider_consents,native_reply_sources,native_runtime_settings,native_send_attempts,native_slack_send_receipts,outbox,owner_settings,pair_confirm_operations,pending_admin_challenges,pending_admin_operations,plugin_candidates,plugin_generations,plugin_instances,plugin_registry_identities,plugin_versions,rawcontent_chunks,rawcontent_objects,scheduling_notices,sync_page_observations,sync_scan_anchors,sync_scan_pages,sync_scans,users".split(",");
 const bookkeeping = namespaces.flatMap(name => [`_migrations_${name}`, `_migrations_${name}_lock`]);
 const expectedTables = [...business, ...bookkeeping].sort();
 const coreAsset = path.join(stage, "store/migrations/core/0002_native_runtime_state.sql");

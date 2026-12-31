@@ -1,5 +1,5 @@
 import type { DeviceCapability } from "@draftyak/protocol/entities/device";
-import { type ReactElement, type ReactNode, useId } from "react";
+import { type MouseEvent, type ReactElement, type ReactNode, useId } from "react";
 import type { DesktopReview } from "./desktop-bridge.ts";
 import type { DesktopReviewState, DesktopSnapshot } from "./desktop-controller.ts";
 import { mayReview, reviewOf, sameReview } from "./desktop-view.ts";
@@ -17,6 +17,17 @@ export function Fact({
 			<dd>{children}</dd>
 		</div>
 	);
+}
+
+/** WebKit keeps the view in place when a step opens above it, so the focus alone may leave the step out of sight. */
+export function focusInView(target: HTMLElement | null): void {
+	target?.focus();
+	target?.scrollIntoView({ block: "nearest" });
+}
+
+/** For a button that takes another's place: a double click's second press was meant for that one. */
+export function ignoreSecondPress(event: MouseEvent): void {
+	if (event.detail > 1) event.preventDefault();
 }
 
 export function Codes({ values }: { readonly values: readonly string[] }): ReactElement {
@@ -59,12 +70,15 @@ const REVIEW_STATES: Readonly<Record<DesktopReviewState["status"], string>> = {
 	opened: "The review opened in its own window. Nothing changes until you approve it there.",
 	STALE: "This changed after it was shown, so its review was not opened. Check it again.",
 	FORBIDDEN: "The hub does not let this device open the review.",
+	NOT_PROVIDED: "This hub cannot do this yet, so there is no review to open.",
 	UNAVAILABLE: "The review window could not be opened. Try again.",
 };
 const REVIEW_NEEDS: Readonly<Record<DesktopReview["kind"], string>> = {
 	"pair-confirm": "Confirm it on a device that holds every right.",
 	"plugin.install": "Review it on a device that may change hub settings.",
 	"plugin.upgrade": "Review it on a device that may change hub settings.",
+	"account.connect": "Approve it on a device that may change hub settings.",
+	"account.disconnect": "Disconnect it on a device that may change hub settings.",
 };
 
 /** One row's way to the trusted window, which alone shows the statement and asks for the PIN. */

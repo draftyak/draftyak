@@ -185,6 +185,10 @@ describe("starting a reply", () => {
 		const content = { ...revision.content, body: "DYTEST long answer" };
 		const written = saved(own.save(draft.id, 1, content));
 		own.box.changeMode("read_only");
+		const kept = unchanged(() => start(mail.messageId, "reply", own), own);
+		expect(reply(kept, "existing")).toEqual(written);
+		// Earlier versions of the hub stored the mail anew, under other ids.
+		own.box.startOver();
 		expect(unchanged(() => start(mail.messageId, "reply", own), own)).toMatchObject(NOT_FOUND);
 		const { messageId } = await own.box.receive({ providerId: mail.providerId });
 		expect(messageId).not.toBe(mail.messageId);

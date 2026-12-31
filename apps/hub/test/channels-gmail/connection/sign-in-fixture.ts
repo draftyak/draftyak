@@ -7,7 +7,10 @@ import { CAPABILITY_BITS } from "../../../src/authz/decide.ts";
 import { GMAIL_CONNECTION_MIGRATIONS } from "../../../src/channels/gmail/connection/account-clients.ts";
 import type { GmailInstallation } from "../../../src/channels/gmail/connection/flow-accounts.ts";
 import type { GmailFlowStatus } from "../../../src/channels/gmail/connection/flow-values.ts";
-import { GMAIL_CREDENTIAL_MIGRATIONS } from "../../../src/channels/gmail/connection/google-credentials.ts";
+import {
+	GMAIL_CREDENTIAL_MIGRATIONS,
+	type OutboxLoan,
+} from "../../../src/channels/gmail/connection/google-credentials.ts";
 import type {
 	GmailFlowClient,
 	TokenAnswer,
@@ -29,6 +32,7 @@ import {
 	CredentialVault,
 } from "../../../src/credentials/vault.ts";
 import { EVENT_MIGRATIONS, EventLog } from "../../../src/events/log.ts";
+import { CHALLENGE_MIGRATIONS } from "../../../src/identity/challenges.ts";
 import type {
 	AdminAcceptContext,
 	AdminAcceptedFacts,
@@ -36,6 +40,9 @@ import type {
 import { WorkDatabase } from "../../../src/jobs/database.ts";
 import { JOB_MIGRATIONS } from "../../../src/jobs/queue.ts";
 import { newId } from "../../../src/kernel/ids.ts";
+import { withOwnOutbox } from "../../../src/outbox/own-outbox.ts";
+import { OUTBOX_MIGRATIONS } from "../../../src/outbox/propose.ts";
+import { APPROVAL_MIGRATIONS } from "../../../src/outbox/verifier.ts";
 import * as native from "../../authz/native-fixture.ts";
 import { FakeClock, settle } from "../../kernel/fake-clock.ts";
 import { MAILBOX, PUBLIC_POLICY, REDIRECT } from "./google-fixture.ts";
@@ -126,7 +133,7 @@ export interface SignInFixture {
 }
 
 /**
- * Real device authority, storage, vault and audit chain. Google, the installed plugin and the
+ * Real device authority, storage, vault, outbox and audit chain. Google, the installed plugin and the
  * PIN approval are stand-ins, because the parts that supply the last two don't exist yet.
  */
 export async function signInFixture(): Promise<SignInFixture> {
@@ -135,6 +142,10 @@ export async function signInFixture(): Promise<SignInFixture> {
 		events: EVENT_MIGRATIONS,
 		credentials: path.join(root, "credentials/migrations"),
 		accounts: path.join(root, "accounts/migrations"),
+		revisions: path.join(root, "drafts/migrations"),
+		outbox: OUTBOX_MIGRATIONS,
+		challenges: CHALLENGE_MIGRATIONS,
+		verifier: APPROVAL_MIGRATIONS,
 		gmailcredentials: GMAIL_CREDENTIAL_MIGRATIONS,
 		gmailconnections: GMAIL_CONNECTION_MIGRATIONS,
 	});
@@ -161,6 +172,10 @@ export async function signInFixture(): Promise<SignInFixture> {
 		),
 		revoke: vi.fn(async (_token: string, _signal: AbortSignal) => true),
 	} satisfies Pick<GoogleSignInRequests, "exchange" | "address" | "revoke">;
+	const withOutbox: OutboxLoan = (work) => {
+		const { store, audit, identity, registry: devices, key: masterKey } = f;
+		return withOwnOutbox({ store, audit, identity, devices, masterKey, clock }, work);
+	};
 	const services: GmailSignIn[] = [];
 	const open = (changes: Partial<GmailSignInOptions> = {}): GmailSignIn => {
 		const service = new GmailSignIn({
@@ -170,6 +185,7 @@ export async function signInFixture(): Promise<SignInFixture> {
 			authorizer: f.authorizer,
 			google,
 			egressPolicy: PUBLIC_POLICY,
+			withOutbox,
 			installations: { current: () => installed.current },
 			approvals: {
 				consume(context) {

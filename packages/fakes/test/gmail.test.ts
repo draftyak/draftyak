@@ -1261,6 +1261,15 @@ describe("reusable Gmail fake", () => {
 			call(fake, "/messages/send", post({ threadId: "t1", raw: reply.toString("base64url") })),
 		);
 		expect(sent.threadId).toBe("t1");
+		const answer = reply.toString().replace("Subject: ", "Subject: Re: ");
+		const answered = await json<{ threadId: string }>(
+			call(
+				fake,
+				"/messages/send",
+				post({ threadId: "t1", raw: Buffer.from(answer).toString("base64url") }),
+			),
+		);
+		expect(answered.threadId).toBe("t1");
 		expect(
 			(
 				await call(
@@ -1338,6 +1347,29 @@ describe("reusable Gmail fake", () => {
 		expect(result.messages).toHaveLength(1);
 	});
 
+	it("finds mail between two times, without those very seconds", async () => {
+		const fake = create({
+			messages: [-1_000, 0, 1_000].map((offset) => ({
+				id: `m${offset}`,
+				raw: raw(`m${offset}`),
+				labelIds: ["SENT"],
+				internalDate: START + offset,
+			})),
+		});
+		const at = START / 1_000;
+		for (const [q, expected] of [
+			[`after:${at}`, ["m1000"]],
+			[`before:${at}`, ["m-1000"]],
+			[`in:sent after:${at - 1} before:${at + 1}`, ["m0"]],
+		] as const) {
+			const found = await json<{ messages: { id: string }[] }>(
+				call(fake, `/messages?q=${encodeURIComponent(q)}`),
+			);
+			expect(found.messages.map(({ id }) => id)).toEqual(expected);
+		}
+		expect((await call(fake, "/messages?q=before%3Atoday")).status).toBe(400);
+	});
+
 	it("exposes Gmail-UI scheduled mail without counting it as sent", async () => {
 		const fake = create({
 			messages: [
@@ -1353,6 +1385,27 @@ describe("reusable Gmail fake", () => {
 		expect(scheduled.messages.map((message) => message.id)).toEqual(["scheduled"]);
 	});
 
+	it("finds mail between two times in epoch seconds", async () => {
+		const at = [999_999, 1_000_000, 1_000_001, 1_999_999, 2_000_000];
+		const fake = create({
+			messages: at.map((internalDate) => ({ id: `m${internalDate}`, raw: raw(), internalDate })),
+		});
+		const found = async (search: string): Promise<string[]> => {
+			const query = new URLSearchParams({ q: search });
+			const { messages = [] } = await json<{ messages?: { id: string }[] }>(
+				call(fake, `/messages?${query}`),
+			);
+			return messages.map(({ id }) => id).toSorted();
+		};
+		expect(await found("after:1000 before:2000")).toEqual(["m1000001", "m1999999"]);
+		expect(await found("before:1000")).toEqual(["m999999"]);
+		expect(await found("after:2000")).toEqual([]);
+		for (const search of ["before:2023/11/14", "before:-1", "before:"])
+			expect((await call(fake, `/messages?${new URLSearchParams({ q: search })}`)).status).toBe(
+				400,
+			);
+	});
+
 	it("supports readonly refusal and approved label mutations with discovery-valid results", async () => {
 		const fake = create({ messages: [{ id: "m1", raw: raw(), labelIds: ["INBOX", "UNREAD"] }] });
 		const change = post({ addLabelIds: ["STARRED"], removeLabelIds: ["UNREAD"] });
@@ -1365,6 +1418,18 @@ describe("reusable Gmail fake", () => {
 		if (!record) throw new Error("DYTEST missing mutation");
 		expect(discoveryProblems(record, changed)).toEqual([]);
 		expect(changed).toMatchObject({ labelIds: ["INBOX", "STARRED"] });
+	});
+
+	it("answers 404 for a valid label change of a missing message", async () => {
+		const fake = create({ messages: [{ id: "m1", raw: raw() }] });
+		const checkpoint = fake.historyId;
+		const change = (addLabelIds: unknown) =>
+			call(fake, "/messages/m2/modify", post({ addLabelIds }));
+		const absent = await change(["STARRED"]);
+		expect(absent.status).toBe(404);
+		expect(await absent.json()).toMatchObject({ error: { errors: [{ reason: "notFound" }] } });
+		expect((await change("STARRED")).status).toBe(400);
+		expect(fake.historyId).toBe(checkpoint);
 	});
 
 	it("rejects unsupported wire shapes before any mailbox change", async () => {

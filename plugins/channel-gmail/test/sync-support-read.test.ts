@@ -256,6 +256,14 @@ describe("Gmail sync support reads", () => {
 			await f.close();
 		}
 	});
+	it("takes a profile to which Google has added a member", async () => {
+		const f = fixture({ reply: () => json({ ...profile(), dytest: { added: true } }) });
+		try {
+			expect((await fetchGmailProfilePosition(f.context)).historyId).toBe("1000");
+		} finally {
+			await f.close();
+		}
+	});
 	for (const id of ["0", "18446744073709551615"])
 		it(`accepts canonical profile position ${id}`, async () => {
 			const f = fixture({ reply: () => json(profile(id)) });
@@ -316,7 +324,7 @@ describe("Gmail sync support reads", () => {
 			const requests = f.requests();
 			expect(
 				requests[0]?.path === `${MESSAGES}m1` &&
-					new URLSearchParams(requests[0]?.query).get("format") === "metadata",
+					new URLSearchParams(requests[0]?.query).get("format") === "minimal",
 			).toBe(true);
 		} finally {
 			await f.close();

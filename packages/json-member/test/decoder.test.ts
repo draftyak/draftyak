@@ -326,6 +326,79 @@ describe("duplicate names", () => {
 	});
 });
 
+describe("what a document says about its own message", () => {
+	/** The notes after the whole entity, however it is split. They have to be the same each time. */
+	const noted = (json: string) => {
+		const [first, ...others] = [...splits(text(json))].map((chunks) => {
+			const decoder = createJsonMemberDecoder("raw");
+			for (const chunk of chunks) decoder.push(chunk);
+			expect(decoder.message()).toBeUndefined();
+			decoder.end();
+			return decoder.message();
+		});
+		for (const other of others) expect(other).toEqual(first);
+		return first;
+	};
+
+	it("is its id and its labels, before or after the member and after escapes are decoded", () => {
+		const message = { id: "m-1", labelIds: ["SENT", "Label_7"] };
+		expect(noted('{"id":"m-1","labelIds":["SENT","Label_7"],"raw":"Zg"}')).toEqual(message);
+		expect(
+			noted(
+				'{ "raw" : "Zg" , "lab\\u0065lIds" : [ "S\\u0045NT" , "Label_7" ] , "id" : "m\\u002d1" }',
+			),
+		).toEqual(message);
+		expect(noted('{"raw":"Zg","id":"m-1","labelIds":[]}')).toEqual({ id: "m-1", labelIds: [] });
+	});
+
+	it("isn't taken from a nested object or another member", () => {
+		const nested = '"payload":{"id":"m-2","labelIds":["SENT"]},"ID":"m-3","labelids":["SENT"]';
+		expect(noted(`{"raw":"Zg",${nested}}`)).toBeUndefined();
+		expect(noted(`{"raw":"Zg","id":"m-1","labelIds":["INBOX"],${nested}}`)).toEqual({
+			id: "m-1",
+			labelIds: ["INBOX"],
+		});
+	});
+
+	it.each([
+		["no id", '"labelIds":["SENT"]'],
+		["no labels", '"id":"m-1"'],
+		["a number as id", '"id":7,"labelIds":["SENT"]'],
+		["a list as id", '"id":["m-1"],"labelIds":["SENT"]'],
+		["an empty id", '"id":"","labelIds":["SENT"]'],
+		["an id with a space", '"id":"m 1","labelIds":["SENT"]'],
+		["an id with an escaped line feed", '"id":"m\\n1","labelIds":["SENT"]'],
+		["an id outside ASCII", '"id":"mé","labelIds":["SENT"]'],
+		["labels as text", '"id":"m-1","labelIds":"SENT"'],
+		["labels as an object", '"id":"m-1","labelIds":{"0":"SENT"}'],
+		["a list among the labels", '"id":"m-1","labelIds":["SENT",["INBOX"]]'],
+		["an object among the labels", '"id":"m-1","labelIds":[{"id":"SENT"},"SENT"]'],
+		["a literal among the labels", '"id":"m-1","labelIds":["SENT",null]'],
+		["an empty label", '"id":"m-1","labelIds":["SENT",""]'],
+	])("is nothing with %s, and the member is still decoded", (_name, fields) => {
+		expect(noted(`{${fields},"raw":"Zg"}`)).toBeUndefined();
+		expect(noted(`{"raw":"Zg",${fields}}`)).toBeUndefined();
+		expect(hex(decode("raw", [text(`{${fields},"raw":"Zg"}`)]))).toBe("66");
+	});
+
+	it("is limited to 256 characters for each text and to 256 labels", () => {
+		const message = (id: number, label: number, count: number) => {
+			const decoder = createJsonMemberDecoder("raw");
+			const labelIds = Array.from({ length: count }, () => "L".repeat(label));
+			decoder.push(text(JSON.stringify({ id: "m".repeat(id), labelIds, raw: "Zg" })));
+			decoder.end();
+			return decoder.message();
+		};
+		expect(message(256, 256, 256)?.labelIds).toHaveLength(256);
+		for (const [id, label, count] of [
+			[257, 1, 1],
+			[1, 257, 1],
+			[1, 1, 257],
+		] as const)
+			expect(message(id, label, count)).toBeUndefined();
+	});
+});
+
 describe("strict JSON", () => {
 	it("validates and skips metadata of every JSON type, with whitespace anywhere", () => {
 		const json = ` \t\r\n{ "id" : "m-1" , "n" : [ 0 , -0 , 1.5 , -2e+10 , 3E-2 , 4e5 , 12345678901234567890 , true , false , null , { } , [ ] , {"a":{"b":[[]]}} ] , "s" : "\\"\\\\\\/\\b\\f\\n\\r\\t\\u00e9\\ud83d\\ude00é\u{1f600}" , "raw" : "Zm9v" , "e" : "" } \n\t `;

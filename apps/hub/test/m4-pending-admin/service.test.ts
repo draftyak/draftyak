@@ -83,7 +83,7 @@ describe("approving over the device channel", () => {
 			id,
 			kind: "account.mode-full",
 			digest: row(f, id)?.target_digest,
-			subject: { account, address: "dytest-owner@example.invalid" },
+			subject: { account, channel: "chat", teamId: "DYTEST-team" },
 			remainingMs: 119_499,
 		});
 		expect(f.account(account).mode).toBe("read_only");
@@ -237,6 +237,7 @@ describe("what the device channel refuses", () => {
 		const service = f.create();
 		const before = f.auditLog();
 		const executed = [
+			"account.connect",
 			"account.mode-full",
 			"data.backup",
 			"security.device-capabilities",
@@ -252,7 +253,6 @@ describe("what the device channel refuses", () => {
 			"plugin.upgrade": 2,
 			"policy.routing-loosen": 2,
 			"policy.auto-draft-enable": 2,
-			"account.connect": 1,
 			"account.disconnect": 1,
 			"tool.secret-set": 1,
 			"data.export": 1,
@@ -273,6 +273,10 @@ describe("what the device channel refuses", () => {
 				),
 				kind,
 			).toEqual(unavailable);
+		// Connecting has one: the sign-in of the account, which nobody started here.
+		expect(
+			refusal(() => service.open(f.device.peer, { kind: "account.connect", ids: [newId()] })),
+		).toEqual(refused("NOT_FOUND"));
 		expect(
 			refusal(() => service.challenge(f.device.peer, { kind: "agent-session.v1", id: newId() })),
 		).toEqual(unavailable);

@@ -148,6 +148,10 @@ async function opened(nextBefore: string | null = null): Promise<Harness> {
 	expect(asked(h)).toEqual([3]);
 	return h;
 }
+const chosen = (h: Harness): number | null => {
+	const { selectedMessageId } = ready(h);
+	return selectedMessageId === null ? null : Number(selectedMessageId);
+};
 function refetch(h: Harness, signal = new AbortController().signal) {
 	return h.controller.refetch(signal).then(
 		() => "current",
@@ -161,6 +165,80 @@ afterEach(async () => {
 		for (const request of [...h.pages, ...h.bodies]) request.reject(new Error("Test finished"));
 		await closing;
 	}
+});
+
+describe("a conversation that opens at one of its messages", () => {
+	it("shows that message instead of the newest", async () => {
+		const h = harness();
+		h.controller.open(conversation(), id(2));
+		await h.answerPage(page([message(3), message(2)], cursor(message(2))));
+		expect(asked(h)).toEqual([2]);
+		await h.answerBody(body(2));
+		expect(shownBody(h)).toBe("Body 2");
+		expect(h.pages).toHaveLength(1);
+	});
+
+	it("reads older pages until it is there", async () => {
+		const h = harness();
+		h.controller.open(conversation(), id(1));
+		await h.answerPage(page([message(6), message(5)], cursor(message(5))));
+		expect(ready(h)).toMatchObject({ older: "loading", selectedMessageId: null });
+		expect(h.pages.at(-1)?.before).toBe(cursor(message(5)));
+		await h.answerPage(page([message(4), message(3)], cursor(message(3))));
+		expect(ready(h)).toMatchObject({ older: "loading", selectedMessageId: null });
+		await h.answerPage(page([message(2), message(1)], cursor(message(1))));
+		expect(shown(h)).toEqual([1, 2, 3, 4, 5, 6]);
+		expect(ready(h).older).toBe("idle");
+		expect(asked(h)).toEqual([1]);
+		expect(h.pages).toHaveLength(3);
+	});
+
+	it.each([
+		["is gone", page([message(1)])],
+		["can't be reached", new Error("DYTEST")],
+	])("shows the newest when that message %s", async (_, answered) => {
+		const h = harness();
+		h.controller.open(conversation(), id(9));
+		await h.answerPage(page([message(3), message(2)], cursor(message(2))));
+		expect(asked(h)).toEqual([]);
+		await h.answerPage(answered);
+		expect(asked(h)).toEqual([3]);
+		expect(h.pages).toHaveLength(2);
+	});
+
+	it("goes to another message of the conversation that is open already", async () => {
+		const h = await opened(cursor(message(1)));
+		await h.answerBody(body(3));
+		h.controller.open(conversation(), id(2));
+		expect(chosen(h)).toBe(2);
+		h.controller.open(conversation());
+		expect(chosen(h)).toBe(2);
+		h.controller.open(conversation(), id(4));
+		expect(ready(h)).toMatchObject({ older: "loading", selectedMessageId: id(2) });
+		await h.answerPage(page([message(4, { sentAt: 4 })]));
+		expect(chosen(h)).toBe(4);
+		expect(h.pages).toHaveLength(2);
+	});
+
+	it("leaves a message that the owner chose while it was looking", async () => {
+		const h = harness();
+		h.controller.open(conversation(), id(1));
+		await h.answerPage(page([message(6), message(5)], cursor(message(5))));
+		h.controller.selectMessage(id(5));
+		await h.answerPage(page([message(1)]));
+		expect(chosen(h)).toBe(5);
+		expect(asked(h)).toEqual([5]);
+	});
+
+	it("still goes there after a failed start", async () => {
+		const h = harness();
+		h.controller.open(conversation(), id(2));
+		await h.answerPage(new Error("DYTEST"));
+		expect(h.controller.getSnapshot().status).toBe("error");
+		h.controller.retry();
+		await h.answerPage(page([message(3), message(2)]));
+		expect(asked(h)).toEqual([2]);
+	});
 });
 
 describe("messages of the open conversation", () => {

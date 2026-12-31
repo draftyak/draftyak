@@ -3,7 +3,7 @@ import { AuditEvent } from "@draftyak/protocol/entities/audit";
 import { CONFIRMATION_PRESETS } from "@draftyak/protocol/entities/device";
 import Database from "better-sqlite3-multiple-ciphers";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { DevicePage, DeviceRecord } from "../../src/api/list-reads.ts";
+import type { DevicePage, DeviceRecord, MailboxPage } from "../../src/api/list-reads.ts";
 import { nativeHttpResponseBytes } from "../../src/api/native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../../src/api/router.ts";
 import type { AuditPage } from "../../src/audit/chain.ts";
@@ -11,16 +11,20 @@ import { CAPABILITY_BITS } from "../../src/authz/decide.ts";
 import type { NativeDevicePeer } from "../../src/authz/native-peer.ts";
 import { revokePinScope } from "../../src/authz/scopes.ts";
 import { insertCandidate } from "../../src/identity/devices-rows.ts";
+import { systemClock } from "../../src/kernel/clock.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { mailboxSetup } from "../channels-gmail/mailbox-setup.ts";
 import { type SchedulingFixture, schedulingFixture } from "../m4-scheduling/scheduling-fixture.ts";
 import { native } from "../outbox/propose-fixture.ts";
 import { nativeBinding } from "../store/helpers.ts";
 
 const DEVICES = "/api/v1/devices";
 const AUDIT = "/api/v1/audit";
+const MAILBOXES = "/api/v1/mailboxes";
 const LISTS = [
 	[DEVICES, "afterId", "beforeId"],
 	[AUDIT, "beforeId", "afterId"],
+	[MAILBOXES, "afterId", "beforeId"],
 ] as const;
 const decoder = new TextDecoder();
 
@@ -338,20 +342,83 @@ describe("the audit list", () => {
 	});
 });
 
+describe("the mailbox list", () => {
+	const all = () => pages<MailboxPage>(MAILBOXES, "afterId").flatMap((page) => page.mailboxes);
+
+	it("says how current each Gmail mailbox is, and why one has stopped", () => {
+		const { key, store } = hub();
+		const setup = mailboxSetup(f.session, key, systemClock);
+		const plugin = setup.install("channel-gmail");
+		const connect = (alias: string, pluginInstanceId = plugin) =>
+			setup.connect({ alias, pluginInstanceId });
+		const [current, stopped, renewed, unread] = [
+			connect("dytest-current"),
+			connect("dytest-stopped"),
+			connect("dytest-renewed"),
+			connect("dytest-unread"),
+		];
+		connect("dytest-other", setup.install("channel-slack"));
+		const shown = (
+			accountId: string,
+			generation: number,
+			syncedAt: number | null = null,
+			stopCode: string | null = null,
+		) => ({ accountId, generation, syncedAt, stopCode });
+		const four = [current, stopped, renewed, unread].map(({ id }) => id).toSorted();
+		expect(all()).toEqual(four.map((id) => shown(id, 1)));
+
+		store.write((tx) => {
+			for (const [id, syncedAt, stopCode] of [
+				[current.id, 1_700_000_000_000, null],
+				[stopped.id, 1_600_000_000_000, "AUTH_REVOKED"],
+				[renewed.id, 1_500_000_000_000, "AUTH_REVOKED"],
+			] as const)
+				tx.run(
+					"INSERT INTO main.gmail_sync_state(account_id,user_id,generation,history_id,synced_at,stop_code) VALUES(?,?,1,'100',?,?)",
+					[id, owner(), syncedAt, stopCode],
+				);
+		});
+		// What stopped an earlier connection says nothing about this one.
+		setup.change(renewed, {}, true);
+		expect(new Map(all().map((one) => [one.accountId, one]))).toEqual(
+			new Map(
+				[
+					shown(current.id, 1, 1_700_000_000_000),
+					shown(stopped.id, 1, 1_600_000_000_000, "AUTH_REVOKED"),
+					shown(renewed.id, 2),
+					shown(unread.id, 1),
+				].map((one) => [one.accountId, one]),
+			),
+		);
+
+		for (let more = 4; more < 51; more++) connect(`dytest-more-${more}`);
+		const sizes = pages<MailboxPage>(MAILBOXES, "afterId").map((page) => page.mailboxes.length);
+		expect(sizes).toEqual([50, 1]);
+		expect(new Set(all().map(({ accountId }) => accountId)).size).toBe(51);
+		setup.close();
+	});
+
+	it("is there for every device that may read", () => {
+		for (const { peer } of [f.cli, phone])
+			expect(call(peer, "GET", MAILBOXES)).toEqual(get(MAILBOXES));
+	});
+});
+
 describe.each(LISTS)("%s", (path, name, other) => {
-	it("answers only a device that may administer the hub", async () => {
+	it("answers only a device that has the right for it", async () => {
 		const unknown = await native.device(hub());
 		const waiting = await native.device(hub());
 		claim(owner(), waiting);
-		const refused = [f.cli, phone, revoked, waiting, unknown];
+		const readers = path === MAILBOXES ? [] : [f.cli, phone];
+		const refused = [...readers, revoked, waiting, unknown];
 		for (const query of ["", `?${name}=${newId()}`])
 			for (const { peer } of refused)
 				expect(call(peer, "GET", `${path}${query}`)).toEqual(refusal(403, "FORBIDDEN"));
 	});
 
 	it("takes one position and nothing else", () => {
-		const page = get(path).body as Partial<DevicePage & AuditPage>;
-		const id = (page.devices ?? page.events)?.[0]?.id;
+		const page = get(path).body as Partial<DevicePage & AuditPage & MailboxPage>;
+		const id = (page.devices ?? page.events)?.[0]?.id ?? page.mailboxes?.[0]?.accountId;
 		if (!id) throw new Error("DYTEST empty list");
 		expect(get(`${path}?${name}=${id}`).status).toBe(200);
 		for (const query of [

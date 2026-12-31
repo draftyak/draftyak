@@ -12,7 +12,7 @@ import {
 	RAW_CONTENT_CHUNK_BYTES,
 	RAW_CONTENT_MAX_BYTES,
 	RawContentError,
-	type RawWriteLimits,
+	type RawStreamLimits,
 } from "../../src/sync/raw-store.ts";
 import { fixture, project, readAll } from "./raw-fixture.ts";
 
@@ -42,7 +42,7 @@ function committed(): number {
 			)?.n ?? 0,
 	);
 }
-function begin(limits?: RawWriteLimits, ref = f.ref()): JsonMemberWriter {
+function begin(limits?: RawStreamLimits, ref = f.ref()): JsonMemberWriter {
 	return f.database.write((scope) => f.model.begin(scope, ref, limits));
 }
 async function refused(pending: Promise<unknown>): Promise<void> {
@@ -103,6 +103,10 @@ describe("native raw caller bounds and scope controls", () => {
 		["ttlMs", Number.NaN],
 		["ttlMs", Number.POSITIVE_INFINITY],
 		["ttlMs", 60_001],
+		["totalMs", null],
+		["totalMs", 59_999],
+		["totalMs", 60_000.5],
+		["totalMs", 600_001],
 	] as const)("refuses invalid %s=%s and poisons a caught native scope", (field, value) => {
 		denied((scope) => f.model.begin(scope, f.ref(), { [field]: value }));
 		expect(counts()).toEqual([0, 0]);
@@ -206,6 +210,7 @@ describe("native raw currentness between independent short transactions", () => 
 			await refused(writing.write(new Uint8Array([6]), live()));
 			await refused(committing.commit(live()));
 			denied((scope) => f.model.read(scope, f.ref(), blob));
+			denied((scope) => f.model.readKept(scope, f.ref(), blob));
 			denied((scope) =>
 				f.model.read(
 					scope,
@@ -218,6 +223,29 @@ describe("native raw currentness between independent short transactions", () => 
 			expect(committed()).toBe(1);
 		},
 	);
+
+	it("reads for an export after a lost sign-in until the deadline, and never while disconnecting", async () => {
+		const blob = await project(f, new Uint8Array([1, 2, 3]));
+		const kept = (): readonly number[] => [
+			...f.database.write((scope) => f.model.readKept(scope, f.ref(), blob)).bytes,
+		];
+		expect(kept()).toEqual([1, 2, 3]);
+		f.database.write((scope) =>
+			f.accounts.loseCredentials(scope, f.account.userId, f.account.id, f.clock.wall + 1000),
+		);
+		expect(kept()).toEqual([1, 2, 3]);
+		denied((scope) => f.model.read(scope, f.ref(), blob));
+		f.clock.wall += 1000;
+		denied((scope) => f.model.readKept(scope, f.ref(), blob));
+		// A later generation never owned the blob, so only the status can refuse it here.
+		f.store.write((tx) =>
+			tx.run(
+				"UPDATE main.accounts SET account_json=json_set(account_json,'$.status','disconnecting','$.deletionDeadline',NULL) WHERE id=?",
+				[f.account.id],
+			),
+		);
+		denied((scope) => f.model.readKept(scope, f.ref(), blob));
+	});
 
 	it("fences a captured writer and read after a genuine native epoch transition", async () => {
 		const blob = await project(f, new Uint8Array([1]));
@@ -545,6 +573,56 @@ describe("native raw quota and staging expiry", () => {
 		f.clock.wall -= 3_600_000;
 		restart();
 		expect([expire().more, expire().more, expire().deletedObjects]).toEqual([true, false, 0]);
+	});
+
+	const later = (ms: number): void => {
+		f.clock.wall += ms;
+		f.clock.monotonic += ms;
+	};
+	const ONE = new Uint8Array([1]);
+	/** A stream of ten pieces that come almost a minute apart. */
+	const slowly = async (): Promise<JsonMemberWriter> => {
+		const writer = begin({ totalMs: 600_000 });
+		for (let piece = 0; piece < 10; piece++) {
+			await writer.write(ONE, live());
+			later(59_999);
+			expect(expire()).toEqual(NOTHING);
+		}
+		await writer.write(ONE, live());
+		return writer;
+	};
+
+	it("keeps a stream for as long as its bytes keep coming", async () => {
+		const writer = await slowly();
+		later(9);
+		expect(expire()).toEqual(NOTHING);
+		expect(readAll(f, await writer.commit(live())).byteLength).toBe(11);
+	});
+
+	it("ends such a stream after its total time all the same", async () => {
+		const writer = await slowly();
+		later(10);
+		await refused(writer.write(ONE, live()));
+		expect(counts()).toEqual([0, 0]);
+	});
+
+	it("ends a stream that stands still, and takes no empty write for progress", async () => {
+		const writer = begin({ totalMs: 600_000 });
+		await writer.write(ONE, live());
+		later(59_999);
+		await writer.write(new Uint8Array(), live());
+		later(1);
+		expect(expire()).toEqual({ deletedChunks: 0, deletedObjects: 1, more: false });
+		await refused(writer.write(ONE, live()));
+	});
+
+	it("gives a writer without a total time no more than its first minute", async () => {
+		const writer = begin();
+		later(59_999);
+		await writer.write(ONE, live());
+		later(1);
+		await refused(writer.commit(live()));
+		expect(counts()).toEqual([0, 0]);
 	});
 
 	it("never expires committed content when its staging deadline passes", async () => {

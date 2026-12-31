@@ -7,6 +7,7 @@ import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 requireLoopbackNetworkGuard();
 const [
 	{ NativeAccounts },
+	{ NativeContacts },
 	{ NativeMailIngestor },
 	{ EventLog },
 	{ WorkDatabase },
@@ -20,6 +21,7 @@ const [
 	{ bootstrap, closeFixture, fixture: nativeFixture, owner },
 ] = await Promise.all([
 	import("../../src/accounts/records.ts"),
+	import("../../src/contacts/service.ts"),
 	import("../../src/content/ingest.ts"),
 	import("../../src/events/log.ts"),
 	import("../../src/jobs/database.ts"),
@@ -38,7 +40,8 @@ export interface NativeIngestMailbox {
 	ref: MetadataAccountRef;
 	message: ReturnType<import("../../src/sync/apply.ts").NativeMetadataStore["messages"]>[number];
 	lease(refId?: string): JobLease;
-	project(bytes: Uint8Array): Promise<BlobRef>;
+	/** Stores the bytes, with the labels of the provider's own answer if the hub asked for them. */
+	project(bytes: Uint8Array, filedAs?: readonly string[]): Promise<BlobRef>;
 	ingestor: import("../../src/content/ingest.ts").NativeMailIngestor;
 }
 
@@ -83,7 +86,8 @@ export async function fixture(): Promise<NativeIngestFixture> {
 		);
 		const raw = new NativeRawStore(database, accounts, native.registry, clock);
 		const parsed = new NativeParsedStore(database, accounts, native.registry, jobs, metadata, raw);
-		const ingestor = new NativeMailIngestor(database, parsed);
+		const contacts = new NativeContacts(database, accounts, native.registry, clock);
+		const ingestor = new NativeMailIngestor(database, parsed, contacts);
 		let mailboxIndex = 0;
 		const createMailbox = (): NativeIngestMailbox => {
 			const index = mailboxIndex++;
@@ -145,17 +149,22 @@ export async function fixture(): Promise<NativeIngestFixture> {
 			);
 			const message = database.write((scope) => metadata.messages(scope, ref)[0]);
 			if (!message) throw new Error("Synthetic metadata was not persisted");
-			const project = async (bytes: Uint8Array): Promise<BlobRef> => {
+			const project = async (bytes: Uint8Array, labelIds?: readonly string[]): Promise<BlobRef> => {
+				const { providerId } = message;
 				const writer = database.write((scope) => raw.begin(scope, ref));
 				const decoder = createJsonMemberDecoder("raw");
 				const document = new TextEncoder().encode(
-					JSON.stringify({ raw: Buffer.from(bytes).toString("base64url") }),
+					JSON.stringify({
+						...(labelIds && { id: providerId, labelIds }),
+						raw: Buffer.from(bytes).toString("base64url"),
+					}),
 				);
 				async function* entity() {
 					decoder.countCompressed(document.length);
 					yield document;
 				}
-				return writeJsonMember(decoder, entity(), writer, new AbortController().signal);
+				const { signal } = new AbortController();
+				return writeJsonMember(decoder, entity(), writer, signal, providerId);
 			};
 			return { account, ref, message, lease, project, ingestor };
 		};

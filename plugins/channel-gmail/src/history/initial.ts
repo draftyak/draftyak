@@ -2,47 +2,38 @@ import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { Cursor, channelV1, type SyncPage, SyncRequest } from "@draftyak/protocol/channel-v1";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { type EmailMessageChange, MAX_CHANGES } from "@draftyak/protocol/normalized-change";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
-import { MAX_RESULT_BYTES } from "../boundary.ts";
-import {
-	fetchGmailMessagePageData,
-	fetchGmailMetadata,
-	fetchGmailProfilePosition,
-} from "../read.ts";
-import { gmailHistoryCursor } from "../sync-history.ts";
+import { fetchGmailProfilePosition } from "../read.ts";
+import { gmailListedCursor } from "../sync-history.ts";
+import { lookFrom, planLook } from "./look.ts";
 import { copyHistoryData, historyDecimal, historyRecord } from "./page.ts";
+import {
+	checkPlace,
+	type GmailPlace,
+	MAX_PAGE_BYTES,
+	MAX_SECONDS,
+	PAGE_MS,
+	readWindows,
+	startPlace,
+} from "./windows.ts";
 
 export type GmailInitialRequest = Extract<SyncRequest, { readonly mode: "initial" | "resync" }>;
 export interface GmailInitialOptions {
 	/** Combined list/metadata wire-byte limit. The profile read has its own existing 4MiB cap. */
 	readonly maxBytes?: number;
 }
-interface Continuation {
-	readonly v: 1;
-	readonly mode: "initial" | "resync";
-	readonly since: number;
+interface Place extends GmailPlace {
+	/** The mailbox position before the first list, where the changes go on from once all is listed. */
 	readonly historyId: string;
-	readonly pageToken: string;
-	readonly seen: readonly string[];
+	/** Where a second look begins, in epoch seconds, or 0 until some mail tells Gmail's time. */
+	readonly look: number;
 }
 
-interface PageSlice {
-	readonly v: 2;
-	readonly mode: "initial" | "resync";
-	readonly since: number;
-	readonly historyId: string;
-	readonly pageToken: string | null;
-	readonly seen: readonly string[];
-	readonly offset: number;
-	readonly pageDigest: string;
-}
-
-const PREFIX = "gi1.c.";
-const MAX_BYTES = 4 * 1024 * 1024;
-const MAX_PAGES = 64;
-const MAX_TOKEN_BYTES = 2_048;
-const keys = ["v", "mode", "since", "historyId", "pageToken", "seen"] as const;
+const PREFIX = "gi1.w.";
+/** The mail of one more day is looked at, so that no rounding at Gmail can hide the oldest. */
+const EXTRA_SECONDS = 86_400;
+/** What one page reads at most. The hub allows two such pages a minute. */
+const MAX_READS = 55;
 // Integrity bookkeeping for untrusted DATA, not authentication or scan authority.
 const digest = (value: string): string =>
 	createHash("sha256").update("gmail-initial-data-v1\0").update(value).digest("base64url");
@@ -52,11 +43,6 @@ function live(context: PluginContext): void {
 }
 function expired(): never {
 	throw new PluginError("CURSOR_EXPIRED");
-}
-function token(value: unknown): string {
-	if (typeof value !== "string" || value.length > MAX_TOKEN_BYTES || !/^[!-~]+$/.test(value))
-		expired();
-	return value;
 }
 function requestData(value: GmailInitialRequest): GmailInitialRequest {
 	try {
@@ -74,104 +60,55 @@ function requestData(value: GmailInitialRequest): GmailInitialRequest {
 function byteLimit(options: GmailInitialOptions): number {
 	try {
 		const settings = historyRecord(copyHistoryData(options), ["maxBytes"]);
-		const bytes = Object.hasOwn(settings, "maxBytes") ? settings.maxBytes : MAX_BYTES;
-		if (typeof bytes !== "number" || !Number.isSafeInteger(bytes) || bytes < 0 || bytes > MAX_BYTES)
+		const bytes = Object.hasOwn(settings, "maxBytes") ? settings.maxBytes : MAX_PAGE_BYTES;
+		if (
+			typeof bytes !== "number" ||
+			!Number.isSafeInteger(bytes) ||
+			bytes < 0 ||
+			bytes > MAX_PAGE_BYTES
+		)
 			throw new Error();
 		return bytes;
 	} catch {
 		throw new PluginError("INVALID_INPUT");
 	}
 }
-function encode(state: Continuation | PageSlice): string {
-	const slice = state.v === 2;
-	// The tuple leaves space for the replay offset and digest even at the legacy cursor limit.
-	const json = canonicalize(
-		slice
-			? [
-					state.mode,
-					state.since,
-					state.historyId,
-					state.pageToken,
-					state.seen,
-					state.offset,
-					state.pageDigest,
-				]
-			: state,
-	);
-	const value = `${slice ? "gi1.s." : PREFIX}${Buffer.from(json, "utf8").toString("base64url")}.${digest(json)}`;
-	if (!Cursor.safeParse(value).success) throw new PluginError("QUOTA_EXCEEDED");
+/** The first second to look at. The listing is over once a window has reached it. */
+const oldest = (since: number): number => Math.max(1, Math.floor(since / 1_000) - EXTRA_SECONDS);
+
+function encode({ mode, since }: GmailInitialRequest, place: Place): string {
+	const { before, done, historyId, look, seconds, top } = place;
+	const json = canonicalize([mode, since, historyId, top, before, seconds, done, look]);
+	const value = `${PREFIX}${Buffer.from(json, "utf8").toString("base64url")}.${digest(json)}`;
+	if (!Cursor.safeParse(value).success) throw new PluginError("TRANSIENT");
 	return value;
 }
-function continuation(request: GmailInitialRequest): Continuation | PageSlice | undefined {
-	if (request.cursor === undefined) return undefined;
+function continuation(request: GmailInitialRequest, cursor: string): Place {
 	try {
-		const parts = request.cursor.split(".");
-		const slice = parts[1] === "s";
-		if (parts.length !== 4 || parts[0] !== "gi1" || (!slice && parts[1] !== "c")) expired();
-		const encoded = parts[2],
-			stamp = parts[3];
-		if (!encoded || !stamp || !/^[A-Za-z0-9_-]+$/.test(encoded)) expired();
+		const [encoded, stamp, ...rest] = cursor.slice(PREFIX.length).split(".");
+		if (!cursor.startsWith(PREFIX) || !encoded || rest.length !== 0) expired();
 		const bytes = Buffer.from(encoded, "base64url");
-		if (!isUtf8(bytes) || bytes.toString("base64url") !== encoded) expired();
 		const json = bytes.toString("utf8");
-		const raw = copyHistoryData(JSON.parse(json));
-		let data: Record<string, unknown>;
-		if (slice) {
-			if (!Array.isArray(raw) || raw.length !== 7) expired();
-			const [mode, since, historyId, pageToken, seen, offset, pageDigest] = raw;
-			data = { mode, since, historyId, pageToken, seen, offset, pageDigest };
-		} else {
-			data = historyRecord(raw, keys);
-			if (Object.keys(data).length !== keys.length || data.v !== 1) expired();
-		}
-		if (
-			data.mode !== request.mode ||
-			data.since !== request.since ||
-			!Array.isArray(data.seen) ||
-			data.seen.length > MAX_PAGES - 2
-		)
-			expired();
-		const historyId = historyDecimal(data.historyId);
-		const pageToken = slice && data.pageToken === null ? null : token(data.pageToken);
-		const seen = Object.freeze(
-			data.seen.map((value) => {
-				if (typeof value !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value)) expired();
-				return value;
-			}),
-		);
-		if (
-			new Set(seen).size !== seen.length ||
-			(pageToken === null ? seen.length !== 0 : seen.includes(digest(pageToken)))
-		)
-			expired();
-		const common = { mode: request.mode, since: request.since, historyId, seen };
-		let state: Continuation | PageSlice;
-		if (slice) {
-			const { offset, pageDigest } = data;
-			if (
-				typeof offset !== "number" ||
-				!Number.isSafeInteger(offset) ||
-				offset < 1 ||
-				offset >= MAX_CHANGES ||
-				typeof pageDigest !== "string" ||
-				!/^[A-Za-z0-9_-]{43}$/.test(pageDigest)
-			)
-				expired();
-			state = { v: 2, ...common, pageToken, offset, pageDigest };
-		} else {
-			if (pageToken === null) expired();
-			state = { v: 1, ...common, pageToken };
-		}
-		if (digest(json) !== stamp || encode(state) !== request.cursor) expired();
-		return Object.freeze(state);
+		if (!isUtf8(bytes) || digest(json) !== stamp) expired();
+		const data = copyHistoryData(JSON.parse(json));
+		if (!Array.isArray(data) || data.length !== 8) expired();
+		const [mode, since, historyId, top, before, seconds, done, look] = data;
+		if (mode !== request.mode || since !== request.since) expired();
+		if (!Number.isSafeInteger(look) || look < 0 || look > MAX_SECONDS) expired();
+		const place = { historyId: historyDecimal(historyId), top, before, seconds, done, look };
+		checkPlace(place, oldest(request.since));
+		if (encode(request, place) !== cursor) expired();
+		return Object.freeze(place);
 	} catch {
 		return expired();
 	}
 }
 
 /**
- * A frame-bounded slice of one default-scope provider page of metadata DATA. Neither `more:false` nor the
- * returned provider position certifies a mailbox snapshot or an authorized scan.
+ * A page of the messages since `request.since`, the newest first. What comes or goes meanwhile is
+ * among the changes after the listing's first position, and a second look finds what came just
+ * before it. Neither `more:false` nor that position certifies a mailbox snapshot or an authorized
+ * scan.
  */
 export async function syncGmailInitial(
 	context: PluginContext,
@@ -179,107 +116,33 @@ export async function syncGmailInitial(
 	options: GmailInitialOptions = {},
 ): Promise<SyncPage> {
 	const input = requestData(request),
-		state = continuation(input);
-	let remaining = byteLimit(options);
-	if (remaining === 0) throw new PluginError("QUOTA_EXCEEDED");
+		first = oldest(input.since);
+	let place = input.cursor === undefined ? undefined : continuation(input, input.cursor);
+	const maxBytes = byteLimit(options);
+	if (maxBytes === 0) throw new PluginError("QUOTA_EXCEEDED");
+	const end = performance.now() + PAGE_MS;
+	const clock = (): number => Math.floor(Date.now() / 1_000);
 	try {
 		live(context);
-		let historyId: string;
-		if (state) historyId = state.historyId;
-		else {
+		if (place === undefined) {
 			const profile = await fetchGmailProfilePosition(context);
 			live(context);
-			historyId = historyDecimal(profile.historyId);
+			const historyId = historyDecimal(profile.historyId);
 			if (!Number.isSafeInteger(profile.bytesRead) || profile.bytesRead < 0)
 				throw new PluginError("TRANSIENT");
-			if (profile.bytesRead > MAX_BYTES) throw new PluginError("QUOTA_EXCEEDED");
+			if (profile.bytesRead > MAX_PAGE_BYTES) throw new PluginError("QUOTA_EXCEEDED");
+			place = { historyId, look: 0, ...startPlace(first, clock()) };
 		}
-		const charge = (bytes: number): void => {
-			if (!Number.isSafeInteger(bytes) || bytes < 0) throw new PluginError("TRANSIENT");
-			if (bytes > remaining) throw new PluginError("QUOTA_EXCEEDED");
-			remaining -= bytes;
-		};
-		const page = await fetchGmailMessagePageData(context, {
-			maxResults: MAX_CHANGES,
-			maxBytes: remaining,
-			...(state?.pageToken ? { pageToken: state.pageToken } : {}),
-		});
-		live(context);
-		charge(page.bytesRead);
-		const providerSuccessor = (): string => {
-			if (page.nextPageToken === undefined) return gmailHistoryCursor(historyId);
-			const seen = state?.pageToken ? [...state.seen, digest(state.pageToken)] : [];
-			if (seen.length > MAX_PAGES - 2) throw new PluginError("QUOTA_EXCEEDED");
-			if (seen.includes(digest(page.nextPageToken))) expired();
-			return encode({
-				v: 1,
-				mode: input.mode,
-				since: input.since,
-				historyId,
-				pageToken: page.nextPageToken,
-				seen,
-			});
-		};
-		// On a normal page the existing quota and cycle checks precede hydration. A replay
-		// must identify stale DATA first, even when a new successor would overflow the ledger.
-		let cursor = state?.v === 2 ? undefined : providerSuccessor();
-		let more = page.nextPageToken !== undefined;
-		const changes: EmailMessageChange[] = [];
-		for (const ref of page.messages) {
-			live(context);
-			if (remaining === 0) throw new PluginError("QUOTA_EXCEEDED");
-			const result = await fetchGmailMetadata(
-				context,
-				{ kind: "email", providerId: ref.providerId },
-				{ maxBytes: remaining },
-			);
-			live(context);
-			charge(result.bytesRead);
-			if (result.message.threadId !== ref.threadId || result.message.raw !== undefined)
-				throw new PluginError("TRANSIENT");
-			if (result.message.internalDate >= input.since) changes.push(result.message);
-		}
-		live(context);
-		const offset = state?.v === 2 ? state.offset : 0;
-		// A cold replay may proceed only on the same references and filtered normalized DATA. The provider
-		// may issue a new token for the same successor on every read, so only its presence is compared.
-		const fingerprint = () =>
-			digest(canonicalize([page.messages, changes, page.nextPageToken !== undefined]));
-		let pageDigest: string | undefined;
-		if (state?.v === 2) {
-			pageDigest = fingerprint();
-			if (offset >= changes.length || pageDigest !== state.pageDigest) expired();
-		}
-		cursor ??= providerSuccessor();
-		let selected = changes.slice(offset);
-		if (Buffer.byteLength(canonicalize({ changes: selected, cursor, more })) > MAX_RESULT_BYTES) {
-			const slice = {
-				v: 2,
-				mode: input.mode,
-				since: input.since,
-				historyId,
-				pageToken: state?.pageToken ?? null,
-				seen: state?.seen ?? [],
-				pageDigest: pageDigest ?? fingerprint(),
-			} as const;
-			// Budget the longest possible offset on this page. Leave one change for the successor.
-			const longestCursor = encode({ ...slice, offset: changes.length - 1 });
-			let bytes = Buffer.byteLength(
-				canonicalize({ changes: [], cursor: longestCursor, more: true }),
-			);
-			let end = offset;
-			for (const change of selected.slice(0, -1)) {
-				const nextBytes = Buffer.byteLength(canonicalize(change)) + (end > offset ? 1 : 0);
-				if (bytes + nextBytes > MAX_RESULT_BYTES) break;
-				bytes += nextBytes;
-				end++;
-			}
-			if (end === offset) throw new PluginError("QUOTA_EXCEEDED");
-			cursor = encode({ ...slice, offset: end });
-			more = true;
-			selected = changes.slice(offset, end);
-		}
-		const result: SyncPage = Object.freeze({ changes: Object.freeze(selected), cursor, more });
+		const now = clock();
+		const span = { first, since: input.since, maxReads: MAX_READS, maxBytes, end };
+		const { changes, newest, place: reached } = await readWindows(context, place, span);
+		const at: Place = { ...place, ...reached };
+		const look = at.look || (newest && lookFrom(newest, now));
+		const more = at.before > first;
+		const cursor = more
+			? encode(input, { ...at, look })
+			: gmailListedCursor(at.historyId, planLook(look || first, Math.min(at.top, now)));
+		const result: SyncPage = Object.freeze({ changes, cursor, more });
 		if (!channelV1.tools.channel_sync.output.safeParse(result).success)
 			throw new PluginError("TRANSIENT");
 		return result;

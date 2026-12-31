@@ -1,8 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ParsedMail } from "@draftyak/content";
 import type { AccountMode } from "@draftyak/protocol/entities/common";
-import { MAX_EMAIL_LIST_ITEMS } from "@draftyak/protocol/entities/common";
-import type { EmailConversation } from "@draftyak/protocol/entities/conversation";
+import { EmailConversation } from "@draftyak/protocol/entities/conversation";
 import type { EmailMessage } from "@draftyak/protocol/entities/message";
 import {
 	ConversationPage,
@@ -27,12 +26,35 @@ import {
 	type Position,
 	positionOf,
 } from "../sync/listing.ts";
-import { projectParsedEmailDisplay, untrustedText } from "../sync/projection.ts";
+import { readMessageHead } from "../sync/message-head.ts";
+import { type OwnMailbox, withDirection } from "../sync/own-mail.ts";
+import {
+	fittedLists,
+	type ParsedEmailDisplayFields,
+	projectParsedEmailDisplay,
+	untrustedText,
+} from "../sync/projection.ts";
 import {
 	type MetadataDigestRow,
 	messageMetadataDigest,
 	readMetadataReceipt,
 } from "../sync/receipt.ts";
+import {
+	OLDEST_SEARCHED,
+	scopeStart,
+	searchWords,
+	TYPED_SEARCH,
+	typedMatch,
+} from "../sync/search.ts";
+import { placeFinder, type SearchedTexts } from "../sync/search-place.ts";
+import { storedAs } from "../sync/stored-as.ts";
+import {
+	type MailSearchHit,
+	type MailSearchPage,
+	type MailSearchPosition,
+	mailSearchPosition,
+	mailSearchSeal,
+} from "./mail-search.ts";
 
 /** A page ends after the row that reaches this much stored JSON; one message has at most 4 MiB. */
 export const MAIL_PAGE_DECODED_BYTES = 8_388_608;
@@ -67,32 +89,51 @@ export interface NativeMailReads {
 		conversationId: string,
 		before: string | null,
 	): MessagePage | undefined;
-	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | undefined;
+	/** Null for a message that is stored while its text isn't. */
+	getMessageBody(peer: NativeDevicePeer, messageId: string): MessageBody | null | undefined;
+	/** The query and what it finds are the owner's alone: no error, log or event may hold them. */
+	searchMail(
+		peer: NativeDevicePeer,
+		accountId: string,
+		query: string,
+		before: string | null,
+	): MailSearchPage | undefined;
 }
 
 interface Thread extends Position {
 	readonly threadId: string;
 }
-/** The account's current record; a stored row that differs in any of it is never shown. */
-interface Mailbox {
-	readonly accountId: string;
+/** The account as its stored mail names it; a row that differs in any of it is never shown. */
+interface Mailbox extends OwnMailbox {
 	readonly generation: number;
 	readonly userId: string;
 	readonly pluginInstanceId: string;
 	readonly mode: AccountMode;
 }
-interface MessageRow extends MetadataDigestRow {
+interface FactsRow extends MetadataDigestRow {
 	readonly parsedProviderId: string;
 	readonly parsedThreadId: string;
 	readonly metadataDigest: string;
 	readonly digestLabels: string | null;
+}
+interface MessageRow extends FactsRow {
 	readonly rawSha256: string;
 	readonly parsedDigest: string;
+	readonly json: string;
+}
+interface HeadRow extends MetadataDigestRow {
 	readonly json: string;
 }
 interface StoredMessage {
 	readonly metadata: MetadataDigestRow;
 	readonly mail: ParsedMail;
+	readonly bytes: number;
+}
+interface ListedMessage {
+	readonly metadata: MetadataDigestRow;
+	readonly display: ParsedEmailDisplayFields;
+	/** Empty for a message of which only the head is left. */
+	readonly text: string;
 	readonly bytes: number;
 }
 interface Read<T> {
@@ -109,39 +150,54 @@ const assertGrant = Authorizer.prototype.assertCurrentGrant;
 const nativeNow = Date.now;
 
 const MAX_LABELS = 256;
-const LISTS = ["from", "replyTo", "to", "cc", "bcc", "attachments"] as const;
 
-const PARSED = `main.content_parsed_messages p JOIN main.content_messages m
- ON m.id=p.message_id AND m.account_id=p.account_id AND m.generation=p.generation AND m.user_id=p.user_id`;
-// Without a receipt the hub can't say what delivered a message, so it isn't shown.
-const SHOWN = `p.account_id=? AND p.generation=? AND p.user_id=? AND p.plugin_instance_id=? AND p.mode=?
- AND m.received_at IS NOT NULL`;
-// A message that the lists leave out can still be read by its id.
-const LISTED = `${SHOWN} AND ${OUTSIDE_TRASH_AND_SPAM}`;
-const IN_THREAD = `${LISTED} AND p.thread_id=? AND m.conversation_id=?`;
-const CONVERSATIONS = `SELECT at,id,threadId FROM (
- SELECT max(m.internal_date) AS at,m.conversation_id AS id,p.thread_id AS threadId
- FROM ${PARSED} WHERE ${LISTED} GROUP BY p.thread_id,m.conversation_id)
- WHERE at<? OR (at=? AND id<?) ORDER BY at DESC,id DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
-const MESSAGES = `SELECT m.internal_date AS at,m.id AS id FROM ${PARSED} WHERE ${IN_THREAD}
- AND (m.internal_date<? OR (m.internal_date=? AND m.id<?))
- ORDER BY m.internal_date DESC,m.id DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
-const OLDEST = `SELECT m.id AS id FROM ${PARSED} WHERE ${IN_THREAD}
- ORDER BY m.internal_date,m.id LIMIT 1`;
-// INBOX and UNREAD come first, so that the limit can't hide them.
-const LABELS = `SELECT l.value AS label FROM ${PARSED} JOIN json_each(m.label_json) l
- WHERE ${IN_THREAD} GROUP BY l.value
- ORDER BY l.value IN ('INBOX','UNREAD') DESC,l.value LIMIT ${MAX_LABELS + 2}`;
-// The first nine columns have the names and the order that the metadata digest was made with.
-const MESSAGE = `SELECT m.id AS messageId,m.provider_id AS providerId,c.provider_id AS threadId,
- m.conversation_id AS conversationId,m.internal_date AS internalDate,m.label_json AS labelJson,
- m.size_bytes AS sizeBytes,m.ingress_source_id AS ingressSourceId,m.received_at AS receivedAt,
- p.provider_id AS parsedProviderId,p.thread_id AS parsedThreadId,p.metadata_digest AS metadataDigest,
- p.digest_labels AS digestLabels,p.raw_sha256 AS rawSha256,p.parsed_digest AS parsedDigest,
- p.parsed_json AS json
- FROM ${PARSED} JOIN main.content_conversations c
+const MAILBOX = `main.content_checkpoints k JOIN main.content_messages m
+ ON m.account_id=k.account_id AND m.generation=k.generation AND m.user_id=k.user_id
+ JOIN main.content_conversations c
  ON c.id=m.conversation_id AND c.account_id=m.account_id AND c.generation=m.generation AND c.user_id=m.user_id
- WHERE ${SHOWN} AND p.message_id=?`;
+ LEFT JOIN main.content_parsed_messages p ON p.message_id=m.id`;
+// Without a receipt the hub can't say what delivered a message, so it isn't shown.
+const RECEIVED = `k.account_id=? AND k.generation=? AND k.user_id=? AND k.plugin_instance_id=? AND k.mode=?
+ AND m.received_at IS NOT NULL`;
+const WITH_TEXT = `p.account_id=k.account_id AND p.generation=k.generation AND p.user_id=k.user_id
+ AND p.plugin_instance_id=k.plugin_instance_id AND p.mode=k.mode`;
+// A mail whose text was removed again keeps its head.
+const HEAD_ONLY = "p.message_id IS NULL AND m.head_json IS NOT NULL";
+// A message that the lists leave out can still be read by its id.
+const LISTED = `WITH listed AS NOT MATERIALIZED (
+ SELECT m.id AS id,m.internal_date AS at,m.conversation_id AS conversation,c.provider_id AS thread,
+ m.label_json AS labels FROM ${MAILBOX}
+ WHERE ${RECEIVED} AND (${WITH_TEXT} OR ${HEAD_ONLY}) AND ${OUTSIDE_TRASH_AND_SPAM})`;
+// Reads the newest messages only, however large the mailbox is.
+const CONVERSATIONS = `${LISTED} SELECT at,conversation AS id,thread AS threadId FROM listed AS newest
+ WHERE (at,conversation)<(?,?) AND NOT EXISTS(SELECT 1 FROM listed AS other
+ WHERE other.conversation=newest.conversation AND (other.at,other.id)>(newest.at,newest.id))
+ ORDER BY at DESC,conversation DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
+const MESSAGES = `${LISTED} SELECT at,id FROM listed WHERE conversation=? AND (at,id)<(?,?)
+ ORDER BY at DESC,id DESC LIMIT ${INBOX_PAGE_ITEMS + 1}`;
+const OLDEST = `${LISTED} SELECT id FROM listed WHERE conversation=? ORDER BY at,id LIMIT 1`;
+// INBOX and UNREAD come first, so that the limit can't hide them.
+const LABELS = `${LISTED} SELECT l.value AS label FROM listed JOIN json_each(labels) l
+ WHERE conversation=? GROUP BY l.value
+ ORDER BY l.value IN ('INBOX','UNREAD') DESC,l.value LIMIT ${MAX_LABELS + 2}`;
+const NEWEST_AT = `${LISTED} SELECT max(at) AS at FROM listed WHERE conversation=?`;
+const METADATA = `m.id AS messageId,m.provider_id AS providerId,c.provider_id AS threadId,
+ m.conversation_id AS conversationId,m.internal_date AS internalDate,m.label_json AS labelJson,
+ m.size_bytes AS sizeBytes,m.ingress_source_id AS ingressSourceId,m.received_at AS receivedAt`;
+const FACTS = `${METADATA},
+ p.provider_id AS parsedProviderId,p.thread_id AS parsedThreadId,p.metadata_digest AS metadataDigest,
+ p.digest_labels AS digestLabels`;
+const BY_ID = `${MAILBOX} WHERE ${RECEIVED} AND ${WITH_TEXT} AND m.id=?`;
+const MESSAGE = `SELECT ${FACTS},p.raw_sha256 AS rawSha256,p.parsed_digest AS parsedDigest,
+ p.parsed_json AS json FROM ${BY_ID}`;
+const FOUND = `SELECT ${FACTS},p.subject AS subject,p.addresses AS addresses,p.cleaned_body AS text
+ FROM ${BY_ID}`;
+const HEAD = `SELECT ${METADATA},m.head_json AS json FROM ${MAILBOX}
+ WHERE ${RECEIVED} AND ${HEAD_ONLY} AND m.id=?`;
+const WITHOUT_TEXT = `SELECT 1 FROM ${MAILBOX} WHERE ${RECEIVED} AND p.message_id IS NULL AND m.id=?`;
+// A first listing that is done waits for what comes next, and everything later only adds to it.
+const LISTED_ONCE = `SELECT request_mode='delta' OR status='waiting' AS done FROM main.sync_scans
+ WHERE account_id=? AND user_id=? AND generation>=? ORDER BY generation DESC,id DESC LIMIT 1`;
 
 function unavailable(): never {
 	throw new MailReadError("UNAVAILABLE");
@@ -156,6 +212,11 @@ function requestId(value: unknown): string {
 }
 function position(value: unknown): Position {
 	const found = positionOf(value);
+	if (found === undefined) throw new MailReadError("INVALID_REQUEST");
+	return found;
+}
+function searchPosition(value: unknown): MailSearchPosition {
+	const found = mailSearchPosition(value);
 	if (found === undefined) throw new MailReadError("INVALID_REQUEST");
 	return found;
 }
@@ -182,45 +243,71 @@ function hasMail(sql: SqlReader): boolean {
 	);
 }
 
-/** Undefined for an account whose data is being deleted: none of it is shown any more. */
-function mailbox({ account, generation }: AccountRecord): Mailbox | undefined {
+/** Undefined without any mail, or while the account's data is being deleted: none is shown then. */
+function mailbox(sql: SqlReader, { account, generation }: AccountRecord): Mailbox | undefined {
 	if (account.channel !== "email") return unavailable();
 	const { status, deletionDeadline } = account;
 	if (status === "disconnecting") return undefined;
 	if (deletionDeadline !== null && deletionDeadline <= nativeNow()) return undefined;
-	return {
+	if (!hasMail(sql)) return undefined;
+	return storedAs(sql, {
 		accountId: account.id,
 		generation,
 		userId: account.userId,
 		pluginInstanceId: account.pluginInstanceId,
 		mode: account.mode,
-	};
+		address: account.address,
+	});
 }
 
-/** The digests bind the parsed content to this message as it is stored now. */
+/** The digest binds the parsed copy to this message as it is stored now. */
+function metadataOf(row: FactsRow): MetadataDigestRow {
+	// These have the names and the order that the digest was made with.
+	const metadata: MetadataDigestRow = {
+		messageId: row.messageId,
+		providerId: row.providerId,
+		threadId: row.threadId,
+		conversationId: row.conversationId,
+		internalDate: row.internalDate,
+		labelJson: row.labelJson,
+		sizeBytes: row.sizeBytes,
+		ingressSourceId: row.ingressSourceId,
+		receivedAt: row.receivedAt,
+	};
+	return row.parsedProviderId === metadata.providerId &&
+		row.parsedThreadId === metadata.threadId &&
+		row.metadataDigest === messageMetadataDigest(metadata, row.digestLabels)
+		? metadata
+		: unavailable();
+}
+
 function stored(sql: SqlReader, box: Mailbox, messageId: string): StoredMessage | undefined {
 	const row = sql.get<MessageRow>(MESSAGE, [...scope(box), messageId]);
 	if (row === undefined) return undefined;
-	const {
-		parsedProviderId,
-		parsedThreadId,
-		metadataDigest,
-		digestLabels,
-		rawSha256,
-		parsedDigest,
-		json,
-		...metadata
-	} = row;
-	if (
-		parsedProviderId !== metadata.providerId ||
-		parsedThreadId !== metadata.threadId ||
-		metadataDigest !== messageMetadataDigest(metadata, digestLabels) ||
-		parsedDigest !== createHash("sha256").update(json).digest("hex")
-	)
-		return unavailable();
+	const metadata = metadataOf(row);
+	const { rawSha256, parsedDigest, json } = row;
+	if (parsedDigest !== createHash("sha256").update(json).digest("hex")) return unavailable();
 	const mail = JSON.parse(json) as ParsedMail;
 	if (mail.rawSha256 !== rawSha256) return unavailable();
-	return { metadata, mail, bytes: Buffer.byteLength(json, "utf8") };
+	return {
+		metadata,
+		mail: withDirection(sql, box, metadata.providerId, mail),
+		bytes: Buffer.byteLength(json, "utf8"),
+	};
+}
+
+/** A message as the lists show it, also once its text was removed. */
+function listed(sql: SqlReader, box: Mailbox, messageId: string): ListedMessage | undefined {
+	const full = stored(sql, box, messageId);
+	if (full !== undefined) {
+		const { metadata, mail, bytes } = full;
+		return { metadata, display: projectParsedEmailDisplay(mail), text: mail.body.text, bytes };
+	}
+	const row = sql.get<HeadRow>(HEAD, [...scope(box), messageId]);
+	if (row === undefined) return undefined;
+	const { json, ...metadata } = row;
+	const bytes = Buffer.byteLength(json, "utf8");
+	return { metadata, display: readMessageHead(json), text: "", bytes };
 }
 
 /** Rows until the page, the answer or the work is full; one row always fits. */
@@ -228,10 +315,11 @@ function fill<H extends Position, T>(
 	heads: readonly H[],
 	envelope: object,
 	read: (head: H) => Read<T>,
+	cursor: (head: Position) => string = cursorOf,
 ): { readonly rows: readonly T[]; readonly nextBefore: string | null } {
 	const rows: T[] = [];
 	let decoded = 0;
-	let size = jsonBytes({ ...envelope, nextBefore: cursorOf({ ...NEWEST, id: "0".repeat(26) }) });
+	let size = jsonBytes({ ...envelope, nextBefore: cursor({ ...NEWEST, id: "0".repeat(26) }) });
 	for (const head of heads.slice(0, INBOX_PAGE_ITEMS)) {
 		if (decoded >= MAIL_PAGE_DECODED_BYTES) break;
 		const { row, bytes } = read(head);
@@ -244,15 +332,15 @@ function fill<H extends Position, T>(
 	if (last === undefined && heads.length > 0) return unavailable();
 	return {
 		rows,
-		nextBefore: last !== undefined && heads.length > rows.length ? cursorOf(last) : null,
+		nextBefore: last !== undefined && heads.length > rows.length ? cursor(last) : null,
 	};
 }
 
 function conversation(sql: SqlReader, box: Mailbox, head: Thread): Read<EmailConversation> {
-	const thread = [...scope(box), head.threadId, head.id];
-	const oldest = sql.get<{ id: string }>(OLDEST, thread) ?? unavailable();
-	const { mail, bytes } = stored(sql, box, oldest.id) ?? unavailable();
-	const labels = sql.all<{ label: string }>(LABELS, thread).map(({ label }) => label);
+	const values = [...scope(box), head.id];
+	const oldest = sql.get<{ id: string }>(OLDEST, values) ?? unavailable();
+	const { display, bytes } = listed(sql, box, oldest.id) ?? unavailable();
+	const labels = sql.all<{ label: string }>(LABELS, values).map(({ label }) => label);
 	return {
 		row: {
 			channel: "email",
@@ -264,44 +352,62 @@ function conversation(sql: SqlReader, box: Mailbox, head: Thread): Read<EmailCon
 			read: !labels.includes("UNREAD"),
 			lastMessageAt: head.at,
 			threadId: head.threadId,
-			subject: projectParsedEmailDisplay(mail).subject,
+			subject: display.subject,
 			labelIds: labels.slice(0, MAX_LABELS).sort(),
 		},
 		bytes,
 	};
 }
 
-/** The contract lets a smaller budget keep fewer items, as long as the row says so. */
-function fitted(full: EmailMessage): EmailMessage {
-	let row = full;
-	let keep = MAX_EMAIL_LIST_ITEMS;
-	while (keep > 0 && jsonBytes(row) > MAIL_ROW_BYTES) {
-		keep = Math.floor(keep / 2);
-		const cut = LISTS.filter((list) => full[list].length > keep).flatMap((list) => [
-			[list, full[list].slice(0, keep)],
-			[`${list}Truncated`, true],
-		]);
-		row = { ...full, ...Object.fromEntries(cut) };
-	}
-	return row;
+/** Reads each conversation once, however many of its mails are on the page. */
+function hits(
+	sql: SqlReader,
+	box: Mailbox,
+	words: readonly string[],
+): (found: Position) => Read<MailSearchHit> {
+	const placeIn = placeFinder(words);
+	const conversations = new Map<string, EmailConversation>();
+	return ({ id: messageId }) => {
+		const row =
+			sql.get<FactsRow & SearchedTexts>(FOUND, [...scope(box), messageId]) ?? unavailable();
+		const { conversationId, threadId, internalDate } = metadataOf(row);
+		let bytes = 0;
+		let known = conversations.get(conversationId);
+		if (known === undefined) {
+			const { at } =
+				sql.get<{ at: number }>(NEWEST_AT, [...scope(box), conversationId]) ?? unavailable();
+			const read = conversation(sql, box, { at, id: conversationId, threadId });
+			known = EmailConversation.parse(read.row);
+			conversations.set(conversationId, known);
+			bytes = read.bytes;
+		}
+		const place = placeIn(row);
+		return {
+			row: {
+				messageId,
+				sentAt: internalDate,
+				conversation: known,
+				place: place && { ...place, untrusted: true },
+			},
+			bytes,
+		};
+	};
 }
 
-function message(box: Mailbox, { metadata, mail, bytes }: StoredMessage): Read<EmailMessage> {
-	return {
-		row: fitted({
-			channel: "email",
-			id: metadata.messageId,
-			accountId: box.accountId,
-			conversationId: metadata.conversationId,
-			sentAt: metadata.internalDate,
-			provenance: readMetadataReceipt(metadata, box.pluginInstanceId) ?? unavailable(),
-			providerRef: { messageId: metadata.providerId, threadId: metadata.threadId },
-			...projectParsedEmailDisplay(mail),
-			snippet: untrustedText(mail.body.text, 500),
-			labelIds: JSON.parse(metadata.labelJson),
-		}),
-		bytes,
+function message(box: Mailbox, { metadata, display, text, bytes }: ListedMessage) {
+	const full: EmailMessage = {
+		channel: "email",
+		id: metadata.messageId,
+		accountId: box.accountId,
+		conversationId: metadata.conversationId,
+		sentAt: metadata.internalDate,
+		provenance: readMetadataReceipt(metadata, box.pluginInstanceId) ?? unavailable(),
+		providerRef: { messageId: metadata.providerId, threadId: metadata.threadId },
+		...display,
+		snippet: untrustedText(text, 500),
+		labelIds: JSON.parse(metadata.labelJson),
 	};
+	return { row: fittedLists(full, MAIL_ROW_BYTES), bytes };
 }
 
 /** Too large an answer first gets shorter file names, then it withholds the text. */
@@ -367,14 +473,17 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 		}
 
 		/** One snapshot for the right, the account and the mail; the right again before it leaves. */
-		function answer<T>(peer: NativeDevicePeer, work: (sql: SqlTransaction, owner: string) => T): T {
+		function answer<T>(
+			peer: NativeDevicePeer,
+			work: (sql: SqlTransaction, owner: string, epoch: number) => T,
+		): T {
 			try {
 				admitted();
 				// The existing record getter requires a genuine write facade, but runs only reads.
 				const snapshot = apply(writeStore, store, [
 					(sql: SqlTransaction): { ownerUserId: string; value: T } => {
 						const grant = currentRead(sql, peer);
-						const value = work(sql, grant.ownerUserId);
+						const value = work(sql, grant.ownerUserId, grant.epoch);
 						apply(assertGrant, authorizer, [sql, grant]);
 						admitted();
 						return { ownerUserId: grant.ownerUserId, value };
@@ -418,7 +527,7 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 		): { readonly row: R; readonly box: Mailbox } | undefined {
 			const row = hasMail(sql) ? sql.get<R>(query, [requested, owner]) : undefined;
 			const record = row === undefined ? undefined : account(sql, owner, row.accountId);
-			const box = record === undefined ? undefined : mailbox(record);
+			const box = record === undefined ? undefined : mailbox(sql, record);
 			if (row === undefined || box?.generation !== row.generation) return undefined;
 			return { row, box };
 		}
@@ -430,11 +539,11 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 				return answer(peer, (sql, owner) => {
 					const record = account(sql, owner, selected);
 					if (record === undefined) return undefined;
-					const box = mailbox(record);
-					if (box === undefined || !hasMail(sql))
+					const box = mailbox(sql, record);
+					if (box === undefined)
 						return Object.freeze({ accountId: selected, conversations: [], nextBefore: null });
 					const { rows, nextBefore } = fill(
-						sql.all<Thread>(CONVERSATIONS, [...scope(box), from.at, from.at, from.id]),
+						sql.all<Thread>(CONVERSATIONS, [...scope(box), from.at, from.id]),
 						{ accountId: selected, conversations: [] },
 						(head) => conversation(sql, box, head),
 					);
@@ -447,27 +556,27 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 				const selected = requestId(conversationId);
 				const from = position(before);
 				return answer(peer, (sql, owner) => {
-					const found = located<{ accountId: string; generation: number; threadId: string }>(
+					const found = located(
 						sql,
 						owner,
-						"SELECT account_id AS accountId,generation,provider_id AS threadId FROM main.content_conversations WHERE id=? AND user_id=?",
+						"SELECT account_id AS accountId,generation FROM main.content_conversations WHERE id=? AND user_id=?",
 						selected,
 					);
 					if (found === undefined) return undefined;
-					const { row, box } = found;
-					const thread = [...scope(box), row.threadId, selected];
-					if (sql.get(OLDEST, thread) === undefined) return undefined;
+					const { box } = found;
+					const values = [...scope(box), selected];
+					if (sql.get(OLDEST, values) === undefined) return undefined;
 					const { rows, nextBefore } = fill(
-						sql.all<Position>(MESSAGES, [...thread, from.at, from.at, from.id]),
+						sql.all<Position>(MESSAGES, [...values, from.at, from.id]),
 						{ conversationId: selected, messages: [] },
-						(head) => message(box, stored(sql, box, head.id) ?? unavailable()),
+						(head) => message(box, listed(sql, box, head.id) ?? unavailable()),
 					);
 					return Object.freeze(
 						MessagePage.parse({ conversationId: selected, messages: rows, nextBefore }),
 					);
 				});
 			},
-			getMessageBody(peer, messageId): MessageBody | undefined {
+			getMessageBody(peer, messageId): MessageBody | null | undefined {
 				const selected = requestId(messageId);
 				return answer(peer, (sql, owner) => {
 					const found = located(
@@ -476,8 +585,56 @@ export function createNativeMailReads(session: HubSession): NativeMailReads {
 						"SELECT account_id AS accountId,generation FROM main.content_messages WHERE id=? AND user_id=?",
 						selected,
 					);
-					const mail = found && stored(sql, found.box, selected);
-					return mail && Object.freeze(MessageBody.parse(body(found.box, mail)));
+					if (found === undefined) return undefined;
+					const mail = stored(sql, found.box, selected);
+					if (mail !== undefined) return Object.freeze(MessageBody.parse(body(found.box, mail)));
+					return sql.get(WITHOUT_TEXT, [...scope(found.box), selected]) ? null : undefined;
+				});
+			},
+			searchMail(peer, accountId, query, before): MailSearchPage | undefined {
+				const selected = requestId(accountId);
+				const from = searchPosition(before);
+				const words = searchWords(query);
+				if (words === undefined) throw new MailReadError("INVALID_REQUEST");
+				return answer(peer, (sql, owner, epoch) => {
+					const record = account(sql, owner, selected);
+					if (record === undefined) return undefined;
+					const box = mailbox(sql, record);
+					const nothing = { accountId: selected, hits: [], oldestAt: null, complete: false };
+					if (box === undefined) return Object.freeze({ ...nothing, nextBefore: null });
+					const seal = mailSearchSeal([epoch, ...scope(box), ...words]);
+					if (from.seal !== null && from.seal !== seal) throw new MailReadError("INVALID_REQUEST");
+					const start = scopeStart(box);
+					const { rows, nextBefore } = fill(
+						sql.all<Position>(TYPED_SEARCH, [
+							start,
+							start,
+							typedMatch(start, words),
+							box.accountId,
+							box.generation,
+							box.userId,
+							from.at,
+							from.at,
+							from.id,
+							INBOX_PAGE_ITEMS + 1,
+						]),
+						{ ...nothing, oldestAt: NEWEST.at },
+						hits(sql, box, words),
+						(head) => `${cursorOf(head)}.${seal}`,
+					);
+					const oldest = sql.get<{ at: number | null }>(OLDEST_SEARCHED, [start, start]);
+					const listing = sql.get<{ done: number }>(LISTED_ONCE, [
+						box.accountId,
+						box.userId,
+						box.generation,
+					]);
+					return Object.freeze({
+						accountId: selected,
+						hits: rows,
+						nextBefore,
+						oldestAt: oldest?.at ?? null,
+						complete: listing?.done === 1,
+					});
 				});
 			},
 		};

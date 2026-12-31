@@ -295,6 +295,24 @@ describe("the raw writers of a session", () => {
 		expect(rawRows(hub.session)[0]).toBe(2);
 	});
 
+	it("keep what the provider says about the mail that they store", async () => {
+		const ref = hub.mailbox();
+		const sent = (blob: { ref: string }) =>
+			hub.session.store.read((sql) =>
+				sql.get("SELECT sent_id AS id FROM main.rawcontent_objects WHERE id=?", [blob.ref]),
+			);
+		for (const [labelIds, id] of [
+			[["SENT", "INBOX"], "DYTEST-mail"],
+			[["INBOX"], null],
+			[["SENT", "DRAFT"], null],
+		] as const) {
+			const writer = await mail.openRawWriter(ref);
+			await writer.write(Buffer.from("DYTEST mail"), live());
+			expect(sent(await writer.commit(live(), { id: "DYTEST-mail", labelIds }))).toEqual({ id });
+		}
+		expect(sent(await store(mail, ref, Buffer.from("DYTEST other")))).toEqual({ id: null });
+	});
+
 	it("keep a stored object when the finished writer is used or the hub is closed", async () => {
 		const ref = hub.mailbox();
 		const writer = await mail.openRawWriter(ref);
@@ -595,7 +613,27 @@ describe("stored bytes that nothing refers to", () => {
 		key.destroy();
 	});
 
-	it("are named in the columns of two tables, besides the text of drafts, answers and jobs", () => {
+	it("don't include the bytes of a Gmail message whose text is gone", async () => {
+		const opened = await store(mail, ref, Buffer.from("DYTEST opened"));
+		hub.session.store.write((sql) =>
+			sql.run(
+				"INSERT INTO main.gmail_bodies(message_id,account_id,generation,raw_ref,fetched_at,accessed_at) VALUES(?,?,1,?,1,1)",
+				[newId(), ref.accountId, opened.ref],
+			),
+		);
+		const search = async (): Promise<void> => {
+			age(DAY + 60_000);
+			await (await mail.openRawWriter(ref)).abort();
+			await searched();
+		};
+		await search();
+		expect(stored()).toEqual([opened.ref]);
+		hub.session.store.write((sql) => sql.run("DELETE FROM main.gmail_bodies", []));
+		await search();
+		expect(stored()).toEqual([]);
+	});
+
+	it("are named in the columns of four tables, besides the text of drafts, answers and jobs", () => {
 		// A new table that names stored bytes has to join the search, or they go after a day.
 		const tables = hub.session.store
 			.read((sql) =>
@@ -605,8 +643,10 @@ describe("stored bytes that nothing refers to", () => {
 			)
 			.filter((table) => /raw_?ref|blob_?(?:id|ref)/i.test(table.definition));
 		expect(tables.map((table) => table.name)).toEqual([
+			"committed_body_evictions",
 			"content_messages",
 			"content_parsed_messages",
+			"gmail_bodies",
 		]);
 	});
 
@@ -683,6 +723,34 @@ describe("stored bytes that nothing refers to", () => {
 				{ deletedChunks: 0, deletedObjects: 0, more: false },
 			]);
 			expect(rawRows(hub.session)).toEqual(NOTHING);
+		});
+
+		it("beside a damaged draft and a damaged link, which still keep what they name", async () => {
+			const [drafted, answered] = [
+				await commit(Buffer.from("DYTEST drafted")),
+				await commit(Buffer.from("DYTEST answered")),
+			];
+			for (let count = 0; count < 2; count++) await commit(Buffer.from("DYTEST lost"));
+			const draft = newId(),
+				mac = "0".repeat(64);
+			hub.session.store.write((sql) => {
+				sql.run("INSERT INTO main.native_drafts(id,payload,audit_seq,mac) VALUES(?,'{}',1,?)", [
+					draft,
+					mac,
+				]);
+				sql.run(
+					"INSERT INTO main.native_draft_revisions(draft_id,rev,payload,previous,mac) VALUES(?,1,?,'',?)",
+					[draft, `{"attachments":[{"blobId":"${drafted.ref}"`, mac],
+				);
+				sql.run(
+					"INSERT INTO main.native_reply_sources(draft_id,initial_rev,payload,mac) VALUES(?,1,?,?)",
+					[draft, `{"source":{"raw":{"ref":"${answered.ref}"}`, mac],
+				);
+			});
+			age(DAY + 60_000);
+			expect(search()).toEqual({ deletedChunks: 2, deletedObjects: 2, more: true });
+			expect(search()).toEqual({ deletedChunks: 0, deletedObjects: 0, more: false });
+			expect(stored()).toEqual([drafted.ref, answered.ref].toSorted());
 		});
 
 		it("by their real age, however far the wall clock jumps", async () => {

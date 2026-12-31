@@ -22,6 +22,7 @@ import { type MetadataAccountRef, NativeSyncError } from "./apply.ts";
 import { NativeSyncCursors, type SyncScan, type SyncScanRef } from "./cursors.ts";
 import { type ClaimedSyncPage, NativeSyncEngine } from "./engine.ts";
 import { checkedSyncPage, NativeSyncPages } from "./pages.ts";
+import { storedAs } from "./stored-as.ts";
 
 /** The time between two rounds; each stores a scan for every account that has none. */
 export const SYNC_INTERVAL_MS = 60_000;
@@ -427,7 +428,13 @@ export class SyncJobs {
 			record &&
 			sql.get(
 				"SELECT 1 FROM main.content_messages WHERE id=? AND user_id=? AND account_id=? AND generation=?",
-				[job.refId, ownerUserId, job.accountId, record.generation],
+				[
+					job.refId,
+					ownerUserId,
+					job.accountId,
+					storedAs(sql, { ...job, generation: record.generation, mode: record.account.mode })
+						.generation,
+				],
 			);
 		if (!message) cancelJob.call(this.#jobs, scope, job.id);
 		return undefined;

@@ -21,7 +21,11 @@ import {
 	MAX_GMAIL_RECEIPT_METADATA_BYTES,
 	type NativeGmailSendReceiptData,
 } from "./gmail-receipt.ts";
-import { decodeGmailSendCandidate, decodeGmailSendReceipt } from "./gmail-send-data.ts";
+import {
+	decodeGmailSendCandidate,
+	decodeGmailSendReceipt,
+	isGmailSentMail,
+} from "./gmail-send-data.ts";
 import { AMBIGUOUS_SLACK_SEND } from "./slack-send-data.ts";
 import type { SendAttempt } from "./ticket-storage.ts";
 import {
@@ -677,7 +681,9 @@ export function createNativeHttpSendTransport(options: {
 						if (!receipt) return unknown();
 					}
 					if (!pending || settled || !receipt) throw refused();
-					if (classificationExpired()) return unknown();
+					// Without the label of sent mail the answer proves nothing yet.
+					if (classificationExpired() || !isGmailSentMail(receipt.message.labelIds))
+						return unknown();
 					pending = false;
 					settled = true;
 					try {

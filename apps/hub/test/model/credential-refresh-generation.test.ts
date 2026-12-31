@@ -12,8 +12,8 @@ import {
 	cleanupFixtures,
 	deferred,
 	fakeClock,
-	gmail,
-	token,
+	slack,
+	slackValue,
 	vaultFixture,
 } from "../credentials/helpers.ts";
 
@@ -96,11 +96,11 @@ describe("credential refresh generation command model", () => {
 			const clock = fakeClock();
 			const old = exchange();
 			const current = exchange();
-			const owner = gmail();
-			const initial = token(clock.state.wall);
-			const replacement = token(clock.state.wall);
-			const oldAnswer = token(clock.state.wall + 60_000);
-			const newAnswer = token(clock.state.wall + 60_000);
+			const owner = slack();
+			const initial = slackValue(clock.state.wall);
+			const replacement = slackValue(clock.state.wall);
+			const oldAnswer = slackValue(clock.state.wall + 60_000);
+			const newAnswer = slackValue(clock.state.wall + 60_000);
 			let owned: Awaited<ReturnType<typeof vaultFixture>> | undefined;
 			let ownedSibling: CredentialVault | undefined;
 			let firstCall: ReturnType<typeof observe<number>> | undefined;
@@ -177,10 +177,9 @@ describe("credential refresh generation command model", () => {
 						(value, use) => {
 							secondUses++;
 							secondMatches =
-								value.kind === "gmail-oauth" &&
-								newAnswer.kind === "gmail-oauth" &&
+								value.kind === "slack-token" &&
+								newAnswer.kind === "slack-token" &&
 								value.accessToken === newAnswer.accessToken &&
-								value.refreshToken === newAnswer.refreshToken &&
 								value.expiresAt === newAnswer.expiresAt;
 							return use.generation;
 						},
@@ -247,10 +246,9 @@ describe("credential refresh generation command model", () => {
 					(value, use) => {
 						finalUses++;
 						finalMatches =
-							value.kind === "gmail-oauth" &&
-							newAnswer.kind === "gmail-oauth" &&
+							value.kind === "slack-token" &&
+							newAnswer.kind === "slack-token" &&
 							value.accessToken === newAnswer.accessToken &&
-							value.refreshToken === newAnswer.refreshToken &&
 							value.expiresAt === newAnswer.expiresAt;
 						return use.generation;
 					},

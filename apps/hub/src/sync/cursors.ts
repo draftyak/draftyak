@@ -8,6 +8,7 @@ import { fields, id, integer } from "../jobs/values.ts";
 import type { Clock } from "../kernel/clock.ts";
 import type { SqlTransaction, SqlValue } from "../store/store.ts";
 import { type MetadataAccountRef, type MetadataCheckpoint, NativeMetadataStore } from "./apply.ts";
+import { storedAs } from "./stored-as.ts";
 
 export const SYNC_MAX_PAGES = 4096;
 export interface SyncScanRef extends MetadataAccountRef {
@@ -138,7 +139,7 @@ const ROW = `SELECT CASE WHEN data_class='gmail.metadata'
 		number("a.job_created_at", "anchorJobCreatedAt"),
  ].join(",")} FROM main.sync_scans LEFT JOIN main.sync_scan_anchors a ON a.scan_id=sync_scans.id`;
 /** Of an account's scans the one whose last page wrote the checkpoint. */
-const WRITER = "generation=? AND revision=? AND ordinal>0";
+const WRITER = "generation>=? AND revision=? AND ordinal>0";
 function stored(raw: ScanRow): StoredScan {
 	if (
 		raw.valid !== 1 ||
@@ -329,14 +330,18 @@ export class NativeSyncCursors {
 		sql: SqlTransaction,
 		ref: MetadataAccountRef,
 		owner: string,
-		at: number,
+		now: Readonly<{ at: number; checkpoint?: MetadataCheckpoint }>,
 	): boolean {
 		const raw = sql.get<ScanRow>(`${ROW} WHERE account_id=? AND status='active' LIMIT 1`, [
 			ref.accountId,
 		]);
 		if (!raw) return false;
 		const row = stored(raw);
-		if (row.anchorAt !== null && row.anchorAt <= at) return false;
+		const { at, checkpoint } = now;
+		const moved =
+			checkpoint !== undefined &&
+			(row.cursor !== checkpoint.cursor || row.revision !== checkpoint.revision);
+		if (row.anchorAt !== null && row.anchorAt <= at && !moved) return false;
 		if (row.accountId !== ref.accountId || row.ownerId !== owner) refuse();
 		const job = this.#job(scope, row, row.jobId);
 		if (
@@ -367,7 +372,7 @@ export class NativeSyncCursors {
 		const brokenOff = sql.get(
 			`SELECT 1 FROM main.sync_scans WHERE account_id=? AND user_id=? AND ${WRITER}
  AND request_mode<>'delta' AND status<>'waiting' LIMIT 1`,
-			[ref.accountId, current.ownerId, ref.generation, current.checkpoint.revision],
+			[ref.accountId, current.ownerId, storedAs(sql, ref).generation, current.checkpoint.revision],
 		);
 		return brokenOff === undefined ? "delta" : "initial";
 	}
@@ -451,16 +456,17 @@ export class NativeSyncCursors {
 		return this.#work(scope, (sql) => this.#current(scope, sql, reference(input)));
 	}
 	/**
-	 * Ends the account's active scan if check() refuses all of its pages: it has no anchor, or the
-	 * clock was set back behind its start. Checkpoint and history stay. A correction by a few
-	 * milliseconds only hits a scan that has just begun, so no long listing starts over.
+	 * Ends the account's active scan if check() refuses all of its pages: it has no anchor, its
+	 * checkpoint has moved, or the clock was set back behind its start. Checkpoint and history stay.
+	 * A correction by a few milliseconds only hits a scan that has just begun, so no long listing
+	 * starts over.
 	 */
 	retireStranded(scope: WorkScope, input: MetadataAccountRef): boolean {
 		return this.#work(scope, (sql) => {
 			const ref = reference(input);
-			const current = this.#current(scope, sql, ref);
-			const { at } = this.#boundary(scope, ref, current.ownerId);
-			return this.#retireStranded(scope, sql, ref, current.ownerId, at);
+			const { checkpoint, ownerId } = this.#current(scope, sql, ref);
+			const { at } = this.#boundary(scope, ref, ownerId);
+			return this.#retireStranded(scope, sql, ref, ownerId, { at, checkpoint });
 		});
 	}
 	/** The only mode in which create() starts a scan now. */
@@ -485,7 +491,7 @@ export class NativeSyncCursors {
 			const boundary = this.#boundary(scope, ref, current.ownerId);
 			const since = Math.max(boundary.since, requestedSince);
 			if (since > boundary.at) refuse();
-			this.#retireStranded(scope, sql, ref, current.ownerId, boundary.at);
+			this.#retireStranded(scope, sql, ref, current.ownerId, { at: boundary.at });
 			const mode = this.#nextMode(sql, ref, current);
 			if (value.requestMode !== mode) refuse();
 			const active = sql.get<{ id: string }>(
@@ -843,7 +849,7 @@ export class NativeSyncCursors {
 			const ended = sql.all<Record<"scanId" | "generation" | "jobId", unknown>>(
 				`SELECT id AS scanId,generation,job_id AS jobId FROM main.sync_scans
  WHERE account_id=? AND user_id=? AND status<>'active' AND NOT(${WRITER}) ORDER BY generation,id LIMIT ?`,
-				[ref.accountId, ownerId, ref.generation, checkpoint.revision, most],
+				[ref.accountId, ownerId, storedAs(sql, ref).generation, checkpoint.revision, most],
 			);
 			for (const row of ended) {
 				if (left === 0) break;

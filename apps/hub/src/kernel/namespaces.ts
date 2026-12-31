@@ -39,11 +39,13 @@ type HubNamespace =
 	| "gmailcredentials"
 	| "gmailpoll"
 	| "gmailconnections"
+	| "gmailretention"
+	| "gmailsends"
 	| "contacts"
 	| "draftruns"
 	| "providerconsents"
 	| "hubkeys";
-type ContentNamespace = "content" | "rawcontent" | "chatcontent";
+type ContentNamespace = "content" | "rawcontent" | "chatcontent" | "gmailsync";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
 export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.freeze({
@@ -84,10 +86,20 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 			? "channels/gmail/connection/connection-migrations"
 			: "connection-migrations",
 	),
+	gmailsends: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/sent-evidence-migrations"
+			: "sent-evidence-migrations",
+	),
 	contacts: bundled("contacts/migrations"),
 	draftruns: bundled("ai/run-migrations"),
 	providerconsents: PROVIDER_CONSENT_MIGRATIONS,
 	hubkeys: bundled("identity/hub-key-rotation/migrations"),
+	gmailretention: bundled(
+		import.meta.url.endsWith(".ts")
+			? "channels/gmail/retention-migrations"
+			: "gmail-retention-migrations",
+	),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -99,6 +111,9 @@ export const CONTENT_NAMESPACES: Readonly<Record<ContentNamespace, string>> = Ob
 	rawcontent: bundled("sync/raw-migrations"),
 	chatcontent: bundled(
 		import.meta.url.endsWith(".ts") ? "sync/chat-migrations" : "chat-migrations",
+	),
+	gmailsync: bundled(
+		import.meta.url.endsWith(".ts") ? "channels/gmail/sync-migrations" : "gmail-sync-migrations",
 	),
 });
 
@@ -146,11 +161,13 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["gmailcredentials", "0001_credentials.sql"],
 	["gmailpoll", "0001_poll_journal.sql"],
 	["gmailconnections", "0001_connections.sql"],
+	["gmailsends", "0001_gmail_sends.sql"],
 	["contacts", "0001_known_contacts.sql"],
 	["draftruns", "0001_native_draft_runs.sql"],
 	["providerconsents", "0001_native_provider_consents.sql"],
 	["providerconsents", "0002_policy_approvals.sql"],
 	["hubkeys", "0001_rotations.sql"],
+	["gmailretention", "0001_disconnect.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],
@@ -163,10 +180,17 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0008_message_tokens.sql"],
 	["content", "0009_search_headers.sql"],
 	["content", "0010_removed_texts.sql"],
+	["content", "0013_own_mail.sql"],
+	["content", "0014_message_heads.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
+	["rawcontent", "0003_sent_id.sql"],
 	["chatcontent", "0001_chat.sql"],
 	["chatcontent", "0002_message_tokens.sql"],
+	["gmailsync", "0001_sync_state.sql"],
+	["gmailsync", "0002_rescans.sql"],
+	["gmailsync", "0003_bodies.sql"],
+	["gmailsync", "0004_prefetch.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

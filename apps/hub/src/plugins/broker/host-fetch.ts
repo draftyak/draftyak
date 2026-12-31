@@ -20,6 +20,7 @@ import type { AuditChain } from "../../audit/chain.ts";
 import type {
 	CredentialBinding,
 	CredentialRefresh,
+	CredentialUse,
 	CredentialVault,
 } from "../../credentials/vault.ts";
 import type { TimerClock } from "../../kernel/clock.ts";
@@ -46,6 +47,7 @@ import {
 	type ChannelDenialCode,
 	type ChannelTicket,
 	decideChannelRequest,
+	isGmailLabelChange,
 	refusedChannelTicket,
 } from "./channel/index.ts";
 import {
@@ -88,7 +90,10 @@ export interface ChannelHostFetchOptions {
 	readonly tickets: SendTicketLedger;
 	/** The binding of context.instanceId and context.generation, or undefined. */
 	readonly bindingFor: (context: PluginHostRequestContext) => ChannelHostBinding | undefined;
-	/** Asked about each allowed read before it goes out. A PluginHostRefusal is the plugin's answer. */
+	/**
+	 * Asked about each allowed read before it goes out. A PluginHostRefusal is the plugin's answer, and
+	 * DENIED counts and is recorded like a request that the rules refuse.
+	 */
 	readonly admitRead?: (params: HostFetchParams, context: PluginHostRequestContext) => void;
 	/** False once nobody waits for the answer any more. That counts as no fault of the plugin. */
 	readonly serves?: (context: PluginHostRequestContext) => boolean;
@@ -129,6 +134,8 @@ interface HeldReply {
 
 /** The channel rules' ceiling for one provider reply. */
 const MAX_ENTITY_BYTES = 35 * 1024 * 1024;
+/** Only the mailbox's own address: the credential belongs to that one. */
+const GMAIL_MESSAGE = /^\/gmail\/v1\/users\/me\/messages\/([\w-]{1,256})$/;
 /** No longer than one request, as every refresh voids the ticket that waits for this credential. */
 const REFRESH_AHEAD_MS = HOST_REQUEST_TIMEOUT_MS;
 const REPLY_HEADERS = ["content-type", "etag", "last-modified", "content-length", "retry-after"];
@@ -154,18 +161,23 @@ function inlineBody({ body }: HostFetchParams): Uint8Array {
 	return bytes;
 }
 
-/** The provider also reads arguments and credentials from a body, so the query rule holds there. */
+/**
+ * The provider also reads arguments and credentials from a body, so the query rule holds there. A
+ * label change is held to its own rule too, and one that can't even be read is denied like the rest.
+ */
 function bodyDenial(
 	profile: ChannelProfile,
-	{ method, headers }: AllowedRequest,
+	{ class: found, method, url, headers }: AllowedRequest,
 	body: Uint8Array,
 ): ChannelDenialCode | undefined {
-	if (body.length === 0) return undefined;
+	const organizes = found === "organize";
+	if (body.length === 0) return organizes ? "label_change" : undefined;
 	const type = contentType(headers);
+	let fields: unknown;
 	let names: string[];
 	try {
 		if (method === "POST" && JSON_TYPE.test(type)) {
-			const fields = parseStrict(body);
+			fields = parseStrict(body);
 			if (fields === null || typeof fields !== "object" || Array.isArray(fields))
 				throw refusal("BAD_REQUEST");
 			names = Object.keys(fields);
@@ -174,12 +186,13 @@ function bodyDenial(
 			names = [...new URLSearchParams(text).keys()];
 		} else throw refusal("BAD_REQUEST");
 	} catch {
+		if (organizes) return "label_change";
 		throw refusal("BAD_REQUEST");
 	}
 	if (names.some((name) => name.startsWith("$"))) return "system_parameter";
 	if (names.some((name) => BODY_CREDENTIALS.includes(name.toLowerCase())))
 		return "query_credential";
-	return undefined;
+	return organizes && !isGmailLabelChange(url, fields) ? "label_change" : undefined;
 }
 
 function credentialFor(
@@ -194,6 +207,10 @@ function credentialFor(
 	if (binding.appCredential === undefined) throw refusal("DENIED");
 	return { reference: binding.appCredential, owner: { ...account, kind: "slack-app-token" } };
 }
+
+/** The mail that a read asks Gmail for, so that only the answer to it says how Gmail files it. */
+const askedMail = (method: string, { pathname }: URL): string | undefined =>
+	method === "GET" ? GMAIL_MESSAGE.exec(pathname)?.[1] : undefined;
 
 /** The provider's reply once it begins; `ready` runs on the verified connection, before any byte. */
 function begin(
@@ -350,6 +367,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		{ method, url: href, headers }: AllowedRequest,
 		body: Uint8Array,
 		own: HeldReply,
+		leaves: () => void,
 	): Promise<HostFetchResult> {
 		const url = new URL(href);
 		const { reference, owner } = credentialFor(binding, url);
@@ -409,6 +427,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 								entity(response, token, MAX_ENTITY_BYTES),
 								writer,
 								signal,
+								askedMail(method, url),
 							);
 				return { status, headers: kept, body: saved };
 			}
@@ -444,6 +463,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				const response = await begin(opened, connection, signal, () => {
 					if (!isCurrent(context, binding)) throw fail("DENIED");
 					opened.setHeader("authorization", `Bearer ${token}`);
+					leaves();
 					opened.end(body);
 				});
 				return await receive(response, token, signal);
@@ -460,7 +480,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		} catch {
 			throw refusal("TIMEOUT");
 		}
-		let lease: AbortSignal | undefined;
+		let lease: CredentialUse | undefined;
 		let reply: ProviderReply | undefined;
 		try {
 			await vault.withCredential(
@@ -474,7 +494,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 						: {}),
 				},
 				async (value, use) => {
-					lease = use.signal;
+					lease = use;
 					try {
 						if (!("accessToken" in value)) throw refusal("DENIED");
 						reply = await exchange(pin, value.accessToken, use.signal);
@@ -490,8 +510,13 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 				vault.describe(reference, owner);
 				throw refusal("TIMEOUT");
 			}
-			// Revoked, replaced or disconnected during the call.
-			if (lease.aborted) throw refusal("DENIED");
+			if (lease.signal.aborted) {
+				// Revoked, replaced or disconnected during the call. If only its time ran out, another request
+				// is renewing it, and that is no refusal.
+				const { generation } = vault.describe(reference, owner);
+				const outlived = generation === lease.generation && !context.signal.aborted;
+				throw refusal(outlived ? "TIMEOUT" : "DENIED");
+			}
 			if (reply === undefined) throw failure ?? refusal("DENIED");
 			// Another request's refresh moved the credential on; this complete reply stays valid.
 		}
@@ -586,14 +611,23 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		const body = inlineBody(params);
 		const denial = bodyDenial(binding.profile, decision, body);
 		if (denial !== undefined) return deny(context, denial, binding.accountId);
-		admitRead?.(params, context);
+		try {
+			admitRead?.(params, context);
+		} catch (error) {
+			if (refusalCode(error) !== "DENIED") throw error;
+			return deny(context, "channel_refused", binding.accountId);
+		}
 		const own = { instanceId, bytes: 0 };
 		held.add(own);
+		let left = false;
 		try {
-			return await ask(params, context, binding, decision, body, own);
+			return await ask(params, context, binding, decision, body, own, () => {
+				left = true;
+			});
 		} catch (error) {
 			held.delete(own);
-			throw error;
+			// Once it has left, a label change may have been made, so no failure calls it refused.
+			throw left && decision.class === "organize" ? refusal("TIMEOUT") : error;
 		}
 	}
 

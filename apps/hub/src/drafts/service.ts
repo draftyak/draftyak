@@ -18,7 +18,10 @@ import { fields, id, integer } from "../jobs/values.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "../sync/apply.ts";
+import { OUTSIDE_TRASH_AND_SPAM } from "../sync/listing.ts";
+import { RECEIVED } from "../sync/own-mail.ts";
 import { NativeParsedStore } from "../sync/parsed.ts";
+import { storedAs } from "../sync/stored-as.ts";
 import { computeDraftFlags, computeReplyFlags } from "./draft-flags.ts";
 import { normalizeDraftContent } from "./normalize.ts";
 import { NativeReplySourceStore } from "./reply-source.ts";
@@ -57,7 +60,7 @@ interface Owner {
 	readonly userId: string;
 	readonly epoch: number;
 }
-interface Received {
+interface Stored {
 	readonly messageId: string;
 	readonly providerId: string;
 	readonly conversationId: string;
@@ -86,6 +89,11 @@ const original = Object.freeze({
 });
 const MESSAGE = `SELECT account_id AS accountId,generation,provider_id AS providerId,
  conversation_id AS conversationId FROM main.content_messages WHERE id=? AND user_id=?`;
+// Among the mail that the owner is shown.
+const NEWEST_RECEIVED = `SELECT m.id FROM main.content_messages m
+ JOIN main.content_parsed_messages p ON p.message_id=m.id
+ WHERE m.conversation_id=? AND m.account_id=? AND m.generation=? AND ${RECEIVED} AND ${OUTSIDE_TRASH_AND_SPAM}
+ ORDER BY m.internal_date DESC,m.id DESC LIMIT 1`;
 // Ids and a channel to look for; the draft that they lead to is then authenticated.
 const DRAFT = `SELECT json_extract(payload,'$.draft.accountId') AS accountId,
  json_extract(payload,'$.draft.conversationId') AS conversationId,
@@ -143,6 +151,12 @@ function ownAddresses({ from, replyTo, to, cc }: ParsedMail, own: string): reado
 	return [...new Set([own, ...spelled])];
 }
 
+/** The owner's own mail is followed up to whom it went, never to the owner. */
+const addressed = (mail: ParsedMail): ParsedMail =>
+	mail.direction === "inbound"
+		? mail
+		: { ...mail, replyTo: mail.to, replyToHeaderCount: mail.to.length > 0 ? 1 : 0 };
+
 /** Starts and discards the owner's drafts. Nothing here proposes, approves or sends one. */
 export class NativeDraftService {
 	readonly #stores: DraftServiceStores;
@@ -167,7 +181,7 @@ export class NativeDraftService {
 		}
 	}
 	/** Undefined for a message that isn't in one of the owner's mailboxes as they are now. */
-	#received(tx: SqlTransaction, owner: Owner, messageId: string): Received | undefined {
+	#stored(tx: SqlTransaction, owner: Owner, messageId: string): Stored | undefined {
 		const row = tx.get<{
 			accountId: string;
 			generation: number;
@@ -175,19 +189,24 @@ export class NativeDraftService {
 			conversationId: string;
 		}>(MESSAGE, [messageId, owner.userId]);
 		if (row === undefined) return undefined;
-		const { accountId, generation, providerId, conversationId } = row;
+		const { accountId, providerId, conversationId } = row;
 		const record = original.account.call(this.#stores.accounts, tx, owner.userId, accountId);
-		if (record === undefined || record.generation !== generation) return undefined;
-		const { account } = record;
-		if (account.channel !== "email") refuse();
-		const { pluginInstanceId, mode, address } = account;
-		return {
-			messageId,
-			providerId,
-			conversationId,
-			account: { accountId, generation, pluginInstanceId, ownerEpoch: owner.epoch, mode },
-			ownAddress: address,
-		};
+		if (record === undefined) return undefined;
+		if (record.account.channel !== "email") refuse();
+		const { address, mode, pluginInstanceId } = record.account;
+		const { generation } = record;
+		const account = { accountId, generation, pluginInstanceId, ownerEpoch: owner.epoch, mode };
+		if (storedAs(tx, account).generation !== row.generation) return undefined;
+		return { messageId, providerId, conversationId, account, ownAddress: address };
+	}
+	/** A reply to the owner's own mail answers the thread's newest mail of somebody else, if any. */
+	#answering(scope: WorkScope, tx: SqlTransaction, owner: Owner, named: Stored): Stored {
+		const { account, conversationId, messageId } = named;
+		const record = original.readParsed.call(this.#stores.parsed, scope, account, messageId);
+		if (record?.mail.direction !== "outbound") return named;
+		const { accountId, generation } = storedAs(tx, account);
+		const row = tx.get<{ id: string }>(NEWEST_RECEIVED, [conversationId, accountId, generation]);
+		return (row && this.#stored(tx, owner, row.id)) ?? named;
 	}
 	#changed(scope: WorkScope, owner: Owner, { accountId, channel, draftId }: DraftBinding): void {
 		original.appendEvent.call(this.#stores.events, scope, {
@@ -214,7 +233,7 @@ export class NativeDraftService {
 		scope: WorkScope,
 		tx: SqlTransaction,
 		owner: Owner,
-		{ account, conversationId, messageId }: Received,
+		{ account, conversationId, messageId }: Stored,
 		mail: ParsedMail,
 		content: EmailContent,
 	): NativeRevision {
@@ -271,17 +290,20 @@ export class NativeDraftService {
 		return this.#work(scope, (tx, owner) => {
 			const { messageId: raw, mode } = fields(input, ["messageId", "mode"]);
 			if (mode !== "reply" && mode !== "reply-all") refuse();
-			const found = this.#received(tx, owner, id(raw));
-			if (found === undefined) return undefined;
-			const { messageId, providerId, conversationId, account, ownAddress } = found;
+			const named = this.#stored(tx, owner, id(raw));
+			if (named === undefined) return undefined;
+			const { messageId } = named;
+			const found = this.#answering(scope, tx, owner, named);
+			const { providerId, conversationId, account, ownAddress } = found;
 			const { replies, parsed } = this.#stores;
 			const { accountId } = account;
 			const open = original.openReply.call(replies, tx, { accountId, providerId });
 			const existing = open && ({ outcome: "existing", messageId, current: shown(open) } as const);
 			if (open !== undefined && !untouched(open)) return existing;
-			const mail = original.readParsed.call(parsed, scope, account, messageId)?.mail;
+			const mail = original.readParsed.call(parsed, scope, account, found.messageId)?.mail;
 			if (mail === undefined) return existing;
-			const chosen = selectEmailReplyTargets(mail, mode, ownAddresses(mail, ownAddress));
+			const own = ownAddresses(mail, ownAddress);
+			const chosen = selectEmailReplyTargets(addressed(mail), mode, own);
 			if (chosen.status === "refused")
 				return { outcome: "refused", messageId, reason: chosen.code };
 			const content = replyContent(mail.subject, chosen);

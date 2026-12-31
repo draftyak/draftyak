@@ -76,8 +76,9 @@ describe("original session native account approvals", () => {
 		expect(review.subject).toEqual({
 			account: before.account.id,
 			alias: before.account.alias,
-			channel: "email",
-			address: "dytest-owner@example.invalid",
+			channel: "chat",
+			teamId: "DYTEST-team",
+			selfUserId: "DYTEST-user",
 			createdAt: before.account.createdAt,
 		});
 		expect(review.digest).toBe(jcsSha256(review.subject));

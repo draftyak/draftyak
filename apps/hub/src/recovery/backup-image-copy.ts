@@ -122,6 +122,20 @@ export const TABLES: readonly Table[] = [
 	table("_migrations_gmailconnections", "name,timestamp", "name"),
 	table("_migrations_gmailconnections_lock", "id,is_locked"),
 	table(
+		"gmail_disconnects",
+		"account_id,user_id,purge_id,reason,phase,revocation,job_id,requested_at,retry_at,completed_at,counts",
+		"account_id",
+	),
+	table("_migrations_gmailretention", "name,timestamp", "name"),
+	table("_migrations_gmailretention_lock", "id,is_locked"),
+	table(
+		"native_gmail_sends",
+		"attempt_id,outbox_id,account_id,claimed_at,named_id,ended,evidence,mac",
+		"attempt_id",
+	),
+	table("_migrations_gmailsends", "name,timestamp", "name"),
+	table("_migrations_gmailsends_lock", "id,is_locked"),
+	table(
 		"known_contacts",
 		"account_id,address_norm,first_kind,first_ref,first_at,last_kind,last_ref,last_at",
 		"account_id,address_norm",
@@ -144,7 +158,7 @@ export const TABLES: readonly Table[] = [
 ];
 const nameSet = (names: string): ReadonlySet<string> => new Set(names.split(","));
 const indexes = nameSet(
-	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,pending_admin_challenges_target,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,draft_runs_one_running,draft_runs_account",
+	"accounts_owner,accounts_plugin,events_user_seq,events_at_seq,native_admin_challenges_open,native_admin_operations_owner,pending_admin_operations_expiry,pending_admin_challenges_target,native_backup_challenges_open,native_backup_operations_owner,approval_challenges_open,jobs_one_running_account,jobs_pending,jobs_expiring,outbox_one_live_draft,outbox_draft,outbox_scheduled,approvals_one_live_user,approvals_live_item,gmail_sends_by_time,gmail_sends_by_name,draft_runs_one_running,draft_runs_account",
 );
 const triggers = nameSet(
 	"native_draft_revisions_no_update,native_draft_revisions_no_replace,native_gmail_send_receipts_no_update,native_gmail_send_receipts_no_replace,native_slack_send_receipts_no_update,native_slack_send_receipts_no_replace,native_admin_challenges_fixed,native_admin_challenges_final,pending_admin_operations_fixed,pending_admin_operations_final,pending_admin_challenges_fixed,pending_admin_challenges_final,native_backup_challenges_fixed,native_backup_challenges_final,approval_challenges_fixed,approval_challenges_final,pair_confirm_operations_fixed,pair_confirm_operations_final,device_authority_no_delete,device_authority_forward,devices_no_delete,devices_fixed_identity,devices_final_revocation,devices_forward,devices_preset_fixed,approvals_fixed,approvals_final,plugin_versions_no_update,plugin_versions_no_delete,plugin_registry_identities_no_update,plugin_registry_identities_no_delete,plugin_candidates_no_update,plugin_candidates_no_delete,plugin_instances_forward,audit_no_update,audit_no_delete,native_reply_sources_no_update,native_reply_sources_no_replace,hub_identity_rotations_no_update,hub_identity_rotations_no_delete,hub_identity_rotations_successor",
@@ -159,19 +173,19 @@ interface Inventory {
 	readonly limit: number;
 }
 /** What an image holds. */
-export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 320 };
+export const HUB_STATE: Inventory = { tables: tableNames, indexes, triggers, limit: 344 };
 /** What the source must hold as well, but an image never does: a restored hub fetches it again. */
 export const SYNCED_CONTENT: Inventory = {
 	tables: nameSet(
-		"content_checkpoints,content_conversations,content_messages,content_message_tokens,content_pages,content_parsed_messages,content_parsed_removed,content_parsed_texts,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,chatcontent_message_tokens,_migrations_chatcontent,_migrations_chatcontent_lock",
+		"content_checkpoints,content_conversations,content_messages,content_message_tokens,content_own_mail,content_pages,content_parsed_messages,content_parsed_removed,content_parsed_texts,content_parsed_fts,content_parsed_fts_config,content_parsed_fts_data,content_parsed_fts_docsize,content_parsed_fts_idx,sync_scans,sync_scan_pages,sync_page_observations,sync_scan_anchors,_migrations_content,_migrations_content_lock,rawcontent_objects,rawcontent_chunks,_migrations_rawcontent,_migrations_rawcontent_lock,chatcontent_checkpoints,chatcontent_channels,chatcontent_threads,chatcontent_messages,chatcontent_message_tokens,_migrations_chatcontent,_migrations_chatcontent_lock,gmail_sync_state,gmail_rescans,gmail_rescan_checks,gmail_bodies,committed_body_evictions,gmail_prefetch,_migrations_gmailsync,_migrations_gmailsync_lock",
 	),
 	indexes: nameSet(
-		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_message_tokens_message,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread,chatcontent_message_tokens_message",
+		"content_checkpoints_owner,content_conversations_owner,content_messages_owner,content_messages_conversation,content_messages_page,content_messages_raw,content_messages_recent,content_message_tokens_message,content_own_mail_sends,content_parsed_owner,content_parsed_page,content_parsed_thread,content_parsed_search_page,sync_scans_active,sync_scans_owner,sync_scan_continuations,sync_scan_pages_account,sync_page_observations_account,rawcontent_staging,rawcontent_expiry,rawcontent_account_purge,chatcontent_checkpoints_owner,chatcontent_channels_owner,chatcontent_threads_owner,chatcontent_messages_owner,chatcontent_messages_thread,gmail_bodies_idle,gmail_prefetch_account,chatcontent_message_tokens_message",
 	),
 	triggers: nameSet(
 		"content_messages_ingress_immutable,content_parsed_invalidate_update,content_parsed_fts_ai,content_parsed_fts_ad,content_parsed_fts_au,content_parsed_removed_ad",
 	),
-	limit: 128,
+	limit: 160,
 };
 // One row more than both limits together: a catalog cut off here always exceeds one of them.
 const catalogSql = `SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name LIMIT ${HUB_STATE.limit + SYNCED_CONTENT.limit + 1}`;

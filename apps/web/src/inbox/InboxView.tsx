@@ -26,6 +26,12 @@ import {
 	type InboxWorkspaceProps,
 } from "./InboxWorkspace.tsx";
 import type { ListPlace } from "./list-place.ts";
+import { MailSearchField, MailSearchResults } from "./MailSearch.tsx";
+import type {
+	MailSearchController,
+	MailSearchHit,
+	MailSearchSnapshot,
+} from "./mail-search-controller.ts";
 import { displayTime } from "./presentation.ts";
 import "./inbox-view.css";
 
@@ -39,9 +45,11 @@ export interface InboxViewProps {
 	readonly listPlace?: ListPlace | undefined;
 	readonly selectedAccountId: Account["id"] | null;
 	readonly onSelectAccount: (id: Account["id"]) => void;
-	/** Both controllers belong to the caller, who also closes them. */
+	/** The controllers belong to the caller, who also closes them. */
 	readonly conversations: ConversationsController;
 	readonly conversation: ConversationController;
+	/** With this the owner searches the whole mail of an email account. */
+	readonly search?: MailSearchController;
 	/** The reply draft of the open conversation. One for another conversation counts as loading. */
 	readonly composer?: InboxWorkspaceComposer;
 	/** Asked before the owner leaves the open conversation. False keeps it open. */
@@ -70,13 +78,30 @@ const MESSAGE_WORDS: PageWords = {
 	old: "These messages may be out of date.",
 	update: "Update messages",
 };
+const SEARCH_WORDS: PageWords = {
+	more: "Show more results",
+	loading: "Loading more results",
+	failed: "More results couldn't be loaded.",
+	old: "These results may be out of date.",
+	update: "Update results",
+};
 
+const NO_SEARCH: MailSearchSnapshot = Object.freeze({ status: "none", accountId: null, text: "" });
+const noSearch = (): MailSearchSnapshot => NO_SEARCH;
+const nothingToFollow = (): (() => void) => () => {};
 const NOTHING_OPEN: ConversationSnapshot = Object.freeze({ status: "none", conversation: null });
 const REPLY = ".inbox-workspace__composer";
-const PANES = `.inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
+const PANES = `.mail-search__results, .inbox-workspace__list, .inbox-workspace__detail, ${REPLY}, .inbox-view`;
+
+/** The hub fetches no older mail, however many days of history the owner chose. */
+const MAIL_DAYS = 7;
+const NOT_LISTED =
+	"Some mail is only in Gmail: what was more than seven days old when your hub found it, " +
+	"mail over 5 MB, and what goes beyond 1,000 mails or 256 MB in a week.";
 
 function accountNote(account: Account, empty: boolean): string | undefined {
-	const { historyLimitDays: days } = account;
+	const { channel, historyLimitDays } = account;
+	const days = channel === "email" ? Math.min(MAIL_DAYS, historyLimitDays) : historyLimitDays;
 	switch (account.status) {
 		case "paused":
 			return "This account is paused, so new messages don't arrive until it runs again.";
@@ -188,7 +213,7 @@ function bodyPresentation(
 	}
 }
 
-/** The inbox of one account, fed by its two controllers. Everything from the hub stays text. */
+/** The inbox of one account, fed by its controllers. Everything from the hub stays text. */
 export function InboxView({
 	accounts,
 	lastAccounts,
@@ -197,6 +222,7 @@ export function InboxView({
 	onSelectAccount,
 	conversations,
 	conversation,
+	search,
 	composer,
 	confirmLeave,
 }: InboxViewProps): ReactElement {
@@ -210,6 +236,11 @@ export function InboxView({
 		conversation.getSnapshot,
 		conversation.getSnapshot,
 	);
+	const found = useSyncExternalStore(
+		search?.subscribe ?? nothingToFollow,
+		search?.getSnapshot ?? noSearch,
+		search?.getSnapshot ?? noSearch,
+	);
 	const ready = accounts.status === "ready" ? accounts : undefined;
 	const [lastReady, setLastReady] = useState(ready ?? lastAccounts);
 	if (ready !== undefined && ready !== lastReady) setLastReady(ready);
@@ -217,13 +248,15 @@ export function InboxView({
 	const known = ready ?? lastReady;
 	const account = known?.items.find(({ id }) => id === selectedAccountId);
 	const accountId = account?.id ?? null;
+	const mailAccountId = account?.channel === "email" ? account.id : null;
 	const accountsKnown = known !== undefined;
 
 	useLayoutEffect(() => {
 		if (!accountsKnown) return;
 		conversations.selectAccount(accountId);
+		search?.selectAccount(mailAccountId);
 		if (conversation.getSnapshot().conversation?.accountId !== accountId) conversation.open(null);
-	}, [accountsKnown, accountId, conversations, conversation]);
+	}, [accountsKnown, accountId, mailAccountId, conversations, conversation, search]);
 
 	const root = useRef<HTMLDivElement>(null);
 	const focused = useRef<{ readonly element: Element; readonly pane: HTMLElement | null } | null>(
@@ -265,6 +298,12 @@ export function InboxView({
 		if (row !== undefined && id !== conversationId) void leave(() => conversation.open(row));
 	}
 
+	function openHit(hit: MailSearchHit): void {
+		const go = (): void => conversation.open(hit.conversation, hit.messageId);
+		if (hit.conversation.id === conversationId) go();
+		else void leave(go);
+	}
+
 	function back(): void {
 		void leave(() => {
 			const panel = root.current?.querySelector<HTMLElement>(".inbox-panel");
@@ -274,8 +313,37 @@ export function InboxView({
 		});
 	}
 
+	// What was found opens next to the list, so there is nothing to search before the list is there.
+	const searched =
+		search !== undefined &&
+		rows !== undefined &&
+		mailAccountId !== null &&
+		found.accountId === mailAccountId
+			? search
+			: undefined;
 	const conversationList: InboxWorkspaceProps["conversationList"] = {
 		accountId,
+		filter: search === undefined || mailAccountId === null,
+		search: searched && <MailSearchField text={found.text} onText={searched.setText} />,
+		results: searched && found.status !== "none" && (
+			<MailSearchResults
+				found={found}
+				openMessageId={open.status === "ready" ? open.selectedMessageId : null}
+				onOpen={openHit}
+				onRetry={searched.retry}
+				footer={
+					found.status === "ready" && (
+						<PageControls
+							older={found.older}
+							refresh={found.refresh}
+							words={SEARCH_WORDS}
+							onOlder={searched.loadOlder}
+							onUpdate={searched.retry}
+						/>
+					)
+				}
+			/>
+		),
 		data:
 			rows !== undefined
 				? { status: "ready", items: rows.conversations }
@@ -284,13 +352,16 @@ export function InboxView({
 		place: listPlace,
 		intents: { selectConversation, retry: conversations.retry },
 		footer: rows !== undefined && (
-			<PageControls
-				older={rows.older}
-				refresh={rows.refresh}
-				words={CONVERSATION_WORDS}
-				onOlder={conversations.loadOlder}
-				onUpdate={conversations.retry}
-			/>
+			<>
+				<PageControls
+					older={rows.older}
+					refresh={rows.refresh}
+					words={CONVERSATION_WORDS}
+					onOlder={conversations.loadOlder}
+					onUpdate={conversations.retry}
+				/>
+				{mailAccountId !== null && rows.older === "none" && <p>{NOT_LISTED}</p>}
+			</>
 		),
 	};
 	const conversationView: InboxWorkspaceProps["conversationView"] = {

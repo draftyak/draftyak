@@ -124,6 +124,15 @@ describe("Gmail polling payload DATA codec", () => {
 		}
 	});
 
+	it("keeps when a wait began", () => {
+		const wait = { version: 1, revision: 1, attempt: 1, phase: "waiting", nextDueMs: 30_000 };
+		for (const fromMs of [0, 30_000]) {
+			const snapshot = { ...wait, fromMs } as GmailPollingSnapshot;
+			const payload = encodeGmailPollingPayload(snapshot, 1);
+			expect(decodeGmailPollingPayload(payload, 1)).toEqual(snapshot);
+		}
+	});
+
 	it("keeps a restored unresolved run active rather than starting another poll", () => {
 		const running = active();
 		if (running.phase !== "running") throw new Error("Expected running DATA");
@@ -236,6 +245,8 @@ describe("Gmail polling payload DATA codec", () => {
 	it("uses the real decoder to refuse invalid snapshot semantics", () => {
 		const cases = [
 			{ version: 1, revision: 0, attempt: 0, phase: "waiting", nextDueMs: -1 },
+			{ version: 1, revision: 0, attempt: 0, phase: "waiting", nextDueMs: 30_000, fromMs: -1 },
+			{ version: 1, revision: 0, attempt: 0, phase: "waiting", nextDueMs: 30_000, fromMs: 30_001 },
 			{ version: 1, revision: 0, attempt: 1, phase: "waiting", nextDueMs: 30_000 },
 			{ version: 2, revision: 0, attempt: 0, phase: "waiting", nextDueMs: 30_000 },
 			{ version: 1, revision: 0, attempt: 0, phase: "stopped", reason: "deadline" },

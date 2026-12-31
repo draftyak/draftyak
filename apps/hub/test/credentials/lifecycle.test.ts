@@ -160,9 +160,9 @@ describe("credential vault drain", () => {
 				},
 			};
 			const f = await vaultFixture({ clock }),
-				owner = gmail(),
-				reference = f.create(owner, token(time.state.wall - 1)),
-				rotated = token(time.state.wall + 3_600_000),
+				owner = slack(),
+				reference = f.create(owner, slackValue(time.state.wall - 1)),
+				rotated = slackValue(time.state.wall + 3_600_000),
 				caller = new AbortController();
 			const pending = f.vault.withCredential(
 				reference,
@@ -332,9 +332,14 @@ describe("credential vault drain", () => {
 			await Promise.allSettled([pending, queued, draining ?? sibling.drain(), f.vault.drain()]);
 		}
 	});
-	it.each(["refreshed", "restored"] as const)(
-		"joins the exchanges of every facade, those without a caller too, and ends nothing: %s",
-		async (outcome) => {
+	it.each([
+		["refreshed", "used up by one exchange", slack, slackValue, 2],
+		["restored", "used up by one exchange", slack, slackValue, 3],
+		["refreshed", "exchanged again and again", gmail, token, 2],
+		["restored", "exchanged again and again", gmail, token, 1],
+	] as const)(
+		"joins the exchanges of every facade, those without a caller too, and ends nothing: %s, a token %s",
+		async (outcome, _name, binding, value, generation) => {
 			const time = fakeClock(),
 				f = await vaultFixture({ clock: time.clock }),
 				sibling = f.open(),
@@ -348,8 +353,8 @@ describe("credential vault drain", () => {
 					return answer.promise;
 				},
 				exchange = (vault: CredentialVault) => {
-					const owner = gmail(),
-						reference = f.create(owner, token(time.state.wall - 1)),
+					const owner = binding(),
+						reference = f.create(owner, value(time.state.wall - 1)),
 						request = { requestClass: "read", signal: caller.signal, refresh } as const,
 						call = vault.withCredential(reference, owner, request, () => "DYTEST unused");
 					return { reference, owner, rejection: refused(call) };
@@ -358,7 +363,7 @@ describe("credential vault drain", () => {
 					const { context, answer } = exchanges[index] ?? expect.unreachable();
 					expect(context.signal.aborted).toBe(false);
 					if (outcome === "restored") answer.reject(new CredentialRefreshError("temporary"));
-					else answer.resolve(token(time.state.wall + 3_600_000));
+					else answer.resolve(value(time.state.wall + 3_600_000));
 				};
 			const provided = provider(),
 				providedReference = f.create(provided, keyValue()),
@@ -385,9 +390,7 @@ describe("credential vault drain", () => {
 				await joining;
 				for (const { reference, owner } of [first, second]) {
 					expect(f.row(reference)?.status).toBe("active");
-					expect(f.vault.describe(reference, owner).generation).toBe(
-						outcome === "refreshed" ? 2 : 3,
-					);
+					expect(f.vault.describe(reference, owner).generation).toBe(generation);
 				}
 				release.resolve();
 				await use;
@@ -395,7 +398,7 @@ describe("credential vault drain", () => {
 				release.resolve();
 				f.vault.destroy();
 				sibling.destroy();
-				for (const { answer } of exchanges) answer.resolve(token());
+				for (const { answer } of exchanges) answer.resolve(value(0));
 				await Promise.allSettled([use, f.vault.drain(), sibling.drain()]);
 			}
 		},
@@ -425,8 +428,8 @@ describe("credential vault drain", () => {
 			},
 		};
 		const f = await vaultFixture({ clock }),
-			owner = gmail(),
-			reference = f.create(owner, token(time.state.wall - 1));
+			owner = slack(),
+			reference = f.create(owner, slackValue(time.state.wall - 1));
 		armed = true;
 		const pending = f.vault.withCredential(
 			reference,
@@ -435,7 +438,7 @@ describe("credential vault drain", () => {
 				requestClass: "read",
 				refresh: async () => {
 					refreshCalls++;
-					return token(time.state.wall + 3_600_000);
+					return slackValue(time.state.wall + 3_600_000);
 				},
 			},
 			() => {
@@ -677,18 +680,24 @@ describe("credential change attribution", () => {
 	it("records the given actor for changes and the hub for refreshes", async () => {
 		const clock = fakeClock(),
 			f = await vaultFixture({ clock: clock.clock }),
-			owner = gmail(),
+			owner = slack(),
 			cli: CredentialActor = { kind: "cli", id: null },
 			device: CredentialActor = { kind: "device", id: newId() };
-		const reference = f.create(owner, token(clock.state.wall + 1_000), cli);
+		const reference = f.create(owner, slackValue(clock.state.wall + 1_000), cli);
 		f.store.write((tx) =>
-			f.vault.replaceInTransaction(tx, reference, owner, token(clock.state.wall + 1_000), device),
+			f.vault.replaceInTransaction(
+				tx,
+				reference,
+				owner,
+				slackValue(clock.state.wall + 1_000),
+				device,
+			),
 		);
 		clock.advance(1_000);
 		await f.vault.withCredential(
 			reference,
 			owner,
-			{ requestClass: "read", refresh: async () => token(clock.state.wall + 3_600_000) },
+			{ requestClass: "read", refresh: async () => slackValue(clock.state.wall + 3_600_000) },
 			() => undefined,
 		);
 		f.store.write((tx) => f.vault.invalidateInTransaction(tx, reference, owner, "revoke", cli));
@@ -897,8 +906,8 @@ describe("credential kinds and states", () => {
 		expect(() =>
 			f.vault.describeInTransaction(retired as SqlTransaction, reference, owner),
 		).toThrow(CredentialError);
-		const failing = gmail(),
-			failed = f.create(failing, token());
+		const failing = slack(),
+			failed = f.create(failing, slackValue(0));
 		await expect(
 			f.vault.withCredential(
 				failed,

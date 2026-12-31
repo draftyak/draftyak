@@ -40,7 +40,7 @@ it.each([
 	"asks an account for %s to confirm that a plan's training is off, and never lets the plan draft alone",
 	async (channel, acknowledgements) => {
 		p = await policyFixture();
-		const account = channel === "email" ? p.f.createAccount() : p.chatAccount();
+		const account = channel === "email" ? p.f.createAccount("read_only", "email") : p.chatAccount();
 		const instance = p.providers.put(PLAN);
 		const destination = "cloud-consumer-plan";
 		const { subject } = await p.approve("policy.routing-loosen", [account, instance]);

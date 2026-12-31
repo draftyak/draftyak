@@ -141,6 +141,8 @@ export { subject as adminAccountSubject };
 
 function eligible(account: Account): void {
 	if (
+		// Google permitted a mailbox only what its mode needs: more access takes a new sign-in.
+		account.channel === "email" ||
 		account.status !== "active" ||
 		account.mode !== "read_only" ||
 		account.deletionDeadline !== null

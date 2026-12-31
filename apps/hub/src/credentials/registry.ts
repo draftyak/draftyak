@@ -10,6 +10,19 @@ export const BUILTIN_CREDENTIAL_KINDS: readonly CredentialKind[] = Object.freeze
 	"slack-app-token",
 	"provider-key",
 ] as const);
+/** A kind whose refresh token outlives an exchange, so one without a clear end may be repeated. */
+export interface RepeatableCredentialKind {
+	/** No access token of the kind lives longer. */
+	readonly maxTokenLifeMs: number;
+}
+export const GMAIL_TOKEN_LIFE_MS = 3_600_000;
+// Every other kind may change its refresh token with each exchange, which then happens only once.
+const REPEATABLE_KINDS: ReadonlyMap<string, RepeatableCredentialKind> = new Map([
+	["gmail-oauth", Object.freeze({ maxTokenLifeMs: GMAIL_TOKEN_LIFE_MS })],
+]);
+export function findRepeatableKind(kind: string): RepeatableCredentialKind | undefined {
+	return REPEATABLE_KINDS.get(kind);
+}
 const KIND = /^[a-z][a-z0-9-]{0,31}$/;
 const CODE = /^[A-Z][A-Z0-9_]{0,63}$/;
 const apply = Reflect.apply;

@@ -40,6 +40,8 @@ export interface ClaimSyncMessage {
 	readonly afterId: string | null;
 	readonly limit: number;
 	readonly maxAttempts?: number;
+	/** Takes a message that is older than the account's history too: it is opened, or checked. */
+	readonly anyAge?: boolean;
 }
 
 const write = WorkDatabase.prototype.write;
@@ -140,11 +142,13 @@ function messageInput(input: ClaimSyncMessage): Required<ClaimSyncMessage> {
 		const row = fields(
 			input,
 			["jobId", "messageId", "expectedCheckpoint", "afterId", "limit"],
-			["maxAttempts"],
+			["maxAttempts", "anyAge"],
 		);
 		const checkpoint = fields(row.expectedCheckpoint, ["cursor", "revision"]);
 		const cursor = checkpoint.cursor;
 		if (cursor !== null && (typeof cursor !== "string" || cursor.length > 4096)) refuse();
+		const anyAge = Object.hasOwn(row, "anyAge") ? row.anyAge : false;
+		if (typeof anyAge !== "boolean") refuse();
 		return Object.freeze({
 			jobId: id(row.jobId),
 			messageId: id(row.messageId),
@@ -157,6 +161,7 @@ function messageInput(input: ClaimSyncMessage): Required<ClaimSyncMessage> {
 			maxAttempts: Object.hasOwn(row, "maxAttempts")
 				? integer(row.maxAttempts, 1, JOB_MAX_ATTEMPTS)
 				: 5,
+			anyAge,
 		});
 	} catch {
 		return refuse();
@@ -253,7 +258,7 @@ export class NativeSyncEngine {
 		const selected = metadataMessages
 			.call(this.#metadata, scope, ref, value.afterId, value.limit)
 			.find((message) => message.id === value.messageId);
-		if (!selected || selected.internalDate < state.since) refuse();
+		if (!selected || (!value.anyAge && selected.internalDate < state.since)) refuse();
 		// The final native reads close account/checkpoint changes caused by earlier hooks.
 		const currentState = current.call(this.#cursors, scope, ref);
 		const record = getAccount.call(this.#accounts, scope, state.ownerId, ref.accountId);

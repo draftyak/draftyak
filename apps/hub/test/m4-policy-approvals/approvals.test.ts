@@ -65,7 +65,7 @@ describe("policy.routing-loosen", () => {
 	] as const)("lets an account for %s use a %s provider as the owner saw it", async (...row) => {
 		const [channel, destination, changes, acknowledgements] = row;
 		const t = await setup();
-		const account = channel === "email" ? t.f.createAccount() : t.chatAccount();
+		const account = channel === "email" ? t.f.createAccount("read_only", "email") : t.chatAccount();
 		const instance = t.providers.put(changes);
 		const { profile, endpoint }: Pick<ProviderInstance, "profile" | "endpoint"> = {
 			profile: "messages-api-v1",
@@ -201,7 +201,7 @@ describe("policy.routing-loosen", () => {
 describe("policy.auto-draft-enable", () => {
 	it("lets a provider on this computer draft by itself, for this account only", async () => {
 		const t = await setup();
-		const [account, other] = [t.f.createAccount(), t.f.createAccount()];
+		const [account, other] = [t.f.createAccount("read_only", "email"), t.f.createAccount()];
 		const instance = t.providers.put(serverAt("local"));
 		const { subject } = await t.approve(AUTO, [account, instance]);
 		expect(subject).toEqual({
@@ -249,7 +249,7 @@ describe("policy.auto-draft-enable", () => {
 
 	it("may use a server on the owner's word, but not draft there by itself", async () => {
 		const t = await setup();
-		const account = t.f.createAccount();
+		const account = t.f.createAccount("read_only", "email");
 		const server = { ...SERVER, training: "no-train" } as const;
 		const instance = t.providers.put(server);
 		const { subject } = await t.approve(LOOSEN, [account, instance]);

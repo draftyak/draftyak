@@ -10,7 +10,7 @@ import { createMockHub, type MockPlugin } from "@draftyak/plugin-testkit";
 import { CHANNEL_V1, channelV1, SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
 import { extensionDeclaration } from "@draftyak/protocol/extension";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { createPluginContext, type HostChannel, PluginError } from "@draftyak/sdk";
+import { createPluginContext, PluginError } from "@draftyak/sdk";
 import { checkedTool } from "@draftyak/sdk/definitions";
 import { describe, expect, it } from "vitest";
 import { gmailHistoryCursor, syncGmailHistory } from "../src/sync-history.ts";
@@ -27,16 +27,22 @@ type DeltaRequest = Extract<SyncRequest, { mode: "delta" }>;
 function json(value: unknown): Response {
 	return new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
 }
-function added(count: number) {
+/** Changes that name as many messages each, one if not told otherwise. */
+function added(count: number, together = 1) {
 	return {
 		historyId: String(1000 + count),
 		history: Array.from({ length: count }, (_, i) => {
-			const suffix = String(i).padStart(6, "0");
-			const message = { id: `m${suffix}`, threadId: `t${suffix}` };
-			return { id: String(1001 + i), messages: [message], messagesAdded: [{ message }] };
+			const messages = Array.from({ length: together }, (_, n) => {
+				const suffix = String(i * together + n).padStart(6, "0");
+				return { id: `m${suffix}`, threadId: `t${suffix}` };
+			});
+			const messagesAdded = messages.map((message) => ({ message }));
+			return { id: String(1001 + i), messages, messagesAdded };
 		}),
 	};
 }
+const encoded = (value: unknown): string =>
+	Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 function metadata(id: string) {
 	return { id, threadId: `t${id.slice(1)}`, internalDate: String(DATE), labelIds: ["INBOX"] };
 }
@@ -68,7 +74,6 @@ function fixture(
 	settings: {
 		readonly prepare?: (backend: GmailFake) => void;
 		readonly reply?: (request: Request) => Response | Promise<Response> | undefined;
-		readonly afterSet?: (host: HostChannel, signal: AbortSignal) => void | Promise<void>;
 	} = {},
 ) {
 	const backend = createGmailFake({
@@ -78,7 +83,6 @@ function fixture(
 	const start = backend.historyId;
 	settings.prepare?.(backend);
 	let count = 0;
-	const historyReplies: { historyId: unknown; nextPageToken: unknown }[] = [];
 	const upstream = createFake(
 		{
 			async fetch(request) {
@@ -88,12 +92,7 @@ function fixture(
 				// Synthetic fixture authentication only; the component receives no credential.
 				const headers = new Headers(request.headers);
 				headers.set("authorization", "Bearer synthetic-sync-history-fixture");
-				const response = await backend.fetch(new Request(request, { headers }));
-				if (new URL(request.url).pathname === HISTORY && response.status === 200) {
-					const data = (await response.clone().json()) as Record<string, unknown>;
-					historyReplies.push({ historyId: data.historyId, nextPageToken: data.nextPageToken });
-				}
-				return response;
+				return backend.fetch(new Request(request, { headers }));
 			},
 		},
 		{ host: GMAIL_HOST },
@@ -119,7 +118,7 @@ function fixture(
 						method: "GET",
 						host: GMAIL_HOST,
 						pathTemplate: HISTORY,
-						query: ["startHistoryId", "maxResults", "pageToken"],
+						query: ["startHistoryId", "maxResults", "pageToken", "historyTypes"],
 						maxBytes: 4 * 1024 * 1024 + 1024,
 						timeoutMs: 30_000,
 					},
@@ -155,23 +154,15 @@ function fixture(
 		account: { id: ACCOUNT, mode: "read_only" },
 	});
 	const controller = new AbortController();
-	// This owned SDK-reply barrier delegates every real Host operation/result unchanged.
-	// It is used only by the two set-acknowledgment tests, not as storage authority.
-	const request: HostChannel["request"] = async (method, params, options) => {
-		const result = await hub.host.request(method, params, options);
-		if (method === "host/kv.set") await settings.afterSet?.(hub.host, controller.signal);
-		return result;
-	};
 	const context = createPluginContext(
 		{ plugin: PLUGIN, account: ACCOUNT },
-		settings.afterSet ? { ...hub.host, request } : hub.host,
+		hub.host,
 		controller.signal,
 	);
 	return {
 		context,
 		start,
 		backend,
-		historyReplies,
 		sdk: (cursor: string) => hub.call("history_component", { mode: "delta", cursor }),
 		contextFor: (account: string) =>
 			createPluginContext({ plugin: PLUGIN, account }, hub.host, controller.signal),
@@ -239,7 +230,40 @@ describe("Gmail history SyncPage adapter", () => {
 			await f.close();
 		}
 	});
-	it("retains original start and provider tokens and resumes from the conservative watermark", async () => {
+	it("goes on after the last change it has read, without Gmail's page tokens", async () => {
+		const f = fixture({
+			reply(request) {
+				const start = Number(new URL(request.url).searchParams.get("startHistoryId"));
+				const last = start === 1002;
+				const message = { id: `m${start}`, threadId: `t${start}` };
+				return json({
+					// Mail that comes in between is part of the later answers.
+					historyId: String(start + 100),
+					history: [{ id: String(start + 1), messagesDeleted: [{ message }] }],
+					...(last ? {} : { nextPageToken: "DYTEST" }),
+				});
+			},
+		});
+		try {
+			const first = await f.call(gmailHistoryCursor(START));
+			const second = await f.call(first.cursor);
+			const third = await f.call(second.cursor);
+			expect([first, second, third].map(({ cursor, more }) => [cursor, more])).toEqual([
+				["gh1.n.1001", true],
+				["gh1.n.1002", true],
+				[gmailHistoryCursor("1102"), false],
+			]);
+			const params = f.requests().map((r) => new URLSearchParams(r.query));
+			expect(params.map((p) => [p.get("startHistoryId"), p.get("pageToken")])).toEqual([
+				["1000", null],
+				["1001", null],
+				["1002", null],
+			]);
+		} finally {
+			await f.close();
+		}
+	});
+	it("retains original start and provider tokens while the pages have no changes", async () => {
 		const f = fixture({
 			reply(request) {
 				const params = new URL(request.url).searchParams;
@@ -248,12 +272,6 @@ describe("Gmail history SyncPage adapter", () => {
 				const ordinal = token === null ? 1 : token === "p1" ? 2 : 3;
 				return json({
 					historyId: ordinal === 1 ? "1100" : ordinal === 2 ? "1200" : "1150",
-					history: [
-						{
-							id: String(1000 + ordinal),
-							messagesDeleted: [{ message: { id: `m${ordinal}`, threadId: `t${ordinal}` } }],
-						},
-					],
 					...(ordinal === 3 ? {} : { nextPageToken: `p${ordinal}` }),
 				});
 			},
@@ -263,7 +281,6 @@ describe("Gmail history SyncPage adapter", () => {
 			const second = await f.call(first.cursor);
 			const third = await f.call(second.cursor);
 			expect(first.more && second.more && !third.more).toBe(true);
-			expect([first, second, third].map((p) => p.changes.length)).toEqual([1, 1, 1]);
 			expect(third.cursor === gmailHistoryCursor("1100")).toBe(true);
 			const fourth = await f.call(third.cursor);
 			expect(fourth.cursor === third.cursor && fourth.changes.length === 0 && !fourth.more).toBe(
@@ -272,53 +289,117 @@ describe("Gmail history SyncPage adapter", () => {
 			const params = f.requests().map((r) => new URLSearchParams(r.query));
 			expect(params.map((p) => p.get("startHistoryId"))).toEqual([START, START, START, "1100"]);
 			expect(params.map((p) => p.get("pageToken"))).toEqual([null, "p1", "p2", null]);
-			expect(params.every((p) => p.get("maxResults") === "500")).toBe(true);
+			expect(params.every((p) => p.get("maxResults") === "50")).toBe(true);
 		} finally {
 			await f.close();
 		}
 	});
-	it("retains all500 changes and each existing hydration request", async () => {
+	for (const [name, tokens] of [
+		["", []],
+		[" behind a page token", ["DYTEST"]],
+	] as const)
+		it(`reads a change that names 501 messages at the price of a page each${name}`, async () => {
+			const f = fixture({
+				reply(request) {
+					const { pathname, searchParams } = new URL(request.url);
+					if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+					const token = tokens.find(() => !searchParams.has("pageToken"));
+					return json(token ? { historyId: "1001", nextPageToken: token } : added(1, 501));
+				},
+			});
+			try {
+				let cursor = gmailHistoryCursor(START),
+					more = true;
+				const changes: SyncPage["changes"][number][] = [];
+				const reads: number[] = [];
+				while (more && reads.length < 100) {
+					const before = f.count();
+					const page = await f.call(cursor);
+					expect(page.changes.length <= 7).toBe(true);
+					changes.push(...page.changes);
+					reads.push(f.count() - before);
+					({ cursor, more } = page);
+				}
+				expect(changes.length).toBe(501);
+				expect(
+					changes.every(
+						(change, index) =>
+							change.kind === "email.message" &&
+							change.providerId === `m${String(index).padStart(6, "0")}`,
+					),
+				).toBe(true);
+				expect(cursor === gmailHistoryCursor("1001") && !more).toBe(true);
+				expect(reads.filter((count) => count > 0)).toEqual([
+					...tokens.map(() => 1),
+					...Array<number>(10).fill(51),
+					2,
+				]);
+			} finally {
+				await f.close();
+			}
+		});
+	it("goes on within a page whose changes name more messages than it may read", async () => {
+		const asked: (string | null)[] = [];
 		const f = fixture({
 			reply(request) {
-				const url = new URL(request.url);
-				return url.pathname === HISTORY
-					? json(added(500))
-					: json(metadata(url.pathname.slice(MESSAGES.length)));
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+				const start = searchParams.get("startHistoryId");
+				asked.push(start);
+				const { history, historyId } = added(3, 20);
+				return json({ historyId, history: history.filter(({ id }) => id > (start ?? "")) });
 			},
 		});
 		try {
 			let cursor = gmailHistoryCursor(START),
-				more = true,
-				pages = 0;
-			const changes: SyncPage["changes"][number][] = [];
-			while (more && pages < 72) {
+				more = true;
+			const ids: string[] = [];
+			const reads: number[] = [];
+			while (more && reads.length < 20) {
+				const before = f.count();
 				const page = await f.call(cursor);
-				expect(page.changes.length <= 7).toBe(true);
-				changes.push(...page.changes);
-				cursor = page.cursor;
-				more = page.more;
-				pages++;
+				for (const change of page.changes) if ("providerId" in change) ids.push(change.providerId);
+				reads.push(f.count() - before);
+				({ cursor, more } = page);
 			}
-			expect(changes.length).toBe(500);
-			expect(pages).toBe(72);
-			expect(
-				changes.every(
-					(change, index) =>
-						change.kind === "email.message" &&
-						change.providerId === `m${String(index).padStart(6, "0")}`,
-				),
-			).toBe(true);
-			expect(cursor === gmailHistoryCursor("1500") && !more).toBe(true);
-			expect(f.count()).toBe(501);
+			expect(ids).toEqual(Array.from({ length: 60 }, (_, n) => `m${String(n).padStart(6, "0")}`));
+			expect(asked).toEqual([START, "1002"]);
+			expect(reads.filter((count) => count > 0)).toEqual([41, 21]);
+			expect(cursor === gmailHistoryCursor("1003") && !more).toBe(true);
 		} finally {
 			await f.close();
 		}
 	});
-	it("preserves the existing501 oversized-page refusal instead of slicing", async () => {
-		const f = fixture({ reply: () => json(added(501)) });
+	it("gets to the end of a clean-up of two thousand messages", async () => {
+		const labelIds = ["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"];
+		const history = Array.from({ length: 50 }, (_, record) => {
+			const messages = Array.from({ length: 40 }, (_unused, n) => ({
+				id: `m${record}-${n}`,
+				threadId: `t${record}-${n}`,
+				labelIds,
+			}));
+			const messagesDeleted = messages.map((message) => ({ message }));
+			return { id: String(1001 + record), messages, messagesDeleted };
+		});
+		const f = fixture({
+			reply(request) {
+				const start = Number(new URL(request.url).searchParams.get("startHistoryId"));
+				return json({ historyId: "1050", history: history.filter(({ id }) => Number(id) > start) });
+			},
+		});
 		try {
-			expect(await refused(() => f.call(gmailHistoryCursor(START)), "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(1);
+			let cursor = gmailHistoryCursor(START),
+				more = true;
+			const deleted: string[] = [];
+			for (let calls = 0; more && calls < 300; calls++) {
+				const page = await f.call(cursor);
+				for (const change of page.changes)
+					if (change.kind === "email.deleted") deleted.push(change.providerId);
+				({ cursor, more } = page);
+			}
+			expect(new Set(deleted).size).toBe(2_000);
+			expect(deleted.length).toBe(2_000);
+			expect(cursor === gmailHistoryCursor("1050") && !more).toBe(true);
 		} finally {
 			await f.close();
 		}
@@ -388,8 +469,44 @@ describe("Gmail history SyncPage adapter", () => {
 		["noncanonical bits", "gh1.c.1000.1001.eB"],
 		["nonASCII token", "gh1.c.1000.1001._w"],
 		["oversized cursor", "x".repeat(4097)],
+		["a part of nothing", `gh1.o.${encoded(["1001", "m1"])}`],
+		["a part behind the last change", `gh1.o.${encoded(["1001", "m1"])}.gh1.p.1000`],
+		["a part from before its start", `gh1.o.${encoded(["1000", "m1"])}.gh1.n.1000`],
+		["a part within a part", `gh1.o.${encoded(["1001", "m1"])}.`.repeat(2).concat("gh1.n.1000")],
+		["a part without a message", `gh1.o.${encoded(["1001"])}.gh1.n.1000`],
+		["a part with one field more", `gh1.o.${encoded(["1001", "m1", 1])}.gh1.n.1000`],
+		["a part with padding", `gh1.o.${encoded(["1001", "m1"])}=.gh1.n.1000`],
+		["an empty part", "gh1.o..gh1.n.1000"],
 	] as const)
 		it(`expires ${name} before fetch`, async () => {
+			const f = fixture();
+			try {
+				expect(await refused(() => f.call(cursor), "CURSOR_EXPIRED")).toBe(true);
+				expect(f.count()).toBe(0);
+			} finally {
+				await f.close();
+			}
+		});
+	const look = (...fields: unknown[]): string =>
+		Buffer.from(JSON.stringify(fields), "utf8").toString("base64url");
+	const pending = look(1_000, 700, 1_000, 1_000, 300, "");
+	for (const [name, cursor] of [
+		["without a position", `gh1.l.${pending}`],
+		["with an unknown position", `gh1.l.${pending}.gh1.x.1000`],
+		["within another", `gh1.l.${pending}.gh1.l.${pending}.gh1.p.1000`],
+		["before a slice", `gh1.l.${pending}.gh1.s.${"A".repeat(43)}.${"a".repeat(64)}.7.gh1.p.1000`],
+		["that is empty", "gh1.l..gh1.p.1000"],
+		["with padding", `gh1.l.${pending}==.gh1.p.1000`],
+		["with a field less", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300)}.gh1.p.1000`],
+		["with a field more", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300, "", 1)}.gh1.p.1000`],
+		["without a begin", `gh1.l.${look(0, 700, 1_000, 1_000, 300, "")}.gh1.p.1000`],
+		["from before all time", `gh1.l.${look(1_000, -1, 1_000, 1_000, 1_001, "")}.gh1.p.1000`],
+		["that is over", `gh1.l.${look(1_000, 700, 1_000, 700, 300, "")}.gh1.p.1000`],
+		["past its end", `gh1.l.${look(1_000, 700, 1_000, 1_001, 300, "")}.gh1.p.1000`],
+		["of no length", `gh1.l.${look(1_000, 700, 1_000, 1_000, 0, "")}.gh1.p.1000`],
+		["behind a path", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300, "..")}.gh1.p.1000`],
+	] as const)
+		it(`expires a second look ${name} before fetch`, async () => {
 			const f = fixture();
 			try {
 				expect(await refused(() => f.call(cursor), "CURSOR_EXPIRED")).toBe(true);
@@ -471,7 +588,7 @@ describe("Gmail history SyncPage adapter", () => {
 		});
 		try {
 			expect(await refused(() => f.call(gmailHistoryCursor(START)), "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(2);
+			expect(f.count()).toBe(3);
 		} finally {
 			await f.close();
 		}
@@ -490,7 +607,6 @@ describe("Gmail history SyncPage adapter", () => {
 	});
 });
 
-const SNAPSHOT_SLOT = "gh1.snapshot.v1";
 type HistoryFixture = ReturnType<typeof fixture>;
 
 function seeded(
@@ -539,12 +655,6 @@ async function sdkPage(f: HistoryFixture, cursor: string): Promise<SyncPage> {
 	if (result.isError || !parsed.success) throw new Error("Synthetic SDK page unavailable");
 	return parsed.data;
 }
-async function stored(f: HistoryFixture): Promise<Record<string, unknown>> {
-	const value = await f.context.kv.get(SNAPSHOT_SLOT);
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error("Synthetic snapshot record unavailable");
-	return value as Record<string, unknown>;
-}
 async function evictWithTwoHosts(): Promise<void> {
 	const others = [seeded(8), seeded(8)];
 	try {
@@ -563,8 +673,7 @@ function scriptedStress() {
 		{ length: 256 },
 		(_, index) => `L${String(index).padStart(3, "0")}_${"x".repeat(251)}`,
 	);
-	const inputToken = "DYTEST_input_page_token",
-		successorToken = "DYTEST_successor_page_token";
+	const inputToken = "DYTEST_input_page_token";
 	const origin = `gh1.c.${START}.1016.${Buffer.from(inputToken).toString("base64url")}`;
 	const history = {
 		historyId: "1016",
@@ -572,7 +681,7 @@ function scriptedStress() {
 			const message = { id, threadId: `t${String(index).padStart(2, "0")}` };
 			return { id: String(1001 + index), messages: [message], messagesAdded: [{ message }] };
 		}),
-		nextPageToken: successorToken,
+		nextPageToken: "DYTEST_successor_page_token",
 	};
 	const rows = ids.map((id, index) => ({
 		id,
@@ -596,20 +705,20 @@ function scriptedStress() {
 			if (
 				url.pathname === HISTORY &&
 				url.searchParams.get("startHistoryId") === START &&
-				url.searchParams.get("maxResults") === "500"
+				url.searchParams.get("maxResults") === "50"
 			) {
 				if (url.searchParams.get("pageToken") === inputToken) return json(history);
-				if (url.searchParams.get("pageToken") === successorToken)
-					return json({ historyId: "1016" });
 			}
+			if (url.pathname === HISTORY && url.searchParams.get("startHistoryId") === "1016")
+				return json({ historyId: "1016" });
 			const row = rows.find(
 				(item) =>
-					url.pathname === MESSAGES + item.id && url.searchParams.get("format") === "metadata",
+					url.pathname === MESSAGES + item.id && url.searchParams.get("format") === "minimal",
 			);
 			return row ? json(row) : new Response("{}", { status: 400 });
 		},
 	});
-	return { ...f, ids, labels, expected, origin, inputToken, successorToken, history, rows };
+	return { ...f, ids, labels, expected, origin, inputToken, history, rows };
 }
 
 describe("bounded retained Gmail history pages", () => {
@@ -661,21 +770,18 @@ describe("bounded retained Gmail history pages", () => {
 					first.cursor.startsWith("gh1.s.") &&
 					second.cursor.startsWith("gh1.s."),
 			).toBe(true);
-			expect(
-				third.cursor ===
-					`gh1.c.${START}.1016.${Buffer.from(f.successorToken).toString("base64url")}`,
-			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
 			expect(f.count()).toBe(17);
 			const requests = f.requests();
 			expect(
 				requests.length === 17 &&
 					requests[0]?.target ===
-						`${HISTORY}?startHistoryId=${START}&maxResults=500&pageToken=${f.inputToken}`,
+						`${HISTORY}?startHistoryId=${START}&maxResults=50&pageToken=${f.inputToken}`,
 			).toBe(true);
 			expect(
 				requests
 					.slice(1)
-					.every((row, index) => row.target === `${MESSAGES}${f.ids[index]}?format=metadata`),
+					.every((row, index) => row.target === `${MESSAGES}${f.ids[index]}?format=minimal`),
 			).toBe(true);
 			expect(requests.every((row) => row.method === "GET" && row.bodyLength === 0)).toBe(true);
 			const final = await sdkPage(f, third.cursor);
@@ -730,232 +836,197 @@ describe("bounded retained Gmail history pages", () => {
 					histories.every(
 						(row) =>
 							row.target ===
-							`${HISTORY}?startHistoryId=${START}&maxResults=500&pageToken=${f.inputToken}`,
+							`${HISTORY}?startHistoryId=${START}&maxResults=50&pageToken=${f.inputToken}`,
 					),
 			).toBe(true);
-			expect(
-				third.cursor ===
-					`gh1.c.${START}.1016.${Buffer.from(f.successorToken).toString("base64url")}`,
-			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
 		} finally {
 			await f.close();
 		}
 	});
-	it("expires a genuine changed provider snapshot on cold replay without returning DATA", async () => {
+	it("goes on within a page that an earlier process has begun", async () => {
+		const before = scriptedStress(),
+			after = scriptedStress();
+		try {
+			const first = await before.call(before.origin);
+			await evictWithTwoHosts();
+			const second = await after.call(first.cursor),
+				third = await after.call(second.cursor);
+			expect(
+				sameChanges([...first.changes, ...second.changes, ...third.changes], after.expected),
+			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
+			expect([before.count(), after.count()]).toEqual([17, 17]);
+		} finally {
+			await before.close();
+			await after.close();
+		}
+	});
+	it("gives a page out again from its start when it has changed before a cold replay", async () => {
 		const f = seeded();
 		try {
 			const first = await f.call(f.origin);
 			await evictWithTwoHosts();
 			f.backend.setLabels(f.ids[0] as string, ["INBOX", "UNREAD"]);
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
+			const changes: SyncPage["changes"][number][] = [];
+			let page = await f.call(first.cursor);
+			for (; page.more; page = await f.call(page.cursor)) changes.push(...page.changes);
+			changes.push(...page.changes);
+			const [changed, ...others] = f.expected;
+			expect(sameChanges(changes, [...others, { ...changed, labelIds: ["INBOX", "UNREAD"] }])).toBe(
+				true,
+			);
+			expect(page.cursor).toBe(gmailHistoryCursor(f.backend.historyId));
 			expect(f.count()).toBe(34);
 		} finally {
 			await f.close();
 		}
 	});
-	it("retains the original genuine first-page successor when cold replay rotates its token", async () => {
+	it("retains the original genuine first-page successor on a cold replay", async () => {
 		const f = seeded(16, {}, 500);
-		const expected = [...f.expected.slice(4), ...f.expected.slice(0, 4)];
+		// The page has the 16 messages and the first 34 of the label changes.
+		const expected = [...f.expected.slice(2), ...f.expected.slice(0, 2)];
 		try {
-			const first = await f.call(f.origin),
-				original = f.historyReplies[0]?.nextPageToken;
+			const first = await f.call(f.origin);
 			await evictWithTwoHosts();
-			const second = await f.call(first.cursor),
-				replayed = f.historyReplies[1]?.nextPageToken;
+			const second = await f.call(first.cursor);
 			const third = await f.call(second.cursor);
-			expect(
-				typeof original === "string" && typeof replayed === "string" && original !== replayed,
-			).toBe(true);
 			expect(sameChanges([...first.changes, ...second.changes, ...third.changes], expected)).toBe(
 				true,
 			);
-			expect(
-				third.more &&
-					third.cursor ===
-						`gh1.c.${f.start}.1516.${Buffer.from(original as string).toString("base64url")}`,
-			).toBe(true);
+			const last = String(BigInt(f.start) + 50n);
+			expect(third.more && third.cursor === `gh1.n.${last}`).toBe(true);
 			await f.call(third.cursor);
 			const histories = f.requests().filter((r) => r.path === HISTORY);
-			expect(
-				histories.length === 3 &&
-					new URLSearchParams(histories[2]?.query).get("pageToken") === original,
-			).toBe(true);
+			expect(histories.map((r) => new URLSearchParams(r.query).get("startHistoryId"))).toEqual([
+				f.start,
+				f.start,
+				last,
+			]);
 		} finally {
 			await f.close();
 		}
 	});
-	for (const kind of ["missing", "corrupt", "shape"] as const)
-		it(`checks the current${kind} KV slot before a warm memory hit`, async () => {
-			const f = seeded();
-			try {
-				const first = await f.call(f.origin);
-				if (kind === "missing") await f.context.kv.delete(SNAPSHOT_SLOT);
-				else
-					await f.context.kv.set(
-						SNAPSHOT_SLOT,
-						kind === "shape" ? [] : { ...(await stored(f)), count: 17 },
-					);
-				expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-				expect(f.count()).toBe(17);
-			} finally {
-				await f.close();
-			}
-		});
-	it("expires a warm old reference after another origin overwrites the same slot", async () => {
+	it("never names a page as before when it has changed back between cold replays", async () => {
 		const f = seeded();
 		try {
-			const first = await f.call(f.origin),
-				oldRecord = await stored(f);
-			const replacement = await f.call(gmailHistoryCursor(String(BigInt(f.start) + 1n))),
-				nextRecord = await stored(f);
-			expect(replacement.changes.length === 7 && oldRecord.nonce !== nextRecord.nonce).toBe(true);
+			const again = async (cursor: string, labels: string[]) => {
+				await evictWithTwoHosts();
+				f.backend.setLabels(f.ids[0] as string, labels);
+				return f.call(cursor);
+			};
+			const first = await f.call(f.origin);
+			const unread = await again(first.cursor, ["INBOX", "UNREAD"]);
+			const seen = await again(unread.cursor, ["INBOX"]);
+			const back = await again(seen.cursor, ["INBOX", "UNREAD"]);
+			expect(back.cursor.split(".")[3]).toBe(unread.cursor.split(".")[3]);
+			const cursors = [first, unread, seen, back].map(({ cursor }) => cursor);
+			expect(new Set(cursors).size).toBe(4);
+		} finally {
+			await f.close();
+		}
+	});
+	it("keeps the changes of two pages apart", async () => {
+		const f = seeded();
+		try {
+			const first = await f.call(f.origin);
+			const other = await f.call(gmailHistoryCursor(String(BigInt(f.start) + 1n)));
 			const before = f.count();
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
+			const next = await f.call(first.cursor),
+				otherNext = await f.call(other.cursor);
+			expect(sameChanges(next.changes, f.expected.slice(7, 14))).toBe(true);
+			expect(sameChanges(otherNext.changes, f.expected.slice(8, 15))).toBe(true);
 			expect(f.count()).toBe(before);
 		} finally {
 			await f.close();
 		}
 	});
-	it("bounds metadata to one literal key while another DATA scope overwrites it at capacity", async () => {
+	it("reads the page of another DATA scope anew instead of from memory", async () => {
 		const f = seeded();
 		try {
-			for (let index = 0; index < 1023; index++) await f.context.kv.set(`DYTEST_fill_${index}`, 0);
-			const first = await f.call(f.origin),
-				firstRecord = await stored(f);
-			// Same real Host namespace; different public context DATA is not new account authority.
+			const first = await f.call(f.origin);
+			// Same real Host; different public context DATA is not new account authority.
 			const other = f.contextFor("00000000000000000000000002");
-			const beforeScope = f.count();
-			expect(
-				await refused(
-					() => syncGmailHistory(other, { mode: "delta", cursor: first.cursor }),
-					"CURSOR_EXPIRED",
-				),
-			).toBe(true);
-			expect(f.count()).toBe(beforeScope);
-			const replacement = await syncGmailHistory(other, { mode: "delta", cursor: f.origin }),
-				nextRecord = await stored(f);
-			expect(
-				replacement.changes.length === 7 &&
-					firstRecord.scope !== nextRecord.scope &&
-					firstRecord.nonce !== nextRecord.nonce,
-			).toBe(true);
-			expect(Buffer.byteLength(JSON.stringify(nextRecord)) <= 8192).toBe(true);
 			const before = f.count();
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-			expect(f.count()).toBe(before);
-			const page = await syncGmailHistory(other, { mode: "delta", cursor: replacement.cursor });
-			expect(page.changes.length).toBe(7);
+			const page = await syncGmailHistory(other, { mode: "delta", cursor: first.cursor });
+			expect(sameChanges(page.changes, f.expected.slice(7, 14))).toBe(true);
+			expect(f.count()).toBe(before + 17);
 		} finally {
 			await f.close();
 		}
 	});
-	it("revalidates the record after cold provider I/O observes a slot deletion", async () => {
-		let remove = false;
-		let target: HistoryFixture | undefined;
+	it("observes cancellation while a page is read again without publishing DATA", async () => {
+		const reading = Promise.withResolvers<void>(),
+			held = Promise.withResolvers<void>();
+		let hold = false;
 		const f = fixture({
 			reply: async (request) => {
 				const url = new URL(request.url);
-				if (url.pathname === HISTORY) return json(added(16));
-				if (remove) {
-					remove = false;
-					await target?.context.kv.delete(SNAPSHOT_SLOT);
+				if (url.pathname !== HISTORY) return json(metadata(url.pathname.slice(MESSAGES.length)));
+				if (hold) {
+					reading.resolve();
+					await held.promise;
 				}
-				return json(metadata(url.pathname.slice(MESSAGES.length)));
+				return json(added(16));
 			},
 		});
-		target = f;
 		try {
 			const first = await f.call(gmailHistoryCursor(START));
 			await evictWithTwoHosts();
-			remove = true;
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-			expect(!remove && f.count() === 34).toBe(true);
-		} finally {
-			await f.close();
-		}
-	});
-	it("revalidates a genuine KV set acknowledgment before first DATA", async () => {
-		const f = seeded(16, {
-			afterSet: async (host, signal) => {
-				await host.request("host/kv.delete", { key: SNAPSHOT_SLOT }, { signal });
-			},
-		});
-		try {
-			expect(await refused(() => f.call(f.origin), "CURSOR_EXPIRED")).toBe(true);
-			expect(f.count()).toBe(17);
-		} finally {
-			await f.close();
-		}
-	});
-	it("observes cancellation after a held genuine set acknowledgment without publishing DATA", async () => {
-		let release!: () => void, began!: () => void;
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const written = new Promise<void>((resolve) => {
-			began = resolve;
-		});
-		const f = seeded(16, {
-			afterSet: async () => {
-				began();
-				await held;
-			},
-		});
-		try {
-			const pending = f.call(f.origin);
-			await written;
+			hold = true;
+			const pending = refused(() => f.call(first.cursor), "TRANSIENT");
+			await reading.promise;
 			f.abort();
-			release();
-			expect(await refused(() => pending, "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(17);
+			held.resolve();
+			expect(await pending).toBe(true);
+			expect(f.count()).toBe(18);
 		} finally {
-			release();
+			held.resolve();
 			await f.close();
 		}
 	});
-	it("represents both maximum opaque provider tokens in bounded metadata and a short cursor", async () => {
-		const input = '"\\'.repeat(1024),
-			successor = '\\"'.repeat(1024);
+	it("reads a page again that began at the longest page token", async () => {
+		const input = '"\\'.repeat(1024);
 		const origin = `gh1.c.${START}.1008.${Buffer.from(input).toString("base64url")}`;
 		const f = fixture({
 			reply(request) {
 				const url = new URL(request.url);
 				return url.pathname === HISTORY
-					? json({ ...added(8), nextPageToken: successor })
+					? json({ ...added(8), nextPageToken: "DYTEST" })
 					: json(metadata(url.pathname.slice(MESSAGES.length)));
 			},
 		});
 		try {
-			const first = await f.call(origin),
-				record = await stored(f);
+			const first = await f.call(origin);
 			expect(
-				first.changes.length === 7 && first.cursor.length < 128 && /^[!-~]+$/.test(first.cursor),
+				first.changes.length === 7 && first.cursor.length <= 4096 && /^[!-~]+$/.test(first.cursor),
 			).toBe(true);
-			expect(
-				record.input === origin &&
-					record.successor ===
-						`gh1.c.${START}.1008.${Buffer.from(successor).toString("base64url")}`,
-			).toBe(true);
-			expect(Buffer.byteLength(JSON.stringify(record)) <= 8192).toBe(true);
+			await evictWithTwoHosts();
 			const last = await f.call(first.cursor);
-			expect(last.changes.length === 1 && last.more && last.cursor === record.successor).toBe(true);
-			expect(new URLSearchParams(f.requests()[0]?.query).get("pageToken") === input).toBe(true);
+			expect(last.changes.length === 1 && last.more && last.cursor === "gh1.n.1008").toBe(true);
+			const histories = f.requests().filter((r) => r.path === HISTORY);
+			expect(histories.map((r) => new URLSearchParams(r.query).get("pageToken") === input)).toEqual(
+				[true, true],
+			);
 		} finally {
 			await f.close();
 		}
 	});
-	for (const [name, offset] of [
-		["zero", "0"],
-		["leading zero", "07"],
-		["not a page boundary", "8"],
-		["too large", "500"],
-		["negative", "-7"],
+	const slice = `gh1.s.${"A".repeat(43)}.${"a".repeat(64)}`;
+	for (const [name, rest] of [
+		["zero", "0.gh1.p.1000"],
+		["leading zero", "07.gh1.p.1000"],
+		["not a page boundary", "8.gh1.p.1000"],
+		["too large", "500.gh1.p.1000"],
+		["negative", "-7.gh1.p.1000"],
+		["without its start", "7"],
+		["with an unknown start", "7.gh1.x.1000"],
+		["with another slice as its start", `7.${slice}.7.gh1.p.1000`],
 	] as const)
 		it(`expires snapshot ${name} before provider I/O`, async () => {
 			const f = seeded();
 			try {
-				const cursor = `gh1.s.${"A".repeat(43)}.${"a".repeat(64)}.${offset}`;
-				expect(await refused(() => f.call(cursor), "CURSOR_EXPIRED")).toBe(true);
+				expect(await refused(() => f.call(`${slice}.${rest}`), "CURSOR_EXPIRED")).toBe(true);
 				expect(f.count()).toBe(0);
 			} finally {
 				await f.close();

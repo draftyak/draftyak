@@ -1,8 +1,8 @@
+import { type GmailLimitAnswer, gmailLimit } from "@draftyak/gmail-mutations";
 import { parseStrict } from "@draftyak/protocol/jcs";
 import { MAX_INLINE_BYTES, ProviderId } from "@draftyak/protocol/normalized-change";
 import { type ChannelPluginDefinition, PluginError } from "@draftyak/sdk";
 import { GMAIL_SEND_URL } from "./boundary.ts";
-import { type GmailLimitAnswer, gmailLimit } from "./limits.ts";
 
 async function jsonAnswer(response: Response, signal: AbortSignal): Promise<unknown> {
 	const reader = response.body?.getReader();

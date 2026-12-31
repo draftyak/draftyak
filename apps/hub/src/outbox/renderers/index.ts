@@ -3,6 +3,7 @@ export {
 	type NativeGmailWireInput,
 	renderNativeBuiltinSend,
 } from "./catalog.ts";
+export { gmailMessageText } from "./gmail-rfc5322.ts";
 export {
 	assertNativeSendRenderMatches,
 	captureNativeSendRender,
