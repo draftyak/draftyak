@@ -561,8 +561,9 @@ the device still asks about it, another cancellation too, is `NOT_FOUND`. When t
 hub can't delete the file yet, the answer is `UNAVAILABLE`: the backup has ended
 all the same, and the hub deletes the rest later by itself, at the latest at its
 next start. A device whose answer was lost, or that got `UNAVAILABLE`, asks again
-until the answer is BackupCancelled or `NOT_FOUND`. Cancelling takes no PIN, because
-it only takes something back.
+until the answer is BackupCancelled or `NOT_FOUND`. It cancels only after it has the
+answer to its statement: before that the hub answers `NOT_FOUND`, and the backup would
+still start. Cancelling takes no PIN, because it only takes something back.
 
 The hub makes one backup at a time. While one is `preparing`, it creates and
 accepts no other `data.backup` operation and answers `UNAVAILABLE`. A finished file
@@ -848,9 +849,10 @@ writes one into a log, an error or the audit log.
 **An attachment of a mail.** The hub lists a mail's attachments with its text, each
 with its name, type, size and SHA-256 as the hub found them in the mail. The page
 shows that list and never gets a file's bytes. When the person saves one, the page
-names the message and the attachment, the app reads the list from the hub itself,
-lets the person choose the file in the system's own window and then fetches the
-bytes. Only native code calls this route.
+names the message, the attachment and its place in the list, because two attachments
+with the same bytes can have different names. The app reads the list from the hub
+itself, lets the person choose the file in the system's own window and then fetches
+the bytes. Only native code calls this route.
 
 AttachmentPartRequest is `{messageId,sha256,offset}` and AttachmentPart
 `{messageId,sha256,offset,data}`, with the attachment's bytes from that offset in
@@ -865,7 +867,10 @@ exactly the part asked. An attachment has at most 36,700,160 bytes (35 MiB), as 
 as the largest mail that the hub reads.
 
 The hub decodes the attachment from the mail that it has stored, and before it
-answers the first part it compares size and SHA-256 with its list. `NOT_FOUND` is the
+answers the first part it compares size and SHA-256 with its list. It decodes an
+attachment once for all of its parts, and one attachment at a time. While it is busy
+it answers `UNAVAILABLE`, so a device asks again after a pause before it gives up.
+`NOT_FOUND` is the
 one answer for a message that the hub doesn't have or this device may not read, a
 hash that isn't in the message's list, and an offset at or past the end. When the
 hub has the list but not the mail any more, or the two don't match, the answer is
@@ -876,7 +881,8 @@ it: it takes the name from the mail only as a suggestion, without anything that 
 leave the chosen folder or hide what kind of file it is, writes to an unfinished file
 beside the chosen place, compares the SHA-256 of all parts with `sha256`, and only then
 gives the file its name. Where the system has a mark for files from the internet, the
-app sets it. If a check fails or the person stops, it deletes what it wrote.
+app sets it on the unfinished file, before that gets its name. If a check fails or the
+person stops, it deletes what it wrote.
 
 **The package behind a plugin's review.** The review of `plugin.install` and
 `plugin.upgrade` names the plugin's manifest, its hosts, its way to send and its files
