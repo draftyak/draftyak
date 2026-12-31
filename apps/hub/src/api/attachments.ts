@@ -21,6 +21,8 @@ export const ATTACHMENT_KEPT_BYTES: number = 2 * ATTACHMENT_MAX_BYTES;
 export const ATTACHMENT_KEPT_FILES = 16;
 /** Files are unpacked one after the other. With this many in the line, the next one is refused. */
 export const ATTACHMENT_WAITING = 8;
+/** The most requests that wait for a file at once, for one file or for several. */
+export const ATTACHMENT_ASKING = 32;
 
 /** The files of the owner's stored mail, in the parts of the device contract. */
 export interface NativeAttachments {
@@ -56,6 +58,7 @@ export function createNativeAttachments(
 	const kept = new Map<string, Kept>();
 	const unpacking = new Map<string, Promise<void>>();
 	let line: Promise<void> = Promise.resolve();
+	let asking = 0;
 	let watching = false;
 
 	const wipe = (name: string, { bytes }: Kept): void => {
@@ -174,7 +177,13 @@ export function createNativeAttachments(
 			if (source === undefined) return undefined;
 			recheck();
 			if (!kept.has(nameOf(source))) {
-				await unpacked(nameOf(source), source);
+				if (asking >= ATTACHMENT_ASKING) unavailable();
+				asking++;
+				try {
+					await unpacked(nameOf(source), source);
+				} finally {
+					asking--;
+				}
 				// Meanwhile the device can have lost its right, and the message its place.
 				source = listed();
 				if (source === undefined) return undefined;
