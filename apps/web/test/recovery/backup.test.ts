@@ -403,7 +403,11 @@ describe("the Security screen", () => {
 	});
 
 	it.each([
-		["a device that isn't confirmed", { ...status, confirmed: false }, fakeBackups(backupState())],
+		[
+			"a device that isn't confirmed",
+			{ ...status, confirmed: false, capabilities: [] },
+			fakeBackups(backupState()),
+		],
 		["a page without the native app", status, null],
 	])("says nothing about backups to %s", async (_name, access, port) => {
 		await open(access, port);
