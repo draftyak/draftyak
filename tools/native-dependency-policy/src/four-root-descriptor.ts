@@ -33,9 +33,9 @@ import {
 } from "./tool-provenance.ts";
 
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
-const GRAPH = "e35f783f40e7c42bcc3e39e7d15811f817cae88e1e266094ce72cbdde05e4d12";
-const LOCK = "cb04fda30252f5ef4de3612e4e66c5dd0c2df4332033c81fc6e3ed998147395c";
-const POLICY = "626ab18be2b9e49f472364ccb3b4078abfbf30c8a2ce477f70ae377d4bd65a57";
+const GRAPH = "94304439d34acbacef0ab9e3e6e1d5ccf9580462479dfa40adcf07d2e1124ec3";
+const LOCK = "f55e383d8ab6f828ad6a49528451c94ae1679c48022688f49e931785a8dc3c6a";
+const POLICY = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
 const MEMBERS = [
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-desktop-pairing/Cargo.toml", "draftyak-desktop-pairing"],
@@ -44,7 +44,7 @@ const MEMBERS = [
 	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 ] as const;
-const PACKAGES = 534;
+const PACKAGES = 535;
 const TARGETS = [
 	["glib", "0.18.5", "RUSTSEC-2024-0429", "D102"],
 	["proc-macro-error", "1.0.4", "RUSTSEC-2024-0370", "D102"],
