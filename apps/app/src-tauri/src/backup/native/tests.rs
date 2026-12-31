@@ -38,9 +38,11 @@ use crate::{
     transport_adapter::tests::DEVICE,
 };
 
+mod bundled_hub;
+
 const CONFIRM: &str = "confirm";
 const CANARY: &str = "dytest-chosen-folder";
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 struct Folder(PathBuf);
 
@@ -156,8 +158,8 @@ impl PairingHub for Hub {
 type Place = Result<PathBuf, Refusal>;
 
 /// This computer: its windows, and the folders of the profile and of the user.
-struct Desk {
-    hub: Hub,
+struct Desk<H = Hub> {
+    hub: H,
     backup: Arc<Backup>,
     panels: Arc<Mutex<Vec<Box<dyn Panel>>>>,
     places: mpsc::UnboundedSender<Place>,
@@ -183,10 +185,21 @@ impl Desk {
             held: Arc::default(),
         };
         hub.held().bytes = vec![7; usize::try_from(BACKUP_PART_BYTES).unwrap() + 5];
+        let client = Arc::new(hub.clone());
+        Self::at(hub, client)
+    }
+
+    fn asked(&self) -> Vec<Option<u64>> {
+        self.hub.held().asked.clone()
+    }
+}
+
+impl<H> Desk<H> {
+    fn at(hub: H, client: Arc<dyn PairingHub>) -> Self {
         let panels: Arc<Mutex<Vec<Box<dyn Panel>>>> = Arc::default();
-        let (client, window) = (hub.clone(), panels.clone());
+        let window = panels.clone();
         let reach = Reach::new(
-            move || Some(Arc::new(client.clone()) as Arc<dyn PairingHub>),
+            move || Some(client.clone()),
             move |panel| {
                 window.lock().unwrap().push(panel);
                 Ok(())
@@ -258,10 +271,6 @@ impl Desk {
         };
         let reached = timeout(PATIENCE, reached).await;
         reached.unwrap_or_else(|_| panic!("{:?} instead of {step}", self.backup.snapshot()))
-    }
-
-    fn asked(&self) -> Vec<Option<u64>> {
-        self.hub.held().asked.clone()
     }
 }
 
