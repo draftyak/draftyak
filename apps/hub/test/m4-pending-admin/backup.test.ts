@@ -76,6 +76,7 @@ const { BACKUP_FILE_MAX_MS, BACKUP_FILE_TTL_MS, createBackupDeliveries } = await
 const { createPendingAdminService } = await import("../../src/identity/pending-admin/service.ts");
 const { advanceEpochForRestore } = await import("../../src/identity/devices.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
+const { CHECKED_AT_ONCE } = await import("../../src/outbox/damaged-end.ts");
 const { openNativeBackupRecovery } = await import("../../src/recovery/backup-recovery.ts");
 const { generateRecoveryCode } = await import("../../src/recovery/recovery-code.ts");
 const { watchChainReads } = await import("../audit/segment-fixture.ts");
@@ -590,7 +591,7 @@ describe("an approved backup", () => {
 		const authorizer = new Authorizer(session.devices);
 		const deliveries = createBackupDeliveries({
 			...{ session, operations, authorizer, clock },
-			damaged: () => undefined,
+			damaged: [],
 		});
 		const other = newId(f.time.wall);
 		operations.lock();
@@ -693,6 +694,14 @@ describe("an approved backup", () => {
 			tx.run("UPDATE main.outbox SET state='CANCELLED' WHERE id=?", [message]);
 		});
 		expect(await said()).toEqual([]);
+
+		// More messages than one step reads, and only the last one is damaged.
+		for (let made = 0; made < CHECKED_AT_ONCE; made++) f.propose();
+		const last =
+			store.read((db) => db.get<{ id: string }>("SELECT max(id) AS id FROM main.outbox"))?.id ??
+			expect.unreachable("DYTEST message missing");
+		tag("outbox", last);
+		expect(await said()).toEqual([{ outbox: last }]);
 	});
 
 	// From here on every test takes a device's right away for good.

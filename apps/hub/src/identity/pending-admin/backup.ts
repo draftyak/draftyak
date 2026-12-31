@@ -69,10 +69,14 @@ export interface BackupDeliveriesOptions {
 	readonly operations: NativeBackupOperations;
 	readonly authorizer: Authorizer;
 	readonly clock: TimerClock;
-	/** Names the first message and the first approval that a restore of the hub would refuse. */
-	readonly damaged: (tx: SqlTransaction) => Readonly<Record<string, string>> | undefined;
+	/**
+	 * Each names the first message or approval that a restore of the hub would refuse. One call looks at
+	 * a few of them, and `after` in its answer says where the next one goes on.
+	 */
+	readonly damaged: readonly ((tx: SqlTransaction, after: string) => Refs | undefined)[];
 }
 
+type Refs = Readonly<Record<string, string>>;
 type Signer = Pick<DeviceGrant, "deviceId" | "userId" | "epoch" | "approvalKey">;
 interface Delivery {
 	readonly id: string;
@@ -162,10 +166,14 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		}
 	};
 	/** Ids only. The device acts when it has fetched everything; the rest is the hub's own work. */
-	const record = (what: "made" | "fetched" | "expired" | "failed", id: string, device?: string) => {
+	const record = (
+		what: "made" | "fetched" | "expired" | "failed",
+		id: string,
+		{ device, unusable }: { device?: string; unusable?: Refs } = {},
+	) => {
 		const at = sample(clock).wall;
 		write.call(store, (tx: SqlTransaction) => {
-			const say = (action: typeof what | "unusable", refs: Readonly<Record<string, string>> = {}) =>
+			const say = (action: typeof what | "unusable", refs: Refs = {}) =>
 				append.call(audit, tx, {
 					id: newId(at),
 					at,
@@ -173,13 +181,10 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 					actor: device === undefined ? { kind: "hub", id: null } : { kind: "device", id: device },
 					refs: { operation: id, ...refs },
 				});
-			if (what === "made") {
-				// The steps of the making check only the end of the log; the offer needs all of it to hold.
-				verifyWhole.call(audit, tx);
-				// It is kept all the same: nothing else holds the rest of the hub's data.
-				const refs = damaged(tx);
-				if (refs) say("unusable", refs);
-			}
+			// The steps of the making check only the end of the log; the offer needs all of it to hold.
+			if (what === "made") verifyWhole.call(audit, tx);
+			// It is kept all the same: nothing else holds the rest of the hub's data.
+			if (unusable) say("unusable", unusable);
 			say(what);
 		});
 	};
@@ -210,6 +215,22 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 			await drop(delivery, "expired");
 		}
 	};
+	/** What a restore would refuse. Looked for in short steps, so the hub goes on answering in between. */
+	const findDamaged = async (delivery: Delivery): Promise<Refs | undefined> => {
+		let named: Refs | undefined;
+		for (const look of damaged) {
+			let after: string | undefined = "";
+			while (after !== undefined) {
+				const from: string = after;
+				const found = write.call(store, (tx: SqlTransaction) => look(tx, from)) as Refs | undefined;
+				after = found?.after;
+				if (found && after === undefined) named = { ...named, ...found };
+				await yieldTurn();
+				if (closed || !wanted(delivery)) refuse("UNAVAILABLE");
+			}
+		}
+		return named;
+	};
 	const make = async (
 		delivery: Delivery,
 		execution: NativeBackupExecution,
@@ -228,7 +249,8 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 				delivery.stop.signal,
 			);
 			if (closed || !wanted(delivery)) refuse("UNAVAILABLE");
-			record("made", delivery.id);
+			const unusable = await findDamaged(delivery);
+			record("made", delivery.id, unusable && { unusable });
 			delivery.file = file;
 			renew(delivery);
 			void watch(delivery);
@@ -281,7 +303,7 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 		}
 		assertOwn();
 		if (offset + part.byteLength === file.byteLength && !delivery.fetched) {
-			record("fetched", id, delivery.signer.deviceId);
+			record("fetched", id, { device: delivery.signer.deviceId });
 			delivery.fetched = true;
 		}
 		delivery.last = offset;

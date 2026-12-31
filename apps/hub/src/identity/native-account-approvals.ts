@@ -216,11 +216,10 @@ export function createNativeApprovalsHandle(
 		);
 		const deliveries = createBackupDeliveries({
 			...{ session, operations: backups, authorizer, clock },
-			damaged(tx) {
-				const message = damagedNativeOutboxForRestoreInTransaction(proposals, tx),
-					approval = damagedNativeApprovalForRestoreInTransaction(stored, tx);
-				return message || approval ? { ...message, ...approval } : undefined;
-			},
+			damaged: [
+				(tx, after) => damagedNativeOutboxForRestoreInTransaction(proposals, tx, after),
+				(tx, after) => damagedNativeApprovalForRestoreInTransaction(stored, tx, after),
+			],
 		});
 		const records = keep(
 			createPendingAdminRecords({

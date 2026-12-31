@@ -11,7 +11,7 @@ import { newId } from "../kernel/ids.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { readStamp } from "../store/read-stamp.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
-import { endOfDamaged } from "./damaged-end.ts";
+import { CHECKED_AT_ONCE, endOfDamaged } from "./damaged-end.ts";
 
 export class ApprovalRestoreError extends Error {
 	readonly code = "APPROVAL_RESTORE_UNAVAILABLE";
@@ -354,9 +354,14 @@ export class NativeApprovalRestore {
 	}
 	/**
 	 * Names the first approval that would make a restore of a backup made now refuse, as a ref of the
-	 * log. An approval whose id can't be read has no name. Reads only.
+	 * log. An approval whose id can't be read has no name. One call looks only at the next few after
+	 * `after`, and says in its answer where to go on. Reads only.
 	 */
-	damagedInTransaction(tx: SqlTransaction): { readonly approval?: string } | undefined {
+	damagedInTransaction(
+		tx: SqlTransaction,
+		after = "",
+		limit: number = CHECKED_AT_ONCE,
+	): { readonly approval?: string; readonly after?: string } | undefined {
 		this.#reader(tx);
 		const refuses = (id: string): boolean => {
 			try {
@@ -373,9 +378,14 @@ export class NativeApprovalRestore {
 			}
 		};
 		// Asked twice, because a read that failed only once looks like damage.
-		for (const { id } of tx.all<{ id: string }>("SELECT id FROM main.approvals ORDER BY id"))
+		const approvals = tx.all<{ id: string }>(
+			"SELECT id FROM main.approvals WHERE id>? ORDER BY id LIMIT ?",
+			[after, limit],
+		);
+		for (const { id } of approvals)
 			if (refuses(id) && refuses(id)) return Ulid.safeParse(id).success ? { approval: id } : {};
-		return undefined;
+		const last = approvals[limit - 1];
+		return last && { after: last.id };
 	}
 	/** Releases this wrapper only. The original MasterKey remains owned by its caller. */
 	destroy(): void {
@@ -398,10 +408,12 @@ export function resetNativeApprovalStorageForRestoreInTransaction(
 	return apply(reset, target, [tx]);
 }
 const damaged = NativeApprovalRestore.prototype.damagedInTransaction;
-/** Whether a restore of a backup made now would refuse an approval, and which one comes first. */
+/** Whether a restore of a backup made now would refuse one of the next approvals, and which first. */
 export function damagedNativeApprovalForRestoreInTransaction(
 	target: NativeApprovalRestore,
 	tx: SqlTransaction,
-): { readonly approval?: string } | undefined {
-	return apply(damaged, target, [tx]);
+	after?: string,
+	limit?: number,
+): { readonly approval?: string; readonly after?: string } | undefined {
+	return apply(damaged, target, [tx, after, limit]);
 }
