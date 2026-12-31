@@ -298,7 +298,7 @@ it("fences authority and joins listener closure before releasing the session", a
 	await reopened.close();
 });
 
-it("issues no peer when an accepted TCP connection completes TLS after stop begins", async () => {
+it("issues no peer when an accepted TCP connection begins TLS after stop begins", async () => {
 	const prepared = await preparePairedDevices(f);
 	const listening = vi.spyOn(Server.prototype, "listen");
 	const running = await start();
@@ -307,12 +307,7 @@ it("issues no peer when an accepted TCP connection completes TLS after stop begi
 	listening.mockRestore();
 	if (!(server instanceof Server)) throw new Error("Native context listener was not created");
 	const accepted = new Promise<void>((resolve) => server.once("connection", () => resolve()));
-	const handshake = new Promise<void>((resolve) =>
-		server.once("secureConnection", (socket: TLSSocket) => {
-			sockets.add(socket);
-			resolve();
-		}),
-	);
+	server.once("secureConnection", (socket: TLSSocket) => sockets.add(socket));
 	const serverClosed = new Promise<void>((resolve) => server.once("close", () => resolve()));
 	const raw = netConnect({ host: "127.0.0.1", port });
 	sockets.add(raw);
@@ -336,7 +331,6 @@ it("issues no peer when an accepted TCP connection completes TLS after stop begi
 	});
 	sockets.add(client);
 	client.on("error", () => {});
-	await bounded(handshake);
 	await bounded(Promise.all([ending, serverClosed, closed(client)]));
 	expect(server.listening).toBe(false);
 	expect(running.accepted).toEqual([]);

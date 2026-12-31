@@ -170,6 +170,8 @@ interface Coordination {
 	readonly locks: Map<string, CredentialLock>;
 	readonly pending: Map<string, Set<AbortController>>;
 	readonly using: WeakSet<AbortController>;
+	/** Each settles once its exchange is over and the outcome is stored. */
+	readonly exchanges: Set<Promise<void>>;
 }
 const coordinators = new WeakMap<HubStore, Coordination>();
 const signalAborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted")?.get;
@@ -470,7 +472,12 @@ export class CredentialVault {
 		this.#kinds = credentialKinds;
 		this.#sendsLost = sendsLost;
 		const shared = coordinators.get(store);
-		this.#coordination = shared ?? { locks: new Map(), pending: new Map(), using: new WeakSet() };
+		this.#coordination = shared ?? {
+			locks: new Map(),
+			pending: new Map(),
+			using: new WeakSet(),
+			exchanges: new Set(),
+		};
 		if (!shared) coordinators.set(store, this.#coordination);
 	}
 	// Derived for each use and erased after it, so destroying the master key locks every facade.
@@ -1154,7 +1161,10 @@ export class CredentialVault {
 		// The exchange has its own signal: a caller that stops waiting leaves the adapter to answer or
 		// classify its failure, while the time limit, a revoke, a replacement or a purge ends it.
 		// Nothing is awaited between the caller's last signal check above and the refresh call.
-		const exchange = this.#track(reference);
+		const exchange = this.#track(reference),
+			{ exchanges } = this.#coordination,
+			{ promise: ended, resolve: end } = Promise.withResolvers<void>();
+		exchanges.add(ended);
 		try {
 			let returned: CredentialValue;
 			try {
@@ -1210,6 +1220,8 @@ export class CredentialVault {
 			});
 			return { value: rotated, generation };
 		} finally {
+			exchanges.delete(ended);
+			end();
 			this.#untrack(reference, exchange);
 			// A failed refresh can leave its row refreshing, so its signal is what says that it ended.
 			exchange.abort();
@@ -1366,6 +1378,15 @@ export class CredentialVault {
 	destroy(): void {
 		this.#masterKey = undefined;
 		this.#stopOwned();
+	}
+	/**
+	 * Waits until no refresh exchange runs for this store, whichever facade began it, and ends none.
+	 * An exchange goes on without its caller, and one that destroy or drain cuts off leaves its
+	 * credential unavailable. The wait has no limit of its own.
+	 */
+	async joinExchanges(): Promise<void> {
+		const { exchanges } = this.#coordination;
+		while (exchanges.size) await Promise.all([...exchanges]);
 	}
 	async #joinOwned(): Promise<void> {
 		while (this.#jobs.size) await Promise.all([...this.#jobs]);

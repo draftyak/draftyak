@@ -13,6 +13,7 @@ import {
 import type { ReviewController } from "../approvals/review-controller.ts";
 import type { DraftController } from "../composer/draft-controller.ts";
 import type { ConversationController } from "../conversation/conversation-controller.ts";
+import type { ProvidersController } from "../features/ai-routing/providers-controller.ts";
 import {
 	AccountDirectoryPane,
 	type ReadyAccountsSnapshot,
@@ -25,6 +26,7 @@ import type { HubConnection } from "../platform/hub-connection.ts";
 import { SettingsView } from "../settings/SettingsView.tsx";
 import { AppFrame } from "./AppFrame.tsx";
 import { ApplicationInbox } from "./ApplicationInbox.tsx";
+import { ApplicationProviders } from "./ApplicationProviders.tsx";
 import { ApplicationReview } from "./ApplicationReview.tsx";
 import type { ApplicationController } from "./application-controller.ts";
 import type { ChosenAccount } from "./chosen-account.ts";
@@ -44,6 +46,7 @@ export interface MailControllers {
 /** What every view gets, and all it gets. */
 export interface ApplicationViewProps {
 	readonly controller: ApplicationController;
+	readonly providers: ProvidersController;
 	readonly mail: MailControllers;
 	/** The page of the directory that was read last. It stays while a page is read or can't be. */
 	readonly lastPage: ReadyAccountsSnapshot | null;
@@ -70,6 +73,7 @@ const VIEWS: Readonly<Record<AppView, ComponentType<ApplicationViewProps>>> = {
 	inbox: ApplicationInbox,
 	review: ApplicationReview,
 	settings: SettingsView,
+	providers: ApplicationProviders,
 };
 
 const ViewProps = createContext<ApplicationViewProps | null>(null);
@@ -113,6 +117,7 @@ function HubUnavailable({ retry }: { readonly retry: () => Promise<void> }): Rea
 
 export function Application({
 	controller,
+	providers,
 	mail,
 	chosen,
 	chooseAccount,
@@ -139,8 +144,8 @@ export function Application({
 		setAliases(new Map([...aliases, ...names]));
 	}
 	const viewProps = useMemo(
-		() => ({ controller, mail, lastPage, listPlace, account, chooseAccount }),
-		[controller, mail, lastPage, listPlace, account, chooseAccount],
+		() => ({ controller, providers, mail, lastPage, listPlace, account, chooseAccount }),
+		[controller, providers, mail, lastPage, listPlace, account, chooseAccount],
 	);
 	const content = useRef<HTMLDivElement>(null);
 	const wasUnreachable = useRef(false);
@@ -165,7 +170,7 @@ export function Application({
 				{!unreachable && (
 					<>
 						<LiveUpdatesStatus state={updatesState} retry={updates.retry} />
-						{view !== "inbox" && (
+						{view !== "inbox" && view !== "providers" && (
 							<div className="application__accounts">
 								<AccountDirectoryPane
 									controller={controller.accountDirectory}

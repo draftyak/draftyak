@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ParsedMail } from "@draftyak/content";
 import type { Account } from "@draftyak/protocol/entities/account";
-import type { BlobRef } from "@draftyak/protocol/normalized-change";
+import type { BlobRef, NormalizedChange } from "@draftyak/protocol/normalized-change";
 import { NativeAccounts } from "../../src/accounts/records.ts";
 import { EventLog } from "../../src/events/log.ts";
 import { WorkDatabase } from "../../src/jobs/database.ts";
@@ -16,8 +16,9 @@ import {
 	type MetadataAccountRef,
 	NativeMetadataStore,
 } from "../../src/sync/apply.ts";
-import { NativeParsedStore } from "../../src/sync/parsed.ts";
+import { type NativeParsedSearchPage, NativeParsedStore } from "../../src/sync/parsed.ts";
 import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
+import { type NativeThreadProjection, NativeThreadReader } from "../../src/sync/thread.ts";
 import {
 	nativeBinding,
 	type SessionFixture,
@@ -45,6 +46,13 @@ export interface Mailbox {
 	readonly rawRef: string;
 	/** Stores messages the way a sync does and returns their ids in the given order. */
 	seed(messages: readonly MailSeed[]): string[];
+	/** Stores a message's new labels the way a sync does. */
+	relabel(messageId: string, labels: readonly string[]): void;
+	search(query: string, before?: string | null, limit?: number): NativeParsedSearchPage;
+	/** A provider thread as a prompt gets it. */
+	thread(threadId: string, answeredId?: string): NativeThreadProjection;
+	/** Starts the account's next generation, which keeps nothing of this one. */
+	renew(): Promise<void>;
 	/** Hands the account and its stored mail to another user. */
 	give(userId: string): void;
 }
@@ -112,6 +120,7 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 	const metadata = new NativeMetadataStore(database, accounts, devices, jobs, events, clock);
 	const raw = new NativeRawStore(database, accounts, devices, clock);
 	const parsed = new NativeParsedStore(database, accounts, devices, jobs, metadata, raw);
+	const threads = new NativeThreadReader(database, metadata, parsed);
 	let count = 0;
 
 	function create(channel: object): Account {
@@ -138,7 +147,7 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 		},
 		async mailbox(): Promise<Mailbox> {
 			const account = create({ channel: "email", address: `dytest-${count}@example.invalid` });
-			const ref: MetadataAccountRef = {
+			let ref: MetadataAccountRef = {
 				accountId: account.id,
 				generation: 1,
 				pluginInstanceId: account.pluginInstanceId,
@@ -159,18 +168,36 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 					if (!claimed) throw new Error("Synthetic mail job was not claimed");
 					return claimed;
 				});
-			const decoder = createJsonMemberDecoder("raw");
-			const document = Buffer.from(JSON.stringify({ raw: Buffer.from(RAW).toString("base64url") }));
-			async function* entity(): AsyncGenerator<Uint8Array> {
-				decoder.countCompressed(document.length);
-				yield document;
-			}
-			const blob: BlobRef = await writeJsonMember(
-				decoder,
-				entity(),
-				database.write((scope) => raw.begin(scope, ref)),
-				new AbortController().signal,
-			);
+			const project = async (): Promise<BlobRef> => {
+				const decoder = createJsonMemberDecoder("raw");
+				const document = Buffer.from(
+					JSON.stringify({ raw: Buffer.from(RAW).toString("base64url") }),
+				);
+				async function* entity(): AsyncGenerator<Uint8Array> {
+					decoder.countCompressed(document.length);
+					yield document;
+				}
+				return writeJsonMember(
+					decoder,
+					entity(),
+					database.write((scope) => raw.begin(scope, ref)),
+					new AbortController().signal,
+				);
+			};
+			let blob = await project();
+			const sync = (changes: readonly NormalizedChange[]): void => {
+				const current = database.write((scope) => metadata.checkpoint(scope, ref));
+				const page = lease(newId());
+				database.write((scope) =>
+					metadata.applyPage(scope, page, {
+						...ref,
+						expectedCursor: current.cursor,
+						expectedRevision: current.revision,
+						cursor: `${CURSOR}-${current.revision + 1}`,
+						changes,
+					}),
+				);
+			};
 			const parse = (messageId: string, mail: ParsedMail): void => {
 				const handle = lease(messageId);
 				const source = database.write((scope) =>
@@ -208,28 +235,43 @@ export function mailSource({ store, audit, devices }: HubSession): MailSource {
 						}
 					});
 				},
+				relabel(messageId, labels) {
+					const row = store.read((sql) =>
+						sql.get<{ providerId: string; threadId: string }>(
+							"SELECT m.provider_id AS providerId,c.provider_id AS threadId FROM main.content_messages m JOIN main.content_conversations c ON c.id=m.conversation_id WHERE m.id=?",
+							[messageId],
+						),
+					);
+					if (!row) throw new Error("Synthetic mail is missing");
+					sync([{ kind: "email.labels", ...row, labelIds: [...labels] }]);
+				},
+				search: (query, before = null, limit = 100) =>
+					database.write((scope) => parsed.search(scope, ref, query, before, limit)),
+				thread: (threadId, answeredId) =>
+					database.write((scope) => threads.read(scope, ref, threadId, null, 100, answeredId)),
+				async renew() {
+					ref = database.write((scope) => {
+						const current = accounts.get(scope, account.userId, account.id);
+						if (!current) throw new Error("Synthetic account is missing");
+						const next = accounts.replace(scope, current.account, current.generation);
+						return { ...ref, generation: next.generation };
+					});
+					blob = await project();
+				},
 				seed(messages) {
 					const seeds = messages.map((seed) => ({
 						...seed,
 						providerId: `DYTEST-message-${count++}`,
 					}));
-					const current = database.write((scope) => metadata.checkpoint(scope, ref));
-					const page = lease(newId());
-					database.write((scope) =>
-						metadata.applyPage(scope, page, {
-							...ref,
-							expectedCursor: current.cursor,
-							expectedRevision: current.revision,
-							cursor: `${CURSOR}-${current.revision + 1}`,
-							changes: seeds.map(({ providerId, thread, at, labels }) => ({
-								kind: "email.message",
-								providerId,
-								threadId: thread,
-								internalDate: at,
-								labelIds: [...(labels ?? ["INBOX"])],
-								sizeBytes: 123,
-							})),
-						}),
+					sync(
+						seeds.map(({ providerId, thread, at, labels }) => ({
+							kind: "email.message",
+							providerId,
+							threadId: thread,
+							internalDate: at,
+							labelIds: [...(labels ?? ["INBOX"])],
+							sizeBytes: 123,
+						})),
 					);
 					return seeds.map(({ providerId, mail }) => {
 						const row = store.read((sql) =>

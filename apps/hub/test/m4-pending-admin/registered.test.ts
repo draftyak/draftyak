@@ -386,16 +386,19 @@ describe("a review builder", () => {
 describe("what a device may ask for", () => {
 	it("is only a kind with both a builder and a handler, and never one of the hub's own", async () => {
 		const unavailable = refused("KIND_UNAVAILABLE", "INVALID_REQUEST");
-		const other = { kind: "security.pin-change", ids: [] } as const;
+		const other = { kind: "security.key-rotate", ids: [] } as const;
 		const { f, module, service } = await setup({ reviews: [KIND], runs: [other.kind] });
 		expect(refusal(() => service.open(f.device.peer, asks()))).toEqual(unavailable);
 		expect(refusal(() => service.open(f.device.peer, other))).toEqual(unavailable);
 		expect(module.asked).toEqual([]);
 
 		for (const kind of [
+			"plugin.install",
 			"account.connect",
 			"account.disconnect",
 			"account.mode-full",
+			"policy.routing-loosen",
+			"security.pin-change",
 			"data.backup",
 			"account.unknown",
 			"pair-confirm",

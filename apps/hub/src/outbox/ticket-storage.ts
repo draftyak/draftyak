@@ -104,12 +104,14 @@ const byteOffset = Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOff
 const readStore = HubStore.prototype.read,
 	writeStore = HubStore.prototype.write;
 const appendAudit = AuditChain.prototype.append,
-	verifyAudit = AuditChain.prototype.verify;
+	verifyAudit = AuditChain.prototype.verify,
+	lookupAudit = AuditChain.prototype.lookup;
 const describeCredential = CredentialVault.prototype.describeInTransaction;
 const derive = MasterKey.prototype.derive;
 const restoreApply = Reflect.apply;
 const receiptFill = Uint8Array.prototype.fill;
 const restoreResets = new WeakMap<object, (tx: SqlTransaction) => number>();
+const auditLookups = new WeakMap<object, (tx: SqlReader, id: string) => SqlReader>();
 const opened = new WeakMap<HubStore, Set<SendTicketStorage>>();
 const receiptKinds: readonly ReceiptKind[] = ["gmail-oauth", "slack-token"];
 // The digest names the receipt inside its attempt's MAC, so one kind never passes for the other.
@@ -289,6 +291,7 @@ export class SendTicketStorage {
 		this.#clock = clock;
 		this.#key = key;
 		restoreResets.set(this, (tx) => this.#resetForRestore(tx));
+		auditLookups.set(this, (tx, id) => lookupAudit.call(this.#audit, tx, id));
 		opened.set(store, (opened.get(store) ?? new Set()).add(this));
 	}
 	#restoreTransaction(tx: SqlTransaction): void {
@@ -354,7 +357,8 @@ export class SendTicketStorage {
 				)
 			)
 				throw unavailable();
-			const latest = tx.get<{ seq: number; action: string }>(
+			const log = restoreApply(lookupAudit, this.#audit, [tx, row.id]);
+			const latest = log.get<{ seq: number; action: string }>(
 				"SELECT seq,action FROM main.audit_events WHERE refs=? ORDER BY seq DESC LIMIT 1",
 				[this.#refs(row)],
 			);
@@ -860,7 +864,7 @@ export class SendTicketStorage {
 				throw unavailable();
 			this.assertCredential(tx, bound);
 			// Retaining the authenticated history prevents deleting a row from enabling a resend.
-			if (everIssued(tx, ticket.outboxId)) throw unavailable();
+			if (everIssued(this, tx, ticket.outboxId)) throw unavailable();
 			const payload = canonicalize({
 				...bound,
 				ticket,
@@ -900,9 +904,10 @@ const restoreOriginal = Object.freeze({
 	find: SendTicketStorage.prototype.find,
 });
 
-function everIssued(tx: SqlReader, outboxId: string): boolean {
+function everIssued(storage: SendTicketStorage, tx: SqlReader, outboxId: string): boolean {
+	const log = auditLookups.get(storage)?.(tx, outboxId) ?? tx;
 	return (
-		tx.get(
+		log.get(
 			"SELECT 1 FROM main.audit_events WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? LIMIT 1",
 			[outboxId],
 		) !== undefined
@@ -933,7 +938,7 @@ export function readSendAttemptInTransaction(
 		if (!storage) throw unavailable();
 		const row = restoreApply(restoreOriginal.find, storage, [tx, "outbox_id", item.id]);
 		if (!row) {
-			if (everIssued(tx, item.id)) throw unavailable();
+			if (everIssued(storage, tx, item.id)) throw unavailable();
 			return undefined;
 		}
 		const ticketed = restoreApply(restoreOriginal.payload, storage, [row]);

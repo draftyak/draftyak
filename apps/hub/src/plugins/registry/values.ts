@@ -24,12 +24,14 @@ import {
 export const MAX_RECORD_BYTES = 524_288;
 const HASH = /^[0-9a-f]{64}$/;
 
+/** `release`: the running app release doesn't hold that recorded version. */
 export type PluginRegistryErrorCode =
 	| "input"
 	| "unavailable"
 	| "conflict"
 	| "data"
 	| "install"
+	| "release"
 	| "admin";
 export class PluginRegistryError extends Error {
 	readonly code: PluginRegistryErrorCode;
@@ -153,6 +155,21 @@ export function encode(value: InstalledPlugin): string {
 	const json = canonicalize(value);
 	if (Buffer.byteLength(json) > MAX_RECORD_BYTES) refuse("data");
 	return json;
+}
+/** The package as a record names it itself, for a version that the running release doesn't hold. */
+export function recordedLock(json: unknown, id: BundledPluginId, version: string): PackageLock {
+	if (typeof json !== "string" || Buffer.byteLength(json) > MAX_RECORD_BYTES) refuse("data");
+	const { bundle } = fields(parseStrict(json), ["bundle", "manifest", "digests"]),
+		{ inventory } = fields(bundle, ["directory", "inventory"]),
+		{ name, integrity, entry } = fields(inventory, [
+			"name",
+			"version",
+			"integrity",
+			"entry",
+			"files",
+		]);
+	if (name !== `@draftyak/${id}`) refuse("data");
+	return snapshotPackageLock({ name, version, integrity, entry });
 }
 export function decode(
 	json: unknown,

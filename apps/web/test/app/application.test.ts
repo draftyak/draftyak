@@ -132,7 +132,12 @@ function mount(platform: SpaPlatform, release: () => void = () => {}): MountedAp
 	document.body.append(element);
 	let application!: MountedApplication;
 	act(() => {
-		application = mountApplication(element, { platform, baseUrl: new URL(`${origin}/`) });
+		application = mountApplication(element, {
+			platform,
+			baseUrl: new URL(`${origin}/`),
+			// This hub has no list of providers, whatever the client can ask for.
+			providerCalls: { listAiInstances: undefined },
+		});
 	});
 	mounted.push({
 		application,
@@ -305,6 +310,7 @@ describe("mounted application", () => {
 		["Inbox", "#/inbox", "Choose an account"],
 		["Review", "#/review", "Choose an account to review proposals and scheduled sends."],
 		["Settings", "#/settings", "Working days"],
+		["AI providers", "#/providers", "AI providers aren't available in this version of DraftYak."],
 	])("opens %s from its button and from the page address", async (name, hash, text) => {
 		const hub = recordingHub();
 		await open(hub, name === "Inbox" ? "#/settings" : "#/inbox");

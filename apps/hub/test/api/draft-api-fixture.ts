@@ -4,7 +4,7 @@ import type { DraftContent } from "@draftyak/protocol/entities/draft";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { fromBase64Url } from "@draftyak/protocol/scalars";
 import { signStatement } from "@draftyak/protocol/sign";
-import { parseStatement } from "@draftyak/protocol/statements";
+import { parseStatement, requiredAckCodes } from "@draftyak/protocol/statements";
 import type { NativeApiRouter } from "../../src/api/router.ts";
 import type { DraftBinding, NativeRevision } from "../../src/drafts/revisions.ts";
 import type { MasterKey } from "../../src/kernel/master-key.ts";
@@ -118,7 +118,8 @@ export async function openDraftApi(mailTables = true): Promise<DraftApi> {
 		{},
 		{
 			facts: (_tx, binding: DraftBinding) => facts.get(binding.draftId),
-			flags: (tx, _binding, current: NativeRevision) => computeDraftFlags(tx, box.replies, current),
+			flags: (tx, _binding, current: NativeRevision) =>
+				computeDraftFlags(tx, box.replies, current, undefined, box.revisions),
 		},
 	);
 	const verifier = new SendApprovalVerifier(store, audit, devices, native.authorizer, {
@@ -221,10 +222,7 @@ export async function openDraftApi(mailTables = true): Promise<DraftApi> {
 			const challenge = challenges.issue(client.peer, {
 				kind: "approval.send.v1",
 				id,
-				flagsAcked: stored(id)
-					.flags.filter(({ severity }) => severity === "ack")
-					.map(({ code }) => code)
-					.filter((code, index, all) => all.indexOf(code) === index),
+				flagsAcked: requiredAckCodes(stored(id).flags),
 			});
 			const statement = parseStatement(
 				challenge.kind,

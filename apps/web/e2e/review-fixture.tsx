@@ -9,7 +9,8 @@ import * as z from "zod";
 import "./fixture.css";
 
 export interface ShownReview {
-	readonly screen: "composer" | "reply" | "workspace";
+	/** The view reads its proposals from a hub, and the workspace in it is given them. */
+	readonly screen: "composer" | "reply" | "view" | "workspace";
 	/** One line that replaces every free text of the draft and of the proposals. */
 	readonly text?: string;
 	/** An approved send holds the draft. */
@@ -20,6 +21,12 @@ export interface ReviewFixture {
 	show(review: ShownReview): void;
 	/** Somebody begins a newer reply to the open conversation, and the page hears of it. */
 	beginReply(): void;
+	/** An event arrives, and the view reads everything again. */
+	refresh(): void;
+	/** What the view still waits for. */
+	readonly open: readonly string[];
+	/** The hub answers all of that, or fails. */
+	answer(ok: boolean): void;
 	/** What the page asked for. */
 	readonly asked: readonly string[];
 }
@@ -34,6 +41,8 @@ const [
 	{ Account },
 	{ Draft, DraftRevision },
 	{ OutboxItem },
+	{ ReviewView },
+	{ createReviewController },
 	{ ReviewWorkspace },
 	{ DraftComposer },
 	{ asked, beginReply, ReplyScreen },
@@ -41,6 +50,8 @@ const [
 	import("@draftyak/protocol/entities/account"),
 	import("@draftyak/protocol/entities/draft"),
 	import("@draftyak/protocol/entities/outbox"),
+	import("../src/approvals/ReviewView.tsx"),
+	import("../src/approvals/review-controller.ts"),
 	import("../src/approvals/ReviewWorkspace.tsx"),
 	import("../src/composer/DraftComposer.tsx"),
 	import("./reply-screen.tsx"),
@@ -209,26 +220,49 @@ function Composer({ text, held }: ShownReview): ReactElement {
 	);
 }
 
+const account = Account.parse({
+	channel: "email",
+	id: ACCOUNT,
+	userId: OWNER,
+	alias: "dytest-work",
+	address: "owner@example.invalid",
+	mode: "full",
+	status: "active",
+	deletionDeadline: null,
+	historyLimitDays: 30,
+	disclosureVersion: 1,
+	createdAt: 1,
+	pluginInstanceId: id(99),
+});
+const email = proposal(1);
+const chat = proposal(2, { state: "NEEDS_REAPPROVAL", stateReason: "not_found" });
+const scheduledSend = proposal(11, { state: "SCHEDULED", notBefore: NOT_BEFORE });
+const scheduling = { mode: "sidecar", scheduler: "running", syncPaused: false } as const;
+const inspect = ({ outboxId }: { readonly outboxId: string }): void => {
+	asked.push(`inspect ${outboxId}`);
+};
+
+/** What the view asked the hub, until a test lets the hub answer. */
+const open = new Map<string, (ok: boolean) => void>();
+function ask<Value>(what: string, value: Value): Promise<Value> {
+	return new Promise((resolve, reject) => {
+		open.set(what, (ok) => (ok ? resolve(value) : reject(new Error("DYTEST no answer"))));
+	});
+}
+const controller = createReviewController({
+	client: {
+		pageOutboxItems: (accountId) =>
+			ask("proposals", { accountId, items: [scheduledSend, email], nextBefore: null }),
+	},
+	readReview: (outboxId) => ask(`review ${outboxId}`, reviewOf(email, "email", "DYTEST")),
+	readScheduling: () => ask("scheduling", scheduling),
+});
+
 function Workspace({ text = "DYTEST", queue = "ready" }: ShownReview): ReactElement {
-	const email = proposal(1);
-	const chat = proposal(2, { state: "NEEDS_REAPPROVAL", stateReason: "missed" });
 	const items = [email, chat, proposal(3), proposal(4, { state: "SENT" })];
 	return (
 		<ReviewWorkspace
-			account={Account.parse({
-				channel: "email",
-				id: ACCOUNT,
-				userId: OWNER,
-				alias: "dytest-work",
-				address: "owner@example.invalid",
-				mode: "full",
-				status: "active",
-				deletionDeadline: null,
-				historyLimitDays: 30,
-				disclosureVersion: 1,
-				createdAt: 1,
-				pluginInstanceId: id(99),
-			})}
+			account={account}
 			queue={
 				queue === "ready"
 					? {
@@ -244,12 +278,12 @@ function Workspace({ text = "DYTEST", queue = "ready" }: ShownReview): ReactElem
 			scheduled={{
 				accountId: ACCOUNT,
 				items: [
-					proposal(11, { state: "SCHEDULED", notBefore: NOT_BEFORE }),
-					proposal(12, { state: "NEEDS_REAPPROVAL", stateReason: "missed", notBefore: 1 }),
+					scheduledSend,
+					proposal(12, { state: "NEEDS_REAPPROVAL", stateReason: "restored", notBefore: 1 }),
 				],
 				ownerZone: "America/Chicago",
-				scheduling: { mode: "sidecar", scheduler: "running", syncPaused: false },
-				onInspect: ({ outboxId }) => asked.push(`inspect ${outboxId}`),
+				scheduling,
+				onInspect: inspect,
 			}}
 		/>
 	);
@@ -261,6 +295,14 @@ function Page(review: ShownReview): ReactElement {
 			<h1>DYTEST review</h1>
 			{review.screen === "composer" && <Composer {...review} />}
 			{review.screen === "reply" && <ReplyScreen />}
+			{review.screen === "view" && (
+				<ReviewView
+					account={account}
+					controller={controller}
+					ownerZone="America/Chicago"
+					onInspectScheduled={inspect}
+				/>
+			)}
 			{review.screen === "workspace" && <Workspace {...review} />}
 		</>
 	);
@@ -272,6 +314,15 @@ const root = createRoot(element);
 const fixture: ReviewFixture = {
 	show: (review) => flushSync(() => root.render(<Page {...review} />)),
 	beginReply,
+	refresh: () => void controller.refetch(new AbortController().signal).catch(() => {}),
+	get open() {
+		return [...open.keys()];
+	},
+	answer(ok) {
+		const answers = [...open.values()];
+		open.clear();
+		for (const answer of answers) answer(ok);
+	},
 	asked,
 };
 Object.defineProperty(window, "review", { value: fixture });

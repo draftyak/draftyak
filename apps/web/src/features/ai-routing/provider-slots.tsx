@@ -14,8 +14,8 @@ export interface ProviderSlot {
 function ApiKeyProvider(): ReactElement {
 	return (
 		<p>
-			It uses your own API key, which stays on the hub. You replace the key with the hub's command
-			line tool, never on this page.
+			It uses your own API key, which stays on the hub. You enter or replace the key in the approval
+			window of the DraftYak desktop app, never on this page.
 		</p>
 	);
 }

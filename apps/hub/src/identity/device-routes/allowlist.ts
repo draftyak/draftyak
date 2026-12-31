@@ -7,7 +7,7 @@ import { NATIVE_API_ROUTE_DESCRIPTORS } from "../../api/router.ts";
 import { decideCapability, decideRoute, type PeerFacts } from "../../authz/decide.ts";
 import { AuthzError, type AuthzErrorCode, deviceApiError } from "../../authz/errors.ts";
 
-/** Reserved routes have a contract but no handler yet; postponed ones are outside the pilot. */
+/** Reserved routes have a contract but aren't open to devices; postponed ones are outside the pilot. */
 export type DeviceRouteState = "served" | "reserved" | "postponed";
 export interface DeviceRouteRow {
 	readonly contract:
@@ -44,14 +44,14 @@ const DEVICE_API_STATES: States = {
 	admin: "served",
 	"sync-pause": "served",
 	events: "served",
-	"device-revocation": "reserved",
-	"recovery-status": "reserved",
-	"recovery-cancel": "reserved",
-	"listener-status": "reserved",
-	"listener-removal": "reserved",
-	"backup-file": "reserved",
-	"backup-part": "reserved",
-	"operation-secret": "reserved",
+	"device-revocation": "served",
+	"recovery-status": "served",
+	"recovery-cancel": "served",
+	"listener-status": "served",
+	"listener-removal": "served",
+	"backup-file": "served",
+	"backup-part": "served",
+	"operation-secret": "served",
 	"export-status": "reserved",
 	"export-part": "reserved",
 	"export-cancel": "reserved",
@@ -62,12 +62,14 @@ const PRODUCT_API_STATES: States = {
 	getOwnerSettings: "served",
 	putOwnerSettings: "served",
 	pageDevices: "served",
+	listPlugins: "served",
 	pageAudit: "served",
 	pageConversations: "served",
 	pageMessages: "served",
 	getMessageBody: "served",
 	pageAccounts: "served",
 	getAccount: "served",
+	listAiInstances: "served",
 	getAiInstanceState: "served",
 	getSchedulingNotice: "served",
 	acknowledgeSchedulingNotice: "served",
@@ -76,14 +78,18 @@ const PRODUCT_API_STATES: States = {
 	startGmailFlow: "reserved",
 	getGmailFlow: "reserved",
 	cancelGmailFlow: "reserved",
-	listConversationDrafts: "reserved",
-	getCurrentDraft: "reserved",
-	pageDraftRevisions: "reserved",
-	saveDraftRevision: "reserved",
-	startReplyDraft: "reserved",
-	discardDraft: "reserved",
-	pageOutboxItems: "reserved",
-	getOutboxItem: "reserved",
+	listConversationDrafts: "served",
+	getCurrentDraft: "served",
+	pageDraftRevisions: "served",
+	saveDraftRevision: "served",
+	startReplyDraft: "served",
+	discardDraft: "served",
+	requestDraftSend: "served",
+	pageOutboxItems: "served",
+	getOutboxItem: "served",
+	withdrawProvider: "served",
+	stopAutoDraft: "served",
+	narrowDeviceCapabilities: "served",
 };
 // A contract row without a state here stays closed.
 const stateOf = (states: States, id: string): DeviceRouteState =>
@@ -163,6 +169,9 @@ const QUERY_ROUTES: ReadonlySet<string> = new Set([
 	"pageMessages",
 	"pageAccounts",
 	"pageScheduledSends",
+	"listConversationDrafts",
+	"pageDraftRevisions",
+	"pageOutboxItems",
 ]);
 const PARAMETER = /^(?:<[a-z]+>|\{[A-Za-z]+\})$/;
 interface Matcher {

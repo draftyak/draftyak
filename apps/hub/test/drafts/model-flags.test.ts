@@ -365,6 +365,34 @@ describe("complete current flags on model body revisions", () => {
 	);
 
 	it.each(channels)(
+		"keeps the newer %s owner edit when an older model result arrives",
+		async (channel) => {
+			const f = await fixture();
+			const input = f.make(channel);
+			const one = f.create(input);
+			const lateResult = request(one, "Earlier model body", []);
+			const edited = f.store.write((tx) =>
+				f.revisions.appendInTransaction(tx, {
+					...input,
+					expectedRev: one.revision.rev,
+					content: { ...input.content, body: "Newer owner edit" },
+				}),
+			);
+			expect(edited.revision.rev).toBe(one.revision.rev + 1);
+			expect(edited.revision.content).toEqual({
+				...one.revision.content,
+				body: "Newer owner edit",
+			});
+			const before = checkpoint(f, lateResult);
+			expect(before.current).toEqual(edited);
+			expect(before.history).toEqual([one.revision, edited.revision]);
+
+			expect(() => append(f, lateResult)).toThrow("Draft revision unavailable");
+			expect(checkpoint(f, lateResult)).toEqual(before);
+		},
+	);
+
+	it.each(channels)(
 		"rolls back a failed %s flag append without consuming a model generation",
 		async (channel) => {
 			const f = await fixture();

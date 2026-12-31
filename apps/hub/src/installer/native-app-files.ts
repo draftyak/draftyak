@@ -75,6 +75,11 @@ function refuse(): never {
 	throw new NativeAppFilesError();
 }
 
+/** The system couldn't read it just now, which says nothing about what is in the file. */
+const UNREADABLE = ["EACCES", "EAGAIN", "EBUSY", "EIO", "EMFILE", "ENFILE", "ENOMEM", "EPERM"];
+const unreadable = (error: unknown): boolean =>
+	error instanceof Error && UNREADABLE.includes((error as NodeJS.ErrnoException).code ?? "");
+
 function field(raw: unknown, name: string): unknown {
 	if (raw === null || typeof raw !== "object" || isProxy(raw)) refuse();
 	if (![Object.prototype, null].includes(Object.getPrototypeOf(raw))) refuse();
@@ -261,8 +266,9 @@ class Files {
 				const result = await operation();
 				this.#available();
 				return result;
-			} catch {
-				this.#failed = true;
+			} catch (error) {
+				// A difference is final. Each operation checks everything again, so a later one may read it.
+				if (!unreadable(error)) this.#failed = true;
 				throw new NativeAppFilesError();
 			}
 		});
@@ -291,9 +297,9 @@ class Files {
 			};
 			this.#available();
 			return [handle, resource];
-		} catch {
+		} catch (error) {
 			if (!resource.handle) this.#resources.delete(resource);
-			refuse();
+			throw error;
 		}
 	}
 

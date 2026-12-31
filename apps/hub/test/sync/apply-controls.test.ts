@@ -4,7 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WorkDatabase, type WorkScope } from "../../src/jobs/database.ts";
 import { JOB_LEASE_MS, type JobLease, JobQueue } from "../../src/jobs/queue.ts";
 import { newId } from "../../src/kernel/ids.ts";
+import { openEncrypted } from "../../src/store/open.ts";
 import { NativeSyncError } from "../../src/sync/apply.ts";
+import { nativeBinding } from "../store/helpers.ts";
 import { emailMessage, fixture } from "./apply-fixture.ts";
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -390,6 +392,62 @@ describe("native metadata purge controls", () => {
 		});
 		expect(contentCounts()).toEqual([0, 0, 0, 0]);
 		expect(contentCounts(other.id)).toEqual(otherCounts);
+	});
+
+	it("deletes the account's draft runs with their notes in bounded steps, and no other's", () => {
+		const other = newId();
+		f.store.write((sql) => {
+			for (const accountId of [other, ...Array<string>(501).fill(f.account.id)])
+				sql.run(
+					`INSERT INTO main.draft_runs(id,owner_id,account_id,draft_id,instance_id,model,answer_model,prompt_sha256,state,attempts,draft_rev,notes,started_at,finished_at)
+ VALUES(?,?,?,?,?,'dytest-model','dytest-model',?,'SUCCEEDED',1,2,'{"needsOwnerInput":[],"ownerNotes":"DYTEST-note"}',1,2)`,
+					[newId(), f.account.userId, accountId, newId(), newId(), "a".repeat(64)],
+				);
+		});
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const purge = (lease: JobLease) =>
+			f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation })));
+		const first = purge(f.lease("retention"));
+		expect(first).toMatchObject({ deleted: 500, more: true });
+		if (!first.lease) throw new Error("Native purge continuation lease unavailable");
+		expect(purge(first.lease)).toEqual({ deleted: 1, more: false, lease: null });
+		expect(
+			f.store.read((sql) => sql.all("SELECT account_id AS accountId FROM main.draft_runs")),
+		).toEqual([{ accountId: other }]);
+	});
+
+	it("forgets what the account's model providers were allowed, and nothing of another account", () => {
+		const other = newId();
+		const tables = ["native_provider_consents", "native_auto_drafts"];
+		f.store.write((sql) => {
+			for (const table of tables)
+				for (const accountId of [f.account.id, other])
+					sql.run(
+						`INSERT INTO main.${table}(account_id,instance_id,payload,mac) VALUES(?,?,'{}',?)`,
+						[accountId, newId(), "a".repeat(64)],
+					);
+		});
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const lease = f.lease("retention");
+		expect(f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation })))).toEqual(
+			{ deleted: 2, more: false, lease: null },
+		);
+		for (const table of tables)
+			expect(
+				f.store.read((sql) => sql.all(`SELECT account_id AS accountId FROM main.${table}`)),
+			).toEqual([{ accountId: other }]);
+	});
+
+	it("works in a hub without drafting", () => {
+		const db = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
+		for (const table of ["draft_runs", "native_provider_consents", "native_auto_drafts"])
+			db.exec(`DROP TABLE main.${table}`);
+		db.close();
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const lease = f.lease("retention");
+		expect(
+			f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation }))),
+		).toMatchObject({ more: false });
 	});
 
 	it("refuses a genuine retention lease while the account is still active", () => {

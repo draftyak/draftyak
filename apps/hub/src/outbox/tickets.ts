@@ -70,6 +70,7 @@ interface Coordinator {
 	readonly redemptions: WeakMap<SendRedemption, Lease>;
 	readonly dispatches: WeakMap<SendDispatch, Lease>;
 	readonly writes: WeakSet<SendDispatch>;
+	damaged: boolean;
 }
 const coordinators = new WeakMap<HubStore, Coordinator>();
 const stateFromStorage = SendTicketStorage.prototype.find;
@@ -204,7 +205,10 @@ export class SendTicketLedger {
 		this.#vault = vault;
 		let shared = coordinators.get(store);
 		if (!shared) {
-			shared = { redemptions: new WeakMap(), dispatches: new WeakMap(), writes: new WeakSet() };
+			const opening: Coordinator = {
+				...{ redemptions: new WeakMap(), dispatches: new WeakMap(), writes: new WeakSet() },
+				damaged: false,
+			};
 			// A recovered ticket never becomes a fresh lease. A possibly effective attempt remains
 			// UNKNOWN until provider-specific reconciliation; this core has no automatic retry path.
 			try {
@@ -216,14 +220,17 @@ export class SendTicketLedger {
 							[after],
 						);
 						for (const { id } of rows) {
-							const row = this.#storage.find(tx, "id", id);
-							if (!row) throw unavailable();
+							after = id;
+							const row = this.#intact(tx, id);
+							if (!row) {
+								opening.damaged = true;
+								continue;
+							}
 							this.#storage.transition(
 								tx,
 								row,
 								row.state === "SENDING" ? "UNKNOWN" : "NEEDS_REAPPROVAL",
 							);
-							after = id;
 						}
 						if (rows.length < 128) break;
 					}
@@ -232,9 +239,26 @@ export class SendTicketLedger {
 				this.#storage.destroy();
 				throw unavailable();
 			}
-			coordinators.set(store, shared);
+			coordinators.set(store, opening);
+			shared = opening;
 		}
 		this.#coordinator = shared;
+	}
+	/**
+	 * Whether an earlier run left an attempt open whose record is damaged. Every use of the record
+	 * checks it and refuses, so that it is never sent.
+	 */
+	get damaged(): boolean {
+		return this.#coordinator.damaged;
+	}
+	/** Undefined for a damaged record. A failing database is something else, and is thrown. */
+	#intact(tx: SqlTransaction, id: string): StoredAttempt | undefined {
+		try {
+			return this.#storage.find(tx, "id", id);
+		} catch (error) {
+			if (error instanceof SendTicketError) return undefined;
+			throw error;
+		}
 	}
 	/** Native composition pin; copied references/generations do not identify this vault instance. */
 	assertVault(vault: CredentialVault): void {

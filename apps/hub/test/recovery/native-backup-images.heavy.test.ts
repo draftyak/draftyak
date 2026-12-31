@@ -30,6 +30,7 @@ import {
 } from "../../src/recovery/backup-image.ts";
 import { openEncrypted } from "../../src/store/open.ts";
 import { HubStore } from "../../src/store/store.ts";
+import { watchChainReads } from "../audit/segment-fixture.ts";
 import { example, exampleKinds, exampleValue, keyValue, provider } from "../credentials/helpers.ts";
 import {
 	type NativeBackupFixture,
@@ -409,6 +410,20 @@ it.each([3, 4] as const)(
 		await expect(value.close()).resolves.toBeUndefined();
 	},
 );
+it("reads the whole audit log before it copies it, and the copy's too, whatever was checked before", async () => {
+	const f = await fixture(),
+		{ store, audit } = f.session,
+		consumed = await execution(f);
+	const rows = store.read((db) => {
+		audit.verify(db);
+		return db.all<{ seq: number }>("SELECT seq FROM main.audit_events ORDER BY seq");
+	});
+	expect(rows.length).toBeGreaterThan(1);
+	const reads = watchChainReads();
+	images.push(await openNativeBackupImages(f.session).create(consumed, f.owner.device.peer));
+	for (const { seq } of rows)
+		expect(reads.filter((read) => read === seq).length, `row ${seq}`).toBeGreaterThanOrEqual(2);
+});
 it("rechecks A4 authority before reporting EOF after the last encrypted chunk", async () => {
 	const f = await fixture();
 	const observed = observeRead();

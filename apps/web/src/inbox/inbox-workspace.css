@@ -66,6 +66,10 @@
 	max-inline-size: 100%;
 }
 
+.inbox-workspace input:not([type="checkbox"], [type="radio"]) {
+	min-block-size: 2.75rem;
+}
+
 .inbox-workspace button:focus-visible,
 .inbox-workspace input:focus-visible,
 .inbox-workspace select:focus-visible,

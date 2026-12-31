@@ -65,5 +65,6 @@ await runDesktopHub({
 	env: process.env,
 	entryFolder: fileURLToPath(new URL("../../../dist", import.meta.url)),
 	events: process,
+	version: "0.4.0",
 	exit: (code) => process.exit(code),
 });

@@ -1,24 +1,28 @@
-import { createHmac, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { CONFIRMATION_PRESETS } from "@draftyak/protocol/entities/device";
-import { type HeaderList, headersSha256, sha256Hex } from "@draftyak/protocol/hash";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { toBase64Url } from "@draftyak/protocol/scalars";
 import { signStatement } from "@draftyak/protocol/sign";
+import { NativeAccounts } from "../../src/accounts/records.ts";
 import { cliConfirmPinScope, pairConfirmPinScope } from "../../src/authz/scopes.ts";
 import { CredentialVault } from "../../src/credentials/vault.ts";
-import { NativeDraftFreeze } from "../../src/drafts/freeze.ts";
+import { EventLog } from "../../src/events/log.ts";
+import { insertCandidate } from "../../src/identity/devices-rows.ts";
+import { WorkDatabase } from "../../src/jobs/database.ts";
 import { newId } from "../../src/kernel/ids.ts";
 import { type HubSession, nativePairingWindows } from "../../src/lifecycle/session.ts";
-import type { NativeProposalRecord } from "../../src/outbox/propose.ts";
-import type { ClaimPort, ClaimRequest, ClaimResult } from "../../src/outbox/scheduler-ports.ts";
-import { checkClaimWindow } from "../../src/outbox/scheduler-rules.ts";
+import { createSendClaims, type SendIssuer } from "../../src/outbox/claim.ts";
+import type { ClaimPort, ClaimRequest } from "../../src/outbox/scheduler-ports.ts";
 import { SendTicketStorage } from "../../src/outbox/ticket-storage.ts";
-import type { SqlTransaction } from "../../src/store/store.ts";
+import { SendApprovalVerifier } from "../../src/outbox/verifier.ts";
+import { NativeRawStore, RAW_CONTENT_MIGRATIONS } from "../../src/sync/raw-store.ts";
 import {
 	originalSessionAdminFixture,
 	pairingExchange,
 } from "../identity/original-session-admin-fixture.ts";
+import { resignItem } from "../outbox/claim-fixture.ts";
+import { credential, credentialOf, requestFor } from "../outbox/claim-port-fixture.ts";
 import { native } from "../outbox/propose-fixture.ts";
 import { type ExpiryFixture, expiryFixture } from "../outbox/scheduler-expiry-fixture.ts";
 import { connectFakeDevice } from "../support/fake-device/harness.ts";
@@ -62,6 +66,29 @@ async function confirmCli(f: native.NativeFixture, client: native.TestDevice): P
 	const id = native.idOf(client);
 	const proof = await f.pins.verify(native.owner(f), native.PIN, cliConfirmPinScope(id));
 	f.store.write((tx) => f.registry.confirmFromCli(tx, id, proof));
+}
+
+/** A device confirmed as the bundled CLI is, on a store that has no pairing windows. */
+export async function commandLine(f: native.NativeFixture): Promise<native.TestDevice> {
+	const { store, registry } = f;
+	const client = await native.device(f);
+	const id = newId();
+	const { epoch, ownerUserId } = registry.currentState();
+	store.write((tx) =>
+		insertCandidate(store, tx, {
+			id,
+			userId: ownerUserId,
+			name: "DYTEST command line",
+			spkiSha256: client.transportSpkiSha256,
+			approvalKey: client.signingKey,
+			window: "pairing",
+			epoch,
+			at: Date.now(),
+		}),
+	);
+	client.id = id;
+	await confirmCli(f, client);
+	return client;
 }
 
 async function confirmDevice(
@@ -134,14 +161,12 @@ export async function schedulingFixture(): Promise<SchedulingFixture> {
 }
 
 /** The desktop alone on a store of its own, which can be reopened or given a fault to hit. */
-export function desktopFixture(
-	extraMigrations: Readonly<Record<string, string>> = {},
-): Promise<ExpiryFixture> {
+export function desktopFixture(): Promise<ExpiryFixture> {
 	return expiryFixture({
 		extraMigrations: {
-			...extraMigrations,
 			credentials: path.join(source, "credentials/migrations"),
 			tickets: path.join(source, "outbox/migrations"),
+			rawcontent: RAW_CONTENT_MIGRATIONS,
 		},
 	});
 }
@@ -182,158 +207,76 @@ export function stored(f: ExpiryFixture): Record<StoredTable, unknown[]> {
 	}));
 }
 
+/** What the scheduler asks for. The item's account gets a token, as a connected account has one. */
 export function claimRequest(f: ExpiryFixture, outboxId: string): ClaimRequest {
 	const item = f.read(outboxId);
-	if (!item || item.notBefore === null || item.deliverBy === null || item.state !== "SCHEDULED")
-		throw new Error("Claim fixture needs a scheduled item");
-	return {
-		outboxId,
-		accountId: item.accountId,
-		from: "SCHEDULED",
-		window: { notBefore: item.notBefore, deliverBy: item.deliverBy },
-		second: null,
-		checked: { early: item.notBefore, late: item.notBefore },
-		newestInbound: null,
-	};
-}
-
-// Writes the row a change of the hub's own would leave: authenticated with the same key, compared
-// with the exact row it read.
-function rewrite(
-	f: ExpiryFixture,
-	tx: SqlTransaction,
-	item: NativeProposalRecord,
-	change: Partial<NativeProposalRecord>,
-): void {
-	const key = f.base.native.key.derive("outbox");
-	try {
-		const row = tx.get<Record<string, string | number>>(
-			"SELECT id,user_id,account_id,draft_id,state,schedule_kind,payload,audit_seq,mac FROM main.outbox WHERE id=?",
-			[item.id],
-		);
-		if (!row) throw new Error("Scheduling fixture row missing");
-		const { mac, ...before } = row;
-		const next = { ...item, ...change };
-		const after = {
-			...before,
-			user_id: next.userId,
-			state: next.state,
-			payload: canonicalize(next),
-		};
-		const signed = createHmac("sha256", key)
-			.update("draftyak/outbox-proposal/v1\n")
-			.update(canonicalize(after))
-			.digest("hex");
-		const { changes } = tx.run(
-			"UPDATE main.outbox SET user_id=?,state=?,payload=?,mac=? WHERE id=? AND state=? AND payload=? AND audit_seq=? AND mac=?",
-			[
-				after.user_id,
-				after.state,
-				after.payload,
-				signed,
-				item.id,
-				before.state ?? null,
-				before.payload ?? null,
-				before.audit_seq ?? null,
-				mac ?? null,
-			],
-		);
-		if (changes !== 1) throw new Error("Scheduling fixture row changed");
-	} finally {
-		key.fill(0);
-	}
+	if (!item?.notBefore || !item.deliverBy) throw new Error("Claim fixture needs an approved item");
+	const { notBefore, deliverBy } = item;
+	const { store, audit, key } = f.base.native;
+	const vault = new CredentialVault(store, audit, key);
+	store.write((tx) => {
+		if (!tx.get("SELECT 1 FROM main.credentials WHERE owner_id=?", [item.accountId]))
+			vault.createInTransaction(tx, credentialOf(item), credential(item.binding.channel));
+	});
+	const { kind } = item.snapshot.schedule;
+	return requestFor({ f: f.base }, { ...item, kind, notBefore, deliverBy });
 }
 
 /** Makes an item somebody else's, with everything about it still authentic. */
 export function giveToAnotherOwner(f: ExpiryFixture, outboxId: string): string {
 	const userId = newId(f.base.time.wall);
-	f.target.write((tx) => {
-		const item = f.target.get(tx, outboxId);
-		if (!item) throw new Error("Scheduling fixture item missing");
+	const change = { userId, requiredUsers: [userId] };
+	f.base.native.store.write((tx) => {
 		tx.run("INSERT INTO main.users(id,created_at) VALUES(?,?)", [userId, f.base.time.wall]);
-		rewrite(f, tx, item, { userId, requiredUsers: [userId] });
+		resignItem(f.base, outboxId, (payload) => Object.assign(payload, change), tx);
 	});
 	return userId;
 }
 
 export interface ClaimHooks {
-	/** The provider read that must finish before the claim's own transaction. */
+	/** Runs while the claim waits for the send policy, the last thing before its own write. */
 	readonly read?: () => Promise<void>;
-	/** Runs inside the claim's transaction once it holds the lock. */
+	/** Runs inside that write, once the item is on its way. */
 	readonly holding?: () => void;
 }
 
-/**
- * A claim made of the parts a send has to use: the authenticated item, its approved window, the
- * draft's active lock and the one attempt row per item, all in one write transaction.
- */
+/** The hub's own claim over the fixture's store. Only the send policy's answer is made up. */
 export function claimPort(f: ExpiryFixture, hooks: ClaimHooks = {}): ClaimPort {
-	const { store, audit, key } = f.base.native;
+	const { target, revisions } = f;
+	const { clock } = f.base;
+	const { store, audit, key, registry, authorizer, identity } = f.base.native;
+	const wall = () => clock.wallMs();
+	const database = new WorkDatabase(store);
+	const accounts = new NativeAccounts(database, new EventLog(database, wall), audit, wall);
 	const vault = new CredentialVault(store, audit, key);
-	const tickets = new SendTicketStorage(store, audit, vault, key, f.base.clock);
-	const freeze = new NativeDraftFreeze(f.revisions);
+	const attempts = new SendTicketStorage(store, audit, vault, key, clock);
+	const issue: SendIssuer = (tx, { ticket }) => {
+		hooks.holding?.();
+		return attempts.insertInTransaction(tx, ticket);
+	};
+	const claims = createSendClaims({
+		...{ store, target, revisions, accounts, vault, attempts, database, clock },
+		verifier: new SendApprovalVerifier(store, audit, registry, authorizer, {
+			identity,
+			target,
+			masterKey: key,
+			clock,
+		}),
+		raw: new NativeRawStore(database, accounts, registry, clock),
+		policy: {
+			async evaluateSendPolicy() {
+				await hooks.read?.();
+				return { kind: "require", approvals: 1, roles: [] };
+			},
+		},
+		isPluginOn: () => true,
+		issuers: { email: issue, chat: issue },
+	});
 	return {
-		async claim(request, signal): Promise<ClaimResult> {
-			await hooks.read?.();
-			if (signal.aborted) return { kind: "busy", retryInMs: 1_000 };
-			const refused = f.target.write((tx) => {
-				const item = f.target.get(tx, request.outboxId);
-				if (item?.state !== request.from) return "state";
-				if (item.notBefore === null || item.deliverBy === null) return "voided";
-				const now = f.base.time.wall;
-				const window = { notBefore: item.notBefore, deliverBy: item.deliverBy };
-				if (!checkClaimWindow(window, now, now).ok) return "window";
-				freeze.consumeInTransaction(tx, freeze.proofInTransaction(tx, item.binding, item.id));
-				hooks.holding?.();
-				// The hub has no claim yet that moves a scheduled item to SENDING.
-				rewrite(f, tx, item, { state: "SENDING", updatedAt: Math.max(item.updatedAt, now) });
-				const owner = {
-					ownerKind: "account",
-					ownerId: item.accountId,
-					kind: "gmail-oauth",
-				} as const;
-				const credentialReference = vault.createInTransaction(tx, owner, {
-					kind: owner.kind,
-					accessToken: `DYTEST-${randomBytes(12).toString("hex")}`,
-					refreshToken: `DYTEST-${randomBytes(12).toString("hex")}`,
-					expiresAt: now + 3_600_000,
-				});
-				const headers: HeaderList = [["content-type", "application/json"]];
-				const body = Buffer.from(JSON.stringify({ raw: "DYTEST" }));
-				tickets.insertInTransaction(tx, {
-					accountId: item.accountId,
-					credentialReference,
-					credentialGeneration: 1,
-					credentialKind: owner.kind,
-					epoch: item.snapshot.epoch,
-					contentHash: item.contentHash,
-					flagsHash: item.flagsHash,
-					...window,
-					outboxId: item.id,
-					instanceId: newId(now),
-					method: "POST",
-					url: "https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-					contentType: "application/json",
-					headers,
-					body,
-					approvedHeadersSha256: headersSha256(headers),
-					approvedBodySha256: sha256Hex(body),
-				});
-				return undefined;
-			});
-			if (refused !== undefined) return { kind: "refused", reason: refused };
-			const attempt = tickets.read((tx) => tickets.find(tx, "outbox_id", request.outboxId));
-			if (!attempt) throw new Error("Claim fixture attempt missing");
-			return {
-				kind: "claimed",
-				attempt: {
-					id: attempt.id,
-					outboxId: attempt.outbox_id,
-					ticketId: attempt.ticket_id,
-					state: attempt.state,
-					updatedAt: attempt.updated_at,
-				},
-			};
+		claim(request, signal) {
+			// The scheduler reads the provider's clock right before it claims.
+			const { second, checked } = claimRequest(f, request.outboxId);
+			return claims.claim({ ...request, second, checked }, signal);
 		},
 	};
 }

@@ -102,6 +102,28 @@ function reader(db: SqliteDatabase): SqlReader {
 			db.prepare(sql).all(...bindings) as T[],
 	};
 }
+// The name mkdtemp gives; a restore's own folder is longer and never matches.
+const ABANDONED = /^\.backup-image-[0-9A-Za-z]{6}$/;
+/** At a hub's start only: removes the images a crash left, and nothing that isn't fully its own. */
+export function removeAbandonedBackupImages(folder: string): void {
+	for (const name of readdirSync(folder)) {
+		if (!ABANDONED.test(name)) continue;
+		const directory = path.join(folder, name);
+		try {
+			const stat = lstatSync(directory);
+			if (!stat.isDirectory() || stat.isSymbolicLink()) continue;
+			const files = readdirSync(directory);
+			for (const file of files) {
+				if (!names.has(file)) unavailable();
+				privateFile(lstatSync(path.join(directory, file), { bigint: true }));
+			}
+			for (const file of files) unlinkSync(path.join(directory, file));
+			rmdirSync(directory);
+		} catch {
+			/* It stays for the next start, or for the person who put something else in it. */
+		}
+	}
+}
 /** A new private destination only; its connection is retained before any configuration can fail. */
 class ImageFiles {
 	directory = "";
