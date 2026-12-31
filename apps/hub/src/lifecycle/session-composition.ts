@@ -1,5 +1,6 @@
 import type { Ulid } from "@draftyak/protocol/scalars";
 import {
+	type BeforeRemoveOptions,
 	createInstanceLifecycleRegistry,
 	type InstanceLifecycleRegistry,
 } from "../ai/instances/lifecycle.ts";
@@ -156,7 +157,8 @@ export async function composeModule(
 			adminOps,
 			lifecycle: Object.freeze({
 				...lifecycle,
-				beforeRemove: async (instance: Ulid) => whileOpen(lifecycle.beforeRemove)(instance),
+				beforeRemove: async (instance: Ulid, options?: BeforeRemoveOptions) =>
+					whileOpen(lifecycle.beforeRemove)(instance, options),
 				destinationData: async (instance: Ulid, pluginEgress: readonly string[]) =>
 					whileOpen(lifecycle.destinationData)(instance, pluginEgress),
 			}),

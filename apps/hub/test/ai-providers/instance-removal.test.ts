@@ -256,7 +256,8 @@ describe("removing an instance", () => {
 			refuses = false;
 			const last = remove();
 			calls[2]?.resolve("revoked");
-			expect(await last).toEqual(["revoked", "own-notice"]);
+			// With what the first try found out, although the kind had no more to say about it.
+			expect(await last).toEqual(["revoke-unconfirmed", "own-notice", "revoked"]);
 			expect(left()).toEqual([undefined, 0]);
 		} finally {
 			for (const undo of forget) undo();
@@ -296,11 +297,12 @@ describe("removing an instance", () => {
 				for (const undo of forget) undo();
 			}
 		}
-		expect(await remove()).toEqual([]);
+		// Both tries had this answer already when they were refused.
+		expect(await remove()).toEqual(["revoked"]);
 		expect(left()).toEqual([undefined, 0]);
 	});
 
-	it("gives a kind 15 seconds, and a late answer deletes nothing", async () => {
+	it("gives a kind 15 seconds, and a late answer deletes nothing but is kept", async () => {
 		const { f, lifecycle, owner, id, remove, left } = await removal();
 		const calls = waiting(lifecycle);
 		let failure: unknown;
@@ -320,9 +322,150 @@ describe("removing an instance", () => {
 		expect(left()).toEqual(["removing", 1]);
 		const again = remove();
 		calls[1]?.resolve(undefined);
-		expect(await again).toEqual([]);
+		expect(await again).toEqual(["late"]);
 		expect(left()).toEqual([undefined, 0]);
 		expect(f.clock.waits.size).toBe(0);
+	});
+
+	describe("a notice of a try that deleted nothing", () => {
+		const REFUSED = { code: "AI_INSTANCE_UNAVAILABLE" };
+		/** A kind that says once what it couldn't confirm, and is done with the instance from then on. */
+		const once = (notice: string) => {
+			const answers = [notice];
+			return () => answers.shift();
+		};
+
+		it("is there for the next one when another kind never answered", async () => {
+			const { f, lifecycle, remove, left } = await removal();
+			lifecycle.registerBeforeRemove("example-kind", once("revoke-unconfirmed"));
+			const calls = waiting(lifecycle);
+			const removing = expect(remove()).rejects.toMatchObject(REFUSED);
+			f.clock.advance(15_000);
+			await removing;
+			expect(left()).toEqual(["removing", 1]);
+			const again = remove();
+			calls[1]?.resolve("revoked");
+			expect(await again).toEqual(["revoke-unconfirmed", "revoked"]);
+			expect(left()).toEqual([undefined, 0]);
+		});
+
+		it("is there for one that began while the last call was still running", async () => {
+			const { f, lifecycle, remove, left } = await removal();
+			const calls = waiting(lifecycle);
+			const removing = expect(remove()).rejects.toMatchObject(REFUSED);
+			f.clock.advance(15_000);
+			await removing;
+			const again = [remove(), remove()];
+			await settled();
+			expect(calls).toHaveLength(2);
+			calls[0]?.resolve("revoke-unconfirmed");
+			await settled();
+			expect(left()).toEqual(["removing", 1]);
+			calls[1]?.resolve(undefined);
+			expect(await Promise.all(again)).toEqual([["revoke-unconfirmed"], ["revoke-unconfirmed"]]);
+			expect(left()).toEqual([undefined, 0]);
+		});
+
+		it("is there for the next one when another kind refused", async () => {
+			const { lifecycle, remove, left } = await removal();
+			lifecycle.registerBeforeRemove("example-kind", once("revoke-unconfirmed"));
+			let refuses = true;
+			lifecycle.registerBeforeRemove("other-kind", () => {
+				if (refuses) throw new Error("DYTEST-secret");
+				return undefined;
+			});
+			for (const notices of [["revoke-unconfirmed"], []])
+				await expect(remove()).rejects.toMatchObject({
+					failures: [{ kind: "other-kind", code: "callback-rejected" }],
+					notices,
+				});
+			refuses = false;
+			expect(await remove()).toEqual(["revoke-unconfirmed"]);
+			expect(left()).toEqual([undefined, 0]);
+		});
+
+		it("is there for the next one when the caller lost the right during the wait", async () => {
+			const answers = [true, false, true, true];
+			const { lifecycle, remove, left } = await removal(() => {
+				if (!answers.shift()) throw new Error("DYTEST not allowed");
+			});
+			lifecycle.registerBeforeRemove("example-kind", once("revoke-unconfirmed"));
+			await expect(remove()).rejects.toThrow("DYTEST not allowed");
+			expect(left()).toEqual(["removing", 1]);
+			expect(await remove()).toEqual(["revoke-unconfirmed"]);
+			expect(left()).toEqual([undefined, 0]);
+		});
+
+		it("belongs to its own instance, and 32 of them are kept", async () => {
+			const { f, lifecycle, owner, id, remove, instances } = await removal();
+			const other = f.create(owner);
+			let tries = 0;
+			lifecycle.registerBeforeRemove("example-kind", (instance) =>
+				instance === id ? `notice-${++tries}` : undefined,
+			);
+			let refuses = true;
+			lifecycle.registerBeforeRemove("other-kind", () => {
+				if (refuses) throw new Error("DYTEST-secret");
+				return undefined;
+			});
+			for (let attempt = 0; attempt < 40; attempt++)
+				await expect(remove()).rejects.toBeInstanceOf(InstanceLifecycleError);
+			await expect(instances.remove(owner, other, () => undefined)).rejects.toBeInstanceOf(
+				InstanceLifecycleError,
+			);
+			refuses = false;
+			expect(await instances.remove(owner, other, () => undefined)).toEqual([]);
+			expect(await remove()).toEqual(
+				Array.from({ length: 32 }, (_, index) => `notice-${index + 1}`),
+			);
+		});
+
+		it("ends with the session, and the next one has what a kind says again", async () => {
+			const { f, handle, lifecycle, owner, remove, left } = await removal();
+			lifecycle.registerBeforeRemove("example-kind", once("said-once"));
+			lifecycle.registerBeforeRemove("steady-kind", () => "revoke-unconfirmed");
+			const calls = waiting(lifecycle);
+			const removing = expect(remove()).rejects.toMatchObject(REFUSED);
+			await handle.close();
+			await removing;
+			calls[0]?.resolve("late");
+			await settled();
+			await expect(remove()).rejects.toMatchObject(REFUSED);
+			await f.restart();
+			const again = remove(owner, service(f, lifecycle).instances);
+			calls[1]?.resolve("revoked");
+			expect(await again).toEqual(["revoke-unconfirmed", "revoked"]);
+			expect(left()).toEqual([undefined, 0]);
+		});
+	});
+
+	it("tells a kind when nobody waits for it any more, and keeps what it says then", async () => {
+		const { f, handle, instances, lifecycle, owner, id, remove } = await removal();
+		const signals: (AbortSignal | undefined)[] = [];
+		const answers = ["revoke-unconfirmed", undefined];
+		lifecycle.registerBeforeRemove("patient-kind", (instance, signal) => {
+			signals.push(signal);
+			if (instance === id && signals.length > 1) return undefined;
+			return new Promise((resolve) => {
+				signal?.addEventListener("abort", () => resolve(answers.shift()));
+			});
+		});
+		const aborted = () => signals.map((signal) => signal?.aborted);
+		const refused = { code: "AI_INSTANCE_UNAVAILABLE" };
+		const first = expect(remove()).rejects.toMatchObject(refused);
+		f.clock.advance(14_999);
+		expect(aborted()).toEqual([false]);
+		f.clock.advance(1);
+		await first;
+		expect(aborted()).toEqual([true]);
+		expect(await remove()).toEqual(["revoke-unconfirmed"]);
+
+		const last = instances.remove(owner, f.create(owner), () => undefined);
+		const ended = expect(last).rejects.toMatchObject(refused);
+		expect(aborted()).toEqual([true, false, false]);
+		await handle.close();
+		await ended;
+		expect(aborted()).toEqual([true, false, true]);
 	});
 
 	it("ends with its session, whose close waits for no kind", async () => {

@@ -61,6 +61,10 @@ export interface NativeAiInstances {
 	 * When a kind refuses, or needs longer than 15 seconds, nothing is deleted. The instance stays in
 	 * state removing and can't draft, and its removal can be asked for again, also after a restart. A
 	 * kind can then be called again while its last call still runs.
+	 *
+	 * Until the instance is deleted or the session closes, no notice is lost: the answer has each one
+	 * once, also from a kind that answered too late or beside a refusal. The next session has only
+	 * what the kinds say again.
 	 */
 	remove(
 		ownerUserId: string,
@@ -102,6 +106,8 @@ export interface NativeAiInstancesParts {
 	readonly plugins?: readonly BundledPlugin[];
 }
 
+/** The most notices that are kept for one instance. The first ones stay. */
+const MAX_NOTICES = 32;
 const writeStore = HubStore.prototype.write;
 
 export function createNativeAiInstancesHandle(
@@ -109,8 +115,10 @@ export function createNativeAiInstancesHandle(
 ): NativeAiInstancesHandle {
 	const { masterKey, clock, module, plugins = BUNDLED_PLUGINS } = parts;
 	const pending = new Set<Promise<unknown>>();
-	const rounds = new Map<string, Promise<readonly string[]>>();
 	const removals: InstanceRemovalWork[] = [];
+	const rounds = new Map<string, Promise<unknown>>();
+	/** What the kinds have answered about each instance that is being removed. */
+	const notices = new Map<string, Set<string>>();
 	const stopping = new AbortController();
 	let vault: CredentialVault | undefined;
 	let facade: NativeAiInstances | undefined;
@@ -144,13 +152,13 @@ export function createNativeAiInstancesHandle(
 		return running;
 	}
 	/** The kinds' answer. One that fails, takes too long or outlives the session is a refusal. */
-	async function answered<T>(ask: () => Promise<T>): Promise<T> {
+	async function answered<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
 		let failure: unknown;
 		const answer = await withDeadline(
 			clock,
 			MAX_WAIT_MS,
-			() =>
-				ask().catch((error: unknown) => {
+			(signal) =>
+				ask(signal).catch((error: unknown) => {
 					failure = error;
 					throw error;
 				}),
@@ -191,11 +199,21 @@ export function createNativeAiInstancesHandle(
 			serves: (pluginId, profile) => offers(pluginId, profile) !== undefined,
 		});
 
+		function noticesOf(id: string): Set<string> {
+			const known = notices.get(id) ?? new Set();
+			notices.set(id, known);
+			return known;
+		}
 		/** Removals of one instance that wait at the same time share one round of calls. */
-		function finished(id: string): Promise<readonly string[]> {
+		function finished(id: string, known: Set<string>): Promise<unknown> {
 			const running = rounds.get(id);
 			if (running) return running;
-			const round = answered(() => lifecycle.beforeRemove(id)).finally(() => rounds.delete(id));
+			const onNotice = (notice: string): void => {
+				if (known.size < MAX_NOTICES) known.add(notice);
+			};
+			const round = answered((signal) => lifecycle.beforeRemove(id, { signal, onNotice })).finally(
+				() => rounds.delete(id),
+			);
 			rounds.set(id, round);
 			return round;
 		}
@@ -235,7 +253,8 @@ export function createNativeAiInstancesHandle(
 					step(authorize, (tx) => {
 						instances.setState(tx, ownerUserId, id, "removing", actor);
 					});
-					const notices = await finished(id);
+					const known = noticesOf(id);
+					await finished(id, known);
 					step(authorize, (tx) => {
 						const instance = instances.get(tx, ownerUserId, id);
 						// Of two removals that waited together the first leaves nothing for the second.
@@ -244,12 +263,16 @@ export function createNativeAiInstancesHandle(
 							if (isThenable(work(tx, instance, actor))) refuse("AI_INSTANCE_UNAVAILABLE");
 						instances.remove(tx, ownerUserId, id, actor);
 					});
-					return notices;
+					notices.delete(id);
+					return Object.freeze([...known]);
 				}),
 		});
 		return facade;
 	};
-	const beginClose = (): void => stopping.abort();
+	const beginClose = (): void => {
+		stopping.abort();
+		notices.clear();
+	};
 	const close = (): Promise<void> => {
 		beginClose();
 		closing ??= Promise.allSettled([...pending]).then(() => vault?.destroy());

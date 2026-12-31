@@ -1,8 +1,20 @@
 type Awaitable<Value> = Value | PromiseLike<Value>;
 
+/**
+ * Ends what a kind still holds for an instance, and answers with a notice for the owner if something
+ * is left. Once the signal aborts nobody waits any more, but an answer given then still counts.
+ */
 export type BeforeRemoveHandler<Instance = unknown> = (
 	instance: Instance,
+	signal?: AbortSignal,
 ) => Awaitable<string | undefined>;
+
+export interface BeforeRemoveOptions {
+	/** Handed to every callback. */
+	readonly signal?: AbortSignal;
+	/** Gets each notice as it comes: also beside a failure, and after `signal` has aborted. */
+	readonly onNotice?: (notice: string) => void;
+}
 
 export type InstanceHostsProvider<Instance = unknown> = (
 	instance: Instance,
@@ -41,7 +53,10 @@ export interface InstanceLifecycleRegistry<Instance = unknown> {
 		kind: string,
 		hostsFor: InstanceHostsProvider<Instance>,
 	) => () => void;
-	readonly beforeRemove: (instance: Instance) => Promise<readonly string[]>;
+	readonly beforeRemove: (
+		instance: Instance,
+		options?: BeforeRemoveOptions,
+	) => Promise<readonly string[]>;
 	readonly destinationData: (
 		instance: Instance,
 		pluginEgress: readonly string[],
@@ -56,7 +71,7 @@ export interface InstanceLifecycleRegistrar<Instance = unknown> {
 
 interface Registration<Instance, Value> {
 	readonly kind: string;
-	readonly callback: (instance: Instance) => Awaitable<Value>;
+	readonly callback: (instance: Instance, signal?: AbortSignal) => Awaitable<Value>;
 }
 
 /** A version changes with every registration and with each one that is taken back. */
@@ -91,7 +106,7 @@ interface HostsOutcome {
 function register<Instance, Value>(
 	registrations: Set<Registration<Instance, Value>>,
 	kind: string,
-	callback: (instance: Instance) => Awaitable<Value>,
+	callback: Registration<Instance, Value>["callback"],
 	changed: () => void,
 ): () => void {
 	if (typeof kind !== "string" || kind.length === 0) {
@@ -129,12 +144,15 @@ function copyHosts(value: unknown): readonly string[] | undefined {
 async function settleNotice<Instance>(
 	{ kind, callback }: Registration<Instance, string | undefined>,
 	instance: Instance,
+	{ signal, onNotice }: BeforeRemoveOptions,
 ): Promise<NoticeOutcome> {
 	try {
-		const notice = await callback(instance);
+		const notice = await callback(instance, signal);
 		if (notice === undefined) return {};
-		if (typeof notice === "string" && notice.length > 0) return { notice };
-		return { failure: { kind, code: "invalid-result" } };
+		if (typeof notice !== "string" || notice.length === 0)
+			return { failure: { kind, code: "invalid-result" } };
+		onNotice?.(notice);
+		return { notice };
 	} catch {
 		return { failure: { kind, code: "callback-rejected" } };
 	}
@@ -188,11 +206,16 @@ function registryOf<Instance>(
 			own.hostsVersion = {};
 		});
 
-	const beforeRemove = async (instance: Instance): Promise<readonly string[]> => {
+	const beforeRemove = async (
+		instance: Instance,
+		options: BeforeRemoveOptions = {},
+	): Promise<readonly string[]> => {
 		const versions = scopes.map((scope) => scope.beforeVersion);
 		const snapshot = scopes.flatMap((scope) => [...scope.beforeHandlers]);
 		// Each job settles its own exception; one failure cannot shorten the barrier.
-		const outcomes = await Promise.all(snapshot.map((entry) => settleNotice(entry, instance)));
+		const outcomes = await Promise.all(
+			snapshot.map((entry) => settleNotice(entry, instance, options)),
+		);
 		const notices: string[] = [];
 		const failures: LifecycleFailure[] = [];
 		for (const outcome of outcomes) {

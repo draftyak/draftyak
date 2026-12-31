@@ -16,6 +16,7 @@ export {
 } from "./ai/instances/configuration.ts";
 export {
 	type BeforeRemoveHandler,
+	type BeforeRemoveOptions,
 	createInstanceLifecycleRegistry,
 	type InstanceDestinationData,
 	type InstanceHostsProvider,
