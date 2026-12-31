@@ -416,9 +416,32 @@ describe("native metadata purge controls", () => {
 		).toEqual([{ accountId: other }]);
 	});
 
+	it("forgets what the account's model providers were allowed, and nothing of another account", () => {
+		const other = newId();
+		const tables = ["native_provider_consents", "native_auto_drafts"];
+		f.store.write((sql) => {
+			for (const table of tables)
+				for (const accountId of [f.account.id, other])
+					sql.run(
+						`INSERT INTO main.${table}(account_id,instance_id,payload,mac) VALUES(?,?,'{}',?)`,
+						[accountId, newId(), "a".repeat(64)],
+					);
+		});
+		const generation = replace({ status: "disconnecting", deletionDeadline: null });
+		const lease = f.lease("retention");
+		expect(f.database.write((scope) => f.model.purge(scope, lease, f.ref({ generation })))).toEqual(
+			{ deleted: 2, more: false, lease: null },
+		);
+		for (const table of tables)
+			expect(
+				f.store.read((sql) => sql.all(`SELECT account_id AS accountId FROM main.${table}`)),
+			).toEqual([{ accountId: other }]);
+	});
+
 	it("works in a hub without drafting", () => {
 		const db = openEncrypted({ filename: f.native.filename, nativeBinding }, f.native.key);
-		db.exec("DROP TABLE main.draft_runs");
+		for (const table of ["draft_runs", "native_provider_consents", "native_auto_drafts"])
+			db.exec(`DROP TABLE main.${table}`);
 		db.close();
 		const generation = replace({ status: "disconnecting", deletionDeadline: null });
 		const lease = f.lease("retention");
