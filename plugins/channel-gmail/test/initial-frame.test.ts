@@ -14,6 +14,8 @@ const labels = Array.from(
 	{ length: 128 },
 	(_, n) => `L${String(n).padStart(3, "0")}_${"x".repeat(251)}`,
 );
+/** The position of the first page, and what will be looked at again. */
+const listed = new RegExp(`^gh1\\.l\\.[\\w-]+\\.gh1\\.p\\.${frontier}$`);
 type Mode = "initial" | "resync";
 
 function mailbox(count: number) {
@@ -120,7 +122,7 @@ describe("initial Gmail pages on the SDK transport", () => {
 					fixture.expected,
 				);
 				expect(final?.more ?? first.more).toBe(false);
-				expect((final ?? first).cursor).toBe(`gh1.p.${frontier}`);
+				expect((final ?? first).cursor).toMatch(listed);
 				expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 			}
 		},
@@ -153,7 +155,7 @@ describe("initial Gmail pages on the SDK transport", () => {
 		}
 		expect(cursors.size).toBe(3);
 		expect(ids).toEqual(fixture.expected);
-		expect(result.cursor).toBe(`gh1.p.${frontier}`);
+		expect(result.cursor).toMatch(listed);
 		expect(fixture.paths.filter((path) => path.endsWith("/profile"))).toHaveLength(1);
 	});
 

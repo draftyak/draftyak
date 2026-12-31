@@ -44,8 +44,8 @@ const POSITION = new RegExp(`^gh1\\.p\\.${HISTORY_ID}$`);
 const HISTORY_PAGE = new RegExp(
 	`^gh1\\.(?:n\\.${HISTORY_ID}|c\\.${HISTORY_ID}\\.${HISTORY_ID}\\.[A-Za-z0-9_-]+)$`,
 );
-/** What the plugin has still open at a position, which means nothing here. */
-const OPEN = /^gh1\.o\.[A-Za-z0-9_-]+\.(?=gh1\.[pnc]\.)/;
+/** What the plugin still looks for, and what it has open, at a position. It means nothing here. */
+const OPEN = /^(?:gh1\.l\.[A-Za-z0-9_-]+\.)?(?:gh1\.o\.[A-Za-z0-9_-]+\.)?(?=gh1\.[pnc]\.)/;
 // Several polls long; a mailbox that fell further behind cannot be reached at the moment.
 const IN_STEP_MS = 120_000;
 const EMPTY: GmailSyncState = Object.freeze({ historyId: null, syncedAt: null, stopCode: null });
@@ -70,6 +70,9 @@ function historyPage(cursor: string): { start: bigint; reached: bigint } | undef
 	const [, last, start = last, reached = last] = HISTORY_PAGE.exec(cursor) ?? invalid();
 	return { start: historyId(start), reached: historyId(reached) };
 }
+
+/** Whether a cursor goes on within a page whose changes the plugin has read already. */
+export const gmailPageOpen = (cursor: string): boolean => cursor.startsWith("gh1.s.");
 
 /** The lowest history ID a delta request may legitimately answer with. */
 function requested(request: SyncRequest, stored: string | null): bigint {

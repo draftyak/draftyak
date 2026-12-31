@@ -10,7 +10,7 @@ import { createMockHub, type MockPlugin } from "@draftyak/plugin-testkit";
 import { CHANNEL_V1, channelV1, SyncPage, type SyncRequest } from "@draftyak/protocol/channel-v1";
 import { extensionDeclaration } from "@draftyak/protocol/extension";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { createPluginContext, type HostChannel, PluginError } from "@draftyak/sdk";
+import { createPluginContext, PluginError } from "@draftyak/sdk";
 import { checkedTool } from "@draftyak/sdk/definitions";
 import { describe, expect, it } from "vitest";
 import { gmailHistoryCursor, syncGmailHistory } from "../src/sync-history.ts";
@@ -74,7 +74,6 @@ function fixture(
 	settings: {
 		readonly prepare?: (backend: GmailFake) => void;
 		readonly reply?: (request: Request) => Response | Promise<Response> | undefined;
-		readonly afterSet?: (host: HostChannel, signal: AbortSignal) => void | Promise<void>;
 	} = {},
 ) {
 	const backend = createGmailFake({
@@ -155,16 +154,9 @@ function fixture(
 		account: { id: ACCOUNT, mode: "read_only" },
 	});
 	const controller = new AbortController();
-	// This owned SDK-reply barrier delegates every real Host operation/result unchanged.
-	// It is used only by the two set-acknowledgment tests, not as storage authority.
-	const request: HostChannel["request"] = async (method, params, options) => {
-		const result = await hub.host.request(method, params, options);
-		if (method === "host/kv.set") await settings.afterSet?.(hub.host, controller.signal);
-		return result;
-	};
 	const context = createPluginContext(
 		{ plugin: PLUGIN, account: ACCOUNT },
-		settings.afterSet ? { ...hub.host, request } : hub.host,
+		hub.host,
 		controller.signal,
 	);
 	return {
@@ -495,6 +487,34 @@ describe("Gmail history SyncPage adapter", () => {
 				await f.close();
 			}
 		});
+	const look = (...fields: unknown[]): string =>
+		Buffer.from(JSON.stringify(fields), "utf8").toString("base64url");
+	const pending = look(1_000, 700, 1_000, 1_000, 300, "");
+	for (const [name, cursor] of [
+		["without a position", `gh1.l.${pending}`],
+		["with an unknown position", `gh1.l.${pending}.gh1.x.1000`],
+		["within another", `gh1.l.${pending}.gh1.l.${pending}.gh1.p.1000`],
+		["before a slice", `gh1.l.${pending}.gh1.s.${"A".repeat(43)}.${"a".repeat(64)}.7.gh1.p.1000`],
+		["that is empty", "gh1.l..gh1.p.1000"],
+		["with padding", `gh1.l.${pending}==.gh1.p.1000`],
+		["with a field less", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300)}.gh1.p.1000`],
+		["with a field more", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300, "", 1)}.gh1.p.1000`],
+		["without a begin", `gh1.l.${look(0, 700, 1_000, 1_000, 300, "")}.gh1.p.1000`],
+		["from before all time", `gh1.l.${look(1_000, -1, 1_000, 1_000, 1_001, "")}.gh1.p.1000`],
+		["that is over", `gh1.l.${look(1_000, 700, 1_000, 700, 300, "")}.gh1.p.1000`],
+		["past its end", `gh1.l.${look(1_000, 700, 1_000, 1_001, 300, "")}.gh1.p.1000`],
+		["of no length", `gh1.l.${look(1_000, 700, 1_000, 1_000, 0, "")}.gh1.p.1000`],
+		["behind a path", `gh1.l.${look(1_000, 700, 1_000, 1_000, 300, "..")}.gh1.p.1000`],
+	] as const)
+		it(`expires a second look ${name} before fetch`, async () => {
+			const f = fixture();
+			try {
+				expect(await refused(() => f.call(cursor), "CURSOR_EXPIRED")).toBe(true);
+				expect(f.count()).toBe(0);
+			} finally {
+				await f.close();
+			}
+		});
 	it("refuses accessor and proxy request DATA without invoking object behavior", async () => {
 		let touched = 0;
 		const accessor = Object.defineProperty({ mode: "delta" }, "cursor", {
@@ -587,7 +607,6 @@ describe("Gmail history SyncPage adapter", () => {
 	});
 });
 
-const SNAPSHOT_SLOT = "gh1.snapshot.v1";
 type HistoryFixture = ReturnType<typeof fixture>;
 
 function seeded(
@@ -635,12 +654,6 @@ async function sdkPage(f: HistoryFixture, cursor: string): Promise<SyncPage> {
 		parsed = SyncPage.safeParse(result.structuredContent);
 	if (result.isError || !parsed.success) throw new Error("Synthetic SDK page unavailable");
 	return parsed.data;
-}
-async function stored(f: HistoryFixture): Promise<Record<string, unknown>> {
-	const value = await f.context.kv.get(SNAPSHOT_SLOT);
-	if (!value || typeof value !== "object" || Array.isArray(value))
-		throw new Error("Synthetic snapshot record unavailable");
-	return value as Record<string, unknown>;
 }
 async function evictWithTwoHosts(): Promise<void> {
 	const others = [seeded(8), seeded(8)];
@@ -831,6 +844,24 @@ describe("bounded retained Gmail history pages", () => {
 			await f.close();
 		}
 	});
+	it("goes on within a page that an earlier process has begun", async () => {
+		const before = scriptedStress(),
+			after = scriptedStress();
+		try {
+			const first = await before.call(before.origin);
+			await evictWithTwoHosts();
+			const second = await after.call(first.cursor),
+				third = await after.call(second.cursor);
+			expect(
+				sameChanges([...first.changes, ...second.changes, ...third.changes], after.expected),
+			).toBe(true);
+			expect(third.cursor).toBe("gh1.n.1016");
+			expect([before.count(), after.count()]).toEqual([17, 17]);
+		} finally {
+			await before.close();
+			await after.close();
+		}
+	});
 	it("gives a page out again from its start when it has changed before a cold replay", async () => {
 		const f = seeded();
 		try {
@@ -876,136 +907,85 @@ describe("bounded retained Gmail history pages", () => {
 			await f.close();
 		}
 	});
-	for (const kind of ["missing", "corrupt", "shape"] as const)
-		it(`checks the current${kind} KV slot before a warm memory hit`, async () => {
-			const f = seeded();
-			try {
-				const first = await f.call(f.origin);
-				if (kind === "missing") await f.context.kv.delete(SNAPSHOT_SLOT);
-				else
-					await f.context.kv.set(
-						SNAPSHOT_SLOT,
-						kind === "shape" ? [] : { ...(await stored(f)), count: 17 },
-					);
-				expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-				expect(f.count()).toBe(17);
-			} finally {
-				await f.close();
-			}
-		});
-	it("expires a warm old reference after another origin overwrites the same slot", async () => {
+	it("never names a page as before when it has changed back between cold replays", async () => {
 		const f = seeded();
 		try {
-			const first = await f.call(f.origin),
-				oldRecord = await stored(f);
-			const replacement = await f.call(gmailHistoryCursor(String(BigInt(f.start) + 1n))),
-				nextRecord = await stored(f);
-			expect(replacement.changes.length === 7 && oldRecord.nonce !== nextRecord.nonce).toBe(true);
+			const again = async (cursor: string, labels: string[]) => {
+				await evictWithTwoHosts();
+				f.backend.setLabels(f.ids[0] as string, labels);
+				return f.call(cursor);
+			};
+			const first = await f.call(f.origin);
+			const unread = await again(first.cursor, ["INBOX", "UNREAD"]);
+			const seen = await again(unread.cursor, ["INBOX"]);
+			const back = await again(seen.cursor, ["INBOX", "UNREAD"]);
+			expect(back.cursor.split(".")[3]).toBe(unread.cursor.split(".")[3]);
+			const cursors = [first, unread, seen, back].map(({ cursor }) => cursor);
+			expect(new Set(cursors).size).toBe(4);
+		} finally {
+			await f.close();
+		}
+	});
+	it("keeps the changes of two pages apart", async () => {
+		const f = seeded();
+		try {
+			const first = await f.call(f.origin);
+			const other = await f.call(gmailHistoryCursor(String(BigInt(f.start) + 1n)));
 			const before = f.count();
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
+			const next = await f.call(first.cursor),
+				otherNext = await f.call(other.cursor);
+			expect(sameChanges(next.changes, f.expected.slice(7, 14))).toBe(true);
+			expect(sameChanges(otherNext.changes, f.expected.slice(8, 15))).toBe(true);
 			expect(f.count()).toBe(before);
 		} finally {
 			await f.close();
 		}
 	});
-	it("bounds metadata to one literal key while another DATA scope overwrites it at capacity", async () => {
+	it("reads the page of another DATA scope anew instead of from memory", async () => {
 		const f = seeded();
 		try {
-			for (let index = 0; index < 1023; index++) await f.context.kv.set(`DYTEST_fill_${index}`, 0);
-			const first = await f.call(f.origin),
-				firstRecord = await stored(f);
-			// Same real Host namespace; different public context DATA is not new account authority.
+			const first = await f.call(f.origin);
+			// Same real Host; different public context DATA is not new account authority.
 			const other = f.contextFor("00000000000000000000000002");
-			const beforeScope = f.count();
-			expect(
-				await refused(
-					() => syncGmailHistory(other, { mode: "delta", cursor: first.cursor }),
-					"CURSOR_EXPIRED",
-				),
-			).toBe(true);
-			expect(f.count()).toBe(beforeScope);
-			const replacement = await syncGmailHistory(other, { mode: "delta", cursor: f.origin }),
-				nextRecord = await stored(f);
-			expect(
-				replacement.changes.length === 7 &&
-					firstRecord.scope !== nextRecord.scope &&
-					firstRecord.nonce !== nextRecord.nonce,
-			).toBe(true);
-			expect(Buffer.byteLength(JSON.stringify(nextRecord)) <= 8192).toBe(true);
 			const before = f.count();
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-			expect(f.count()).toBe(before);
-			const page = await syncGmailHistory(other, { mode: "delta", cursor: replacement.cursor });
-			expect(page.changes.length).toBe(7);
+			const page = await syncGmailHistory(other, { mode: "delta", cursor: first.cursor });
+			expect(sameChanges(page.changes, f.expected.slice(7, 14))).toBe(true);
+			expect(f.count()).toBe(before + 17);
 		} finally {
 			await f.close();
 		}
 	});
-	it("revalidates the record after cold provider I/O observes a slot deletion", async () => {
-		let remove = false;
-		let target: HistoryFixture | undefined;
+	it("observes cancellation while a page is read again without publishing DATA", async () => {
+		const reading = Promise.withResolvers<void>(),
+			held = Promise.withResolvers<void>();
+		let hold = false;
 		const f = fixture({
 			reply: async (request) => {
 				const url = new URL(request.url);
-				if (url.pathname === HISTORY) return json(added(16));
-				if (remove) {
-					remove = false;
-					await target?.context.kv.delete(SNAPSHOT_SLOT);
+				if (url.pathname !== HISTORY) return json(metadata(url.pathname.slice(MESSAGES.length)));
+				if (hold) {
+					reading.resolve();
+					await held.promise;
 				}
-				return json(metadata(url.pathname.slice(MESSAGES.length)));
+				return json(added(16));
 			},
 		});
-		target = f;
 		try {
 			const first = await f.call(gmailHistoryCursor(START));
 			await evictWithTwoHosts();
-			remove = true;
-			expect(await refused(() => f.call(first.cursor), "CURSOR_EXPIRED")).toBe(true);
-			expect(!remove && f.count() === 34).toBe(true);
-		} finally {
-			await f.close();
-		}
-	});
-	it("revalidates a genuine KV set acknowledgment before first DATA", async () => {
-		const f = seeded(16, {
-			afterSet: async (host, signal) => {
-				await host.request("host/kv.delete", { key: SNAPSHOT_SLOT }, { signal });
-			},
-		});
-		try {
-			expect(await refused(() => f.call(f.origin), "CURSOR_EXPIRED")).toBe(true);
-			expect(f.count()).toBe(17);
-		} finally {
-			await f.close();
-		}
-	});
-	it("observes cancellation after a held genuine set acknowledgment without publishing DATA", async () => {
-		let release!: () => void, began!: () => void;
-		const held = new Promise<void>((resolve) => {
-			release = resolve;
-		});
-		const written = new Promise<void>((resolve) => {
-			began = resolve;
-		});
-		const f = seeded(16, {
-			afterSet: async () => {
-				began();
-				await held;
-			},
-		});
-		try {
-			const pending = f.call(f.origin);
-			await written;
+			hold = true;
+			const pending = refused(() => f.call(first.cursor), "TRANSIENT");
+			await reading.promise;
 			f.abort();
-			release();
-			expect(await refused(() => pending, "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(17);
+			held.resolve();
+			expect(await pending).toBe(true);
+			expect(f.count()).toBe(18);
 		} finally {
-			release();
+			held.resolve();
 			await f.close();
 		}
 	});
-	it("represents a maximum opaque provider token in bounded metadata and a short cursor", async () => {
+	it("reads a page again that began at the longest page token", async () => {
 		const input = '"\\'.repeat(1024);
 		const origin = `gh1.c.${START}.1008.${Buffer.from(input).toString("base64url")}`;
 		const f = fixture({
@@ -1017,32 +997,36 @@ describe("bounded retained Gmail history pages", () => {
 			},
 		});
 		try {
-			const first = await f.call(origin),
-				record = await stored(f);
+			const first = await f.call(origin);
 			expect(
-				first.changes.length === 7 && first.cursor.length < 128 && /^[!-~]+$/.test(first.cursor),
+				first.changes.length === 7 && first.cursor.length <= 4096 && /^[!-~]+$/.test(first.cursor),
 			).toBe(true);
-			expect(record.input === origin && record.successor === "gh1.n.1008").toBe(true);
-			expect(Buffer.byteLength(JSON.stringify(record)) <= 8192).toBe(true);
+			await evictWithTwoHosts();
 			const last = await f.call(first.cursor);
-			expect(last.changes.length === 1 && last.more && last.cursor === record.successor).toBe(true);
-			expect(new URLSearchParams(f.requests()[0]?.query).get("pageToken") === input).toBe(true);
+			expect(last.changes.length === 1 && last.more && last.cursor === "gh1.n.1008").toBe(true);
+			const histories = f.requests().filter((r) => r.path === HISTORY);
+			expect(histories.map((r) => new URLSearchParams(r.query).get("pageToken") === input)).toEqual(
+				[true, true],
+			);
 		} finally {
 			await f.close();
 		}
 	});
-	for (const [name, offset] of [
-		["zero", "0"],
-		["leading zero", "07"],
-		["not a page boundary", "8"],
-		["too large", "500"],
-		["negative", "-7"],
+	const slice = `gh1.s.${"A".repeat(43)}.${"a".repeat(64)}`;
+	for (const [name, rest] of [
+		["zero", "0.gh1.p.1000"],
+		["leading zero", "07.gh1.p.1000"],
+		["not a page boundary", "8.gh1.p.1000"],
+		["too large", "500.gh1.p.1000"],
+		["negative", "-7.gh1.p.1000"],
+		["without its start", "7"],
+		["with an unknown start", "7.gh1.x.1000"],
+		["with another slice as its start", `7.${slice}.7.gh1.p.1000`],
 	] as const)
 		it(`expires snapshot ${name} before provider I/O`, async () => {
 			const f = seeded();
 			try {
-				const cursor = `gh1.s.${"A".repeat(43)}.${"a".repeat(64)}.${offset}`;
-				expect(await refused(() => f.call(cursor), "CURSOR_EXPIRED")).toBe(true);
+				expect(await refused(() => f.call(`${slice}.${rest}`), "CURSOR_EXPIRED")).toBe(true);
 				expect(f.count()).toBe(0);
 			} finally {
 				await f.close();

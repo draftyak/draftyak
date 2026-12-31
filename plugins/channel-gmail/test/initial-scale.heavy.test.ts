@@ -107,7 +107,7 @@ it("lists 200,000 messages in pages of a known price", async () => {
 		cursor = page.cursor;
 		more = page.more;
 	}
-	expect(cursor).toBe("gh1.p.1000");
+	expect(cursor).toMatch(/^gh1\.l\.[\w-]+\.gh1\.p\.1000$/);
 	expect(stored.size).toBe(MESSAGES);
 	expect(most).toBeLessThanOrEqual(1_141);
 	// Hardly any message is read twice.

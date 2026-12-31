@@ -551,6 +551,26 @@ describe("quota and provider refusals", () => {
 		await room(GMAIL_CHANGES_UNITS, reply(page("gh1.p.110"), 0));
 	});
 
+	it("waits with the rest of a page only when it may have to be read again", async () => {
+		const { box, caughtUp } = await setup();
+		await caughtUp();
+		const { signal } = new AbortController();
+		const run = new GmailSync(box.services);
+		const rest = (offset: number, units = 0) =>
+			reply(page(`gh1.s.DYTEST.DYTEST.${offset}.gh1.p.100`, [mail(offset)], true), units);
+		box.answers.push(rest(7, GMAIL_CHANGES_UNITS), rest(14), rest(21), refusal("TRANSIENT"));
+		expect(await run.step(box.ref(), signal)).toEqual(MORE(1));
+		// One unit of the minute is left.
+		const used = 2 + GMAIL_CHANGES_UNITS;
+		box.services.budget.reserve(box.f.account.id, "sync", 2_399 - used);
+		expect(await run.step(box.ref(), signal)).toEqual(MORE(1));
+		// The next run of the hub has another process for its plugin.
+		expect((await new GmailSync(box.services).step(box.ref(), signal)).kind).toBe("wait");
+		expect(await run.step(box.ref(), signal)).toEqual(MORE(1));
+		expect(await run.step(box.ref(), signal)).toEqual(FAILED);
+		expect((await run.step(box.ref(), signal)).kind).toBe("wait");
+	});
+
 	it("asks for changes in a minute in which bodies were fetched ahead", async () => {
 		const { box, step, caughtUp } = await setup();
 		await caughtUp();

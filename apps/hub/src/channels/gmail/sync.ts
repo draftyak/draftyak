@@ -16,6 +16,7 @@ import {
 	advanceGmailSyncState,
 	GmailPageError,
 	type GmailSyncPosition,
+	gmailPageOpen,
 	gmailPagePosition,
 	readGmailSyncState,
 } from "./cursor.ts";
@@ -44,6 +45,8 @@ interface OpenScan {
 	readonly key: GmailSyncPosition;
 	/** The mailbox position the last complete pass reached. */
 	readonly reached: string | null;
+	/** Where the last page of this run ended, if the pass goes on from there. */
+	readonly last: string | undefined;
 }
 
 const current = NativeSyncCursors.prototype.current;
@@ -77,8 +80,14 @@ const wait = (waitMs: number): GmailSyncStep => Object.freeze({ kind: "wait", wa
 const paged = (more: boolean, changes: number): GmailSyncStep =>
 	Object.freeze({ kind: "page", more, changes });
 
-const pageUnits = ({ requestMode }: SyncScan): number =>
-	requestMode === "delta" ? GMAIL_CHANGES_UNITS : GMAIL_LISTING_UNITS;
+/**
+ * The plugin still has the rest of a page that it read in this run. If its process has ended
+ * since, it reads the page again, which is settled at the real price.
+ */
+const pageUnits = ({ last, scan: { cursor, requestMode } }: OpenScan): number => {
+	if (requestMode !== "delta") return GMAIL_LISTING_UNITS;
+	return last !== undefined && last === cursor && gmailPageOpen(last) ? 1 : GMAIL_CHANGES_UNITS;
+};
 
 /** Mail from before the scan's days isn't taken in; what is stored of it still gets its labels. */
 function limited(page: SyncPage, since: number): SyncPage {
@@ -97,6 +106,7 @@ function limited(page: SyncPage, since: number): SyncPage {
  */
 export class GmailSync {
 	readonly #services: GmailSyncServices;
+	readonly #last = new Map<string, string>();
 	constructor(services: GmailSyncServices) {
 		this.#services = services;
 	}
@@ -111,7 +121,8 @@ export class GmailSync {
 			return { key, reached: readGmailSyncState(sql, key).historyId };
 		});
 		const created = { scanId: newId(), jobId: newId(), maxAttempts: JOB_MAX_ATTEMPTS };
-		return { ...position, scan: enqueueScan.call(engine, ref, created) };
+		const scan = enqueueScan.call(engine, ref, created);
+		return { ...position, scan, last: this.#last.get(ref.accountId) };
 	}
 
 	async step(ref: MetadataAccountRef, signal: AbortSignal): Promise<GmailSyncStep> {
@@ -124,7 +135,7 @@ export class GmailSync {
 			return STALE;
 		}
 		const scanRef: SyncScanRef = { ...ref, scanId: open.scan.scanId };
-		const units = pageUnits(open.scan);
+		const units = pageUnits(open);
 		const reservation = budget.reserve(ref.accountId, "sync", units);
 		if (!reservation) return wait(budget.waitMs(ref.accountId, "sync", units));
 		let prepared: PreparedSyncPage;
@@ -141,6 +152,7 @@ export class GmailSync {
 		}
 		const { scan, request } = prepared;
 		let lease = prepared.lease;
+		this.#last.delete(ref.accountId);
 		const reply = await runGmailCall({
 			clock,
 			deadlineMs: CALL_DEADLINE_MS,
@@ -201,7 +213,7 @@ export class GmailSync {
 			return paged(false, 0);
 		}
 		try {
-			return transact(database, (scope, sql) => {
+			const step = transact(database, (scope, sql) => {
 				const stored = limited(page, scan.since ?? 0);
 				const recorded = recordPage.call(pages, scope, lease, ref, scan.version, stored);
 				advance(sql);
@@ -214,6 +226,8 @@ export class GmailSync {
 					});
 				return paged(page.more, recorded.observationCount);
 			});
+			if (page.more) this.#last.set(ref.accountId, page.cursor);
+			return step;
 		} catch {
 			return this.#failed(ref, scan, lease, TRANSIENT);
 		}

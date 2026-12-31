@@ -205,7 +205,10 @@ function standard(page: unknown = { messages: [ref("one")] }): Reply {
 }
 const stamp = (text: string): string =>
 	createHash("sha256").update("gmail-initial-data-v1\0").update(text).digest("base64url");
-/** The continuation as Gmail DATA: mode, since, position, first end, window end, length, last id. */
+/**
+ * The continuation as Gmail DATA: mode, since, position, first end, window end, length, last id and
+ * where the second look begins.
+ */
 const data = (cursor: string): string =>
 	Buffer.from(cursor.split(".")[2] ?? "", "base64url").toString("utf8");
 const signed = (text: string): string =>
@@ -242,7 +245,7 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 					expect(
 						page.changes.map((change) => change.kind === "email.message" && change.providerId),
 					).toEqual(["new", "edge"]);
-					expect(page.cursor).toBe("gh1.p.18446744073709551615");
+					expect(page.cursor).toMatch(/^gh1\.l\.[\w-]+\.gh1\.p\.18446744073709551615$/);
 					expect(page.more).toBe(false);
 					expect(requests.output.safeParse(page).success).toBe(true);
 					expect(Object.isFrozen(page) && Object.isFrozen(page.changes)).toBe(true);
@@ -269,7 +272,7 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 				reads.left = 1;
 				const last = await f.run({ mode, since: SINCE, cursor: first.cursor });
 				expect(last).toMatchObject({ changes: [{ providerId: "one" }], more: false });
-				expect(last.cursor).toBe("gh1.p.1000");
+				expect(last.cursor).toMatch(/^gh1\.l\.[\w-]+\.gh1\.p\.1000$/);
 				expect(f.calls.map((call) => new URL(call.url).pathname)).toEqual([
 					PROFILE,
 					LIST,
@@ -285,7 +288,11 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 	it("returns an empty provider page without inventing deletions or whole-scan evidence", () =>
 		owned(standard({ resultSizeEstimate: 100000 }), async (f) => {
 			const page = await f.run({ mode: "initial", since: SINCE });
-			expect(page).toEqual({ changes: [], cursor: "gh1.p.1000", more: false });
+			expect(page).toEqual({
+				changes: [],
+				cursor: expect.stringMatching(/^gh1\.l\.[\w-]+\.gh1\.p\.1000$/),
+				more: false,
+			});
 			expect(f.calls).toHaveLength(2);
 		}));
 
@@ -318,7 +325,10 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 		["path as an id", 6, ".."],
 		["control character in an id", 6, "one\n"],
 		["number as an id", 6, 1],
-		["unknown field", 7, true],
+		["second look before all time", 7, -1],
+		["second look after all time", 7, 10_000_000_000],
+		["part of a second in the second look", 7, 0.5],
+		["unknown field", 8, true],
 	])("rejects canonical but malformed continuation DATA: %s", (_name, index, value) =>
 		owned(half({ left: 1 }), async (f) => {
 			const first = await f.run({ mode: "initial", since: SINCE });
@@ -415,7 +425,7 @@ describe("Gmail initial/resync metadata DATA pages", () => {
 	it("gives up when a single second holds more than one page may list", () =>
 		owned(standard({ messages: [ref("unread")], nextPageToken: "next" }), async (f) => {
 			const second = Math.floor(SINCE / 1_000);
-			const text = canonicalize(["initial", SINCE, "1000", second + 9, second, 1, ""]);
+			const text = canonicalize(["initial", SINCE, "1000", second + 9, second, 1, "", 0]);
 			await refuses(
 				f.run({ mode: "initial", since: SINCE, cursor: signed(text) }),
 				"QUOTA_EXCEEDED",

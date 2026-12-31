@@ -48,13 +48,15 @@ async function setup(readBudget?: GmailBudget) {
 			labelIds,
 			internalDate: box.clock.wallMs() - ageMs,
 		});
-	const step = () => new GmailSync(box.services).step(box.ref(), stop.signal);
+	let sync = new GmailSync(box.services);
+	const step = () => sync.step(box.ref(), stop.signal);
 	/** Runs steps until a pass ends, waiting out the read budget. */
-	const pass = async (): Promise<string[]> => {
+	const pass = async (waiting?: () => void): Promise<string[]> => {
 		const kinds: string[] = [];
 		for (let calls = 0; calls < 200; calls++) {
 			const done = await step();
 			if (done.kind === "wait") {
+				waiting?.();
 				box.clock.advance(done.waitMs);
 				await settle();
 				continue;
@@ -63,6 +65,13 @@ async function setup(readBudget?: GmailBudget) {
 			if (done.kind === "page" ? !done.more : done.kind !== "rescan") return kinds;
 		}
 		throw new Error("The pass did not end");
+	};
+	/** The next run of the hub, with a new process for the plugin. */
+	const restart = async () => {
+		await box.restart();
+		channel.restart();
+		box.services = { ...box.services, channel };
+		sync = new GmailSync(box.services);
 	};
 	const ids = () => box.messages().map(({ providerId }) => providerId);
 	const stored = () =>
@@ -103,7 +112,7 @@ async function setup(readBudget?: GmailBudget) {
 				"SELECT provider_id AS id FROM content_parsed_messages ORDER BY provider_id",
 			)
 			.map(({ id }) => id);
-	return { box, channel, fake, add, step, pass, ids, stored, serve, until, readable };
+	return { box, channel, fake, add, step, pass, restart, ids, stored, serve, until, readable };
 }
 
 describe("a mailbox behind the real plugin", () => {
@@ -130,6 +139,25 @@ describe("a mailbox behind the real plugin", () => {
 		]);
 		expect(box.state().historyId).toBe(fake.historyId);
 		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "delta"]);
+	});
+
+	it("finds mail that Gmail's search didn't show yet when the mailbox was listed", async () => {
+		const { box, channel, fake, add, pass, ids, restart } = await setup();
+		add("earlier", DAY_MS);
+		add("just-in", 1_000);
+		channel.unlisted.add("just-in");
+		expect(await pass()).toEqual(["page"]);
+		expect(ids()).toEqual(["earlier"]);
+		await restart();
+		channel.unlisted.clear();
+		box.clock.advance(120_000);
+		vi.setSystemTime(box.clock.wallMs());
+		expect(await pass()).toEqual(["page", "page"]);
+		expect(ids().toSorted()).toEqual(["earlier", "just-in"]);
+		expect(box.state().historyId).toBe(fake.historyId);
+		channel.reads.length = 0;
+		expect(await pass()).toEqual(["page"]);
+		expect(channel.reads).toEqual(["history"]);
 	});
 
 	it("takes a large mailbox in pages that fit into the minute's reads", async () => {
@@ -169,11 +197,10 @@ describe("a mailbox behind the real plugin", () => {
 	});
 
 	it("goes on after a restart in the middle of the first listing", async () => {
-		const { box, channel, fake, add, step, pass, stored } = await setup();
+		const { box, channel, fake, add, step, pass, stored, restart } = await setup();
 		for (let id = 0; id < 130; id++) add(`m${id}`, id * 60_000);
 		expect(await step()).toEqual({ kind: "page", more: true, changes: 55 });
-		await box.restart();
-		box.services = { ...box.services, channel };
+		await restart();
 		add("new", 0);
 		fake.deleteMessage("m99");
 		box.clock.advance(DAY_MS);
@@ -253,7 +280,10 @@ describe("a mailbox behind the real plugin", () => {
 		await pass();
 		channel.spent.length = 0;
 		for (let id = 0; id < 300; id++) add(`m${id}`, id * 60_000);
-		await pass();
+		const waits: number[] = [];
+		await pass(() => waits.push(stored().length));
+		// Nothing that was read has to wait for the next minute.
+		expect(waits).toEqual([101, 201]);
 		expect(stored()).toHaveLength(301);
 		expect(box.state().historyId).toBe(fake.historyId);
 		expect(Math.max(...channel.spent.map(({ units }) => units))).toBe(GMAIL_CHANGES_UNITS);
@@ -283,6 +313,39 @@ describe("a mailbox behind the real plugin", () => {
 		for (let id = 0; id < 9; id++) add(`m${id}`, id * 60_000);
 		expect(await pass()).toEqual(["page", "page"]);
 		expect(ids()).toHaveLength(10);
+		expect(box.state().historyId).toBe(fake.historyId);
+	});
+
+	it("goes on after a restart in the middle of a page of changes", async () => {
+		const { box, channel, fake, add, step, pass, restart } = await setup();
+		const ids = [...Array.from({ length: 20 }, (_, id) => `m${id}`), "oldest"];
+		for (const [age, id] of ids.entries()) add(id, age * 60_000);
+		await pass();
+		// No listing would name any of this mail from now on.
+		box.clock.advance(31 * DAY_MS);
+		for (const id of ids) fake.setLabels(id, ["STARRED"]);
+		expect(await step()).toEqual({ kind: "page", more: true, changes: 7 });
+		await restart();
+		expect(await pass()).toEqual(["page", "page"]);
+		expect(channel.requests.map(({ mode }) => mode)).not.toContain("resync");
+		expect(box.messages().map(({ labelIds }) => labelIds)).toEqual(ids.map(() => ["STARRED"]));
+		expect(box.state().historyId).toBe(fake.historyId);
+	});
+
+	it("takes a page of changes from its start when it has changed since a restart", async () => {
+		const { box, channel, fake, add, step, pass, ids, restart } = await setup();
+		add("first", DAY_MS);
+		await pass();
+		for (let id = 0; id < 20; id++) add(`m${id}`, id * 60_000);
+		expect(await step()).toEqual({ kind: "page", more: true, changes: 7 });
+		await restart();
+		fake.deleteMessage("m3");
+		add("late", 0);
+		await pass();
+		expect(channel.requests.map(({ mode }) => mode)).not.toContain("resync");
+		expect(ids()).toHaveLength(21);
+		expect(ids()).toContain("late");
+		expect(ids()).not.toContain("m3");
 		expect(box.state().historyId).toBe(fake.historyId);
 	});
 

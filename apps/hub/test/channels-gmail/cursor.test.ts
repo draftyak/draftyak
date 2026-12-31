@@ -44,6 +44,17 @@ describe("a page's mailbox position", () => {
 		).toBeNull();
 	});
 
+	it("reads the position behind both of them, in this order only", () => {
+		const look = "gh1.l.WzEsMl0.";
+		const part = "gh1.o.WyIxMTEiLCJtMSJd.";
+		const request = delta(`${look}gh1.n.110`);
+		expect(gmailPagePosition(page(`${look}${part}gh1.n.110`, [], true), request, "100")).toBeNull();
+		expect(fault(page(`${look}${part}gh1.n.109`, [], true), request, "100")).toBe(
+			"HISTORY_REGRESSED",
+		);
+		expect(fault(page(`${part}${look}gh1.p.120`), request, "100")).toBe("PAGE_INVALID");
+	});
+
 	it("reads the position behind a part of a change", () => {
 		const part = "gh1.o.WyIxMTEiLCJtMSJd.";
 		const other = "gh1.o.WyIxMTEiLCJtMiJd.";
@@ -56,6 +67,36 @@ describe("a page's mailbox position", () => {
 			expect(fault(page(next, [], true), request, "100")).toBe("PAGE_INVALID");
 		for (const next of [`${other}gh1.n.110`, `${part}${other}gh1.p.120`, "gh1.o.gh1.p.120"])
 			expect(fault(page(next), request, "100")).toBe("PAGE_INVALID");
+	});
+
+	it("reads the position behind what the plugin still looks for", () => {
+		const look = "gh1.l.WzEsMl0.";
+		expect(gmailPagePosition(page(`${look}gh1.p.120`), initial, null)).toBe("120");
+		const request = delta(`${look}gh1.p.100`);
+		expect(gmailPagePosition(page(`${look}gh1.p.100`), request, "100")).toBe("100");
+		for (const next of ["gh1.n.100", `${look}gh1.n.110`, `${look}gh1.c.100.120.dG9r`])
+			expect(gmailPagePosition(page(next, [], true), request, "100")).toBeNull();
+		for (const [cursor, more] of [
+			["gh1.p.99", false],
+			[`${look}gh1.p.99`, false],
+			[`${look}gh1.n.99`, true],
+			[`${look}gh1.c.99.120.dG9r`, true],
+			[`${look}gh1.c.100.99.dG9r`, true],
+		] as const) {
+			expect(fault(page(cursor, [], more), request, null)).toBe("HISTORY_REGRESSED");
+			expect(fault(page(cursor, [], more), delta(`${look}gh1.n.100`), null)).toBe(
+				"HISTORY_REGRESSED",
+			);
+		}
+		for (const [cursor, more] of [
+			[`${look}gh1.p.120`, true],
+			[`${look}gh1.p.0120`, false],
+			[`${look}gh1.n.120`, false],
+			[`${look}gh1.n.0120`, true],
+			[`${look}${look}gh1.p.120`, false],
+			["gh1.l.gh1.p.120", false],
+		] as const)
+			expect(fault(page(cursor, [], more), request, "100")).toBe("PAGE_INVALID");
 	});
 
 	it.each([

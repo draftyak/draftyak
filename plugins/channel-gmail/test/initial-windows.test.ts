@@ -31,6 +31,15 @@ function price(path: string): number {
 	return path === "messages" ? 5 : 20;
 }
 
+/** A list as Gmail's search answers while it doesn't know some of the mail yet. */
+function without(ids: ReadonlySet<string>, body: Buffer): Buffer {
+	const { messages, ...rest } = JSON.parse(body.toString("utf8")) as {
+		messages?: { id: string }[];
+	};
+	const shown = messages?.filter(({ id }) => !ids.has(id));
+	return Buffer.from(JSON.stringify({ ...rest, messages: shown }));
+}
+
 /** The hub's side of a listing: it keeps the pages and the cursor, nothing else. */
 class Mailbox {
 	readonly fake: GmailFake;
@@ -38,6 +47,8 @@ class Mailbox {
 	/** The provider reads of each page, by path, and the searches among them. */
 	readonly pages: string[][] = [];
 	readonly searches: string[] = [];
+	/** Mail that the search doesn't show yet. */
+	readonly unlisted = new Set<string>();
 	onRead: ((path: string) => void) | undefined;
 	#cursor: string | undefined;
 	#listed = false;
@@ -73,10 +84,12 @@ class Mailbox {
 			if (path === "messages") this.searches.push(url.searchParams.get("q") ?? "");
 			const response = await this.fake.fetch(url, { headers: { authorization: "Bearer DYTEST" } });
 			this.onRead?.(path);
+			const body = Buffer.from(await response.arrayBuffer());
+			const shown = path === "messages" && response.ok ? without(this.unlisted, body) : body;
 			return {
 				status: response.status,
 				headers: [...response.headers],
-				body: { base64: Buffer.from(await response.arrayBuffer()).toString("base64url") },
+				body: { base64: shown.toString("base64url") },
 			};
 		});
 		try {
@@ -88,7 +101,7 @@ class Mailbox {
 					? { mode: "delta", cursor }
 					: { mode: "initial", since: SINCE, ...(cursor === undefined ? {} : { cursor }) },
 			);
-			expect(page.cursor).not.toBe(cursor);
+			if (page.more) expect(page.cursor).not.toBe(cursor);
 			for (const change of page.changes) this.#store(change);
 			this.#cursor = page.cursor;
 			if (!page.more) this.#listed = true;
@@ -195,11 +208,15 @@ describe("a listing of Gmail by date", () => {
 		expect(turn).toBeGreaterThan(640);
 		box.onRead = undefined;
 		expect([...box.stored.keys()].toSorted()).not.toEqual(live.toSorted());
-		await box.rest();
-		expect([...box.stored.keys()].toSorted()).toEqual(live.toSorted());
-		for (const change of box.stored.values()) {
-			const { internalDate, labelIds } = box.fake.message(change.providerId);
-			expect(change).toMatchObject({ internalDate, labelIds });
+		// Once more after the second look, which reads a part of it again.
+		for (const later of [0, 120_000]) {
+			vi.setSystemTime(NOW + later);
+			await box.rest();
+			expect([...box.stored.keys()].toSorted()).toEqual(live.toSorted());
+			for (const change of box.stored.values()) {
+				const { internalDate, labelIds } = box.fake.message(change.providerId);
+				expect(change).toMatchObject({ internalDate, labelIds });
+			}
 		}
 	});
 
@@ -293,5 +310,109 @@ describe("a listing of Gmail by date", () => {
 		expect(await box.page()).toMatchObject({ more: true, changes: { length: 2 } });
 		await box.rest();
 		expect(box.stored.size).toBe(10);
+	});
+});
+
+describe("a second look after a listing of Gmail", () => {
+	/** A mailbox whose newest mail wasn't in Gmail's search when it was listed. */
+	async function listed(gmail = NOW): Promise<Mailbox> {
+		const box = new Mailbox();
+		box.add("earlier", gmail - 3 * DAY);
+		box.add("newest", gmail - 600_000);
+		box.add("just-in", gmail - 1_000);
+		box.unlisted.add("just-in");
+		expect((await box.page()).more).toBe(false);
+		expect([...box.stored.keys()]).toEqual(["newest", "earlier"]);
+		box.pages.length = 0;
+		return box;
+	}
+
+	it("finds the mail that came just before the listing, and looks only once", async () => {
+		const box = await listed();
+		vi.setSystemTime(NOW + 119_000);
+		expect(await box.page()).toMatchObject({ changes: [], more: false });
+		box.unlisted.clear();
+		vi.setSystemTime(NOW + 120_000);
+		expect(await box.rest()).toBe(2);
+		expect([...box.stored.keys()].toSorted()).toEqual(["earlier", "just-in", "newest"]);
+		vi.setSystemTime(NOW + DAY);
+		await box.rest();
+		expect(box.pages).toEqual([
+			["history"],
+			["messages", "messages/newest", "messages/just-in"],
+			["history"],
+			["history"],
+		]);
+	});
+
+	it.each([
+		["ahead of", -5],
+		["behind", 5],
+	])("finds it when this computer's clock is %s Gmail's", async (_name, hours) => {
+		const box = await listed(NOW + hours * 3_600_000);
+		box.unlisted.clear();
+		vi.setSystemTime(NOW + 120_000);
+		await box.rest();
+		expect(box.stored.has("just-in")).toBe(true);
+		expect(box.stored.has("earlier")).toBe(true);
+	});
+
+	it("waits anew when the clock is set back meanwhile", async () => {
+		const box = await listed();
+		vi.setSystemTime(NOW - DAY);
+		await box.rest();
+		vi.setSystemTime(NOW - DAY + 119_000);
+		await box.rest();
+		expect(box.pages).toEqual([["history"], ["history"]]);
+		box.unlisted.clear();
+		vi.setSystemTime(NOW - DAY + 120_000);
+		await box.rest();
+		expect(box.stored.has("just-in")).toBe(true);
+	});
+
+	it("looks in an empty mailbox as well", async () => {
+		const box = new Mailbox();
+		box.add("first", NOW - 1_000);
+		box.unlisted.add("first");
+		await box.page();
+		expect(box.stored.size).toBe(0);
+		box.unlisted.clear();
+		vi.setSystemTime(NOW + 120_000);
+		await box.rest();
+		expect([...box.stored.keys()]).toEqual(["first"]);
+	});
+
+	it("takes much mail in pages that cost no more than a page of changes", async () => {
+		const box = new Mailbox();
+		for (let id = 0; id < 130; id++) box.add(`m${id}`, NOW - id * 1_000);
+		for (let id = 0; id < 130; id += 13) box.unlisted.add(`m${id}`);
+		await box.rest();
+		expect(box.stored.size).toBe(120);
+		box.pages.length = 0;
+		box.unlisted.clear();
+		for (let id = 0; id < 20; id++) box.add(`n${id}`, NOW + 60_000 + id);
+		vi.setSystemTime(NOW + 120_000);
+		await box.rest();
+		expect(box.stored.size).toBe(150);
+		for (const units of box.units()) expect(units).toBeLessThanOrEqual(1_002);
+		const read = box.pages.flat().filter((path) => path.startsWith("messages/m"));
+		expect(read).toHaveLength(130);
+	});
+
+	it("comes between the pages of changes without losing one", async () => {
+		const box = await listed();
+		for (let id = 0; id < 120; id++) box.add(`n${id}`, NOW + id);
+		// Fifty changes are one page of Gmail's history, and the plugin gives them out in slices.
+		for (let page = 0; page < 9; page++) expect((await box.page()).more).toBe(true);
+		expect(box.stored.size).toBeLessThan(120);
+		box.unlisted.clear();
+		vi.setSystemTime(NOW + 120_000);
+		await box.rest();
+		expect(box.stored.size).toBe(123);
+		const look = box.pages.findIndex(([path]) => path === "messages");
+		expect(look).toBeGreaterThan(9);
+		expect(look).toBeLessThan(box.pages.length - 1);
+		await box.rest();
+		expect(box.pages.at(-1)).toEqual(["history"]);
 	});
 });

@@ -78,7 +78,9 @@ it("uses the exact terminal initial position when a new context reads the first 
 	expect(initial.calls.map((url) => url.pathname)).toEqual([MESSAGES, `${MESSAGES}/m00`]);
 	expect(initial.result).toMatchObject({
 		changes: [{ kind: "email.message", providerId: "m00" }],
-		cursor: `gh1.p.${INITIAL_POSITION}`,
+		cursor: expect.stringMatching(
+			new RegExp(`^gh1\\.l\\.[\\w-]+\\.gh1\\.p\\.${INITIAL_POSITION}$`),
+		),
 		more: false,
 	});
 
@@ -102,7 +104,7 @@ it("uses the exact terminal initial position when a new context reads the first 
 	expect(delta.calls[0]?.searchParams.has("pageToken")).toBe(false);
 	expect(delta.result).toMatchObject({
 		changes: [{ kind: "email.message", providerId: late.id }],
-		cursor: `gh1.p.${DELTA_POSITION}`,
+		cursor: initial.result.cursor.replace(INITIAL_POSITION, DELTA_POSITION),
 		more: false,
 	});
 });
