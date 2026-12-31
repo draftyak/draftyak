@@ -113,8 +113,8 @@ const elsewhere = ({ messages, threads, thread }: Received, source: string, id: 
 /**
  * Whether a message in another conversation of the draft's user holds an address or a long number of
  * this text. Only a message's cleaned text counts, up to 40,000 characters: not its sender, its
- * subject or its links, which are stored as hosts only. A mail counts once the hub has read it;
- * before that, nothing in the hub can take anything from it.
+ * subject or where its links lead. A mail counts once the hub has read it; before that, nothing in
+ * the hub can take anything from it.
  */
 export function heldElsewhere(
 	sql: SqlReader,
