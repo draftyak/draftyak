@@ -282,7 +282,7 @@ describe("devices", () => {
 		expect(row("dytest-new-laptop").textContent).toContain("Not confirmed yet.");
 		expect(fact("May do now", row("dytest-new-laptop"))).toBe("Nothing");
 		expect(fact("Private keys", row("dytest-new-laptop"))).toBe("Not reported");
-		expect(row(/desktop-4/).textContent).toContain("confirmed again");
+		expect(row(/desktop-4/).textContent).toContain("no access until it is paired again");
 		expect(row(/desktop-5/).textContent).toContain("Revoked.");
 		expect(row(/desktop-6/).textContent).toContain("It has test keys, so it has no access.");
 		expect(fact("Private keys", row(/desktop-6/))).toContain("Test keys");

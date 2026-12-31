@@ -219,6 +219,12 @@ describe("before the application", () => {
 			"forget",
 			"The window that asks you first is open. Go on there.",
 		],
+		[
+			{ mode: "connect", hub: "off", device: "unconfirmed" },
+			"Forget the old hub",
+			"forget",
+			"The window that asks you first is open. Go on there.",
+		],
 		[{ hub: "ready", device: "locked" }, "Try again", "retry", "DraftYak tried again."],
 	] satisfies readonly (readonly [Partial<ShellState>, string, string, string])[])(
 		"with %j opens one window for a double click and keeps the focus on the button",
