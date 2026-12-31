@@ -43,6 +43,7 @@ export interface ProviderKeyApprovalParts {
 interface Waiting {
 	readonly device: string;
 	readonly instance: string;
+	readonly intent: AdminSecretSetSubject["intent"];
 }
 
 const read = HubStore.prototype.read;
@@ -122,6 +123,11 @@ export function createProviderKeyApprovals(parts: ProviderKeyApprovalParts): Pro
 					ask(() => provider.set(sql, owner, instanceId, secret, { kind: "device", id: deviceId })),
 				);
 			},
+			// The provider has its first key now, so what another request holds as that is over.
+			committed() {
+				for (const [other, asked] of waiting)
+					if (other !== id && asked.instance === instanceId && asked.intent === "set") end(other);
+			},
 		};
 	};
 	const executor: ProviderKeyExecutor = Object.freeze({
@@ -154,7 +160,7 @@ export function createProviderKeyApprovals(parts: ProviderKeyApprovalParts): Pro
 				},
 				subject,
 			);
-			waiting.set(id, { device, instance });
+			waiting.set(id, { device, instance, intent: subject.intent });
 			return review;
 		},
 		review: approvals.review,

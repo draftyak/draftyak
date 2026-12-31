@@ -433,13 +433,21 @@ describe("a key that waits for its approval", () => {
 		const f = await setup();
 		const second = await confirmed(f, "desktop");
 		const service = f.create();
-		const id = add(f);
+		const [id, another] = [add(f), add(f)];
 		const slow = ready(service, second, id, OTHER);
 		const secret = kept(f, slow.operation);
+		const elsewhere = kept(f, ready(service, second, another, OTHER).operation);
 		await accept(service, f.device, ready(service, f.device, id).signed);
 		// It was opened as the provider's first key, which it no longer would be.
+		expect([text(secret), text(elsewhere)]).toEqual([ERASED, OTHER]);
 		expect(refusal(() => service.review(second.peer, slow.operation))).toEqual(stale);
-		expect(text(secret)).toBe(ERASED);
+		expect(await keyOf(f, id)).toBe(KEY);
+
+		// One that replaces a key doesn't end another one: the last that is approved stands.
+		const [first, last] = [ready(service, f.device, id, OTHER), ready(service, second, id, KEY)];
+		await accept(service, f.device, first.signed);
+		expect(await keyOf(f, id)).toBe(OTHER);
+		await accept(service, second, last.signed);
 		expect(await keyOf(f, id)).toBe(KEY);
 
 		const both = [ready(service, f.device, id, OTHER), ready(service, second, id, KEY)] as const;
