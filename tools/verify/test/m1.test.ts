@@ -634,13 +634,16 @@ describe("rust step", () => {
 			"node tools/fetch-node/fetch-node.mjs --version bundled",
 			"node apps/app/scripts/stage-hub.ts",
 		];
-		// The runs with the built hub and on a desktop, and those that only some systems have.
-		const asked = (system: NodeJS.Platform): string[] =>
-			[
+		// The runs with the built hub and on a desktop, those that only some systems have, and the
+		// start of the app itself.
+		const asked = (system: NodeJS.Platform): string[] => [
+			...[
 				"desktop-tests --test bundled_hub --test restore",
 				"native-engine-tests --lib --test approval_window",
 				...(system === "win32" ? ["desktop --test app_start"] : []),
-			].map((run) => `cargo test ${app} ${run} -- --ignored --test-threads=1`);
+			].map((run) => `cargo test ${app} ${run} -- --ignored --test-threads=1`),
+			`${system === "linux" ? "dbus-run-session -- " : ""}node apps/app/test/e2e/native-smoke.ts`,
+		];
 		const shell = [...ordinary, ...asked(process.platform)];
 		const native = [
 			"cargo fetch --locked",

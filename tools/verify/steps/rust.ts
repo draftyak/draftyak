@@ -196,6 +196,17 @@ function appChecks(ctx: StepContext, cargo: string): Check[] {
 		shown: `node ${[script, ...args].join(" ")}`,
 		run: () => ctx.node([path.join(ctx.root, script), ...args]),
 	});
+	// Starts the built app and looks at its window from outside. On Linux that takes a session bus.
+	const start = "apps/app/test/e2e/native-smoke.ts";
+	const onBus = ["--", "node", start];
+	const started: Check =
+		process.platform === "linux"
+			? {
+					where: "apps/app",
+					shown: `dbus-run-session ${onBus.join(" ")}`,
+					run: () => ctx.run("dbus-run-session", onBus, { cwd: ctx.root }),
+				}
+			: node("apps/app", start);
 	const built = ["run", "build", "--filter=@draftyak/web", "--filter=@draftyak/hub"];
 	const linted = ctx.profile === "rust" ? ["desktop-tests", "native-engine-tests"] : [];
 	return [
@@ -210,6 +221,7 @@ function appChecks(ctx: StepContext, cargo: string): Check[] {
 		...askedTests
 			.filter(({ systems }) => systems?.includes(process.platform) ?? true)
 			.map(({ features, targets }) => asked(features, targets)),
+		started,
 	];
 }
 
