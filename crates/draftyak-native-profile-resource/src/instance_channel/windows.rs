@@ -155,9 +155,19 @@ fn wide(text: &str) -> Vec<u16> {
 
 pub(super) struct Endpoint(File);
 
+/// Ends the wait of an endpoint.
+pub(super) struct Waker(Address);
+
+impl Waker {
+    // The pipe keeps its name for as long as the endpoint lives, so this reaches it.
+    pub(super) fn wake(&self) {
+        let _ = self.0.connect();
+    }
+}
+
 impl Endpoint {
-    pub(super) fn open(address: &Address) -> io::Result<Self> {
-        let descriptor = LocalDescriptor::private_to(address)?;
+    pub(super) fn open(address: Address) -> io::Result<(Self, Waker)> {
+        let descriptor = LocalDescriptor::private_to(&address)?;
         let attributes = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: descriptor.0,
@@ -182,7 +192,8 @@ impl Endpoint {
             return Err(io::Error::last_os_error());
         }
         // SAFETY: the call succeeded, so this is a new handle that nothing else owns.
-        Ok(Self(unsafe { OwnedHandle::from_raw_handle(raw) }.into()))
+        let pipe = unsafe { OwnedHandle::from_raw_handle(raw) };
+        Ok((Self(pipe.into()), Waker(address)))
     }
 
     pub(super) fn next(&mut self) -> io::Result<Connection> {
