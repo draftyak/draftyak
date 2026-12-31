@@ -1,12 +1,25 @@
-//! One mailbox in files that only the owner of a key can open.
+//! One account in files that only the owner of a key can open.
 
 use super::{fact, hash, holder, record::Record};
 use crate::approval::panel::{Block, Tone};
 
-pub(super) fn mailbox(subject: &Record) -> Option<Vec<Block>> {
-    if subject["scope"] != "export" || subject["channel"] != "email" {
+pub(super) fn account(subject: &Record) -> Option<Vec<Block>> {
+    if subject["scope"] != "export" {
         return None;
     }
+    let (written, unchanged) = match subject.text("channel") {
+        "email" => (
+            "The hub writes what it stored from this mailbox into two encrypted files for this \
+             computer: the messages, and a list that describes every message.",
+            "Nothing changes in the mailbox or on the hub.",
+        ),
+        "chat" => (
+            "The hub writes every message that it stored from this account, with its text, into \
+             one encrypted file for this computer.",
+            "Nothing changes in the account or on the hub.",
+        ),
+        _ => return None,
+    };
     let mut facts = holder(subject)?;
     facts.extend([
         hash("Public key", subject.text("recipient")),
@@ -14,9 +27,7 @@ pub(super) fn mailbox(subject: &Record) -> Option<Vec<Block>> {
     ]);
     Some(vec![
         Block::Text {
-            text: "The hub writes what it stored from this mailbox into two encrypted files for \
-                   this computer: the messages, and a list that describes every message."
-                .into(),
+            text: written.into(),
         },
         Block::Facts { facts },
         Block::Notice {
@@ -28,7 +39,7 @@ pub(super) fn mailbox(subject: &Record) -> Option<Vec<Block>> {
         },
         Block::Notice {
             tone: Tone::Info,
-            text: "Nothing changes in the mailbox or on the hub.".into(),
+            text: unchanged.into(),
         },
     ])
 }

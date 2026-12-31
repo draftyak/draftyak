@@ -205,7 +205,8 @@ pub(super) fn trouble(kind: Kind, code: &'static str) -> String {
              older hub can't export at all."
         }
         (Kind::DataExport, "STALE") => {
-            "This account can't be exported. Only a connected mailbox can."
+            "This account can't be exported. It isn't connected, or this hub can't export one of \
+             its kind."
         }
         (Kind::DataExport, "NOT_FOUND") => "The hub doesn't know this account any more.",
         (Kind::DataExport, SECRET_KEY) => {

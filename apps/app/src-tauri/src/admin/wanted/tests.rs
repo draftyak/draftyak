@@ -256,7 +256,8 @@ async fn a_refusal_of_the_hub_is_explained_for_the_value() {
         (
             Kind::DataExport,
             "STALE",
-            "This account can't be exported. Only a connected mailbox can.",
+            "This account can't be exported. It isn't connected, or this hub can't export one of \
+             its kind.",
         ),
         (
             Kind::DataExport,

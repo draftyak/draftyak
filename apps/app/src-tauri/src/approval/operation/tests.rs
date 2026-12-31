@@ -851,8 +851,27 @@ fn an_export_says_what_leaves_the_hub_and_who_can_read_it() {
     }
     let facts = facts(&blocks);
     let key = ["age1", &["qqqq"; 14].join(" "), "qq"].join(" ");
-    assert_eq!(listed(&facts, "Public key"), [key]);
+    assert_eq!(listed(&facts, "Public key"), [key.as_str()]);
     assert_eq!(listed(&facts, "Address"), ["owner@example.test"]);
+
+    let mut chat = json!({"channel": "chat", "teamId": "T0123ABCD", "selfUserId": "U0123ABCD"});
+    for name in ["scope", "account", "alias", "recipient"] {
+        chat[name] = subject(kind)[name].clone();
+    }
+    let blocks = layout(kind, &chat);
+    let words = shown(&blocks);
+    for part in [
+        "every message that it stored from this account, with its text, into one encrypted file",
+        "Whoever has the secret key that belongs to this public key can read all of it",
+        "a file that was exported can't be taken back",
+        "Nothing changes in the account or on the hub.",
+    ] {
+        assert!(words.contains(part), "{part}");
+    }
+    let facts = self::facts(&blocks);
+    assert_eq!(listed(&facts, "Public key"), [key]);
+    assert_eq!(listed(&facts, "Workspace"), ["T0123ABCD"]);
+    assert_eq!(listed(&facts, "User"), ["U0123ABCD"]);
 }
 
 #[test]
