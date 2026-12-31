@@ -810,7 +810,7 @@ class PairingWindows {
 				}
 				// Whoever opened the window learns from this which device to compare.
 				b.runtime.announce(b.events, tx, {
-					userId: frame.principal.owner,
+					userId: frame.holder.owner,
 					deviceId: recorded.deviceId,
 				});
 				this.#current(tx, frame, peer);
