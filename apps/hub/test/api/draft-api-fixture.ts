@@ -31,6 +31,7 @@ const [
 	{ mailbox },
 	{ signFixtureDraftRow },
 	{ sessionFixture },
+	{ approvedPlugins },
 	{ openNativeApi },
 ] = await Promise.all([
 	import("../../src/api/router.ts"),
@@ -44,6 +45,7 @@ const [
 	import("../drafts/mailbox-fixture.ts"),
 	import("../drafts/revision-corruption.ts"),
 	import("../lifecycle/session-helpers.ts"),
+	import("../plugins/activation/approved-plugins.ts"),
 	import("./native-api-fixture.ts"),
 ]);
 
@@ -103,7 +105,10 @@ export async function openDraftApi(mailTables = true): Promise<DraftApi> {
 	admit(native, unconfirmed);
 	const client = await bootstrap(native);
 	const user = owner(native);
-	const box = mailbox({ store, audit, devices, key, ownerUserId: user });
+	const plugins = await approvedPlugins({ store, audit, devices });
+	const pluginInstanceId = await plugins.switchOn("email");
+	await plugins.close();
+	const box = mailbox({ store, audit, devices, key, ownerUserId: user, pluginInstanceId });
 	const router = createNativeApiRouter(session);
 	const facts = new Map<string, NativeProposalFacts>();
 	const outbox = new NativeOutboxProposals(
