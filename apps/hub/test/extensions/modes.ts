@@ -1,5 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { SendPolicyInput } from "@draftyak/extensions";
 import { COMMERCIAL_MODULES, type FakeModule, type HostileModule } from "@draftyak/fake-commercial";
 import type { ExtensionHost, ExtensionStartOptions } from "../../src/extensions/registry.ts";
 import { type Fixture, type ModuleEntry, pin } from "./helpers.ts";
@@ -64,5 +65,29 @@ export function startWith(
 	const replaced = new Set(variants.flatMap((variant) => variant.replaces ?? []));
 	const modules = [...COMMERCIAL_MODULES.filter(({ id }) => !replaced.has(id)), ...variants];
 	f.config(modules.map((item) => installModule(f, item)));
+	return f.start(options);
+}
+
+const POLICY = Symbol.for("draftyak.test.policy");
+/**
+ * The set's modules with one policy that the test answers for. In the commercial set it stands in
+ * for that set's own, whose two approvals would hide its answers.
+ */
+export function startPolicy(
+	f: Fixture,
+	mode: ExtensionMode,
+	evaluate: (input: SendPolicyInput) => unknown,
+	options?: Partial<ExtensionStartOptions>,
+): Promise<ExtensionHost> {
+	(globalThis as Record<symbol, unknown>)[POLICY] = evaluate;
+	const others = mode === "free" ? [] : COMMERCIAL_MODULES.filter(({ id }) => id !== "fc-rules");
+	f.config([
+		...others.map((item) => installModule(f, item)),
+		f.module(
+			"dytest",
+			`registry.sendPolicy({ id: "policy", evaluate: globalThis[Symbol.for("draftyak.test.policy")] });`,
+			{ provides: ["sendPolicy"] },
+		),
+	]);
 	return f.start(options);
 }

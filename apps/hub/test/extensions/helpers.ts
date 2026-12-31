@@ -102,9 +102,12 @@ export interface Fixture {
 	remove(): void;
 }
 
-export function fixture(): Fixture {
-	const dir = realpathSync.native(mkdtempSync(path.join(temporaryRoot, "draftyak-ext-")));
-	const key = new MasterKey(randomBytes(32));
+/** A data folder of its own, or a hub's: that one outlives its modules. */
+export function fixture(hub?: Pick<Fixture, "dir" | "key">): Fixture {
+	const dir = realpathSync.native(
+		hub?.dir ?? mkdtempSync(path.join(temporaryRoot, "draftyak-ext-")),
+	);
+	const key = hub?.key ?? new MasterKey(randomBytes(32));
 	const hosts: ExtensionHost[] = [];
 	const birth = lstatSync(dir);
 	return {
@@ -159,6 +162,7 @@ export function fixture(): Fixture {
 		},
 		remove() {
 			for (const host of hosts.splice(0)) host.close();
+			if (hub) return;
 			key.destroy();
 			const current = lstatSync(dir);
 			if (
@@ -192,6 +196,33 @@ export function refusedNow(code: string, operation: () => unknown): void {
 	}
 	expect(error).toBeInstanceOf(ExtensionError);
 	expect((error as ExtensionError).code).toBe(code);
+}
+
+const intrinsics = new Set<unknown>([
+	Object.prototype,
+	Function.prototype,
+	Array.prototype,
+	Uint8Array.prototype,
+	Object.getPrototypeOf(Uint8Array.prototype),
+	Object.getPrototypeOf(async () => undefined),
+]);
+
+/** Every object and function reachable through properties, accessors and prototypes. */
+export function reachable(...roots: unknown[]): Set<object> {
+	const seen = new Set<object>();
+	const stack = [...roots];
+	while (stack.length > 0) {
+		const value = stack.pop();
+		if (value === null || (typeof value !== "object" && typeof value !== "function")) continue;
+		if (seen.has(value) || intrinsics.has(value)) continue;
+		seen.add(value);
+		stack.push(Object.getPrototypeOf(value));
+		for (const key of Reflect.ownKeys(value)) {
+			const descriptor = Object.getOwnPropertyDescriptor(value, key);
+			stack.push(descriptor?.value, descriptor?.get, descriptor?.set);
+		}
+	}
+	return seen;
 }
 
 /** Every native connection keyed while the spy is active, in order. */

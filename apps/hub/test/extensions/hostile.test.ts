@@ -7,6 +7,7 @@ import { HubStore } from "../../src/store/store.ts";
 import {
 	type Fixture,
 	fixture,
+	reachable,
 	refused,
 	refusedNow,
 	registry,
@@ -41,32 +42,6 @@ const CONTRACT = [
 const rows = {
 	"0001_rows.sql": "CREATE TABLE ext_alpha_rows(id TEXT PRIMARY KEY, data BLOB) STRICT;",
 };
-const intrinsics = new Set<unknown>([
-	Object.prototype,
-	Function.prototype,
-	Array.prototype,
-	Uint8Array.prototype,
-	Object.getPrototypeOf(Uint8Array.prototype),
-	Object.getPrototypeOf(async () => undefined),
-]);
-
-/** Every object and function reachable through properties, accessors and prototypes. */
-function reachable(...roots: unknown[]): Set<object> {
-	const seen = new Set<object>();
-	const stack = [...roots];
-	while (stack.length > 0) {
-		const value = stack.pop();
-		if (value === null || (typeof value !== "object" && typeof value !== "function")) continue;
-		if (seen.has(value) || intrinsics.has(value)) continue;
-		seen.add(value);
-		stack.push(Object.getPrototypeOf(value));
-		for (const key of Reflect.ownKeys(value)) {
-			const descriptor = Object.getOwnPropertyDescriptor(value, key);
-			stack.push(descriptor?.value, descriptor?.get, descriptor?.set);
-		}
-	}
-	return seen;
-}
 
 describe("what a module can reach", () => {
 	it("receives only the frozen contract surface", async () => {
