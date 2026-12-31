@@ -93,7 +93,7 @@ export function Panel({
 	readonly title: ReactNode;
 	readonly heir?: RefObject<HTMLElement | null>;
 	/** Another one means that the content started over. */
-	readonly version?: number;
+	readonly version?: number | string;
 	readonly children: ReactNode;
 }): ReactElement {
 	const id = useId();

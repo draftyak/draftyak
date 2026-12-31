@@ -320,6 +320,37 @@ test("adds, allows, changes and removes a provider by keyboard", async ({ page }
 	await accessible(page);
 });
 
+test("moves neither the focus nor the page when a provider changes elsewhere", async ({ page }) => {
+	await open(page, "/#/providers");
+	await page.getByRole("button", { name: "Add a provider: Messages API" }).press("Enter");
+	await page.getByLabel(/^Name/).fill("Desk cloud");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await page.getByRole("button", { name: "Add it and open the approval window" }).press("Enter");
+	await page.getByRole("button", { name: "Allow Desk cloud for second" }).press("Enter");
+	const box = inPanel(page).getByRole("checkbox");
+	const top = () => page.evaluate(() => Math.round(window.scrollY));
+	const changeTo = async (model: string): Promise<void> => {
+		await page.evaluate((next) => window.hubForTest.changeModel("Desk cloud", next), model);
+		await expect(page.getByText(model, { exact: true })).toBeVisible();
+		await expect(inPanel(page).getByRole("alert")).toContainText("changed since you opened this");
+		await expect(box).not.toBeChecked();
+	};
+	await box.press("Space");
+	const elsewhere = view(page, "AI providers");
+	await elsewhere.focus();
+	// WebKit scrolls to it a moment later.
+	await expect(elsewhere).toBeInViewport();
+	const before = await top();
+	await changeTo("model-2");
+	await expect(elsewhere).toBeFocused();
+	expect(await top()).toBe(before);
+	await box.press("Space");
+	await changeTo("model-3");
+	await expect(inPanel(page).getByRole("heading")).toBeFocused();
+	await accessible(page);
+});
+
 test("adds a server of the owner's own and refuses an unencrypted one elsewhere", async ({
 	page,
 }) => {

@@ -1471,13 +1471,30 @@ describe("an existing provider", () => {
 		}
 	});
 
-	it("says in an open panel that the facts have changed", async () => {
+	it("says in an open panel that the facts have changed, and takes no focus from elsewhere", async () => {
 		const { rerender } = render(<AiRoutingScreen {...props()} />);
+		const changeTo = (revision: number): void =>
+			rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, revision }] })} />);
+		const box = () => screen.getByRole<HTMLInputElement>("checkbox");
 		await press(ALLOW);
-		const news = "DYTEST cloud or this account has changed since you opened this.";
-		expect(screen.getByRole("dialog").textContent).not.toContain(news);
-		rerender(<AiRoutingScreen {...props({ providers: [{ ...CLOUD, revision: 2 }] })} />);
-		expect(screen.getByRole("dialog").textContent).toContain(news);
+		expect(alerts()).toEqual([]);
+		fireEvent.click(box());
+		box().focus();
+		changeTo(2);
+		const news =
+			"DYTEST cloud or this account has changed since you opened this. Check what it says now.";
+		expect(alerts()).toEqual([news]);
+		expect(box().checked).toBe(false);
+		expect(document.activeElement).toBe(
+			screen.getByRole("heading", { name: `Allow DYTEST cloud to get content from ${MAIL}` }),
+		);
+		const elsewhere = button("Change DYTEST cloud");
+		elsewhere.focus();
+		fireEvent.click(box());
+		changeTo(3);
+		expect(alerts()).toEqual([news]);
+		expect(box().checked).toBe(false);
+		expect(document.activeElement).toBe(elsewhere);
 	});
 });
 

@@ -16,6 +16,8 @@ export interface ScriptedHub {
 	readonly reviews: readonly string[];
 	/** The owner enters the PIN in that window, which gives the focus back to the page. */
 	confirmReview(): void;
+	/** Another device changes the model of a provider. */
+	changeModel(name: string, model: string): void;
 	close(): Promise<void>;
 }
 declare global {
@@ -143,6 +145,10 @@ const scripted: ScriptedHub = {
 	confirmReview() {
 		providers.confirm();
 		window.dispatchEvent(new Event("focus"));
+	},
+	changeModel(name, model) {
+		providers.changeModel(name, model);
+		scripted.sendEvent();
 	},
 	close: () => application.close(),
 };

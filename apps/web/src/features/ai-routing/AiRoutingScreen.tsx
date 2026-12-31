@@ -204,34 +204,24 @@ interface RouteProps {
 function Permission({
 	account,
 	provider,
-	opener,
-	heir,
 	close,
 	asked,
 	ask,
 	news,
 }: Omit<RouteProps, "can" | "intents"> &
-	PanelProps &
+	Pick<PanelProps, "close"> &
 	Asked & {
-		readonly heir: RefObject<HTMLElement | null>;
-		/** Set if the facts below aren't the ones that this panel first showed. */
+		/** Set if the facts below aren't the ones that the panel first showed. */
 		readonly news: boolean;
 		readonly ask: () => void;
 	}): ReactElement {
 	const name = <bdi>{provider.name}</bdi>;
 	return (
-		<Panel
-			title={
-				<>
-					Allow {name} to get content from {accountTitle(account)}
-				</>
-			}
-			opener={opener}
-			heir={heir}
-			close={close}
-		>
+		<>
 			{news && (
-				<p>{name} or this account has changed since you opened this. Check what it says now.</p>
+				<p role="alert">
+					{name} or this account has changed since you opened this. Check what it says now.
+				</p>
 			)}
 			<dl>
 				<dt>What is sent</dt>
@@ -252,7 +242,7 @@ function Permission({
 					forbids training on this content.
 				</label>
 			</ApprovalStep>
-		</Panel>
+		</>
 	);
 }
 
@@ -414,18 +404,28 @@ function ProviderRoute({
 					/>
 				)}
 			{opener !== null ? (
-				<Permission
-					// Changed facts need a new acknowledgement.
-					key={facts}
-					account={account}
-					provider={provider}
+				<Panel
+					title={
+						<>
+							Allow {name} to get content from {accountTitle(account)}
+						</>
+					}
 					opener={opener}
 					heir={status}
+					version={facts}
 					close={close}
-					asked={asked}
-					ask={() => void ask(facts)}
-					news={opened !== facts}
-				/>
+				>
+					<Permission
+						// Changed facts need a new acknowledgement.
+						key={facts}
+						account={account}
+						provider={provider}
+						close={close}
+						asked={asked}
+						ask={() => void ask(facts)}
+						news={opened !== facts}
+					/>
+				</Panel>
 			) : (
 				asked !== null && <RequestState asked={asked} />
 			)}
