@@ -265,6 +265,29 @@ describe("revoking a device", { concurrent: false }, () => {
 		expect(() => storedItem(hub, bad)).toThrow();
 	});
 
+	it("takes no right away if one of its approvals can't be ended", async () => {
+		const lost = await approver();
+		const items = [seedItem(hub, "APPROVED", lost.id), seedItem(hub, "SCHEDULED", lost.id)];
+		const before = items.map((item) => storedItem(hub, item));
+		const settled = hub.audit();
+		const { filename, key } = hub.transport;
+		const db = openEncrypted({ filename, nativeBinding }, key);
+		try {
+			db.exec(
+				`CREATE TRIGGER dytest_fault BEFORE UPDATE ON approvals WHEN NEW.outbox_id='${items[1]?.outbox}' BEGIN SELECT RAISE(ABORT,'DYTEST fault'); END`,
+			);
+			expect(await refusal(() => revoke(hub.owner, lost.id))).toBe("UNAVAILABLE");
+			expect(hub.held(lost)).toEqual(DESKTOP);
+			expect(items.map((item) => storedItem(hub, item))).toEqual(before);
+			expect(hub.audit()).toEqual([...settled, "pin.verified"]);
+		} finally {
+			db.exec("DROP TRIGGER IF EXISTS dytest_fault");
+			db.close();
+		}
+		expect(await revoke(hub.owner, lost.id)).toEqual({ revoked: true, reapproval: 2 });
+		expect(hub.held(lost)).toEqual([]);
+	});
+
 	it("answers an approver that revokes itself before closing its connection", async () => {
 		const leaving = await approver();
 		const { socket } = leaving.client;
