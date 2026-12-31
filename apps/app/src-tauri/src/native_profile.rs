@@ -9,6 +9,7 @@ use draftyak_native_profile_resource::{
 };
 
 use crate::instance::LaunchRequest;
+use crate::restore::UNFINISHED;
 use crate::shutdown::HUB_STOP_UNCONFIRMED;
 
 #[cfg(feature = "desktop")]
@@ -80,10 +81,14 @@ pub fn close(
     }
 }
 
-/// A hub that didn't stop in time goes a moment after its app.
+/// A hub that didn't stop in time goes a moment after its app. One that was being made from a backup
+/// works in a folder of its own.
 fn wait_for_hub(data_directory: &Path, deadline: Instant) -> Result<(), ProfileRefusal> {
+    let unfinished = data_directory.join(UNFINISHED);
     loop {
-        match hub_is_gone(data_directory) {
+        let gone =
+            hub_is_gone(data_directory).and_then(|gone| Ok(gone && hub_is_gone(&unfinished)?));
+        match gone {
             Ok(true) => return Ok(()),
             _ if Instant::now() < deadline => thread::sleep(RETRY),
             Ok(false) => return Err(ProfileRefusal::HubRuns),
