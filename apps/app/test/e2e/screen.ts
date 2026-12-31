@@ -1,16 +1,20 @@
 // What a person or a screen reader finds on this computer's screen, asked with the system's own tools:
-// UI Automation on Windows, System Events on macOS and AT-SPI on Linux.
+// UI Automation on Windows, System Events on macOS and AT-SPI on Linux. How much room the screen has
+// for windows comes from Windows Forms, AppKit and GDK.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
 const LIMITS = { timeout: 30_000, maxBuffer: 64 * 1024 * 1024 };
 
-export interface Part {
-	/** Its label, or the text itself. */
-	readonly name: string;
+export interface Area {
 	/** Left, top, width and height on the screen. */
 	readonly box: readonly [number, number, number, number];
+}
+
+export interface Part extends Area {
+	/** Its label, or the text itself. */
+	readonly name: string;
 }
 
 export interface Shown extends Part {
@@ -104,6 +108,46 @@ for index in range(desktop.get_child_count()):
 print(json.dumps(shown))
 `;
 
+// Without the first call a scaled screen would be given in other pixels than the windows on it.
+const WINDOWS_FREE = `
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace DraftYakSmoke -Name Native -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[void][DraftYakSmoke.Native]::SetProcessDPIAware()
+Add-Type -AssemblyName System.Windows.Forms
+$free = foreach ($screen in [System.Windows.Forms.Screen]::AllScreens) {
+	$area = $screen.WorkingArea
+	@{ box = @($area.X, $area.Y, $area.Width, $area.Height) }
+}
+ConvertTo-Json -Compress -Depth 5 -InputObject @($free)
+`;
+
+// AppKit counts upwards from the lower edge of the first screen, System Events downwards from its upper.
+const MACOS_FREE = `
+ObjC.import("AppKit");
+function run() {
+	const screens = ObjC.unwrap($.NSScreen.screens);
+	const whole = screens[0].frame.size.height;
+	const free = screens.map((screen) => {
+		const { origin, size } = screen.visibleFrame;
+		return { box: [origin.x, whole - origin.y - size.height, size.width, size.height] };
+	});
+	return JSON.stringify(free);
+}
+`;
+
+const LINUX_FREE = `
+import json
+import gi
+
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk
+
+Gdk.init([])
+display = Gdk.Display.get_default()
+free = [display.get_monitor(index).get_workarea() for index in range(display.get_n_monitors())]
+print(json.dumps([{"box": [area.x, area.y, area.width, area.height]} for area in free]))
+`;
+
 async function powershell(script: string, variables: NodeJS.ProcessEnv = {}): Promise<string> {
 	const encoded = Buffer.from(script, "utf16le").toString("base64");
 	const args = ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
@@ -112,15 +156,32 @@ async function powershell(script: string, variables: NodeJS.ProcessEnv = {}): Pr
 	return stdout;
 }
 
+/** Runs the script for macOS or the one for Linux. */
+async function ask(macos: string, linux: string, ...more: readonly string[]): Promise<string> {
+	const [command, args] =
+		process.platform === "darwin"
+			? ["osascript", ["-l", "JavaScript", "-e", macos, ...more]]
+			: ["python3", ["-c", linux, ...more]];
+	return (await run(command, args, LIMITS)).stdout;
+}
+
 /** The windows that a process shows now, each with everything in it. */
 export async function windowsOf(pid: number): Promise<readonly Shown[]> {
 	const id = String(pid);
-	if (process.platform === "win32") return JSON.parse(await powershell(WINDOWS, { SHOWN_BY: id }));
-	const [command, args] =
-		process.platform === "darwin"
-			? ["osascript", ["-l", "JavaScript", "-e", MACOS, id]]
-			: ["python3", ["-c", LINUX, id]];
-	return JSON.parse((await run(command, args, LIMITS)).stdout);
+	return JSON.parse(
+		process.platform === "win32"
+			? await powershell(WINDOWS, { SHOWN_BY: id })
+			: await ask(MACOS, LINUX, id),
+	);
+}
+
+/** What each screen has left for windows beside its bars. */
+export async function freeAreas(): Promise<readonly Area[]> {
+	return JSON.parse(
+		process.platform === "win32"
+			? await powershell(WINDOWS_FREE)
+			: await ask(MACOS_FREE, LINUX_FREE),
+	);
 }
 
 export async function processes(): Promise<readonly Running[]> {
