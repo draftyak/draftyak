@@ -26,7 +26,8 @@ import * as z from "zod";
 import { createMockHub } from "../mock-hub.ts";
 import { matchRequest } from "../policy.ts";
 import {
-	type MockHub,
+	type ChannelHubUnderTest,
+	type HubUnderTest,
 	MockHubError,
 	type MockHubOptions,
 	type MockPlugin,
@@ -109,6 +110,8 @@ export interface ChannelContractOptions {
 	readonly mode?: MockHubOptions["mode"];
 	/** Called once per check, including when checks are invoked directly. */
 	readonly fixtures: () => MaybePromise<ChannelContractFixture>;
+	/** Another hub to hold the cases against; the kit's own by default. Called once per check. */
+	readonly createHub?: (options: MockHubOptions) => MaybePromise<ChannelHubUnderTest>;
 }
 export type ChannelContractResult =
 	| { readonly status: "pass" }
@@ -131,7 +134,7 @@ function requireCheck(condition: unknown, code: string): asserts condition {
 	if (!condition) throw new CheckFailure(code);
 }
 interface Session {
-	readonly hub: MockHub;
+	readonly hub: ChannelHubUnderTest;
 	readonly fixture: ChannelContractFixture;
 	readonly takeRequests: () => RecordedRequest[];
 }
@@ -142,18 +145,19 @@ async function run(
 	ticketRefusal = false,
 ): Promise<ChannelContractResult> {
 	let fixture: ChannelContractFixture | undefined;
-	let hub: MockHub | undefined;
+	let hub: ChannelHubUnderTest | undefined;
 	let outcome = PASS;
 	try {
 		fixture = await options.fixtures();
-		hub = createMockHub({
+		const hubOptions: MockHubOptions = {
 			mode: options.mode ?? "process",
 			plugin: options.plugin,
 			upstreams: fixture.upstreams,
 			...(fixture.account ? { account: fixture.account } : {}),
 			...(fixture.instance ? { instance: fixture.instance } : {}),
 			...(fixture.secrets ? { secrets: fixture.secrets } : {}),
-		});
+		};
+		hub = options.createHub ? await options.createHub(hubOptions) : createMockHub(hubOptions);
 		requireCheck(hub.manifest.kind === "channel", "CHANNEL_KIND");
 		const requests: RecordedRequest[] = [];
 		const takeRequests = (): RecordedRequest[] => {
@@ -236,10 +240,10 @@ function errorResult(
 		"CHANNEL_ERROR_RETRY",
 	);
 }
-async function description(hub: MockHub): Promise<Output<"channel_describe">> {
+async function description(hub: HubUnderTest): Promise<Output<"channel_describe">> {
 	return result("channel_describe", await hub.call("channel_describe", {}));
 }
-async function pages(hub: MockHub, first: SyncRequest): Promise<SyncPage> {
+async function pages(hub: HubUnderTest, first: SyncRequest): Promise<SyncPage> {
 	let input = first;
 	const changes: PluginChange[] = [];
 	const cursors = new Set<string>();
@@ -258,7 +262,11 @@ async function pages(hub: MockHub, first: SyncRequest): Promise<SyncPage> {
 	throw new CheckFailure("CHANNEL_SYNC_PAGE_LIMIT");
 }
 
-async function cursorExpiry(hub: MockHub, first: string, progressPages: number): Promise<void> {
+async function cursorExpiry(
+	hub: HubUnderTest,
+	first: string,
+	progressPages: number,
+): Promise<void> {
 	let cursor = first;
 	const cursors = new Set<string>([first]);
 	for (let page = 0; page < progressPages; page++) {

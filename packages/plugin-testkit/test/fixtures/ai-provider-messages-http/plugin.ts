@@ -46,7 +46,9 @@ function requestHeaders(post = false): Record<string, string> {
 	};
 }
 
-export function messagesProvider(): MockPlugin {
+export function messagesProvider(
+	draftSchema: Readonly<Record<string, unknown>> = schema,
+): MockPlugin {
 	const manifest: PluginManifestV1 = {
 		id: "@example/messages-http-fixture",
 		version: "1.0.0",
@@ -71,7 +73,7 @@ export function messagesProvider(): MockPlugin {
 				system: input.system,
 				messages: [{ role: "user", content: input.prompt }],
 				max_tokens: 16_000,
-				output_config: { effort: "medium", format: { type: "json_schema", schema } },
+				output_config: { effort: "medium", format: { type: "json_schema", schema: draftSchema } },
 				fallbacks: "default",
 			}),
 			stream: true,
