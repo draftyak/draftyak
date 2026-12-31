@@ -308,7 +308,14 @@ export class NativeCompatibleDraftProcess implements DraftProvider {
 			this.#hostControllers.set(request.id, controller);
 			const original = Promise.resolve().then(async () => {
 				const call = this.#call;
-				if (!call || request.method !== "host/fetch" || call.fetched) throw new HostError("DENIED");
+				// This hub issues no listener yet, so it knows none of them.
+				if (
+					!call ||
+					request.method !== "host/fetch" ||
+					request.listener !== undefined ||
+					call.fetched
+				)
+					throw new HostError("DENIED");
 				call.fetched = true;
 				const params = HostFetchParams.parse(request.params);
 				if (
