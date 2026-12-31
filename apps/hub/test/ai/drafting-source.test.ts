@@ -91,7 +91,7 @@ async function packed(api: Api): Promise<TestPlugin> {
 			},
 			{ epoch: { id: ulid(), signal: new AbortController().signal } },
 		);
-		await activation.instance(ulid()).callTool("ai_describe", {});
+		await activation.instance(ulid(), { config: {} }).callTool("ai_describe", {});
 	} finally {
 		await supervisor.close();
 	}
@@ -355,6 +355,15 @@ it.each([
 	[
 		"its provider is removed",
 		({ call }: Scene, id: string) => call("POST", `/api/v1/ai/instances/${id}/remove`),
+		"NOT_CHOSEN",
+	],
+	[
+		"its provider may train from now on",
+		({ call }: Scene, id: string) =>
+			call("PUT", `/api/v1/ai/instances/${id}`, {
+				configurationRevision: 1,
+				training: "may-train",
+			}),
 		"NOT_CHOSEN",
 	],
 ] as const)(

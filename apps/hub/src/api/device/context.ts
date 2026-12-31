@@ -48,6 +48,7 @@ import {
 } from "../../lifecycle/send-path.ts";
 import {
 	assertHubSessionAdmission,
+	endNativeAiProvider,
 	type HubSession,
 	type HubSessionOptions,
 	nativeAiInstances,
@@ -690,9 +691,10 @@ async function openContext(
 					startup.config.footerPolicy,
 					mode,
 					instances.records,
-					createAiInstanceAdmin(session, instances, (id) =>
-						approvals.get().providerKeys?.forget(id),
-					),
+					createAiInstanceAdmin(session, instances, (id) => {
+						endNativeAiProvider(session, id);
+						approvals.get().providerKeys?.forget(id);
+					}),
 					owner.drafting?.service,
 				);
 				owner.admin = createPendingAdminService(approvals);

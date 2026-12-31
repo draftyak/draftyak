@@ -110,7 +110,7 @@ function addressOf(
 const actorOf = ({ deviceId }: DeviceGrant): CredentialActor =>
 	Object.freeze({ kind: "device", id: deviceId });
 
-/** `changed` hears of every instance whose waiting key approvals no longer fit. */
+/** `changed` hears of every instance whose drafts and waiting key approvals no longer fit. */
 export function createAiInstanceAdmin(
 	session: HubSession,
 	instances: NativeAiInstances,

@@ -96,6 +96,8 @@ export interface AiProviderPool {
 	provider(accountId: string, instanceId: string): Promise<DraftProvider>;
 	/** After the owner withdrew an account's consent: ends its provider and waits for that. */
 	withdrawn(accountId: string, instanceId: string): Promise<void>;
+	/** After the owner changed an instance: ends all its providers. The next one waits for it. */
+	changed(instanceId: string): void;
 	/** For the plugins' `switchedOff`: ends what the plugin serves. The next provider waits for it. */
 	switchedOff(plugin: { readonly pluginId: string }): void;
 	/** For the plugin host: the process that serves an instance. */
@@ -305,6 +307,10 @@ class Pool implements AiProviderPool {
 		});
 	}
 
+	changed(instanceId: string): void {
+		this.#queued(instanceId, () => this.#end(instanceId)).catch(ignore);
+	}
+
 	switchedOff({ pluginId }: { readonly pluginId: string }): void {
 		for (const [id, served] of this.#served)
 			if (served.pluginId === pluginId) this.#queued(id, () => this.#end(id)).catch(ignore);
@@ -344,6 +350,7 @@ export function openAiProviderPool(options: AiProviderPoolOptions): AiProviderPo
 	return Object.freeze<AiProviderPool>({
 		provider: (accountId, instanceId) => pool.provider(accountId, instanceId),
 		withdrawn: (accountId, instanceId) => pool.withdrawn(accountId, instanceId),
+		changed: (instanceId) => pool.changed(instanceId),
 		switchedOff: (plugin) => pool.switchedOff(plugin),
 		processFor: (context) => pool.processFor(context),
 		close: () => pool.close(),

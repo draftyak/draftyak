@@ -271,6 +271,29 @@ describe("the provider pool", () => {
 		expect(opened.map(({ close }) => close.mock.calls.length)).toEqual([1, 1, 0]);
 	});
 
+	it("ends every provider of an instance that changed, and none of another one's", async () => {
+		const { pool, instance } = await scene();
+		await pool.provider(CHAT, instance());
+		const id = instance();
+		for (const account of [EMAIL, CHAT]) await pool.provider(account, id);
+		const { promise, resolve } = deferred<void>();
+		(opened[1] as Scripted).held = promise;
+		const ends = () => opened.map(({ close }) => close.mock.calls.length);
+		pool.changed(id);
+		await vi.waitFor(() => expect(ends()).toEqual([0, 1, 1]));
+		const next = pool.provider(EMAIL, id);
+		await new Promise((settled) => setImmediate(settled));
+		expect(opened).toHaveLength(3);
+		resolve();
+		await next;
+		expect(ends()).toEqual([0, 1, 1, 0]);
+
+		// The change stands, even if its last call can't be ended at the first try.
+		opened[3]?.close.mockRejectedValueOnce(new Error("DYTEST still running"));
+		for (let change = 0; change < 2; change++) pool.changed(id);
+		await vi.waitFor(() => expect(ends()).toEqual([0, 1, 1, 2]));
+	});
+
 	it("refuses with a fixed code and never takes another instance", async () => {
 		const { f, pool, owner, instance, start, choice } = await scene();
 		const id = instance();
@@ -474,13 +497,12 @@ describe("the provider pool", () => {
 			closeCall: vi.fn(),
 		};
 		const { pool, instance } = await scene({ composed: composed as never });
-		const own = instance();
+		await pool.provider(EMAIL, instance());
 		const added = instance({
 			...hosted({ model: "dytest-model", settings: {} }),
 			profile: "responses-plan-v1",
 			endpoint: COMPOSED,
 		});
-		await pool.provider(EMAIL, own);
 		await pool.provider(EMAIL, added);
 		expect(opened[0]?.options.openCall).toBeUndefined();
 		const { signal } = new AbortController();

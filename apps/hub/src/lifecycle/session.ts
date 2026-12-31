@@ -725,6 +725,10 @@ export function nativeAiProviders(session: unknown): AiProviderPool {
 	});
 	return owner.aiProviders.pool;
 }
+/** Deep consuming seam for a change of an instance, which ends what its live providers still do. */
+export function endNativeAiProvider(session: unknown, instanceId: string): void {
+	sessionOwner(session, "open").aiProviders?.pool.changed(instanceId);
+}
 /** Internal consuming seam only; not exported from the package root. */
 export function nativePluginSession(
 	session: unknown,
