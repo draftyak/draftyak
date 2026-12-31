@@ -130,20 +130,6 @@ fn launch(data: &Path) -> HubLaunch {
     HubLaunch::new(&node, &entry, data, env::vars_os()).unwrap()
 }
 
-/// A host of a new profile whose hub can't start.
-#[cfg(all(windows, feature = "native-engine-tests"))]
-pub(crate) fn idle() -> HubHost {
-    let records = TestStore::new();
-    let parts = Parts {
-        store: Box::new(move || records.open(PROFILE).map(DeviceStore::from)),
-        launch: Box::new(|| Err("DYTEST_NO_HUB")),
-        refusal: Box::new(|| None),
-        policy: Policy::default(),
-        ask_again: Duration::from_secs(3600),
-    };
-    HubHost::new(parts, Box::new(material), accept()).unwrap()
-}
-
 fn material() -> Result<StartFrame, StartMaterialUnavailable> {
     Ok(StartFrame::new(&[0x5a; 32], &[1; 16], None))
 }

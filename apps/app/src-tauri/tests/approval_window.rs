@@ -1,9 +1,6 @@
 //! The approval window in the system's own web engine: the real protocol, isolation frame, content
-//! policy, Trusted Types and time zone, with a hostile message.
-//!
-//! It opens windows, so like an ignored test it only runs when asked:
-//! `cargo test --features native-engine-tests --test approval_window -- --ignored`.
-//! It has its own `main` because macOS runs an app only on the first thread.
+//! policy, Trusted Types and time zone, with a hostile message. The tests of the main window run in
+//! this program too.
 
 use std::{
     fs,
@@ -33,6 +30,9 @@ use tauri::{
     AppHandle, Context, Manager, WebviewWindow, Wry, utils::config::AppDirectoriesOverride,
 };
 use zeroize::Zeroizing;
+
+mod engine;
+mod main_window;
 
 const IDENTIFIER: &str = "com.draftyak.test.approval-window";
 /// `request_exit` can fall back to a plain exit, which must not pass for success.
@@ -484,11 +484,7 @@ fn drive(app: &AppHandle<Wry>) -> Checked<()> {
     )
 }
 
-fn main() -> ExitCode {
-    if !std::env::args().any(|argument| argument == "--ignored") {
-        println!("test approval_window ... ignored");
-        return ExitCode::SUCCESS;
-    }
+fn hostile_message() {
     let profile = std::env::temp_dir().join(format!("draftyak-approval-{}", std::process::id()));
     fs::create_dir(&profile).expect("a new profile directory");
     let mut context: Context<Wry> = tauri::generate_context!();
@@ -517,14 +513,20 @@ fn main() -> ExitCode {
     let _ = driver.join();
     // The engine may still hold its files for a moment; what stays is an empty test profile.
     let _ = fs::remove_dir_all(&profile);
-    match receiver.try_recv() {
-        Ok(Ok(())) if code == FINISHED => {
-            println!("test approval_window ... ok");
-            ExitCode::SUCCESS
-        }
-        result => {
-            println!("test approval_window ... FAILED (exit {code}): {result:?}");
-            ExitCode::FAILURE
-        }
-    }
+    let result = receiver.try_recv();
+    assert_eq!((code, result), (FINISHED, Ok(Ok(()))));
+}
+
+fn main() -> ExitCode {
+    engine::run(&[
+        (
+            "a_hostile_message_stays_text_in_the_window",
+            hostile_message,
+        ),
+        (
+            "the_page_saves_the_first_choice_and_a_second_one",
+            main_window::first_choice::test,
+        ),
+        ("the_page_reaches_the_hub", main_window::hub_page::test),
+    ])
 }

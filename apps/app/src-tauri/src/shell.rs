@@ -276,7 +276,5 @@ pub fn open_main_once<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, windows, feature = "native-engine-tests"))]
-mod native_engine_tests;
 #[cfg(all(test, feature = "desktop-tests"))]
 mod tests;

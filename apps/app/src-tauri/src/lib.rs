@@ -35,6 +35,8 @@ pub mod master_key;
 pub mod native_profile;
 #[cfg(any(feature = "desktop", feature = "desktop-tests"))]
 pub mod onboarding;
+#[cfg(all(test, not(target_os = "macos"), feature = "native-engine-tests"))]
+mod own_process;
 #[cfg(any(feature = "desktop", test))]
 pub mod pairing;
 #[cfg(any(feature = "desktop", test))]

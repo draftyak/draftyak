@@ -108,7 +108,5 @@ pub(crate) async fn hub_events_stop<R: Runtime>(
     Ok(())
 }
 
-#[cfg(all(test, windows, feature = "native-engine-tests"))]
-mod engine_tests;
 #[cfg(all(test, feature = "desktop-tests"))]
 mod tests;

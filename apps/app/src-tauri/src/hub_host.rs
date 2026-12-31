@@ -825,7 +825,7 @@ impl Drop for Prepared<'_> {
     }
 }
 
-#[cfg(all(test, windows, feature = "native-engine-tests"))]
+#[cfg(all(test, not(target_os = "macos"), feature = "native-engine-tests"))]
 mod native_engine_tests;
 #[cfg(test)]
 pub(crate) mod tests;
