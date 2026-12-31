@@ -2,7 +2,7 @@
 //! first, so the clipboard of the person at the screen is neither read nor changed.
 #![cfg(windows)]
 
-use std::{ffi::c_void, ptr};
+use std::{ffi::c_void, ptr, thread, time::Duration};
 
 use draftyak_sidecar_platform::clipboard::{copy, text};
 use windows_sys::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
@@ -63,11 +63,20 @@ fn move_to_an_own_station() {
     }
 }
 
-/// Every process of this logon gets the same station, so an earlier run may have left its last text.
+/// Every process of this logon gets the same station, so an earlier run may have left its last text,
+/// and another program may have the clipboard for a moment.
 fn empty() {
-    // SAFETY: no window owns the clipboard, and it is closed again at once.
+    let opened = (0..100).any(|_| {
+        // SAFETY: needs no window, because nothing here is made only when it is asked for.
+        let opened = unsafe { OpenClipboard(ptr::null_mut()) } != 0;
+        if !opened {
+            thread::sleep(Duration::from_millis(30));
+        }
+        opened
+    });
+    assert!(opened, "the clipboard stays busy");
+    // SAFETY: opened above, and it is closed again at once.
     unsafe {
-        assert_ne!(OpenClipboard(ptr::null_mut()), 0, "the clipboard is busy");
         assert_ne!(EmptyClipboard(), 0);
         assert_ne!(CloseClipboard(), 0);
     }
