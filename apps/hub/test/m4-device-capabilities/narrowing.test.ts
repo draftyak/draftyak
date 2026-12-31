@@ -33,6 +33,8 @@ describe("taking rights from a device", { concurrent: false }, () => {
 		await hub.confirm(hub.owner, device, preset);
 		return device;
 	};
+	/** Beside the owner's, so that the right to approve or administer can be taken from another one. */
+	const spare = () => confirmed();
 	const serve = (work: (running: RunningHub) => Promise<void>) =>
 		hub.serve(async (running) => {
 			try {
@@ -49,6 +51,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("holds at once on every connection and tells the other devices", async () => {
+		await spare();
 		const device = await confirmed();
 		await serve(async (running) => {
 			const { port, session } = running;
@@ -103,6 +106,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("returns what the device approved, but only with the right to approve", async () => {
+		await spare();
 		const device = await confirmed();
 		const colleague = seedColleague(hub);
 		const sent = (["APPROVED", "SCHEDULED", "RETRY_WAIT"] as const).map((state) => ({
@@ -139,6 +143,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("lets no device change itself, so the last approver and the last admin stay", async () => {
+		await spare();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		const waiting = await hub.pair();
 		const revoked = await confirmed();
@@ -173,9 +178,26 @@ describe("taking rights from a device", { concurrent: false }, () => {
 		expect(recorded(hub)).toEqual([]);
 	});
 
+	it("lets no device end up as the only one that can approve or administer", async () => {
+		const stolen = await confirmed();
+		const { capabilities, revocation } = hub.authority;
+		const narrows = (device: PairedDevice, rights: readonly string[]) =>
+			capabilities.narrow(stolen.device.peer, { device: device.id, capabilities: rights });
+		for (const rights of [APPROVER, MOBILE, ["read"]])
+			expect(await refusal(() => narrows(hub.owner, rights))).toBe("LAST_APPROVER");
+		const third = await confirmed();
+		expect(narrows(hub.owner, ["read"])).toEqual({ capabilities: ["read"], reapproval: 0 });
+		for (const rights of [APPROVER, MOBILE, ["read"]])
+			expect(await refusal(() => narrows(third, rights))).toBe("LAST_APPROVER");
+		expect(hub.held(third)).toEqual(DESKTOP);
+		// So the command at the hub's own computer always gets rid of a stolen device.
+		expect(revocation.revokeFromCli(stolen.id)).toEqual({ revoked: true, reapproval: 0 });
+	});
+
 	it("keeps the last approver's right to approve from an admin who has none", async () => {
-		const device = await confirmed();
+		const [device, admin] = [await confirmed(), await confirmed()];
 		writeRights(hub, hub.owner, 0b10111);
+		writeRights(hub, admin, 0b10111);
 		await serve(async (running) => {
 			expect(await narrow(running, hub.owner, device.id, MOBILE)).toEqual(FORBIDDEN);
 			expect(await narrow(running, hub.owner, device.id, APPROVER)).toEqual(left(APPROVER));
@@ -209,6 +231,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("ends an approval that the device had signed, also when the right comes back", async () => {
+		await spare();
 		const [device, phone] = [await confirmed(), await confirmed("mobile")];
 		await serve(async (running) => {
 			expect(await narrow(running, hub.owner, phone.id, ["read"])).toEqual(left(["read"]));
@@ -225,6 +248,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("leaves an approver when a revocation and a change of rights race", async () => {
+		await spare();
 		const device = await confirmed();
 		const { capabilities, revocation } = hub.authority;
 		const { peer: owner } = hub.owner.device;
@@ -251,6 +275,7 @@ describe("taking rights from a device", { concurrent: false }, () => {
 	});
 
 	it("changes nothing when the approvals of the device can't be ended", async () => {
+		await spare();
 		const device = await confirmed();
 		const item = seedItem(hub, "SCHEDULED", device.id);
 		const before = hub.audit();

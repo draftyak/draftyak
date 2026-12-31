@@ -50,6 +50,7 @@ import {
 	advanceEpoch,
 	changeCapabilities,
 	deviceConflict,
+	heldByAnother,
 	insertCandidate,
 	isLastApprover,
 	readAuthority,
@@ -437,7 +438,8 @@ export class DeviceRegistry {
 	}
 	/**
 	 * Gives or takes rights of a confirmed device. Only a comparison of the codes gives the right to
-	 * approve, so this never does. No device changes its own rights, so an admin always remains.
+	 * approve, so this never does. Neither the right to approve nor the one to administer can be taken
+	 * if only the asking device would keep it: a stolen one could then never be revoked.
 	 */
 	changeCapabilities(tx: SqlTransaction, raw: CapabilityChange): void {
 		const context = this.#context;
@@ -473,7 +475,13 @@ export class DeviceRegistry {
 			if (given !== 0 && (to & ~maskOf(effectiveCapabilities(admin))) !== 0)
 				return refuse("CAPABILITY_MISSING");
 			if (held !== from) return refuse("STATEMENT_STALE");
-			if ((taken & approve) !== 0 && isLastApprover(tx, facts)) return refuse("LAST_APPROVER");
+			const both = [admin.deviceId, facts.deviceId] as const;
+			for (const right of ["approve", "admin"] as const)
+				if (
+					(taken & CAPABILITY_BITS[right]) !== 0 &&
+					!heldByAnother(tx, authority.epoch, right, both)
+				)
+					return refuse("LAST_APPROVER");
 			changeCapabilities(context.store, tx, {
 				id: facts.deviceId,
 				epoch: authority.epoch,
