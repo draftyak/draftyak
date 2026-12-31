@@ -42,6 +42,7 @@ import { HUB_NAMESPACES } from "../../hub/src/kernel/namespaces.ts";
 import {
 	type AiProfileRegistration,
 	AiVerificationError,
+	aiProfileDestination,
 	createAiProfileRegistry,
 } from "../../hub/src/plugins/broker/ai/index.ts";
 import {
@@ -1975,6 +1976,11 @@ describe("the instance filter and the plan parts", () => {
 		expect(plan?.profile).toBe(SIWC_PROFILE);
 		expect(typeof plan?.verify).toBe("function");
 		expect(typeof plan?.verifyMetadata).toBe("function");
+		// Without its address, the hub keeps no instance of the plan.
+		expect(aiProfileDestination(parts.registry, SIWC_PROFILE)).toEqual({
+			kind: "fixed",
+			endpoint: SIWC_RESPONSES_URL,
+		});
 		expect(made).toHaveLength(1);
 		expect(parts.registry).toBe(made[0]);
 		expect(Reflect.ownKeys(parts)).toEqual(["registry", "wrap", "beginCall", "closeCall"]);
@@ -7173,6 +7179,21 @@ describe("the composition", () => {
 			"a registration whose verify isn't a function",
 			() => withFirst((entry) => Object.freeze({ ...entry, verify: "dytest" })),
 		]);
+		for (const key of ["profile", "verify"])
+			variants.push([
+				`a registration without its ${key}`,
+				() =>
+					withFirst((entry) =>
+						Object.freeze(
+							Object.fromEntries(Object.entries(entry).filter(([name]) => name !== key)),
+						),
+					),
+			]);
+		variants.push([
+			"a registration whose endpoint isn't a string",
+			() =>
+				withFirst((entry) => Object.freeze({ ...entry, endpoint: new URL(SIWC_RESPONSES_URL) })),
+		]);
 		const last = list.builtinRegistrations.length - 1;
 		const withLast = (change: (entry: object) => unknown): object =>
 			registered(
@@ -7263,7 +7284,7 @@ describe("the composition", () => {
 			[0, "first"],
 			[1, "middle"],
 		] as const) {
-			for (const key of ["verify", "profile", "verifyMetadata"])
+			for (const key of ["verify", "profile", "verifyMetadata", "endpoint"])
 				variants.push([
 					`a ${place} registration whose ${key} is an accessor`,
 					() => withAt(index, (entry) => accessor(entry, key)),

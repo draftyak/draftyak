@@ -59,7 +59,7 @@ function plain(value: unknown): value is object {
 	return prototype === Object.prototype || prototype === null;
 }
 
-function own(value: object, key: string): unknown {
+function own(value: object, key: PropertyKey): unknown {
 	const descriptor = Object.getOwnPropertyDescriptor(value, key);
 	return descriptor && Object.hasOwn(descriptor, "value") ? descriptor.value : undefined;
 }
@@ -339,6 +339,12 @@ function pick<T extends object, K extends keyof T>(from: T, keys: readonly K[]):
 	return Object.freeze(picked) as Pick<T, K>;
 }
 
+/** What a registration may hold. A hosted profile also names the one address of its drafts. */
+function memberType(key: PropertyKey): string | undefined {
+	if (key === "profile" || key === "endpoint") return "string";
+	return key === "verify" || key === "verifyMetadata" ? "function" : undefined;
+}
+
 // The entries it checked, in a new list: the given one's own iterator could answer others.
 function registrations(value: unknown): readonly AiProfileRegistration[] {
 	if (!Array.isArray(value) || isProxy(value) || !Object.isFrozen(value)) throw refused();
@@ -347,10 +353,9 @@ function registrations(value: unknown): readonly AiProfileRegistration[] {
 		const entry = own(value, String(at));
 		if (typeof entry !== "object" || entry === null || isProxy(entry) || !Object.isFrozen(entry))
 			throw refused();
-		const count = Reflect.ownKeys(entry).length;
-		const meta = count === 3 ? typeof own(entry, "verifyMetadata") === "function" : count === 2;
-		if (!meta || typeof own(entry, "profile") !== "string") throw refused();
-		if (typeof own(entry, "verify") !== "function") throw refused();
+		const keys = Reflect.ownKeys(entry);
+		if (!keys.includes("profile") || !keys.includes("verify")) throw refused();
+		for (const key of keys) if (typeof own(entry, key) !== memberType(key)) throw refused();
 		copy.push(entry as AiProfileRegistration);
 	}
 	return Object.freeze(copy);

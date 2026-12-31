@@ -330,6 +330,7 @@ export function createSiwcBroker(hub: SiwcBrokerHub): SiwcBroker {
 			profile: SIWC_PROFILE,
 			verify: (input: AiVerifierInput) => draft(input, audit),
 			verifyMetadata: (input: AiMetadataVerifierInput) => models(input, audit),
+			endpoint: SIWC_RESPONSES_URL,
 		});
 		return createRegistry([...builtinRegistrations, plan]);
 	}
