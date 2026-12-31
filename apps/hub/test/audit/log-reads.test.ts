@@ -86,11 +86,12 @@ describe("the hub's questions to the audit log about one id", () => {
 		const target = {
 				accountId: box.account.id,
 				instanceId: newId(),
-				profileId: "dytest-compatible",
+				profileId: "chat-completions-v1",
 				provider: "gmail" as const,
 				providerName: "DYTEST Compatible",
 				// A literal address needs no DNS.
 				endpoint: "https://8.8.8.8/v1/chat/completions",
+				destination: "cloud" as const,
 				training: "no-train" as const,
 			},
 			acknowledged = { providerNamed: true, trainingOffAcknowledged: true },
