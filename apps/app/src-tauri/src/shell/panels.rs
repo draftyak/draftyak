@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, de::Error};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WindowEvent};
 use zeroize::Zeroizing;
 
-use super::confined_window;
+use super::{confined_window, screens};
 use crate::{
     approval::{
         desk::{After, Desk, PANEL_BUSY},
@@ -138,17 +138,21 @@ pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 fn build<R: Runtime>(app: &AppHandle<R>, number: u64) -> tauri::Result<WebviewWindow<R>> {
     let kept = app.path().app_cache_dir()?.join("webview/approval");
     let document = WebviewUrl::External(trusted_document());
-    let window = confined_window(app, TRUSTED_LABEL, document, SIZE)
+    let mut window = confined_window(app, TRUSTED_LABEL, document, SIZE)
         .title("DraftYak approval")
         .incognito(true)
-        .data_directory(window_security::private_directory(kept, number))
-        .build()?;
+        .data_directory(window_security::private_directory(kept, number));
+    if let Some((x, y)) = screens::beside_main(app) {
+        window = window.position(x, y);
+    }
+    let window = window.build()?;
     let desk = desk(app);
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             desk.leave(number);
         }
     });
+    screens::hold(&window, SIZE);
     Ok(window)
 }
 

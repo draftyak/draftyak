@@ -22,6 +22,7 @@ mod backup;
 mod pairing;
 mod panels;
 mod review;
+mod screens;
 mod setup;
 mod small_windows;
 
@@ -214,8 +215,9 @@ fn refuse_download<R: Runtime>(_: Webview<R>, _: DownloadEvent<'_>) -> bool {
     false
 }
 
-/// A window that shows only its own document, opens no other window and saves no file. It stands in
-/// the middle of the screen, and a screen that is smaller than `size` gives it what it has.
+/// A window that shows only its own document, opens no other window and saves no file. It opens in the
+/// middle of the primary screen or of the one that its position names, and a screen that is smaller
+/// than `size` gives it what it has. Without a primary screen it needs [`screens::hold`] as well.
 fn confined_window<'a, R: Runtime>(
     app: &'a AppHandle<R>,
     label: &'static str,
@@ -258,6 +260,7 @@ pub fn open_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<
             main_page_ended(&handle);
         }
     });
+    screens::hold(&window, MAIN_SIZE);
     Ok(window)
 }
 
