@@ -288,7 +288,7 @@ it("turns a plugin on with the owner's PIN, and stops its messages when it goes 
 	await until(() => row()?.state === "NEEDS_REAPPROVAL");
 });
 
-it("turns a plugin on again past a damaged message, which stays as it is", async () => {
+it("turns a plugin on again past a damaged message, which has ended for good", async () => {
 	release.signed = (session) => signedRelease(session, gmail);
 	const { f, hub } = await start({ bundles });
 	const { store } = hub.session;
@@ -302,7 +302,7 @@ it("turns a plugin on again past a damaged message, which stays as it is", async
 		[damaged, other].map((id) =>
 			store.read((db) => db.get("SELECT state FROM main.outbox WHERE id=?", [id])),
 		);
-	const stopped = [{ state: "PENDING_APPROVAL" }, { state: "NEEDS_REAPPROVAL" }];
+	const stopped = [{ state: "CANCELLED" }, { state: "NEEDS_REAPPROVAL" }];
 
 	activations.write((scope) => activations.disable(scope, gmail.id, 1));
 	expect(states()).toEqual(stopped);

@@ -6,7 +6,7 @@ import {
 	fixture as outboxFixture,
 	proposal,
 } from "../../identity/challenges-fixture.ts";
-import { approve, itemRow } from "../../outbox/claim-fixture.ts";
+import { approve, claim, itemRow } from "../../outbox/claim-fixture.ts";
 import { outcome, plugin, removeFixtures, World } from "./helpers.ts";
 
 const gmail = plugin();
@@ -98,7 +98,7 @@ describe("a plugin's unsent messages", { concurrent: false }, () => {
 			["APPROVED", null],
 			["APPROVED", null],
 		]);
-		return { world, states };
+		return { world, f, mine, states };
 	}
 	const after = [
 		["NEEDS_REAPPROVAL", "plugin_quarantined"],
@@ -134,5 +134,21 @@ describe("a plugin's unsent messages", { concurrent: false }, () => {
 		expect(states()).toEqual(before);
 		world.apply(approval);
 		expect(states()).toEqual(after);
+	});
+
+	it("end for good with such a version if they are damaged", async () => {
+		const { world, f, mine } = await hub();
+		const item = await approve(f, "at", mine);
+		const { mac, state } = itemRow(f, item.id);
+		const put = (...values: string[]) =>
+			f.native.store.write((sql) =>
+				sql.run("UPDATE main.outbox SET state=?,mac=? WHERE id=?", [...values, item.id]),
+			);
+		put("SCHEDULED", "0".repeat(64));
+		world.surfaces.set(other, "e".repeat(64));
+		await world.switchOn(other, "plugin.upgrade");
+		expect(itemRow(f, item.id).state).toBe("CANCELLED");
+		put(String(state), String(mac));
+		expect(() => claim(f, item.input)).toThrow();
 	});
 });

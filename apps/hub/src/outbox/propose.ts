@@ -926,16 +926,8 @@ export class NativeOutboxProposals {
 				// Asked twice, because a read that failed only once looks like damage.
 				damaged = ids.filter(stays).filter(stays),
 				sent = this.#maybeSent(tx, damaged);
-			for (const outboxId of damaged) {
-				const row = tx.get<Pick<Row, "account_id">>(ACCOUNT_OF, [outboxId]);
-				let account: Account | undefined;
-				try {
-					account = this.#ownAccount(tx, row?.account_id);
-				} catch {
-					/* Then no event can name it. */
-				}
-				this.#endDamaged(tx, scope, account, outboxId, sent.has(outboxId));
-			}
+			for (const outboxId of damaged)
+				this.#endDamaged(tx, scope, this.#accountOf(tx, outboxId), outboxId, sent.has(outboxId));
 			this.#reader(tx);
 			return ids.length - damaged.length;
 		});
@@ -1287,8 +1279,8 @@ export class NativeOutboxProposals {
 	}
 	/**
 	 * Stops one open item because of something else that the caller's write commits: with a reason, or
-	 * for good without one. A damaged item stays as it is and doesn't hold that write up, since no
-	 * approval or claim accepts it either.
+	 * for good without one. A damaged item stays as it is and doesn't hold that write up. If it still
+	 * is damaged when asked for again, `endDamagedItems` ends it.
 	 */
 	withdrawItem(
 		tx: SqlTransaction,
@@ -1311,6 +1303,25 @@ export class NativeOutboxProposals {
 			if (reason === null) this.#end(scope, loaded, "outbox.cancelled", "policy", this.#now());
 			else this.#end(scope, loaded, "outbox.voided", reason, this.#now());
 			return "withdrawn";
+		});
+	}
+	/**
+	 * Ends items for good that stayed damaged when something else took the right to send them. A call
+	 * ends either those that may have been sent or all others. The others go first, because a draft has
+	 * one item at most that is live or may have been sent.
+	 */
+	endDamagedItems(
+		tx: SqlTransaction,
+		scope: WorkScope,
+		ids: readonly string[],
+		sent: boolean,
+	): void {
+		this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const maybeSent = this.#maybeSent(tx, ids);
+			for (const outboxId of ids)
+				if (maybeSent.has(outboxId) === sent)
+					this.#endDamaged(tx, scope, this.#accountOf(tx, outboxId), outboxId, sent);
 		});
 	}
 	/**
@@ -1368,6 +1379,15 @@ export class NativeOutboxProposals {
 				id(accountId),
 			]);
 		return stored?.account;
+	}
+	/** The account in the item's row, unless that can't be read. Then no event can name it. */
+	#accountOf(tx: SqlTransaction, outboxId: string): Account | undefined {
+		const row = tx.get<Pick<Row, "account_id">>(ACCOUNT_OF, [outboxId]);
+		try {
+			return this.#ownAccount(tx, row?.account_id);
+		} catch {
+			return undefined;
+		}
 	}
 	#endDamaged(
 		tx: SqlTransaction,
@@ -2114,6 +2134,7 @@ const original = Object.freeze({
 	claim: NativeOutboxProposals.prototype.claim,
 	assertClaimed: NativeOutboxProposals.prototype.assertClaimed,
 	withdrawItem: NativeOutboxProposals.prototype.withdrawItem,
+	endDamagedItems: NativeOutboxProposals.prototype.endDamagedItems,
 	endForDisconnect: NativeOutboxProposals.prototype.endForDisconnect,
 	voidItem: NativeOutboxProposals.prototype.voidItem,
 	settle: NativeOutboxProposals.prototype.settle,
@@ -2218,6 +2239,16 @@ export function withdrawNativeOutboxTarget(
 	reason: NativeOutboxVoidReason | null,
 ): NativeOutboxWithdrawal {
 	return original.withdrawItem.call(actual(target), tx, scope, outboxId, reason);
+}
+/** For the same causes, once they found these items damaged twice. */
+export function endDamagedNativeOutboxTarget(
+	target: unknown,
+	tx: SqlTransaction,
+	scope: WorkScope,
+	ids: readonly string[],
+	sent: boolean,
+): void {
+	original.endDamagedItems.call(actual(target), tx, scope, ids, sent);
 }
 /**
  * Ends all that an account still has waiting, in the write that disconnects it. The account's stored

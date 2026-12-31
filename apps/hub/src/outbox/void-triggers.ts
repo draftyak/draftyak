@@ -1,8 +1,10 @@
+import { Ulid } from "@draftyak/protocol/scalars";
 import type { EndAccountSends } from "../accounts/records.ts";
 import type { WorkScope } from "../jobs/database.ts";
 import { id } from "../jobs/values.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import {
+	endDamagedNativeOutboxTarget,
 	joinNativeOutboxTarget,
 	type NativeOutboxVoidReason,
 	withdrawNativeOutboxTarget,
@@ -59,7 +61,10 @@ const reasonOf = (
 	cause: NativeOutboxVoidReason,
 ): NativeOutboxVoidReason | null => (ending === "cancelled" ? null : (ending ?? cause));
 
-/** Ends one page of an owner's items. Returns where the next page starts, or null after the last. */
+/**
+ * Ends one page of an owner's items and names the damaged ones, which stay. Returns where the next
+ * page starts, or null after the last.
+ */
 function endPage(
 	target: unknown,
 	tx: SqlTransaction,
@@ -68,21 +73,46 @@ function endPage(
 	owner: string,
 	cause: NativeOutboxVoidReason,
 	after: string,
+	damaged: string[],
 ): string | null {
 	const rows = tx.all<Candidate>(sql, [owner, after]);
 	let last = after;
 	for (const row of rows.slice(0, OUTBOX_WITHDRAW_PAGE_SIZE)) {
 		if (row.id === null) continue;
 		last = row.id;
-		withdrawNativeOutboxTarget(target, tx, scope, last, reasonOf(row, cause));
+		const outcome = withdrawNativeOutboxTarget(target, tx, scope, last, reasonOf(row, cause));
+		// The log names an item by its id, so one whose id is damaged can't be ended.
+		if (outcome === "damaged" && Ulid.safeParse(last).success) damaged.push(last);
 	}
 	return rows.length > OUTBOX_WITHDRAW_PAGE_SIZE && last !== after ? last : null;
 }
 
-/** Goes through all pages twice, because a read that failed only once looks like damage. */
-function eachPage(end: (after: string) => string | null): void {
-	for (let round = 0; round < 2; round++)
-		for (let next: string | null = ""; next !== null; ) next = end(next);
+/** Works in a write of its own each time, or always in the caller's. */
+type Write = <T>(work: (tx: SqlTransaction, scope: WorkScope) => T) => T;
+
+/**
+ * Ends all of an owner's items. It goes through all pages twice, because a read that failed only once
+ * looks like damage. What is still damaged then ends for good.
+ */
+function endItems(
+	target: unknown,
+	write: Write,
+	sql: string,
+	owner: string,
+	cause: NativeOutboxVoidReason,
+): void {
+	let damaged: string[] = [];
+	const endNext = (after: string): string | null =>
+		write((tx, scope) => endPage(target, tx, scope, sql, owner, cause, after, damaged));
+	for (let round = 0; round < 2; round++) {
+		damaged = [];
+		for (let next: string | null = ""; next !== null; ) next = endNext(next);
+	}
+	for (const sent of [false, true])
+		for (let from = 0; from < damaged.length; from += OUTBOX_WITHDRAW_PAGE_SIZE) {
+			const page = damaged.slice(from, from + OUTBOX_WITHDRAW_PAGE_SIZE);
+			write((tx, scope) => endDamagedNativeOutboxTarget(target, tx, scope, page, sent));
+		}
 }
 
 /**
@@ -99,7 +129,7 @@ function endAll(
 	cause: NativeOutboxVoidReason,
 ): void {
 	joinNativeOutboxTarget(target, tx, (joined, scope) =>
-		eachPage((after) => endPage(target, joined, scope, sql, owner, cause, after)),
+		endItems(target, (work) => work(joined, scope), sql, owner, cause),
 	);
 }
 
@@ -113,12 +143,9 @@ export function endNativePluginSends(target: unknown): PluginSendsEnd {
 	const cause = "plugin_quarantined";
 	return Object.freeze({
 		switchedOff: ({ pluginInstanceId }: { readonly pluginInstanceId: string }): void => {
-			const owner = id(pluginInstanceId);
-			eachPage((after) =>
-				writeNativeOutboxTarget(target, (tx, scope) =>
-					endPage(target, tx, scope, OF_PLUGIN, owner, cause, after),
-				),
-			);
+			const owner = id(pluginInstanceId),
+				write: Write = (work) => writeNativeOutboxTarget(target, work);
+			endItems(target, write, OF_PLUGIN, owner, cause);
 		},
 		surfaceReplaced: (tx: SqlTransaction, pluginInstanceId: string): void =>
 			endAll(target, tx, OF_PLUGIN, id(pluginInstanceId), cause),
