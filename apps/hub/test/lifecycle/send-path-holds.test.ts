@@ -14,6 +14,7 @@ import type { StartOptions } from "./send-path-fixture.ts";
 
 requireLoopbackNetworkGuard();
 const { MINUTE, SECOND, SendHub } = await import("./send-path-fixture.ts");
+const { tamper } = await import("../outbox/claim-fixture.ts");
 const { credential, credentialOf } = await import("../outbox/claim-port-fixture.ts");
 const { observe } = await import("../outbox/scheduler-fixture.ts");
 const { EventLog } = await import("../../src/events/log.ts");
@@ -229,6 +230,21 @@ it.each([
 	expect(news(item).entries).toEqual([]);
 });
 
+it("notes once that a damaged id holds the account, in an event without ids", async () => {
+	const item = await hub.approve("at"),
+		{ entries, events } = notice(item, "data", "account");
+	news(item);
+	hub.alter(
+		`PRAGMA foreign_keys=OFF; UPDATE outbox SET id='${"!".repeat(26)}' WHERE id='${item.id}'`,
+	);
+	const run = await hub.start();
+	await hub.pass(until(item.notBefore) + 20 * SECOND);
+	expect(run.path.holds()).toEqual([expect.objectContaining({ kind: "data", scope: "account" })]);
+	expect(news(item)).toEqual({ entries, events: [{ ...(events[0] as object), ids: [] }] });
+	await hub.pass(2 * MINUTE);
+	expect(news(item)).toEqual(NOTHING);
+});
+
 /** The provider can't say yet that the item is due, so nothing holds it, and it goes on waiting. */
 const EARLY = -MINUTE;
 it.each([
@@ -293,6 +309,26 @@ it.each([
 	},
 );
 
+it("adds nothing to a damaged log, names the failure, and notes the hold once when the log is right again", async () => {
+	const item = await hub.approve("at"),
+		{ change } = unread(item);
+	news(item);
+	const run = await hub.start({ ...(change && { change }) });
+	await hub.pass(until(item.notBefore) - 20 * SECOND);
+	tamper(hub.f, "audit_events", "SET at=at+1 WHERE seq=2");
+	await hub.pass(2 * MINUTE);
+	const meanwhile = news(item);
+	tamper(hub.f, "audit_events", "SET at=at-1 WHERE seq=2");
+	expect(run.path.holds()).toEqual([expect.objectContaining({ kind: "read", scope: "item" })]);
+	expect(meanwhile).toEqual(NOTHING);
+	expect(run.errors).toEqual(["SCHEDULER_STORE"]);
+
+	await hub.pass(20 * SECOND);
+	expect(news(item)).toEqual(notice(item, "read", "item"));
+	await hub.pass(MINUTE);
+	expect(news(item)).toEqual(NOTHING);
+});
+
 it.each([
 	["read", "item", unread],
 	["skew", "account", skewed],
@@ -319,4 +355,29 @@ it.each([
 	await hub.pass(MINUTE);
 	expect([...(first.chat?.requests ?? []), ...(next.chat?.requests ?? [])]).toEqual([item.id]);
 	expect(news(item).entries).toEqual([]);
+});
+
+it("doesn't enter a hold again that outlasts the hub, even when the first notice after the start fails", async () => {
+	const item = await hub.approve("at"),
+		{ change } = unread(item),
+		options = { ...(change && { change }) },
+		{ entries, events } = notice(item, "read", "item");
+	news(item);
+	const first = await hub.start(options);
+	await hub.pass(until(item.notBefore) + 20 * SECOND);
+	expect(news(item)).toEqual({ entries, events });
+	await first.lifecycle.stop("shutdown");
+
+	const session = await hub.reopen();
+	hub.alter(
+		"CREATE TRIGGER dytest_fault BEFORE INSERT ON events WHEN NEW.data_class='hub.state' BEGIN SELECT RAISE(ABORT,'DYTEST fault'); END",
+	);
+	const next = await hub.start({ ...options, session });
+	await hub.pass(MINUTE);
+	expect(news(item)).toEqual(NOTHING);
+	expect(next.errors).toEqual(["SCHEDULER_STORE"]);
+
+	hub.alter("DROP TRIGGER dytest_fault");
+	await hub.pass(MINUTE);
+	expect(news(item)).toEqual({ entries: [], events });
 });
