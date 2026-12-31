@@ -221,6 +221,7 @@ test("works from the keyboard in a narrow window", async ({ view }) => {
 for (const [width, height] of [
 	[1200, 820],
 	[1008, 670],
+	[1200, 641],
 ] as const)
 	test(`shows the question with its button in ${width} by ${height} pixels`, async ({ view }) => {
 		await view.setViewportSize({ width, height });
