@@ -278,6 +278,10 @@ The command first checks that the clauses leave nothing else of the step out, an
 that each named test belongs to a workspace package and runs on all three targets.
 It refuses a test that stands behind a condition, and a file with a test that is
 switched off, has a tag that leaves out a target or returns early by platform.
+It also refuses the suites of a package whose own `vitest.config.ts` chooses
+tests. The hub's may, in exactly the lines that share its tests between two CI
+jobs: the command gives no suite their variable, `DRAFTYAK_HUB_MAIL_TESTS`, so
+they leave nothing out.
 
 It then runs one package at a time through that package's own `test` or
 `test:heavy` script, for at most 15 or 45 minutes each. It needs a clean checkout,

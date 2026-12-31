@@ -11,7 +11,8 @@ const forever = () => setInterval(() => {}, 1000);
 function run() {
 	const [, name, , , script, ...files] = args;
 	const { file = {}, report = {}, code = 0, git = [], litter, hang, kill } = endings[name] ?? {};
-	note({ args, strictSkips: process.env.DRAFTYAK_STRICT_SKIPS });
+	const { DRAFTYAK_STRICT_SKIPS: strictSkips, DRAFTYAK_HUB_MAIL_TESTS: mailTests } = process.env;
+	note({ args, strictSkips, mailTests });
 	for (const command of git) execFileSync("git", command, { stdio: "ignore" });
 	if (litter) writeFileSync(litter, "");
 	if (kill) process.kill(process.pid, "SIGKILL");

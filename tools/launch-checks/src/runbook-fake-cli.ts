@@ -20,6 +20,7 @@ import { fakeCommand, readRunbookReport, runbookFile, targets } from "./runbook.
 import { callerArguments, git, readCheckout, repositoryRoot } from "./runbook-cli.ts";
 import {
 	checkRunbookSuites,
+	hubMailTests,
 	type RunEnd,
 	type RunFault,
 	runFaults,
@@ -132,6 +133,18 @@ async function runLimited(
 	}
 }
 
+/** The caller's environment, without what could leave a suite out or run a reserved one. */
+function suiteEnv(counts: string): NodeJS.ProcessEnv {
+	// Windows takes every spelling of a name in capitals and small letters for the same one.
+	const kept = Object.entries(process.env).filter(([name]) => name.toUpperCase() !== hubMailTests);
+	return windowsChildEnv({
+		...Object.fromEntries(kept),
+		...withoutReservedTests(process.env),
+		DRAFTYAK_STRICT_SKIPS: "1",
+		DRAFTYAK_TEST_COUNTS_DIR: counts,
+	});
+}
+
 /** Runs suites through their package's own script and holds the result against their counts. */
 async function runSuites(root: string, run: SuiteRun, settings: RunSettings): Promise<RunFault[]> {
 	const { owner, script, files } = run;
@@ -145,12 +158,7 @@ async function runSuites(root: string, run: SuiteRun, settings: RunSettings): Pr
 				args: [...args, "--filter", owner.name, "--fail-if-no-match", "run", script, ...inPackage],
 			},
 			root,
-			windowsChildEnv({
-				...process.env,
-				...withoutReservedTests(process.env),
-				DRAFTYAK_STRICT_SKIPS: "1",
-				DRAFTYAK_TEST_COUNTS_DIR: counts,
-			}),
+			suiteEnv(counts),
 			settings.limits[script],
 		);
 		const reports = readdirSync(counts).map(

@@ -152,6 +152,7 @@ interface Ending {
 interface Call {
 	readonly args?: readonly string[];
 	readonly strictSkips?: string;
+	readonly mailTests?: string;
 	readonly pid?: number;
 	readonly ended?: string;
 }
@@ -264,6 +265,19 @@ test("runs the slow suites when asked", async () => {
 		["test:heavy", "test/slow.heavy.test.ts"],
 	]);
 	expect(results()).toMatchObject({ results: [row(4, "fake-passed")] });
+});
+
+test.each([
+	{ name: "DRAFTYAK_HUB_MAIL_TESTS", value: "only" },
+	{ name: "DRAFTYAK_HUB_MAIL_TESTS", value: "false" },
+	{ name: "draftyak_Hub_mail_tests", value: "only" },
+	{ name: "draftyak_Hub_mail_tests", value: "false" },
+])("runs every suite whole, though its caller has $name at $value", async ({ name, value }) => {
+	vi.stubEnv(name, value);
+	expect((await run([root, "--report", report, "--slow", "--step", "4"])).code).toBe(0);
+	const started = calls().filter(({ args }) => args);
+	expect(started.map(({ mailTests }) => mailTests)).toEqual([undefined, undefined]);
+	expect(process.env[name]).toBe(value);
 });
 
 test.each<{ name: string; ending: Ending; limit?: number; reason: string }>([

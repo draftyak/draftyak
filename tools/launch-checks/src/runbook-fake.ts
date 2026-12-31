@@ -40,11 +40,33 @@ const returnsEarly = /\bif \([^;{}]*\bplatform\b[^;{}]*\)\s*(?:\{[^{}]*)?\bretur
 // condition, a test can be missing on some targets, and no run there would tell.
 const plainSuite =
 	/^(?:(?:describe|suite)(?:\.(?:each|for|concurrent|sequential))*\(|(?:async )?\([^()]*\) => \{$)/;
-const ownSelection = /\b(?:include|exclude|dir|testNamePattern|tagsFilter)\b/;
+/** Shares the hub's unit tests between two CI jobs. Without it a run leaves none of them out. */
+export const hubMailTests = "DRAFTYAK_HUB_MAIL_TESTS";
+const ownSelection = new RegExp(
+	String.raw`\b(?:include|exclude|dir|testNamePattern|tagsFilter|${hubMailTests})\b`,
+);
+// The only lines that may choose tests, word for word and in the hub's config alone. They do nothing
+// without their variable, and the runner gives it to no suite. Any other line could leave a named
+// suite out, even on another target than the one where the suites run.
+const hubMailLines: readonly string[] = [
+	`// share the unit tests: with ${hubMailTests} at false one leaves these out, and at only the`,
+	'const mail = "test/{outbox,sync}/**";',
+	`\tconst mailTests = env.mode === "test" ? process.env.${hubMailTests} : undefined;`,
+	"\t// The same folders, written out: the reserved gate takes no name for an include.",
+	'\tif (mailTests === "only") config.test.include = ["test/{outbox,sync}/**/*.test.{ts,tsx}"];',
+	'\tif (mailTests === "false") config.test.exclude = [...(config.test.exclude ?? []), mail];',
+];
 
 function scriptFor(file: string): SuiteScript | undefined {
 	const tier = testTier(file);
 	return tier === null ? undefined : tierScripts[tier];
+}
+
+/** Whether a package's own Vitest config may leave one of its tests out. */
+function choosesTests(folder: string, config: string): boolean {
+	const lines = config.split("\n");
+	const known = folder === "apps/hub" && hubMailLines.every((line) => lines.includes(line));
+	return lines.some((line) => ownSelection.test(line) && !(known && hubMailLines.includes(line)));
 }
 
 /** Each clause stands once in the step's text, and all of them together leave none of it out. */
@@ -80,7 +102,7 @@ function suiteProblems(file: string, titles: readonly string[], source: SuiteSou
 	const script = scriptFor(file);
 	if (!script || !/^vitest run(?: |$)/.test(owner.scripts[script] ?? ""))
 		return ["isn't run by its package's test or test:heavy script"];
-	if (ownSelection.test(source.text(`${owner.folder}/vitest.config.ts`) ?? ""))
+	if (choosesTests(owner.folder, source.text(`${owner.folder}/vitest.config.ts`) ?? ""))
 		return ["may be left out by its package's own Vitest config"];
 	const text = source.text(file);
 	if (text === undefined) return ["isn't a tracked file"];
