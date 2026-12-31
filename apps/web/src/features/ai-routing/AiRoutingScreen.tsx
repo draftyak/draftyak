@@ -595,6 +595,11 @@ export function AiRoutingScreen({
 				address only leads somewhere else for a while, your permission waits until it leads back.
 				Stopping needs no PIN.
 			</p>
+			<p>
+				Each AI provider works through a plugin that comes with DraftYak. Turn that plugin on once
+				under Plugins in the desktop app, with your PIN. Until then your hub can't write a draft
+				with that provider.
+			</p>
 			{!can.approvalWindow && (
 				<p>
 					This page is open without the approval window of the DraftYak desktop app. Use that app to

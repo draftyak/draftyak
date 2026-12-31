@@ -1106,6 +1106,9 @@ describe("adding a provider", () => {
 		expect(document.body.textContent).toContain(
 			"This page is open without the approval window of the DraftYak desktop app.",
 		);
+		expect(document.body.textContent).toContain(
+			"Turn that plugin on once under Plugins in the desktop app, with your PIN.",
+		);
 		expect(screen.queryByRole("button", { name: /^(?:Allow|Enter the key)/ })).toBeNull();
 		expect(screen.queryByRole("button", { name: /(?:Messages|Responses) API$/ })).toBeNull();
 		expect(openAddProvider({ plugin: "ai-messages-api", mode: "api-key" })).toBe(false);

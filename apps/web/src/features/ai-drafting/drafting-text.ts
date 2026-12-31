@@ -69,7 +69,8 @@ const ASK_REFUSALS = {
 	DISABLED: "When you asked, this account's AI provider was turned off.",
 	MODEL_MISSING: "When you asked, no model was chosen for this account's AI provider.",
 	KEY_MISSING: "When you asked, this account's AI provider had no key.",
-	PLUGIN_OFF: "When you asked, the plugin of this account's AI provider was turned off.",
+	PLUGIN_OFF:
+		"The plugin of this account's AI provider wasn't turned on when you asked. Turn it on once under Plugins in the DraftYak desktop app, then ask again.",
 	CONSENT_MISSING:
 		"When you asked, you hadn't agreed that this account's messages may go to its AI provider.",
 	ACCOUNT_INACTIVE: "When you asked, this account was paused, disconnected or signed out.",

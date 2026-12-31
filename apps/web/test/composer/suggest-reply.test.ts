@@ -800,7 +800,7 @@ describe("when nothing is started", () => {
 		["refused", "DISABLED", "this account's AI provider was turned off"],
 		["refused", "MODEL_MISSING", "no model was chosen for this account's AI provider"],
 		["refused", "KEY_MISSING", "this account's AI provider had no key"],
-		["refused", "PLUGIN_OFF", "the plugin of this account's AI provider was turned off"],
+		["refused", "PLUGIN_OFF", "Turn it on once under Plugins in the DraftYak desktop app"],
 		["refused", "CONSENT_MISSING", "you hadn't agreed that this account's messages may go"],
 		["refused", "ACCOUNT_INACTIVE", "this account was paused, disconnected or signed out"],
 		[
