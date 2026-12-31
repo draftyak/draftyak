@@ -372,9 +372,8 @@ describe("prepared native backup authority reset", () => {
 			const { fixture, token } = await prepared(true);
 			const before = fixture.before!;
 			const oldRows = new Map(before.outbox.map((row) => [row.id, row]));
-			const oldFresh = oldRows.get(FRESH_PENDING_PROPOSAL);
-			if (!oldFresh) throw new Error("Original pending archive row missing");
-			expect(oldRows.get(EXPIRED_PENDING_PROPOSAL)?.state).toBe("PENDING_APPROVAL");
+			for (const id of [EXPIRED_PENDING_PROPOSAL, FRESH_PENDING_PROPOSAL])
+				expect(oldRows.get(id)?.state).toBe("PENDING_APPROVAL");
 			expect(oldRows.get(APPROVED_PROPOSAL)?.state).toBe("APPROVED");
 			expect(oldRows.get(SCHEDULED_PROPOSAL)?.state).toBe("SCHEDULED");
 			await fixture.track(api.resetNativeBackupAuthority(token, NEW_PIN));
@@ -384,9 +383,9 @@ describe("prepared native backup authority reset", () => {
 			expect(state.pinVersion).toBe(before.pinVersion + 1);
 			expect(state.bootstrap).toBe(0);
 			const rows = new Map(state.outbox.map((row) => [row.id, row]));
-			expect(rows.get(FRESH_PENDING_PROPOSAL)).toEqual(oldFresh);
 			for (const [id, next, reason] of [
 				[EXPIRED_PENDING_PROPOSAL, "EXPIRED", null],
+				[FRESH_PENDING_PROPOSAL, "NEEDS_REAPPROVAL", "restored"],
 				[APPROVED_PROPOSAL, "NEEDS_REAPPROVAL", "restored"],
 				[SCHEDULED_PROPOSAL, "NEEDS_REAPPROVAL", "restored"],
 			] as const) {
@@ -407,22 +406,23 @@ describe("prepared native backup authority reset", () => {
 				if (!draft) throw new Error("Original archived draft missing");
 				expect(JSON.parse(String(draft.payload)).lockId).toBeNull();
 			}
-			const pending = JSON.parse(String(oldFresh.payload));
-			expect(state.drafts.find((row) => row.id === pending.draftId)).toEqual(
-				before.drafts.find((row) => row.id === pending.draftId),
-			);
 			expect(state.draftRevisions).toEqual(before.draftRevisions);
 			const events = state.events.slice(before.events.length);
 			expect(events.map(({ kind, ids }) => ({ kind, ids }))).toEqual([
 				{ kind: "accounts.changed", ids: JSON.stringify([FULL_EMAIL_ACCOUNT]) },
 				{ kind: "accounts.changed", ids: JSON.stringify([FULL_CHAT_ACCOUNT]) },
-				...[EXPIRED_PENDING_PROPOSAL, APPROVED_PROPOSAL, SCHEDULED_PROPOSAL].map((id) => ({
+				...[
+					EXPIRED_PENDING_PROPOSAL,
+					FRESH_PENDING_PROPOSAL,
+					APPROVED_PROPOSAL,
+					SCHEDULED_PROPOSAL,
+				].map((id) => ({
 					kind: "outbox.changed",
 					ids: JSON.stringify([id]),
 				})),
 			]);
 			expect(state.auditEvents.filter((row) => row.action === "outbox.expired")).toHaveLength(1);
-			expect(state.auditEvents.filter((row) => row.action === "outbox.restored")).toHaveLength(2);
+			expect(state.auditEvents.filter((row) => row.action === "outbox.restored")).toHaveLength(3);
 			await fixedRefusal(api.resetNativeBackupAuthority(token, NEW_PIN));
 		}),
 	);
@@ -1129,7 +1129,7 @@ describe("prepared native backup authority reset", () => {
 				state.approvals.every((row) => row.consumed_at !== null || row.voided_at !== null),
 			).toBe(true);
 			const added = state.events.slice(before.events.length);
-			expect(added).toHaveLength(6);
+			expect(added).toHaveLength(7);
 			expect(added.at(-1)).toMatchObject({
 				user_id: OWNER,
 				account_id: FULL_CHAT_ACCOUNT,
@@ -1517,10 +1517,7 @@ describe("prepared native backup authority reset", () => {
 			expect(state.outbox.find((row) => row.id === EXPIRED_PENDING_PROPOSAL)?.state).toBe(
 				"EXPIRED",
 			);
-			expect(state.outbox.find((row) => row.id === FRESH_PENDING_PROPOSAL)).toEqual(
-				before.outbox.find((row) => row.id === FRESH_PENDING_PROPOSAL),
-			);
-			for (const id of [APPROVED_PROPOSAL, SCHEDULED_PROPOSAL])
+			for (const id of [FRESH_PENDING_PROPOSAL, APPROVED_PROPOSAL, SCHEDULED_PROPOSAL])
 				expect(state.outbox.find((row) => row.id === id)?.state).toBe("NEEDS_REAPPROVAL");
 			// Completion of this storage predicate coexists with unresolved in-flight DATA.
 			expect(

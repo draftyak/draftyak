@@ -1204,7 +1204,7 @@ describe("after a restore", () => {
 		expect(everything(f)).toEqual(restored);
 	});
 
-	it("ended items stay as they are, and approved ones need a new approval", async () => {
+	it("ended items stay as they are, and waiting and approved ones need a new approval", async () => {
 		const s = await setup(),
 			{ f } = s,
 			expected: Record<string, readonly [string, string | null]> = {};
@@ -1213,11 +1213,13 @@ describe("after a restore", () => {
 			finish(s, item.id, attempt);
 			expected[item.id] = [state, stateReason];
 		}
-		const pending = proposal(f, { channel: "chat" });
-		expected[pending.id] = ["PENDING_APPROVAL", null];
-		for (const kind of ["now", "at"] as const)
-			expected[(await approve(f, kind, { channel: "chat" })).id] = ["NEEDS_REAPPROVAL", "restored"];
-		expect(restore(s)).toEqual([2, 0]);
+		for (const { id } of [
+			proposal(f, { channel: "chat" }),
+			await approve(f, "now", { channel: "chat" }),
+			await approve(f, "at", { channel: "chat" }),
+		])
+			expected[id] = ["NEEDS_REAPPROVAL", "restored"];
+		expect(restore(s)).toEqual([3, 0]);
 		for (const [id, [state, stateReason]] of Object.entries(expected))
 			expect(record(s, id)).toMatchObject({ state, stateReason });
 	});

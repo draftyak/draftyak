@@ -38,7 +38,9 @@ const { WorkDatabase } = await import("../../src/jobs/database.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
 const { nativeTickPorts } = await import("../../src/outbox/native-tick.ts");
-const { joinNativeOutboxTarget } = await import("../../src/outbox/propose.ts");
+const { joinNativeOutboxTarget, resetNativeOutboxProposalsForRestoreInTransaction } = await import(
+	"../../src/outbox/propose.ts"
+);
 const { endNativeAccountSends, endNativePluginSends, OUTBOX_WITHDRAW_PAGE_SIZE } = await import(
 	"../../src/outbox/void-triggers.ts"
 );
@@ -558,6 +560,27 @@ it("is found by the sweep although the row of another account is damaged", async
 		tx.run("DELETE FROM main.credentials WHERE owner_id=?", [gone.binding.accountId]);
 	});
 	expect(sweep(hub).page(null).ids).toEqual([gone.id]);
+});
+
+it("leaves an item alone that a restore ended, although its account may only read", async () => {
+	const hub = await setup(),
+		{ f } = hub.p,
+		items = [
+			await open(hub, "PENDING_APPROVAL"),
+			await open(hub, "APPROVED"),
+			await open(hub, "SCHEDULED"),
+		],
+		found = () => [...sweep(hub).page(null).ids].sort(),
+		states = () => items.map(({ id }) => stateOf(hub, id));
+	for (const { binding } of items)
+		f.replaceAccount(binding.accountId, (value) => ({ ...value, mode: "read_only" }));
+	expect(found()).toEqual(items.map(({ id }) => id).sort());
+	f.native.store.write((tx) => resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx));
+	const restored = items.map(() => voided("restored"));
+	expect(states()).toEqual(restored);
+	expect(found()).toEqual([]);
+	for (const { id } of items) expect(sweep(hub).expire(id)).toBe(false);
+	expect(states()).toEqual(restored);
 });
 
 describe("more items than one page", () => {

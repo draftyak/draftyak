@@ -455,6 +455,7 @@ const proposalStates: State[] = [
 	"SUPERSEDED",
 	"EXPIRED",
 ];
+const endedByRestore: readonly State[] = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED"];
 const caseArbitrary = fc.record({
 	selected: fc.constantFrom<State>("APPROVED", "SCHEDULED"),
 	extra: fc.array(fc.constantFrom(...proposalStates), { maxLength: 2 }),
@@ -580,7 +581,7 @@ function exercise(f: Fixture, generated: GeneratedCase): void {
 			}
 			const selected =
 				operation === "restore"
-					? row.state === "APPROVED" || row.state === "SCHEDULED"
+					? endedByRestore.includes(row.state)
 					: row.state === "PENDING_APPROVAL" && f.wall >= row.expiresAt;
 			if (selected) {
 				proposals.set(id, {

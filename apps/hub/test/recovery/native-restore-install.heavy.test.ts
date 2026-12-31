@@ -228,7 +228,7 @@ it("holds nothing approved, claimable or connected from the archive", async () =
 			expect(
 				column("SELECT DISTINCT state AS value FROM main.outbox ORDER BY state"),
 				"proposals",
-			).toEqual(["EXPIRED", "NEEDS_REAPPROVAL", "PENDING_APPROVAL"]);
+			).toEqual(["EXPIRED", "NEEDS_REAPPROVAL"]);
 			expect(
 				column(
 					"SELECT id AS value FROM main.approvals WHERE consumed_at IS NULL AND voided_at IS NULL",
