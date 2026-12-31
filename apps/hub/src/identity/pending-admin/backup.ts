@@ -69,6 +69,8 @@ export interface BackupDeliveriesOptions {
 	readonly operations: NativeBackupOperations;
 	readonly authorizer: Authorizer;
 	readonly clock: TimerClock;
+	/** Names the first message and the first approval that a restore of the hub would refuse. */
+	readonly damaged: (tx: SqlTransaction) => Readonly<Record<string, string>> | undefined;
 }
 
 type Signer = Pick<DeviceGrant, "deviceId" | "userId" | "epoch" | "approvalKey">;
@@ -106,7 +108,7 @@ const same = (left: Signer, right: Signer): boolean =>
 	left.approvalKey === right.approvalKey;
 
 export function createBackupDeliveries(options: BackupDeliveriesOptions): BackupDeliveries {
-	const { session, operations, authorizer, clock } = options;
+	const { session, operations, authorizer, clock, damaged } = options;
 	const { store, audit } = session;
 	let current: Delivery | undefined;
 	let making: Promise<void> = Promise.resolve();
@@ -163,15 +165,22 @@ export function createBackupDeliveries(options: BackupDeliveriesOptions): Backup
 	const record = (what: "made" | "fetched" | "expired" | "failed", id: string, device?: string) => {
 		const at = sample(clock).wall;
 		write.call(store, (tx: SqlTransaction) => {
-			// The steps of the making check only the end of the log; the offer needs all of it to hold.
-			if (what === "made") verifyWhole.call(audit, tx);
-			append.call(audit, tx, {
-				id: newId(at),
-				at,
-				action: `admin.data_backup.${what}`,
-				actor: device === undefined ? { kind: "hub", id: null } : { kind: "device", id: device },
-				refs: { operation: id },
-			});
+			const say = (action: typeof what | "unusable", refs: Readonly<Record<string, string>> = {}) =>
+				append.call(audit, tx, {
+					id: newId(at),
+					at,
+					action: `admin.data_backup.${action}`,
+					actor: device === undefined ? { kind: "hub", id: null } : { kind: "device", id: device },
+					refs: { operation: id, ...refs },
+				});
+			if (what === "made") {
+				// The steps of the making check only the end of the log; the offer needs all of it to hold.
+				verifyWhole.call(audit, tx);
+				// It is kept all the same: nothing else holds the rest of the hub's data.
+				const refs = damaged(tx);
+				if (refs) say("unusable", refs);
+			}
+			say(what);
 		});
 	};
 	const note = (what: "expired" | "failed", id: string): void => {

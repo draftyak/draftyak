@@ -11,6 +11,7 @@ import { newId } from "../kernel/ids.ts";
 import { MasterKey } from "../kernel/master-key.ts";
 import { readStamp } from "../store/read-stamp.ts";
 import { HubStore, type SqlReader, type SqlTransaction } from "../store/store.ts";
+import { endOfDamaged } from "./damaged-end.ts";
 
 export class ApprovalRestoreError extends Error {
 	readonly code = "APPROVAL_RESTORE_UNAVAILABLE";
@@ -257,6 +258,59 @@ export class NativeApprovalRestore {
 		this.#check(tx, saved);
 		if (canonicalize(saved) !== canonicalize(value)) refused();
 	}
+	/**
+	 * What the log says of an approval that can't be verified. One that was damaged and has ended has
+	 * nothing left to restore, unless its row says that it still counts. One whose message was damaged
+	 * and has ended ends with it: this returns that message. Any other refuses.
+	 */
+	#endsWith(tx: SqlTransaction, { id, consumed_at, voided_at }: Row): string | undefined {
+		if (endOfDamaged(this.#audit, tx, "approval", id) === "approval.lapsed")
+			return consumed_at === null && voided_at === null ? refused() : undefined;
+		const last = apply(lookup, this.#audit, [tx, id]).get<{ action: string; outbox: string }>(
+			"SELECT action,json_extract(refs,'$.outbox') AS outbox FROM main.audit_events NOT INDEXED WHERE action LIKE 'approval.%' AND json_extract(refs,'$.approval')=? ORDER BY seq DESC LIMIT 1",
+			[id],
+		);
+		if (
+			last?.action !== "approval.accepted" ||
+			endOfDamaged(this.#audit, tx, "outbox", last.outbox) === undefined
+		)
+			refused();
+		return last.outbox;
+	}
+	/** Ends an approval that can't be verified, by its id alone. Its row stays unsigned. */
+	#endDamaged(tx: SqlTransaction, id: string, outbox: string, at: number): void {
+		// The second entry also outdates every earlier copy of the row, for good.
+		for (const action of ["approval.damaged", "approval.lapsed"])
+			apply(append, this.#audit, [
+				tx,
+				{
+					id: newId(at),
+					at,
+					action,
+					actor: { kind: "hub", id: null },
+					refs: { approval: id, outbox },
+				},
+			]);
+		tx.run(
+			`UPDATE main.approvals SET voided_at=max(?,accepted_at),void_reason='restored'
+ WHERE id=? AND accepted_at<=9007199254740991 AND consumed_at IS NULL AND voided_at IS NULL`,
+			[at, id],
+		);
+		this.#reader(tx);
+	}
+	/** Ends one approval that nobody can use any more, and says whether that changed anything. */
+	#end(tx: SqlTransaction, row: Row, at: number): boolean {
+		try {
+			this.#check(tx, row);
+		} catch {
+			const outbox = this.#endsWith(tx, row);
+			if (outbox !== undefined) this.#endDamaged(tx, row.id, outbox, at);
+			return outbox !== undefined;
+		}
+		if (row.consumed_at !== null || row.voided_at !== null) return false;
+		this.#one(tx, row, at);
+		return true;
+	}
 	/** The fixed receiver must propagate failure through its entire original Store.write. */
 	resetInTransaction(tx: SqlTransaction): number {
 		try {
@@ -279,12 +333,8 @@ export class NativeApprovalRestore {
 					const row =
 						tx.get<Row>(`SELECT ${projection} FROM main.approvals WHERE id=?`, [selected.id]) ??
 						refused();
-					this.#check(tx, row);
 					if (row.id <= after) refused();
-					if (row.consumed_at === null && row.voided_at === null) {
-						this.#one(tx, row, at);
-						if (!Number.isSafeInteger(++changed)) refused();
-					}
+					if (this.#end(tx, row, at) && !Number.isSafeInteger(++changed)) refused();
 					after = row.id;
 				}
 				if (rows.length < 128) break;
@@ -301,6 +351,31 @@ export class NativeApprovalRestore {
 		} catch {
 			throw new ApprovalRestoreError();
 		}
+	}
+	/**
+	 * Names the first approval that would make a restore of a backup made now refuse, as a ref of the
+	 * log. An approval whose id can't be read has no name. Reads only.
+	 */
+	damagedInTransaction(tx: SqlTransaction): { readonly approval?: string } | undefined {
+		this.#reader(tx);
+		const refuses = (id: string): boolean => {
+			try {
+				const row =
+					tx.get<Row>(`SELECT ${projection} FROM main.approvals WHERE id=?`, [id]) ?? refused();
+				try {
+					this.#check(tx, row);
+				} catch {
+					this.#endsWith(tx, row);
+				}
+				return false;
+			} catch {
+				return true;
+			}
+		};
+		// Asked twice, because a read that failed only once looks like damage.
+		for (const { id } of tx.all<{ id: string }>("SELECT id FROM main.approvals ORDER BY id"))
+			if (refuses(id) && refuses(id)) return Ulid.safeParse(id).success ? { approval: id } : {};
+		return undefined;
 	}
 	/** Releases this wrapper only. The original MasterKey remains owned by its caller. */
 	destroy(): void {
@@ -321,4 +396,12 @@ export function resetNativeApprovalStorageForRestoreInTransaction(
 	)
 		refused();
 	return apply(reset, target, [tx]);
+}
+const damaged = NativeApprovalRestore.prototype.damagedInTransaction;
+/** Whether a restore of a backup made now would refuse an approval, and which one comes first. */
+export function damagedNativeApprovalForRestoreInTransaction(
+	target: NativeApprovalRestore,
+	tx: SqlTransaction,
+): { readonly approval?: string } | undefined {
+	return apply(damaged, target, [tx]);
 }

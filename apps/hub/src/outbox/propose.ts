@@ -7,7 +7,7 @@ import type { Account } from "@draftyak/protocol/entities/account";
 import { OutboxState, StateReason } from "@draftyak/protocol/entities/outbox";
 import { type Flag, Flags, flagsHash } from "@draftyak/protocol/flags";
 import { canonicalize } from "@draftyak/protocol/jcs";
-import { Sha256Hex } from "@draftyak/protocol/scalars";
+import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
 import { renderLocalWallTime } from "@draftyak/protocol/schedule";
 import { CurrentSendSnapshotV1, contentHash, sendWindow } from "@draftyak/protocol/snapshot";
 import { type AccountRecord, NativeAccounts } from "../accounts/records.ts";
@@ -40,6 +40,7 @@ import {
 	type SqlTransaction,
 } from "../store/store.ts";
 import { requireNativeOutboxCancelPermission } from "./cancel-permission.ts";
+import { endOfDamaged } from "./damaged-end.ts";
 import { ProposalError, refuseProposal as refused } from "./propose-errors.ts";
 import { sendEnding } from "./settle.ts";
 import { readSendAttemptInTransaction } from "./ticket-storage.ts";
@@ -169,6 +170,8 @@ const terminal = new Set<OutboxState>([
 	"SUPERSEDED",
 	"EXPIRED",
 ]);
+/** A restore changes items in these states, so it needs their drafts too. */
+const RESTORED: readonly OutboxState[] = ["PENDING_APPROVAL", "APPROVED", "SCHEDULED", "SENDING"];
 /** Why an open item may be stopped from outside. Every other reason has a path of its own. */
 export const NATIVE_OUTBOX_VOID_REASONS = [
 	"new_reply",
@@ -703,6 +706,17 @@ export class NativeOutboxProposals {
 		// Only an expiry on a running hub has a scope here, and that write has read the log already.
 		apply(this.#scopes.has(tx) ? auditVerifyScope : auditVerify, this.#audit, [tx]);
 	}
+	/** The item's draft is still the one that was frozen for it. */
+	#assertFrozenDraft(tx: SqlTransaction, item: NativeProposalRecord): void {
+		const current = apply(revision.currentInTransaction, this.#revisions, [tx, item.binding]);
+		if (
+			current.lockId !== item.lockId ||
+			current.revision.rev !== item.rev ||
+			current.flagsHash !== item.flagsHash ||
+			current.revision.contentSha256 !== item.revisionContentHash
+		)
+			refused();
+	}
 	#restoreOne(tx: SqlTransaction, loaded: Loaded, expiredAt?: number, revokedAt?: number): void {
 		const revoking = revokedAt !== undefined;
 		// A running hub authenticates the whole chain once around all revoked items, not for each.
@@ -726,14 +740,7 @@ export class NativeOutboxProposals {
 		) {
 			refused();
 		}
-		const current = apply(revision.currentInTransaction, this.#revisions, [tx, before.binding]);
-		if (
-			current.lockId !== before.lockId ||
-			current.revision.rev !== before.rev ||
-			current.flagsHash !== before.flagsHash ||
-			current.revision.contentSha256 !== before.revisionContentHash
-		)
-			refused();
+		this.#assertFrozenDraft(tx, before);
 		const at = Math.max(expiredAt ?? revokedAt ?? this.#now(), before.updatedAt);
 		reader();
 		// The claim that led to a retry consumed the draft lock. One still under way keeps its draft locked.
@@ -830,6 +837,23 @@ export class NativeOutboxProposals {
 		)
 			refused();
 	}
+	/**
+	 * Refuses an item that can't be verified, unless the log says that it was damaged and has ended,
+	 * and its row says the same end. Such an item has nothing left to restore: its row stays as it is.
+	 */
+	#loadForRestore(tx: SqlTransaction, outboxId: string): Loaded | undefined {
+		try {
+			return this.#authenticatedLoad(tx, outboxId) ?? refused();
+		} catch (error) {
+			const end = endOfDamaged(this.#audit, tx, "outbox", outboxId);
+			if (
+				(end === "outbox.cancelled" || end === "outbox.unknown") &&
+				tx.get("SELECT 1 FROM main.outbox WHERE id=? AND state=?", [outboxId, moves[end].state])
+			)
+				return undefined;
+			throw error;
+		}
+	}
 	/** Restriction only; the fixed offline receiver owns this original native transaction. */
 	resetForRestoreInTransaction(tx: SqlTransaction): number {
 		try {
@@ -846,8 +870,8 @@ export class NativeOutboxProposals {
 				for (const row of rows) {
 					const outboxId = id(row.id);
 					if (outboxId <= after) refused();
-					const loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
-					if (["APPROVED", "SCHEDULED", "SENDING"].includes(loaded.record.state)) {
+					const loaded = this.#loadForRestore(tx, outboxId);
+					if (loaded && ["APPROVED", "SCHEDULED", "SENDING"].includes(loaded.record.state)) {
 						this.#restoreOne(tx, loaded);
 						changed = integer(changed + 1, 1);
 					}
@@ -881,8 +905,8 @@ export class NativeOutboxProposals {
 				for (const row of rows) {
 					const outboxId = id(row.id);
 					if (outboxId <= after) refused();
-					const loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
-					if (loaded.record.state === "PENDING_APPROVAL" && at >= loaded.record.expiresAt) {
+					const loaded = this.#loadForRestore(tx, outboxId);
+					if (loaded?.record.state === "PENDING_APPROVAL" && at >= loaded.record.expiresAt) {
 						this.#restoreOne(tx, loaded, at);
 						changed = integer(changed + 1, 1);
 					}
@@ -897,6 +921,31 @@ export class NativeOutboxProposals {
 			this.#abortCurrent();
 			throw error instanceof ProposalError ? error : new ProposalError();
 		}
+	}
+	/**
+	 * Names the first item that would make a restore of a backup made now refuse, as a ref of the log.
+	 * An item whose id can't be read has no name. Reads only.
+	 */
+	damagedForRestoreInTransaction(tx: SqlTransaction): { readonly outbox?: string } | undefined {
+		this.#restoreReader(tx);
+		const refuses = (outboxId: string): boolean => {
+			try {
+				const item = this.#loadForRestore(tx, outboxId)?.record;
+				if (item && RESTORED.includes(item.state)) {
+					this.#assertFrozenDraft(tx, item);
+					// The claim of a send under way has used up the lock, which stays as it is.
+					if (item.state !== "SENDING") this.#assertHeld(tx, item);
+				}
+				return false;
+			} catch {
+				return true;
+			}
+		};
+		// Asked twice, because a read that failed only once looks like damage.
+		for (const { id: outboxId } of tx.all<{ id: string }>("SELECT id FROM main.outbox ORDER BY id"))
+			if (refuses(outboxId) && refuses(outboxId))
+				return Ulid.safeParse(outboxId).success ? { outbox: outboxId } : {};
+		return undefined;
 	}
 	/**
 	 * Restriction only; the caller's own native write has just taken the approver's right. Says how
@@ -2144,6 +2193,7 @@ const original = Object.freeze({
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
+	damagedForRestoreInTransaction: NativeOutboxProposals.prototype.damagedForRestoreInTransaction,
 	returnRevoked: NativeOutboxProposals.prototype.returnRevoked,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
 	view: NativeOutboxProposals.prototype.view,
@@ -2312,6 +2362,13 @@ export function expireNativeOutboxPendingForRestoreInTransaction(
 	tx: SqlTransaction,
 ): number {
 	return apply(original.expirePendingForRestoreInTransaction, actual(target), [tx]);
+}
+/** Whether a restore of a backup made now would refuse a message, and which one comes first. */
+export function damagedNativeOutboxForRestoreInTransaction(
+	target: unknown,
+	tx: SqlTransaction,
+): { readonly outbox?: string } | undefined {
+	return apply(original.damagedForRestoreInTransaction, actual(target), [tx]);
 }
 /**
  * Returns the named items for a new approval, in the write that takes the right from the device that

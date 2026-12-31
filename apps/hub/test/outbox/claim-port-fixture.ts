@@ -4,6 +4,7 @@ import type { CredentialBinding, CredentialValue } from "../../src/credentials/v
 import type { SendClaimOptions } from "../../src/outbox/claim.ts";
 import type { ClaimPort, ClaimRequest, ClaimResult } from "../../src/outbox/scheduler-ports.ts";
 import type { StoredAttempt } from "../../src/outbox/ticket-storage.ts";
+import type { SqlTransaction } from "../../src/store/store.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { Fixture } from "../identity/challenges-fixture.ts";
 import type { ApprovedItem, Kind } from "./claim-fixture.ts";
@@ -17,8 +18,17 @@ const { CredentialVault } = await import("../../src/credentials/vault.ts");
 const { evaluateSendPolicies } = await import("../../src/extensions/policy.ts");
 const { newId } = await import("../../src/kernel/ids.ts");
 const { createSendClaims } = await import("../../src/outbox/claim.ts");
+const {
+	expireNativeOutboxPendingForRestoreInTransaction,
+	resetNativeOutboxProposalsForRestoreInTransaction,
+} = await import("../../src/outbox/propose.ts");
+const { NativeApprovalRestore, resetNativeApprovalStorageForRestoreInTransaction } = await import(
+	"../../src/outbox/restore-approvals.ts"
+);
 const { checkClaimWindow, secondClock } = await import("../../src/outbox/scheduler-rules.ts");
-const { SendTicketStorage } = await import("../../src/outbox/ticket-storage.ts");
+const { resetSendTicketStorageForRestore, SendTicketStorage } = await import(
+	"../../src/outbox/ticket-storage.ts"
+);
 const { NativeRawStore, RAW_CONTENT_MIGRATIONS } = await import("../../src/sync/raw-store.ts");
 
 export type Channel = "email" | "chat";
@@ -307,4 +317,24 @@ export function attemptOf(
 		const row = attempts.find(tx, "outbox_id", outboxId);
 		return row && { ...attempts.payload(row), id: row.id, state: row.state, body: row.body };
 	});
+}
+/** What a restored backup of the hub does with its messages, their sends and their approvals. */
+export function restored(
+	{ f, options: { attempts } }: PortFixture,
+	/** Changes the backup before that. */
+	first: (tx: SqlTransaction) => void = () => {},
+): void {
+	const { store, audit, key } = f.native,
+		held = new NativeApprovalRestore(store, audit, key, f.clock);
+	try {
+		store.write((tx) => {
+			first(tx);
+			expireNativeOutboxPendingForRestoreInTransaction(f.target, tx);
+			resetNativeOutboxProposalsForRestoreInTransaction(f.target, tx);
+			resetSendTicketStorageForRestore(attempts, tx);
+			resetNativeApprovalStorageForRestoreInTransaction(held, tx);
+		});
+	} finally {
+		held.destroy();
+	}
 }

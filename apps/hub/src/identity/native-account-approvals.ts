@@ -16,10 +16,15 @@ import {
 	HubSessionError,
 } from "../lifecycle/session.ts";
 import {
+	damagedNativeOutboxForRestoreInTransaction,
 	destroyNativeOutboxProposals,
 	NativeOutboxProposals,
 	type NativeProposalProviders,
 } from "../outbox/propose.ts";
+import {
+	damagedNativeApprovalForRestoreInTransaction,
+	NativeApprovalRestore,
+} from "../outbox/restore-approvals.ts";
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
 import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
 import type { ProviderInstances } from "../policy/instances.ts";
@@ -206,7 +211,17 @@ export function createNativeApprovalsHandle(
 			new NativeBackupOperations(session, masterKey, clock),
 			lockNativeBackupOperations,
 		);
-		const deliveries = createBackupDeliveries({ session, operations: backups, authorizer, clock });
+		const stored = keep(new NativeApprovalRestore(store, audit, masterKey, clock), (part) =>
+			part.destroy(),
+		);
+		const deliveries = createBackupDeliveries({
+			...{ session, operations: backups, authorizer, clock },
+			damaged(tx) {
+				const message = damagedNativeOutboxForRestoreInTransaction(proposals, tx),
+					approval = damagedNativeApprovalForRestoreInTransaction(stored, tx);
+				return message || approval ? { ...message, ...approval } : undefined;
+			},
+		});
 		const records = keep(
 			createPendingAdminRecords({
 				store,

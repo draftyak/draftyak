@@ -588,7 +588,10 @@ describe("an approved backup", () => {
 		const { session, clock } = f;
 		const operations = new NativeBackupOperations(session, f.key, clock);
 		const authorizer = new Authorizer(session.devices);
-		const deliveries = createBackupDeliveries({ session, operations, authorizer, clock });
+		const deliveries = createBackupDeliveries({
+			...{ session, operations, authorizer, clock },
+			damaged: () => undefined,
+		});
 		const other = newId(f.time.wall);
 		operations.lock();
 		deliveries.start(f.device.peer, other);
@@ -622,6 +625,74 @@ describe("an approved backup", () => {
 			// Besides, each piece reads the few rows since the approval, not a part of the log.
 			expect(reads.length).toBeLessThan(Math.max(...reads) + 500);
 		}
+	});
+
+	it("is made all the same, but the log names what would keep it from being restored", async () => {
+		const { store, audit } = f.session;
+		const service = createPendingAdminService(
+			createNativeApprovalsHandle(f.session, f.key, f.clock, { proposals: f.providers }),
+		);
+		services.push(service);
+		const message = f.propose();
+		const send = { kind: "approval.send.v1", id: message, flagsAcked: [] } as const;
+		const asked = service.challenge(f.device.peer, send);
+		await service.accept(f.device.peer, send.kind, envelope(asked, f.device));
+		const rowOf = (table: string, column: string, value: string) =>
+			store.read((db) =>
+				db.get<{ id: string; mac: string }>(`SELECT id,mac FROM main.${table} WHERE ${column}=?`, [
+					value,
+				]),
+			) ?? expect.unreachable("DYTEST row missing");
+		const approval = rowOf("approvals", "outbox_id", message).id;
+		const said = async (): Promise<unknown[]> => {
+			const id = await approve(service);
+			await ready(service, id);
+			expect(happened(id)).toEqual(["opened", "applied", "made"]);
+			return store
+				.read((db) =>
+					db.all<{ refs: string }>(
+						"SELECT refs FROM main.audit_events WHERE action='admin.data_backup.unusable' AND json_extract(refs,'$.operation')=?",
+						[id],
+					),
+				)
+				.map(({ refs }) => {
+					const { operation: _, ...named } = JSON.parse(refs);
+					return named;
+				});
+		};
+		const tag = (table: string, id: string, mac = "0".repeat(64)): void => {
+			store.write((tx) => tx.run(`UPDATE main.${table} SET mac=? WHERE id=?`, [mac, id]));
+		};
+
+		expect(await said()).toEqual([]);
+		for (const [table, id, named] of [
+			// A restore takes the message back, so it needs the draft too.
+			["native_drafts", f.outbox(message).draftId, { outbox: message }],
+			["outbox", message, { outbox: message }],
+			["approvals", approval, { approval }],
+		] as const) {
+			const { mac } = rowOf(table, "id", id);
+			tag(table, id);
+			expect(await said(), table).toEqual([named]);
+			tag(table, id, mac);
+		}
+		tag("outbox", message);
+		tag("approvals", approval);
+		expect(await said()).toEqual([{ outbox: message, approval }]);
+
+		// As the hub ends a damaged message. A restore takes both of them as ended then.
+		store.write((tx) => {
+			for (const action of ["outbox.damaged", "outbox.cancelled"])
+				audit.append(tx, {
+					id: newId(f.time.wall),
+					at: f.time.wall,
+					action,
+					actor: { kind: "hub", id: null },
+					refs: { outbox: message },
+				});
+			tx.run("UPDATE main.outbox SET state='CANCELLED' WHERE id=?", [message]);
+		});
+		expect(await said()).toEqual([]);
 	});
 
 	// From here on every test takes a device's right away for good.
