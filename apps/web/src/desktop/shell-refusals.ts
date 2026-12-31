@@ -5,7 +5,7 @@ import { knownFailure, type Reasons, wordsByCode } from "./shell-failures.ts";
 const REASONS: Reasons = [
 	[
 		["PANEL_BUSY"],
-		"DraftYak's other window is still busy with what you did there last. Let it finish, then try again.",
+		"DraftYak's other window is still busy with something else. Finish or close that there, then try again.",
 	],
 	[
 		["APPROVAL_WINDOW_UNAVAILABLE", "HUB_FORGET_WINDOW_UNAVAILABLE"],
