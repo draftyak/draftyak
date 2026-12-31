@@ -213,13 +213,20 @@ export function seedItem(
 					issued_at: now,
 					expires_at: now + 120_000,
 				});
+				const log = { at: now, refs: { approval, outbox } };
 				audit.append(tx, {
+					...log,
 					id: newId(now),
-					at: now,
 					action: "approval.accepted",
 					actor: { kind: "device", id: by.device },
-					refs: { approval, outbox },
 				});
+				if (claimed)
+					audit.append(tx, {
+						...log,
+						id: newId(now),
+						action: "approval.consumed",
+						actor: { kind: "hub", id: null },
+					});
 				const facts = {
 					id: approval,
 					outbox_id: outbox,

@@ -50,6 +50,7 @@ interface Row {
 	audit_mac: string;
 	mac: string;
 }
+type OpenApproval = Pick<Row, "id" | "outbox_id">;
 const columns = {
 	id: 26,
 	outbox_id: 26,
@@ -85,6 +86,11 @@ const projection = [
 			`CASE WHEN ${name} IS NULL OR (typeof(${name})='integer' AND ${name} BETWEEN 0 AND 9007199254740991) THEN ${name} ELSE -1 END AS ${name}`,
 	),
 ].join(",");
+/** By the log, the approvals that neither ended nor were used and that a device gave or an item got. */
+const OPEN = `SELECT json_extract(refs,'$.approval') AS id,json_extract(refs,'$.outbox') AS outbox_id
+   FROM main.audit_events NOT INDEXED WHERE action IN ('approval.accepted','approval.lapsed','approval.consumed')
+   GROUP BY 1 HAVING count(*)=1 AND max(action='approval.accepted'
+    AND (actor_id=? OR json_extract(refs,'$.outbox') IN (SELECT value FROM json_each(?)))) ORDER BY min(seq)`;
 const derive = MasterKey.prototype.derive,
 	verifyScope = AuditChain.prototype.verifyScope,
 	append = AuditChain.prototype.append,
@@ -194,15 +200,11 @@ export class ApprovalRows {
 	#live(db: SqlReader, outbox: string): Row[] {
 		assertStoreTransaction(this.store, db as SqlTransaction);
 		verifyScope.call(this.audit, db);
-		return this.#liveRows(db, "outbox_id", outbox);
-	}
-	#liveRows(db: SqlReader, column: "outbox_id" | "device_id", value: string): Row[] {
-		// One item takes at most 64 approvals; one device can have given many more.
 		const rows = db.all<Row>(
-			`SELECT ${projection} FROM main.approvals WHERE ${column}=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id${column === "outbox_id" ? " LIMIT 65" : ""}`,
-			[value],
+			`SELECT ${projection} FROM main.approvals WHERE outbox_id=? AND consumed_at IS NULL AND voided_at IS NULL ORDER BY accepted_at,id LIMIT 65`,
+			[outbox],
 		);
-		if (column === "outbox_id" && rows.length > 64) refuse("UNAVAILABLE");
+		if (rows.length > 64) refuse("UNAVAILABLE");
 		for (const row of rows) this.#check(db, row);
 		return rows;
 	}
@@ -243,7 +245,11 @@ export class ApprovalRows {
 		for (const old of this.#live(tx, outbox))
 			this.#void(tx, old, Math.max(at, old.accepted_at), reason, null);
 	}
-	/** Every approval the device gave and nobody used, and any other one on an item it takes down. */
+	/**
+	 * Every approval the device gave and nobody used, and any other one on an item it takes down. The
+	 * log says which, because a damaged row may say something else or be gone. A damaged one ends too,
+	 * but isn't among those returned.
+	 */
 	voidRevoked(
 		tx: SqlTransaction,
 		device: string,
@@ -252,19 +258,37 @@ export class ApprovalRows {
 	): readonly VoidedApproval[] {
 		assertStoreTransaction(this.store, tx);
 		verifyScope.call(this.audit, tx);
-		const lost = new Map(this.#liveRows(tx, "device_id", device).map((row) => [row.id, row]));
-		for (const item of items)
-			for (const row of this.#liveRows(tx, "outbox_id", item)) lost.set(row.id, row);
-		return Object.freeze(
-			[...lost.values()].map((row) => {
+		const open = tx.all<OpenApproval>(OPEN, [device, JSON.stringify(items)]),
+			voided: VoidedApproval[] = [],
+			stays = ({ id }: OpenApproval): boolean => {
+				let row: Row, dataClass: DataClass;
+				try {
+					row =
+						tx.get<Row>(`SELECT ${projection} FROM main.approvals WHERE id=?`, [id]) ??
+						refuse("UNAVAILABLE");
+					this.#check(tx, row);
+					dataClass = DataClass.parse(row.data_class);
+				} catch {
+					return true;
+				}
 				this.#void(tx, row, Math.max(at, row.accepted_at), "approver_revoked", null);
-				return Object.freeze({
-					outboxId: row.outbox_id,
-					userId: row.user_id,
-					accountId: row.account_id,
-					dataClass: DataClass.parse(row.data_class),
-				});
-			}),
+				const { outbox_id: outboxId, user_id: userId, account_id: accountId } = row;
+				voided.push(Object.freeze({ outboxId, userId, accountId, dataClass }));
+				return false;
+			};
+		// Asked twice, because a read that failed only once looks like damage.
+		for (const damaged of open.filter(stays).filter(stays)) this.#voidDamaged(tx, damaged, at);
+		return Object.freeze(voided);
+	}
+	/** Ends an approval that can't be verified, by its id alone. Its row stays unsigned. */
+	#voidDamaged(tx: SqlTransaction, { id, outbox_id: outbox }: OpenApproval, at: number): void {
+		this.#audit(tx, at, "approval.damaged", null, id, outbox);
+		// This entry also outdates every earlier copy of the row, for good.
+		this.#audit(tx, at, "approval.lapsed", null, id, outbox);
+		tx.run(
+			`UPDATE main.approvals SET voided_at=max(?,accepted_at),void_reason='approver_revoked'
+   WHERE id=? AND accepted_at<=9007199254740991 AND consumed_at IS NULL AND voided_at IS NULL`,
+			[at, id],
 		);
 	}
 	insert(

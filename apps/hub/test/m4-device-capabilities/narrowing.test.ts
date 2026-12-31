@@ -274,20 +274,27 @@ describe("taking rights from a device", { concurrent: false }, () => {
 		expect(hub.held(hub.owner)).toEqual(DESKTOP);
 	});
 
-	it("changes nothing when the approvals of the device can't be ended", async () => {
+	it("takes the right to approve also when an approval of the device is damaged", async () => {
 		await spare();
 		const device = await confirmed();
-		const item = seedItem(hub, "SCHEDULED", device.id);
+		const { approval } = seedItem(hub, "SCHEDULED", device.id);
+		const sound = seedItem(hub, "APPROVED", device.id);
 		const before = hub.audit();
 		hub.session.store.write((tx) => {
-			tx.run("UPDATE main.approvals SET mac=? WHERE id=?", ["0".repeat(64), item.approval]);
+			tx.run("UPDATE main.approvals SET mac=? WHERE id=?", ["0".repeat(64), approval]);
 		});
 		const { capabilities } = hub.authority;
 		const narrows = (rights: readonly string[]) =>
 			capabilities.narrow(hub.owner.device.peer, { device: device.id, capabilities: rights });
-		expect(await refusal(() => narrows(["read"]))).toBe("UNAVAILABLE");
-		expect(hub.held(device)).toEqual(DESKTOP);
-		expect(hub.audit()).toEqual(before);
 		expect(narrows(APPROVER)).toEqual({ capabilities: APPROVER, reapproval: 0 });
+		expect(narrows(["read"])).toEqual({ capabilities: ["read"], reapproval: 2 });
+		expect(hub.held(await hub.connect(device.client))).toEqual(["read"]);
+		expect(storedItem(hub, sound)).toMatchObject({ approval: "approver_revoked" });
+		const written = hub.audit().slice(before.length);
+		expect(
+			["approval.damaged", "approval.lapsed", "outbox.revoked", "outbox.damaged"].map(
+				(action) => written.filter((each) => each === action).length,
+			),
+		).toEqual([1, 2, 2, 0]);
 	});
 });

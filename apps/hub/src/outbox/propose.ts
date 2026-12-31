@@ -271,6 +271,8 @@ const WAITING_ITEMS = `SELECT CASE WHEN typeof(id)='text' AND length(CAST(id AS 
  FROM main.outbox WHERE account_id=? AND ${WAITING} ORDER BY id`;
 const UNKNOWN_STATE = `SELECT 1 FROM main.outbox WHERE account_id=?
  AND state NOT IN (${listed(OutboxState.options)}) LIMIT 1`;
+const ACCOUNT_OF = `SELECT CASE WHEN typeof(account_id)='text' AND length(CAST(account_id AS BLOB))=26 THEN account_id END AS account_id
+ FROM main.outbox WHERE id=?`;
 /** The last thing that the log says about a send of an item. */
 const LAST_SEND =
 	"SELECT action FROM main.audit_events NOT INDEXED WHERE action LIKE 'send.%' AND json_extract(refs,'$.outbox')=? ORDER BY seq DESC LIMIT 1";
@@ -896,24 +898,47 @@ export class NativeOutboxProposals {
 			throw error instanceof ProposalError ? error : new ProposalError();
 		}
 	}
-	/** Restriction only; the caller's own native write has just revoked the approver. */
-	returnRevokedInTransaction(
+	/**
+	 * Restriction only; the caller's own native write has just taken the approver's right. Says how
+	 * many items were returned for a new approval. A damaged one ends for good instead, because the
+	 * device has to lose its right whatever else can't be read.
+	 */
+	returnRevoked(
 		tx: SqlTransaction,
+		scope: WorkScope,
 		ids: readonly string[],
 		revokedAt: number,
 	): number {
-		try {
-			this.#restoreReader(tx);
-			const at = integer(revokedAt);
-			for (const outboxId of ids)
-				this.#restoreOne(tx, this.#authenticatedLoad(tx, outboxId) ?? refused(), undefined, at);
-			this.#restoreReader(tx);
-			return ids.length;
-		} catch (error) {
-			this.#abortTransaction(tx);
-			this.#abortCurrent();
-			throw error instanceof ProposalError ? error : new ProposalError();
-		}
+		return this.#mutate(scope, (actualTx) => {
+			if (actualTx !== tx) refused();
+			const at = integer(revokedAt),
+				stays = (outboxId: string): boolean => {
+					let loaded: Loaded;
+					try {
+						loaded = this.#authenticatedLoad(tx, outboxId) ?? refused();
+						this.#assertHeld(tx, loaded.record);
+					} catch {
+						return true;
+					}
+					this.#restoreOne(tx, loaded, undefined, at);
+					return false;
+				},
+				// Asked twice, because a read that failed only once looks like damage.
+				damaged = ids.filter(stays).filter(stays),
+				sent = this.#maybeSent(tx, damaged);
+			for (const outboxId of damaged) {
+				const row = tx.get<Pick<Row, "account_id">>(ACCOUNT_OF, [outboxId]);
+				let account: Account | undefined;
+				try {
+					account = this.#ownAccount(tx, row?.account_id);
+				} catch {
+					/* Then no event can name it. */
+				}
+				this.#endDamaged(tx, scope, account, outboxId, sent.has(outboxId));
+			}
+			this.#reader(tx);
+			return ids.length - damaged.length;
+		});
 	}
 	#reading<T>(db: SqlReader, work: () => T): T {
 		try {
@@ -1300,27 +1325,14 @@ export class NativeOutboxProposals {
 	): NativeOutboxDisconnectCounts {
 		return this.#mutate(scope, (actualTx) => {
 			if (actualTx !== tx) refused();
-			const { ownerUserId } = registry.state.call(this.#registry, tx),
-				stored: AccountRecord | undefined = apply(accountGet, this.#accounts, [
-					tx,
-					ownerUserId ?? refused(),
-					id(accountId),
-				]),
-				account = stored?.account;
+			const account = this.#ownAccount(tx, accountId);
 			if (account?.status !== "disconnecting" || tx.get(UNKNOWN_STATE, [accountId])) refused();
 			const waiting = tx
 				.all<{ id: string | null }>(WAITING_ITEMS, [accountId])
 				.map((row) => id(row.id));
 			if (waiting.length === 0) return Object.freeze({ cancelled: 0, unknown: 0, damaged: 0 });
 			// Once a send of it began, only a damaged item can still be waiting.
-			const sent = new Set(
-					waiting.filter((outboxId) => {
-						const last = auditLookup
-							.call(this.#audit, tx, outboxId)
-							.get<{ action: string }>(LAST_SEND, [outboxId]);
-						return last !== undefined && !nothingSent.has(last.action);
-					}),
-				),
+			const sent = this.#maybeSent(tx, waiting),
 				stays = (outboxId: string): boolean =>
 					original.withdrawItem.call(this, tx, scope, outboxId, null) !== "withdrawn",
 				// Asked twice, because a read that failed only once looks like damage.
@@ -1337,10 +1349,30 @@ export class NativeOutboxProposals {
 			});
 		});
 	}
+	/** Those of which a send may have gone out, by what the log says last about it. */
+	#maybeSent(tx: SqlTransaction, ids: readonly string[]): ReadonlySet<string> {
+		return new Set(
+			ids.filter((outboxId) => {
+				const last = auditLookup
+					.call(this.#audit, tx, outboxId)
+					.get<{ action: string }>(LAST_SEND, [outboxId]);
+				return last !== undefined && !nothingSent.has(last.action);
+			}),
+		);
+	}
+	#ownAccount(tx: SqlTransaction, accountId: unknown): Account | undefined {
+		const { ownerUserId } = registry.state.call(this.#registry, tx),
+			stored: AccountRecord | undefined = apply(accountGet, this.#accounts, [
+				tx,
+				ownerUserId ?? refused(),
+				id(accountId),
+			]);
+		return stored?.account;
+	}
 	#endDamaged(
 		tx: SqlTransaction,
 		scope: WorkScope,
-		account: Account,
+		account: Account | undefined,
 		outboxId: string,
 		sent: boolean,
 	): void {
@@ -1363,7 +1395,7 @@ export class NativeOutboxProposals {
 			/* The row says nothing that could be kept. */
 		}
 		if (loaded) {
-			// Only the approvals or the draft are damaged. The draft stays locked and goes with its account.
+			// Only the approvals or the draft are damaged. The draft stays locked.
 			const { record: item } = loaded,
 				updatedAt = Math.max(at, item.updatedAt);
 			this.#save(
@@ -1378,13 +1410,13 @@ export class NativeOutboxProposals {
 		// This entry also outdates every earlier copy of the row, for good.
 		log(sent ? "outbox.unknown" : "outbox.cancelled");
 		if (
-			tx.run(`UPDATE main.outbox SET state=? WHERE id=? AND account_id=? AND ${WAITING}`, [
-				sent ? "UNKNOWN" : "CANCELLED",
-				outboxId,
-				account.id,
-			]).changes !== 1
+			tx.run(
+				`UPDATE main.outbox SET state=? WHERE id=? AND account_id=coalesce(?,account_id) AND ${WAITING}`,
+				[sent ? "UNKNOWN" : "CANCELLED", outboxId, account?.id ?? null],
+			).changes !== 1
 		)
 			refused();
+		if (!account) return;
 		appendEvent.call(this.#events, scope, {
 			userId: account.userId,
 			accountId: account.id,
@@ -1395,9 +1427,13 @@ export class NativeOutboxProposals {
 	}
 	/** Reads all that `#end` relies on before anything changes, because a write can't be undone in part. */
 	#assertEndable(tx: SqlTransaction, item: NativeProposalRecord): void {
+		this.#assertApprovalsIntact(tx, item.id);
+		this.#assertHeld(tx, item);
+	}
+	/** The item's draft is open, and its lock is as the proposal or the claim of this item left it. */
+	#assertHeld(tx: SqlTransaction, item: NativeProposalRecord): void {
 		const { draft, lockId } = revision.currentInTransaction.call(this.#revisions, tx, item.binding);
 		if (draft.state !== "open" || lockId !== item.lockId) refused();
-		this.#assertApprovalsIntact(tx, item.id);
 		if (item.state === "RETRY_WAIT")
 			revision.assertConsumedInTransaction.call(this.#revisions, tx, consumedLock(item));
 		else freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
@@ -2087,7 +2123,7 @@ const original = Object.freeze({
 	resetForRestoreInTransaction: NativeOutboxProposals.prototype.resetForRestoreInTransaction,
 	expirePendingForRestoreInTransaction:
 		NativeOutboxProposals.prototype.expirePendingForRestoreInTransaction,
-	returnRevokedInTransaction: NativeOutboxProposals.prototype.returnRevokedInTransaction,
+	returnRevoked: NativeOutboxProposals.prototype.returnRevoked,
 	draftLocked: NativeOutboxProposals.prototype.draftLocked,
 	view: NativeOutboxProposals.prototype.view,
 	scheduledCount: NativeOutboxProposals.prototype.scheduledCount,
@@ -2246,14 +2282,20 @@ export function expireNativeOutboxPendingForRestoreInTransaction(
 ): number {
 	return apply(original.expirePendingForRestoreInTransaction, actual(target), [tx]);
 }
-/** Returns the named items for a new approval after the device that approved them was revoked. */
+/**
+ * Returns the named items for a new approval, in the write that takes the right from the device that
+ * approved them. A damaged one ends for good and isn't counted.
+ */
 export function returnRevokedNativeOutboxInTransaction(
 	target: unknown,
 	tx: SqlTransaction,
 	ids: readonly string[],
 	revokedAt: number,
 ): number {
-	return apply(original.returnRevokedInTransaction, actual(target), [tx, ids, revokedAt]);
+	const receiver = actual(target);
+	return original.join.call(receiver, tx, (joined: SqlTransaction, scope: WorkScope) =>
+		original.returnRevoked.call(receiver, joined, scope, ids, revokedAt),
+	) as number;
 }
 export function isNativeOutboxDraftLocked(
 	target: unknown,

@@ -15,14 +15,19 @@ import type { HubStore, SqlTransaction } from "../../store/store.ts";
 
 /**
  * Ends every approval the device gave that nobody used, because it can't approve any longer. Says
- * how many approved, scheduled or retrying messages need approval again.
+ * how many approved, scheduled or retrying messages need approval again. A damaged message or
+ * approval doesn't hold that up: it ends for good, and the log names it.
  */
 export type EndApprovals = (device: string) => number;
 
 const destroyRevisions = NativeDraftRevisions.prototype.destroy;
-// A message waiting to retry was claimed, so the approval it depends on is already consumed.
-const APPROVED_WITH = `SELECT DISTINCT o.id FROM main.outbox o JOIN main.approvals a ON a.outbox_id=o.id
- WHERE a.device_id=? AND a.voided_at IS NULL AND o.state IN ('APPROVED','SCHEDULED','RETRY_WAIT') ORDER BY o.id`;
+// A message waiting to retry was claimed, so the approval it depends on is already consumed. The log
+// says which device approved it, because a damaged approval may name another one.
+const APPROVED_WITH = `SELECT id FROM main.outbox WHERE state IN ('APPROVED','SCHEDULED','RETRY_WAIT') AND id IN (
+  SELECT max(json_extract(refs,'$.outbox')) FROM main.audit_events NOT INDEXED
+   WHERE action IN ('approval.accepted','approval.lapsed') GROUP BY json_extract(refs,'$.approval')
+   HAVING max(action='approval.accepted' AND actor_id=?) AND NOT max(action='approval.lapsed')
+ ) ORDER BY id`;
 
 /** One transaction for a decision that can take a device's right to approve. */
 export function decideAboutApprover<T>(
