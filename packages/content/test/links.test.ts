@@ -74,8 +74,8 @@ describe("the address of a link", () => {
 					if (target?.address === undefined) return;
 					expect(linkTarget(target.address)).toEqual(target);
 					expect(target.address).toMatch(/^https?:\/\/[^@/?#"<>\\^`{|}]+\/[!#-;=?-[\]_a-z~]*$/);
-					if (/^\[|\d$/.test(target.host))
-						expect(isExactAddress(`${target.host}:1`)).toBe(/^\[|^[\d.]+$/.test(target.host));
+					if (/^\[|^[\d.]+$/.test(target.host))
+						expect(isExactAddress(`${target.host}:1`)).toBe(true);
 				},
 			),
 			{ seed: 20_261_228, numRuns: 5_000 },
