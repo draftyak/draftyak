@@ -14,7 +14,7 @@ use super::QuitScreen;
 use super::flow::Page;
 use super::site::{Choice, Go, LABEL, SCHEME, Site};
 use crate::tray::native::{keep_reachable, log, resident};
-use crate::window_security::IsolationOrigin;
+use crate::window_security::{IsolationOrigin, private_directory};
 
 const QUIT_WINDOW_UNAVAILABLE: &str = "QUIT_WINDOW_UNAVAILABLE";
 const GONE_WAIT: Duration = Duration::from_secs(5);
@@ -60,8 +60,8 @@ impl<R: Runtime> Screen<R> {
         Self { app, site }
     }
 
-    fn open(&self, address: Url) -> tauri::Result<()> {
-        let directory = self.app.path().app_cache_dir()?.join("webview/quit");
+    fn open(&self, page: u64, address: Url) -> tauri::Result<()> {
+        let kept = self.app.path().app_cache_dir()?.join("webview/quit");
         let (site, app) = (self.site.clone(), self.app.clone());
         let window = WebviewWindowBuilder::new(&self.app, LABEL, WebviewUrl::External(address))
             .title("Quit DraftYak?")
@@ -70,7 +70,7 @@ impl<R: Runtime> Screen<R> {
             .use_https_scheme(true)
             .devtools(false)
             .incognito(true)
-            .data_directory(directory)
+            .data_directory(private_directory(kept, page))
             .on_navigation(move |address| match site.go(address.as_str()) {
                 Go::Load => true,
                 Go::Choose(choice) => {
@@ -111,7 +111,7 @@ impl<R: Runtime> QuitScreen for Screen<R> {
         let shown = Url::parse(&self.site.show(page, content)).is_ok_and(|address| {
             match self.app.get_webview_window(LABEL) {
                 Some(window) => window.navigate(address),
-                None => self.open(address),
+                None => self.open(page, address),
             }
             .is_ok()
         });

@@ -120,12 +120,12 @@ pub fn open_trusted<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWind
 }
 
 fn build<R: Runtime>(app: &AppHandle<R>, number: u64) -> tauri::Result<WebviewWindow<R>> {
-    let directory = app.path().app_cache_dir()?.join("webview/approval");
+    let kept = app.path().app_cache_dir()?.join("webview/approval");
     let document = WebviewUrl::External(trusted_document());
     let window = confined_window(app, TRUSTED_LABEL, document)
         .title("DraftYak approval")
         .incognito(true)
-        .data_directory(directory)
+        .data_directory(window_security::private_directory(kept, number))
         .build()?;
     let desk = desk(app);
     window.on_window_event(move |event| {

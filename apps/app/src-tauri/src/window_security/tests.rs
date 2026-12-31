@@ -1,4 +1,6 @@
-use super::main_document_at;
+use std::path::{Path, PathBuf};
+
+use super::{main_document_at, private_directory};
 use tauri::Url;
 
 const ON_WINDOWS: &str = "https://tauri.localhost";
@@ -6,6 +8,18 @@ const ELSEWHERE: &str = "tauri://localhost";
 
 fn url(address: &str) -> Url {
     Url::parse(address).expect("DYTEST address refused")
+}
+
+#[test]
+fn a_private_window_opens_again_in_a_folder_that_serves_it() {
+    let kept = Path::new("webview").join("approval");
+    let folders = [1, 2, 3].map(|opening| private_directory(kept.clone(), opening));
+    let expected: [PathBuf; 3] = if cfg!(target_os = "linux") {
+        ["1", "2", "3"].map(|opening| kept.join(opening))
+    } else {
+        [kept.clone(), kept.clone(), kept]
+    };
+    assert_eq!(folders, expected);
 }
 
 #[test]
