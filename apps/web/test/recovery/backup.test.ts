@@ -340,8 +340,23 @@ describe("the page's questions", () => {
 		port.now = backupState({ step: "making" });
 		await press(BACK_UP);
 		expect(said()).toMatch(/^Your hub makes the backup/);
+		const shown: unknown[] = [];
+		const controller = controllers.at(-1);
+		controller?.subscribe(() => shown.push(controller.getSnapshot().state?.step));
 		await act(async () => older.resolve(backupState()));
 		expect(said()).toMatch(/^Your hub makes the backup/);
+		expect(new Set(shown)).toEqual(new Set(["making"]));
+	});
+
+	it("passes on one press at a time", async () => {
+		const port = fakeBackups(backupState());
+		const controller = controllerOf(port);
+		controller.open();
+		const opening = port.hold("start");
+		for (const action of ["start", "start", "stop"] as const) controller.act(action);
+		opening.resolve(port.now);
+		await vi.waitFor(() => expect(controller.getSnapshot().asking).toBeNull());
+		expect(port.asked.filter((call) => call !== "state")).toEqual(["start"]);
 	});
 
 	it("gives up on an answer that never comes", async () => {
