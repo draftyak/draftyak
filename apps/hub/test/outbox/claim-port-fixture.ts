@@ -51,8 +51,11 @@ export interface File {
 /** The answer that adds nothing to the one approval. */
 export const allow = (): unknown => ({ kind: "require", approvals: 1 });
 /** The hub's own services over one store. Only the policy's answer is made up. */
-export async function portFixture(): Promise<PortFixture> {
+export async function portFixture(
+	more: Readonly<Record<string, string>> = {},
+): Promise<PortFixture> {
 	const extraMigrations = {
+			...more,
 			credentials: path.resolve(import.meta.dirname, "../../src/credentials/migrations"),
 			tickets: path.resolve(import.meta.dirname, "../../src/outbox/migrations"),
 			rawcontent: RAW_CONTENT_MIGRATIONS,

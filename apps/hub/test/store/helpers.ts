@@ -1,5 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	statSync,
+	writeFileSync,
+	writeSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -18,6 +26,23 @@ export const nativeBinding: string = path.join(
 	`${platform}-${process.arch}.node`,
 );
 export const migrations: string = path.resolve(import.meta.dirname, "../../src/store/migrations");
+
+/**
+ * Writes straight into a file that a store has open, past SQLite. File times move in steps of the
+ * system's clock, so it writes until the file has a new one.
+ */
+export function overwrite(file: string, bytes: Uint8Array, at = 0): void {
+	const time = (): bigint => statSync(file, { bigint: true }).mtimeNs,
+		before = time(),
+		descriptor = openSync(file, "r+");
+	try {
+		do {
+			writeSync(descriptor, bytes, 0, bytes.length, at);
+		} while (time() === before);
+	} finally {
+		closeSync(descriptor);
+	}
+}
 
 export async function fixture(masterBytes?: Uint8Array): Promise<{
 	dir: string;

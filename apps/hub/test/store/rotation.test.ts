@@ -114,7 +114,8 @@ interface Source {
 }
 
 // Objects attach-copy rebuilds besides the FTS5 namespace: a child table before its parent, a
-// sequence, a generated column, a view and an FTS5 table that keeps its own content.
+// sequence, a generated column, a view, an FTS5 table that has its content from it and one that
+// keeps its own.
 const EXTRAS = `
 CREATE TABLE tags (id INTEGER PRIMARY KEY, label_id INTEGER NOT NULL REFERENCES labels (id)) STRICT;
 CREATE TABLE labels (id INTEGER PRIMARY KEY, name TEXT NOT NULL) STRICT;
@@ -128,6 +129,8 @@ CREATE TABLE notes (
 INSERT INTO notes (body) VALUES ('first note'), ('second note'), ('third note');
 DELETE FROM notes WHERE id = 3;
 CREATE VIEW recent_notes AS SELECT id, body FROM notes WHERE id > 1;
+CREATE VIRTUAL TABLE fts_recent USING fts5 (body, content='recent_notes', content_rowid='id');
+INSERT INTO fts_recent (fts_recent) VALUES ('rebuild');
 CREATE VIRTUAL TABLE fts_notes USING fts5 (body);
 INSERT INTO fts_notes (rowid, body) VALUES (10, 'contentful row'), (20, 'another contentful row');
 `;
@@ -174,6 +177,7 @@ const snapshot = (db: SqliteDatabase) => ({
 	ftsConfig: rows(db, "SELECT k, v FROM fts_messages_config WHERE k <> 'version' ORDER BY k"),
 	searches: ["fox", "late", "arrival"].map((term) => search(db, term)),
 	notesSearch: rows(db, "SELECT rowid, body FROM fts_notes WHERE fts_notes MATCH 'contentful'"),
+	recentSearch: rows(db, "SELECT rowid, body FROM fts_recent WHERE fts_recent MATCH 'note'"),
 	versions: ["user_version", "application_id"].map((name) => db.pragma(name, { simple: true })),
 });
 

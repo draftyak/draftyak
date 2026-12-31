@@ -307,12 +307,13 @@ it("copies what a draft answers and none of the synced mail, raw bytes or chat",
 		insertReplySource(sql, draft, answered);
 		insertSyncedContent(sql, synced);
 	});
+	// The search index has the deleted text too.
 	for (const name of CONTENT_ROW_TABLES)
 		expect(
 			source.read((sql) => sql.get(`SELECT count(*) AS n FROM ${name}`)),
 			name,
 		).toEqual({
-			n: 1,
+			n: name === "content_parsed_fts" ? 2 : 1,
 		});
 	const before = source.read((sql) => sql.all("SELECT * FROM native_reply_sources"));
 	expect(before).toEqual([

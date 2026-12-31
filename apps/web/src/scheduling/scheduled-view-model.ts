@@ -66,8 +66,8 @@ const REASON_LABELS: Readonly<Record<StateReason, string>> = {
 	credential_lost: "Account credentials lost",
 	plugin_quarantined: "Plugin quarantined",
 	policy: "Policy changed",
-	restored: "Restored from backup",
-	not_found: "Original message not found",
+	restored: "Restored from backup, may already have been sent",
+	not_found: "May already have been sent",
 };
 
 export interface RenderedTime {

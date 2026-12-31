@@ -133,6 +133,7 @@ const EXPECTED: Readonly<Record<string, readonly string[]>> = {
 	saveDraftRevision: absent,
 	startReplyDraft: absent,
 	discardDraft: absent,
+	requestDraftSend: absent,
 	pageOutboxItems: absent,
 	getOutboxItem: absent,
 };

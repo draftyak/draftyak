@@ -150,6 +150,7 @@ it("publishes only the settings, device, audit, mail, account, scheduling, draft
 		"GET /api/v1/settings read",
 		"POST /api/v1/drafts/{draftId}/discard draft",
 		"POST /api/v1/drafts/{draftId}/revisions draft",
+		"POST /api/v1/drafts/{draftId}/send-requests draft",
 		"POST /api/v1/messages/{messageId}/drafts draft",
 		"POST /api/v1/scheduling/outbox/{outboxId}/cancel draft",
 		"PUT /api/v1/scheduling/notice admin",

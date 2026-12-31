@@ -1,5 +1,7 @@
 import { isPromise, isProxy } from "node:util/types";
 import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_FRAME_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
@@ -12,6 +14,7 @@ import {
 } from "@draftyak/protocol/host-channel";
 import { canonicalize, parseStrict } from "@draftyak/protocol/jcs";
 import type { TimerClock } from "../../kernel/clock.ts";
+import type { DraftProgress } from "./draft-progress.ts";
 import { PluginSupervisorError, refusalCode } from "./errors.ts";
 import {
 	encodeFrame,
@@ -23,7 +26,7 @@ import {
 import type { PluginKind } from "./generation.ts";
 import { MAX_HOST_STREAMS } from "./policy.ts";
 import type { PluginProcess } from "./process.ts";
-import { schedule, type Timer } from "./timers.ts";
+import { schedule, scheduleIdle, type Timer } from "./timers.ts";
 
 /** The MCP 2026-07-28 request envelope the hub sends with every request; callers never supply it. */
 export const MCP_REQUEST_META: Readonly<Record<string, unknown>> = Object.freeze({
@@ -50,6 +53,8 @@ export type ProgressListener = (update: ProgressUpdate) => void;
 export interface HostBinding {
 	readonly invocation: unknown;
 	readonly signal: AbortSignal;
+	/** Only while a draft runs. */
+	readonly draft?: DraftProgress | undefined;
 }
 
 declare const runBrand: unique symbol;
@@ -77,6 +82,11 @@ export interface PluginHostRequestContext {
 	readonly replyWritten: Promise<void>;
 	/** Writes one tagged host notification; rejects once the signal aborted or the process ended. */
 	notify(notification: HostNotification): Promise<void>;
+	/**
+	 * Only for a draft's streamed host/fetch: runs the listener at every progress report of the call,
+	 * which starts the 30 s without progress again for this request too.
+	 */
+	onReport?(listener: () => void): void;
 }
 
 export interface PluginHostHandler {
@@ -119,6 +129,9 @@ interface HostWork {
 	readonly replied: PromiseWithResolvers<void>;
 	readonly onBindingAbort: () => void;
 	timer: Timer | undefined;
+	/** Counts an accepted host/progress, or a delivered chunk of this stream, for the running draft. */
+	progressed: (() => void) | undefined;
+	onReport: (() => void) | undefined;
 	/** The reply or refusal is decided; a later handler outcome is ignored. */
 	answered: boolean;
 	/** The stream's done chunk is on its way: no further notification is accepted. */
@@ -399,7 +412,7 @@ export class Endpoint {
 			if (line !== undefined) this.#process.tryWrite(line)?.then(undefined, () => {});
 			return true;
 		}
-		const work = this.#begin(frame, streaming, binding.signal);
+		const work = this.#begin(frame, streaming, binding);
 		const context = this.#context(work, binding.invocation);
 		const { method, params } = frame;
 		queueMicrotask(() => this.#dispatch(work, method, params, context));
@@ -421,7 +434,11 @@ export class Endpoint {
 		if (!answered) this.#retire(work);
 	}
 
-	#begin(frame: HostFrame, streaming: HostWork["streaming"], binding: AbortSignal): HostWork {
+	#begin(
+		frame: HostFrame,
+		streaming: HostWork["streaming"],
+		{ signal, draft }: HostBinding,
+	): HostWork {
 		const work: HostWork = {
 			id: frame.id,
 			method: frame.method,
@@ -430,11 +447,13 @@ export class Endpoint {
 				frame.method === "host/ws.close"
 					? (frame.params as HostMethods["host/ws.close"]["params"]).socketId
 					: undefined,
-			binding,
+			binding: signal,
 			controller: new AbortController(),
 			replied: Promise.withResolvers<void>(),
 			onBindingAbort: () => this.#end(work),
 			timer: undefined,
+			progressed: undefined,
+			onReport: undefined,
 			answered: false,
 			closing: false,
 			ended: false,
@@ -444,11 +463,40 @@ export class Endpoint {
 		this.#active.set(work.id, work);
 		this.#open.add(work);
 		if (streaming !== undefined) this.#streams++;
-		binding.addEventListener("abort", work.onBindingAbort, { once: true });
-		work.timer = schedule(this.#owner.clock, HOST_REQUEST_TIMEOUT_MS, this.#closed.signal, () => {
+		signal.addEventListener("abort", work.onBindingAbort, { once: true });
+		const expire = (): void => {
 			if (work.answered) this.#end(work);
 			else this.#refuse(work, "TIMEOUT");
-		});
+		};
+		const { clock } = this.#owner;
+		const closed = this.#closed.signal;
+		if (draft !== undefined && streaming === "fetch") {
+			const total = schedule(clock, HOST_DRAFT_TOTAL_TIMEOUT_MS, closed, expire);
+			const idle = scheduleIdle(clock, HOST_DRAFT_IDLE_TIMEOUT_MS, closed, expire);
+			const unfollow = draft.follow(() => {
+				idle.restart();
+				try {
+					work.onReport?.();
+				} catch {
+					/* A listener's failure never affects the call. */
+				}
+			});
+			work.progressed = () => {
+				idle.restart();
+				draft.delivered();
+			};
+			work.timer = {
+				cancel: () => {
+					total.cancel();
+					idle.cancel();
+					unfollow();
+				},
+			};
+		} else {
+			work.timer = schedule(clock, HOST_REQUEST_TIMEOUT_MS, closed, expire);
+			if (draft !== undefined && work.method === "host/progress")
+				work.progressed = () => draft.reported();
+		}
 		return work;
 	}
 
@@ -463,6 +511,13 @@ export class Endpoint {
 			signal: work.controller.signal,
 			replyWritten: work.replied.promise,
 			notify: (notification: HostNotification) => this.#notify(work, notification),
+			...(work.streaming === "fetch" && work.progressed !== undefined
+				? {
+						onReport: (listener: () => void): void => {
+							work.onReport = listener;
+						},
+					}
+				: {}),
 		});
 		hostRequests.set(context, { endpoint: this, work, invocation });
 		return context;
@@ -506,6 +561,7 @@ export class Endpoint {
 			return;
 		}
 		work.answered = true;
+		if (work.method === "host/progress") work.progressed?.();
 		const stream =
 			work.streaming === "fetch"
 				? (result as HostMethods["host/fetch"]["result"]).streamId
@@ -600,18 +656,23 @@ export class Endpoint {
 			);
 		}
 		const written = this.#process.writeWhenFree(line, work.controller.signal);
-		// The done chunk of the context's own stream is its last frame: once it is written, it ends.
 		if (
 			work.streaming === "fetch" &&
 			work.stream !== undefined &&
 			notification.method === "host/stream.chunk" &&
-			notification.params.streamId === work.stream &&
-			notification.params.done
+			notification.params.streamId === work.stream
 		) {
-			work.closing = true;
+			// The done chunk of the context's own stream is its last frame: once it is written, it ends.
+			const { done } = notification.params;
+			if (done) work.closing = true;
 			written.then(
-				() => this.#end(work),
-				() => this.#end(work),
+				() => {
+					if (!work.ended) work.progressed?.();
+					if (done) this.#end(work);
+				},
+				() => {
+					if (done) this.#end(work);
+				},
 			);
 		}
 		return written.then(undefined, () => {

@@ -14,6 +14,7 @@ import {
 	appendForgedRow,
 	type AuditRow as Row,
 	rolledBackAppend,
+	settle,
 	watchChainReads,
 } from "./segment-fixture.ts";
 
@@ -22,6 +23,7 @@ let key: Buffer;
 let audit: AuditChain;
 beforeEach(async () => {
 	f = await fixture();
+	settle(f.store);
 	key = f.key.derive("audit");
 	audit = new AuditChain(key);
 });
@@ -474,17 +476,13 @@ describe("audit scope verification", () => {
 			audit.verifyWhole(tx);
 		});
 	});
-	it("leaves a row its own scope changed without the triggers to the next full check", () => {
+	it("catches in the next scope a row its own scope changed without the triggers", () => {
 		seed(10);
 		unlock();
 		f.store.write((tx) => {
 			audit.verifyScope(tx);
 			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
 		});
-		scope();
-		expect(() => f.store.read((db) => audit.verifyWhole(db))).toThrow(
-			"Audit chain verification failed",
-		);
 		expect(scope).toThrow("Audit chain verification failed");
 	});
 	it("reuses nothing after a failed full check in the same scope", () => {
@@ -493,7 +491,7 @@ describe("audit scope verification", () => {
 		f.store.write((tx) => {
 			audit.verifyScope(tx);
 			tx.run("UPDATE audit_events SET at=at+1 WHERE seq=6");
-			expect(() => audit.verifyWhole(tx)).toThrow("Audit chain verification failed");
+			expect(() => audit.verify(tx)).toThrow("Audit chain verification failed");
 			expect(() => audit.verifyScope(tx)).toThrow("Audit chain verification failed");
 		});
 	});

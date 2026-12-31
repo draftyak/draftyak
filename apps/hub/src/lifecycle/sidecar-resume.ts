@@ -18,8 +18,10 @@ export class SidecarResumeError extends Error {
 
 type ResumeInput = Pick<SidecarInput, "state" | "nextControl" | "terminal" | "closed">;
 type Method = (...args: unknown[]) => unknown;
+/** A started loop, or a listener that passes each resume on to whatever has started by then. */
+export type SidecarResumeTarget = SchedulerLoop | (() => void);
 interface Binding {
-	readonly scheduler: SchedulerLoop;
+	readonly target: SidecarResumeTarget;
 	readonly done: Promise<void>;
 }
 
@@ -67,28 +69,39 @@ function terminalStop(value: unknown): value is SidecarStop {
 	return kind === "stop" && stopReason(reason);
 }
 
+function nudgeOf(target: SidecarResumeTarget): () => void {
+	if (typeof target === "function") {
+		if (types.isProxy(target)) throw new SidecarResumeError("SIDECAR_RESUME_OPTIONS");
+		// The next resume reaches a listener that failed all the same.
+		return () => void Promise.try(target).catch(ignore);
+	}
+	// Calling the captured concrete method checks the loop's private brand without invoking hooks.
+	const state = Reflect.apply(status, target, []).state;
+	if (state !== "running" && state !== "paused")
+		throw new SidecarResumeError("SIDECAR_RESUME_OPTIONS");
+	return () => Reflect.apply(resumed, target, []);
+}
+
 /**
- * Give one control consumer to a started SchedulerLoop. Native resume frames only nudge that loop;
- * its existing gate still admits every tick. This does not start or stop the scheduler, clear stored
- * holds, or own lifecycle drain. The lifecycle must separately stop the loop when input terminates.
+ * Give one control consumer to a started SchedulerLoop, or to a listener. Native resume frames only
+ * nudge that loop; its existing gate still admits every tick. This does not start or stop the
+ * scheduler, clear stored holds, or own lifecycle drain. The lifecycle must separately stop the loop
+ * when input terminates.
  *
  * Bind the actual receiver while its methods/prototype and native promise constructors are intact.
- * Repeating the same input/loop binding returns the same promise; another loop is refused. Completion
- * waits for terminal input and actual receiver cleanup. Failures expose a fixed code, never input data.
+ * Repeating the same binding returns the same promise; another target is refused. Completion waits
+ * for terminal input and actual receiver cleanup. Failures expose a fixed code, never input data.
  */
-export function bindSidecarResumes(input: ResumeInput, scheduler: SchedulerLoop): Promise<void> {
+export function bindSidecarResumes(input: ResumeInput, target: SidecarResumeTarget): Promise<void> {
 	try {
 		if (typeof input !== "object" || input === null || types.isProxy(input))
 			throw new SidecarResumeError("SIDECAR_RESUME_OPTIONS");
 		const prior = bindings.get(input);
 		if (prior !== undefined) {
-			if (prior.scheduler !== scheduler) throw new SidecarResumeError("SIDECAR_RESUME_BOUND");
+			if (prior.target !== target) throw new SidecarResumeError("SIDECAR_RESUME_BOUND");
 			return prior.done;
 		}
-		// Calling the captured concrete method checks the loop's private brand without invoking hooks.
-		const state = Reflect.apply(status, scheduler, []).state;
-		if (state !== "running" && state !== "paused")
-			throw new SidecarResumeError("SIDECAR_RESUME_OPTIONS");
+		const nudge = nudgeOf(target);
 		const next = descriptor(input, "nextControl").value as unknown;
 		const readState = descriptor(input, "state").get;
 		const terminalValue = Object.getOwnPropertyDescriptor(input, "terminal")?.value as unknown;
@@ -102,7 +115,7 @@ export function bindSidecarResumes(input: ResumeInput, scheduler: SchedulerLoop)
 			throw new SidecarResumeError("SIDECAR_RESUME_OPTIONS");
 		const done = Promise.withResolvers<void>();
 		// Install ownership before observing promises or calling any receiver method.
-		bindings.set(input, { scheduler, done: done.promise });
+		bindings.set(input, { target, done: done.promise });
 		void done.promise.catch(ignore);
 		try {
 			let ended = false;
@@ -146,7 +159,7 @@ export function bindSidecarResumes(input: ResumeInput, scheduler: SchedulerLoop)
 						break;
 					}
 					if (kind !== "resumed") throw new SidecarResumeError("SIDECAR_RESUME_STREAM");
-					Reflect.apply(resumed, scheduler, []);
+					nudge();
 				}
 				await completed();
 			};

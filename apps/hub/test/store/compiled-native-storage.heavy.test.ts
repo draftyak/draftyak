@@ -118,6 +118,7 @@ const assets = [
 		"drafts/reply-source-migrations/0001_reply_source.sql",
 	],
 	["contacts/migrations/0001_known_contacts.sql", "contacts/migrations/0001_known_contacts.sql"],
+	["ai/run-migrations/0001_native_draft_runs.sql", "ai/run-migrations/0001_native_draft_runs.sql"],
 	["sync/migrations/0001_content.sql", "sync/migrations/0001_content.sql"],
 	["sync/migrations/0002_parsed.sql", "sync/migrations/0002_parsed.sql"],
 	["sync/migrations/0003_sync.sql", "sync/migrations/0003_sync.sql"],
@@ -125,9 +126,13 @@ const assets = [
 	["sync/migrations/0005_parsed_search.sql", "sync/migrations/0005_parsed_search.sql"],
 	["sync/migrations/0006_metadata_receipt.sql", "sync/migrations/0006_metadata_receipt.sql"],
 	["sync/migrations/0007_keep_parsed.sql", "sync/migrations/0007_keep_parsed.sql"],
+	["sync/migrations/0008_message_tokens.sql", "sync/migrations/0008_message_tokens.sql"],
+	["sync/migrations/0009_search_headers.sql", "sync/migrations/0009_search_headers.sql"],
+	["sync/migrations/0010_removed_texts.sql", "sync/migrations/0010_removed_texts.sql"],
 	["sync/raw-migrations/0001_raw.sql", "sync/raw-migrations/0001_raw.sql"],
 	["sync/raw-migrations/0002_account_purge.sql", "sync/raw-migrations/0002_account_purge.sql"],
 	["sync/chat-migrations/0001_chat.sql", "chat-migrations/0001_chat.sql"],
+	["sync/chat-migrations/0002_message_tokens.sql", "chat-migrations/0002_message_tokens.sql"],
 	["api/migrations/0002_scheduling_notice.sql", "api/migrations/0002_scheduling_notice.sql"],
 ] as const;
 
@@ -311,7 +316,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 			path.join(import.meta.dirname, "fixtures/compiled-native-storage-core2.mjs"),
 			path.join(stage, "fixture.mjs"),
 		);
-		expect(assets).toHaveLength(43);
+		expect(assets).toHaveLength(48);
 		for (const [source, built] of assets) {
 			const file = path.join(hub, "dist", built);
 			const original = path.join(hub, "src", source);
@@ -391,7 +396,7 @@ function compiled(mode: "healthy" | "missing-asset" | "invalid-sql" | "refused-s
 				receipt.mode === mode &&
 				receipt.networkAllowed === false &&
 				receipt.nativeAddonPermission === true &&
-				receipt.schemas === 26,
+				receipt.schemas === 27,
 			"Native fixture success receipt",
 		).toBe(true);
 		// Stderr stays opaque. Allowing native addons does not establish OS isolation.

@@ -27,9 +27,20 @@ import {
 } from "../../identity/pending-admin/service.ts";
 import { MasterKey } from "../../kernel/master-key.ts";
 import {
+	type ChannelServices,
+	type ChannelServicesOptions,
+	createChannelServices,
+} from "../../lifecycle/channel-services.ts";
+import {
 	createNativeRuntimeState,
 	type NativeRuntimeState,
 } from "../../lifecycle/native-runtime-state.ts";
+import {
+	createSendPath,
+	type SendPath,
+	SendPathError,
+	type SendPathOptions,
+} from "../../lifecycle/send-path.ts";
 import {
 	assertHubSessionAdmission,
 	type HubSession,
@@ -39,6 +50,11 @@ import {
 	nativePairingWindows,
 	openHubSession,
 } from "../../lifecycle/session.ts";
+import {
+	createNativeProposalProviders,
+	type NativeProposalProviderSet,
+} from "../../outbox/proposal-providers.ts";
+import type { SchedulerStatus } from "../../outbox/scheduler-loop.ts";
 import type { NativeHttpOperation, NativeHttpResponse } from "../native-http.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../router.ts";
 import { dispatchAdminDeviceRequest, isAdminDeviceRequest } from "./admin-routes.ts";
@@ -94,6 +110,13 @@ export interface NativeDeviceMountedRegistration {
 export interface NativeDeviceApiContext extends NativeDeviceContext {
 	/** Reports the live listener's selected bindings. Peer access uses requirePeerRoute. */
 	mountedRegistration(): NativeDeviceMountedRegistration;
+	/**
+	 * Starts sending approved items, once for this session. close() ends it before the session.
+	 * Every item is checked with this hub's own facts, so without a footer policy it refuses.
+	 */
+	startSending(options: Omit<SendPathOptions, "session" | "masterKey" | "providers">): SendPath;
+	/** Starts what the channels do in the background, under the same conditions. */
+	startServices(options: Omit<ChannelServicesOptions, "session" | "masterKey">): ChannelServices;
 }
 
 export type NativeDeviceContextErrorCode =
@@ -130,6 +153,9 @@ interface Owner {
 	runtime?: NativeRuntimeState;
 	api?: NativeApiRouter;
 	events?: NativeEventWebSocket;
+	sending?: SendPath;
+	services?: ChannelServices;
+	facts?: NativeProposalProviderSet;
 	eventsClosed: boolean;
 	listenerClose?: Promise<void>;
 	listenerClosed: boolean;
@@ -144,6 +170,11 @@ interface NativeApiStartup {
 	readonly config: NativeDeviceApiConfig;
 }
 
+const NOT_STARTED: SchedulerStatus = Object.freeze({
+	state: "new",
+	schedulingAvailable: false,
+	lastTickWall: null,
+});
 const failedOpens = new WeakMap<object, Owner>();
 const closeListener = NativeDeviceTls.prototype.close;
 const closeSidecar = DevicePairingAuthority.prototype.close;
@@ -182,6 +213,8 @@ function closeOwner(owner: Owner): Promise<void> {
 			owner.eventsClosed = true;
 		}
 		if (owner.sidecar) closeSidecar.call(owner.sidecar);
+		await Promise.all([owner.services?.close(), owner.sending?.close()]);
+		owner.facts?.close();
 		owner.outbox?.close();
 		if (owner.runtime) await owner.runtime.close();
 		await owner.pairingListeners?.close();
@@ -324,6 +357,21 @@ async function bootstrap(
 	}
 }
 
+/**
+ * Keeps a request's work until it has settled, so that a close waits for it. Its writes have
+ * committed by then, and the send loop and the channels' services look at once at what changed.
+ */
+function track<T>(owner: Owner, pending: Promise<T>): Promise<T> {
+	const watches = [owner.sending?.watch(), owner.services?.watch()];
+	const settled = (): void => {
+		owner.pending.delete(pending);
+		for (const changed of watches) changed?.();
+	};
+	owner.pending.add(pending);
+	void pending.then(settled, settled);
+	return pending;
+}
+
 function dispatch(
 	owner: Owner,
 	peer: NativeDevicePeer,
@@ -333,7 +381,7 @@ function dispatch(
 	admitted(owner);
 	if (request.route === "status") return Promise.resolve(status(owner, peer, config));
 	// Register the operation before the microtask starts any real asynchronous service work.
-	const pending = Promise.resolve().then(async () => {
+	const work = async (): Promise<NativeDeviceRouteResult> => {
 		const { session, authorizer } = admitted(owner);
 		if (request.route === "bootstrap") return bootstrap(owner, peer, config, request.body);
 		if (request.route === "scheduling") {
@@ -354,6 +402,7 @@ function dispatch(
 		if (request.route === "sync-pause") {
 			session.store.read((db) => authorizer.requirePeerRoute(db, peer, "sync-pause"));
 			const state = (owner.runtime ?? unavailable()).pauseSync(peer, request.body.paused);
+			if (!state.syncPaused) owner.services?.wake();
 			admitted(owner);
 			return Object.freeze({ paused: state.syncPaused });
 		}
@@ -404,13 +453,8 @@ function dispatch(
 		} else return unavailable();
 		admitted(owner);
 		return result;
-	});
-	owner.pending.add(pending);
-	void pending.then(
-		() => owner.pending.delete(pending),
-		() => owner.pending.delete(pending),
-	);
-	return pending;
+	};
+	return track(owner, Promise.resolve().then(work));
 }
 
 /** Answers a product route inside one admitted turn; nothing runs once its deadline has passed. */
@@ -422,18 +466,15 @@ function dispatchApi(
 	deadline: number,
 ): Promise<void> {
 	admitted(owner);
-	const pending = Promise.resolve().then(() => {
-		admitted(owner);
-		if (performance.now() >= deadline) return unavailable();
-		const api = owner.api ?? unavailable();
-		publish(api.dispatch(peer, request.method, request.path, request.body));
-	});
-	owner.pending.add(pending);
-	void pending.then(
-		() => owner.pending.delete(pending),
-		() => owner.pending.delete(pending),
+	return track(
+		owner,
+		Promise.resolve().then(() => {
+			admitted(owner);
+			if (performance.now() >= deadline) return unavailable();
+			const api = owner.api ?? unavailable();
+			publish(api.dispatch(peer, request.method, request.path, request.body));
+		}),
 	);
-	return pending;
 }
 
 type NativeDeviceOnPeer = (
@@ -476,13 +517,21 @@ async function openContext(
 				owner.events = events;
 				owner.connections = createDeviceConnections(session, events.end);
 				owner.retention = startEventRetention(session);
-				if (startup.config.runtimeMode !== undefined)
+				if (startup.config.runtimeMode !== undefined) {
 					owner.runtime = createNativeRuntimeState(session, startup.config.runtimeMode);
+					// Before any loop starts: a lifecycle takes one only, so a start can't be undone.
+					owner.runtime.adoptScheduler({
+						scheduler: { status: () => owner.sending?.scheduler.status() ?? NOT_STARTED },
+						holds: () => owner.sending?.holds() ?? [],
+					});
+				}
 				nativeDeviceAuthority(session).recovery.resume();
 				owner.outbox = createNativeOutboxReadContext(session, startup.masterKey, owner.runtime);
+				const { outbox, runtime } = owner;
 				owner.api = createNativeApiRouter(
 					session,
-					owner.runtime && { outbox: owner.outbox, runtime: owner.runtime },
+					runtime && { outbox, runtime, holds: () => runtime.holds() },
+					startup.config.footerPolicy,
 				);
 				owner.admin = createPendingAdminService(nativeApprovals(session));
 				if (startup.secret && !session.devices.currentState().bootstrapDone) {
@@ -498,6 +547,7 @@ async function openContext(
 			}
 		}
 		const api = startup && {
+			masterKey: startup.masterKey,
 			config: startup.config,
 			events: owner.events ?? unavailable(),
 			registration: Object.freeze({ status: nativeDeviceStatusRoute, eventsUpgrade: true }),
@@ -538,6 +588,38 @@ async function openContext(
 				mountedRegistration(): NativeDeviceMountedRegistration {
 					admitted(owner);
 					return api.registration;
+				},
+				startSending(options: Parameters<NativeDeviceApiContext["startSending"]>[0]): SendPath {
+					const { session } = admitted(owner);
+					if (owner.sending) return unavailable();
+					const { footerPolicy } = api.config,
+						masterKey = api.masterKey ?? unavailable();
+					if (!footerPolicy) throw new SendPathError("SEND_PATH_NO_FOOTER_POLICY");
+					let facts: NativeProposalProviderSet | undefined;
+					try {
+						facts = createNativeProposalProviders(session, masterKey, footerPolicy, options.clock);
+						const { providers } = facts;
+						owner.sending = createSendPath({ ...options, session, masterKey, providers });
+					} catch (error) {
+						facts?.close();
+						throw error instanceof SendPathError
+							? error
+							: new SendPathError("SEND_PATH_UNAVAILABLE");
+					}
+					owner.facts = facts;
+					return owner.sending;
+				},
+				startServices(
+					options: Parameters<NativeDeviceApiContext["startServices"]>[0],
+				): ChannelServices {
+					const { session } = admitted(owner);
+					if (owner.services) return unavailable();
+					owner.services = createChannelServices({
+						...options,
+						session,
+						masterKey: api.masterKey ?? unavailable(),
+					});
+					return owner.services;
 				},
 			}),
 		});

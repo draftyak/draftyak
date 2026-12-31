@@ -6,6 +6,7 @@ import {
 	NATIVE_ACCOUNT_API_ROUTE_DESCRIPTORS,
 	type NativeAccountApiRouteDescriptor,
 } from "./account-routes.ts";
+import type { NativeOutboxFooterPolicy } from "./device/outbox-context.ts";
 import {
 	NATIVE_DRAFT_API_ROUTE_DESCRIPTORS,
 	type NativeDraftApiRouteDescriptor,
@@ -165,18 +166,20 @@ export const NATIVE_API_ROUTE_DESCRIPTORS: readonly NativeApiRouteDescriptor[] =
 
 /**
  * Peer identity comes from the native caller, separately from untrusted request data. Without its
- * scheduling sources the router refuses scheduled lists and cancellation as unavailable.
+ * scheduling sources the router refuses scheduled lists and cancellation as unavailable, and
+ * without a footer policy every request to send a draft.
  */
 export function createNativeApiRouter(
 	session: HubSession,
 	scheduling?: NativeSchedulingSources,
+	footerPolicy?: NativeOutboxFooterPolicy,
 ): NativeApiRouter {
 	const settings = createOwnerSettings(session);
 	const lists = createNativeListApiRoutes(session);
 	const mail = createNativeMailApiRoutes(session);
 	const accounts = createNativeAccountApiRoutes(session);
 	const schedules = createNativeSchedulingApiRoutes(session, scheduling);
-	const drafts = createNativeDraftApiRoutes(session);
+	const drafts = createNativeDraftApiRoutes(session, footerPolicy);
 	const outbox = createNativeOutboxApiRoutes(session);
 	return Object.freeze({
 		dispatch(

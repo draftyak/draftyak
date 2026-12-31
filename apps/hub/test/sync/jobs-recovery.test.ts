@@ -239,6 +239,70 @@ describe("a listing that breaks off", () => {
 	});
 });
 
+describe("a clock that is set back", () => {
+	it.each([
+		["is under way", "PENDING", ["JOBS_HANDLER"]],
+		["is answered right afterwards", "PENDING", ["JOBS_HANDLER"]],
+		["waits for its next try", "SUCCEEDED", []],
+	])(
+		"by an hour ends a listing whose page %s, and the next round starts it over",
+		async (when, draftState, troubles) => {
+			const h = await harness();
+			const { sync, runner } = await h.launch();
+			const provider = mailbox(h, PLUGIN);
+			await provider.answer();
+			await provider.answer();
+			const cut = h.last();
+			const stored = messages(h);
+			if (when === "waits for its next try") await cut.fail();
+			h.clock.wall -= 60 * MINUTE;
+			if (when === "is answered right afterwards") await provider.answer();
+			// The rounds notice the jump within 15 seconds. Until then a page that has begun keeps
+			// every other job of the account waiting.
+			const draft = h.add({ kind: "draft" });
+			runner.wake();
+			await h.pass(15 * SECOND - 1);
+			expect([h.calls.length, h.stored(), h.state(draft)]).toEqual([3, mails(1, 2), draftState]);
+			await h.pass(1);
+			expect([cut.signal.aborted, cut.open]).toEqual([true, false]);
+			expect(h.scans().map(({ status }) => status)).toEqual(["cancelled", "active"]);
+			expect(request(h)).toEqual({ mode: "initial", since: SINCE - 60 * MINUTE + 15 * SECOND });
+			for (let n = 1; n <= 4; n++) {
+				expect(messages(h).slice(0, 2)).toEqual(stored);
+				await provider.answer();
+			}
+			expect([h.stored(), h.state(draft)]).toEqual([mails(1, 2, 3, 4), "SUCCEEDED"]);
+			expect(messages(h).slice(0, 2)).toEqual(stored);
+			await h.pass(MINUTE);
+			expect(request(h)).toEqual({ mode: "delta", cursor: "DYTEST-end" });
+			await provider.answer();
+			expect(h.scans().at(-1)).toEqual({ mode: "delta", status: "waiting", resyncs: 0 });
+			expect([sync.failure(id(h)), provider.refused()]).toEqual([null, 0]);
+			expect(h.troubles).toEqual(troubles);
+		},
+	);
+
+	it("by a few milliseconds again and again starts no listing over", async () => {
+		const h = await harness();
+		const { sync } = await h.launch();
+		const provider = mailbox(h, PLUGIN);
+		for (let n = 1; n <= 4; n++) {
+			for (let correction = 0; correction < 5; correction++) {
+				await h.pass(10);
+				h.clock.wall -= 9;
+				sync.wake();
+				await h.idle();
+			}
+			expect(h.calls).toHaveLength(n);
+			await provider.answer();
+			await h.pass(9);
+		}
+		expect(h.scans()).toEqual([{ mode: "initial", status: "waiting", resyncs: 0 }]);
+		expect([h.stored(), provider.refused()]).toEqual([mails(1, 2, 3, 4), 0]);
+		expect(h.troubles).toEqual([]);
+	});
+});
+
 describe("a scan of several pages", () => {
 	it.each(["initial", "resync", "delta"])(
 		"may end with an empty page that repeats the last cursor: %s",

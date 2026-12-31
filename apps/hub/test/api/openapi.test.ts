@@ -905,7 +905,7 @@ describe("draft and outbox OpenAPI projection", () => {
 	const document = (routes: unknown = rows(), schemas: unknown = draftSchemas()) =>
 		accountDocument(routes as never, { ...accountSchemas(), ...(schemas as object) });
 
-	it("describes the eight operations with their parameters, limits, rights and errors", () => {
+	it("describes the nine operations with their parameters, limits, rights and errors", () => {
 		const built = document();
 		const body = (value: Readonly<Record<string, { schema: unknown }>> | undefined): unknown => {
 			const media = value?.["application/json"];
@@ -976,6 +976,15 @@ describe("draft and outbox OpenAPI projection", () => {
 				["draftId"],
 				[inboxApi("DraftSaveRequest"), 1_048_576],
 				[inboxApi("DraftSaveResult"), 2_162_688],
+				all,
+			],
+			[
+				"post /api/v1/drafts/{draftId}/send-requests",
+				"requestDraftSend",
+				"draft",
+				["draftId"],
+				[inboxApi("DraftSendRequest"), 1024],
+				[inboxApi("DraftSendResult"), 2_162_688],
 				all,
 			],
 			[
