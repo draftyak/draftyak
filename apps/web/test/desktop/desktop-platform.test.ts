@@ -324,14 +324,15 @@ describe("the typed client over the desktop platform", () => {
 		size += 1;
 		expect(await failure(ask(4096))).toBe("INVALID_RESPONSE");
 		expect(bridge.calls).toHaveLength(2);
-		for (const other of [
+		const others: Parameters<typeof ask>[] = [
 			[0],
 			[4097],
 			[2, "search?query=dytest"],
 			[2, "search/dytest"],
 			[2, "search", "PUT"],
 			[0, "search", "GET"],
-		] as const)
+		];
+		for (const other of others)
 			expect(await failure(ask(...other)), other.join()).toBe("INVALID_REQUEST");
 		expect(bridge.calls).toHaveLength(2);
 		await platform.close();

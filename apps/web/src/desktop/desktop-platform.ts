@@ -312,7 +312,11 @@ export function createDesktopPlatform(bridge: DesktopBridge): DesktopPlatform {
 				const request = GmailFlowStart.safeParse(start);
 				if (!request.success) return refuse("INVALID_REQUEST");
 				const body = new TextEncoder().encode(JSON.stringify(request.data));
-				const reply = await invoke({ operation: "startGmailFlow", id: null }, body, active);
+				const reply = await invoke(
+					{ operation: "startGmailFlow", id: null, before: null },
+					body,
+					active,
+				);
 				const flow = checked(GmailFlowStatus, reply);
 				return answersStart(request.data, flow) ? flow : refuse("INVALID_RESPONSE");
 			}),
