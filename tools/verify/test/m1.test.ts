@@ -439,7 +439,7 @@ describe("rust step", () => {
 		const left = (...files: string[]) => ({
 			result: {
 				status: "failed",
-				reason: `no check runs these test files: ${files.map((file) => `${crate}/${file}`).join(", ")}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`,
+				reason: `no check runs these test files: ${files.map((file) => `${crate}/${file}`).join(", ")}; the desktop app's belong in appTests, and in askedTests if they have ignored tests, in tools/verify/steps/rust.ts`,
 			},
 			calls: 0,
 		});
@@ -622,16 +622,26 @@ describe("rust step", () => {
 			"cargo clippy --workspace --all-targets --locked -- -D warnings",
 			"cargo test --workspace --locked",
 		];
-		const shell = [
-			"turbo run build --filter=@draftyak/web",
+		const ordinary = [
+			"turbo run build --filter=@draftyak/web --filter=@draftyak/hub",
 			`cargo clippy ${app} desktop-tests --all-targets -- -D warnings`,
-			`cargo clippy ${app} desktop --all-targets -- -D warnings`,
+			`cargo clippy ${app} native-engine-tests --all-targets -- -D warnings`,
 			`cargo test ${app} desktop-tests --lib --test backup --test bundled_hub --test restore --test shell_acl --test sidecar --test window_security`,
 			`cargo test ${app} desktop,desktop-tests --lib`,
 			`cargo test ${app} desktop --test app_start --test shutdown_hub`,
 			`cargo test ${app} native-engine-tests --test approval_window`,
 			`cargo build ${app} desktop --bin draftyak-desktop`,
+			"node tools/fetch-node/fetch-node.mjs --version bundled",
+			"node apps/app/scripts/stage-hub.ts",
 		];
+		// The runs with the built hub and on a desktop, and those that only some systems have.
+		const asked = (system: NodeJS.Platform): string[] =>
+			[
+				"desktop-tests --test bundled_hub --test restore",
+				"native-engine-tests --lib --test approval_window",
+				...(system === "win32" ? ["desktop --test app_start"] : []),
+			].map((run) => `cargo test ${app} ${run} -- --ignored --test-threads=1`);
+		const shell = [...ordinary, ...asked(process.platform)];
 		const native = [
 			"cargo fetch --locked",
 			"cargo test --workspace --exclude draftyak-protocol --locked --offline",
@@ -648,10 +658,13 @@ describe("rust step", () => {
 			...["backup", "bundled_hub", "restore", "sidecar"].map((name) => target(`tests/${name}.rs`)),
 		];
 		let fixtures = 0;
-		// Runs the step and lists its commands; the one named by `failing` exits with 9.
+		// Runs the step and lists its commands; the one named by `failing` exits with 9. Each test
+		// program lists two tests, or what `lists` has for it.
 		async function checked(
 			options: {
 				readonly profile?: string;
+				readonly system?: NodeJS.Platform;
+				readonly lists?: Readonly<Record<string, string>>;
 				readonly env?: NodeJS.ProcessEnv;
 				readonly members?: readonly string[];
 				readonly failing?: string;
@@ -689,16 +702,32 @@ describe("rust step", () => {
 					);
 					return shown === options.failing ? 9 : 0;
 				};
-			const { result } = await quietly(() =>
-				rust.run({
-					...ctx,
-					profile: options.profile ?? "rust",
-					run: (command, args, given) => record(path.parse(command).name)(args, given),
-					node: record("node"),
-					turbo: record("turbo"),
-				}),
-			);
-			return { root, bin, result, commands, policy: passed[0] };
+			const counted = (args: readonly string[]): string =>
+				args
+					.slice(0, args.indexOf("--"))
+					.filter((arg, index) => arg === "--lib" || args[index - 1] === "--test")
+					.map((name) => `\n${options.lists?.[name] ?? "2 tests, 0 benchmarks"}\n`)
+					.join("");
+			const host = process.platform;
+			Object.defineProperty(process, "platform", { value: options.system ?? host });
+			try {
+				const { result, output } = await quietly(() =>
+					rust.run({
+						...ctx,
+						profile: options.profile ?? "rust",
+						run: (command, args, given) => record(path.parse(command).name)(args, given),
+						capture: async (command, args, given) =>
+							args.includes("--list")
+								? { code: 0, stdout: counted(args), stderr: "" }
+								: ctx.capture(command, args, given),
+						node: record("node"),
+						turbo: record("turbo"),
+					}),
+				);
+				return { root, bin, result, output, commands, policy: passed[0] };
+			} finally {
+				Object.defineProperty(process, "platform", { value: host });
+			}
 		}
 
 		it("checks the approved dependencies, then the workspace, then the built page and the shell", async () => {
@@ -713,11 +742,40 @@ describe("rust step", () => {
 			expect(commands).toEqual(everywhere);
 		});
 
+		it.each(["win32", "darwin", "linux"] as const)(
+			"asks for the tests that %s has",
+			async (system) => {
+				const { commands } = await checked({ system });
+				expect(commands).toEqual([...everywhere, ...ordinary, ...asked(system)]);
+			},
+		);
+
+		it.each([
+			["--lib", "0 tests, 0 benchmarks"],
+			["bundled_hub", "0 tests, 0 benchmarks"],
+			["restore", "0 tests, 0 benchmarks"],
+			["approval_window", "0 tests, 0 benchmarks"],
+			["approval_window", "error: it never started"],
+		])(
+			"fails when a run that asks for ignored tests finds none in %s: %s",
+			async (program, listed) => {
+				const { result, output, commands } = await checked({ lists: { [program]: listed } });
+				expect(result).toEqual({
+					status: "failed",
+					reason: expect.stringMatching(/ -- --ignored --test-threads=1 failed in apps\/app /),
+				});
+				expect(output).toMatch(new RegExp(`rust: .*${program}.* ran .* tests$`, "m"));
+				expect(commands.at(-1)).toContain(program);
+			},
+		);
+
 		it.each([...everywhere, ...shell])("stops when %s fails", async (failing) => {
 			const { result, commands } = await checked({ failing });
 			expect(result).toEqual({
 				status: "failed",
-				reason: expect.stringMatching(/ failed in (?:crates|apps\/app|apps\/web) \(exit code 9\)$/),
+				reason: expect.stringMatching(
+					/ failed in (?:crates|apps(?:\/app)?|tools\/fetch-node) \(exit code 9\)$/,
+				),
 			});
 			expect(commands.at(-1)).toBe(failing);
 		});
@@ -754,7 +812,7 @@ describe("rust step", () => {
 			"fails in the %s profile on a test file of the app that no run lists",
 			async (profile) => {
 				const reason = (file: string): string =>
-					`no check runs these test files: apps/app/src-tauri/tests/${file}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`;
+					`no check runs these test files: apps/app/src-tauri/tests/${file}; the desktop app's belong in appTests, and in askedTests if they have ignored tests, in tools/verify/steps/rust.ts`;
 				const known = await checked({
 					profile,
 					targets: [...listed, target("tests/unlisted.rs", { "required-features": ["desktop"] })],
@@ -767,6 +825,17 @@ describe("rust step", () => {
 				});
 				expect(unknown.result).toEqual({ status: "failed", reason: reason("unnamed.rs") });
 				expect(unknown.commands).toEqual([]);
+				for (const waiting of [
+					'#[test]\n#[ignore = "slow"]\n',
+					"fn main() { engine::run(&[]) }\n",
+				]) {
+					const file = (name: string) => ({ [`apps/app/src-tauri/tests/${name}.rs`]: waiting });
+					const unasked = await checked({ profile, files: file("sidecar") });
+					expect(unasked.result).toEqual({ status: "failed", reason: reason("sidecar.rs") });
+					expect(unasked.commands).toEqual([]);
+					const asked = await checked({ profile, files: file("bundled_hub") });
+					expect(asked.result).toEqual({ status: "passed" });
+				}
 			},
 		);
 

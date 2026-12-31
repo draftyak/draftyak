@@ -1,4 +1,4 @@
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { ALLOWED_CRATES } from "../lib/allowed.ts";
@@ -24,6 +24,18 @@ const appTests: Readonly<Record<string, readonly string[]>> = {
 	desktop: ["app_start", "shutdown_hub"],
 	"native-engine-tests": ["approval_window"],
 };
+
+// The app's tests that only run when asked, because they need the built hub or a desktop. A test
+// file with such tests that is missing here fails the step too. `systems` are those that have some.
+const askedTests: readonly {
+	readonly features: string;
+	readonly targets: readonly string[];
+	readonly systems?: readonly NodeJS.Platform[];
+}[] = [
+	{ features: "desktop-tests", targets: ["bundled_hub", "restore"] },
+	{ features: "native-engine-tests", targets: ["--lib", "approval_window"] },
+	{ features: "desktop", targets: ["app_start"], systems: ["win32"] },
+];
 
 function isFile(file: string): boolean {
 	try {
@@ -145,32 +157,59 @@ export function dependencyCheck(ctx: StepContext, cargo: string, deny: string): 
 }
 
 // The shell is behind Cargo features, so the workspace commands don't compile it. It embeds the
-// built web app, and it needs nothing the dependency check hasn't already seen.
+// built web app, and it needs nothing the dependency check hasn't already seen. Its last tests run
+// the built hub with the Node that the app brings, which fetch-node checks before it keeps it.
 function appChecks(ctx: StepContext, cargo: string): Check[] {
-	const app = (command: string, feature: string, ...rest: string[]): Check => {
-		const args = [
-			...[command, "--manifest-path", appManifest, "--locked", "--offline"],
-			...["--no-default-features", "--features", feature, ...rest],
-		];
-		return {
-			where: "apps/app",
-			shown: `cargo ${args.join(" ")}`,
-			run: () => ctx.run(cargo, args, { cwd: ctx.root }),
+	const full = (command: string, features: string, ...rest: string[]): string[] => [
+		...[command, "--manifest-path", appManifest, "--locked", "--offline"],
+		...["--no-default-features", "--features", features, ...rest],
+	];
+	const app = (args: readonly string[]): Check => ({
+		where: "apps/app",
+		shown: `cargo ${args.join(" ")}`,
+		run: () => ctx.run(cargo, args, { cwd: ctx.root }),
+	});
+	const tests = (features: string, targets: readonly string[], ...rest: string[]): string[] =>
+		full(
+			"test",
+			features,
+			...targets.flatMap((target) => (target === "--lib" ? [target] : ["--test", target])),
+			...rest,
+		);
+	// cargo test passes a program that finds none of its tests, so what each one lists is counted.
+	const asked = (features: string, targets: readonly string[]): Check => {
+		const check = app(tests(features, targets, "--", "--ignored", "--test-threads=1"));
+		const run = async (): Promise<number> => {
+			const code = await check.run();
+			if (code !== 0) return code;
+			const list = tests(features, targets, "--", "--ignored", "--list");
+			const { stdout } = await ctx.capture(cargo, list, { cwd: ctx.root });
+			const counts = [...stdout.matchAll(/^(\d+) tests?, /gm)].map(([, count]) => Number(count));
+			if (counts.length === targets.length && !counts.includes(0)) return 0;
+			console.error(`rust: ${targets.join(" and ")} ran ${counts.join(" and ") || "no"} tests`);
+			return 1;
 		};
+		return { ...check, run };
 	};
-	const web = ["run", "build", "--filter=@draftyak/web"];
-	const linted = ctx.profile === "rust" ? ["desktop-tests", "desktop"] : [];
+	const node = (where: string, script: string, ...args: string[]): Check => ({
+		where,
+		shown: `node ${[script, ...args].join(" ")}`,
+		run: () => ctx.node([path.join(ctx.root, script), ...args]),
+	});
+	const built = ["run", "build", "--filter=@draftyak/web", "--filter=@draftyak/hub"];
+	const linted = ctx.profile === "rust" ? ["desktop-tests", "native-engine-tests"] : [];
 	return [
-		{ where: "apps/web", shown: `turbo ${web.join(" ")}`, run: () => ctx.turbo(web) },
-		...linted.map((feature) => app("clippy", feature, "--all-targets", "--", "-D", "warnings")),
-		...Object.entries(appTests).map(([feature, targets]) =>
-			app(
-				"test",
-				feature,
-				...targets.flatMap((target) => (target === "--lib" ? [target] : ["--test", target])),
-			),
+		{ where: "apps", shown: `turbo ${built.join(" ")}`, run: () => ctx.turbo(built) },
+		...linted.map((features) =>
+			app(full("clippy", features, "--all-targets", "--", "-D", "warnings")),
 		),
-		app("build", "desktop", "--bin", "draftyak-desktop"),
+		...Object.entries(appTests).map(([features, targets]) => app(tests(features, targets))),
+		app(full("build", "desktop", "--bin", "draftyak-desktop")),
+		node("tools/fetch-node", "tools/fetch-node/fetch-node.mjs", "--version", "bundled"),
+		node("apps/app", "apps/app/scripts/stage-hub.ts"),
+		...askedTests
+			.filter(({ systems }) => systems?.includes(process.platform) ?? true)
+			.map(({ features, targets }) => asked(features, targets)),
 	];
 }
 
@@ -194,17 +233,24 @@ function testFiles(dir: string): string[] {
 		.filter((file) => file.endsWith(".rs") && isFile(file));
 }
 
-// cargo test says nothing about a test it leaves out: one whose features are off, one with
-// `test = false`, or a file that no target names. The app's tests are the ones in appTests.
+// Whether a test file has tests that only run when asked: ignored ones, or those that the app's own
+// tests/engine runs.
+const waits = (file: string): boolean =>
+	isFile(file) && /^\s*#\[ignore\b|\bengine::run\(/m.test(readFileSync(file, "utf8"));
+
+// cargo test says nothing about a test it leaves out: one whose features are off, an ignored one,
+// one with `test = false`, or a file that no target names. The app's tests are the ones in appTests
+// and askedTests.
 function untestedFiles(root: string, packages: readonly CargoPackage[]): string[] {
 	const listed = new Set(Object.values(appTests).flat());
+	const asked = new Set(askedTests.flatMap(({ targets }) => targets));
 	return packages.flatMap(({ manifest_path, targets }) => {
 		const isApp = real(manifest_path) === real(path.join(root, appManifest));
 		const tests = targets.filter(({ kind }) => kind.includes("test"));
 		const tested = tests
 			.filter((target) =>
 				isApp
-					? listed.has(target.name)
+					? listed.has(target.name) && (asked.has(target.name) || !waits(target.src_path))
 					: target.test && (target["required-features"] ?? []).length === 0,
 			)
 			.map(({ src_path }) => real(src_path));
@@ -249,7 +295,7 @@ async function untestedCode(
 	const untested = untestedFiles(ctx.root, metadata.packages);
 	return untested.length === 0
 		? undefined
-		: `no check runs these test files: ${untested.join(", ")}; the desktop app's belong in appTests in tools/verify/steps/rust.ts`;
+		: `no check runs these test files: ${untested.join(", ")}; the desktop app's belong in appTests, and in askedTests if they have ignored tests, in tools/verify/steps/rust.ts`;
 }
 
 async function runChecks(checks: readonly Check[]): Promise<StepOutcome> {
