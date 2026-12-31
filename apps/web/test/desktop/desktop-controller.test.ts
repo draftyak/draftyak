@@ -109,7 +109,7 @@ describe("reading a desktop screen", () => {
 	it.each([
 		["a route the hub does not have", 404, "NOT_PROVIDED"],
 		["a refusal", 403, "FORBIDDEN"],
-		["a hub that is not ready", 503, "UNAVAILABLE"],
+		["a hub without signed plugins", 503, "NOT_PROVIDED"],
 		["no answer", undefined, "UNAVAILABLE"],
 		["an answer outside its contract", { plugins: [{ id: id(1) }] }, "INVALID_DATA"],
 	])("fails closed on %s and recovers on request", async (_name, answer, failure) => {
