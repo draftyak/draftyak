@@ -252,6 +252,29 @@ describe("recovering without an approver", { concurrent: false }, () => {
 		expect(hub.held(reader)).toEqual([]);
 	});
 
+	it("cuts off that device also when a message or an approval of it is damaged", async () => {
+		const code = await enroll();
+		const [message, approval, sound] = [
+			seedItem(hub, "APPROVED", hub.owner.id),
+			seedItem(hub, "SCHEDULED", hub.owner.id),
+			seedItem(hub, "RETRY_WAIT", hub.owner.id),
+		];
+		hub.session.store.write((tx) => {
+			const tag = "0".repeat(64);
+			tx.run("UPDATE main.outbox SET mac=? WHERE id=?", [tag, message.outbox]);
+			tx.run("UPDATE main.approvals SET mac=? WHERE id=?", [tag, approval.approval]);
+		});
+		expect(await recovery().start(code, hub.owner.id)).toMatchObject({ state: "waiting" });
+		expect(hub.held(hub.owner)).toEqual([]);
+		expect(storedItem(hub, sound).state).toBe("NEEDS_REAPPROVAL");
+		const states = hub.session.store.read((db) =>
+			[message, approval].map(({ outbox }) =>
+				db.get("SELECT state FROM main.outbox WHERE id=?", [outbox]),
+			),
+		);
+		expect(states).toEqual([{ state: "CANCELLED" }, { state: "NEEDS_REAPPROVAL" }]);
+	});
+
 	it("never adds an approver while another one is still there", async () => {
 		const code = await enroll();
 		const candidate = await hub.pair();

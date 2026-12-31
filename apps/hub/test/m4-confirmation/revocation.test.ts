@@ -230,25 +230,39 @@ describe("revoking a device", { concurrent: false }, () => {
 		).toBe("DEVICE_REVOKED");
 	});
 
-	it("changes nothing at all when one of the messages fails its check", async () => {
+	it("ends a damaged message for good, and returns the others all the same", async () => {
 		const lost = await approver();
 		const good = seedItem(hub, "APPROVED", lost.id);
 		const bad = seedItem(hub, "APPROVED", lost.id);
-		const mac = (value: string): void =>
+		const row = () =>
+			hub.session.store.read((db) =>
+				db.get<{ state: string; mac: string }>("SELECT state,mac FROM main.outbox WHERE id=?", [
+					bad.outbox,
+				]),
+			) ?? expect.unreachable("DYTEST message missing");
+		const write = (state: string, mac: string): void =>
 			hub.session.store.write((tx) => {
-				tx.run("UPDATE main.outbox SET mac=? WHERE id=?", [value, bad.outbox]);
+				tx.run("UPDATE main.outbox SET state=?,mac=? WHERE id=?", [state, mac, bad.outbox]);
 			});
-		const original = hub.session.store.read((db) =>
-			db.get<{ mac: string }>("SELECT mac FROM main.outbox WHERE id=?", [bad.outbox]),
-		)?.mac;
-		mac("0".repeat(64));
+		const { state, mac } = row();
+		write(state, "0".repeat(64));
 		const settled = hub.audit();
-		expect(await refusal(() => revoke(hub.owner, lost.id))).toBe("UNAVAILABLE");
-		expect(hub.audit()).toEqual([...settled, "pin.verified"]);
-		expect(hub.held(lost)).toEqual(DESKTOP);
-		expect(storedItem(hub, good)).toMatchObject({ state: "APPROVED", approval: "live" });
-		mac(original ?? "");
-		expect(await revoke(hub.owner, lost.id)).toEqual({ revoked: true, reapproval: 2 });
+		expect(await revoke(hub.owner, lost.id)).toEqual({ revoked: true, reapproval: 1 });
+		expect(hub.held(lost)).toEqual([]);
+		expect(storedItem(hub, good)).toMatchObject({
+			state: "NEEDS_REAPPROVAL",
+			approval: "approver_revoked",
+		});
+		expect(row().state).toBe("CANCELLED");
+		const written = hub.audit().slice(settled.length);
+		expect(
+			["approval.lapsed", "outbox.revoked", "outbox.damaged", "outbox.cancelled"].map((action) =>
+				count(written, action),
+			),
+		).toEqual([2, 1, 1, 1]);
+		// The log has moved on, so the hub doesn't accept the old row either.
+		write(state, mac);
+		expect(() => storedItem(hub, bad)).toThrow();
 	});
 
 	it("answers an approver that revokes itself before closing its connection", async () => {
