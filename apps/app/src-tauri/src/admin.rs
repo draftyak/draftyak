@@ -124,11 +124,7 @@ fn has_to_wait(
     next: &crate::approval::panel::Form,
     shown: Option<&crate::approval::panel::Form>,
 ) -> bool {
-    let is_over = shown.is_some_and(|form| {
-        let mut buttons = form.buttons.iter();
-        !form.waiting && buttons.all(|button| button.action == panel::CLOSE)
-    });
-    crate::approval::secret::is_asked_for(next) && !is_over
+    crate::approval::secret::is_asked_for(next) && !shown.is_some_and(|form| form.is_over())
 }
 
 /// Lets the main window and the tray open these forms from now on. `hub` is the paired hub's
