@@ -511,7 +511,7 @@ fn every_owned_registry_pin_is_exact_with_only_recorded_locked_versions() {
 #[test]
 fn rustcrypto_versions_and_only_the_recorded_workspace_duplicates() {
     let packages = packages(include_str!("../../Cargo.lock"));
-    assert_eq!(packages.len(), 535, "the fixed workspace inventory changed");
+    assert_eq!(packages.len(), 536, "the fixed workspace inventory changed");
     assert!(
         pins_match(&packages, RUST_CRYPTO),
         "RustCrypto versions must match the exact workspace inventory"

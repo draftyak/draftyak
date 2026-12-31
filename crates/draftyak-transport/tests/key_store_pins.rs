@@ -8,6 +8,7 @@ const MANIFEST: &str = include_str!("../Cargo.toml");
 const PROTOCOL_MANIFEST: &str = include_str!("../../draftyak-protocol/Cargo.toml");
 const DESKTOP_MANIFEST: &str = include_str!("../../draftyak-desktop-pairing/Cargo.toml");
 const PROFILE_MANIFEST: &str = include_str!("../../draftyak-native-profile-resource/Cargo.toml");
+const CAPSULE_MANIFEST: &str = include_str!("../../draftyak-recovery-capsule/Cargo.toml");
 const PLATFORM_MANIFEST: &str = include_str!("../../draftyak-sidecar-platform/Cargo.toml");
 const APP_MANIFEST: &str = include_str!("../../../apps/app/src-tauri/Cargo.toml");
 const WORKSPACE: &str = include_str!("../../Cargo.toml");
@@ -53,9 +54,10 @@ const STORE_ROWS: [(&str, &str); 4] = [
     ),
     (UNIX_TARGET, UNIX_STORE),
 ];
-const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"draftyak-native-profile-resource\", \"draftyak-sidecar-platform\", \"../apps/app/src-tauri\"]";
+const MEMBERS: &str = "members = [\"draftyak-protocol\", \"draftyak-transport\", \"draftyak-desktop-pairing\", \"draftyak-native-profile-resource\", \"draftyak-recovery-capsule\", \"draftyak-sidecar-platform\", \"../apps/app/src-tauri\"]";
 const APP: &str = "draftyak-desktop";
 const PROFILE: &str = "draftyak-native-profile-resource";
+const CAPSULE: &str = "draftyak-recovery-capsule";
 const PLATFORM: &str = "draftyak-sidecar-platform";
 const SOURCE_FILES: [&str; 25] = [
     "device_events.rs",
@@ -285,7 +287,7 @@ fn enables_mock_store_outside_dev_dependencies(manifest: &str) -> bool {
     })
 }
 
-fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 6]) -> bool {
+fn workspace_mock_store_scope(workspace: &str, manifests: [&str; 7]) -> bool {
     workspace
         .lines()
         .filter(|line| line.trim_start().starts_with("members"))
@@ -683,6 +685,7 @@ fn no_workspace_member_enables_the_mock_store_outside_dev_dependencies() {
             PROTOCOL_MANIFEST,
             DESKTOP_MANIFEST,
             PROFILE_MANIFEST,
+            CAPSULE_MANIFEST,
             PLATFORM_MANIFEST,
             APP_MANIFEST
         ]
@@ -718,6 +721,7 @@ fn desktop_member_mock_checks_cover_regular_target_and_feature_dependencies() {
         PROTOCOL_MANIFEST,
         DESKTOP_MANIFEST,
         PROFILE_MANIFEST,
+        CAPSULE_MANIFEST,
         PLATFORM_MANIFEST,
         APP_MANIFEST,
     ];
@@ -725,7 +729,8 @@ fn desktop_member_mock_checks_cover_regular_target_and_feature_dependencies() {
         (2, "../draftyak-transport"),
         (3, "../draftyak-transport"),
         (4, "../draftyak-transport"),
-        (5, "../../../crates/draftyak-transport"),
+        (5, "../draftyak-transport"),
+        (6, "../../../crates/draftyak-transport"),
     ] {
         let consumer =
             format!("draftyak-transport = {{ path = \"{path}\", features = [\"mock-store\"] }}");
@@ -762,6 +767,7 @@ fn workspace_mock_inventory_refuses_unknown_missing_and_repeated_members() {
                 PROTOCOL_MANIFEST,
                 DESKTOP_MANIFEST,
                 PROFILE_MANIFEST,
+                CAPSULE_MANIFEST,
                 PLATFORM_MANIFEST,
                 APP_MANIFEST,
             ],
@@ -920,6 +926,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
             "draftyak-desktop-pairing",
             PROFILE,
             "draftyak-protocol",
+            CAPSULE,
             PLATFORM,
             "draftyak-transport",
         ]),
@@ -966,7 +973,7 @@ fn scope_problems(lock: &str, policy: &str, manifest: &str) -> Vec<&'static str>
     // Only the app uses these crates, so what they need can't stand in for a listed store crate.
     let core: Vec<Node> = others
         .into_iter()
-        .filter(|(name, _)| ![PROFILE, PLATFORM].contains(name))
+        .filter(|(name, _)| ![PROFILE, CAPSULE, PLATFORM].contains(name))
         .collect();
     let needed = needed_without(&graph, &core, None);
     let elsewhere = needed_without(&graph, &core, Some(UNIX_STORE_CRATE));
@@ -1058,7 +1065,7 @@ fn native_store_scope_keeps_the_workspace_roots_and_desktop_routes_closed() {
     assert!(check(LOCK).is_empty());
     let unknown = format!("{LOCK}\n[[package]]\nname = \"draftyak-future\"\nversion = \"0.0.0\"\n");
     assert_eq!(check(&unknown), [MEMBERS_CHANGED]);
-    for root in ["draftyak-desktop-pairing", PROFILE, PLATFORM] {
+    for root in ["draftyak-desktop-pairing", PROFILE, CAPSULE, PLATFORM] {
         let missing = without_package(LOCK, root, "0.0.0");
         assert_eq!(check(&missing), [MEMBERS_CHANGED]);
     }
@@ -1194,7 +1201,13 @@ fn accepted_advisories_hold_only_for_their_exact_crates_below_the_desktop_app() 
             )
         );
         assert_eq!(check(&duplicated), [VERSION_OR_SOURCE], "{name}");
-        for member in [PROFILE, PLATFORM, "draftyak-protocol", "draftyak-transport"] {
+        for member in [
+            PROFILE,
+            CAPSULE,
+            PLATFORM,
+            "draftyak-protocol",
+            "draftyak-transport",
+        ] {
             let edge = format!("dependencies = [\n \"{name}\",\n");
             let elsewhere = edit_package(LOCK, member, |block| {
                 block.replacen("dependencies = [\n", &edge, 1)

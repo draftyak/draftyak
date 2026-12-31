@@ -19,6 +19,10 @@ const PROFILE = [
 	"crates/draftyak-native-profile-resource/Cargo.toml",
 	"draftyak-native-profile-resource",
 ] as const;
+const CAPSULE = [
+	"crates/draftyak-recovery-capsule/Cargo.toml",
+	"draftyak-recovery-capsule",
+] as const;
 type Members = readonly (readonly [string, string])[];
 const WIDER_WORKSPACES: readonly { bytes: bigint; sha256: string; members: Members }[] = [
 	{
@@ -35,6 +39,11 @@ const WIDER_WORKSPACES: readonly { bytes: bigint; sha256: string; members: Membe
 		bytes: 199n,
 		sha256: "124d3ac6264d5d1e4270fb1008a4b34a946b57577f807767724a1fcaf03d2d80",
 		members: [...MEMBERS, PROFILE, PLATFORM],
+	},
+	{
+		bytes: 228n,
+		sha256: "164e5ef71d7034606fedeace3299bcf5cc9018d84bee9f09649f692050c88987",
+		members: [...MEMBERS, PROFILE, CAPSULE, PLATFORM],
 	},
 ];
 const RAW = ["crates/Cargo.toml", "crates/Cargo.lock", "crates/deny.toml", "rust-toolchain.toml"];

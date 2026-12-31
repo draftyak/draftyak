@@ -389,8 +389,8 @@ import {
 type Source = ReturnType<typeof createFourRootDescriptorSource>;
 type Observation = Awaited<ReturnType<Source["observe"]>>;
 const sources: Source[] = [];
-const GRAPH_DIGEST = "94304439d34acbacef0ab9e3e6e1d5ccf9580462479dfa40adcf07d2e1124ec3";
-const LOCK_SHA = "f55e383d8ab6f828ad6a49528451c94ae1679c48022688f49e931785a8dc3c6a";
+const GRAPH_DIGEST = "709b8ce1557f83a422e57caa273afaf697283ad7a91233cedace2af52021ee0b";
+const LOCK_SHA = "70bd62e541e20142b67eaeb005596cfd6c298df2fe532bc3caba7e47ef0d4acc";
 const POLICY_SHA = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
 const REGISTRY = "registry+https://github.com/rust-lang/crates.io-index";
 const MEMBERS = [
@@ -399,6 +399,7 @@ const MEMBERS = [
 	["crates/draftyak-transport/Cargo.toml", "draftyak-transport"],
 	["apps/app/src-tauri/Cargo.toml", "draftyak-desktop"],
 	["crates/draftyak-native-profile-resource/Cargo.toml", "draftyak-native-profile-resource"],
+	["crates/draftyak-recovery-capsule/Cargo.toml", "draftyak-recovery-capsule"],
 	["crates/draftyak-sidecar-platform/Cargo.toml", "draftyak-sidecar-platform"],
 ] as const;
 const TARGETS = [
@@ -570,12 +571,12 @@ function metadataForRealInputs() {
 }
 
 beforeAll(() => {
-	expect(graphBytes.length).toBe(1505363);
-	expect(hash(graphBytes)).toBe("a75d040af937b6b6d96c64b931f9ca7e9689caac2f35c4ca2bfc4d07121f194a");
+	expect(graphBytes.length).toBe(1508531);
+	expect(hash(graphBytes)).toBe("65153d6aa9f2f9202ca6f507073d4f85d3c35881d9ed15075a2f0facb9a8568e");
 	expect(hash(policyBytes)).toBe(POLICY_SHA);
 	expect(hash(lockBytes)).toBe(LOCK_SHA);
 	expect(hash(rootManifest)).toBe(
-		"124d3ac6264d5d1e4270fb1008a4b34a946b57577f807767724a1fcaf03d2d80",
+		"164e5ef71d7034606fedeace3299bcf5cc9018d84bee9f09649f692050c88987",
 	);
 });
 beforeEach(async () => {
@@ -812,7 +813,7 @@ describe("four-root descriptor synthetic orchestration", () => {
 		expect(data.lockDigest).toBe(LOCK_SHA);
 		expect(data.policySha256).toBe(POLICY_SHA);
 		expect(data.graph.digest).toBe(GRAPH_DIGEST);
-		expect(data.graph.packageCount).toBe(535);
+		expect(data.graph.packageCount).toBe(536);
 		expect(control.inputCaptures).toBe(1);
 		expect(
 			control.timeline.indexOf("inputs-captured") >= 0 &&

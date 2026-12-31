@@ -20,10 +20,10 @@ const graphBytes = readFileSync(
 const policyBytes = readFileSync(
 	new URL("./fixtures/mobile-http-approved-policy.toml", import.meta.url),
 );
-const graphSha = "a75d040af937b6b6d96c64b931f9ca7e9689caac2f35c4ca2bfc4d07121f194a";
+const graphSha = "65153d6aa9f2f9202ca6f507073d4f85d3c35881d9ed15075a2f0facb9a8568e";
 const policySha = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
 const effectiveSha = "321b4dca02eba639dda329f9745476b7b9a1d45598e5627175ffac39819589ec";
-const graphDigest = "94304439d34acbacef0ab9e3e6e1d5ccf9580462479dfa40adcf07d2e1124ec3";
+const graphDigest = "709b8ce1557f83a422e57caa273afaf697283ad7a91233cedace2af52021ee0b";
 const denyRow = Buffer.from('    { name = "reqwest" },\n');
 const sha = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
@@ -59,7 +59,7 @@ function refuses(value: unknown, policy: unknown = policyBytes): void {
 }
 
 beforeAll(() => {
-	expect(graphBytes.length).toBe(1505363);
+	expect(graphBytes.length).toBe(1508531);
 	expect(sha(graphBytes) === graphSha).toBe(true);
 	expect(policyBytes.length).toBe(10591);
 	expect(sha(policyBytes) === policySha).toBe(true);
@@ -84,7 +84,7 @@ describe("finite mobile HTTP policy on the public projected graph", () => {
 	it("removes exactly one deny row from the genuine projected graph and pinned candidate", () => {
 		const value = graph();
 		const before = JSON.stringify(value);
-		expect(value.packageCount).toBe(535);
+		expect(value.packageCount).toBe(536);
 		expect(value.ancestorDigests.length).toBe(0);
 		expect(
 			createHash("sha256")

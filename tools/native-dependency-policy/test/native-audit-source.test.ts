@@ -16,7 +16,7 @@ import type {
 
 // Tool/input/R/policy admission are controlled orchestration fixtures. Capture files,
 // sealing, immutable reads, reader status and reader closes use the real module.
-// The policy seam never certifies these small graphs as genuine approved534 input.
+// The policy seam never certifies these small graphs as genuine approved536 input.
 // Only the explicit real-guard refusal below calls the actual policy function.
 // Supplied completion metadata is not evidence of a native process or policy basis.
 const FIXTURE_POLICY_SHA = "f46bb0e0af96703465acae57826be9ad72fffaadd086968c757f44550fd7921a";
@@ -229,7 +229,7 @@ vi.mock("../src/mobile-http-policy.ts", async (original) => {
 		proposedMobileHttpConfig: vi.fn((graph: unknown, policyBytes: unknown) => {
 			if (control.mobilePolicyMode === "real-guard")
 				return actual.proposedMobileHttpConfig(graph, policyBytes);
-			// TEST ONLY: the small orchestration graph is never certified as approved534.
+			// TEST ONLY: the small orchestration graph is never certified as approved536.
 			// This fixture preserves the real candidate's exact row transformation only.
 			if (
 				!Buffer.isBuffer(policyBytes) ||
