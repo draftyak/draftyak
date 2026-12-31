@@ -4,7 +4,7 @@ import {
 	ATTACHMENT_PART_BYTES as PART,
 } from "@draftyak/protocol/device-api";
 import { MessageBody } from "@draftyak/protocol/inbox-api";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { HubSession } from "../../src/lifecycle/session.ts";
 import type { Mailbox } from "../drafts/mailbox-fixture.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -67,21 +67,27 @@ interface Listed {
 	readonly sha256: string;
 }
 /** The mail's own list, from the route that the app reads it from. */
-async function list(messageId: string): Promise<readonly Listed[]> {
+async function list(messageId: string): Promise<readonly [Listed, ...Listed[]]> {
 	const { status, body } = await reply(
 		port,
 		prepared.identities.cli,
 		http(port, "GET", `/api/v1/messages/${messageId}/body`),
 	);
 	expect(status).toBe("200");
-	return MessageBody.parse(JSON.parse(body)).attachments;
+	const [first, ...others] = MessageBody.parse(JSON.parse(body)).attachments;
+	if (!first) throw new Error("The mail lists no file");
+	return [first, ...others];
 }
 /** The whole file, asked for and checked part by part as the app does it. */
-async function fetched(messageId: string, listed: Listed): Promise<Buffer> {
+async function fetched(
+	messageId: string,
+	listed: Listed,
+	device = prepared.identities.cli,
+): Promise<Buffer> {
 	const parts: Buffer[] = [];
 	for (let offset = 0; offset === 0 || offset < listed.size; offset += PART) {
 		const asked = { messageId, sha256: listed.sha256, offset };
-		const { status, body } = await reply(port, prepared.identities.cli, request(asked));
+		const { status, body } = await reply(port, device, request(asked));
 		expect(status, `${offset}`).toBe("200");
 		const part = AttachmentPart.parse(JSON.parse(body));
 		expect(checkAttachmentPart(part, asked, listed.size), `${offset}`).toBe(true);
@@ -109,9 +115,24 @@ it("hands out the file of the largest mail that the hub stores", async () => {
 	expect(RAW_CONTENT_MAX_BYTES - raw.byteLength).toBeLessThan(1000);
 	const { messageId } = await box().receive({ raw });
 	const [listed] = await list(messageId);
-	if (!listed) throw new Error("The mail lists no file");
+	// Taking it apart can last longer than one request may. The hub goes on, so the app asks again.
+	await vi.waitFor(
+		async () => expect(await answered({ messageId, sha256: listed.sha256, offset: 0 })).toBe("200"),
+		{ timeout: 60_000, interval: 1_000 },
+	);
 	expect((await fetched(messageId, listed)).equals(file)).toBe(true);
 }, 120_000);
+
+it("hands a file to two devices at once", async () => {
+	const file = fileOf(2 * PART + 5, 7);
+	const { messageId } = await box().receive({ raw: mailWithFiles([file]) });
+	const [listed] = await list(messageId);
+	const { cli, mobile } = prepared.identities;
+	const given = await Promise.all(
+		[cli, mobile].map((device) => fetched(messageId, listed, device)),
+	);
+	expect(given.map((bytes) => bytes.equals(file))).toEqual([true, true]);
+});
 
 it("tells an unknown message, an unlisted file, another owner's mail and the end alike", async () => {
 	const file = fileOf(PART + 1, 4);
@@ -146,12 +167,32 @@ it("tells an unknown message, an unlisted file, another owner's mail and the end
 	);
 });
 
-it("gives no further part once the account is gone", async () => {
+it("gives no further part once the message or its account is gone", async () => {
 	const file = fileOf(PART + 1, 6);
 	const mine = box();
-	const { messageId } = await mine.receive({ raw: mailWithFiles([file]) });
-	const asked = { messageId, sha256: sha256(file), offset: 0 };
-	expect(await answered(asked)).toBe("200");
+	const [first, second] = [
+		await mine.receive({ raw: mailWithFiles([file]) }),
+		await mine.receive({ raw: mailWithFiles([file]) }),
+	];
+	const part = ({ messageId }: typeof first, offset: number): Promise<string> =>
+		answered({ messageId, sha256: sha256(file), offset });
+	expect([await part(first, 0), await part(second, 0)]).toEqual(["200", "200"]);
+	mine.remove(first);
+	expect([await part(first, PART), await part(second, PART)]).toEqual(["404 NOT_FOUND", "200"]);
 	mine.changeMode("read_only");
-	expect(await answered({ ...asked, offset: PART })).toBe("404 NOT_FOUND");
+	expect(await part(second, PART)).toBe("404 NOT_FOUND");
 });
+
+it("stops while it takes a mail apart, and gives the file once it runs again", async () => {
+	const file = fileOf(8 * 1_048_576, 8);
+	const { messageId } = await box().receive({ raw: mailWithFiles([file]) });
+	const [listed] = await list(messageId);
+	const unfinished = answered({ messageId, sha256: listed.sha256, offset: 0 });
+	// An answer to a later request shows that the hub has this one.
+	const status = http(port, "GET", "/device/v1/status");
+	expect(await answer(port, prepared.identities.cli, status)).toBe("200");
+	await closeRunning();
+	expect(await unfinished).not.toBe("200");
+	({ port, session } = await runHub(fixture));
+	expect((await fetched(messageId, listed)).equals(file)).toBe(true);
+}, 60_000);
