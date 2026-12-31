@@ -229,6 +229,7 @@ const revision = Object.freeze({
 });
 const freeze = Object.freeze({
 	freezeInTransaction: NativeDraftFreeze.prototype.freezeInTransaction,
+	frozenInTransaction: NativeDraftFreeze.prototype.frozenInTransaction,
 	proofInTransaction: NativeDraftFreeze.prototype.proofInTransaction,
 	consumeInTransaction: NativeDraftFreeze.prototype.consumeInTransaction,
 	releaseInTransaction: NativeDraftFreeze.prototype.releaseInTransaction,
@@ -888,6 +889,11 @@ export class NativeOutboxProposals {
 			refused();
 		return current;
 	}
+	/** Refuses unless the item's snapshot, its footer included, is the one that locked its draft. */
+	#assertFrozen(tx: SqlTransaction, item: NativeProposalRecord): void {
+		const frozen = freeze.frozenInTransaction.call(this.#freeze, tx, item.binding, item.id);
+		if (frozen.snapshotHash !== item.contentHash) refused();
+	}
 	/** Refuses unless the item is still what was proposed. Returns today's watermark. */
 	#assertCurrentItem(tx: SqlTransaction, loaded: Loaded): number | null {
 		const item = loaded.record,
@@ -901,7 +907,7 @@ export class NativeOutboxProposals {
 				item.dataClass,
 				true,
 			);
-		freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+		this.#assertFrozen(tx, item);
 		const after = this.#load(tx, item.id),
 			authorityAfter = registry.state.call(this.#registry, tx);
 		if (
@@ -1369,13 +1375,16 @@ export class NativeOutboxProposals {
 			proposed
 				? Math.min(count, integer((facts.chat as NativeProposalFacts["chat"])?.memberCount))
 				: count;
+		// A new proposal needs today's footer. A later change of it leaves what was proposed alone.
+		const footer =
+			proposed && typeof facts.footer === "string" ? facts.footer : snapshot.body.footer;
 		const expected =
 			snapshot.kind === "email"
 				? {
 						accountId: bound.accountId,
 						conversationId: bound.conversationId,
 						dataClass,
-						footer: snapshot.body.footer,
+						footer,
 						kind: "email",
 						email: {
 							from: snapshot.email.from,
@@ -1392,7 +1401,7 @@ export class NativeOutboxProposals {
 						accountId: bound.accountId,
 						conversationId: bound.conversationId,
 						dataClass,
-						footer: snapshot.body.footer,
+						footer,
 						kind: "chat",
 						chat: { ...snapshot.chat, memberCount: members(snapshot.chat.memberCount) },
 					};
@@ -1613,7 +1622,7 @@ export class NativeOutboxProposals {
 				this.draftLocked(tx, item.draftId)
 			)
 				refused();
-			freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+			this.#assertFrozen(tx, item);
 			const current = revision.currentInTransaction.call(this.#revisions, tx, item.binding);
 			if (
 				current.lockId !== item.lockId ||
@@ -1641,7 +1650,7 @@ export class NativeOutboxProposals {
 				currentAfter.revision.contentSha256 !== item.revisionContentHash
 			)
 				refused();
-			freeze.proofInTransaction.call(this.#freeze, tx, item.binding, item.id);
+			this.#assertFrozen(tx, item);
 			const freshUndoEnd = integer(freshAt + item.undoWindowMs),
 				enough = this.#approved(tx, item, stored, freshAt);
 			if (

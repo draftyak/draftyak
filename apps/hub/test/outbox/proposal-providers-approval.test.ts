@@ -387,28 +387,29 @@ describe("a proposal", () => {
 			expect.objectContaining({ code: "NATIVE_FLAGS_UNAVAILABLE" }),
 		);
 	});
-	it("keeps its approved bytes when the footer changes, and refuses if it still waits", async () => {
-		const [approved, waiting] = [1, 2].map(() => save(box.create(emailContent()), emailContent()));
-		if (!approved || !waiting) throw new Error("DYTEST drafts missing");
+	it("keeps its bytes when the footer changes, approved or not, and only a new one gets it", async () => {
+		const [approved, waiting, later] = [1, 2, 3].map(() =>
+			save(box.create(emailContent()), emailContent()),
+		);
+		if (!approved || !waiting || !later) throw new Error("DYTEST drafts missing");
 		const first = start("Footer one");
 		const [done, open] = [propose(first, approved), propose(first, waiting)];
 		await approve(first, done, ["NEW_RECIPIENT"]);
 		const [record, bytes] = [stored(done), await rendered(done)];
 		expect(bytes).toContain("\r\nFooter one");
+		const shown = review(first, open);
 
 		const second = start("Footer two");
 		expect(stored(done)).toEqual(record);
 		expect(await rendered(done)).toBe(bytes);
-		expect(() => review(second, open)).toThrow(expect.objectContaining({ code: "STALE" }));
-		expect(() =>
-			second.challenges.issue(f.device.peer, {
-				kind: "approval.send.v1",
-				id: open,
-				flagsAcked: ["NEW_RECIPIENT"],
-			}),
-		).toThrow(expect.objectContaining({ code: "STALE" }));
-		const third = start("Footer one");
-		expect(review(third, open).state).toBe("PENDING_APPROVAL");
+		expect(review(second, open)).toEqual(shown);
+		await approve(second, open, ["NEW_RECIPIENT"]);
+		expect(stored(open).snapshot).toEqual(shown.snapshot);
+		for (const id of [done, open]) {
+			expect(await claim(second, id)).toMatchObject({ kind: "claimed" });
+			expect(claimedBody(second, id)).toContain("\r\nFooter one");
+		}
+		expect(await rendered(propose(second, later))).toContain("\r\nFooter two");
 	});
 });
 

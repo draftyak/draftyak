@@ -1576,6 +1576,19 @@ export class NativeDraftFreeze {
 			throw revisionUnavailable();
 		}
 	}
+	/** What the active lock froze for this item. It is data, neither a proof nor an approval. */
+	frozenInTransaction(
+		tx: SqlTransaction,
+		binding: DraftBinding,
+		outboxId: string,
+	): FrozenRevisionFacts {
+		try {
+			apply(methods.assertTransaction, this.#revisions, [tx]);
+			return this.#facts(this.#current(tx, captureDraftBinding(binding), outboxId).payload);
+		} catch {
+			throw revisionUnavailable();
+		}
+	}
 	consumeInTransaction(tx: SqlTransaction, proof: FrozenRevisionProof): FrozenRevisionFacts {
 		const saved = proofs.get(proof);
 		proofs.delete(proof);
