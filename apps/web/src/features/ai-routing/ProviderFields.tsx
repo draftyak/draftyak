@@ -1,7 +1,13 @@
 import type { TrainingPosture } from "@draftyak/protocol/entities/tool";
 import type { ReactElement, Ref } from "react";
 import type { RoutingAbilities } from "./AiRoutingScreen.tsx";
-import { type AddressProblem, LOCAL_SERVERS, needsKey, serverEndpoint } from "./add-provider.ts";
+import {
+	type AddressProblem,
+	isLocal,
+	LOCAL_SERVERS,
+	needsKey,
+	serverEndpoint,
+} from "./add-provider.ts";
 import type { ProviderFormat, ProviderServer } from "./provider-port.ts";
 
 const FORMATS: readonly { readonly format: ProviderFormat; readonly label: string }[] = [
@@ -108,6 +114,18 @@ export function ServerFields({
 			{problem !== null && (
 				<p role="alert" id={id}>
 					{PROBLEMS[problem]}
+				</p>
+			)}
+			{draft.origin === "other" && (
+				<p>
+					For a server on this computer, write its number, 127.0.0.1, and not a name. The hub
+					doesn't read this computer's own list of names.
+				</p>
+			)}
+			{isLocal(draft.origin === "other" ? draft.typed.trim() : draft.origin) && (
+				<p>
+					For each draft, whatever program listens at that address gets the conversation. The hub
+					can't tell whether it is your model server.
 				</p>
 			)}
 			{draft.origin !== "" && (

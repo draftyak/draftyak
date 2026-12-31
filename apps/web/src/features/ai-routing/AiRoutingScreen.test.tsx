@@ -815,6 +815,14 @@ const MODEL = /^Model/;
 const ADD_KEYED = "Add it and open the approval window";
 const ADD_SERVER = "Add a provider: Chat Completions API";
 const alerts = (): string[] => screen.queryAllByRole("alert").map((node) => node.textContent ?? "");
+/** Whether the open form says who gets the messages at an address, and which address to write. */
+const hints = (): boolean[] =>
+	[
+		"For each draft, whatever program listens at that address gets the conversation. The hub " +
+			"can't tell whether it is your model server.",
+		"For a server on this computer, write its number, 127.0.0.1, and not a name. The hub " +
+			"doesn't read this computer's own list of names.",
+	].map((text) => screen.getByRole("dialog").textContent?.includes(text) ?? false);
 
 function fill(name = "DYTEST new"): void {
 	type(NAME, name);
@@ -960,6 +968,26 @@ describe("adding a provider", () => {
 		);
 		answerTraining(NO);
 		expect(told()).toBe(`${works} Your accounts may use it once it's added.`);
+	});
+
+	it("says who gets the messages at an address on this computer", async () => {
+		render(<AiRoutingScreen {...props()} />);
+		await press(ADD_SERVER);
+		expect(hints()).toEqual([true, false]);
+		pick("Server", "other");
+		expect(hints()).toEqual([false, true]);
+		for (const [typed, local] of [
+			["http://127.0.0.1:9000", true],
+			["https://192.168.0.2", false],
+			[" http://[::1]:9000 ", true],
+			["http://localhost:9000", false],
+		] as const) {
+			type("Address", typed);
+			expect(hints()).toEqual([local, true]);
+		}
+		await press("Cancel");
+		await press("Add a provider: Messages API");
+		expect(hints()).toEqual([false, false]);
 	});
 
 	it.each([
@@ -1464,6 +1492,16 @@ describe("an existing provider", () => {
 		await act(async () => answer("done"));
 		expect(screen.getByRole("dialog", { name: "Add a provider: Responses API" })).toBeTruthy();
 		expect(section("AI providers").textContent).toContain("DYTEST new was added");
+	});
+
+	it("says who gets the messages at a new address on this computer", async () => {
+		render(<AiRoutingScreen {...only({ providers: [LOCAL] })} />);
+		await press("Change DYTEST desk");
+		expect(hints()).toEqual([false, false]);
+		pick("Server", "http://127.0.0.1:1234");
+		expect(hints()).toEqual([true, false]);
+		pick("Server", "other");
+		expect(hints()).toEqual([false, true]);
 	});
 
 	it("doesn't offer another address for a hosted provider", async () => {
