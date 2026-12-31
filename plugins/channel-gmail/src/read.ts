@@ -306,12 +306,7 @@ async function profilePosition(
 	const response = await fetchResponse(context, new URL(`${GMAIL_API_BASE}/profile`), signal);
 	await checked(response, signal);
 	const document = await jsonDocument(response, signal, MAX_INLINE_BYTES);
-	const data = historyRecord(copyHistoryData(document.data), [
-		"emailAddress",
-		"messagesTotal",
-		"threadsTotal",
-		"historyId",
-	]);
+	const data = historyRecord(copyHistoryData(document.data));
 	if (
 		typeof data.emailAddress !== "string" ||
 		// biome-ignore lint/suspicious/noControlCharactersInRegex: Reject ASCII controls in provider addresses.

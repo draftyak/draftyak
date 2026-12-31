@@ -10,7 +10,7 @@ import { createMockHub, type MockHub, type MockPlugin } from "@draftyak/plugin-t
 import { CHANNEL_V1, channelV1 } from "@draftyak/protocol/channel-v1";
 import { extensionDeclaration } from "@draftyak/protocol/extension";
 import { createPluginContext, type PluginContext, PluginError } from "@draftyak/sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HistoryOptions } from "../src/history/page.ts";
 import { readHistoryPage } from "../src/history/read.ts";
 import type { HistoryReduction } from "../src/history/reduce.ts";
@@ -36,7 +36,7 @@ function addedPage(...counts: number[]) {
 		historyId: String(1000 + counts.length),
 		history: counts.map((count, position) => {
 			const messages = Array.from({ length: count }, () => {
-				const suffix = count === 500 ? String(index).padStart(32, "0") : String(index);
+				const suffix = count >= 500 ? String(index).padStart(32, "0") : String(index);
 				index++;
 				return { id: `m${suffix}`, threadId: `t${suffix}` };
 			});
@@ -119,7 +119,7 @@ function fixture(settings: FixtureOptions = {}): Fixture {
 						method: "GET",
 						host: GMAIL_HOST,
 						pathTemplate: HISTORY,
-						query: ["startHistoryId", "maxResults", "pageToken"],
+						query: ["startHistoryId", "maxResults", "pageToken", "historyTypes"],
 						maxBytes: MAX_BYTES + 1024,
 						timeoutMs: 30_000,
 					},
@@ -274,7 +274,7 @@ describe("Gmail history transport", () => {
 		}
 	});
 
-	it("keeps labels-only metadata complete and does not fabricate an upsert", async () => {
+	it("keeps labels-only changes complete without a read, and does not fabricate an upsert", async () => {
 		const f = fixture({ prepare: (backend) => seeded(backend) });
 		try {
 			const start = f.backend.historyId;
@@ -283,7 +283,7 @@ describe("Gmail history transport", () => {
 			expect(result.changes).toEqual([
 				{ kind: "email.labels", providerId: "m1", threadId: "t1", labelIds: ["STARRED"] },
 			]);
-			expect(f.count()).toBe(2);
+			expect(f.count()).toBe(1);
 		} finally {
 			await f.close();
 		}
@@ -299,17 +299,15 @@ describe("Gmail history transport", () => {
 		try {
 			const first = await f.call();
 			expect(first.more).toBe(true);
-			expect(first.changes.length).toBe(50);
+			// Asking for what is deleted later leaves room for one message less.
+			expect(first.changes.length).toBe(49);
 			expect(first.changes[7]).toEqual({ kind: "email.deleted", providerId: "m7" });
 			expect(first.changes.filter(({ kind }) => kind === "email.deleted").length).toBe(1);
 			expect(f.count()).toBe(51);
-			const rest = await readHistoryPage(f.context, {
-				startHistoryId: f.start,
-				pageToken: String(first.nextPageToken),
-			});
+			const rest = await readHistoryPage(f.context, { startHistoryId: String(first.lastId) });
 			expect(rest.more).toBe(false);
-			expect(rest.changes.length).toBe(11);
-			expect(rest.changes[10]).toEqual({ kind: "email.deleted", providerId: "m7" });
+			expect(rest.changes.length).toBe(12);
+			expect(rest.changes[11]).toEqual({ kind: "email.deleted", providerId: "m7" });
 		} finally {
 			await f.close();
 		}
@@ -335,7 +333,7 @@ describe("Gmail history transport", () => {
 		}
 	});
 
-	it("waits for the deletion of a message that is gone from the newest changes", async () => {
+	it("finds the deletion of a message that goes while its page is read", async () => {
 		const f = fixture({
 			prepare: (backend) => {
 				seeded(backend, "m1");
@@ -348,12 +346,87 @@ describe("Gmail history transport", () => {
 			},
 		});
 		try {
-			expect(await refused(() => direct(f), "TRANSIENT")).toBe(true);
-			const result = await direct(f);
-			expect(result.changes).toMatchObject([
+			const [m1, m2] = [
+				{ kind: "email.deleted", providerId: "m1" },
 				{ kind: "email.message", providerId: "m2" },
+			];
+			expect((await direct(f)).changes).toMatchObject([m1, m2]);
+			expect((await direct(f)).changes).toMatchObject([m2, m1]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it.each([
+		["on a page with more behind it", 60, "m7"],
+		["on the last page", 8, "m7"],
+		["in the first change", 60, "m0"],
+	])(
+		"doesn't take a message as deleted that Google doesn't show yet, %s",
+		async (_name, messages, late) => {
+			let hidden = true;
+			const f = fixture({
+				prepare: (backend) => {
+					for (let at = 0; at < messages; at++) seeded(backend, `m${at}`);
+				},
+				reply: (request) =>
+					hidden && new URL(request.url).pathname === `${MESSAGES}${late}`
+						? new Response("{}", { status: 404 })
+						: undefined,
+			});
+			try {
+				const before = Number(late.slice(1));
+				let start = f.start;
+				if (before > 0) {
+					const { changes, lastId, more } = await direct(f);
+					expect(changes.length).toBe(before);
+					expect(changes.every(({ kind }) => kind === "email.message")).toBe(true);
+					expect(more).toBe(true);
+					start = String(lastId);
+				}
+				const rest = () => readHistoryPage(f.context, { startHistoryId: start });
+				expect(await refused(rest, "TRANSIENT")).toBe(true);
+				hidden = false;
+				const { changes } = await rest();
+				expect(changes[0]).toMatchObject({ kind: "email.message", providerId: late });
+				expect(changes.length).toBe(Math.min(50, messages - before));
+			} finally {
+				await f.close();
+			}
+		},
+	);
+
+	it("looks for deletions as far as the history goes", async () => {
+		const deletions = Array.from({ length: 1_200 }, (_, n) => ({
+			id: String(2000 + n),
+			messagesDeleted: [{ message: { id: `d${n}`, threadId: `t${n}` } }],
+		}));
+		deletions.push({
+			id: "9000",
+			messagesDeleted: [0, 1].map((n) => ({ message: { id: `m${n}`, threadId: `t${n}` } })),
+		});
+		const f = fixture({
+			options: { startHistoryId: "1000" },
+			reply: (request) => {
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return new Response("{}", { status: 404 });
+				const start = Number(searchParams.get("startHistoryId"));
+				const all = [...addedPage(1, 1).history, ...deletions];
+				const only = searchParams.get("historyTypes") === "messageDeleted";
+				const history = (only ? deletions : all).filter(({ id }) => Number(id) > start);
+				const most = Number(searchParams.get("maxResults"));
+				const more = history.length > most ? { nextPageToken: "DYTEST" } : {};
+				return json({ historyId: "9000", history: history.slice(0, most), ...more });
+			},
+		});
+		try {
+			const { changes } = await direct(f);
+			expect(changes.slice(0, 2)).toEqual([
+				{ kind: "email.deleted", providerId: "m0" },
 				{ kind: "email.deleted", providerId: "m1" },
 			]);
+			// The changes, one message, and three answers with what is deleted later.
+			expect(f.count()).toBe(5);
 		} finally {
 			await f.close();
 		}
@@ -423,8 +496,8 @@ describe("Gmail history transport", () => {
 		}
 	});
 
-	it("streams a large page and hydrates500 logical ids with501 sequential GETs", async () => {
-		const wire = addedPage(500);
+	it.each([500, 501])("streams a change that names %i messages and reads fifty", async (named) => {
+		const wire = addedPage(named);
 		expect(new TextEncoder().encode(JSON.stringify(wire)).byteLength > 65_536).toBe(true);
 		const f = fixture({
 			reply: (request) => {
@@ -435,10 +508,18 @@ describe("Gmail history transport", () => {
 			},
 		});
 		try {
-			const result = await f.call();
-			expect(result.changes.length).toBe(500);
-			expect(f.count()).toBe(501);
-			expect(result.changes.every((change) => change.kind === "email.message")).toBe(true);
+			const { changes, ...position } = await f.call();
+			expect(changes.length).toBe(50);
+			expect(f.count()).toBe(51);
+			expect(changes.every((change) => change.kind === "email.message")).toBe(true);
+			const last = changes.at(-1);
+			expect(position).toEqual({
+				historyId: "1001",
+				nextPageToken: null,
+				more: true,
+				lastId: null,
+				part: { record: "1001", done: last && "providerId" in last ? last.providerId : null },
+			});
 		} finally {
 			await f.close();
 		}
@@ -462,6 +543,7 @@ describe("Gmail history transport", () => {
 				nextPageToken: null,
 				more: true,
 				lastId: "1002",
+				part: null,
 			});
 		} finally {
 			await f.close();
@@ -488,17 +570,8 @@ describe("Gmail history transport", () => {
 				nextPageToken: null,
 				more: true,
 				lastId: "1002",
+				part: null,
 			});
-		} finally {
-			await f.close();
-		}
-	});
-
-	it("refuses501 logical ids before issuing any hydration GET", async () => {
-		const f = fixture({ reply: () => json(addedPage(501)) });
-		try {
-			expect(await refused(() => direct(f), "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(1);
 		} finally {
 			await f.close();
 		}
@@ -517,13 +590,128 @@ describe("Gmail history transport", () => {
 			});
 			try {
 				if (total === MAX_BYTES) expect((await direct(f)).changes.length).toBe(1);
-				else expect(await refused(() => direct(f), "QUOTA_EXCEEDED")).toBe(true);
+				else expect(await refused(() => direct(f), "CURSOR_EXPIRED")).toBe(true);
 				expect(f.count()).toBe(2);
 			} finally {
 				await f.close();
 			}
 		},
 	);
+
+	it("asks for fewer changes when an answer is larger than a page may be", async () => {
+		const large = new Set(["50", "12"]);
+		const f = fixture({
+			reply: (request) => {
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+				const records = String(searchParams.get("maxResults"));
+				return large.has(records) ? padded({}, MAX_BYTES + 1) : json(addedPage(1, 2));
+			},
+		});
+		const asked = () =>
+			f
+				.requests()
+				.filter(({ path }) => path === HISTORY)
+				.map(({ query }) => new URLSearchParams(query).get("maxResults"));
+		try {
+			expect((await direct(f)).changes.length).toBe(3);
+			expect(asked()).toEqual(["50", "12", "3"]);
+			for (const records of ["3", "1"]) large.add(records);
+			expect(await refused(() => direct(f), "CURSOR_EXPIRED")).toBe(true);
+			expect(asked()).toEqual(["50", "12", "3", "1"]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("ends a page before the messages that it has no room for", async () => {
+		const f = fixture({
+			reply: (request) => {
+				const { pathname } = new URL(request.url);
+				if (pathname !== HISTORY) return padded(metadata(pathname.slice(MESSAGES.length)), 9_999);
+				return padded(addedPage(7, 2, 3), MAX_BYTES - 100_000);
+			},
+		});
+		try {
+			expect(await direct(f)).toMatchObject({ more: true, lastId: "1002", part: null });
+			expect(f.count()).toBe(11);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("doesn't cost more when it had to ask for its changes again", async () => {
+		const f = fixture({
+			reply: (request) => {
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+				const large = searchParams.get("maxResults") === "50";
+				return large ? padded({}, MAX_BYTES + 1) : json(addedPage(60));
+			},
+		});
+		try {
+			const { changes, more } = await direct(f);
+			expect(more).toBe(true);
+			const histories = f.requests().filter(({ path }) => path === HISTORY).length;
+			expect([histories, changes.length, f.count()]).toEqual([2, 49, 51]);
+		} finally {
+			await f.close();
+		}
+	});
+
+	it("ends a page early on a slow connection, but never without progress", async () => {
+		const large = new Set<string | null>();
+		let elapsed = 0,
+			delay = 3_000;
+		const clock = vi.spyOn(performance, "now").mockImplementation(() => elapsed);
+		const f = fixture({
+			options: { startHistoryId: "1000" },
+			reply: (request) => {
+				elapsed += delay;
+				const { pathname, searchParams } = new URL(request.url);
+				if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+				if (large.has(searchParams.get("maxResults"))) return padded({}, MAX_BYTES + 1);
+				const { history, historyId } = addedPage(...Array<number>(18).fill(1), 30);
+				const start = String(searchParams.get("startHistoryId"));
+				return json({ historyId, history: history.filter(({ id }) => id > start) });
+			},
+		});
+		try {
+			const first = await direct(f);
+			expect(first.changes.length).toBe(18);
+			expect(first).toMatchObject({ more: true, lastId: "1018", part: null });
+			expect(f.count()).toBe(20);
+			delay = 10_000;
+			const second = await readHistoryPage(f.context, { startHistoryId: "1018" });
+			expect(second.changes.length).toBe(5);
+			expect(second).toMatchObject({ lastId: null, part: { record: "1019", done: "m22" } });
+			delay = 25_000;
+			for (const records of ["50", "12"]) large.add(records);
+			const third = await direct(f);
+			expect(third.changes.length).toBe(1);
+			expect(third).toMatchObject({ more: true, lastId: "1001" });
+		} finally {
+			clock.mockRestore();
+			await f.close();
+		}
+	});
+
+	it("gives up its place when a single change is larger than a page may be", async () => {
+		const labelIds = Array.from({ length: 100 }, (_, n) => `label-${n}`);
+		const messagesDeleted = Array.from({ length: 200 }, (_, n) => ({
+			message: { id: `m${n}`, threadId: `t${n}`, labelIds },
+		}));
+		const f = fixture({
+			options: { startHistoryId: "1000" },
+			reply: () => json({ historyId: "1001", history: [{ id: "1001", messagesDeleted }] }),
+		});
+		try {
+			expect(await refused(() => direct(f), "CURSOR_EXPIRED")).toBe(true);
+			expect(f.count()).toBe(1);
+		} finally {
+			await f.close();
+		}
+	});
 
 	it.each([
 		["history", 404, "CURSOR_EXPIRED"],
@@ -552,7 +740,8 @@ describe("Gmail history transport", () => {
 				expect(
 					await refused(() => direct(f), code, code === "RATE_LIMITED" ? 2000 : undefined),
 				).toBe(true);
-				expect(f.count()).toBe(where === "history" ? 1 : 2);
+				// After a 404 the history is asked whether the message was deleted.
+				expect(f.count()).toBe(where === "history" ? 1 : status === 404 ? 3 : 2);
 			} finally {
 				await f.close();
 			}
@@ -1179,10 +1368,11 @@ describe("Gmail history transport", () => {
 				large ? padded({ historyId: "1000" }, MAX_BYTES + 1) : json({ historyId: "1000" }),
 		});
 		try {
-			expect(await refused(() => direct(f), "QUOTA_EXCEEDED")).toBe(true);
+			expect(await refused(() => direct(f), "CURSOR_EXPIRED")).toBe(true);
 			large = false;
+			const before = f.count();
 			expect((await f.call()).changes.length).toBe(0);
-			expect(f.count()).toBe(2);
+			expect(f.count()).toBe(before + 1);
 		} finally {
 			await f.close();
 		}

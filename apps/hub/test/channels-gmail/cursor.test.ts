@@ -44,6 +44,20 @@ describe("a page's mailbox position", () => {
 		).toBeNull();
 	});
 
+	it("reads the position behind a part of a change", () => {
+		const part = "gh1.o.WyIxMTEiLCJtMSJd.";
+		const other = "gh1.o.WyIxMTEiLCJtMiJd.";
+		const request = delta(`${part}gh1.n.110`);
+		for (const next of [`${other}gh1.n.110`, `${other}gh1.c.110.120.dG9r`, "gh1.n.111"])
+			expect(gmailPagePosition(page(next, [], true), request, "100")).toBeNull();
+		for (const next of ["gh1.n.109", `${other}gh1.n.109`, `${other}gh1.c.110.109.dG9r`])
+			expect(fault(page(next, [], true), request, "100")).toBe("HISTORY_REGRESSED");
+		for (const next of [`${part}gh1.n.110`, `${other}gh1.n.0110`, `${other}gh1.p.120`])
+			expect(fault(page(next, [], true), request, "100")).toBe("PAGE_INVALID");
+		for (const next of [`${other}gh1.n.110`, `${part}${other}gh1.p.120`, "gh1.o.gh1.p.120"])
+			expect(fault(page(next), request, "100")).toBe("PAGE_INVALID");
+	});
+
 	it.each([
 		["a finished pass without a position", page("gi1.c.e30.digest")],
 		["a finished pass with a page of history", page("gh1.c.100.120.dG9r")],

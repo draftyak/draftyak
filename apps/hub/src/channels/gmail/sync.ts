@@ -62,10 +62,7 @@ const CALL_DEADLINE_MS = 120_000;
 const BUSY_MS = 1_000;
 // An unchanged mailbox reuses its open scan and job this often before they are closed.
 const QUIET_ATTEMPTS = 15;
-/**
- * What the plugin reads at most for a page of a listing, and for a page of changes. Only a single
- * change that names more than fifty messages costs more.
- */
+/** What the plugin reads at most for a page of a listing, and for a page of changes. */
 export const GMAIL_LISTING_UNITS: number =
 	GMAIL_READ_UNITS.profile + 8 * GMAIL_READ_UNITS.list + 55 * GMAIL_READ_UNITS.metadata;
 export const GMAIL_CHANGES_UNITS: number =

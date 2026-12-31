@@ -147,7 +147,7 @@ describe("a mailbox behind the real plugin", () => {
 	});
 
 	it("asks what changed since a listing only once the minute has room for the answer", async () => {
-		const { box, channel, fake, add, stored } = await setup();
+		const { box, channel, add, stored } = await setup();
 		for (let id = 0; id < 110; id++) add(`m${id}`, id * 60_000);
 		const polling = new GmailPolling(box.services);
 		const { signal } = new AbortController();
@@ -161,7 +161,7 @@ describe("a mailbox behind the real plugin", () => {
 		};
 		await until(2);
 		expect(stored()).toHaveLength(110);
-		for (let id = 0; id < 60; id++) fake.setLabels(`m${id}`, ["INBOX", "STARRED"]);
+		for (let id = 0; id < 60; id++) add(`late${id}`, 0);
 		await until(3);
 		expect(channel.requests.map(({ mode }) => mode)).toEqual(["initial", "initial", "delta"]);
 		expect(channel.spent.at(-1)?.units).toBe(GMAIL_CHANGES_UNITS);
@@ -258,6 +258,22 @@ describe("a mailbox behind the real plugin", () => {
 		expect(box.state().historyId).toBe(fake.historyId);
 		expect(Math.max(...channel.spent.map(({ units }) => units))).toBe(GMAIL_CHANGES_UNITS);
 		expect(busiestMinute(channel)).toBeLessThanOrEqual(2_400);
+	});
+
+	it("doesn't let relabelled mail hold up what is new", async () => {
+		const { box, channel, fake, add, pass, ids } = await setup();
+		for (let id = 0; id < 90; id++) add(`m${id}`, id * 60_000);
+		await pass();
+		box.clock.advance(60_000);
+		for (let id = 0; id < 90; id++) fake.setLabels(`m${id}`, ["INBOX", "STARRED"]);
+		add("new", 0);
+		const begun = box.clock.wallMs();
+		channel.reads.length = 0;
+		await pass();
+		expect(ids()).toContain("new");
+		expect(box.messages().filter(({ labelIds }) => labelIds.includes("STARRED"))).toHaveLength(90);
+		expect(new Set(channel.reads)).toEqual(new Set(["history", "messages/new"]));
+		expect(box.clock.wallMs()).toBe(begun);
 	});
 
 	it("takes a long list of changes in the plugin's own slices", async () => {
@@ -383,13 +399,13 @@ describe("a mailbox behind the real plugin", () => {
 		await until(() => box.state().historyId === fake.historyId && readable().length === 3);
 		expect(box.messages().filter(({ labelIds }) => labelIds.includes("UNREAD"))).toHaveLength(1);
 		// Gmail was asked about the change alone, not about the mail again.
-		expect(channel.reads.toSorted()).toEqual(["history", "messages/one", "messages/two"]);
+		expect(channel.reads).toEqual(["history"]);
 
 		paused = true;
 		box.f.store.write((sql) => sql.run("DELETE FROM content_parsed_messages"));
 		box.clock.advance(60_000);
 		await until(() => readable().length === 3);
-		expect(channel.reads).toHaveLength(3);
+		expect(channel.reads).toHaveLength(1);
 	});
 
 	it("reports revoked access and leaves the mailbox where it was", async () => {

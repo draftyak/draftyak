@@ -9,10 +9,12 @@ import {
 	decodeHistoryPage,
 	GmailHistoryError,
 	type HistoryOptions,
+	type HistoryPart,
 	historyDecimal,
 	historyProviderId,
 	historyRecord,
 	invalidHistory,
+	mustRead,
 } from "./page.ts";
 
 export interface HistoryReduction {
@@ -21,8 +23,10 @@ export interface HistoryReduction {
 	/** Null as well when the rest of a page is left for the next one. */
 	readonly nextPageToken: string | null;
 	readonly more: boolean;
-	/** The history ID of the last record taken, or null if there is none. */
+	/** The history ID of the last record taken as a whole, or null if there is none. */
 	readonly lastId: string | null;
+	/** Set when the page ends within its first record. */
+	readonly part: HistoryPart | null;
 }
 
 /**
@@ -36,15 +40,15 @@ export function reduceHistoryPage(
 	missing: readonly string[] = [],
 ): HistoryReduction {
 	try {
-		// One shared cap covers all caller inputs before any field is interpreted.
-		const input = historyRecord(copyHistoryData({ wire, metadata, options, missing }));
-		const plan = decodeHistoryPage(input.wire, input.options as unknown as HistoryOptions);
+		// The page and what was read for it are limited apart, so neither leaves the other without room.
+		const plan = decodeHistoryPage(wire, options);
+		const input = historyRecord(copyHistoryData({ metadata, missing }));
 		if (!Array.isArray(input.metadata) || input.metadata.length > MAX_CHANGES) invalidHistory();
 		if (!Array.isArray(input.missing)) invalidHistory();
 		const gone = new Set(input.missing.map(historyProviderId));
 		const needed = new Map(
 			plan.entries
-				.filter(({ kind, providerId }) => kind !== "deleted" && !gone.has(providerId))
+				.filter((entry) => mustRead(entry) && !gone.has(entry.providerId))
 				.map((entry) => [entry.providerId, entry]),
 		);
 		if (needed.size + gone.size !== plan.metadataIds.length) invalidHistory();
@@ -63,6 +67,7 @@ export function reduceHistoryPage(
 			if (entry.kind === "message" && internalDate === undefined) invalidHistory();
 			if (
 				data.historyId !== undefined &&
+				entry.historyId !== null &&
 				BigInt(historyDecimal(data.historyId)) < BigInt(entry.historyId)
 			)
 				invalidHistory();
@@ -82,22 +87,22 @@ export function reduceHistoryPage(
 				value = { kind: "email.deleted", providerId: entry.providerId };
 			else {
 				const message = found.get(entry.providerId);
-				if (!message) invalidHistory();
+				const labelIds = entry.labelIds ?? message?.labels ?? invalidHistory();
 				value =
 					entry.kind === "message"
 						? {
 								kind: "email.message",
 								providerId: entry.providerId,
-								threadId: message.threadId,
-								internalDate: message.internalDate,
-								labelIds: message.labels,
-								...(message.sizeBytes === undefined ? {} : { sizeBytes: message.sizeBytes }),
+								threadId: entry.threadId,
+								internalDate: message?.internalDate,
+								labelIds,
+								...(message?.sizeBytes === undefined ? {} : { sizeBytes: message.sizeBytes }),
 							}
 						: {
 								kind: "email.labels",
 								providerId: entry.providerId,
-								threadId: message.threadId,
-								labelIds: message.labels,
+								threadId: entry.threadId,
+								labelIds,
 							};
 			}
 			const parsed = PluginChange.safeParse(value);
@@ -112,6 +117,7 @@ export function reduceHistoryPage(
 			nextPageToken: plan.nextPageToken,
 			more: plan.more,
 			lastId: plan.lastId,
+			part: plan.part,
 		});
 	} catch {
 		throw new GmailHistoryError();

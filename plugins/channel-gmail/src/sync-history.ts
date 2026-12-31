@@ -8,7 +8,13 @@ import {
 } from "@draftyak/protocol/normalized-change";
 import { Base64Url } from "@draftyak/protocol/scalars";
 import { type PluginContext, PluginError } from "@draftyak/sdk";
-import { copyHistoryData, historyDecimal, historyRecord } from "./history/page.ts";
+import {
+	copyHistoryData,
+	type HistoryPart,
+	historyDecimal,
+	historyProviderId,
+	historyRecord,
+} from "./history/page.ts";
 import { readHistoryPage } from "./history/read.ts";
 import type { HistoryReduction } from "./history/reduce.ts";
 
@@ -19,6 +25,8 @@ interface Position {
 	readonly onward?: true;
 	readonly watermark?: string;
 	readonly pageToken?: string;
+	/** How much of the first change after the start is given out, if a page can't hold all of it. */
+	readonly part?: HistoryPart;
 }
 interface SnapshotReference {
 	readonly nonce: string;
@@ -99,11 +107,28 @@ function continuation(start: string, watermark: string, token: string): string {
 	if (!Cursor.safeParse(cursor).success) expired();
 	return cursor;
 }
+/** Goes on within the first change after a position. */
+function within({ done, record }: HistoryPart, cursor: string): string {
+	const encoded = Buffer.from(canonicalize([record, done]), "utf8").toString("base64url");
+	const value = `${PREFIX}.o.${encoded}.${cursor}`;
+	if (!Cursor.safeParse(value).success) expired();
+	return value;
+}
+function partCursor(value: string, encoded: string, cursor: string): Position {
+	const rest = plainCursor(cursor);
+	const data: unknown = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+	if (!Array.isArray(data)) expired();
+	const part = { record: historyDecimal(data[0]), done: historyProviderId(data[1]) };
+	if (rest.part !== undefined || (!rest.onward && rest.pageToken === undefined)) expired();
+	if (BigInt(part.record) <= BigInt(rest.start) || within(part, cursor) !== value) expired();
+	return Object.freeze({ ...rest, part });
+}
 function plainCursor(value: string): Position {
 	try {
 		if (!Cursor.safeParse(value).success) expired();
 		const parts = value.split(".");
 		if (parts[0] !== PREFIX) expired();
+		if (parts[1] === "o") return partCursor(value, parts[2] ?? "", parts.slice(3).join("."));
 		if (parts[1] === "p" && parts.length === 3) {
 			const start = historyDecimal(parts[2]);
 			if (position(start) !== value) expired();
@@ -346,10 +371,14 @@ export function gmailHistoryCursor(historyId: string): string {
 	}
 }
 
-function read(context: PluginContext, { pageToken, start }: Position): Promise<HistoryReduction> {
+function read(
+	context: PluginContext,
+	{ pageToken, part, start }: Position,
+): Promise<HistoryReduction> {
 	return readHistoryPage(context, {
 		startHistoryId: start,
 		...(pageToken === undefined ? {} : { pageToken }),
+		...(part === undefined ? {} : { part }),
 	});
 }
 
@@ -367,10 +396,12 @@ async function begin(
 			: historyId;
 	let successor = position(watermark);
 	if (result.more) {
+		const token = result.nextPageToken ?? (result.part ? state.pageToken : undefined);
 		if (result.lastId !== null) successor = onward(result.lastId);
-		else if (result.nextPageToken !== null)
-			successor = continuation(state.start, watermark, result.nextPageToken);
+		else if (token !== undefined) successor = continuation(state.start, watermark, token);
+		else if (result.part) successor = onward(state.start);
 		else throw new PluginError("TRANSIENT");
+		if (result.part) successor = within(result.part, successor);
 	}
 	if (result.changes.length <= PAGE_CHANGES)
 		return output(context, result.changes, successor, result.more);

@@ -41,6 +41,8 @@ function added(count: number, together = 1) {
 		}),
 	};
 }
+const encoded = (value: unknown): string =>
+	Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
 function metadata(id: string) {
 	return { id, threadId: `t${id.slice(1)}`, internalDate: String(DATE), labelIds: ["INBOX"] };
 }
@@ -117,7 +119,7 @@ function fixture(
 						method: "GET",
 						host: GMAIL_HOST,
 						pathTemplate: HISTORY,
-						query: ["startHistoryId", "maxResults", "pageToken"],
+						query: ["startHistoryId", "maxResults", "pageToken", "historyTypes"],
 						maxBytes: 4 * 1024 * 1024 + 1024,
 						timeoutMs: 30_000,
 					},
@@ -300,43 +302,50 @@ describe("Gmail history SyncPage adapter", () => {
 			await f.close();
 		}
 	});
-	it("retains all500 changes and each existing hydration request", async () => {
-		const f = fixture({
-			reply(request) {
-				const url = new URL(request.url);
-				return url.pathname === HISTORY
-					? json(added(1, 500))
-					: json(metadata(url.pathname.slice(MESSAGES.length)));
-			},
-		});
-		try {
-			let cursor = gmailHistoryCursor(START),
-				more = true,
-				pages = 0;
-			const changes: SyncPage["changes"][number][] = [];
-			while (more && pages < 72) {
-				const page = await f.call(cursor);
-				expect(page.changes.length <= 7).toBe(true);
-				changes.push(...page.changes);
-				cursor = page.cursor;
-				more = page.more;
-				pages++;
+	for (const [name, tokens] of [
+		["", []],
+		[" behind a page token", ["DYTEST"]],
+	] as const)
+		it(`reads a change that names 501 messages at the price of a page each${name}`, async () => {
+			const f = fixture({
+				reply(request) {
+					const { pathname, searchParams } = new URL(request.url);
+					if (pathname !== HISTORY) return json(metadata(pathname.slice(MESSAGES.length)));
+					const token = tokens.find(() => !searchParams.has("pageToken"));
+					return json(token ? { historyId: "1001", nextPageToken: token } : added(1, 501));
+				},
+			});
+			try {
+				let cursor = gmailHistoryCursor(START),
+					more = true;
+				const changes: SyncPage["changes"][number][] = [];
+				const reads: number[] = [];
+				while (more && reads.length < 100) {
+					const before = f.count();
+					const page = await f.call(cursor);
+					expect(page.changes.length <= 7).toBe(true);
+					changes.push(...page.changes);
+					reads.push(f.count() - before);
+					({ cursor, more } = page);
+				}
+				expect(changes.length).toBe(501);
+				expect(
+					changes.every(
+						(change, index) =>
+							change.kind === "email.message" &&
+							change.providerId === `m${String(index).padStart(6, "0")}`,
+					),
+				).toBe(true);
+				expect(cursor === gmailHistoryCursor("1001") && !more).toBe(true);
+				expect(reads.filter((count) => count > 0)).toEqual([
+					...tokens.map(() => 1),
+					...Array<number>(10).fill(51),
+					2,
+				]);
+			} finally {
+				await f.close();
 			}
-			expect(changes.length).toBe(500);
-			expect(pages).toBe(72);
-			expect(
-				changes.every(
-					(change, index) =>
-						change.kind === "email.message" &&
-						change.providerId === `m${String(index).padStart(6, "0")}`,
-				),
-			).toBe(true);
-			expect(cursor === gmailHistoryCursor("1001") && !more).toBe(true);
-			expect(f.count()).toBe(501);
-		} finally {
-			await f.close();
-		}
-	});
+		});
 	it("goes on within a page whose changes name more messages than it may read", async () => {
 		const asked: (string | null)[] = [];
 		const f = fixture({
@@ -369,11 +378,36 @@ describe("Gmail history SyncPage adapter", () => {
 			await f.close();
 		}
 	});
-	it("preserves the existing501 oversized-page refusal instead of slicing", async () => {
-		const f = fixture({ reply: () => json(added(1, 501)) });
+	it("gets to the end of a clean-up of two thousand messages", async () => {
+		const labelIds = ["INBOX", "UNREAD", "CATEGORY_PROMOTIONS"];
+		const history = Array.from({ length: 50 }, (_, record) => {
+			const messages = Array.from({ length: 40 }, (_unused, n) => ({
+				id: `m${record}-${n}`,
+				threadId: `t${record}-${n}`,
+				labelIds,
+			}));
+			const messagesDeleted = messages.map((message) => ({ message }));
+			return { id: String(1001 + record), messages, messagesDeleted };
+		});
+		const f = fixture({
+			reply(request) {
+				const start = Number(new URL(request.url).searchParams.get("startHistoryId"));
+				return json({ historyId: "1050", history: history.filter(({ id }) => Number(id) > start) });
+			},
+		});
 		try {
-			expect(await refused(() => f.call(gmailHistoryCursor(START)), "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(1);
+			let cursor = gmailHistoryCursor(START),
+				more = true;
+			const deleted: string[] = [];
+			for (let calls = 0; more && calls < 300; calls++) {
+				const page = await f.call(cursor);
+				for (const change of page.changes)
+					if (change.kind === "email.deleted") deleted.push(change.providerId);
+				({ cursor, more } = page);
+			}
+			expect(new Set(deleted).size).toBe(2_000);
+			expect(deleted.length).toBe(2_000);
+			expect(cursor === gmailHistoryCursor("1050") && !more).toBe(true);
 		} finally {
 			await f.close();
 		}
@@ -443,6 +477,14 @@ describe("Gmail history SyncPage adapter", () => {
 		["noncanonical bits", "gh1.c.1000.1001.eB"],
 		["nonASCII token", "gh1.c.1000.1001._w"],
 		["oversized cursor", "x".repeat(4097)],
+		["a part of nothing", `gh1.o.${encoded(["1001", "m1"])}`],
+		["a part behind the last change", `gh1.o.${encoded(["1001", "m1"])}.gh1.p.1000`],
+		["a part from before its start", `gh1.o.${encoded(["1000", "m1"])}.gh1.n.1000`],
+		["a part within a part", `gh1.o.${encoded(["1001", "m1"])}.`.repeat(2).concat("gh1.n.1000")],
+		["a part without a message", `gh1.o.${encoded(["1001"])}.gh1.n.1000`],
+		["a part with one field more", `gh1.o.${encoded(["1001", "m1", 1])}.gh1.n.1000`],
+		["a part with padding", `gh1.o.${encoded(["1001", "m1"])}=.gh1.n.1000`],
+		["an empty part", "gh1.o..gh1.n.1000"],
 	] as const)
 		it(`expires ${name} before fetch`, async () => {
 			const f = fixture();
@@ -526,7 +568,7 @@ describe("Gmail history SyncPage adapter", () => {
 		});
 		try {
 			expect(await refused(() => f.call(gmailHistoryCursor(START)), "TRANSIENT")).toBe(true);
-			expect(f.count()).toBe(2);
+			expect(f.count()).toBe(3);
 		} finally {
 			await f.close();
 		}

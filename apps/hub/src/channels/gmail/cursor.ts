@@ -44,6 +44,8 @@ const POSITION = new RegExp(`^gh1\\.p\\.${HISTORY_ID}$`);
 const HISTORY_PAGE = new RegExp(
 	`^gh1\\.(?:n\\.${HISTORY_ID}|c\\.${HISTORY_ID}\\.${HISTORY_ID}\\.[A-Za-z0-9_-]+)$`,
 );
+/** What the plugin has still open at a position, which means nothing here. */
+const OPEN = /^gh1\.o\.[A-Za-z0-9_-]+\.(?=gh1\.[pnc]\.)/;
 // Several polls long; a mailbox that fell further behind cannot be reached at the moment.
 const IN_STEP_MS = 120_000;
 const EMPTY: GmailSyncState = Object.freeze({ historyId: null, syncedAt: null, stopCode: null });
@@ -60,6 +62,8 @@ function historyId(text: string | undefined): bigint {
 	return value;
 }
 
+const bare = (cursor: string): string => cursor.replace(OPEN, "");
+
 /** What a cursor stands for that asks for changes after the ones already read. */
 function historyPage(cursor: string): { start: bigint; reached: bigint } | undefined {
 	if (!cursor.startsWith("gh1.n.") && !cursor.startsWith("gh1.c.")) return undefined;
@@ -71,8 +75,9 @@ function historyPage(cursor: string): { start: bigint; reached: bigint } | undef
 function requested(request: SyncRequest, stored: string | null): bigint {
 	const floor = stored === null ? 0n : historyId(stored);
 	if (request.mode !== "delta") return 0n;
-	const position = POSITION.exec(request.cursor);
-	const start = position ? historyId(position[1]) : (historyPage(request.cursor)?.start ?? 0n);
+	const cursor = bare(request.cursor);
+	const position = POSITION.exec(cursor);
+	const start = position ? historyId(position[1]) : (historyPage(cursor)?.start ?? 0n);
 	return start > floor ? start : floor;
 }
 
@@ -90,10 +95,11 @@ export function gmailPagePosition(
 	for (const { kind } of page.changes)
 		if (listing ? kind !== "email.message" : !kind.startsWith("email.")) invalid();
 	const floor = requested(request, stored);
-	const position = POSITION.exec(page.cursor)?.[1];
+	const cursor = bare(page.cursor);
+	const position = POSITION.exec(cursor)?.[1];
 	if (page.more) {
 		if (position !== undefined || page.cursor === request.cursor) invalid();
-		const next = historyPage(page.cursor);
+		const next = historyPage(cursor);
 		if (next !== undefined && (next.start < floor || next.reached < next.start))
 			throw new GmailPageError("HISTORY_REGRESSED");
 		return null;
