@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import type { ScriptedHub } from "./app-fixture.tsx";
-import { expect, test } from "./app-guard.ts";
+import { openPage, pressTab, applicationTest as test } from "./fixture-page.ts";
 
 declare global {
 	interface Window {
@@ -21,17 +21,9 @@ const account = (page: Page, name: RegExp) =>
 const conversation = (page: Page, name: RegExp) =>
 	page.getByRole("list", { name: "Conversations" }).getByRole("button", { name });
 const requests = (page: Page) => page.evaluate(() => window.hubForTest.requests);
-/** Moves to the next control. On macOS, WebKit only stops at buttons while Option is held. */
-const pressTab = (page: Page) => {
-	const webkit = page.context().browser()?.browserType().name() === "webkit";
-	return page.keyboard.press(webkit && process.platform === "darwin" ? "Alt+Tab" : "Tab");
-};
 
 async function open(page: Page, path = "/"): Promise<void> {
-	const response = await page.goto(path);
-	expect(response?.status()).toBe(200);
-	// The page brings its own policy, so nothing here may add one.
-	expect(response?.headers()["content-security-policy"]).toBeUndefined();
+	await openPage(page, path);
 	await expect(page.getByRole("heading", { name: "DraftYak", exact: true })).toBeVisible();
 }
 
@@ -72,7 +64,7 @@ test("keeps the view in the page address", async ({ page }) => {
 	await expect(page.getByText(EMPTY_REVIEW)).toBeVisible();
 	await page.goForward();
 	await expect(page.getByLabel("Owner time zone")).toBeVisible();
-	await page.reload();
+	await openPage(page);
 	await expect(page.getByLabel("Owner time zone")).toBeVisible();
 	await page.evaluate(() => {
 		window.location.hash = "#/inbox";

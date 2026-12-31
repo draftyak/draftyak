@@ -35,7 +35,8 @@ type HubNamespace =
 	| "backupchallenges"
 	| "ownersettings"
 	| "replysources"
-	| "contacts";
+	| "contacts"
+	| "draftruns";
 type ContentNamespace = "content" | "rawcontent" | "chatcontent";
 
 /** The hub's own state, which every backup holds; callers cannot substitute migration folders. */
@@ -63,6 +64,7 @@ export const HUB_NAMESPACES: Readonly<Record<HubNamespace, string>> = Object.fre
 	ownersettings: bundled("api/migrations"),
 	replysources: bundled("drafts/reply-source-migrations"),
 	contacts: bundled("contacts/migrations"),
+	draftruns: bundled("ai/run-migrations"),
 });
 
 /** The namespaces added after the first release: only these may be missing from a backup. */
@@ -118,6 +120,7 @@ const HUB_SCHEMAS: SchemaFiles = Object.freeze([
 	["ownersettings", "0002_scheduling_notice.sql"],
 	["replysources", "0001_reply_source.sql"],
 	["contacts", "0001_known_contacts.sql"],
+	["draftruns", "0001_native_draft_runs.sql"],
 ] as const);
 const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0001_content.sql"],
@@ -127,9 +130,13 @@ const CONTENT_SCHEMAS: SchemaFiles = Object.freeze([
 	["content", "0005_parsed_search.sql"],
 	["content", "0006_metadata_receipt.sql"],
 	["content", "0007_keep_parsed.sql"],
+	["content", "0008_message_tokens.sql"],
+	["content", "0009_search_headers.sql"],
+	["content", "0010_removed_texts.sql"],
 	["rawcontent", "0001_raw.sql"],
 	["rawcontent", "0002_account_purge.sql"],
 	["chatcontent", "0001_chat.sql"],
+	["chatcontent", "0002_message_tokens.sql"],
 ] as const);
 
 const assertPresent = (namespace: Namespace, file: string): void =>

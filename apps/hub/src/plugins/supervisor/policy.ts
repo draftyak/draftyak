@@ -1,4 +1,8 @@
 import { MAX_LEASE_MS } from "@draftyak/protocol/channel-v1";
+import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
+} from "@draftyak/protocol/host-channel";
 
 export const STARTUP_MS = 10_000;
 export const CALL_MS = 30_000;
@@ -25,9 +29,17 @@ export const MAX_STDIN_FRAMES = 32;
 /** Host streams (host/fetch with stream: true, host/ws.open) open at once per process. */
 export const MAX_HOST_STREAMS = 16;
 
-/** The longest deadline a call may have: channel_sync gets two minutes, every other tool 30 s. */
+const DRAFT_TOOL = "ai_draft_generate";
+
+/** The longest deadline a call may have: ten minutes for a draft, two for a sync, else 30 s. */
 export function callLimitMs(toolName: string): number {
+	if (toolName === DRAFT_TOOL) return HOST_DRAFT_TOTAL_TIMEOUT_MS;
 	return toolName === "channel_sync" ? SYNC_MS : CALL_MS;
+}
+
+/** How long a sent call may go without progress. Only a draft has this limit beside its deadline. */
+export function callIdleMs(toolName: string): number | undefined {
+	return toolName === DRAFT_TOOL ? HOST_DRAFT_IDLE_TIMEOUT_MS : undefined;
 }
 
 export type ViolationKind =

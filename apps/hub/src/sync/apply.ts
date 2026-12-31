@@ -15,6 +15,7 @@ import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import { firstMetadataReceipt, readMetadataReceipt } from "./receipt.ts";
+import { clearRemovedTexts } from "./removed-texts.ts";
 
 export const CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL(
@@ -362,9 +363,10 @@ function purgeRawAccount(
   WHERE account_id=? AND user_id=? ORDER BY generation,user_id,message_id LIMIT ?)`,
 		[accountId, ownerId, CONTENT_PURGE_BATCH],
 	).changes;
-	// DELETE reaches the parsed/FTS trigger in this same transaction. Do not start
-	// chunk deletion while another bounded batch of derived rows is still present.
+	// Do not start chunk deletion while another bounded batch of derived rows is still
+	// present, or a text of them in the search index.
 	if (
+		clearRemovedTexts(sql, accountId).more ||
 		sql.get(
 			"SELECT 1 FROM main.content_parsed_messages INDEXED BY content_parsed_owner WHERE account_id=? LIMIT 1",
 			[accountId],
@@ -395,6 +397,26 @@ function purgeRawAccount(
 				"SELECT 1 FROM main.rawcontent_objects INDEXED BY rawcontent_account_purge WHERE account_id=? LIMIT 1",
 				[accountId],
 			) !== undefined,
+	};
+}
+
+/** A run's notes tell what the account's messages say. A hub without drafting has no such table. */
+function purgeDraftRuns(
+	sql: SqlTransaction,
+	accountId: string,
+): { deleted: number; more: boolean } {
+	if (!sql.get("SELECT 1 FROM main.sqlite_schema WHERE type='table' AND name='draft_runs'"))
+		return { deleted: 0, more: false };
+	const deleted = sql.run(
+		`DELETE FROM main.draft_runs WHERE rowid IN
+ (SELECT rowid FROM main.draft_runs WHERE account_id=? LIMIT ?)`,
+		[accountId, CONTENT_PURGE_BATCH],
+	).changes;
+	return {
+		deleted,
+		more:
+			sql.get("SELECT 1 FROM main.draft_runs WHERE account_id=? LIMIT 1", [accountId]) !==
+			undefined,
 	};
 }
 
@@ -726,6 +748,7 @@ export class NativeMetadataStore {
 				"INSERT INTO main.content_pages(account_id,generation,job_id,payload_digest,cursor,revision) VALUES(?,?,?,?,?,?)",
 				[value.accountId, value.generation, jobId, digest, value.cursor, revision],
 			);
+			clearRemovedTexts(sql);
 			// A forged, retired or expired lease aborts every preceding metadata write too.
 			completeJob.call(this.#jobs, scope, lease);
 			this.#announce(scope, owner, value.accountId, [...changed], [...threads]);
@@ -744,7 +767,8 @@ export class NativeMetadataStore {
 			this.#lease(lease, record, "retention");
 			const raw = purgeRawAccount(sql, ref.accountId, record.account.userId);
 			const contacts = purgeKnownContacts(sql, ref.accountId, CONTENT_PURGE_BATCH);
-			let deleted = raw.deleted + contacts.deleted;
+			const runs = purgeDraftRuns(sql, ref.accountId);
+			let deleted = raw.deleted + contacts.deleted + runs.deleted;
 			// Drain bounded journal children before deleting their metadata parents.
 			deleted += sql.run(
 				`DELETE FROM main.sync_page_observations WHERE rowid IN
@@ -798,6 +822,7 @@ export class NativeMetadataStore {
 					[ref.accountId, CONTENT_PURGE_BATCH],
 				).changes;
 			}
+			clearRemovedTexts(sql, ref.accountId);
 			// A reply draft's link to its message names the account only in its payload.
 			deleted += sql.run(
 				`DELETE FROM main.native_reply_sources WHERE draft_id IN
@@ -814,6 +839,7 @@ export class NativeMetadataStore {
 				"sync_page_observations",
 				"sync_scan_pages",
 				"sync_scans",
+				"content_parsed_removed",
 				"content_messages",
 				"content_conversations",
 				"content_pages",
@@ -823,7 +849,7 @@ export class NativeMetadataStore {
 					sql.get(`SELECT 1 FROM main.${table} WHERE account_id=? LIMIT 1`, [ref.accountId]) !==
 					undefined,
 			);
-			const more = raw.more || contacts.more || metadataMore || linksMore;
+			const more = raw.more || contacts.more || runs.more || metadataMore || linksMore;
 			let next: JobLease | null = null;
 			if (more) next = renewJob.call(this.#jobs, scope, lease);
 			else completeJob.call(this.#jobs, scope, lease);

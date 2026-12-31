@@ -85,6 +85,44 @@ describe("original plugin call lifetime", () => {
 		});
 	}
 
+	it("ends a draft at ten minutes, whatever its progress", async () => {
+		const f = fixture("draft");
+		for (let passed = 0; passed < 580_000; passed += 29_000) {
+			await tick(29_000);
+			f.watch.progress();
+		}
+		await tick(19_999);
+		expect(f.controller.signal.aborted).toBe(false);
+		f.watch.progress();
+		await tick(1);
+		expect(f.controller.signal.aborted).toBe(true);
+	});
+
+	it("ends a draft 30 seconds after its last progress", async () => {
+		const f = fixture("draft");
+		await tick(29_000);
+		f.watch.progress();
+		await tick(29_999);
+		expect(f.controller.signal.aborted).toBe(false);
+		await tick(1);
+		expect(f.controller.signal.aborted).toBe(true);
+	});
+
+	it("counts no progress after a cancel, and none for a call that isn't a draft", async () => {
+		const cancelled = fixture("draft");
+		cancelled.controller.abort();
+		await tick(4_999);
+		cancelled.watch.progress();
+		expect(cancelled.state.calls).toBe(0);
+		await tick(1);
+		expect(cancelled.state.calls).toBe(1);
+		const call = fixture("call");
+		await tick(29_000);
+		call.watch.progress();
+		await tick(1_000);
+		expect(call.controller.signal.aborted).toBe(true);
+	});
+
 	it("preserves the exact terminal and clears timers before releasing its separate drain", async () => {
 		const f = fixture();
 		expect(f.watch.terminal).toBe(f.terminal.promise);

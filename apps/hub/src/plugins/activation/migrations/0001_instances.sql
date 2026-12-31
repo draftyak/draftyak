@@ -1,9 +1,12 @@
 -- Whether an instance is switched on is not repeated here: it is while its registry record is still
 -- 'staged' at the generation the owner approved, and every change of that record ends it.
+-- plugin_id takes any id that has a plugin's form. Which plugins can be switched on is not repeated
+-- here either: only the hub's list of bundled plugins says so.
 CREATE TABLE plugin_instances (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(CAST(id AS BLOB))=26),
-  plugin_id TEXT UNIQUE NOT NULL CHECK(plugin_id IN
-    ('channel-gmail','channel-slack','ai-messages-api','ai-responses-api','ai-chat-completions')),
+  plugin_id TEXT UNIQUE NOT NULL CHECK(length(CAST(plugin_id AS BLOB)) BETWEEN 1 AND 64
+    AND length(plugin_id)=length(CAST(plugin_id AS BLOB))
+    AND plugin_id GLOB '[a-z0-9]*' AND plugin_id NOT GLOB '*[^a-z0-9-]*'),
   registry_id TEXT UNIQUE NOT NULL REFERENCES plugin_generations(id),
   version_id TEXT NOT NULL REFERENCES plugin_versions(id),
   epoch INTEGER NOT NULL CHECK(epoch BETWEEN 0 AND 9007199254740991),

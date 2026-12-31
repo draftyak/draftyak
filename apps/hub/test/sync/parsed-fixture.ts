@@ -69,6 +69,7 @@ export interface NativeParsedFixture {
 	capture(messageId: string, blob: BlobRef): NativeParsedSource;
 	scan(source: NativeParsedSource, maxBytes?: number): Uint8Array;
 	breakParsedSchema(kind: keyof typeof PARSED_SCHEMA_DROPS): void;
+	changeSchema(statement: string): void;
 	cleanup(): ReturnType<typeof import("../authz/native-fixture.ts").closeFixture>;
 }
 
@@ -215,6 +216,13 @@ export async function fixture(content: string = CONTENT_MIGRATIONS): Promise<Nat
 				for (const chunk of chunks) chunk.fill(0);
 			}
 		};
+		const changeSchema = (statement: string): void =>
+			database.write((scope) => {
+				database.sql(scope);
+				if (!connection.open || connection.name !== native.filename || !connection.inTransaction)
+					throw new Error("Synthetic parsed native transaction unavailable");
+				executeNative.call(connection, statement);
+			});
 		return {
 			native,
 			store: native.store,
@@ -235,13 +243,9 @@ export async function fixture(content: string = CONTENT_MIGRATIONS): Promise<Nat
 			breakParsedSchema(kind) {
 				if (!Object.hasOwn(PARSED_SCHEMA_DROPS, kind))
 					throw new Error("Synthetic parsed dependency unavailable");
-				database.write((scope) => {
-					database.sql(scope);
-					if (!connection.open || connection.name !== native.filename || !connection.inTransaction)
-						throw new Error("Synthetic parsed native transaction unavailable");
-					executeNative.call(connection, PARSED_SCHEMA_DROPS[kind]);
-				});
+				changeSchema(PARSED_SCHEMA_DROPS[kind]);
 			},
+			changeSchema,
 			cleanup: () => closeFixture(native),
 		};
 	} catch (error) {

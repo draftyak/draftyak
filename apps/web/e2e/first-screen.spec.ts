@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
-import { test as base, expect, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { fixtureTest, openPage } from "./fixture-page.ts";
 
 interface NativeCall {
 	readonly command: string;
@@ -12,7 +13,6 @@ interface NativeFixture {
 }
 declare global {
 	interface Window {
-		firstScreenViolationsForTest?: string[];
 		firstScreenNativeForTest?: NativeFixture;
 	}
 }
@@ -34,38 +34,11 @@ const CSP = [
 	"trusted-types 'none'",
 ].join("; ");
 
-const test = base.extend<{ native: boolean; view: Page }>({
+const guarded = fixtureTest("/index.html", { address: "/", policy: CSP, views: true });
+const test = guarded.extend<{ native: boolean; view: Page }>({
 	native: [true, { option: true }],
-	view: async ({ page, context, baseURL, native }, use) => {
-		if (baseURL === undefined) throw new Error("DYTEST missing loopback origin");
-		const origin = new URL(baseURL).origin;
-		const assets: unknown = JSON.parse(process.env.DRAFTYAK_E2E_ALLOWED_PATHS ?? "null");
-		if (!Array.isArray(assets) || !assets.includes("/index.html"))
-			throw new Error("DYTEST invalid asset catalogue");
-		const problems: string[] = [];
-		page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
-		page.on("console", (message) => {
-			if (message.type() === "error") problems.push(`console error: ${message.text()}`);
-		});
-		page.on("websocket", () => problems.push("websocket"));
-		page.on("popup", () => problems.push("popup"));
-		await context.route("**/*", async (route) => {
-			const url = new URL(route.request().url());
-			if (
-				route.request().method() === "GET" &&
-				url.origin === origin &&
-				assets.includes(url.pathname)
-			)
-				return route.continue();
-			problems.push(`request: ${url.pathname}`);
-			return route.abort("blockedbyclient");
-		});
-		await context.addInitScript((present) => {
-			const violations: string[] = [];
-			window.firstScreenViolationsForTest = violations;
-			document.addEventListener("securitypolicyviolation", (event) => {
-				violations.push(event.violatedDirective);
-			});
+	view: async ({ page, native }, use) => {
+		await page.addInitScript((present) => {
 			if (!present) return;
 			// Only the two commands that the native app allows this page to call.
 			const fixture: NativeFixture = { calls: [], mode: null };
@@ -89,15 +62,11 @@ const test = base.extend<{ native: boolean; view: Page }>({
 				},
 			});
 		}, native);
-		const response = await page.goto("/");
-		expect(await response?.headerValue("content-security-policy")).toBe(CSP);
+		await openPage(page, "/");
 		await expect(page.getByRole("heading", { level: 1 })).toHaveText(
 			"An inbox that feelsa little more yours.",
 		);
 		await use(page);
-		await page.waitForLoadState("networkidle");
-		expect(await page.evaluate(() => window.firstScreenViolationsForTest)).toEqual([]);
-		expect(problems).toEqual([]);
 	},
 });
 
