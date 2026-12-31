@@ -1,6 +1,7 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
+import { ALLOWED_CRATES } from "../lib/allowed.ts";
 import type { Step, StepContext, StepOutcome } from "../lib/registry.ts";
 
 const exe = process.platform === "win32" ? ".exe" : "";
@@ -250,6 +251,13 @@ async function runChecks(checks: readonly Check[]): Promise<StepOutcome> {
 	return { status: "passed" };
 }
 
+// The reserved crates among these manifests, by name. The reserved proof runs clippy and their tests; cargo
+// would print their names here.
+const leftToProof = (manifests: readonly string[]): string[] =>
+	ALLOWED_CRATES.filter(({ root }) => manifests.includes(`${root}Cargo.toml`)).map(({ root }) =>
+		path.posix.basename(root),
+	);
+
 // pnpm verify skips it without cargo; verify:m1 and CI's own two profiles need cargo. The rust
 // profile runs everything, on Linux, and also needs cargo-deny. The desktop-app profile runs what
 // depends on the system, on macOS and Windows: every crate's tests but draftyak-protocol's, and
@@ -287,12 +295,20 @@ export const step: Step = {
 		}
 		const untested = await untestedCode(ctx, cargo, manifests);
 		if (untested !== undefined) return { status: "failed", reason: untested };
+		const reserved = leftToProof(manifests);
+		if (reserved.length > 0) {
+			console.log(`rust: reserved crates left to the reserved proof: ${reserved.length}`);
+		}
+		const exclusions = reserved.flatMap((name) => ["--exclude", name]);
 		const cwd = path.join(ctx.root, "crates");
-		const crates = (...args: string[]): Check => ({
-			where: "crates",
-			shown: `cargo ${args.join(" ")}`,
-			run: () => ctx.run(cargo, args, { cwd }),
-		});
+		const crates = (...args: string[]): Check => {
+			const full = args.flatMap((arg) => (arg === "--workspace" ? [arg, ...exclusions] : [arg]));
+			return {
+				where: "crates",
+				shown: `cargo ${args.join(" ")}`,
+				run: () => ctx.run(cargo, full, { cwd }),
+			};
+		};
 		if (native) {
 			return runChecks([
 				crates("fetch", "--locked"),

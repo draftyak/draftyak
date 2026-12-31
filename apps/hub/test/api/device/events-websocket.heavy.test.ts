@@ -471,6 +471,21 @@ describe("native TLS event WebSocket transport", () => {
 		readyCursor(valid);
 	});
 
+	it("keeps its own copy of an unfinished request, not the packets it came in", async () => {
+		const system = await setup();
+		const wire = connection(system);
+		await deadline(wire.opened);
+		const server = system.servers.at(-1);
+		if (!server) throw new Error("Expected original TLS socket");
+		// A view into a packet would hold all of it in memory until the request is complete.
+		server.on("data", (packet: Buffer) => packet.fill(0));
+		const pieces = [...request(null)];
+		for (const [index, piece] of pieces.entries())
+			wire.socket.send(piece, { fin: index === pieces.length - 1 });
+		await until(wire, () => wire.frames.length > 0);
+		readyCursor(wire);
+	});
+
 	it("rejects binary input, library-bounded oversized input and a later second message", async () => {
 		const system = await setup();
 		const binary = connection(system);
@@ -604,5 +619,30 @@ describe("native TLS event WebSocket transport", () => {
 			server.uncork();
 		}
 		expect(await finish(wire)).toMatchObject({ code: 1013 });
+	});
+
+	it("ends a connection that sends pings and reads nothing while another one goes on", async () => {
+		const system = await setup();
+		const other = await open(system);
+		const wire = await open(system);
+		const server = system.servers.at(-1);
+		if (!server) throw new Error("Expected original TLS socket");
+		let peakQueued = 0;
+		server.on("data", () => {
+			peakQueued = Math.max(peakQueued, server.writableLength);
+		});
+		wire.socket.pause();
+		const payload = Buffer.alloc(125, 0x44);
+		const expires = Date.now() + 10_000;
+		while (!server.destroyed && Date.now() < expires) {
+			for (let index = 0; index < 250; index++) wire.socket.ping(payload);
+			await new Promise<void>((resolve) => setTimeout(resolve, 5));
+		}
+		expect(server.destroyed).toBe(true);
+		expect(peakQueued).toBeGreaterThanOrEqual(100_000);
+		expect(peakQueued).toBeLessThanOrEqual(CAP);
+		append(system, 1);
+		await until(other, () => eventIds(other).length === 1);
+		expect(other.socket.readyState).toBe(WebSocket.OPEN);
 	});
 });

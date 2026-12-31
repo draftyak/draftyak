@@ -64,6 +64,12 @@ it("lists every route of the device listener with its right, confirmation and st
 		"export-status GET /device/v1/operations/<id>/export admin confirmed reserved",
 		"export-part POST /device/v1/export/parts admin confirmed reserved",
 		"export-cancel POST /device/v1/export/cancel admin confirmed reserved",
+		"hub-key-rotations POST /device/v1/hub-key/rotations read confirmed reserved",
+		"plugin-disable POST /device/v1/plugins/disable admin confirmed reserved",
+		"backup-cancel POST /device/v1/backup/cancel admin confirmed reserved",
+		"message-link POST /device/v1/messages/link read confirmed reserved",
+		"attachment-part POST /device/v1/attachments/parts read confirmed reserved",
+		"plugin-package GET /device/v1/operations/<id>/plugin admin confirmed reserved",
 		"scheduling GET /device/v1/scheduling read confirmed served",
 		"scheduling-outbox GET /device/v1/scheduling/outbox read confirmed served",
 		"client POST /device/v1/accounts/gmail/flow/client admin confirmed served",
@@ -130,6 +136,12 @@ const NEEDS: Readonly<Record<string, readonly DeviceCapability[]>> = {
 	"export-status": ["admin"],
 	"export-part": ["admin"],
 	"export-cancel": ["admin"],
+	"hub-key-rotations": ["read"],
+	"plugin-disable": ["admin"],
+	"backup-cancel": ["admin"],
+	"message-link": ["read"],
+	"attachment-part": ["read"],
+	"plugin-package": ["admin"],
 	scheduling: ["read"],
 	"scheduling-outbox": ["read"],
 	client: ["admin"],
@@ -262,7 +274,16 @@ it("gives each confirmation preset exactly its own routes", () => {
 		"bootstrap",
 		...open,
 	]);
-	const read = ["events", "recovery-status", "scheduling", "scheduling-outbox", ...open];
+	const read = [
+		"events",
+		"recovery-status",
+		"hub-key-rotations",
+		"message-link",
+		"attachment-part",
+		"scheduling",
+		"scheduling-outbox",
+		...open,
+	];
 	const product = [
 		"getOwnerSettings",
 		"pageConversations",

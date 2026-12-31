@@ -327,6 +327,7 @@ describe("CI verification receipts", () => {
 				files,
 				manifest: () => [undefined, undefined],
 				packages: () => [],
+				crate: () => false,
 			});
 			jobs.changes.outputs["reserved-required"] = String(reason !== null);
 			for (const name of reservedNames) jobs[name] = { result: "failure", outputs: {} };

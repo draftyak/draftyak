@@ -3,6 +3,7 @@ import {
 	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_FRAME_BYTES,
 	HOST_REQUEST_TIMEOUT_MS,
+	HOST_SAVE_TOTAL_TIMEOUT_MS,
 	jsonCopy,
 	LOOKUP_PERMIT_META_KEY,
 	LookupPermit,
@@ -120,15 +121,17 @@ function configuredPluginServer(
 			throw new Error("Invalid plugin extension");
 	const drafts = (name: string): boolean =>
 		keys[0] === "io.github.draftyak/ai-provider" && name === "ai_draft_generate";
+	const saves = (name: string): boolean =>
+		keys[0] === "io.github.draftyak/channel" &&
+		(name === "channel_body_fetch" || name === "channel_attachment_fetch");
 	const tools = entry.tools.map((tool) => {
-		const draft = drafts(tool.name);
-		const timeoutMs =
-			tool.timeoutMs ?? (draft ? HOST_DRAFT_TOTAL_TIMEOUT_MS : HOST_REQUEST_TIMEOUT_MS);
-		if (
-			!Number.isInteger(timeoutMs) ||
-			timeoutMs <= 0 ||
-			timeoutMs > (draft ? HOST_DRAFT_TOTAL_TIMEOUT_MS : 120_000)
-		)
+		const longest = drafts(tool.name)
+			? HOST_DRAFT_TOTAL_TIMEOUT_MS
+			: saves(tool.name)
+				? HOST_SAVE_TOTAL_TIMEOUT_MS
+				: undefined;
+		const timeoutMs = tool.timeoutMs ?? longest ?? HOST_REQUEST_TIMEOUT_MS;
+		if (!Number.isInteger(timeoutMs) || timeoutMs <= 0 || timeoutMs > (longest ?? 120_000))
 			throw new Error("Invalid plugin timeout");
 		return { ...tool, timeoutMs };
 	});
@@ -226,7 +229,15 @@ function configuredPluginServer(
 								}
 								return tool.handler(
 									args,
-									createPluginContext(identity, host, signal, lookupScope, candidate?.scope, draft),
+									createPluginContext(
+										identity,
+										host,
+										signal,
+										lookupScope,
+										candidate?.scope,
+										draft,
+										saves(tool.name),
+									),
 									metadata,
 									request,
 								);

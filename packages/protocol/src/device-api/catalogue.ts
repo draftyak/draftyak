@@ -14,7 +14,13 @@ import {
 	AdminPluginUpgradeSubject,
 } from "./admin.ts";
 import { AdminAiConnectSubject, AdminAiDisconnectSubject } from "./ai-credential.ts";
-import { BackupFile, BackupPart, BackupPartRequest } from "./backup.ts";
+import {
+	BackupCancelled,
+	BackupCancelRequest,
+	BackupFile,
+	BackupPart,
+	BackupPartRequest,
+} from "./backup.ts";
 import { copyByteView } from "./bytes.ts";
 import { Challenge, ChallengeRequest } from "./challenge.ts";
 import {
@@ -37,7 +43,15 @@ import {
 	ExportPartRequest,
 	ExportStatus,
 } from "./export.ts";
+import { AdminKeyRotateSubject, HubKeyRotations, HubKeyRotationsRequest } from "./hub-key.ts";
 import { ListenerRemovalRequest, ListenerRemoved, ListenerStatus } from "./listeners.ts";
+import {
+	AttachmentPart,
+	AttachmentPartRequest,
+	MessageLink,
+	MessageLinkRequest,
+} from "./messages.ts";
+import { PluginDisabled, PluginDisableRequest, PluginInventory, PluginPackage } from "./plugins.ts";
 import {
 	AdminAutoDraftEnableSubject,
 	AdminPinChangeSubject,
@@ -377,6 +391,72 @@ export const DEVICE_API_ROUTES: readonly DeviceApiRoute[] = Object.freeze([
 		1024,
 		"ExportCancelled",
 	),
+	entry(
+		"hub-key-rotations",
+		"POST",
+		"/device/v1/hub-key/rotations",
+		"read",
+		"confirmed",
+		"HubKeyRotationsRequest",
+		1024,
+		4096,
+		"HubKeyRotations",
+	),
+	entry(
+		"plugin-disable",
+		"POST",
+		"/device/v1/plugins/disable",
+		"admin",
+		"confirmed",
+		"PluginDisableRequest",
+		1024,
+		1024,
+		"PluginDisabled",
+	),
+	entry(
+		"backup-cancel",
+		"POST",
+		"/device/v1/backup/cancel",
+		"admin",
+		"confirmed",
+		"BackupCancelRequest",
+		1024,
+		1024,
+		"BackupCancelled",
+	),
+	entry(
+		"message-link",
+		"POST",
+		"/device/v1/messages/link",
+		"read",
+		"confirmed",
+		"MessageLinkRequest",
+		1024,
+		8192,
+		"MessageLink",
+	),
+	entry(
+		"attachment-part",
+		"POST",
+		"/device/v1/attachments/parts",
+		"read",
+		"confirmed",
+		"AttachmentPartRequest",
+		1024,
+		1048576,
+		"AttachmentPart",
+	),
+	entry(
+		"plugin-package",
+		"GET",
+		"/device/v1/operations/<id>/plugin",
+		"admin",
+		"confirmed",
+		"none",
+		0,
+		1048576,
+		"PluginPackage",
+	),
 ]);
 export const DEVICE_API_ERRORS: Readonly<Record<string, number>> = Object.freeze({
 	INVALID_REQUEST: 400,
@@ -458,6 +538,43 @@ export const DEVICE_API_ROUTE_ERRORS: Readonly<Record<string, readonly string[]>
 		"TOO_LARGE",
 		"UNAVAILABLE",
 	]),
+	"hub-key-rotations": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"plugin-disable": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"STALE",
+		"UNAVAILABLE",
+	]),
+	"backup-cancel": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"message-link": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"attachment-part": Object.freeze([
+		"INVALID_REQUEST",
+		"FORBIDDEN",
+		"NOT_FOUND",
+		"TOO_LARGE",
+		"UNAVAILABLE",
+	]),
+	"plugin-package": Object.freeze(["INVALID_REQUEST", "FORBIDDEN", "NOT_FOUND", "UNAVAILABLE"]),
 });
 export const DEVICE_API_CAPABILITIES: Readonly<Record<string, "approve" | "admin">> = Object.freeze(
 	{
@@ -524,6 +641,7 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	AdminAdvertisedAddressesSubject,
 	AdminDeviceCapabilitiesSubject,
 	AdminPinChangeSubject,
+	AdminKeyRotateSubject,
 	AdminDataExportSubject,
 	AdminDataBackupSubject,
 	AdminPluginInstallSubject,
@@ -552,6 +670,18 @@ export const DEVICE_API_SCHEMAS: Readonly<Record<string, z.ZodType>> = Object.fr
 	ExportPart,
 	ExportCancelRequest,
 	ExportCancelled,
+	HubKeyRotationsRequest,
+	HubKeyRotations,
+	PluginDisableRequest,
+	PluginDisabled,
+	BackupCancelRequest,
+	BackupCancelled,
+	MessageLinkRequest,
+	MessageLink,
+	AttachmentPartRequest,
+	AttachmentPart,
+	PluginPackage,
+	PluginInventory,
 });
 
 function findRoute(routeId: string): DeviceApiRoute | undefined {

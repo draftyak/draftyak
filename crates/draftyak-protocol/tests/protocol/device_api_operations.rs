@@ -1,5 +1,5 @@
 use draftyak_protocol::{
-    device_api::{self as api, backup, export},
+    device_api::{self as api, backup, export, plugins},
     hash::jcs_sha256,
     sign::{base64url_decode, base64url_encode},
 };
@@ -107,14 +107,14 @@ fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
         let status = json!({"state":"ready","id":ID,"device":DEVICE,"remainingMs":1000,
             "messages":1200,"bodies":300,"files":files.iter().map(|(file, bytes)| json!({"file":file,
                 "byteLength":bytes.len(),"sha256":"a".repeat(64)})).collect::<Vec<_>>()});
-        assert!(export::check_export_status(
-            &status,
-            &json!({"operation":ID,"device":DEVICE})
-        ));
-        assert!(!export::check_export_status(
-            &status,
-            &json!({"operation":ID,"device":ID})
-        ));
+        for (device, channel, valid) in [
+            (DEVICE, "email", true),
+            (DEVICE, "chat", false),
+            (ID, "email", false),
+        ] {
+            let context = json!({"operation":ID,"device":device,"channel":channel});
+            assert_eq!(export::check_export_status(&status, &context), valid);
+        }
         let ask = |file: &str, bytes: &[u8], offset: usize| {
             let request = json!({"id":ID,"file":file,"offset":offset});
             assert!(api::check_route_request("export-part", Some(&request)));
@@ -142,6 +142,70 @@ fn both_files_of_an_export_are_rebuilt_from_exactly_their_parts() {
 }
 
 #[test]
+fn a_chat_account_has_one_file_in_which_every_message_has_its_body() {
+    const ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let part_bytes = export::EXPORT_PART_BYTES;
+    let largest = export::EXPORT_FILE_MAX_BYTES;
+    let file =
+        |file: &str, length: u64| json!({"file":file,"byteLength":length,"sha256":"a".repeat(64)});
+    let status = |messages: u64, bodies: u64, files: Vec<Value>| {
+        json!({"state":"ready","id":ID,"device":"01ARZ3NDEKTSV4RRFFQ69G5FAW","messages":messages,
+            "bodies":bodies,"files":files,"remainingMs":1000})
+    };
+    let messages = || file("messages", 1);
+    for (value, valid) in [
+        (status(1200, 1200, vec![messages()]), true),
+        (status(0, 0, vec![messages()]), true),
+        (status(1200, 1199, vec![messages()]), false),
+        (status(1200, 1200, vec![file("messages", largest)]), true),
+        (
+            status(1200, 1200, vec![file("messages", largest + 1)]),
+            false,
+        ),
+        (status(1200, 1200, vec![messages(), messages()]), false),
+        (
+            status(1200, 1200, vec![messages(), file("metadata", 1)]),
+            false,
+        ),
+        (status(1200, 1200, vec![file("mbox", 1), messages()]), false),
+    ] {
+        assert_eq!(
+            api::check_route_response("export-status", &value),
+            valid,
+            "{value}"
+        );
+    }
+
+    let chat = status(1200, 1200, vec![file("messages", part_bytes + 7)]);
+    let mail = status(
+        1200,
+        300,
+        vec![
+            file("mbox", part_bytes + 7),
+            file("metadata", part_bytes + 7),
+        ],
+    );
+    let answered = |status: &Value, kind: &str, offset: u64, bytes: u64| {
+        let request = json!({"id":ID,"file":kind,"offset":offset});
+        assert!(api::check_route_request("export-part", Some(&request)));
+        let data = base64url_encode(&vec![0; usize::try_from(bytes).unwrap()]);
+        let part = json!({"id":ID,"file":kind,"offset":offset,"data":data});
+        export::check_export_part(&part, &request, status)
+    };
+    assert!(answered(&chat, "messages", 0, part_bytes));
+    assert!(answered(&chat, "messages", part_bytes, 7));
+    // It is the last file, so the request that lets the hub delete it stands at its end.
+    assert!(answered(&chat, "messages", part_bytes + 7, 0));
+    assert!(!answered(&chat, "messages", part_bytes, 6));
+    for kind in ["mbox", "metadata"] {
+        assert!(!answered(&chat, kind, 0, part_bytes));
+        assert!(!answered(&chat, kind, part_bytes + 7, 0));
+    }
+    assert!(!answered(&mail, "messages", 0, part_bytes));
+    assert!(!answered(&mail, "messages", part_bytes + 7, 0));
+}
+
+#[test]
 fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
     let file =
         |file: &str, length: u64| json!({"file":file,"byteLength":length,"sha256":"a".repeat(64)});
@@ -161,6 +225,42 @@ fn an_export_lists_the_mail_and_then_the_metadata_up_to_the_largest_size() {
             api::check_route_response("export-status", &status),
             valid,
             "{status}"
+        );
+    }
+}
+
+#[test]
+fn only_the_asked_plugin_and_version_one_generation_later_is_an_answer() {
+    const PLUGIN: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const VERSION: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const OTHER: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    const LARGEST: u64 = 9_007_199_254_740_991;
+    let form = |ids: [&str; 2], generation: Value| {
+        let [plugin, version] = ids;
+        json!({"registryId":plugin,"versionId":version,"registryGeneration":generation})
+    };
+    for (asked, ids, answered, valid) in [
+        (4, [PLUGIN, VERSION], json!(5), true),
+        (4, [PLUGIN, VERSION], json!(5.0), true),
+        (1, [PLUGIN, VERSION], json!(2), true),
+        (LARGEST - 1, [PLUGIN, VERSION], json!(LARGEST), true),
+        (0, [PLUGIN, VERSION], json!(1), false),
+        (LARGEST, [PLUGIN, VERSION], json!(LARGEST + 1), false),
+        (4, [PLUGIN, VERSION], json!(4), false),
+        (4, [PLUGIN, VERSION], json!(6), false),
+        (4, [PLUGIN, VERSION], json!(5.5), false),
+        (4, [PLUGIN, VERSION], json!("5"), false),
+        (4, [OTHER, VERSION], json!(5), false),
+        (4, [PLUGIN, OTHER], json!(5), false),
+        (4, [VERSION, PLUGIN], json!(5), false),
+        (4, [PLUGIN, PLUGIN], json!(5), false),
+    ] {
+        let request = form([PLUGIN, VERSION], json!(asked));
+        let answer = form(ids, answered);
+        assert_eq!(
+            plugins::check_plugin_disabled(&answer, &request),
+            valid,
+            "{answer} for {request}"
         );
     }
 }
