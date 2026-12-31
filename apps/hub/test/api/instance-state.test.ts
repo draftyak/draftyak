@@ -1,13 +1,15 @@
 import type { HubMode } from "@draftyak/protocol/hub-runtime";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { InstanceLookup } from "../../src/ai/instances/lookup.ts";
+import type { NewAiInstance } from "../../src/ai/instances/store.ts";
 import { openNativeDeviceApi } from "../../src/api/device/context.ts";
 import { createNativeApiRouter, type NativeApiRouter } from "../../src/api/router.ts";
 import { revokePinScope } from "../../src/authz/scopes.ts";
 import { advanceEpochForRestore } from "../../src/identity/devices.ts";
 import type { HubStateAsk } from "../../src/kernel/composition.ts";
 import { newId } from "../../src/kernel/ids.ts";
-import type { HubSession } from "../../src/lifecycle/session.ts";
+import { type HubSession, nativeAiInstances } from "../../src/lifecycle/session.ts";
+import { hosted, signedIn } from "../ai-providers/instances-fixture.ts";
 import {
 	bootstrap,
 	device,
@@ -18,6 +20,7 @@ import {
 	type TestDevice,
 } from "../authz/native-fixture.ts";
 import { addNote, type NoteModule, noteModule, notes } from "../lifecycle/composition-helpers.ts";
+import { moduleBundle, pins, signInModule } from "../lifecycle/module-plugin-helpers.ts";
 import {
 	closeSessionTransport,
 	nativeBinding,
@@ -26,9 +29,10 @@ import {
 	sessionTransport,
 } from "../lifecycle/session-helpers.ts";
 import { confirm, http, pair, reply } from "../m4-device-routes/standings.ts";
+import { bundle } from "../plugins/installer-fixtures.ts";
 
 const KNOWN = newId();
-const statePath = (instance = KNOWN): string => `/api/v1/ai/instances/${instance}/state`;
+const statePath = (instance: string = KNOWN): string => `/api/v1/ai/instances/${instance}/state`;
 const lookup: InstanceLookup = (instance) =>
 	instance === KNOWN ? { name: "DYTEST instance", auth: null } : undefined;
 const failure = (code: unknown): Error => Object.assign(new Error("DYTEST-PRIVATE"), { code });
@@ -115,7 +119,7 @@ beforeAll(async () => {
 	hub = await openHub();
 	cli = await pair(hub.session, hub.native, hub.desktop);
 	await confirm(hub.native, hub.desktop, cli, "cli");
-	api = createNativeApiRouter(hub.session, undefined, "sidecar");
+	api = createNativeApiRouter(hub.session, undefined, undefined, "sidecar");
 }, 120_000);
 beforeEach(() => {
 	touched = 0;
@@ -151,7 +155,7 @@ describe("what the module answers", () => {
 		await confirm(other.native, desktop, phone, "mobile");
 		const modes: HubMode[] = ["sidecar", "service"];
 		for (const mode of modes) {
-			const router = createNativeApiRouter(other.session, undefined, mode);
+			const router = createNativeApiRouter(other.session, undefined, undefined, mode);
 			for (const [client, admin, ownApp] of [
 				[desktop, true, true],
 				[former, true, false],
@@ -287,6 +291,78 @@ describe("what the module refuses", () => {
 	});
 });
 
+describe("the instances of the hub's store", () => {
+	const create = (session: HubSession, native: NativeFixture, input: NewAiInstance): string => {
+		const { records } = nativeAiInstances(session);
+		return session.store.write((tx) => records.create(tx, owner(native), input)).id;
+	};
+
+	it("are shown by the module that signs them in, and the others by nobody", async () => {
+		const files = sessionFixture("draftyak-instance-state-");
+		const asked: string[] = [];
+		const module: NoteModule = signInModule(files, {
+			answer: (composed) => ({
+				...composed,
+				readState({ instance }: HubStateAsk) {
+					asked.push(instance);
+					return { name: module.contexts[0]?.lookup(instance)?.name };
+				},
+			}),
+		});
+		const plan = moduleBundle("1.0.0"),
+			messages = bundle("ai-messages-api");
+		const key = files.key();
+		const session = await files.open({
+			masterKey: key,
+			composition: module.composition,
+			bundles: pins(plan, messages),
+		});
+		const native = await sessionTransport(session, key, files.folder);
+		try {
+			const desktop = await bootstrap(native);
+			const router = createNativeApiRouter(session, undefined, undefined, "sidecar");
+			const own = create(session, native, signedIn()),
+				keyed = create(session, native, hosted());
+			const state = (id: string) => get(router, desktop, statePath(id));
+			const others = (): void => {
+				for (const other of [keyed, newId()]) expect(state(other)).toEqual(NOT_FOUND);
+			};
+			// Until the plugins are open, the hub can't say what the module may see of its instance.
+			expect(state(own)).toEqual(UNAVAILABLE);
+			others();
+			const registry = await session.plugins();
+			for (const { id, archive } of [plan, messages])
+				await registry.stageBundled(id, "1.0.0", archive, 0);
+			others();
+			expect(asked).toEqual([]);
+			expect(state(own)).toEqual({ status: 200, body: '{"name":"DYTEST plan"}' });
+			expect(asked).toEqual([own]);
+			await nativeAiInstances(session).remove(owner(native), own, () => undefined);
+			expect(state(own)).toEqual(NOT_FOUND);
+			expect(asked).toEqual([own]);
+		} finally {
+			await closeSessionTransport(native);
+			await files.remove();
+		}
+	});
+
+	it("are shown by nobody on a hub without a module", async () => {
+		const files = sessionFixture("draftyak-instance-state-");
+		const key = files.key();
+		const session = await files.open({ masterKey: key });
+		const native = await sessionTransport(session, key, files.folder);
+		try {
+			const desktop = await bootstrap(native);
+			const router = createNativeApiRouter(session, undefined, undefined, "sidecar");
+			const id = create(session, native, hosted());
+			expect(get(router, desktop, statePath(id))).toEqual(NOT_FOUND);
+		} finally {
+			await closeSessionTransport(native);
+			await files.remove();
+		}
+	});
+});
+
 describe("the request", () => {
 	it("is refused before the module is asked unless it reads one instance", () => {
 		const { peer } = hub.desktop;
@@ -309,7 +385,6 @@ describe("the request", () => {
 			`/api/v1/ai/instances/${KNOWN}`,
 			`/api/v1/ai/instances/${KNOWN}/${KNOWN}/state`,
 			"/api/v1/ai/instances//state",
-			"/api/v1/ai/instances",
 			`/api/v1${statePath()}`,
 		])
 			expect(send("GET", path), path).toEqual(NOT_FOUND);
@@ -334,7 +409,7 @@ describe("the request", () => {
 		try {
 			const desktop = await bootstrap(native);
 			for (const mode of ["sidecar", undefined] as const) {
-				const router = createNativeApiRouter(session, undefined, mode);
+				const router = createNativeApiRouter(session, undefined, undefined, mode);
 				expect(get(router, desktop)).toEqual(NOT_FOUND);
 				expect(get(router, await device(native))).toEqual(FORBIDDEN);
 			}
@@ -402,7 +477,7 @@ describe("a change while the module answers", () => {
 	it("answers nothing once the devices are locked", async () => {
 		for (const answer of answers) {
 			const own = await openHub();
-			const router = createNativeApiRouter(own.session, undefined, "sidecar");
+			const router = createNativeApiRouter(own.session, undefined, undefined, "sidecar");
 			own.show = () => {
 				own.session.devices.lock();
 				return answer();
@@ -415,7 +490,7 @@ describe("a change while the module answers", () => {
 	it("answers nothing once the session closes", async () => {
 		for (const answer of answers) {
 			const own = await openHub();
-			const router = createNativeApiRouter(own.session, undefined, "sidecar");
+			const router = createNativeApiRouter(own.session, undefined, undefined, "sidecar");
 			let closed: Promise<void> | undefined;
 			own.show = () => {
 				closed = own.session.close();
@@ -425,7 +500,7 @@ describe("a change while the module answers", () => {
 			await closed;
 			expect(get(router, own.desktop)).toEqual(UNAVAILABLE);
 			expect(own.asked).toHaveLength(1);
-			expect(() => createNativeApiRouter(own.session, undefined, "sidecar")).toThrow();
+			expect(() => createNativeApiRouter(own.session, undefined, undefined, "sidecar")).toThrow();
 		}
 	});
 });

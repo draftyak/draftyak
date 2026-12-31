@@ -120,12 +120,12 @@ it("says why an address can't be opened, opens nothing in its place, and tries i
 	await listeners.settle();
 	const states = () => listeners.status().map(({ id, state }) => [binds.indexOf(id), state]);
 	expect(states().sort()).toEqual([
-		[0, "denied"],
+		[0, "in-use"],
 		[1, "address-missing"],
 		[2, "denied"],
 	]);
 	const asked = listen.mock.calls.map(([port, host]: readonly unknown[]) => `${host}:${port}`);
-	expect(new Set(asked)).toEqual(new Set([`${ADDRESS}:${taken.port}`, `${ADDRESS}:${refused}`]));
+	expect(new Set(asked)).toEqual(new Set([`${ADDRESS}:${refused}`]));
 	expect(live()).toEqual([own()]);
 
 	listen.mockRestore();

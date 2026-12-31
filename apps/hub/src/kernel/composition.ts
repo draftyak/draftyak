@@ -58,6 +58,11 @@ export interface HubCompositionContext {
 	readonly egressPolicy: EgressPolicy;
 	/** Accepts the module's credential kinds beside the built-in ones. */
 	readonly vault: CredentialVault;
+	/**
+	 * Finds the owner's instances that take a credential of the module's own kinds, in any state. It
+	 * throws while the module composes, until the plugins are open, in a store callback and once the
+	 * hub closes. Only a callback before a removal tells the module that an instance goes.
+	 */
 	readonly lookup: InstanceLookup;
 	readonly adminOps: AdminOpRegistry;
 	readonly lifecycle: InstanceLifecycleRegistrar<Ulid>;
@@ -114,7 +119,10 @@ export interface HubComposed {
 	closeCall(call: HubCallHandle): void;
 	/** Serves the approval window for the operations the module registered. */
 	approvalWindow(ports: HubReviewPorts): HubApprovalWindow;
-	/** What the owner may see of one instance, without a secret. It refuses as a review builder does. */
+	/**
+	 * What the owner may see of one instance, without a secret. The hub asks only for an instance that
+	 * `lookup` finds. It refuses as a review builder does.
+	 */
 	readState(ask: HubStateAsk): object;
 	/** The store closes only after this settles, whether it resolves or rejects. */
 	close(): Promise<void>;

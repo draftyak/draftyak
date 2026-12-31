@@ -46,6 +46,15 @@ export interface DelegatedAdminApproval {
 	/** `ready` refuses once the coordinator that handed the approval over has ended. */
 	accept(peer: NativeDevicePeer, envelope: SignedEnvelope, ready: () => void): Promise<Accepted>;
 }
+/** The kinds whose own service challenges and applies them. */
+export type DelegatedAdminKind =
+	| "account.connect"
+	| "account.disconnect"
+	| "plugin.install"
+	| "plugin.upgrade"
+	| "security.device-capabilities"
+	| "access.bind-address-add"
+	| "access.advertised-addresses-set";
 type DelegatedAdminApprovals = (operation: string) => DelegatedAdminApproval | undefined;
 const delegates = new WeakMap<PendingAdminRecords, DelegatedAdminApprovals>();
 export function delegateAdminApprovals(
@@ -65,7 +74,7 @@ export function delegatedAdminApproval(
 export function adminOperationPinScope(
 	operation: string,
 	nonce: string,
-	kind: "account.mode-full" | "account.connect" | "account.disconnect" = "account.mode-full",
+	kind: "account.mode-full" | DelegatedAdminKind = "account.mode-full",
 ): string {
 	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
 	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
@@ -77,6 +86,20 @@ export function backupOperationPinScope(operation: string, nonce: string): strin
 	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
 	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
 	return `admin.data-backup:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
+}
+
+/** Fixed domain of a PIN change; the scope string grants no PIN authority. */
+export function pinChangePinScope(operation: string, nonce: string): string {
+	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
+	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
+	return `admin.security-pin-change:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
+}
+
+/** Fixed policy domain; an operation id or scope string grants no PIN authority. */
+export function policyOperationPinScope(operation: string, nonce: string): string {
+	const bytes = typeof nonce === "string" && nonce.length === 22 ? fromBase64Url(nonce) : undefined;
+	if (!Ulid.safeParse(operation).success || bytes?.length !== 16) refuse("CHALLENGE_INVALID");
+	return `admin.policy:${operation.toLowerCase()}:${Buffer.from(bytes).toString("hex")}`;
 }
 
 /** Domain of the kinds that a composed module registered. */
@@ -102,4 +125,10 @@ export const ADMIN_CHALLENGE_SQL: string = `SELECT CASE WHEN typeof(id)='text' A
 export const BACKUP_CHALLENGE_SQL: string = ADMIN_CHALLENGE_SQL.replace(
 	"FROM main.native_admin_challenges",
 	"FROM main.native_backup_challenges",
+);
+
+/** Challenges of the kinds whose only record is the pending operation itself. */
+export const PENDING_CHALLENGE_SQL: string = ADMIN_CHALLENGE_SQL.replace(
+	"FROM main.native_admin_challenges",
+	"FROM main.pending_admin_challenges",
 );

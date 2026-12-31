@@ -35,7 +35,7 @@ function destroy(socket: Socket | undefined): Promise<void> {
 	return completion;
 }
 
-it("issues no native peer when accepted TCP completes TLS after shutdown begins", async () => {
+async function closeBeforeHandshake(beginsTls: boolean): Promise<void> {
 	const f = await fixture();
 	let listener: NativeDeviceTlsType | undefined;
 	let raw: Socket | undefined;
@@ -69,18 +69,14 @@ it("issues no native peer when accepted TCP completes TLS after shutdown begins"
 			}),
 		);
 		let handshakeCompleted = false;
-		const completed = new Promise<void>((resolve) =>
-			native.once("secureConnection", (socket: TLSSocket) => {
-				serverTls = socket;
-				handshakeCompleted = true;
-				resolve();
-			}),
-		);
+		native.once("secureConnection", (socket: TLSSocket) => {
+			serverTls = socket;
+			handshakeCompleted = true;
+		});
 		raw = netConnect({ host: "127.0.0.1", port });
 		raw.on("error", () => {});
 		await bounded(accepted);
 		expect(handshakeCompleted).toBe(false);
-		let closeSettled = false;
 		let nativeClosed = false;
 		let stoppedWhenSettled: boolean | undefined;
 		native.once("close", () => {
@@ -88,26 +84,22 @@ it("issues no native peer when accepted TCP completes TLS after shutdown begins"
 		});
 		ending = listener.close().then(() => {
 			stoppedWhenSettled = nativeClosed;
-			closeSettled = true;
 		});
-		await Promise.resolve();
-		expect(closeSettled).toBe(false);
-		// Begin TLS only after close() has synchronously retired native peer issuance.
-		client = tlsConnect({
-			socket: raw,
-			key: credential,
-			cert: seed.certificate,
-			rejectUnauthorized: false,
-			minVersion: "TLSv1.3",
-			maxVersion: "TLSv1.3",
-		});
-		client.on("error", () => {});
-		const clientClosed = closed(client);
-		await bounded(completed);
+		if (beginsTls) {
+			client = tlsConnect({
+				socket: raw,
+				key: credential,
+				cert: seed.certificate,
+				rejectUnauthorized: false,
+				minVersion: "TLSv1.3",
+				maxVersion: "TLSv1.3",
+			});
+			client.on("error", () => {});
+		}
+		// Sooner than the listener's own limit for a handshake.
 		await bounded(ending);
-		await bounded(clientClosed);
-		expect(handshakeCompleted).toBe(true);
-		expect(closeSettled).toBe(true);
+		await bounded(closed(client ?? raw));
+		expect(handshakeCompleted).toBe(false);
 		expect(stoppedWhenSettled).toBe(true);
 		expect(native.listening).toBe(false);
 		expect(issued).toBe(0);
@@ -123,4 +115,10 @@ it("issues no native peer when accepted TCP completes TLS after shutdown begins"
 			}
 		}
 	}
-});
+}
+
+it("closes accepted TCP that stays silent as soon as shutdown begins", () =>
+	closeBeforeHandshake(false));
+
+it("issues no native peer when accepted TCP begins TLS after shutdown begins", () =>
+	closeBeforeHandshake(true));

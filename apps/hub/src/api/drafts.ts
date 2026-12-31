@@ -168,7 +168,7 @@ export function createNativeDrafts(session: HubSession): NativeDrafts {
 	}
 
 	function owned({ tx, grant, stores }: Operation, draftId: string): OwnedDraft | undefined {
-		const bound = draftBinding(tx, draftId);
+		const bound = draftBinding(tx, draftId, stores.revisions);
 		if (bound === undefined) return undefined;
 		// Authenticated first, so that an altered row is never taken for another owner's.
 		const current = currentRevision.call(stores.revisions, tx, bound);
@@ -186,7 +186,7 @@ export function createNativeDrafts(session: HubSession): NativeDrafts {
 		content: DraftContent,
 	): readonly Flag[] | undefined {
 		try {
-			return computeDraftFlags(tx, stores.replies, current, { content });
+			return computeDraftFlags(tx, stores.replies, current, { content }, stores.revisions);
 		} catch (error) {
 			if (error instanceof DraftFlagsError && error.code === "CONTENT_REFUSED") return undefined;
 			throw new AuthzError("UNAVAILABLE");

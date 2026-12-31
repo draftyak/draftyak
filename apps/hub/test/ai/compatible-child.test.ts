@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { setImmediate } from "node:timers";
+import { setImmediate as turn } from "node:timers/promises";
 import { MAX_RESPONSE_BYTES } from "@draftyak/ai-chat-completions";
 import { cleanText } from "@draftyak/content/hygiene";
 import { buildDraftRequest } from "@draftyak/content/prompt";
@@ -89,7 +90,10 @@ function paddedBody(size: number): Buffer {
 	return responseBody(JSON.stringify(output), MODEL, "x".repeat(size - empty.byteLength));
 }
 
-function component(body: Buffer, options: { stream?: boolean; contentType?: string } = {}) {
+function component(
+	body: Buffer,
+	options: { stream?: boolean; contentType?: string; held?: Promise<void> } = {},
+) {
 	const configured = instance();
 	const entry = createCompatibleDraftEntry(configured);
 	const tool = entry.tools.find((value) => value.name === "ai_draft_generate");
@@ -103,10 +107,11 @@ function component(body: Buffer, options: { stream?: boolean; contentType?: stri
 		throw new Error("Unexpected global fetch");
 	});
 	let host: ReturnType<typeof memoryHost>;
-	host = memoryHost((method, raw) => {
+	host = memoryHost(async (method, raw) => {
 		if (method !== "host/fetch") throw new Error("Unexpected synthetic host method");
 		const request = HostFetchParams.parse(raw);
 		requests.push(request);
+		await options.held;
 		const headers: [string, string][] =
 			options.contentType === ""
 				? []
@@ -205,8 +210,8 @@ it("relays the framed prompt through the actual SDK host with a fixed endpoint a
 		});
 		expect(request.headers.some(([name]) => name.toLowerCase() === "authorization")).toBe(false);
 		expect(fixture.progress).toEqual([
-			[0, 1],
-			[1, 1],
+			[0, undefined],
+			[1, undefined],
 		]);
 		fixture.assertNoGlobalFetch();
 	} finally {
@@ -236,7 +241,7 @@ it("refuses aggregate MAX plus one even though no stream chunk exceeds 65536 byt
 	try {
 		await expect(fixture.invoke()).rejects.toMatchObject({ result: { code: "TRANSIENT" } });
 		expect(fixture.requests).toHaveLength(1);
-		expect(fixture.progress).toEqual([[0, 1]]);
+		expect(fixture.progress).toEqual([[0, undefined]]);
 		fixture.assertNoGlobalFetch();
 	} finally {
 		await fixture.close();
@@ -298,6 +303,42 @@ it("does not disclose a prompt if the original initial progress call rejects", a
 		await fixture.close();
 	}
 });
+
+it.each(["answers", "is cancelled"])(
+	"shows a sign of work at least every 10 s until the model %s",
+	async (end) => {
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+		const held = Promise.withResolvers<void>();
+		const fixture = component(responseBody(), { held: held.promise });
+		const seen: number[] = [];
+		const report = async (value: number): Promise<void> => {
+			seen.push(value);
+			// One report that gets lost ends nothing.
+			if (value === 2) throw new Error("Synthetic progress failure");
+		};
+		try {
+			const answer = fixture.invoke(prepared().request, report);
+			while (fixture.requests.length === 0) await turn();
+			for (let reports = seen.length, at = 10; at <= 60; at += 10, reports = seen.length) {
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(seen.length).toBeGreaterThan(reports);
+			}
+			if (end === "answers") {
+				held.resolve();
+				expect(DraftOutcome.parse(await answer)).toMatchObject({ kind: "draft" });
+			} else {
+				fixture.controller.abort();
+				await expect(answer).rejects.toMatchObject({ result: { code: "TRANSIENT" } });
+			}
+			expect(seen).toEqual(seen.map((_, step) => step));
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			held.resolve();
+			await fixture.close();
+			vi.useRealTimers();
+		}
+	},
+);
 
 it("propagates cancellation while retaining and settling the original pending SDK host work", async () => {
 	const configured = instance();

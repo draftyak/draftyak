@@ -29,6 +29,7 @@ import { withNetworkTestHooks } from "../../src/plugins/broker/network/test-cont
 import { createProviderHttpBroker } from "../../src/plugins/broker/provider-http.ts";
 import { classifyEndpoint, EndpointClassificationError } from "../../src/policy/classification.ts";
 import { ProviderPolicyError } from "../../src/policy/consent.ts";
+import type { ProviderDestination } from "../../src/policy/provider-values.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import { createTlsFixture } from "../plugins/broker/tls-fixture.ts";
 import { providerConsentFixture } from "../policy/provider-consent-fixture.ts";
@@ -349,16 +350,17 @@ describe("labels, presets and test calls grant no permission", () => {
 	});
 	afterAll(() => hub?.close());
 	/** The hub's consent check for this endpoint; no consent is ever saved here. */
-	const authorize = (endpoint: string) =>
+	const authorize = (endpoint: string, destination: ProviderDestination) =>
 		hub.consent.authorize(
 			hub.peer,
 			{
 				accountId: hub.account.account.id,
 				instanceId: newId(),
-				profileId: "dytest-compatible",
+				profileId: "chat-completions-v1",
 				provider: "slack",
 				providerName: "DYTEST Compatible",
 				endpoint,
+				destination,
 				training: "no-train",
 			},
 			allowed,
@@ -371,7 +373,7 @@ describe("labels, presets and test calls grant no permission", () => {
 		{ endpoint: plain, answer: PUBLIC, destination: "cloud" },
 		{ endpoint: secure, answer: PUBLIC, destination: "cloud" },
 		{ endpoint: plain, answer: LAN, destination: "local-network" },
-	])(
+	] as const)(
 		"classifies $answer.address behind $endpoint again as $destination, not as labelled",
 		async ({ endpoint, answer, destination }) => {
 			const server = await modelServer({ steps: [answered("json_schema")] });
@@ -380,7 +382,9 @@ describe("labels, presets and test calls grant no permission", () => {
 				async () => {
 					const { resolution } = await classifyEndpoint(endpoint, allowed, signal());
 					expect(resolution).toEqual({ hostname: "models.example", destination });
-					await expect(authorize(endpoint)).rejects.toBeInstanceOf(ProviderPolicyError);
+					await expect(authorize(endpoint, destination)).rejects.toBeInstanceOf(
+						ProviderPolicyError,
+					);
 					expect(await outcome(plugin.call("ai_probe"))).toEqual(TRANSIENT);
 				},
 				async () => [answer],
@@ -403,10 +407,13 @@ describe("labels, presets and test calls grant no permission", () => {
 			let answer = LOOPBACK;
 			await server.run(
 				async () => {
-					expect((await authorize(endpoint)).resolution.destination).toBe("local");
+					expect((await authorize(endpoint, "local")).resolution.destination).toBe("local");
 					expect(await plugin.call("ai_probe")).toEqual({ status: "ok" });
 					answer = PUBLIC;
-					await expect(authorize(endpoint)).rejects.toBeInstanceOf(ProviderPolicyError);
+					for (const destination of ["local", "cloud"] as const)
+						await expect(authorize(endpoint, destination)).rejects.toBeInstanceOf(
+							ProviderPolicyError,
+						);
 					expect(await outcome(plugin.call("ai_probe"))).toEqual(TRANSIENT);
 				},
 				async () => [answer],

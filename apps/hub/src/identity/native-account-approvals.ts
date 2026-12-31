@@ -23,6 +23,8 @@ import {
 } from "../outbox/propose.ts";
 import { lockSendApprovalVerifier, SendApprovalVerifier } from "../outbox/verifier.ts";
 import type { SendApprovalPolicyInput } from "../outbox/verifier-types.ts";
+import type { ProviderInstances } from "../policy/instances.ts";
+import { lockNativePolicyOperations, NativePolicyOperations } from "../policy/operations.ts";
 import type { HubStore } from "../store/store.ts";
 import {
 	lockNativeAdminOperations,
@@ -30,6 +32,7 @@ import {
 	openNativeAdminOperation,
 	reviewNativeAdminOperation,
 } from "./admin-operations.ts";
+import { lockNativeBackupOperations, NativeBackupOperations } from "./backup-operations.ts";
 import {
 	acceptNativeChallenge,
 	ChallengeService,
@@ -42,6 +45,16 @@ import {
 	type AccountPorts,
 	createAccountApprovals,
 } from "./pending-admin/accounts.ts";
+import { createAddressApprovals } from "./pending-admin/addresses.ts";
+import { type AdminExecutors, createAdminApprovals } from "./pending-admin/approvals.ts";
+import { type BackupDeliveries, createBackupDeliveries } from "./pending-admin/backup.ts";
+import { createDeviceCapabilityApprovals } from "./pending-admin/device-capabilities.ts";
+import { createPinChangeOperations, type PinChangeOperations } from "./pending-admin/pin-change.ts";
+import {
+	createPluginApprovals,
+	type PluginApprovalParts,
+	type PluginExecutors,
+} from "./pending-admin/plugins.ts";
 import { createPendingAdminRecords, type PendingAdminRecords } from "./pending-admin/records.ts";
 import {
 	createRegisteredAdminOperations,
@@ -62,6 +75,10 @@ export interface NativeApprovalPorts extends AccountPorts {
 	readonly pairConfirmSas?: (candidateId: string) => string | undefined;
 	/** Current native facts and flags for a saved draft. */
 	readonly proposals?: NativeProposalProviders;
+	/** The plugin switch of a hub whose app release brings plugins. */
+	readonly plugins?: PluginApprovalParts["activations"];
+	/** The owner's AI provider instances, for the approvals that let one have content. */
+	readonly providerInstances?: ProviderInstances;
 	/** How this hub runs. A composed module's operations need it. */
 	readonly mode?: HubMode;
 }
@@ -71,12 +88,24 @@ export interface NativeApprovals {
 	readonly store: HubStore;
 	readonly authorizer: Authorizer;
 	readonly accountMode: NativeAccountModeOperations;
+	readonly backups: NativeBackupOperations;
+	readonly deliveries: BackupDeliveries;
+	readonly pinChange: PinChangeOperations;
+	readonly policy: NativePolicyOperations;
 	readonly records: PendingAdminRecords;
 	/** The kinds a composed module brings; without one it serves none. */
 	readonly registered: RegisteredAdminOperations;
 	readonly challenges: ChallengeService;
 	/** Connecting and disconnecting accounts, as far as a channel handed in a port. */
 	readonly accountChanges: AccountApprovals["executors"];
+	/** Switching plugins on; none without the plugin switch. */
+	readonly pluginChanges: PluginExecutors;
+	/** The waiting messages that a send approval is about. */
+	readonly proposals: NativeOutboxProposals;
+	/** Giving a paired device a right. */
+	readonly deviceChanges: AdminExecutors;
+	/** Adding an address for devices, and setting those that pairing codes name. */
+	readonly addressChanges: AdminExecutors;
 	/** What the session's `accountApprovals()` returns. */
 	readonly accounts: NativeAccountApprovals;
 	/** The only way to accept: closing waits until it has settled. */
@@ -182,9 +211,49 @@ export function createNativeApprovalsHandle(
 			),
 			lockNativeAdminOperations,
 		);
+		const backups = keep(
+			new NativeBackupOperations(session, masterKey, clock),
+			lockNativeBackupOperations,
+		);
+		const deliveries = createBackupDeliveries({ session, operations: backups, authorizer, clock });
 		const records = keep(
-			createPendingAdminRecords({ store, masterKey, authorizer, clock }),
+			createPendingAdminRecords({
+				store,
+				masterKey,
+				authorizer,
+				clock,
+				admit: (operation, device) => {
+					if (operation.kind === "data.backup") deliveries.admit(device);
+				},
+			}),
 			(part) => part.lock(),
+		);
+		const pinChange = keep(
+			createPinChangeOperations({
+				store,
+				audit,
+				pins,
+				devices,
+				authorizer,
+				identity,
+				records,
+				clock,
+			}),
+			(part) => part.lock(),
+		);
+		const policy = keep(
+			new NativePolicyOperations({
+				store,
+				audit,
+				pins,
+				masterKey,
+				devices,
+				authorizer,
+				identity,
+				clock,
+				...(ports.providerInstances && { instances: ports.providerInstances }),
+			}),
+			lockNativePolicyOperations,
 		);
 		const registered = keep(
 			createRegisteredAdminOperations({ session, authorizer, clock, mode: ports.mode }),
@@ -196,16 +265,32 @@ export function createNativeApprovalsHandle(
 				clock,
 				send,
 				admin: accountMode,
+				backup: backups,
+				pinChange,
+				policy,
 				registered,
 				pending: records,
 				pairConfirmSas: ports.pairConfirmSas,
 			}),
 			lockNativeChallenges,
 		);
+		const approvals = keep(createAdminApprovals({ session, authorizer, records, clock }), (part) =>
+			part.lock(),
+		);
 		const accountChanges = keep(
-			createAccountApprovals({ session, authorizer, records, clock, running: accepting }, ports),
+			createAccountApprovals({ session, authorizer, approvals, clock, running: accepting }, ports),
 			(part) => part.lock(),
 		);
+		const { plugins: activations } = ports;
+		const pluginChanges = activations
+			? createPluginApprovals({
+					...{ store, authorizer, records, approvals, activations },
+					running: accepting,
+				})
+			: [];
+		const parts = { session, authorizer, approvals, clock };
+		const deviceChanges = createDeviceCapabilityApprovals(parts);
+		const addressChanges = createAddressApprovals(parts);
 		const accept = (
 			peer: NativeDevicePeer,
 			statement: string,
@@ -214,6 +299,7 @@ export function createNativeApprovalsHandle(
 			const work: Promise<Accepted> = acceptNativeChallenge(challenges, peer, statement, envelope)
 				.then((accepted) => {
 					records.settle(accepted.id);
+					if (statement === "admin.v1") deliveries.start(peer, accepted.id);
 					return accepted;
 				})
 				.finally(() => accepting.delete(work));
@@ -255,10 +341,18 @@ export function createNativeApprovalsHandle(
 			store,
 			authorizer,
 			accountMode,
+			backups,
+			deliveries,
+			pinChange,
+			policy,
 			records,
 			registered,
 			challenges,
 			accountChanges: accountChanges.executors,
+			pluginChanges,
+			proposals,
+			deviceChanges,
+			addressChanges,
 			accounts,
 			accept,
 		});
@@ -285,9 +379,10 @@ export function createNativeApprovalsHandle(
 		close(): Promise<void> {
 			if (closing) return closing;
 			beginClose();
+			const deliveries = composed?.deliveries.close();
 			// An acceptance still in its synchronous first part is added only after it.
 			const attempt = Promise.resolve()
-				.then(() => Promise.allSettled([...accepting]))
+				.then(() => Promise.allSettled([...accepting, deliveries]))
 				.then(() => {
 					if (!release()) unavailable();
 				});

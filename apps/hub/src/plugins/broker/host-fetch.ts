@@ -88,8 +88,16 @@ export interface ChannelHostFetchOptions {
 	readonly tickets: SendTicketLedger;
 	/** The binding of context.instanceId and context.generation, or undefined. */
 	readonly bindingFor: (context: PluginHostRequestContext) => ChannelHostBinding | undefined;
+	/** Asked about each allowed read before it goes out. A PluginHostRefusal is the plugin's answer. */
+	readonly admitRead?: (params: HostFetchParams, context: PluginHostRequestContext) => void;
+	/** False once nobody waits for the answer any more. That counts as no fault of the plugin. */
+	readonly serves?: (context: PluginHostRequestContext) => boolean;
 	/** The account's encrypted blob store. Without it every saveAs request is refused. */
-	readonly blobWriter?: (binding: ChannelHostBinding, maxBytes: number) => JsonMemberWriter;
+	readonly blobWriter?: (
+		binding: ChannelHostBinding,
+		maxBytes: number,
+		context: PluginHostRequestContext,
+	) => JsonMemberWriter;
 	/**
 	 * Reads the body that channel_send names by reference and stops when the signal does. Without it
 	 * such a send is refused.
@@ -257,8 +265,8 @@ function deliver(
 
 /** Answers host/fetch for channel plugins. TIMEOUT means the provider gave no usable answer. */
 export function createChannelHostFetch(options: ChannelHostFetchOptions): ChannelHostFetch {
-	const { store, audit, vault, clock, tickets, bindingFor, blobWriter, readBlob, onMisuse } =
-		options;
+	const { store, audit, vault, clock, tickets, blobWriter, readBlob, onMisuse } = options;
+	const { bindingFor, admitRead, serves } = options;
 	// Both providers are public, so a local address is never an answer for them.
 	const policy = captureEgressPolicy({
 		...captureEgressPolicy(options.networkPolicy),
@@ -307,6 +315,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 
 	/** Whether the instance still has the account that the request was admitted with. */
 	function isCurrent(context: PluginHostRequestContext, binding: ChannelHostBinding): boolean {
+		if (serves?.(context) === false) return false;
 		const now = bindingFor(context);
 		return now !== undefined && BOUND_FACTS.every((fact) => now[fact] === binding[fact]);
 	}
@@ -387,7 +396,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 			const { saveAs } = params;
 			// A member is only taken from a 2xx reply; any other keeps its ordinary inline error body.
 			if (blobWriter !== undefined && saveAs !== undefined && (saveAs === "blob" || status < 300)) {
-				const writer = blobWriter(binding, HOST_JSON_MEMBER_MAX_DECODED_BYTES);
+				const writer = blobWriter(binding, HOST_JSON_MEMBER_MAX_DECODED_BYTES, context);
 				const saved =
 					saveAs === "blob"
 						? await saveBlob(
@@ -577,6 +586,7 @@ export function createChannelHostFetch(options: ChannelHostFetchOptions): Channe
 		const body = inlineBody(params);
 		const denial = bodyDenial(binding.profile, decision, body);
 		if (denial !== undefined) return deny(context, denial, binding.accountId);
+		admitRead?.(params, context);
 		const own = { instanceId, bytes: 0 };
 		held.add(own);
 		try {

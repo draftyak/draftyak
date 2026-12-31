@@ -137,7 +137,10 @@ export interface OutboxTick {
 	readonly tick: SchedulerTick;
 	/** What is held, as of the last tick. */
 	holds(): readonly HoldView[];
-	/** When the hub is needed next, as of the last tick; null when no item waits. */
+	/**
+	 * When the hub is needed for a send next, as of the last tick. Null when no item waits, or only
+	 * ones that are due while their account can't send.
+	 */
 	nextDue(): DueTime | null;
 }
 
@@ -386,6 +389,8 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 
 	const modeOf = ({ kind, item }: Row): AccountModeView =>
 		channels[kind] === undefined ? "unavailable" : item.accountMode;
+	/** The due items of accounts that can send. */
+	const sendable = (): Row[] => [...due.values()].filter((row) => modeOf(row) === "full");
 
 	/** Reads every page. One that brings nothing new could go on for ever, so it refuses. */
 	function waiting(accountId: string, until: number): DueItem[] {
@@ -529,7 +534,7 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 	const unchecked = ({ id, kind, state }: Row): boolean =>
 		state === "SCHEDULED" && channels[kind]?.preflight !== undefined && !checked.has(id);
 	function checkAccounts(): void {
-		const waiting = [...due.values()].filter((row) => unchecked(row) && modeOf(row) === "full");
+		const waiting = sendable().filter(unchecked);
 		for (const list of Map.groupBy(waiting, ({ accountId }) => accountId).values()) {
 			const [first] = list;
 			if (first === undefined) continue;
@@ -790,7 +795,7 @@ export function createOutboxTick(options: OutboxTickOptions): OutboxTick {
 		tick,
 		holds: () => Object.freeze(Array.from(episodes.values(), ({ view }) => view)),
 		nextDue(): DueTime | null {
-			const windows: SendWindowMs[] = [...due.values(), ...sending.values()];
+			const windows: SendWindowMs[] = [...sendable(), ...sending.values()];
 			if (windows.length === 0)
 				return later === null ? null : Object.freeze({ notBefore: later, deliverBy: null });
 			return Object.freeze({

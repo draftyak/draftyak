@@ -1,8 +1,30 @@
-import { randomBytes } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	realpathSync,
+	rmSync,
+} from "node:fs";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	BACKUP_PART_BYTES,
+	type BackupFile,
+	type BackupPart,
+	type Challenge,
+	DEVICE_API_ROUTES,
+} from "@draftyak/protocol/device-api";
+import { canonicalize } from "@draftyak/protocol/jcs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MasterKey } from "../../src/kernel/master-key.ts";
+import {
+	BACKUP_ARTIFACT_HEADER_SIZE,
+	decodeBackupArtifactHeader,
+} from "../../src/recovery/backup-artifact.ts";
+import { openRecoveryBytes, openRecoveryFile } from "../../src/recovery/recovery-code.ts";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
 import type { FakeDevice, FakeDeviceIdentity } from "../support/fake-device/client.ts";
 import {
@@ -15,20 +37,29 @@ import {
 	PACKAGE,
 	type Ready,
 	shutdown,
+	WAIT,
 } from "./hub-process.ts";
 import type { SessionFixture } from "./session-helpers.ts";
 
 requireLoopbackNetworkGuard();
 const [
+	{ draftyak },
 	{ openFakeDevice },
 	{ candidateRequest, exchange, pairingRequest, PIN, request },
 	{ configureModule, sessionFixture },
+	{ envelope },
 ] = await Promise.all([
+	import("../support/draftyak.ts"),
 	import("../support/fake-device/client.ts"),
 	import("../api/device/route-helpers.ts"),
 	import("./session-helpers.ts"),
+	import("../m4-pending-admin/fixture.ts"),
 ]);
 
+const { version: VERSION } = JSON.parse(
+	readFileSync(path.join(PACKAGE, "package.json"), "utf8"),
+) as { version: string };
+const RUNNING = `The hub is running.\nVersion ${VERSION}\nNo recovery is under way.\n`;
 const HELD_CLAIM = path.join(import.meta.dirname, "fixtures/desktop-hub-child.ts");
 const CANARY = "DYTEST-PRIVATE-DETAIL";
 
@@ -53,6 +84,59 @@ async function connect({ l2Port, hid }: Ready, identity?: FakeDeviceIdentity): P
 	devices.push(device);
 	return device;
 }
+/** The app's first setup: it pairs by the secret that it sent and sets the owner's PIN. */
+async function setUp(hub: Ready, secret: Uint8Array): Promise<FakeDevice> {
+	const port = hub.l2Port;
+	const app = await connect(hub);
+	const { claim, reveal } = app.pairing(secret);
+	const claimed = await exchange(app, candidateRequest(port, "claim", claim), true);
+	expect(claimed.status).toBe(200);
+	expect((await exchange(app, candidateRequest(port, "reveal", reveal))).status).toBe(204);
+
+	const pin = Buffer.from(JSON.stringify({ pin: PIN }));
+	const headers = ["Content-Type: application/json", `Content-Length: ${pin.length}`];
+	const confirm = request(port, "POST", "/device/v1/bootstrap", headers, pin);
+	expect((await exchange(await connect(hub, app), confirm)).status).toBe(200);
+	return app;
+}
+/** One request of the app on a connection of its own. */
+async function ask<T>(hub: Ready, app: FakeDevice, route: string, body?: unknown, id = "") {
+	const row = DEVICE_API_ROUTES.find((known) => known.id === route) ?? expect.unreachable();
+	const bytes = Buffer.from(body === undefined ? "" : canonicalize(body));
+	const headers = ["Content-Type: application/json", `Content-Length: ${bytes.length}`];
+	const { socket } = await connect(hub, app);
+	const chunks: Buffer[] = [];
+	socket.on("data", (chunk: Buffer) => chunks.push(chunk));
+	const closed = once(socket, "close");
+	const target = row.path.replace("<id>", id);
+	socket.write(request(hub.l2Port, row.method, target, body === undefined ? [] : headers, bytes));
+	await closed;
+	const reply = Buffer.concat(chunks).toString("utf8");
+	return {
+		status: Number(reply.slice("HTTP/1.1 ".length, "HTTP/1.1 200".length)),
+		body: JSON.parse(reply.slice(reply.indexOf("\r\n\r\n"))) as T,
+	};
+}
+const BACKUP = { kind: "data.backup", ids: [] };
+/** "Back up now" as the app does it: approved with the PIN, then fetched in parts. */
+async function backUp(hub: Ready, app: FakeDevice): Promise<Buffer> {
+	const { id } = (await ask<{ id: string }>(hub, app, "new-operation", BACKUP)).body;
+	const wanted = { kind: "admin.v1", id };
+	const challenge = (await ask<Challenge>(hub, app, "challenge", wanted)).body;
+	const approved = await ask(hub, app, "admin", envelope(challenge, app));
+	expect(approved).toEqual({ status: 200, body: wanted });
+	const state = async () => (await ask<BackupFile>(hub, app, "backup-file", undefined, id)).body;
+	await vi.waitUntil(async () => (await state()).state === "ready", WAIT);
+	const file = (await state()) as Extract<BackupFile, { state: "ready" }>;
+	const parts: Buffer[] = [];
+	for (let offset = 0; offset < file.byteLength; offset += BACKUP_PART_BYTES) {
+		const { body } = await ask<BackupPart>(hub, app, "backup-part", { id, offset });
+		parts.push(Buffer.from(body.data, "base64url"));
+	}
+	const bytes = Buffer.concat(parts);
+	expect(createHash("sha256").update(bytes).digest("hex")).toBe(file.sha256);
+	return bytes;
+}
 
 afterEach(async () => {
 	for (const device of devices.splice(0)) await device.close();
@@ -70,22 +154,13 @@ describe("the built hub as the desktop app runs it", () => {
 		const first = start({ folder });
 		first.send(initial(key, secret));
 		const announced = await first.ready();
-		const port = announced.l2Port;
-		const app = await connect(announced);
-		const { claim, reveal } = app.pairing(secret);
-		const claimed = await exchange(app, candidateRequest(port, "claim", claim), true);
-		expect(claimed.status).toBe(200);
-		expect((await exchange(app, candidateRequest(port, "reveal", reveal))).status).toBe(204);
-
-		const pin = Buffer.from(JSON.stringify({ pin: PIN }));
-		const headers = ["Content-Type: application/json", `Content-Length: ${pin.length}`];
-		const confirm = request(port, "POST", "/device/v1/bootstrap", headers, pin);
-		expect((await exchange(await connect(announced, app), confirm)).status).toBe(200);
+		const app = await setUp(announced, secret);
 		// The first pairing window loads modules that the build inlines from a lazy import.
-		const open = pairingRequest(port, Buffer.from(JSON.stringify({ role: "device", pin: PIN })));
+		const device = Buffer.from(JSON.stringify({ role: "device", pin: PIN }));
+		const open = pairingRequest(announced.l2Port, device);
 		expect((await exchange(await connect(announced, app), open, true)).status).toBe(200);
 		// The scheduled list needs the hub's running mode, which only this entry can tell it.
-		const list = request(port, "GET", "/api/v1/scheduling/outbox");
+		const list = request(announced.l2Port, "GET", "/api/v1/scheduling/outbox");
 		const { status, body } = await exchange(await connect(announced, app), list);
 		expect([status, JSON.parse(body.toString("utf8"))]).toEqual([
 			200,
@@ -102,10 +177,72 @@ describe("the built hub as the desktop app runs it", () => {
 		const second = start({ folder });
 		second.send(initial(key));
 		expect((await second.ready()).hid).toBe(announced.hid);
+		// Nothing is due, so the scheduler that this wakes has nothing to say.
+		second.send(frame({ power: "resumed" }));
 		second.end();
 		await second.stopped(0);
 		const session = await fixture.open({ masterKey: new MasterKey(key) });
 		expect(session.hid).toBe(announced.hid);
+	});
+
+	it("backs up with the recovery code of the first start, which no later start changes", async () => {
+		const { folder } = dataFolder();
+		const [key, secret, code] = [randomBytes(32), randomBytes(16), randomBytes(20)];
+		const first = start({ folder });
+		first.send(initial(key, secret, code));
+		const announced = await first.ready();
+		const file = await backUp(announced, await setUp(announced, secret));
+		first.send(shutdown());
+		await first.stopped(0);
+		const expectKey = (recovered: MasterKey): void =>
+			expect(recovered.derive("db").equals(new MasterKey(key).derive("db"))).toBe(true);
+		const header = decodeBackupArtifactHeader(file.subarray(0, BACKUP_ARTIFACT_HEADER_SIZE));
+		expectKey(openRecoveryBytes(header.capsule, Buffer.from(code)));
+
+		for (const [sent, line] of [
+			[code, ""],
+			[randomBytes(20), "hub: RECOVERY_CODE_IGNORED\n"],
+			[code, ""],
+		] as const) {
+			const next = start({ folder });
+			next.send(initial(key, undefined, sent));
+			expect((await next.ready()).hid).toBe(announced.hid);
+			next.send(shutdown());
+			await next.stopped(0, line);
+			expectKey(openRecoveryFile(folder, code));
+		}
+	});
+
+	it("refuses another recovery code by a code of its own while it has no owner", async () => {
+		const { folder } = dataFolder();
+		const [key, code] = [randomBytes(32), randomBytes(20)];
+		for (const [sent, refused] of [
+			[code, false],
+			[randomBytes(20), true],
+			[code, false],
+		] as const) {
+			const hub = start({ folder });
+			hub.send(initial(key, undefined, sent));
+			if (refused) await hub.refused("RECOVERY_CODE_REFUSED");
+			else {
+				await hub.ready();
+				hub.end();
+				await hub.stopped(0);
+			}
+		}
+	});
+
+	it("starts without a recovery code, but makes no backup then", async () => {
+		const { folder } = dataFolder();
+		const secret = randomBytes(16);
+		const hub = start({ folder });
+		hub.send(initial(undefined, secret));
+		const announced = await hub.ready();
+		const app = await setUp(announced, secret);
+		const refusal = { status: 503, body: { code: "UNAVAILABLE" } };
+		expect(await ask(announced, app, "new-operation", BACKUP)).toEqual(refusal);
+		hub.end();
+		await hub.stopped(0);
 	});
 
 	it("refuses a second hub on its folder and keeps running", async () => {
@@ -118,8 +255,30 @@ describe("the built hub as the desktop app runs it", () => {
 		second.send(initial(key));
 		await second.refused("SESSION_ACTIVE");
 		await connect(announced);
+		expect(await draftyak(folder, ["status"])).toEqual({ exit: 0, text: RUNNING });
 		first.send(shutdown());
 		await first.stopped(0);
+	});
+
+	it("answers the command line from its start to its stop", async () => {
+		const { folder } = dataFolder();
+		const key = randomBytes(32);
+		const hub = start({ folder });
+		hub.send(initial(key));
+		await hub.ready();
+		expect(await draftyak(folder, ["status"])).toEqual({ exit: 0, text: RUNNING });
+		hub.send(shutdown());
+		await hub.stopped(0);
+		expect(existsSync(path.join(folder, "run", "control.key"))).toBe(false);
+		expect(await draftyak(folder, ["status"])).toMatchObject({ exit: 1 });
+
+		// Something else where its key belongs: the app gets its hub all the same.
+		mkdirSync(path.join(folder, "run", "control.key"));
+		const without = start({ folder });
+		without.send(initial(key));
+		await connect(await without.ready());
+		without.end();
+		await without.stopped(0, "hub: CONTROL_PLACE_TAKEN\n");
 	});
 
 	it("keeps what a module prints off stdout", async () => {

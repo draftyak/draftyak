@@ -248,6 +248,28 @@ describe("the typed client over the desktop platform", () => {
 		await platform.close();
 	});
 
+	it("reads the owner's AI instances by name alone", async () => {
+		const instance = {
+			id: id(11),
+			name: "DYTEST cloud",
+			pluginId: "dytest-ai",
+			profile: "messages-v1",
+			endpoint: "https://dytest-provider.example.invalid/v1/messages",
+			model: "dytest-model",
+			training: "no-train",
+			configurationRevision: 1,
+			state: "enabled",
+			destination: "cloud",
+		};
+		const bridge = fakeBridge(() => reply({ instances: [instance] }));
+		const platform = createDesktopPlatform(bridge);
+		await expect(api(platform).listAiInstances()).resolves.toEqual({ instances: [instance] });
+		expect(bridge.calls.map(({ call }) => call)).toEqual([
+			{ operation: "listAiInstances", id: null, before: null, body: null },
+		]);
+		await platform.close();
+	});
+
 	it("reads an AI instance's state by name and id", async () => {
 		const state = { dytest: "DYTEST state" };
 		const bridge = fakeBridge(() => reply(state));
@@ -345,6 +367,7 @@ describe("the typed client over the desktop platform", () => {
 		["acknowledgeSchedulingNotice", "PUT", "/scheduling/notice", 4096],
 		["pageScheduledSends", "GET", "/scheduling/outbox", 262_144],
 		["cancelOutboxItem", "POST", `/scheduling/outbox/${id(5)}/cancel`, 4096],
+		["listAiInstances", "GET", "/ai/instances", 131_072],
 	])("takes no more than the hub may answer to %s", async (operation, method, path, limit) => {
 		let size = limit;
 		const bridge = fakeBridge(() => ({ status: 200, body: new Uint8Array(size) }));
@@ -385,6 +408,8 @@ describe("the typed client over the desktop platform", () => {
 		["a fragment", `${DESKTOP_API_ORIGIN}/api/v1/settings#dytest`, "GET"],
 		["another method", `${DESKTOP_API_ORIGIN}/api/v1/settings`, "DELETE"],
 		["a write to accounts", `${DESKTOP_API_ORIGIN}/api/v1/accounts`, "POST"],
+		["a query on the AI instances", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances?all=1`, "GET"],
+		["a write to the AI instances", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances`, "POST"],
 		["the state of no id", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/dytest/state`, "GET"],
 		["a query on a state", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}/state?a=1`, "GET"],
 		["an AI instance itself", `${DESKTOP_API_ORIGIN}/api/v1/ai/instances/${id(1)}`, "GET"],

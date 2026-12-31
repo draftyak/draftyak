@@ -6,14 +6,17 @@ export {
 } from "./messages-metadata.ts";
 export {
 	type AiMetadataVerifierInput,
+	type AiProfileDestination,
 	type AiProfileRegistration,
 	type AiProfileRegistry,
 	type AiVerifierInput,
+	aiProfileDestination,
 	aiRequestEndpoint,
 	aiRequestTransport,
 	captureAiRequestInputs,
 	captureMessagesMetadataInputs,
 	captureResponsesMetadataInputs,
+	compatibleEndpointPath,
 	createAiProfileRegistry,
 	createBuiltinAiProfileRegistry,
 	snapshotVerifiedAiRequest,
@@ -36,4 +39,4 @@ export {
 	type ResponsesMetadataBindingWithoutNetwork,
 	type VerifiedAiRequest,
 } from "./types.ts";
-export { builtinRegistrations } from "./verifiers.ts";
+export { builtinRegistrations, MESSAGES_ENDPOINT, RESPONSES_ENDPOINT } from "./verifiers.ts";

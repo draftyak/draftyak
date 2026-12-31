@@ -1,5 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EVERYTHING, hostedProvider, REFUSING } from "../../test/ai-routing-fixture.ts";
 import {
 	AiDraftingScreen,
 	type AiDraftingScreenProps,
@@ -7,8 +8,9 @@ import {
 	type DraftProvider,
 } from "./ai-drafting/AiDraftingScreen.tsx";
 import type { BillingSlotProps, DraftFailureProps } from "./ai-drafting/billing-slots.tsx";
+import type { AiModePlugin } from "./ai-mode-store.ts";
 import { type AiModeSlots, addAiMode } from "./ai-modes.ts";
-import { AiRoutingScreen, type RoutingProvider } from "./ai-routing/AiRoutingScreen.tsx";
+import { AiRoutingScreen } from "./ai-routing/AiRoutingScreen.tsx";
 import { openAddProvider } from "./ai-routing/add-provider.ts";
 import type { ProviderSlotProps } from "./ai-routing/provider-slots.tsx";
 
@@ -29,24 +31,15 @@ function slots(mode = MODE) {
 	} satisfies AiModeSlots;
 }
 
-function routing(mode: string) {
-	const provider: RoutingProvider = {
-		id: PLUGIN.id,
-		name: PLUGIN.name,
-		mode,
-		endpoint: "https://models.example.invalid/v1",
-		destination: "cloud",
-		training: "no-train",
-	};
-	const refuse = async () => "refused" as const;
-	return (
-		<AiRoutingScreen
-			providers={[provider]}
-			accounts={[]}
-			intents={{ requestPermission: refuse, withdrawPermission: refuse, requestProvider: refuse }}
-		/>
-	);
-}
+const routing = (mode: string) => (
+	<AiRoutingScreen
+		providers={[hostedProvider(PLUGIN.id, mode)]}
+		removed={[]}
+		accounts={[]}
+		can={EVERYTHING}
+		intents={REFUSING}
+	/>
+);
 
 function drafting(attempt: Pick<DraftAttempt, "provider" | "result"> | null) {
 	const thread = {
@@ -138,7 +131,11 @@ describe("a billing mode that a package adds", () => {
 	});
 
 	it("may bring a plugin, which the add-provider flow then takes with that mode only", async () => {
-		const plugin = { id: "dytest-ai", label: "DYTEST plan", profiles: [] };
+		const plugin: AiModePlugin = {
+			id: "dytest-ai",
+			label: "DYTEST plan",
+			profiles: ["responses-plan-v1"],
+		};
 		const request = { plugin: plugin.id, mode: MODE };
 		const name = "Add a provider: DYTEST plan";
 		render(routing(MODE));
@@ -154,6 +151,7 @@ describe("a billing mode that a package adds", () => {
 		const dialog = screen.getByRole("dialog", { name });
 		expect(dialog.textContent).toContain("This kind of provider needs no API key.");
 		expect(dialog.textContent).toContain("gets nothing until you also allow it for an account");
+		expect(dialog.textContent).not.toContain("works only on this computer");
 		act(() => release());
 		expect(openAddProvider(request)).toBe(false);
 	});

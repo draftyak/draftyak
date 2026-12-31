@@ -115,3 +115,68 @@ it("erases pending initialization material on discard and lock during genuine na
 		removeFixture(f.dir);
 	}
 });
+
+it("erases a replacement's material once it is used, refused, discarded or locked away", async () => {
+	const f = await fixture();
+	const key = f.key.derive("audit");
+	const audit = new AuditChain(key);
+	key.fill(0);
+	const pins = new PinService(f.store, audit);
+	const user = newId();
+	const change = { device: newId(), operation: newId() };
+	try {
+		f.store.write((tx) => tx.run("INSERT INTO main.users VALUES(?,?)", [user, Date.now()]));
+		await pins.initialize(user, "738294");
+		for (const [action, current, version] of [
+			["replace", "738294", 1],
+			["refuse", "482915", 2],
+			["discard", "482915", 2],
+			["lock", "482915", 2],
+		] as const) {
+			const proof = await pins.verify(user, current, "approval:memory");
+			const prepared = await pins.prepareReplacement(user, Buffer.from("482915"), version);
+			const record = observed.records.at(-1);
+			expect(erased(record?.input)).toBe(true);
+			expect(erased(record?.salt)).toBe(false);
+			expect(erased(record?.output)).toBe(false);
+			const swap = (scope: string) =>
+				f.store.write((tx) => {
+					pins.consume(tx, proof, user, "approval:memory");
+					pins.replace(tx, prepared, user, scope, change);
+				});
+			if (action === "replace") swap("approval:memory");
+			else if (action === "refuse") expect(() => swap("approval:other")).toThrow("PIN_REQUIRED");
+			else if (action === "discard") pins.discard(prepared);
+			else pins.lock();
+			expect(erased(record?.salt)).toBe(true);
+			expect(erased(record?.output)).toBe(true);
+		}
+	} finally {
+		pins.lock();
+		audit.destroy();
+		f.store.close();
+		f.key.destroy();
+		removeFixture(f.dir);
+	}
+});
+
+it("erases a replacement's material when the hub locks while it is hashed", async () => {
+	const f = await fixture();
+	const key = f.key.derive("audit");
+	const audit = new AuditChain(key);
+	key.fill(0);
+	const pins = new PinService(f.store, audit);
+	try {
+		const pending = pins.prepareReplacement(newId(), Buffer.from("482915"), 1);
+		pins.lock();
+		await expect(pending).rejects.toThrow("PIN_REQUIRED");
+		const record = observed.records.at(-1);
+		for (const view of [record?.input, record?.salt, record?.output])
+			expect(erased(view)).toBe(true);
+	} finally {
+		audit.destroy();
+		f.store.close();
+		f.key.destroy();
+		removeFixture(f.dir);
+	}
+});

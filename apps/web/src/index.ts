@@ -118,12 +118,29 @@ export {
 	type AiRoutingIntents,
 	AiRoutingScreen,
 	type AiRoutingScreenProps,
+	type ProviderAnswer,
+	type RemovedProvider,
+	type RoutingAbilities,
 	type RoutingAccount,
 	type RoutingAnswer,
 	type RoutingPermission,
 	type RoutingProvider,
 } from "./features/ai-routing/AiRoutingScreen.tsx";
 export { type AddProviderRequest, openAddProvider } from "./features/ai-routing/add-provider.ts";
+export type {
+	AccountRouting,
+	ChoiceRefusal,
+	InstanceAnswer,
+	NewProvider,
+	ProviderCalls,
+	ProviderChange,
+	ProviderChoiceAnswer,
+	ProviderInstance,
+	ProviderReview,
+	ProviderServer,
+	RemovalAnswer,
+	ReviewAnswer,
+} from "./features/ai-routing/provider-port.ts";
 export {
 	type ProviderSlot,
 	type ProviderSlotProps,

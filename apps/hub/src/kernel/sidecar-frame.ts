@@ -1,5 +1,5 @@
 // The sidecar stdin payload grammar: one flat ASCII JSON object of an accepted shape, with
-// ordinary JSON whitespace and any initial key order. Payload bytes are only compared and
+// ordinary JSON whitespace and its members in any order. Payload bytes are only compared and
 // decoded as numbers.
 
 /** The three further fields of an initial frame that starts the hub from a backup file. */
@@ -19,7 +19,9 @@ export interface InitialFrame {
 	readonly masterKeyAt: number;
 	/** Offset of the 32 lower-hex bootstrap secret digits. */
 	readonly bootstrapSecretAt: number;
-	/** Only in the second form: all three fields or none. */
+	/** Offset of the 40 lower-hex recovery code digits of a first start: only without the rest. */
+	readonly recoveryCodeAt?: number;
+	/** Only when all three of its fields are there. */
 	readonly restore?: RestoreFields;
 }
 export interface ControlFrame {
@@ -41,7 +43,8 @@ const RECOVERY_CODE = 16;
 const PIN = 32;
 const BACKUP_FILE = 64;
 const START = MASTER_KEY | BOOTSTRAP_SECRET;
-const START_FROM_BACKUP = START | RECOVERY_CODE | PIN | BACKUP_FILE;
+const FIRST_START = START | RECOVERY_CODE;
+const START_FROM_BACKUP = FIRST_START | PIN | BACKUP_FILE;
 const FIELDS: readonly (readonly [name: string, field: number])[] = [
 	['"masterKey"', MASTER_KEY],
 	['"bootstrapSecret"', BOOTSTRAP_SECRET],
@@ -149,6 +152,8 @@ export function scanSidecarFrame(bytes: Uint8Array, length: number): SidecarFram
 	}
 	if (skipSpace(bytes, length, at + 1) !== length) return undefined;
 	if (seen === START) return Object.freeze({ kind: "initial", masterKeyAt, bootstrapSecretAt });
+	if (seen === FIRST_START)
+		return Object.freeze({ kind: "initial", masterKeyAt, bootstrapSecretAt, recoveryCodeAt });
 	if (seen === START_FROM_BACKUP) {
 		const restore = Object.freeze({
 			recoveryCodeAt,

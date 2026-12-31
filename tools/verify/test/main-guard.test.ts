@@ -53,6 +53,7 @@ const ENTRIES: readonly (readonly [string, number])[] = [
 const PACKAGED: readonly string[] = [
 	"tools/bundle-hub/src/cli.ts",
 	"tools/installers/src/build.ts",
+	"tools/installers/src/prepare.ts",
 	"tools/launch-checks/src/candidate-cli.ts",
 	"tools/launch-checks/src/community-cli.ts",
 	"tools/launch-checks/src/docs-cli.ts",
@@ -61,6 +62,7 @@ const PACKAGED: readonly string[] = [
 	"tools/launch-checks/src/privacy-cli.ts",
 	"tools/launch-checks/src/runbook-cli.ts",
 	"tools/launch-checks/src/threats-cli.ts",
+	"tools/native-app-release/src/cli.ts",
 	"tools/packaging/src/manifest.ts",
 	"tools/packaging/src/npm.ts",
 	"tools/release-guard/src/cli.ts",

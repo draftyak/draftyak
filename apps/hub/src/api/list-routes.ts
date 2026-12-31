@@ -9,6 +9,8 @@ import {
 	DEVICE_PAGE_MAX_BYTES,
 	DEVICES_PATH,
 	listMaxBytes,
+	PLUGIN_LIST_MAX_BYTES,
+	PLUGINS_PATH,
 } from "./list-paths.ts";
 import { createNativeListReads } from "./list-reads.ts";
 import type { NativeApiErrorCode, NativeApiResponse } from "./router.ts";
@@ -22,12 +24,15 @@ export interface NativeListApiRoutes {
 	): NativeApiResponse | undefined;
 }
 export interface NativeListApiRouteDescriptor {
-	readonly operationId: "pageDevices" | "pageAudit";
+	readonly operationId: "pageDevices" | "listPlugins" | "pageAudit";
 	readonly method: "GET";
-	readonly path: typeof DEVICES_PATH | typeof AUDIT_PATH;
+	readonly path: typeof DEVICES_PATH | typeof PLUGINS_PATH | typeof AUDIT_PATH;
 	readonly request: Readonly<{ schemaRef: null; maxBytes: 0 }>;
 	readonly response: Readonly<{
-		schemaRef: "draftyak.native.DevicePage" | "draftyak.native.AuditPage";
+		schemaRef:
+			| "draftyak.native.DevicePage"
+			| "draftyak.native.PluginList"
+			| "draftyak.native.AuditPage";
 		maxBytes: number;
 	}>;
 	readonly errors: ReadonlyArray<Readonly<{ status: 400 | 403 | 503; code: NativeApiErrorCode }>>;
@@ -58,6 +63,7 @@ function descriptor(
 export const NATIVE_LIST_API_ROUTE_DESCRIPTORS: readonly NativeListApiRouteDescriptor[] =
 	Object.freeze([
 		descriptor("pageDevices", DEVICES_PATH, "draftyak.native.DevicePage", DEVICE_PAGE_MAX_BYTES),
+		descriptor("listPlugins", PLUGINS_PATH, "draftyak.native.PluginList", PLUGIN_LIST_MAX_BYTES),
 		descriptor("pageAudit", AUDIT_PATH, "draftyak.native.AuditPage", AUDIT_PAGE_MAX_BYTES),
 	]);
 
@@ -77,10 +83,12 @@ function positionOf(path: string, list: string, name: string): string | null | u
 	return Ulid.safeParse(id).success ? id : undefined;
 }
 
-/** The lists behind the Devices and Audit screens. Neither can change anything. */
+/** The lists behind the Devices, Plugins and Audit screens. None can change anything. */
 export function createNativeListApiRoutes(session: HubSession): NativeListApiRoutes {
 	const reads = createNativeListReads(session);
 	function page(peer: NativeDevicePeer, path: string): object | undefined {
+		if (path.startsWith(PLUGINS_PATH))
+			return path === PLUGINS_PATH ? reads.listPlugins(peer) : undefined;
 		if (path.startsWith(DEVICES_PATH)) {
 			const afterId = positionOf(path, DEVICES_PATH, "afterId");
 			return afterId === undefined ? undefined : reads.pageDevices(peer, afterId);

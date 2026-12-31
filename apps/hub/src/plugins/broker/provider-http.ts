@@ -3,6 +3,8 @@ import { type ClientRequest, request as httpRequest, type IncomingMessage } from
 import { request as httpsRequest } from "node:https";
 import { setImmediate as yieldTurn } from "node:timers/promises";
 import {
+	HOST_DRAFT_IDLE_TIMEOUT_MS,
+	HOST_DRAFT_TOTAL_TIMEOUT_MS,
 	HOST_MAX_ACTIVE_REQUESTS,
 	HOST_MAX_HEADER_BYTES,
 	HOST_MAX_STREAM_BYTES,
@@ -74,6 +76,11 @@ export interface ProviderHttpStream {
 	readonly completion: Promise<void>;
 	/** Begin notifications only after the native owner has delivered the host/fetch reply. */
 	start(): void;
+	/**
+	 * Counts a progress report of the draft this stream belongs to, as a delivered part of the answer
+	 * counts by itself. It ends 30 s after the last of them, and after 10 minutes in any case.
+	 */
+	progress?(): void;
 	cancel(): void;
 }
 interface StreamDelivery {
@@ -81,6 +88,8 @@ interface StreamDelivery {
 	readonly started: Promise<void>;
 	readonly sink: ProviderStreamSink;
 	readonly open: (result: HostFetchResult) => void;
+	/** Does nothing until the request of a draft has its limits. */
+	progress: () => void;
 }
 interface ResponseObservation {
 	readonly maxResponseBytes: number;
@@ -201,8 +210,10 @@ async function streamResponse(
 					0,
 					joined.length - (keyBytes === undefined ? 0 : keyBytes.length - 1),
 				);
-				for (let offset = 0; offset < safe; offset += MAX_INLINE_BYTES)
+				for (let offset = 0; offset < safe; offset += MAX_INLINE_BYTES) {
 					await notify(joined.subarray(offset, Math.min(safe, offset + MAX_INLINE_BYTES)), false);
+					delivery.progress();
+				}
 				tail = Buffer.from(joined.subarray(safe));
 			} finally {
 				joined.fill(0);
@@ -560,6 +571,7 @@ export function createProviderHttpBroker(options: {
 	): Promise<HostFetchResult> => {
 		const controller = new AbortController();
 		let timer: ReturnType<typeof setTimeout> | undefined;
+		let idle: ReturnType<typeof setTimeout> | undefined;
 		const abort = (): void => controller.abort();
 		let lifecycle: AiRequestLifecycle | undefined;
 		try {
@@ -627,7 +639,14 @@ export function createProviderHttpBroker(options: {
 				});
 			}
 			signal.addEventListener("abort", abort, { once: true });
-			timer = setTimeout(abort, HOST_REQUEST_TIMEOUT_MS);
+			if (delivery !== undefined && transport.draft) {
+				timer = setTimeout(abort, HOST_DRAFT_TOTAL_TIMEOUT_MS);
+				const waiting = setTimeout(abort, HOST_DRAFT_IDLE_TIMEOUT_MS);
+				idle = waiting;
+				delivery.progress = () => {
+					if (!controller.signal.aborted) waiting.refresh();
+				};
+			} else timer = setTimeout(abort, HOST_REQUEST_TIMEOUT_MS);
 			const answers = await resolveEgressAnswers(
 				host,
 				Number(url.port || (url.protocol === "https:" ? 443 : 80)),
@@ -725,7 +744,8 @@ export function createProviderHttpBroker(options: {
 			else failAiRequestCapture(binding);
 			throw refused();
 		} finally {
-			if (timer !== undefined) clearTimeout(timer);
+			clearTimeout(timer);
+			clearTimeout(idle);
 			signal.removeEventListener("abort", abort);
 			active.delete(controller);
 			controller.abort();
@@ -745,6 +765,13 @@ export function createProviderHttpBroker(options: {
 			const started = new Promise<void>((resolve) => {
 				start = resolve;
 			});
+			const delivery: StreamDelivery = {
+				streamId: newId(),
+				started,
+				sink,
+				open: resolveResponse,
+				progress: () => undefined,
+			};
 			const completion = (async () => {
 				try {
 					if (typeof sink !== "function") throw refused();
@@ -756,7 +783,7 @@ export function createProviderHttpBroker(options: {
 						credential,
 						AbortSignal.any([signal, cancel.signal]),
 						nativeFence,
-						{ streamId: newId(), started, sink, open: resolveResponse },
+						delivery,
 						signal,
 					);
 					// Changes nothing once a stream is open; a refused token's answer has no stream.
@@ -770,7 +797,13 @@ export function createProviderHttpBroker(options: {
 			// Callers may await either lifecycle promise without unhandled background rejection.
 			void response.catch(() => undefined);
 			void completion.catch(() => undefined);
-			return Object.freeze({ response, completion, start, cancel: () => cancel.abort() });
+			return Object.freeze({
+				response,
+				completion,
+				start,
+				progress: () => delivery.progress(),
+				cancel: () => cancel.abort(),
+			});
 		},
 		close(): void {
 			closed = true;

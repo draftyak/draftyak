@@ -9,7 +9,7 @@ use tauri::{
 
 #[test]
 fn neither_window_saves_a_file_that_its_page_asks_for() {
-    let mut context: Context<MockRuntime> = tauri::generate_context!();
+    let mut context: Context<MockRuntime> = tauri::generate_context!(test = true);
     context.config_mut().identifier = "com.draftyak.tests.shell".into();
     let isolation = prepare_context(&mut context).unwrap();
     let app = configure(mock_builder(), isolation).build(context).unwrap();

@@ -110,11 +110,13 @@ it("keeps restored timing visible while withholding a pre-restore approval snaps
 	expect(scheduled().getByRole("cell", { name: "Missed Needs new approval" })).toBeTruthy();
 
 	mounted.rerender(workspace(restored, staleReview));
-	expect(queue().getByText("Restored data", { exact: true })).toBeTruthy();
+	expect(queue().getByText("The hub was restored from a backup", { exact: true })).toBeTruthy();
 	expect(queue().getByText("Proposal details unavailable")).toBeTruthy();
 	expect(queue().queryByLabelText("Proposal body")).toBeNull();
 	expect(
-		scheduled().getByRole("cell", { name: "Needs new approval Restored from backup" }),
+		scheduled().getByRole("cell", {
+			name: "Needs new approval Restored from backup, may already have been sent",
+		}),
 	).toBeTruthy();
 	const times = scheduled().getAllByRole("time");
 	expect(times.map((time) => time.getAttribute("datetime"))).toEqual([

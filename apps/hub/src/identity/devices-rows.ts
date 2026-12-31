@@ -1,7 +1,7 @@
 import { ConfirmationPreset, PublicKeySpki } from "@draftyak/protocol/entities/device";
 import { DisplayName } from "@draftyak/protocol/pairing";
 import { Sha256Hex, Ulid } from "@draftyak/protocol/scalars";
-import { CAPABILITY_BITS, capabilitiesOf } from "../authz/decide.ts";
+import { CAPABILITY_BITS, capabilitiesOf, effectiveCapabilities } from "../authz/decide.ts";
 import { AuthzError } from "../authz/errors.ts";
 import {
 	assertStoreTransaction,
@@ -9,11 +9,13 @@ import {
 	type SqlReader,
 	type SqlTransaction,
 } from "../store/store.ts";
-import type { AuthorityState, DeviceFacts, DeviceFactsPage } from "./devices.ts";
+import type { AuthorityState, DeviceFacts, DeviceFactsList, DeviceFactsPage } from "./devices.ts";
 
 export type ConfirmedVia = "bootstrap" | "approver" | "cli" | "recovery";
 
 const DEVICE_PAGE_SIZE = 50;
+/** As many as fit in one answer of the control channel, whatever their names. */
+const LIST_SIZE = 32;
 const MAX = "9007199254740991";
 const text = (column: string, bounds: string, nullable = false): string =>
 	`CASE WHEN ${nullable ? `${column} IS NULL OR ` : ""}(typeof(${column})='text' AND length(CAST(${column} AS BLOB)) ${bounds}) THEN ${column} ELSE '!' END`;
@@ -50,6 +52,8 @@ const AUTHORITY_SQL = `SELECT ${AUTHORITY_COLUMNS} FROM main.device_authority AS
 const BY_ID_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.id=? WHERE a.singleton=1`;
 const BY_TRANSPORT_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.spki_sha256=? WHERE a.singleton=1`;
 const PAGE_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id AND d.id>? WHERE a.singleton=1 ORDER BY d.id LIMIT ?`;
+const LIST_SQL = `SELECT ${AUTHORITY_COLUMNS},${DEVICE_COLUMNS} FROM main.device_authority AS a LEFT JOIN main.devices AS d ON d.user_id=a.owner_user_id WHERE a.singleton=1
+ ORDER BY d.revoked_at IS NOT NULL,(d.key_class IS NOT 'dev' AND d.confirmed_epoch IS a.epoch AND (d.capabilities & ${CAPABILITY_BITS.approve})<>0) DESC,d.id DESC LIMIT ${LIST_SIZE + 1}`;
 
 interface AuthorityColumns {
 	epoch: unknown;
@@ -221,6 +225,17 @@ export function readDevicePage(db: SqlReader, afterId: string | null): DeviceFac
 	});
 }
 
+/** A claim made before the hub had an owner belongs to nobody, so it isn't listed. */
+export function readDeviceList(db: SqlReader): DeviceFactsList {
+	const rows = db.all<DeviceColumns>(LIST_SQL);
+	const state = authority(rows[0]);
+	const devices = rows.flatMap((row) => device(row, state) ?? []);
+	return Object.freeze({
+		devices: Object.freeze(devices.slice(0, LIST_SIZE)),
+		more: devices.length > LIST_SIZE,
+	});
+}
+
 export function deviceConflict(
 	db: SqlReader,
 	id: string,
@@ -256,6 +271,27 @@ export function currentApprovers(db: SqlReader, epoch: number): number {
 		[epoch, CAPABILITY_BITS.approve],
 	)?.count;
 	return counter(count) ? count : unavailable();
+}
+
+/** Whether a device other than these two may use this right now. */
+export function heldByAnother(
+	db: SqlReader,
+	epoch: number,
+	right: "approve" | "admin",
+	[one, two]: readonly [string, string],
+): boolean {
+	const found = db.get(
+		"SELECT 1 AS found FROM main.devices AS d WHERE d.revoked_at IS NULL AND d.key_class IS NOT 'dev' AND d.confirmed_epoch=? AND (d.capabilities & ?)<>0 AND d.id NOT IN (?,?) LIMIT 1",
+		[epoch, CAPABILITY_BITS[right], one, two],
+	);
+	return found !== undefined;
+}
+
+/** Whether the hub would have no approver left without this device's right to approve. */
+export function isLastApprover(db: SqlReader, facts: DeviceFacts): boolean {
+	return (
+		effectiveCapabilities(facts).includes("approve") && currentApprovers(db, facts.epoch) === 1
+	);
 }
 
 const once = (result: { changes: number }): void => {
@@ -339,6 +375,26 @@ export function confirmDevice(
 				values.id,
 				values.epoch,
 			],
+		),
+	);
+}
+
+/** Only while the device holds exactly `from` and is confirmed in this epoch. */
+export function changeCapabilities(
+	store: HubStore,
+	tx: SqlTransaction,
+	values: {
+		readonly id: string;
+		readonly epoch: number;
+		readonly from: number;
+		readonly to: number;
+	},
+): void {
+	assertStoreTransaction(store, tx);
+	once(
+		tx.run(
+			"UPDATE main.devices SET capabilities=? WHERE id=? AND capabilities=? AND confirmed_epoch=? AND revoked_at IS NULL",
+			[values.to, values.id, values.from, values.epoch],
 		),
 	);
 }

@@ -44,7 +44,10 @@ const SWITCHED_OFF = `SELECT i.id AS pluginInstanceId,g.state AS state FROM main
  JOIN main.plugin_generations AS g ON g.id=i.registry_id AND g.plugin_id=i.plugin_id
  WHERE i.plugin_id=? AND g.state IN ('disabled','quarantined')`;
 
-function bundledPlugin(raw: unknown, plugins: readonly BundledPlugin[]): BundledPluginId {
+export function bundledPlugin(
+	raw: unknown,
+	plugins: readonly BundledPlugin[] = BUNDLED_PLUGINS,
+): BundledPluginId {
 	return plugins.find(({ id }) => id === raw)?.id ?? refuseActivation("input");
 }
 function digest(value: unknown): string {
@@ -87,9 +90,16 @@ export function activePluginInstance(
 	);
 }
 
-/** The same question for the instance that an account belongs to. A claim asks it in its write. */
+/**
+ * The same question for the instance that an account belongs to, always one of the hub's own plugins.
+ * A claim asks it in its write.
+ */
 export function isPluginInstanceOn(sql: SqlReader, pluginInstanceId: string): boolean {
-	return sql.get(`SELECT 1 ${SWITCHED_ON} WHERE i.id=?`, [ulid(pluginInstanceId)]) !== undefined;
+	const row = sql.get<{ pluginId: unknown }>(
+		`SELECT i.plugin_id AS pluginId ${SWITCHED_ON} WHERE i.id=?`,
+		[ulid(pluginInstanceId)],
+	);
+	return BUNDLED_PLUGINS.some(({ id }) => id === row?.pluginId);
 }
 
 /** The surface that the owner approved last, whether or not the plugin is on now. */
@@ -121,8 +131,13 @@ export function switchedOffInstance(
 }
 
 /** Records an approved generation, for a new instance the first time and for the same one later. */
-export function recordInstance(sql: SqlTransaction, approval: InstanceApproval): string {
-	const { pluginId: plugin, registryId, versionId, epoch, generation, at } = approval;
+export function recordInstance(
+	sql: SqlTransaction,
+	approval: InstanceApproval,
+	plugins?: readonly BundledPlugin[],
+): string {
+	const { registryId, versionId, epoch, generation, at } = approval;
+	const plugin = bundledPlugin(approval.pluginId, plugins);
 	const facts = [
 		versionId,
 		epoch,

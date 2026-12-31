@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { canonicalize } from "@draftyak/protocol/jcs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireLoopbackNetworkGuard } from "../helpers/loopback-network.ts";
@@ -211,6 +212,44 @@ describe("recovering without an approver", { concurrent: false }, () => {
 		const next = await hub.pair(candidate);
 		await hub.confirm(candidate, next);
 		expect(hub.held(next)).toEqual(DESKTOP);
+	});
+
+	it("cuts off the device named with the code as it starts, the last approver too", async () => {
+		const code = await enroll();
+		const reader = await readOnly();
+		const item = seedItem(hub, "APPROVED", hub.owner.id);
+		const before = hub.audit();
+		for (const [given, lost, refused] of [
+			[otherCode(), hub.owner.id, "RECOVERY_CODE_INVALID"],
+			[code, "01DYTEST000000000000000000", "DEVICE_UNKNOWN"],
+			[code, "", "DEVICE_UNKNOWN"],
+			[code, null, "CANDIDATE_INVALID"],
+			[code, { toString: () => hub.owner.id }, "CANDIDATE_INVALID"],
+		] as const)
+			expect(await refusal(() => recovery().start(given, lost))).toBe(refused);
+		// Nothing starts without the device either.
+		expect(recovery().statusFromCli()).toBeUndefined();
+		expect(hub.audit()).toEqual(before);
+		expect(hub.held(hub.owner)).toEqual(DESKTOP);
+
+		const ended = once(hub.owner.client.socket, "close");
+		const started = await recovery().start(code, hub.owner.id);
+		expect(started).toMatchObject({ state: "waiting", remainingMs: DAY });
+		expect(hub.held(hub.owner)).toEqual([]);
+		await ended;
+		expect(storedItem(hub, item)).toMatchObject({
+			state: "NEEDS_REAPPROVAL",
+			approval: "approver_revoked",
+		});
+		expect(hub.audit().slice(before.length, before.length + 2)).toEqual([
+			"recovery.started",
+			"device.revoked",
+		]);
+
+		await run(HOUR);
+		// A recovery that runs already goes on, and the device goes all the same.
+		expect(await recovery().start(code, reader.id)).toEqual({ ...started, remainingMs: 23 * HOUR });
+		expect(hub.held(reader)).toEqual([]);
 	});
 
 	it("never adds an approver while another one is still there", async () => {

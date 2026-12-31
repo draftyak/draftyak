@@ -30,7 +30,11 @@ interface Authority {
 		| { readonly kind: "cli"; readonly id: null };
 }
 
-const followers = new WeakMap<HubSession, () => void>();
+const followers = new WeakMap<HubSession, () => unknown>();
+const generations = new WeakMap<HubSession, number>();
+/** Another number after every change in this session, also after one that a later one undid. */
+export const deviceListenerGeneration = (session: HubSession): number =>
+	generations.get(session) ?? 0;
 
 function guarded<T>(session: HubSession, tx: SqlTransaction, work: () => T): T {
 	try {
@@ -102,6 +106,7 @@ function finish(
 	at: number,
 ): void {
 	session.audit.append(tx, { id: newId(at), at, action, actor: by.actor, refs });
+	generations.set(session, deviceListenerGeneration(session) + 1);
 	// The caller's transaction is synchronous, so it has ended, either way, when this runs.
 	queueMicrotask(() => followers.get(session)?.());
 }
@@ -171,6 +176,10 @@ export function removeDeviceBind(
 }
 
 /** The one place that opens this session's listeners hears of each change here. */
-export function followDeviceListeners(session: HubSession, follow: () => void): void {
+export function followDeviceListeners(session: HubSession, follow: () => unknown): void {
 	followers.set(session, follow);
+}
+/** Matches this session's open listeners to the record and to the addresses its computer has now. */
+export async function settleDeviceListeners(session: HubSession): Promise<void> {
+	await followers.get(session)?.();
 }

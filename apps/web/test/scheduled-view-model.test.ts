@@ -87,8 +87,8 @@ describe("persisted scheduled-message state", () => {
 		["credential_lost", "Account credentials lost"],
 		["plugin_quarantined", "Plugin quarantined"],
 		["policy", "Policy changed"],
-		["restored", "Restored from backup"],
-		["not_found", "Original message not found"],
+		["restored", "Restored from backup, may already have been sent"],
+		["not_found", "May already have been sent"],
 	];
 	it.each(reasons)("shows the persisted %s reason", (stateReason, reasonLabel) => {
 		const row = onlyRow([item({ state: "NEEDS_REAPPROVAL", stateReason })]);

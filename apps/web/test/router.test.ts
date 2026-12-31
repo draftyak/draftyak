@@ -175,7 +175,7 @@ function controlledPort(initial: AppView = "inbox") {
 }
 
 describe("local application router", () => {
-	it.each<AppView>(["inbox", "review", "settings"])(
+	it.each<AppView>(["inbox", "review", "settings", "providers"])(
 		"renders the real initial %s route",
 		async (view) => {
 			const host = immediatePort(view);

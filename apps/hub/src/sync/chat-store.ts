@@ -4,6 +4,7 @@ import { types } from "node:util";
 import { cleanText, type HygieneResult } from "@draftyak/content/hygiene";
 import { Cursor } from "@draftyak/protocol/channel-v1";
 import {
+	ChatConversationChange,
 	ChatMessageChange,
 	MAX_CHANGES,
 	NormalizedChange,
@@ -18,6 +19,7 @@ import type { Clock } from "../kernel/clock.ts";
 import { newId } from "../kernel/ids.ts";
 import type { SqlTransaction } from "../store/store.ts";
 import type { MetadataAccountRef } from "./account-ref.ts";
+import { storeMessageTokens, type TokenRow, tokenRows } from "./message-tokens.ts";
 
 export const CHAT_CONTENT_MIGRATIONS: string = fileURLToPath(
 	new URL("./chat-migrations/", import.meta.url),
@@ -74,6 +76,17 @@ export interface NativeChatThread {
 		readonly reason: "provider-history-unproven";
 	};
 }
+export interface NativeChatConversation {
+	readonly conversationId: string;
+	readonly channelId: string;
+	readonly threadTs: string;
+	/** False once the thread's first message was deleted, or while it isn't stored. */
+	readonly rootStored: boolean;
+	/** What the provider last said about the channel; null when no page has brought it. */
+	readonly channel: Readonly<ChatConversationChange> | null;
+	/** The newest message there that isn't the owner's own; null without one. */
+	readonly newestInboundTs: string | null;
+}
 export class NativeChatError extends Error {
 	readonly code = "CHAT_STORAGE_UNAVAILABLE";
 	constructor() {
@@ -85,6 +98,7 @@ export class NativeChatError extends Error {
 const original = Object.freeze({
 	sql: WorkDatabase.prototype.sql,
 	abort: WorkDatabase.prototype.abort,
+	assertRead: WorkDatabase.prototype.assertReadTransaction,
 	account: NativeAccounts.prototype.getInTransaction,
 	state: DeviceRegistry.prototype.state,
 	renew: JobQueue.prototype.renew,
@@ -97,6 +111,16 @@ const COVERAGE: NativeChatThread["coverage"] = Object.freeze({
 	state: "unknown",
 	reason: "provider-history-unproven",
 });
+const newestSql = (place: string, order: string): string =>
+	`SELECT ts FROM main.chatcontent_messages WHERE account_id=? AND generation=? AND user_id=? AND deleted=0 AND ${place}
+ AND NOT (json_extract(payload_json,'$.author.kind')='user' AND json_extract(payload_json,'$.author.id')=?)
+ ORDER BY ${order} LIMIT 1`;
+const NEWEST_IN_THREAD = newestSql("conversation_id=?", "sent_at DESC,ts DESC");
+/** Outside threads, where a reply shows as well when it was also sent to the channel. */
+const NEWEST_IN_CHANNEL = newestSql(
+	"channel_id=? AND (thread_ts=ts OR json_extract(payload_json,'$.subtype')='thread_broadcast')",
+	"ts DESC",
+);
 interface MessageData {
 	readonly channelId: string;
 	readonly ts: string;
@@ -112,6 +136,7 @@ type Change =
 	| {
 			readonly kind: "chat.message";
 			readonly value: MessageData;
+			readonly tokens: readonly TokenRow[];
 			readonly json: string;
 			readonly digest: string;
 	  }
@@ -278,7 +303,8 @@ export function prepareChatPage(input: ChatPageInput): PreparedChatPage {
 			});
 			const json = JSON.stringify(value);
 			if (Buffer.byteLength(json) > MESSAGE_BYTES) refuse();
-			return Object.freeze({ kind: change.kind, value, json, digest: digest(json) });
+			const tokens = tokenRows(value.body.text);
+			return Object.freeze({ kind: change.kind, value, tokens, json, digest: digest(json) });
 		});
 		const page: Page = Object.freeze({
 			account,
@@ -511,6 +537,7 @@ export class NativeChatStore {
  VALUES(?,?,?,?,?,?,NULL,NULL,NULL,NULL,1,NULL,NULL) ON CONFLICT(account_id,generation,channel_id,ts) DO UPDATE SET deleted=1,payload_json=NULL,payload_sha256=NULL`,
 						[messageId, ref.accountId, ref.generation, ownerId, channelId, ts],
 					);
+					storeMessageTokens(sql, "chat", messageId, []);
 					messages.add(messageId);
 					if (old?.conversationId) threads.add(old.conversationId);
 					continue;
@@ -526,9 +553,10 @@ export class NativeChatStore {
 					)
 						continue;
 					if ((old.editedAt ?? undefined) === change.value.editedAt) {
-						if (old.digest === change.digest) continue;
 						// Conflicting content with no newer observed edit is unordered.
-						refuse();
+						if (old.digest !== change.digest) refuse();
+						storeMessageTokens(sql, "chat", old.id, change.tokens);
+						continue;
 					}
 				}
 				const root = change.value.threadTs ?? change.value.ts;
@@ -563,6 +591,7 @@ export class NativeChatStore {
 						change.digest,
 					],
 				);
+				storeMessageTokens(sql, "chat", messageId, change.tokens);
 				messages.add(messageId);
 				threads.add(conversationId);
 				if (old?.conversationId) threads.add(old.conversationId);
@@ -612,6 +641,59 @@ export class NativeChatStore {
 				lease: renewed,
 			});
 		});
+	}
+	/**
+	 * A stored conversation's place at the provider, read in the caller's own transaction, with the
+	 * newest message of its thread, or of the channel itself for a post outside the thread.
+	 */
+	conversationInTransaction(
+		sql: SqlTransaction,
+		input: MetadataAccountRef,
+		conversationId: string,
+		inThread = true,
+	): NativeChatConversation | undefined {
+		try {
+			if (this.#retired) refuse();
+			original.assertRead.call(this.#database, sql);
+			const ref = reference(input),
+				{ account } = this.#account(sql, ref);
+			if (account.channel !== "chat") refuse();
+			const ownerId = account.userId;
+			const thread = sql.get<{ id: string; channelId: string; threadTs: string }>(
+				"SELECT id,channel_id AS channelId,thread_ts AS threadTs FROM main.chatcontent_threads WHERE id=? AND account_id=? AND generation=? AND user_id=?",
+				[id(conversationId), ref.accountId, ref.generation, ownerId],
+			);
+			if (!thread) return undefined;
+			const channelId = visible(thread.channelId),
+				threadTs = visible(thread.threadTs);
+			const root = sql.get(
+				"SELECT 1 FROM main.chatcontent_messages WHERE account_id=? AND generation=? AND user_id=? AND channel_id=? AND ts=? AND thread_ts=? AND conversation_id=? AND deleted=0",
+				[ref.accountId, ref.generation, ownerId, channelId, threadTs, threadTs, thread.id],
+			);
+			const row = sql.get<{ json: string }>(
+				"SELECT metadata_json AS json FROM main.chatcontent_channels WHERE account_id=? AND generation=? AND user_id=? AND channel_id=?",
+				[ref.accountId, ref.generation, ownerId, channelId],
+			);
+			const channel = row ? ChatConversationChange.parse(JSON.parse(row.json)) : null;
+			if (channel !== null && channel.channelId !== channelId) refuse();
+			const newest = sql.get<{ ts: string }>(inThread ? NEWEST_IN_THREAD : NEWEST_IN_CHANNEL, [
+				ref.accountId,
+				ref.generation,
+				ownerId,
+				inThread ? thread.id : channelId,
+				account.selfUserId,
+			]);
+			return freeze({
+				conversationId: id(thread.id),
+				channelId,
+				threadTs,
+				rootStored: root !== undefined,
+				channel,
+				newestInboundTs: newest ? visible(newest.ts) : null,
+			});
+		} catch {
+			return refuse();
+		}
 	}
 	readThread(
 		scope: WorkScope,

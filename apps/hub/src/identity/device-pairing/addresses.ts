@@ -17,6 +17,11 @@ const binds = new WeakSet<object>();
 export function hostPort(address: string, port: number): string {
 	return `${isIP(address) === 6 ? `[${address}]` : address}:${port}`;
 }
+/** The IP address and port that `hostPort` wrote. */
+export function readHostPort(text: string): { readonly address: string; readonly port: number } {
+	const end = text.lastIndexOf(":");
+	return { address: text.slice(0, end).replace(/^\[|\]$/g, ""), port: Number(text.slice(end + 1)) };
+}
 
 /** One canonical unicast address: never every interface, a zone, a name or a mapped form. */
 export function bindable(address: string, port: number): boolean {
