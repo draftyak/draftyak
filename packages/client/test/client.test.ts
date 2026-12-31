@@ -409,7 +409,7 @@ test("accepts only native status/code pairs documented for each actual operation
 		[(client) => client.createAiInstance(newInstance()), false],
 		[(client) => client.changeAiInstance(id(700), { configurationRevision: 1 }), false],
 		[(client) => client.removeAiInstance(id(700)), false],
-		[(client) => client.askForDraft({ draftId, expectedRev: 1, instruction: "" }), true],
+		[(client) => client.askForDraft({ ...ask, instruction: "" }), true],
 		[(client) => client.getDraftRun(id(700)), true],
 		[(client) => client.stopDraftRun(id(700)), true],
 	];
@@ -1653,7 +1653,7 @@ const stopped = {
 	reason: "CANCELLED",
 	finishedAt: 1_800_000_001_000,
 };
-const ask = { draftId, expectedRev: 2, instruction: "DYTEST say yes" };
+const ask = { draftId, expectedRev: 2, instruction: "DYTEST say yes", routingRevision: 4 };
 
 test("asks for a draft, reads the run and stops it", async () => {
 	const started = { outcome: "started", refusal: null, run: running };
@@ -1663,7 +1663,14 @@ test("asks for a draft, reads the run and stops it", async () => {
 			started,
 			"POST",
 			"draft-runs",
-			`{"draftId":"${draftId}","expectedRev":2,"instruction":"DYTEST say yes"}`,
+			`{"draftId":"${draftId}","expectedRev":2,"instruction":"DYTEST say yes","routingRevision":4}`,
+		],
+		[
+			(client) => client.askForDraft({ ...ask, routingRevision: null }),
+			started,
+			"POST",
+			"draft-runs",
+			`{"draftId":"${draftId}","expectedRev":2,"instruction":"DYTEST say yes","routingRevision":null}`,
 		],
 		[(client) => client.getDraftRun(runId), succeeded, "GET", `draft-runs/${runId}`, null],
 		[(client) => client.stopDraftRun(runId), stopped, "POST", `draft-runs/${runId}/stop`, null],
@@ -1716,10 +1723,13 @@ test("asks the hub nothing for an ask or a run id that it would refuse", async (
 	const { client, requests } = clientWith(() => json(running));
 	for (const value of [
 		null,
-		{ draftId, expectedRev: 2 },
+		{ draftId, expectedRev: 2, routingRevision: 4 },
+		{ draftId, expectedRev: 2, instruction: "DYTEST say yes" },
 		{ ...ask, draftId: "draft" },
 		{ ...ask, expectedRev: 0 },
 		{ ...ask, expectedRev: 1.5 },
+		{ ...ask, routingRevision: -1 },
+		{ ...ask, routingRevision: "4" },
 		{ ...ask, instruction: null },
 		{ ...ask, instruction: "\ud800" },
 		{ ...ask, instruction: "\u00e9".repeat(4001) },

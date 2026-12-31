@@ -31,11 +31,13 @@ declare global {
 		readonly hubOffForTest?: boolean;
 		/** Set before the page starts, for a page outside the desktop app. */
 		readonly browserForTest?: boolean;
+		/** Set before the page starts, for a hub that says which provider an account uses. */
+		readonly routingForTest?: boolean;
 	}
 }
 
-const mail = scriptedMail();
 const providers = scriptedProviders();
+const mail = scriptedMail(window.routingForTest === true ? providers.calls : undefined);
 const { openReview, ...providerCalls } = providers.calls;
 let reachable = window.hubOffForTest !== true;
 let closed = false;

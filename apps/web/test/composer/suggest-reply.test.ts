@@ -200,7 +200,7 @@ describe("asking for a suggestion", () => {
 		press(askButton());
 		press(askButton());
 		expect(calls(h, "ask").map(({ args }) => args)).toEqual([
-			[{ draftId: DRAFT, expectedRev: 2, instruction: "Say yes" }],
+			[{ draftId: DRAFT, expectedRev: 2, instruction: "Say yes", routingRevision: null }],
 		]);
 		expect(news()).toBe("Asking your hub for a suggestion.");
 		await reply(h, "ask", answer("started", { run: run() }));
@@ -294,7 +294,14 @@ describe("the provider of the account", () => {
 	const gets =
 		" gets the messages of this conversation and what you write here, but not the text of your reply.";
 	const unnamed = `The AI provider of this account${gets}`;
+	const named = `DYTEST one, which runs on the internet,${gets}`;
+	const OTHER = id(51);
+	const both = [provider(), provider({ id: OTHER, name: "DYTEST other", destination: "local" })];
+	const other = `DYTEST other, which runs on the computer that your hub runs on,${gets}`;
 	const text = () => panel().textContent;
+	/** What the hub says about the account's provider. Each choice has another revision. */
+	const uses = (providerId: string, revision = 4) => ({ providerId, refusal: null, revision });
+	const none = (refusal: string, revision = 4) => ({ providerId: null, refusal, revision });
 	async function asked(providers = [provider()]) {
 		const h = await shown(undefined, { route: true });
 		h.providers = providers;
@@ -302,17 +309,24 @@ describe("the provider of the account", () => {
 		expect(calls(h, "route").map(({ args }) => args)).toEqual([[ACCOUNT]]);
 		return h;
 	}
+	/** The owner goes to another page and comes back. No event comes meanwhile. */
+	function comeBack(h: Awaited<ReturnType<typeof asked>>): void {
+		h.view.unmount();
+		h.view = render(pane(h));
+	}
+	const revisions = (h: Harness) =>
+		calls(h, "ask").map(({ args }) => (args[0] as { routingRevision: unknown }).routingRevision);
 
 	it("is named with its place before anything is asked for", async () => {
 		const h = await asked();
-		await reply(h, "route", { providerId: PROVIDER, refusal: null });
-		expect(text()).toContain(`DYTEST one, which runs on the internet,${gets}`);
+		await reply(h, "route", uses(PROVIDER));
+		expect(text()).toContain(named);
 		expect(calls(h, "ask")).toEqual([]);
 	});
 
 	it("is named without a place while the hub doesn't know that", async () => {
 		const h = await asked([provider({ destination: null })]);
-		await reply(h, "route", { providerId: PROVIDER, refusal: null });
+		await reply(h, "route", uses(PROVIDER));
 		expect(text()).toContain(`DYTEST one${gets}`);
 	});
 
@@ -325,7 +339,7 @@ describe("the provider of the account", () => {
 		"is missing after %s, but only the hub's answer to a request decides",
 		async (refusal, words) => {
 			const h = await asked();
-			await reply(h, "route", { providerId: null, refusal });
+			await reply(h, "route", none(refusal));
 			expect(text()).toContain(`${words}, so your hub can't suggest a reply now.`);
 			expect(text()).not.toContain(gets);
 			await started(h);
@@ -335,11 +349,11 @@ describe("the provider of the account", () => {
 
 	it("isn't named if the hub can't tell, doesn't answer or names an unknown one", async () => {
 		const h = await asked();
-		await reply(h, "route", { providerId: null, refusal: "unavailable" });
+		await reply(h, "route", none("unavailable"));
 		expect(text()).toContain(unnamed);
 		event(h);
 		await answered(h, { current: current(2) });
-		await reply(h, "route", { providerId: id(51), refusal: null });
+		await reply(h, "route", uses(OTHER));
 		expect(text()).toContain(unnamed);
 		event(h);
 		await answered(h, { current: current(2) });
@@ -348,25 +362,138 @@ describe("the provider of the account", () => {
 	});
 
 	it("is read again with the reply, and only the newest answer counts", async () => {
-		const h = await asked([provider(), provider({ id: id(51), name: "DYTEST other" })]);
+		const h = await asked(both);
 		const older = h.waiting("route");
 		event(h);
 		await answered(h, { current: current(2) });
 		const [, newer] = calls(h, "route");
-		await act(() => newer?.answer({ providerId: id(51), refusal: null }));
-		await act(() => older.answer({ providerId: PROVIDER, refusal: null }));
-		expect(text()).toContain(`DYTEST other, which runs on the internet,${gets}`);
+		await act(() => newer?.answer(uses(OTHER)));
+		await act(() => older.answer(uses(PROVIDER)));
+		expect(text()).toContain(other);
 		event(h);
 		await answered(h, { current: current(2) });
 		await fail(h, "route");
 		expect(text()).toContain(unnamed);
 	});
 
+	it("is asked for anew when the owner comes back, and the old name is gone at once", async () => {
+		const h = await asked(both);
+		await reply(h, "route", uses(PROVIDER));
+		expect(text()).toContain(named);
+		comeBack(h);
+		expect(text()).toContain(unnamed);
+		await reply(h, "route", uses(OTHER, 5));
+		expect(text()).toContain(other);
+		expect(calls(h, "list")).toHaveLength(1);
+	});
+
+	it("isn't what an answer says that was on its way while the owner chose", async () => {
+		const h = await asked(both);
+		const older = h.waiting("route");
+		comeBack(h);
+		const [, newer] = calls(h, "route");
+		await act(() => newer?.answer(uses(OTHER, 5)));
+		await act(() => older.answer(uses(PROVIDER)));
+		expect(text()).toContain(other);
+	});
+
+	it("is asked for only while a panel shows it, and forgotten with the reply", async () => {
+		const h = await asked();
+		const late = h.waiting("route");
+		h.view.unmount();
+		event(h);
+		await answered(h, { current: current(2) });
+		expect(calls(h, "route")).toHaveLength(1);
+		h.controller.open(ACCOUNT, OTHER_CONVERSATION);
+		await act(() => late.answer(uses(PROVIDER)));
+		expect(h.suggestions().get(DRAFT).route).toBeNull();
+	});
+
+	it("isn't named by an older list, whose place may not hold any more", async () => {
+		const h = await asked();
+		await reply(h, "route", uses(PROVIDER));
+		h.providers = null;
+		event(h);
+		await answered(h, { current: current(2) });
+		await reply(h, "route", uses(PROVIDER, 5));
+		expect(text()).toContain(unnamed);
+		press(askButton());
+		expect(revisions(h)).toEqual([null]);
+	});
+
+	it.each([
+		["with its name", uses(PROVIDER, 7), named, 7],
+		["as missing", none("not-chosen", 5), "No AI provider is chosen", 5],
+		["not at all, as the hub lists it no longer", uses(OTHER, 5), unnamed, null],
+	])("goes with the request as it stood there: %s", async (_how, route, words, revision) => {
+		const h = await asked();
+		await reply(h, "route", route);
+		expect(text()).toContain(words);
+		press(askButton());
+		expect(revisions(h)).toEqual([revision]);
+	});
+
+	it("isn't asked if the owner saw another one, and is named before the next request", async () => {
+		const h = await asked(both);
+		await reply(h, "route", uses(PROVIDER));
+		press(askButton());
+		await reply(h, "ask", answer("refused", { refusal: "CHOICE_CHANGED" }));
+		expect(problem()).toBe(
+			"The choice of this account's AI provider has changed, so nothing was started. Look above who gets the messages now before you ask again.",
+		);
+		expect(news()).toBe("");
+		expect(text()).toContain(unnamed);
+		await reply(h, "route", uses(OTHER, 5));
+		expect(text()).toContain(other);
+		press(askButton());
+		expect(revisions(h)).toEqual([4, 5]);
+		expect(problem()).toBeUndefined();
+		expect(calls(h, "list")).toHaveLength(1);
+	});
+
+	it.each([
+		"NOT_CHOSEN",
+		"NOT_ALLOWED",
+		"DISABLED",
+		"MODEL_MISSING",
+		"KEY_MISSING",
+		"PLUGIN_OFF",
+		"CONSENT_MISSING",
+		"ACCOUNT_INACTIVE",
+		"DYTEST_LATER",
+	])("isn't named any more after the hub refused with %s", async (refusal) => {
+		const h = await asked();
+		await reply(h, "route", uses(PROVIDER));
+		press(askButton());
+		await reply(h, "ask", answer("refused", { refusal }));
+		expect(text()).toContain(unnamed);
+		await reply(h, "route", none("not-allowed"));
+		expect(text()).toContain("This account's messages may not go to its AI provider");
+		expect(text()).not.toContain(gets);
+	});
+
+	it("is asked for anew when a run has another one or wasn't allowed to use it", async () => {
+		const h = await asked(both);
+		await reply(h, "route", uses(PROVIDER));
+		press(askButton());
+		await reply(h, "ask", answer("busy", { run: run({ instanceId: OTHER }) }));
+		await reply(h, "route", uses(OTHER, 5));
+		expect(text()).toContain(other);
+		await looked(h, failed("ROUTE_REFUSED", { instanceId: OTHER }));
+		expect(text()).toContain(unnamed);
+		await reply(h, "route", none("not-allowed", 5));
+		await started(h);
+		await reply(h, "route", uses(PROVIDER, 6));
+		await looked(h, failed("TIMED_OUT"));
+		expect(text()).toContain(named);
+		expect(calls(h, "route")).toHaveLength(4);
+	});
+
 	it.each(["not-chosen", "provider", "not-allowed"])(
 		"can be set up on another page after %s, if the application has it",
 		async (refusal) => {
 			const h = await asked();
-			await reply(h, "route", { providerId: null, refusal });
+			await reply(h, "route", none(refusal));
 			expect(screen.queryByRole("button", { name: PROVIDERS })).toBeNull();
 			const open = vi.fn();
 			h.view.rerender(pane(h, { onOpenProviders: open }));
@@ -378,7 +505,7 @@ describe("the provider of the account", () => {
 	it("leads nowhere if the owner can't change the reason on that page", async () => {
 		const h = await asked();
 		h.view.rerender(pane(h, { onOpenProviders: vi.fn() }));
-		await reply(h, "route", { providerId: null, refusal: "account" });
+		await reply(h, "route", none("account"));
 		expect(screen.queryByRole("button", { name: PROVIDERS })).toBeNull();
 	});
 

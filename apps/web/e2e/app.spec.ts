@@ -258,6 +258,36 @@ test("says why no suggestion came, and leaves the reply and the focus alone", as
 	expect(await posts(page)).toHaveLength(14);
 });
 
+test("says who gets the messages after the owner chose that on the other page", async ({
+	page,
+}) => {
+	await page.addInitScript(() => {
+		Object.defineProperty(window, "routingForTest", { value: true });
+	});
+	const { panel, ask, status } = await openSuggestReply(page);
+	const missing = panel.getByText(/^No AI provider is chosen for this account/u);
+	await expect(missing).toBeVisible();
+	await panel.getByRole("button", { name: "Go to your AI providers" }).press("Enter");
+	await page.getByRole("button", { name: "Add a provider: Chat Completions API" }).press("Enter");
+	await page.getByLabel(/^Name/).fill("Desk server");
+	await page.getByLabel(/^Model/).fill("model-1");
+	await tellAboutTraining(page);
+	await page.getByRole("combobox", { name: "Server" }).selectOption("http://127.0.0.1:11434");
+	await page.getByRole("button", { name: "Add it", exact: true }).press("Enter");
+	await page.getByRole("button", { name: "Draft with Desk server for first" }).press("Enter");
+	await expect(page.getByText("Desk server drafts for this account.")).toBeVisible();
+	await view(page, "Inbox").press("Enter");
+	const named = panel.getByText(
+		/^Desk server, which runs on the computer that your hub runs on, gets the messages/u,
+	);
+	await expect(named).toBeVisible();
+	await expect(missing).toBeHidden();
+	await accessible(page);
+	await ask.press("Enter");
+	await expect(status).toHaveText(WRITING);
+	await expect(named).toBeVisible();
+});
+
 test("asks once for a double click or a held key and tells a screen reader each step", async ({
 	page,
 }) => {

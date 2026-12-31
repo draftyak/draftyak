@@ -868,19 +868,26 @@ function draftAskAnswer(value: unknown, draftId: string): ApiDraftAskAnswer {
 }
 
 function draftAsk(value: unknown): ApiDraftAsk {
-	const { draftId, expectedRev, instruction } = fields(value, [
+	const { draftId, expectedRev, instruction, routingRevision } = fields(value, [
 		"draftId",
 		"expectedRev",
 		"instruction",
+		"routingRevision",
 	]);
 	if (
 		!whole(expectedRev, 1) ||
+		!(routingRevision === null || whole(routingRevision)) ||
 		typeof instruction !== "string" ||
 		!instruction.isWellFormed() ||
 		encoder.encode(stored(instruction)).byteLength > DRAFT_INSTRUCTION_BYTES
 	)
 		return fail("CLIENT_INVALID_REQUEST");
-	return { draftId: identifier(draftId, "CLIENT_INVALID_REQUEST"), expectedRev, instruction };
+	return {
+		draftId: identifier(draftId, "CLIENT_INVALID_REQUEST"),
+		expectedRev,
+		instruction,
+		routingRevision,
+	};
 }
 
 function apiError(value: unknown, status: number, allowNotFound: boolean): ApiClientErrorCode {

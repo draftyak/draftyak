@@ -70,6 +70,8 @@ const ASK_REFUSALS = {
 	CONSENT_MISSING:
 		"When you asked, you hadn't agreed that this account's messages may go to its AI provider.",
 	ACCOUNT_INACTIVE: "When you asked, this account was paused, disconnected or signed out.",
+	CHOICE_CHANGED:
+		"The choice of this account's AI provider has changed since this page read it, so nothing was started. Look above who gets the messages now before you ask again.",
 	UNAVAILABLE: "Your hub can't suggest replies at the moment. Ask again later.",
 	NOT_FOUND: "This reply or its account is no longer there, so nothing was started.",
 	FORBIDDEN: "This device isn't allowed to ask for suggestions.",

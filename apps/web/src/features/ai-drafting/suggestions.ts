@@ -24,6 +24,8 @@ export interface AccountRoute {
 	readonly providerId: string | null;
 	/** Why there is none, in a word of the hub's. */
 	readonly refusal: string | null;
+	/** Another number after each choice. */
+	readonly revision: number;
 }
 
 /** The calls of the typed client that suggestions need. */
@@ -59,6 +61,12 @@ export type SuggestionAttempt =
 	/** It wasn't clear how the request went, but since then this revision came with a suggestion. */
 	| { readonly status: "arrived"; readonly rev: number };
 
+/** Who would write for the account, as the page says it before anything is asked. */
+export interface ShownRoute extends Omit<AccountRoute, "providerId"> {
+	/** Null if none may write now. */
+	readonly provider: ApiAiInstance | null;
+}
+
 export interface SuggestionState {
 	/** What the owner wants the reply to say. */
 	readonly instruction: string;
@@ -67,8 +75,8 @@ export interface SuggestionState {
 	readonly written: ApiDraftRun | null;
 	/** The hub's providers as they were read last. Empty until the name of one is needed. */
 	readonly providers: readonly ApiAiInstance[];
-	/** What the hub said last about the account's provider, null while this page can't tell. */
-	readonly route: AccountRoute | null;
+	/** Null while this page can't tell. */
+	readonly route: ShownRoute | null;
 }
 
 /** Why no suggestion can be asked for. "never": the draft isn't open any more, or isn't a mail. */
@@ -148,8 +156,8 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	const abort = new AbortController();
 	const { signal } = abort;
 	let seen: string | undefined;
-	/** The reading of the draft with which the account's provider was asked for. */
-	let routed: ReadyDraft["sends"] | undefined;
+	/** The newest question about the account's provider and the reading of the draft it came with. */
+	let routed: { readonly sends: ReadyDraft["sends"] } | undefined;
 	let closing: Promise<void> | undefined;
 
 	const get = (draftId: string): SuggestionState => states.get(draftId) ?? NOTHING;
@@ -200,6 +208,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		put(draftId, { attempt: { status: "ended", run } });
 		// Either way the draft can have a revision that isn't on the screen yet.
 		if (run.state === "SUCCEEDED" || run.reason === "DRAFT_CHANGED") reread(draftId);
+		if (run.reason === "ROUTE_REFUSED") rereadRoute(draftId);
 	}
 
 	function pause(runId: string, ms: number): Promise<void> {
@@ -224,19 +233,54 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	}
 
 	/**
-	 * Asked for with every reading, because the owner can choose another provider somewhere else. Only
-	 * the hub decides who gets the messages; this says it beforehand.
+	 * Only the hub decides who gets the messages; this says it beforehand. A provider that changes
+	 * loses the account's choice, so a name and a place that are read after a choice hold for as long
+	 * as its revision does. Older ones aren't shown.
 	 */
 	async function readRoute({ draft, sends }: ReadyDraft): Promise<void> {
-		routed = sends;
-		const route = await client
+		const question = { sends };
+		routed = question;
+		const answer = await client
 			.getAccountRouting?.(draft.accountId, { signal })
 			.catch(() => undefined);
-		const list = route?.providerId
+		const list = answer?.providerId
 			? await client.listAiInstances({ signal }).catch(() => undefined)
 			: undefined;
-		if (routed !== sends) return;
-		put(draft.id, { route: route ?? null, ...(list && { providers: list.instances }) });
+		if (routed !== question) return;
+		const provider = list?.instances.find(({ id }) => id === answer?.providerId) ?? null;
+		put(draft.id, {
+			route:
+				answer === undefined || (answer.providerId !== null && provider === null)
+					? null
+					: { provider, refusal: answer.refusal, revision: answer.revision },
+			...(list && { providers: list.instances }),
+		});
+	}
+
+	/** Asks with every reading of the draft, because the owner can choose another one somewhere else. */
+	function followRoute(): void {
+		const snapshot = drafts.getSnapshot();
+		if (
+			client.getAccountRouting !== undefined &&
+			subscriptions.size > 0 &&
+			snapshot.status === "ready" &&
+			snapshot.sends !== routed?.sends &&
+			askBlock(snapshot, get(snapshot.draft.id)) !== "never"
+		)
+			void track(readRoute(snapshot));
+	}
+
+	/** An answer that is on its way doesn't count any more either. */
+	function forgetRoute(): void {
+		routed = undefined;
+		if (seen !== undefined && get(seen).route !== null) put(seen, { route: null });
+	}
+
+	/** The hub said something that doesn't fit to what the page says about the provider. */
+	function rereadRoute(draftId: string): void {
+		if (seen !== draftId) return;
+		forgetRoute();
+		followRoute();
 	}
 
 	/** The hub tells by itself only that a draft changed, so a run that fails has to be looked at. */
@@ -247,6 +291,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		own: boolean,
 	): Promise<void> {
 		put(draftId, { attempt: { status: "running", run, own, stop: "idle", unseen: false } });
+		if (get(draftId).route?.provider?.id !== run.instanceId) rereadRoute(draftId);
 		void track(readProviders(draftId, run.instanceId));
 		settle(draftId, run);
 		let wait = FIRST_LOOK_MS;
@@ -267,12 +312,16 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 	}
 
 	async function request(draftId: string, expectedRev: number): Promise<void> {
-		const { instruction } = get(draftId);
+		const { instruction, route } = get(draftId);
+		const routingRevision = route?.revision ?? null;
 		let answer: ApiDraftAskAnswer | undefined;
 		// Without a refusal of the hub's own nobody knows whether it started something.
 		let reason = "LOST";
 		try {
-			answer = await client.askForDraft({ draftId, expectedRev, instruction }, { signal });
+			answer = await client.askForDraft(
+				{ draftId, expectedRev, instruction, routingRevision },
+				{ signal },
+			);
 			reason = answer.refusal ?? answer.outcome;
 		} catch (error) {
 			if (
@@ -284,6 +333,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (closing !== undefined) return;
 		if (answer?.run) await watch(draftId, expectedRev, answer.run, answer.outcome === "started");
 		else decline(draftId, expectedRev, reason);
+		if (answer?.refusal) rereadRoute(draftId);
 	}
 
 	async function track(work: Promise<void>): Promise<void> {
@@ -352,12 +402,7 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (seen !== undefined && seen !== draftId) leave(seen);
 		seen = draftId;
 		if (snapshot.status !== "ready" || draftId === undefined) return;
-		if (
-			client.getAccountRouting !== undefined &&
-			routed !== snapshot.sends &&
-			askBlock(snapshot, get(draftId)) !== "never"
-		)
-			void track(readRoute(snapshot));
+		followRoute();
 		const suggested = suggestedRevision(snapshot);
 		if (suggested === undefined) return;
 		const { attempt, written } = get(draftId);
@@ -381,8 +426,11 @@ export function createSuggestions(client: SuggestionsClient, drafts: DraftContro
 		if (closing !== undefined || typeof notify !== "function") return () => {};
 		const subscription = { notify };
 		subscriptions.add(subscription);
+		followRoute();
 		return () => {
 			subscriptions.delete(subscription);
+			// Until a panel is back, the owner can have chosen another provider.
+			if (subscriptions.size === 0) forgetRoute();
 		};
 	}
 

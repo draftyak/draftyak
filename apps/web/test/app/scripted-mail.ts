@@ -3,6 +3,7 @@ import type { Conversation } from "@draftyak/protocol/entities/conversation";
 import type { Draft, DraftRevision } from "@draftyak/protocol/entities/draft";
 import type { Message } from "@draftyak/protocol/entities/message";
 import type { DraftSaveRequest, MessageBody } from "@draftyak/protocol/inbox-api";
+import type { ProviderCalls } from "../../src/features/ai-routing/provider-port.ts";
 
 export const id = (value: number): string => String(value).padStart(26, "0");
 
@@ -133,12 +134,12 @@ const PROVIDER: ApiAiInstance = {
 	configurationRevision: 1,
 };
 
-function startedRun(value: number, draft: Draft): ApiDraftRun {
+function startedRun(value: number, draft: Draft, instanceId: string): ApiDraftRun {
 	return {
 		id: id(value),
 		draftId: draft.id,
 		accountId: draft.accountId,
-		instanceId: PROVIDER.id,
+		instanceId,
 		state: "RUNNING",
 		reason: null,
 		destination: "local",
@@ -155,8 +156,13 @@ function startedRun(value: number, draft: Draft): ApiDraftRun {
 	};
 }
 
-/** Account 1 has the conversations 11 and 12, account 2 has 21. Each has two messages and a reply. */
-export function scriptedMail(): ScriptedMail {
+/**
+ * Account 1 has the conversations 11 and 12, account 2 has 21. Each has two messages and a reply.
+ * With `providers` this hub also says which one an account uses.
+ */
+export function scriptedMail(
+	providers?: Pick<ProviderCalls, "getAccountRouting" | "listAiInstances">,
+): ScriptedMail {
 	const accountOf = new Map([
 		[11, 1],
 		[12, 1],
@@ -203,14 +209,18 @@ export function scriptedMail(): ScriptedMail {
 	async function answerRun(request: Request, path: string): Promise<unknown> {
 		const reads = request.method === "GET";
 		if (path === "" && !reads) {
-			const { draftId, expectedRev } = (await request.json()) as ApiDraftAsk;
+			const { draftId, expectedRev, routingRevision } = (await request.json()) as ApiDraftAsk;
 			const draft = replies.get(Number(draftId) - 400)?.draft;
 			if (draft === undefined) return undefined;
 			// A run for another reply holds this one up too, but the hub names only one for this reply.
 			if (run?.state === "RUNNING")
 				return { outcome: "busy", refusal: null, run: run.draftId === draft.id ? run : null };
 			if (draft.rev !== expectedRev) return { outcome: "conflict", refusal: null, run: null };
-			run = startedRun(run === undefined ? 901 : Number(run.id) + 1, draft);
+			const routing = await providers?.getAccountRouting(draft.accountId);
+			if (routing && routingRevision !== null && routingRevision !== routing.revision)
+				return { outcome: "refused", refusal: "CHOICE_CHANGED", run: null };
+			const next = run === undefined ? 901 : Number(run.id) + 1;
+			run = startedRun(next, draft, routing?.providerId ?? PROVIDER.id);
 			return { outcome: "started", refusal: null, run };
 		}
 		if (run === undefined || path !== (reads ? `/${run.id}` : `/${run.id}/stop`)) return undefined;
@@ -223,7 +233,10 @@ export function scriptedMail(): ScriptedMail {
 		const { pathname, searchParams } = new URL(request.url);
 		const runs = "/api/v1/draft-runs";
 		if (pathname.startsWith(runs)) return answerRun(request, pathname.slice(runs.length));
-		if (pathname === "/api/v1/ai/instances") return { instances: [PROVIDER] };
+		if (pathname === "/api/v1/ai/instances")
+			return { instances: [PROVIDER, ...((await providers?.listAiInstances())?.instances ?? [])] };
+		const [, routed] = /^\/api\/v1\/ai\/accounts\/(\d+)\/routing$/.exec(pathname) ?? [];
+		if (routed !== undefined) return providers?.getAccountRouting(routed);
 		const [, kind, part, rest = ""] =
 			/^\/api\/v1\/(conversations|messages|drafts|outbox)(?:\/(\d+))?(\/\w+)?$/.exec(pathname) ??
 			[];

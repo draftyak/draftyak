@@ -102,16 +102,13 @@ function tokensText(tokens: ApiDraftRun["tokens"]): string {
 }
 
 /** Who gets what if the owner asks. */
-function WhoGetsWhat({
-	providers,
-	route,
-}: Pick<SuggestionState, "providers" | "route">): ReactElement {
+function WhoGetsWhat({ route }: Pick<SuggestionState, "route">): ReactElement {
 	const missing = noProviderText(route?.refusal ?? null);
 	if (missing !== null) return <p>{missing}</p>;
-	const provider = providers.find(({ id }) => id === route?.providerId);
+	const provider = route?.provider;
 	return (
 		<p>
-			{provider === undefined ? "The AI provider of this account" : <bdi>{provider.name}</bdi>}
+			{provider ? <bdi>{provider.name}</bdi> : "The AI provider of this account"}
 			{provider?.destination && `, which runs ${placeText(provider.destination)},`} gets the
 			messages of this conversation and what you write here, but not the text of your reply.
 		</p>
@@ -269,7 +266,7 @@ export function SuggestReplyPanel({
 						A suggestion becomes the next revision of this reply and takes the place of its text.
 						The text before it stays in the revision history. No mail is sent.
 					</p>
-					<WhoGetsWhat providers={providers} route={route} />
+					<WhoGetsWhat route={route} />
 					{automaticRefusal !== null && (
 						<p>Not suggested automatically. {automaticRefusalText(automaticRefusal)}</p>
 					)}
